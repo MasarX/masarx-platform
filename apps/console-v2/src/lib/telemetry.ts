@@ -15,7 +15,7 @@ export interface TelemetryEvent {
 }
 
 const TELEMETRY_SENSITIVE_KEY_RE =
-  /(?:pass(?:word|code)?|secret|token|api[_-]?key|authorization|cookie|jwt|private[_-]?key|signature|stack|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-]))/i;
+  /(?:pass(?:word|code)?|secret|token|api[_-]?key|authorization|cookie|jwt|private[_-]?key|signature|stack|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
 const TELEMETRY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TELEMETRY_TRACE_ID_RE = /^[0-9a-f]{32}$/i;
 const TELEMETRY_BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=_-]+(?:\.[A-Za-z0-9_-]+)*/gi;

@@ -642,7 +642,13 @@ export const resolveIngress = (request, env) => {
     redirect: request.redirect,
   });
 
-  return { upstreamUrl: upstreamUrl.toString(), upstreamRequest, authSource };
+  return {
+    upstreamUrl: upstreamUrl.toString(),
+    upstreamRequest,
+    authSource,
+    correlationId,
+    trace,
+  };
 };
 
 export default {
@@ -709,15 +715,68 @@ export default {
       });
     }
 
-    const { response, upstreamRequest, authSource } = resolveIngress(request, env);
+    const {
+      response,
+      upstreamRequest,
+      authSource,
+      correlationId,
+      trace,
+    } = resolveIngress(request, env);
     if (response) {
       return withCors(request, env, withHeaders(response, deprecationHeadersForAuthSource(authSource)));
     }
-    const upstreamResponse = await fetch(upstreamRequest);
+    let upstreamResponse;
+    try {
+      upstreamResponse = await fetch(upstreamRequest);
+    } catch (err) {
+      const errorType =
+        err && typeof err === 'object' && 'name' in err && err.name === 'AbortError'
+          ? 'timeout'
+          : 'upstream_fetch_failed';
+      console.error(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          event: 'ingress.upstream.failed',
+          service: 'masarx-api-ingress-worker',
+          correlation_id: correlationId,
+          trace_id: trace?.traceId ?? null,
+          span_id: trace?.spanId ?? null,
+          error_type: errorType,
+        })
+      );
+      return withCors(
+        request,
+        env,
+        withHeaders(
+          jsonError({
+            status: 502,
+            error: 'Upstream unavailable.',
+            correlationId,
+            traceparent: trace?.traceparent,
+            tracestate: trace?.tracestate,
+          }),
+          deprecationHeadersForAuthSource(authSource)
+        )
+      );
+    }
+    const traceHeaders = {};
+    if (correlationId && !upstreamResponse.headers.get('x-correlation-id')) {
+      traceHeaders['x-correlation-id'] = correlationId;
+    }
+    if (trace?.traceparent && !upstreamResponse.headers.get('traceparent')) {
+      traceHeaders.traceparent = trace.traceparent;
+    }
+    if (trace?.tracestate && !upstreamResponse.headers.get('tracestate')) {
+      traceHeaders.tracestate = trace.tracestate;
+    }
     return withCors(
       request,
       env,
-      withHeaders(upstreamResponse, deprecationHeadersForAuthSource(authSource))
+      withHeaders(upstreamResponse, {
+        ...traceHeaders,
+        ...deprecationHeadersForAuthSource(authSource),
+      })
     );
   },
 };

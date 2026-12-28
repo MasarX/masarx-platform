@@ -49,7 +49,7 @@ const SENSITIVE_META_KEYS = new Set([
 ]);
 
 const SENSITIVE_META_KEY_PATTERN =
-  /(?:authorization|api[_-]?key|api[_-]?secret|cookie|password|secret|session|token|signature|private[_-]?key|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-]))/i;
+  /(?:authorization|api[_-]?key|api[_-]?secret|cookie|password|secret|session|token|signature|private[_-]?key|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
 
 const isSensitiveMetaKey = (key: string) => {
   const lower = key.toLowerCase();

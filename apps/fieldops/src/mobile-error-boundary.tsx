@@ -1,8 +1,91 @@
 import * as React from "react";
-import { getStrings, resolveLocaleCode } from "./i18n";
+<<<<<<< ours
+import { getFieldOpsStrings, getStrings, resolveLocaleCode, type LocaleCode } from "./i18n";
+||||||| base
+=======
+import { getFieldOpsStrings, resolveLocaleCode, type LocaleCode } from "./i18n";
+>>>>>>> theirs
 import { logDebugFailure } from "./mobile-debug";
 
 export type ErrorCategory = "offline" | "permission" | "server" | "unknown";
+
+export function resolveActiveErrorBoundaryLocale(
+  preferredLocale?: LocaleCode | string | null,
+  isNativeRtl?: boolean
+): LocaleCode {
+  if (preferredLocale === "ar" || preferredLocale === "en") return preferredLocale;
+  const doc = (globalThis as { document?: { documentElement?: { lang?: string; dir?: string } } })
+    .document?.documentElement;
+  if (doc?.dir?.trim().toLowerCase() === "rtl") return "ar";
+  if (doc?.lang?.trim()) return resolveLocaleCode(doc.lang);
+  if (isNativeRtl) return "ar";
+  return resolveLocaleCode(preferredLocale);
+}
+
+export function resolveMobileErrorFallbackCopy(
+  category: ErrorCategory,
+  preferredLocale?: LocaleCode | string | null,
+  isNativeRtl?: boolean
+) {
+  const locale = resolveActiveErrorBoundaryLocale(preferredLocale, isNativeRtl);
+  const strings = getFieldOpsStrings(locale).errorBoundary;
+  const title =
+    category === "offline" || category === "permission" || category === "server"
+      ? strings[category].title
+      : strings.unknown.title;
+  const body =
+    category === "offline"
+      ? strings.offline.recoveryHint
+      : category === "permission" || category === "server"
+        ? strings[category].body
+        : strings.unknown.body;
+  return {
+    locale,
+    isRtl: locale === "ar",
+    title,
+    body,
+    tryAgain: strings.tryAgain,
+  };
+}
+
+export function resolveActiveErrorBoundaryLocale(
+  preferredLocale?: LocaleCode | string | null,
+  isNativeRtl?: boolean
+): LocaleCode {
+  if (preferredLocale === "ar" || preferredLocale === "en") return preferredLocale;
+  const doc = (globalThis as { document?: { documentElement?: { lang?: string; dir?: string } } })
+    .document?.documentElement;
+  if (doc?.dir?.trim().toLowerCase() === "rtl") return "ar";
+  if (doc?.lang?.trim()) return resolveLocaleCode(doc.lang);
+  if (isNativeRtl) return "ar";
+  return resolveLocaleCode(preferredLocale);
+}
+
+export function resolveMobileErrorFallbackCopy(
+  category: ErrorCategory,
+  preferredLocale?: LocaleCode | string | null,
+  isNativeRtl?: boolean
+) {
+  const locale = resolveActiveErrorBoundaryLocale(preferredLocale, isNativeRtl);
+  const strings = getFieldOpsStrings(locale).errorBoundary;
+  const title =
+    category === "offline" || category === "permission" || category === "server"
+      ? strings[category].title
+      : strings.unknown.title;
+  const body =
+    category === "offline"
+      ? strings.offline.recoveryHint
+      : category === "permission" || category === "server"
+        ? strings[category].body
+        : strings.unknown.body;
+  return {
+    locale,
+    isRtl: locale === "ar",
+    title,
+    body,
+    tryAgain: strings.tryAgain,
+  };
+}
 
 export function classifyError(error: unknown): ErrorCategory {
   const rawMessage = error instanceof Error ? error.message : error;

@@ -4,6 +4,7 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { readRowsByFilters, readRowsByIds } from './joined-reads';
 import * as api from './api';
+import { reportError } from './telemetry';
 import type { ListResult, DecisionLogEntry, SettingsResolution, UiTrace, UiOnboardingReadiness } from '../types/domain';
 
 // Re-export the canonical AccessPolicyResolution shape so callers don't have to
@@ -793,7 +794,12 @@ export async function refreshFinanceWorkflowReadModels(qc: QueryClient) {
 
   results.forEach((result) => {
     if (result.status === 'rejected') {
-      console.warn('finance workflow read-model refresh failed', result.reason);
+      reportError(
+        result.reason instanceof Error
+          ? result.reason
+          : new Error('finance workflow read-model refresh failed'),
+        { context: 'queries.refreshFinanceWorkflowReadModels' },
+      );
     }
   });
 }
@@ -3673,7 +3679,12 @@ export function useReviewMarketplaceParticipantRequest() {
         'driver_application_directory',
         'marketplace_participants',
       ]).catch((err) => {
-        console.warn('marketplace participant review list refresh failed', err);
+        reportError(
+          err instanceof Error
+            ? err
+            : new Error('marketplace participant review list refresh failed'),
+          { context: 'queries.useReviewMarketplaceParticipantRequest' },
+        );
       });
     },
   });

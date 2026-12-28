@@ -130,20 +130,26 @@ describe('workspace/trace-log', () => {
       organization_id: '00000000-0000-4000-8000-000000000001',
       shipment_id: '00000000-0000-4000-8000-000000000002',
       has_destination_address: true,
+      service_health: 'ok',
       email: 'customer@example.test',
       phone: '+966500000000',
       recipient_name: 'Jane Doe',
       address: '123 Riyadh St',
+      health_status: 'private-health',
+      medical_notes: 'private-note',
       error: err,
     });
 
     expect(sanitized.organization_id).toBe('00000000-0000-4000-8000-000000000001');
     expect(sanitized.shipment_id).toBe('00000000-0000-4000-8000-000000000002');
     expect(sanitized.has_destination_address).toBe(true);
+    expect(sanitized.service_health).toBe('ok');
     expect(sanitized.email).toBe('[REDACTED]');
     expect(sanitized.phone).toBe('[REDACTED]');
     expect(sanitized.recipient_name).toBe('[REDACTED]');
     expect(sanitized.address).toBe('[REDACTED]');
+    expect(sanitized.health_status).toBe('[REDACTED]');
+    expect(sanitized.medical_notes).toBe('[REDACTED]');
     expect(sanitized.error).toEqual({
       name: 'Error',
       message: 'Lookup failed for [REDACTED]',

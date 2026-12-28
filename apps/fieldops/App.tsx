@@ -152,7 +152,10 @@ import {
   initMobileCrashReporting,
   setMobileCrashReportingUser,
 } from "./src/mobile-crash-reporting";
-import { MobileErrorBoundary } from "./src/mobile-error-boundary";
+import {
+  MobileErrorBoundary,
+  resolveMobileErrorFallbackCopy,
+} from "./src/mobile-error-boundary";
 import { OutboxClearDeadButton, OutboxEmptyState } from "./src/screens/OutboxScreen";
 import { ShellPill } from "./src/components/ShellPill";
 import { CurrentStopBanner } from "./src/components/CurrentStopBanner";
@@ -327,9 +330,8 @@ function readBootstrapExtraString(key: string): string | null {
   return readExtraString(extra, key) ?? null;
 }
 
-const bootErrorStrings = getFieldOpsStrings(
-  resolveLocaleMode(readBootstrapExtraString("NEXT_PUBLIC_LOCALE"))
-).errorBoundary;
+const bootErrorLocale = resolveLocaleMode(readBootstrapExtraString("NEXT_PUBLIC_LOCALE"));
+let activeErrorBoundaryLocale: MobileLocaleMode = bootErrorLocale;
 
 initMobileCrashReporting({
   dsn: readBootstrapExtraString("NEXT_PUBLIC_SENTRY_DSN"),
@@ -2536,6 +2538,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
     [displayPolicy, localeModeQuery.data]
   );
+  React.useEffect(() => {
+    activeErrorBoundaryLocale = selectedLocaleMode;
+  }, [selectedLocaleMode]);
   const connectivitySummary = React.useMemo(
     () =>
       formatConnectivitySummary({
@@ -10583,29 +10588,31 @@ export default function App() {
   return (
     <FieldOpsStylesContext.Provider value={appStyles}>
       <MobileErrorBoundary
-      fallback={({ retry, category }) => (
-        <View style={styles.container} accessibilityRole="alert" testID="mobile-error-boundary">
-          <Text style={styles.title}>
-            {category === "offline" || category === "permission"
-              ? bootErrorStrings[category].title
-              : bootErrorStrings.unknown.title}
+      fallback={({ retry, category }) => {
+        const copy = resolveMobileErrorFallbackCopy(category, activeErrorBoundaryLocale);
+        const rtlTextStyle = copy.isRtl ? { writingDirection: "rtl" as const } : undefined;
+        return (
+        <View
+          style={[styles.container, copy.isRtl ? { direction: "rtl" } : undefined]}
+          accessibilityRole="alert"
+          testID="mobile-error-boundary"
+        >
+          <Text style={[styles.title, rtlTextStyle]}>
+            {copy.title}
           </Text>
-          <Text style={styles.subtitle}>
-            {category === "offline"
-              ? bootErrorStrings.offline.recoveryHint
-              : category === "permission"
-                ? bootErrorStrings.permission.body
-                : bootErrorStrings.unknown.body}
+          <Text style={[styles.subtitle, rtlTextStyle]}>
+            {copy.body}
           </Text>
           <Pressable
             accessibilityRole="button"
             onPress={retry}
             style={({ pressed }) => [styles.primaryButton, pressed && styles.primaryButtonPressed]}
           >
-            <Text style={styles.primaryButtonText}>{bootErrorStrings.tryAgain}</Text>
+            <Text style={[styles.primaryButtonText, rtlTextStyle]}>{copy.tryAgain}</Text>
           </Pressable>
         </View>
-      )}
+        );
+      }}
     >
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>

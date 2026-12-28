@@ -558,4 +558,52 @@ describe("ui-event route helpers", () => {
       },
     });
   });
+
+  test("redacts PII, health details, prefixed secrets, and inline contacts while preserving IDs and flags", () => {
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const orgId = "00000000-0000-4000-8000-000000000001";
+    const event = normalizeUiEvent({
+      type: "ui.error",
+      message: "Delivery failed for customer@example.test (+966500000123) Bearer secret-abc-123 password=topsecret",
+      meta: {
+        organization_id: orgId,
+        trace_id: traceId,
+        has_destination_address: true,
+        service_health: "degraded",
+        email: "customer@example.test",
+        phone: "+966500000123",
+        customer_name: "Secret Customer",
+        address: "123 Riyadh St",
+        health_status: "diabetic",
+        medical_notes: "insulin delivery",
+        diagnosis: "private-condition",
+        x_webhook_token: "wh-secret-1",
+      },
+    });
+
+    expect(event?.message).toBe(
+      "Delivery failed for [redacted] ([redacted]) Bearer [redacted] password=[redacted]"
+    );
+    expect(event?.meta).toEqual({
+      organization_id: orgId,
+      trace_id: traceId,
+      has_destination_address: true,
+      service_health: "degraded",
+      email: "[redacted]",
+      phone: "[redacted]",
+      customer_name: "[redacted]",
+      address: "[redacted]",
+      health_status: "[redacted]",
+      medical_notes: "[redacted]",
+      diagnosis: "[redacted]",
+      x_webhook_token: "[redacted]",
+    });
+    const serialized = JSON.stringify(event);
+    expect(serialized).not.toContain("customer@example.test");
+    expect(serialized).not.toContain("+966500000123");
+    expect(serialized).not.toContain("Secret Customer");
+    expect(serialized).not.toContain("diabetic");
+    expect(serialized).not.toContain("insulin delivery");
+    expect(serialized).not.toContain("wh-secret-1");
+  });
 });

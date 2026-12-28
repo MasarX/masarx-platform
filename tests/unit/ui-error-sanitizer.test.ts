@@ -33,9 +33,12 @@ describe("sanitizeUiError", () => {
         meta: {
           organization_id: "00000000-0000-4000-8000-000000000001",
           has_destination_address: true,
+          service_health: "ok",
           email: "customer@example.test",
           phone: "+966500000000",
           recipient_name: "Secret Name",
+          health_status: "diabetic",
+          medical_notes: "insulin",
         },
       });
       expect(reporter).toHaveBeenCalledTimes(1);
@@ -44,9 +47,12 @@ describe("sanitizeUiError", () => {
       expect(emitted.meta).toEqual({
         organization_id: "00000000-0000-4000-8000-000000000001",
         has_destination_address: true,
+        service_health: "ok",
         email: "[redacted]",
         phone: "[redacted]",
         recipient_name: "[redacted]",
+        health_status: "[redacted]",
+        medical_notes: "[redacted]",
       });
     } finally {
       setUiReporter(null);

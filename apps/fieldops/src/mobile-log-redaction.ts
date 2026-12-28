@@ -1,7 +1,7 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
 
 const SENSITIVE_MOBILE_LOG_KEY_RE =
-  /(?:^|[_.-])(?:token|secret|password|passwd|pwd|authorization|cookie|cookies|apikey|api_key|jwt|signature|otp|pin|credential|credentials|phone|mobile|email|address|street|customer_name|recipient|full_name|first_name|last_name|driver_name|contact_name|sender_name|consignee_name|receiver_name|display_name|user_name|username|national_id|iqama|iban|latitude|longitude|lat|lng|coords|coordinates|last_location|current_location|gps_location|driver_location|delivery_location|drop_location|pickup_location|geo_point|geo_location|geolocation|ip_address)(?:$|[_.-])/i;
+  /(?:^|[_.-])(?:token|secret|password|passwd|pwd|authorization|cookie|cookies|apikey|api_key|jwt|signature|otp|pin|credential|credentials|phone|mobile|email|address|street|customer_name|recipient|full_name|first_name|last_name|driver_name|contact_name|sender_name|consignee_name|receiver_name|display_name|user_name|username|national_id|iqama|iban|card_number|date_of_birth|dob|ssn|passport|medical|diagnosis|symptom|allergy|allergies|prescription|blood_type|disability|injury|illness|fit_to_drive|health_status|health_detail|health_details|health_condition|health_note|health_notes|health_record|health_info|health_data|health_history|latitude|longitude|lat|lng|coords|coordinates|last_location|current_location|gps_location|driver_location|delivery_location|drop_location|pickup_location|geo_point|geo_location|geolocation|ip_address)(?:$|[_.-])/i;
 
 const BARE_SENSITIVE_KEY_RE = /^(?:name|location|geo)$/i;
 const SAFE_ERROR_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;

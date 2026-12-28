@@ -1,5 +1,5 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
-import { decodeJwtPayload, logStructured, parseRequestBody, readClientIp, readEnv, toResponseBody } from "./_shared/mod.mjs";
+import { decodeJwtPayload, logStructured, parseRequestBody, readClientIp, readEnv, resolveCorrelationId, resolveTraceContext, toResponseBody } from "./_shared/mod.mjs";
 import { selectRpcAuthAttempts } from "./rpc-auth.mjs";
 import {
   LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
@@ -41,8 +41,18 @@ const MARKETING_CORS_ALLOW_ORIGINS = readEnv("MARKETING_CORS_ALLOW_ORIGINS", [
 
 const MARKETING_IP_HASH_SALT = readEnv("MARKETING_IP_HASH_SALT");
 const LOCAL_MARKETING_IP_HASH_SALT = "local-marketing-intake";
-if (!SUPABASE_URL) console.error("[marketing-lead-intake] Missing SUPABASE_URL");
-if (!SUPABASE_ANON_KEY) console.error("[marketing-lead-intake] Missing SUPABASE_ANON_KEY");
+if (!SUPABASE_URL) {
+  logStructured("error", "marketing_lead_intake.missing_env", {
+    service: "marketing-lead-intake",
+    missing_var: "SUPABASE_URL",
+  });
+}
+if (!SUPABASE_ANON_KEY) {
+  logStructured("error", "marketing_lead_intake.missing_env", {
+    service: "marketing-lead-intake",
+    missing_var: "SUPABASE_ANON_KEY",
+  });
+}
 
 const asString = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
@@ -263,19 +273,35 @@ type IntakePayload = {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
   const cors = buildCorsHeaders(req);
+  const responseHeaders: Record<string, string> = {
+    ...(cors.headers as Record<string, string>),
+    "x-correlation-id": correlationId,
+    ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+    ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
+  };
+  const logIntakeFailure = (stage: string) =>
+    logStructured("error", "marketing_lead_intake_failed", {
+      service: "marketing-lead-intake",
+      correlation_id: correlationId,
+      trace_id: trace.trace_id,
+      span_id: trace.span_id,
+      stage,
+    });
   const requestUrl = new URL(req.url);
   const isClientsFeedRequest = requestUrl.pathname.endsWith("/clients");
 
   if (req.method === "OPTIONS") {
-    if (!cors.ok) return json(cors.status, cors.body, cors.headers);
-    return new Response(null, { status: 204, headers: cors.headers });
+    if (!cors.ok) return json(cors.status, cors.body, responseHeaders);
+    return new Response(null, { status: 204, headers: responseHeaders });
   }
 
-  if (!cors.ok) return json(cors.status, cors.body, cors.headers);
+  if (!cors.ok) return json(cors.status, cors.body, responseHeaders);
 
   if ((typeof DB_JWT !== "string" && !DB_JWT.marketing) || (!MARKETING_DB_JWT && !cors.localContext)) {
-    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, responseHeaders);
   }
   if (!MARKETING_DB_JWT) {
     console.warn("[marketing-lead-intake] using local database credential fallback");
@@ -283,7 +309,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (isClientsFeedRequest) {
     if (req.method !== "GET") {
-      return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors.headers);
+      return json(405, { ok: false, error: { code: "method_not_allowed" } }, responseHeaders);
     }
 
     const locale = asString(requestUrl.searchParams.get("locale") ?? requestUrl.searchParams.get("lang"));
@@ -293,14 +319,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
         p_locale: locale || null,
       });
     } catch {
-      logStructured("error", "marketing_lead_intake_failed", { stage: "clients_rpc" });
-      return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+      logIntakeFailure("clients_rpc");
+      return json(500, { ok: false, error: { code: "server_misconfigured" } }, responseHeaders);
     }
 
     const rpcResponse = clientsRpc.response;
     const rpcBody = clientsRpc.body;
     if (!rpcResponse.ok) {
-      logStructured("error", "marketing_lead_intake_failed", { stage: "clients_rpc" });
+      logIntakeFailure("clients_rpc");
       return json(
         500,
         {
@@ -310,32 +336,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
             rpc_status: rpcResponse.status,
           },
         },
-        cors.headers,
+        responseHeaders,
       );
     }
 
     const clients = mapLandingClients(rpcBody);
-    return json(200, { ok: true, clients }, cors.headers);
+    return json(200, { ok: true, clients }, responseHeaders);
   }
 
   if (req.method !== "POST") {
-    return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors.headers);
+    return json(405, { ok: false, error: { code: "method_not_allowed" } }, responseHeaders);
   }
 
   const contentType = String(req.headers.get("content-type") || "").toLowerCase();
   if (!contentType.includes("application/json")) {
-    return json(415, { ok: false, error: { code: "unsupported_content_type" } }, cors.headers);
+    return json(415, { ok: false, error: { code: "unsupported_content_type" } }, responseHeaders);
   }
 
   let payload: IntakePayload;
   try {
     payload = (await parseRequestBody(req, { maxBytes: 64 * 1024 })).json as IntakePayload;
   } catch (error) {
-    logStructured("error", "marketing_lead_intake_failed", { stage: "parse_body" });
+    logIntakeFailure("parse_body");
     if ((error as { status?: number })?.status === 413) {
-      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors.headers);
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, responseHeaders);
     }
-    return json(400, { ok: false, error: { code: "invalid_json" } }, cors.headers);
+    return json(400, { ok: false, error: { code: "invalid_json" } }, responseHeaders);
   }
 
   const email = asString(payload?.email).toLowerCase();
@@ -352,19 +378,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
     : {};
   const turnstileToken = asString(payload?.turnstile_token);
 
-  if (!email) return json(400, { ok: false, error: { code: "email_required" } }, cors.headers);
-  if (!company) return json(400, { ok: false, error: { code: "company_required" } }, cors.headers);
+  if (!email) return json(400, { ok: false, error: { code: "email_required" } }, responseHeaders);
+  if (!company) return json(400, { ok: false, error: { code: "company_required" } }, responseHeaders);
 
   const origin = cors.origin;
   // objectives:allow LOCALHOST Justification: local-only fallback client IP is required when Docker loopback strips forwarded IP headers during isolated QA.
   const clientIp = readClientIp(req) || (cors.localContext ? "127.0.0.1" : "");
   if (!clientIp) {
-    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, responseHeaders);
   }
   const effectiveIpHashSalt =
     MARKETING_IP_HASH_SALT || (cors.localContext ? LOCAL_MARKETING_IP_HASH_SALT : "");
   if (!effectiveIpHashSalt) {
-    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, responseHeaders);
   }
   const ipHash = await sha256Hex(`${effectiveIpHashSalt}:${clientIp}`);
 
@@ -374,7 +400,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (turnstileToken) {
     if (!effectiveTurnstileSecret) {
-      return json(500, { ok: false, error: { code: "turnstile_secret_missing" } }, cors.headers);
+      return json(500, { ok: false, error: { code: "turnstile_secret_missing" } }, responseHeaders);
     }
     try {
       const res = await verifyMarketingTurnstile({
@@ -385,11 +411,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
         clientIp,
       });
       if (res.success && turnstileHostnameFailure(res.hostname, origin)) {
-        return json(400, { ok: false, error: { code: "turnstile_invalid" } }, cors.headers);
+        return json(400, { ok: false, error: { code: "turnstile_invalid" } }, responseHeaders);
       }
       turnstileVerified = res.success;
     } catch {
-      return json(502, { ok: false, error: { code: "turnstile_verify_failed" } }, cors.headers);
+      return json(502, { ok: false, error: { code: "turnstile_verify_failed" } }, responseHeaders);
     }
   }
 
@@ -415,14 +441,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
       p_turnstile_verified: turnstileVerified,
     }, { serviceOnly: true });
   } catch {
-    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
-    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+    logIntakeFailure("intake_rpc");
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, responseHeaders);
   }
 
   const rpcResponse = leadRpc.response;
   const rpcBody = leadRpc.body;
   if (!rpcResponse.ok || !rpcBody) {
-    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
+    logIntakeFailure("intake_rpc");
     return json(
       500,
       {
@@ -432,31 +458,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
           rpc_status: rpcResponse.status,
         },
       },
-      cors.headers,
+      responseHeaders,
     );
   }
 
   if (typeof rpcBody !== "object" || rpcBody === null || Array.isArray(rpcBody)) {
-    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
-    return json(500, { ok: false, error: { code: "rpc_failed" } }, cors.headers);
+    logIntakeFailure("intake_rpc");
+    return json(500, { ok: false, error: { code: "rpc_failed" } }, responseHeaders);
   }
 
   const bodyObj = rpcBody as JsonRecord;
   if (bodyObj.ok === false) {
     const err = bodyObj.error;
     const code = err && typeof err === "object" && "code" in err ? asString((err as any).code) : "";
-    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
+    logIntakeFailure("intake_rpc");
     const status = mapRpcErrorToStatus(code);
     return json(
       status,
       { ok: false, error: code ? { code } : {} },
-      cors.headers,
+      responseHeaders,
     );
   }
 
   if (bodyObj.ok !== true) {
-    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
-    return json(500, { ok: false, error: { code: "rpc_failed" } }, cors.headers);
+    logIntakeFailure("intake_rpc");
+    return json(500, { ok: false, error: { code: "rpc_failed" } }, responseHeaders);
   }
 
   // A match may belong to another submitter: return only an opaque reference without internal workflow IDs.
@@ -465,9 +491,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ? asString(bodyObj.attempt_id) || crypto.randomUUID()
     : asString(bodyObj.id);
   if (!publicId) {
-    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
-    return json(500, { ok: false, error: { code: "rpc_failed" } }, cors.headers);
+    logIntakeFailure("intake_rpc");
+    return json(500, { ok: false, error: { code: "rpc_failed" } }, responseHeaders);
   }
 
-  return json(200, { ok: true, id: publicId }, cors.headers);
+  return json(200, { ok: true, id: publicId }, responseHeaders);
 });

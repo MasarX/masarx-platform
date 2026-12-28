@@ -172,6 +172,40 @@ describe("edge shared logging helpers", () => {
     expect(JSON.stringify(record)).not.toContain(personalValue);
   });
 
+  test("redactLogValue strips health details, identity keys, inline emails, Basic auth, and kv secrets while keeping IDs and flags", () => {
+    const shipmentId = "550e8400-e29b-41d4-a716-446655440000";
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const redacted = shared.redactLogValue({
+      shipment_id: shipmentId,
+      trace_id: traceId,
+      has_health_notes: true,
+      service_health: "ok",
+      health_status: "chronic_condition",
+      medical_notes: "private medical note",
+      diagnosis: "private diagnosis",
+      national_id: "1029384756",
+      iban: "SA0380000000608010167519",
+      note: "Contact driver@example.test Basic dXNlcjpwYXNz password=supersecret",
+    });
+
+    expect(redacted).toEqual({
+      shipment_id: shipmentId,
+      trace_id: traceId,
+      has_health_notes: true,
+      service_health: "ok",
+      health_status: "[redacted]",
+      medical_notes: "[redacted]",
+      diagnosis: "[redacted]",
+      national_id: "[redacted]",
+      iban: "[redacted]",
+      note: "Contact [redacted] Basic [redacted] password=[redacted]",
+    });
+    const serialized = JSON.stringify(redacted);
+    expect(serialized).not.toContain("driver@example.test");
+    expect(serialized).not.toContain("chronic_condition");
+    expect(serialized).not.toContain("supersecret");
+  });
+
   test("buildErrorEnvelope normalizes fallback values", () => {
     const envelope = shared.buildErrorEnvelope({
       status: NaN,

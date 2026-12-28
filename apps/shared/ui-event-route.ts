@@ -22,7 +22,23 @@ const MAX_EVENT_MESSAGE_LENGTH = 8_000;
 const MAX_META_STRING_LENGTH = 1_000;
 
 const SENSITIVE_KEY_PATTERN =
-  /^(authorization|cookie|set-cookie|x-api-key|api[_-]?key|password|secret|client[_-]?secret|service[_-]?role[_-]?key|supabase[_-]?(?:secret[_-]?key|service[_-]?role[_-]?key)|token|signature|private[_-]?key|access[_-]?token|refresh[_-]?token|session|id[_-]?token|auth)$/i;
+  /(?:authorization|cookie|set-cookie|x-api-key|api[_-]?key|api[_-]?secret|service[_-]?role[_-]?key|supabase[_-]?(?:secret[_-]?key|service[_-]?role[_-]?key)|password|passcode|secret|token|signature|private[_-]?key|session|(?:^|[_-])(?:auth|email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history)|stack|component[_-]?stack)(?:$|[_-]))/i;
+const UUID_VALUE_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TRACE_ID_VALUE_PATTERN = /^[0-9a-f]{32}$/i;
+const BEARER_OR_BASIC_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=._-]+/gi;
+const KV_SECRET_PATTERN =
+  /(^|[^a-z0-9_-])((?:["']?)(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|(?:[a-z0-9]+[_-])*(?:api[_-]?key|password|secret|token|signature|private[_-]?key))["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/gi;
+const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const PHONE_PATTERN =
+  /(?:^|[^\w-])((?:\+|00)\d[\d\s().-]{6,16}\d|\b05[\d\s-]{7,10}\d\b)(?=$|[^\w-])/g;
+
+const isSensitiveMetaKey = (key: string) => {
+  const lower = key.trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.startsWith("has_") || lower.startsWith("has-")) return false;
+  return SENSITIVE_KEY_PATTERN.test(lower);
+};
 
 const resolveLimit = (value: string | undefined, fallback: number) => {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -49,18 +65,29 @@ const normalizeRequestId = (value: string | null | undefined): string | undefine
     : trimmed;
 };
 
-const redactEventString = (value: string) => value.replace(
-  /\b([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\b/g,
-  (match, partOne, partTwo, partThree) => {
-    const looksLikeJwt = String(partOne).startsWith("eyJ") || (
-      match.length >= 50 &&
-      String(partOne).length >= 8 &&
-      String(partTwo).length >= 8 &&
-      String(partThree).length >= 8
-    );
-    return looksLikeJwt ? "[redacted]" : match;
+const redactEventString = (value: string) => {
+  const trimmed = value.trim();
+  if (UUID_VALUE_PATTERN.test(trimmed) || TRACE_ID_VALUE_PATTERN.test(trimmed)) {
+    return value;
   }
-);
+  return value
+    .replace(BEARER_OR_BASIC_PATTERN, "$1 [redacted]")
+    .replace(KV_SECRET_PATTERN, "$1$2[redacted]")
+    .replace(
+      /\b([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\b/g,
+      (match, partOne, partTwo, partThree) => {
+        const looksLikeJwt = String(partOne).startsWith("eyJ") || (
+          match.length >= 50 &&
+          String(partOne).length >= 8 &&
+          String(partTwo).length >= 8 &&
+          String(partThree).length >= 8
+        );
+        return looksLikeJwt ? "[redacted]" : match;
+      }
+    )
+    .replace(EMAIL_PATTERN, "[redacted]")
+    .replace(PHONE_PATTERN, (match, phone: string) => match.replace(phone, "[redacted]"));
+};
 
 const trimStringValue = (value: unknown, maxLength: number) => {
   if (typeof value !== "string") return undefined;
@@ -120,7 +147,7 @@ export const sanitizeEventMetadata = (value: unknown, depth = 0): unknown => {
         out._redacted = "[truncated]";
         break;
       }
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
+      if (isSensitiveMetaKey(key)) {
         out[key] = "[redacted]";
         emitted += 1;
         continue;

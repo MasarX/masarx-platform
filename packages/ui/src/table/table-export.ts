@@ -2,6 +2,7 @@
 import * as React from "react";
 import { formatResourceValue } from "../resource-utils";
 import { downloadBlob } from "../file-download";
+import { reportClientError } from "../reporting";
 import { buildExcelExportBlob } from "../tabular-file";
 import {
   buildCsv,
@@ -85,7 +86,10 @@ export function useTableExport({
       });
       downloadBlob(blob, excelExportName);
     } catch (error) {
-      console.error("Excel export failed", error);
+      reportClientError(
+        error instanceof Error ? error : new Error("Excel export failed"),
+        { context: "table.export.excel", includeDetails: false }
+      );
     } finally {
       setExcelExporting(false);
     }

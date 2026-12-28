@@ -307,8 +307,68 @@ describe('api-ingress-worker resolveIngress', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('deprecation')).toBe('true');
       expect(res.headers.get('x-masarx-deprecated-auth')).toBe('path-token');
+      expect(res.headers.get('x-correlation-id')).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      );
+      expect(res.headers.get('traceparent')).toMatch(
+        /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i
+      );
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('returns structured 502 with trace headers, CORS, and ID-only log when upstream fetch throws', async () => {
+    const env = baseEnv();
+    env.CORS_ALLOW_ORIGIN = 'https://rzyxrumpgwjnwngjrgkiqkkt.example.invalid';
+    const cid = '550e8400-e29b-41d4-a716-446655440502';
+
+    const originalFetch = globalThis.fetch;
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    globalThis.fetch = jest.fn(async () => {
+      throw new Error('connect ECONNREFUSED upstream secret-token-leak');
+    });
+    try {
+      const req = new Request('https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook', {
+        method: 'POST',
+        headers: {
+          origin: 'https://rzyxrumpgwjnwngjrgkiqkkt.example.invalid',
+          'x-webhook-token': 'raw-secret-token',
+          'x-correlation-id': cid,
+        },
+      });
+
+      const res = await workerFetch(req, env);
+      expect(res.status).toBe(502);
+      expect(res.headers.get('access-control-allow-origin')).toBe(
+        'https://rzyxrumpgwjnwngjrgkiqkkt.example.invalid'
+      );
+      expect(res.headers.get('x-correlation-id')).toBe(cid);
+      expect(res.headers.get('traceparent')).toMatch(
+        new RegExp(`^00-${cid.replaceAll('-', '')}-[0-9a-f]{16}-01$`, 'i')
+      );
+      const body = await res.json();
+      expect(body).toEqual({
+        error: 'Upstream unavailable.',
+        correlation_id: cid,
+      });
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logLine = String(errorSpy.mock.calls[0][0]);
+      const parsed = JSON.parse(logLine);
+      expect(parsed).toMatchObject({
+        level: 'error',
+        event: 'ingress.upstream.failed',
+        service: 'masarx-api-ingress-worker',
+        correlation_id: cid,
+        trace_id: cid.replaceAll('-', ''),
+        error_type: 'upstream_fetch_failed',
+      });
+      expect(logLine).not.toContain('raw-secret-token');
+      expect(logLine).not.toContain('secret-token-leak');
+    } finally {
+      globalThis.fetch = originalFetch;
+      errorSpy.mockRestore();
     }
   });
 });

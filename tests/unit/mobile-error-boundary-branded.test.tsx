@@ -3,16 +3,43 @@ import { join } from "node:path";
 import {
   classifyError,
   MobileErrorBoundary,
+  resolveMobileErrorFallbackCopy,
   type ErrorCategory,
 } from "../../apps/fieldops/src/mobile-error-boundary";
+import { getFieldOpsStrings } from "../../apps/fieldops/src/i18n";
 
-test("uses catalog text for the error fallback and retry button", () => {
+test("uses catalog text and active locale RTL styling for the error fallback and retry button", () => {
   const source = readFileSync(join(__dirname, "../../apps/fieldops/App.tsx"), "utf8");
-  const fallback = source.match(/testID="mobile-error-boundary">([\s\S]*?)<\/MobileErrorBoundary>/)?.[1];
+  const fallback = source.match(/<MobileErrorBoundary([\s\S]*?)<\/MobileErrorBoundary>/)?.[1];
 
-  expect(fallback).toContain(": bootErrorStrings.unknown.title}");
-  expect(fallback).toContain(": bootErrorStrings.unknown.body}");
-  expect(fallback).toContain(">{bootErrorStrings.tryAgain}</Text>");
+  expect(fallback).toContain("resolveMobileErrorFallbackCopy(category, activeErrorBoundaryLocale)");
+  expect(fallback).toContain("{copy.title}");
+  expect(fallback).toContain("{copy.body}");
+  expect(fallback).toContain("{copy.tryAgain}");
+  expect(fallback).toContain('writingDirection: "rtl"');
+});
+
+test.each<[ErrorCategory, "en" | "ar"]>([
+  ["offline", "en"],
+  ["permission", "en"],
+  ["server", "en"],
+  ["unknown", "en"],
+  ["offline", "ar"],
+  ["permission", "ar"],
+  ["server", "ar"],
+  ["unknown", "ar"],
+])("resolves safe localized EN/AR fallback copy for %s (%s)", (category, locale) => {
+  const catalog = getFieldOpsStrings(locale).errorBoundary;
+  const copy = resolveMobileErrorFallbackCopy(category, locale);
+
+  expect(copy.locale).toBe(locale);
+  expect(copy.isRtl).toBe(locale === "ar");
+  expect(copy.tryAgain).toBe(catalog.tryAgain);
+  expect(copy.title).toBe(catalog[category].title);
+  expect(copy.body).toBe(category === "offline" ? catalog.offline.recoveryHint : catalog[category].body);
+  if (category === "server") {
+    expect(copy.body).not.toBe(catalog.unknown.body);
+  }
 });
 
 test.each<[unknown, ErrorCategory]>([

@@ -61,9 +61,12 @@ export const resolveSupabaseUrl = (configuredUrl) => {
 const LOG_SENSITIVE_KEY_PATTERN =
   /(authorization|cookie|set-cookie|x-api-key|api[_-]?key|password|secret|token|signature|private[_-]?key)/i;
 const LOG_PRIVATE_DATA_KEY_PATTERN =
-  /^(?:.*(?:name|email|phone|address|contact|payload|headers|body|path|url)|query[_-]?(?:string|params)|content[_-]?type|rpc[_-]?error|error[_-]?stack)$/i;
+  /(?:^(?:.*(?:name|email|phone|address|contact|payload|headers|body|path|url)|query[_-]?(?:string|params)|content[_-]?type|rpc[_-]?error|error[_-]?stack)$|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
 const LOG_JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
-const LOG_BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._-]+\b/gi;
+const LOG_BEARER_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=._-]+\b/gi;
+const LOG_EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const LOG_KV_SECRET_PATTERN =
+  /(^|[^a-z0-9_-])((?:["']?)(?:authorization|cookie|set-cookie|x-api-key|(?:[a-z0-9]+[_-])*(?:api[_-]?key|password|secret|token|signature|private[_-]?key))["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/gi;
 const INGRESS_SECRET_QUERY_PATTERN =
   /(^|[?&])(token|auth_token|api_key|apikey|secret|signature|hmac|x_signature|x-signature|x-hub-signature|x-hub-signature-256|key|password|credential)=([^&#\s]*)/gi;
 const INGRESS_FORWARDED_PATH_HEADERS = new Set([
@@ -142,9 +145,15 @@ export const redactIngressForwardedHeaders = (headers = {}) => {
 
 const redactStringForLog = (value) => {
   if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (UUID_CANONICAL_PATTERN.test(trimmed) || TRACEPARENT_TRACE_ID_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
   return redactIngressSecretText(value)
-    .replace(LOG_BEARER_PATTERN, "Bearer [redacted]")
-    .replace(LOG_JWT_PATTERN, "[redacted_jwt]");
+    .replace(LOG_BEARER_PATTERN, "$1 [redacted]")
+    .replace(LOG_KV_SECRET_PATTERN, "$1$2[redacted]")
+    .replace(LOG_JWT_PATTERN, "[redacted_jwt]")
+    .replace(LOG_EMAIL_PATTERN, "[redacted]");
 };
 
 export const redactLogValue = (value, maxDepth = 6) => {
@@ -163,7 +172,8 @@ export const redactLogValue = (value, maxDepth = 6) => {
     if (typeof current === "object") {
       const out = {};
       for (const [key, rawValue] of Object.entries(current)) {
-        if (LOG_SENSITIVE_KEY_PATTERN.test(key) || LOG_PRIVATE_DATA_KEY_PATTERN.test(key)) {
+        const isBooleanFlagKey = /^has[_-]/i.test(key) && typeof rawValue === "boolean";
+        if (!isBooleanFlagKey && (LOG_SENSITIVE_KEY_PATTERN.test(key) || LOG_PRIVATE_DATA_KEY_PATTERN.test(key))) {
           out[key] = "[redacted]";
         } else {
           out[key] = walk(rawValue, depth + 1);
