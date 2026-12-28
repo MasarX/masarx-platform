@@ -315,7 +315,9 @@ describe('DispatchModule lifecycle wiring', () => {
       return el!;
     });
     expect(await within(drawer).findByText('Shipment context unavailable')).toBeInTheDocument();
-    expect(within(drawer).getByText('This section could not load. Try again or reload the page.')).toBeInTheDocument();
+    expect(
+      within(drawer).getByText('This section could not load. Try again or reload the page.'),
+    ).toBeInTheDocument();
     expect(within(drawer).queryByRole('tab', { name: 'Timeline' })).not.toBeInTheDocument();
   });
 
