@@ -31,13 +31,13 @@ function live(status, extra = {}) {
   };
 }
 
-function sessionBody(liveDelivery) {
+function sessionBody(liveDelivery, status = 'out_for_delivery') {
   return {
     ok: true,
     tracking: {
       shipment: {
         tracking_number: 'MX-1',
-        status: 'out_for_delivery',
+        status,
         promised_window_start_at: '2026-11-24T10:00:00Z',
         promised_window_end_at: '2026-11-24T14:00:00Z',
       },
@@ -247,6 +247,52 @@ test('polls every minute and pauses while the tab is hidden', async () => {
   await flush();
   // The last fetch is older than a minute, so the page refreshes at once.
   expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+async function waitMinutes(minutes) {
+  for (let i = 0; i < minutes; i += 1) {
+    await jest.advanceTimersByTimeAsync(60000);
+    await flush();
+  }
+}
+
+const sessionRequests = (fetchMock) => fetchMock.mock.calls.filter(([url]) => /\/session$/.test(url)).length;
+
+test.each(['delivered', 'cancelled', 'returned', 'return_to_origin'])(
+  'a %s shipment is read once and never polled, even after the tab is shown again',
+  async (status) => {
+    const { fetchMock, q } = await loadTrackingPage({ responses: [sessionBody(null, status)] });
+    expect(q().hidden).toBe(true);
+    await waitMinutes(10);
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitMinutes(1);
+    expect(sessionRequests(fetchMock)).toBe(1);
+  }
+);
+
+test('polling stops once the courier delivers', async () => {
+  const { fetchMock, q } = await loadTrackingPage({
+    responses: [sessionBody(live('too_far')), sessionBody(null, 'delivered')],
+  });
+  expect(q().hidden).toBe(false);
+  await waitMinutes(1);
+  expect(q().hidden).toBe(true);
+  await waitMinutes(9);
+  expect(sessionRequests(fetchMock)).toBe(2);
+});
+
+test('a shipment still on its way keeps polling and shows the card when the courier sets out', async () => {
+  const { fetchMock, q } = await loadTrackingPage({
+    responses: [sessionBody(null, 'in_transit'), sessionBody(null, 'in_transit'), sessionBody(live('too_far'))],
+  });
+  await waitMinutes(1);
+  expect(q().hidden).toBe(true);
+  await waitMinutes(1);
+  expect(q().hidden).toBe(false);
+  expect(sessionRequests(fetchMock)).toBe(3);
 });
 
 test('does not re-render an unchanged ETA in its live region', async () => {

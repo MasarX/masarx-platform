@@ -53,7 +53,7 @@ test("loader Enter clears the native input and keeps focus for the next label wi
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
-test("the active parcel sheet accepts a wedge scan and refuses empty, busy and closing submissions", () => {
+test("the active parcel sheet accepts a wedge burst while busy and refuses empty or closing submissions", () => {
   const onBarcode = jest.fn();
   const sheet = (visible: boolean, busy: boolean) => React.createElement(MobileV2StopParcelScanSheet, {
     theme, visible, busy, platform: "android", modes: ["scanner"], reasons: [],
@@ -66,8 +66,12 @@ test("the active parcel sheet accepts a wedge scan and refuses empty, busy and c
   expect(onBarcode.mock.calls).toEqual([["Mx\u001d01", "scanner", undefined]]);
   view.rerender(sheet(true, true));
   scan(input, "MX-BUSY");
+  expect(onBarcode.mock.calls).toEqual([
+    ["Mx\u001d01", "scanner", undefined],
+    ["MX-BUSY", "scanner", undefined],
+  ]);
   view.rerender(sheet(false, false));
   expect(screen.getByTestId("mobile-v2-stop-scan-scanner-input")).toBe(input);
   scan(input, "MX-CLOSED");
-  expect(onBarcode).toHaveBeenCalledTimes(1);
+  expect(onBarcode).toHaveBeenCalledTimes(2);
 });

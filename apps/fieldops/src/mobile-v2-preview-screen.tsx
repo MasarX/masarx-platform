@@ -165,6 +165,7 @@ import {
   resolveMobileV2PodFailReasonLabel,
   parseMobileV2PodPolicy,
   resolveMobileV2PodPolicyForStop,
+  type MobileV2PodMethod,
 } from "./mobile-v2-pod-policy";
 import {
   MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY,
@@ -225,7 +226,10 @@ import {
   buildMobileV2LoaderReadbackScans,
   isMobileV2LoaderReadbackScanEntry,
 } from "./mobile-v2-loader-readback";
-import { createMobileV2LoaderBarcodeScanEntry } from "./mobile-v2-loader-scan-input";
+import {
+  createMobileV2LoaderBarcodeScanEntry,
+  createMobileV2LoaderScanIndex,
+} from "./mobile-v2-loader-scan-input";
 import {
   buildMobileV2StartLoaderSessionInput,
   type MobileV2ActiveLoaderSession,
@@ -590,6 +594,14 @@ import {
 
 import type { KeyValueStore } from "@masarx/mobile-core";
 import {
+  createPendingEvidence,
+  drainPendingEvidence,
+  encodeEvidenceBytes,
+  type EvidenceScope,
+  type EvidenceTransport,
+  type PendingEvidence,
+} from "./mobile-pending-evidence";
+import {
   MobileV2IncidentSheet,
   resolveMobileV2IncidentTypesState,
   type MobileV2IncidentType,
@@ -647,6 +659,10 @@ import {
   type FieldOpsStrings,
 } from "./i18n";
 import { mobileV2RouteLoadScanFailureMessage } from "./mobile-route-load-refusal";
+import {
+  createFieldOpsScanLookup,
+  createFieldOpsScanPipeline,
+} from "./mobile-scan-pipeline";
 
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
@@ -1119,6 +1135,26 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // the visible route run even after this stop becomes terminal.
   // #600: live mode starts with no stop; only the showcase opens the demo stop.
   const [activeStopId, setActiveStopId] = React.useState<string>(isShowcase ? SAMPLE_STOP.id : "");
+  const podEvidence = React.useMemo(
+    () => props.incidentCacheStore === undefined || props.incidentCacheStore === null
+      ? null
+      : createPendingEvidence(props.incidentCacheStore),
+    [props.incidentCacheStore],
+  );
+  const podEvidenceScope = React.useMemo<EvidenceScope | null>(() => {
+    const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+    const actorId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+    if (organizationId === null || actorId === null || !isMobileV2PersistedUuid(activeStopId)) return null;
+    return {
+      organizationId,
+      actorId,
+      subjectId: activeStopId,
+      commandKey: "artifact_capture",
+      bucket: MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET,
+      registrationRpc: "register_mobile_artifact_v1",
+      storagePathPrefix: `${organizationId}/pod/${activeStopId}/`,
+    };
+  }, [activeStopId, mobileRpc.policyContext]);
   const activeStopTaskId = isMobileV2PersistedUuid(activeStopId)
     ? `stop:${activeStopId}`
     : activeStopId;
@@ -1474,6 +1510,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [loaderScans, setLoaderScans] = React.useState<MobileV2LoaderScanEntry[]>(
     () => (isShowcase ? ([...MOBILE_V2_PREVIEW_LOADER_SCANS] as MobileV2LoaderScanEntry[]) : []),
   );
+  // Scanner-wedge events arrive faster than React can commit 200 individual
+  // renders. Keep duplicate detection in memory and use functional updates so
+  // every event is ordered without a disk/network operation in the hot path.
+  const loaderScanIndexRef = React.useRef<Set<string>>(new Set());
+  React.useEffect(() => {
+    loaderScanIndexRef.current = new Set(createMobileV2LoaderScanIndex(loaderScans));
+  }, [loaderScans]);
   const [activeLoaderSession, setActiveLoaderSession] = React.useState<MobileV2ActiveLoaderSession | null>(null);
   const [loaderSessionMutating, setLoaderSessionMutating] = React.useState(false);
   const [loaderSessionErrorCode, setLoaderSessionErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
@@ -2000,6 +2043,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [stopScanBusy, setStopScanBusy] = React.useState(false);
   const [stopScanStatus, setStopScanStatus] = React.useState<MobileV2StopParcelScanStatus | null>(null);
   const stopScanInFlight = React.useRef(false);
+  const stopScanPipelineRef = React.useRef<{
+    readonly key: string;
+    readonly pipeline: ReturnType<typeof createFieldOpsScanPipeline>;
+  } | null>(null);
   // #678: set while the sheet scans a pickup's parcels instead of the active stop's.
   const [stopScanPickup, setStopScanPickup] = React.useState<{
     readonly id: string;
@@ -2010,7 +2057,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     mode: MobileScanEntryMode,
     reasonCode?: string,
   ): Promise<void> => {
-    if (stopScanInFlight.current) return;
+    if (stopScanPickup !== null && stopScanInFlight.current) return;
     const copy = strings.stopScan;
     if (registeredDeviceId === null) {
       setStopScanStatus({ tone: "error", text: copy.needsDevice });
@@ -2036,6 +2083,85 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       setStopScanStatus({ tone: "error", text: copy.needsStop });
       return;
     }
+
+    // A stop scan is accepted synchronously into a tenant-bound in-memory
+    // index. Its RPC/readback and owner-scoped SQLite outbox write run from a
+    // deferred batch, so a scanner wedge can deliver a 200-label burst without
+    // waiting on disk or network for each key event.
+    if (pickup === null) {
+      const tenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id") ?? "";
+      // Query data can briefly retain the previous stop while navigation is
+      // settling. Fall back to the existing server path until the readback is
+      // for this active stop, never index stale parcels under a new task.
+      if (tenantId && liveStop.id === activeStopId) {
+        const pipelineKey = `${tenantId}:${activeStopId}:${activeStopTaskId}`;
+        if (stopScanPipelineRef.current?.key !== pipelineKey) {
+          const lookup = createFieldOpsScanLookup(
+            liveStop.parcels
+              .filter((parcel) => parcel.code.trim() !== "")
+              .map((parcel) => ({
+                tenantId,
+                barcode: parcel.code,
+                parcelId: parcel.id,
+                stopId: activeStopTaskId,
+              })),
+          );
+          stopScanPipelineRef.current = {
+            key: pipelineKey,
+            pipeline: createFieldOpsScanPipeline({
+              tenantId,
+              lookup,
+              initialBarcodes: liveStop.parcels.filter((parcel) => parcel.status === "scanned").map((parcel) => parcel.code),
+              persistence: {
+                persistBatch: async (events) => {
+                  if (stopScanPipelineRef.current?.key === pipelineKey) setStopScanBusy(true);
+                  try {
+                    for (const event of events) {
+                      const eventArgs = event.payload.args as { readonly p_scan: Record<string, unknown> };
+                      const eventMode = event.payload.mode as MobileScanEntryMode;
+                      const outcome = await submitMobileV2StopParcelScan({
+                        args: eventArgs,
+                        record: recordStopParcelScanMutation.mutateAsync,
+                        refetchStop: stopDetailRpc.refetch,
+                        isRetryable: isRetryableRpcError,
+                      });
+                      emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode: eventMode });
+                      if (stopScanPipelineRef.current?.key === pipelineKey) {
+                        setStopScanStatus(
+                          outcome.kind === "confirmed"
+                            ? { tone: "success", text: copy.confirmed.replace("{code}", () => event.barcode) }
+                            : outcome.kind === "unconfirmed"
+                              ? { tone: "info", text: copy.notConfirmed }
+                              : outcome.kind === "queued"
+                                ? { tone: "info", text: copy.queued }
+                                : { tone: "error", text: copy.refused },
+                        );
+                      }
+                    }
+                  } finally {
+                    if (stopScanPipelineRef.current?.key === pipelineKey) setStopScanBusy(false);
+                  }
+                },
+              },
+            }),
+          };
+        }
+        const result = stopScanPipelineRef.current.pipeline.accept({
+          id: String(args.p_scan.idempotency_key ?? ""),
+          barcode,
+          payload: { args, mode },
+        });
+        if (result.kind === "unknown") {
+          setStopScanStatus({ tone: "error", text: copy.refused });
+        } else if (result.kind === "duplicate") {
+          setStopScanStatus({ tone: "info", text: copy.notConfirmed });
+        } else {
+          setStopScanBusy(true);
+        }
+        return;
+      }
+    }
+
     stopScanInFlight.current = true;
     setStopScanBusy(true);
     try {
@@ -2078,9 +2204,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     }
   }, [
     activeRouteDepartureOpsSessionId,
+    activeStopId,
     activeStopTaskId,
     ctx.locale,
+    liveStop.parcels,
     livePickups,
+    mobileRpc.policyContext,
     pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
     registeredDeviceId,
@@ -2762,7 +2891,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         setToast({ id: `out-${Date.now()}`, message: strings.login.signedOutPreview, kind: "warning" });
         return;
       }
-      void Promise.resolve(props.onSignOut()).catch(() => {
+      void Promise.resolve(podEvidence?.invalidate()).then(() => props.onSignOut?.()).catch(() => {
         // The driver is still signed in: say so and offer the same sign-out again.
         confirmMobileV2Action({
           title: strings.confirm.signOutFailedTitle,
@@ -2781,7 +2910,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       destructive: true,
       onConfirm: runSignOut,
     });
-  }, [props, strings]);
+  }, [podEvidence, props, strings]);
 
   // B1 fix: manual sync REALLY drains the offline outbox in the native
   // shell (props.onManualSync replays queued mutations through the live
@@ -3187,6 +3316,70 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     [podPolicy, liveStop.proofChecklist],
   );
 
+  const podEvidenceTransport = React.useMemo<EvidenceTransport | null>(() => {
+    if (mobileRpc.supabase === null) return null;
+    return {
+      upload: async (record, bytes) => {
+        const result = await mobileRpc.supabase!.storage.from(record.bucket).upload(record.storageKey, bytes, {
+          contentType: record.mimeType,
+          upsert: false,
+        });
+        if (result.error !== null) throw result.error;
+      },
+      register: async (record) => {
+        const result = await getMobileV2SupabaseSchemaClient(mobileRpc.supabase!, "api").rpc(
+          record.registrationRpc,
+          { p_artifact: record.payload },
+        );
+        if (result.error !== null) throw result.error;
+        const artifactId = resolveMobileV2ArtifactId(result.data);
+        if (artifactId === null) throw new Error("POD artifact registration did not return an artifact id.");
+        return artifactId;
+      },
+    };
+  }, [mobileRpc.supabase]);
+
+  const attachRecoveredPodEvidence = React.useCallback(async (
+    manager: ReturnType<typeof createPendingEvidence>,
+    scope: EvidenceScope,
+  ): Promise<void> => {
+    const records = await manager.list(scope);
+    const recovered = records
+      .filter((record) => record.phase === "registered" && typeof record.artifactId === "string")
+      .map((record) => ({
+        artifactId: record.artifactId!,
+        kind: record.kind,
+        method: (record.evidenceTag as MobileV2PodMethod | undefined) ?? null,
+        capturedAt: record.capturedAt,
+        storageKey: record.storageKey,
+      } satisfies MobileV2PodCapturedArtifact));
+    if (recovered.length === 0) return;
+    setPodCapturedArtifactsByStopId((current) => {
+      const existing = current.get(activeStopId) ?? EMPTY_MOBILE_V2_POD_ARTIFACTS;
+      const ids = new Set(existing.map((artifact) => artifact.artifactId));
+      const merged = [...existing, ...recovered.filter((artifact) => !ids.has(artifact.artifactId))];
+      const next = new Map(current);
+      next.set(activeStopId, Object.freeze(merged));
+      return next;
+    });
+  }, [activeStopId]);
+
+  React.useEffect(() => {
+    if (podEvidence === null || podEvidenceScope === null || podEvidenceTransport === null || !online) return;
+    let active = true;
+    void drainPendingEvidence(podEvidence, podEvidenceScope, podEvidenceTransport, {
+      isOnline: () => active && online,
+    }).then(async () => {
+      if (!active) return;
+      await attachRecoveredPodEvidence(podEvidence, podEvidenceScope);
+    }).catch((error: unknown) => {
+      logDebugFailure("failed to drain POD evidence", error);
+    });
+    return () => {
+      active = false;
+    };
+  }, [attachRecoveredPodEvidence, online, podEvidence, podEvidenceScope, podEvidenceTransport]);
+
   const registerPodArtifact = React.useCallback(async (
     input: MobileV2PodArtifactCaptureInput,
   ): Promise<MobileV2PodCapturedArtifact> => {
@@ -3218,48 +3411,92 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       extension: input.extension,
       uniqueId: newIdempotencyKey(),
     });
-    const upload = await mobileRpc.supabase.storage.from(storageBucket).upload(storageKey, bytes, {
-      contentType: input.mimeType,
-      upsert: false,
-    });
-    if (upload.error !== null) throw upload.error;
-
-    const registerResult = await getMobileV2SupabaseSchemaClient(mobileRpc.supabase, "api").rpc("register_mobile_artifact_v1", {
-      p_artifact: {
-        organization_id: organizationId,
-        storage_bucket: storageBucket,
-        storage_key: storageKey,
-        mime_type: input.mimeType,
-        size_bytes: bytes.byteLength,
-        source_system: "fieldops_mobile_v2",
-        metadata: {
-          app: "fieldops",
-          surface: "mobile_v2_pod",
-          route_stop_id: activeStopId,
-          tracking: liveStop.id,
-          customer_name: liveStop.customerName,
-          proof_type: input.method,
-          artifact_kind: input.kind,
-          captured_at: capturedAt,
-          ...(location === null ? {} : { location }),
-          ...(input.metadata ?? {}),
-        },
+    const payload: Record<string, unknown> = {
+      organization_id: organizationId,
+      storage_bucket: storageBucket,
+      storage_key: storageKey,
+      mime_type: input.mimeType,
+      size_bytes: bytes.byteLength,
+      source_system: "fieldops_mobile_v2",
+      metadata: {
+        app: "fieldops",
+        surface: "mobile_v2_pod",
+        route_stop_id: activeStopId,
+        tracking: liveStop.id,
+        customer_name: liveStop.customerName,
+        proof_type: input.method,
+        artifact_kind: input.kind,
+        captured_at: capturedAt,
+        ...(location === null ? {} : { location }),
+        ...(input.metadata ?? {}),
       },
-    });
-    if (registerResult.error !== null) throw registerResult.error;
-    const artifactId = resolveMobileV2ArtifactId(registerResult.data);
-    if (artifactId === null) {
-      throw new Error("POD artifact registration did not return an artifact id.");
-    }
-    return {
-      artifactId,
-      kind: input.kind,
-      method: input.method,
-      capturedAt,
-      storageKey,
-      location,
     };
-  }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
+    try {
+      if (podEvidence !== null) {
+        if (podEvidenceScope === null || podEvidenceTransport === null) {
+          throw new Error("POD evidence actor context is missing.");
+        }
+        const record: PendingEvidence = {
+          id: storageKey,
+          kind: input.kind === "signature" ? "signature" : "photo",
+          storageKey,
+          bucket: storageBucket,
+          mimeType: input.mimeType,
+          capturedAt,
+          registrationRpc: podEvidenceScope.registrationRpc,
+          evidenceTag: input.method ?? undefined,
+          payload,
+          bytes: encodeEvidenceBytes(bytes),
+          phase: "pending",
+          attempts: 0,
+        };
+        await podEvidence.stage(podEvidenceScope, record, 8);
+        if (!online) throw new Error("pod_evidence_offline");
+        let settled: PendingEvidence;
+        try {
+          settled = await podEvidence.settle(podEvidenceScope, record.id, podEvidenceTransport);
+        } catch (error) {
+          void drainPendingEvidence(podEvidence, podEvidenceScope, podEvidenceTransport, {
+            isOnline: () => online,
+          }).then(() => attachRecoveredPodEvidence(podEvidence, podEvidenceScope)).catch(() => undefined);
+          throw error;
+        }
+        if (!settled.artifactId) throw new Error("POD artifact registration did not return an artifact id.");
+        return {
+          artifactId: settled.artifactId,
+          kind: input.kind,
+          method: input.method,
+          capturedAt,
+          storageKey,
+          location,
+        };
+      }
+      const upload = await mobileRpc.supabase.storage.from(storageBucket).upload(storageKey, bytes, {
+        contentType: input.mimeType,
+        upsert: false,
+      });
+      if (upload.error !== null) throw upload.error;
+
+      const registerResult = await getMobileV2SupabaseSchemaClient(mobileRpc.supabase, "api").rpc("register_mobile_artifact_v1", { p_artifact: payload });
+      if (registerResult.error !== null) throw registerResult.error;
+      const artifactId = resolveMobileV2ArtifactId(registerResult.data);
+      if (artifactId === null) {
+        throw new Error("POD artifact registration did not return an artifact id.");
+      }
+      return {
+        artifactId,
+        kind: input.kind,
+        method: input.method,
+        capturedAt,
+        storageKey,
+        location,
+      };
+    } finally {
+      // The capture is persisted by the server. Do not retain a full decoded
+      // image in the JS heap after upload or registration fails.
+      new Uint8Array(bytes).fill(0);
+    }
+  }, [activeStopId, attachRecoveredPodEvidence, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase, online, podEvidence, podEvidenceScope, podEvidenceTransport]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
     if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {
@@ -7085,6 +7322,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 barcode,
                 time: clock.format(new Date()),
                 existingScans: loaderScans,
+                scanIndex: loaderScanIndexRef.current,
                 action: effectiveAction,
                 mode: loaderMode,
               });
@@ -7104,10 +7342,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 });
                 return;
               }
-              setLoaderScans([...loaderScans, draft.entry]);
+              loaderScanIndexRef.current.add(draft.entry.code.trim().toUpperCase());
+              setLoaderScans((current) => [...current, draft.entry]);
             }}
             onUndoLast={() => {
-              setLoaderScans(loaderScans.slice(0, -1));
+              setLoaderScans((current) => {
+                const next = current.slice(0, -1);
+                loaderScanIndexRef.current = new Set(createMobileV2LoaderScanIndex(next));
+                return next;
+              });
             }}
             onSubmit={() => {
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
