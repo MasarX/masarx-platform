@@ -24,7 +24,7 @@ test.each([
   ['', ''],
   ['https://Tiles.Example.com/,https://tiles.example.com', 'https://Trusted.Example.com/path,https://trusted.example.com'],
   ['https://map.example.com,not-an-origin,http://localhost:3000', 'https://trusted.example.com,https://trusted.example.com/'],
-])('materializes FieldOps headers byte-for-byte through shared origin normalization', (mapTileOrigins, trustedExternalDataOrigins) => {
+])('materializes FieldOps headers byte-for-byte through shared origin normalization (%#)', (mapTileOrigins, trustedExternalDataOrigins) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-build-headers-'));
   const previous = {
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
