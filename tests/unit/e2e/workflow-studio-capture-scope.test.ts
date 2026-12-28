@@ -62,7 +62,7 @@ describe('Console Studio capture budgets', () => {
       'captures workflow flow and builder controls',
     ]);
     for (const body of cases.values()) {
-      expect(body.match(/test\.setTimeout\(300_000\)/g)).toHaveLength(1);
+      expect(body).not.toMatch(/test\.(?:setTimeout|slow)\(/);
       expect(body).toContain('openWorkflowConsole(page, evidencePath)');
       expect(body).toContain('openWorkflowTemplateStudioWithDisconnect');
     }

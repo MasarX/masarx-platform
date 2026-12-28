@@ -12,7 +12,6 @@ const demoContext = loadDemoContext();
 
 test.describe("portal workflow studio screenshots", () => {
   test("captures workflow templates and studio pages", async ({ page }) => {
-    test.setTimeout(300_000);
     const evidenceGroup = "ui-workflow-studio";
     const evidencePath = (...segments: string[]) =>
       resolveEvidencePath(evidenceGroup, ...segments);

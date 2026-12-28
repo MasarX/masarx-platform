@@ -1,5 +1,5 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
-import { decodeJwtPayload, logStructured, parseRequestBody, readEnv, toResponseBody } from "./_shared/mod.mjs";
+import { decodeJwtPayload, logStructured, parseRequestBody, readClientIp, readEnv, toResponseBody } from "./_shared/mod.mjs";
 import { selectRpcAuthAttempts } from "./rpc-auth.mjs";
 import {
   LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
@@ -217,23 +217,6 @@ const sha256Hex = async (value: string): Promise<string> => {
   const input = new TextEncoder().encode(value);
   const hash = await crypto.subtle.digest("SHA-256", input);
   return decodeHex(hash);
-};
-
-const readClientIp = (req: Request): string => {
-  const candidates = [
-    req.headers.get("cf-connecting-ip"),
-    req.headers.get("x-real-ip"),
-    req.headers.get("x-forwarded-for"),
-  ]
-    .filter(Boolean)
-    .map((v) => String(v));
-
-  for (const headerValue of candidates) {
-    const first = headerValue.split(",")[0]?.trim() ?? "";
-    if (first) return first;
-  }
-
-  return "";
 };
 
 const asOptionalUrl = (value: unknown): string | null => {

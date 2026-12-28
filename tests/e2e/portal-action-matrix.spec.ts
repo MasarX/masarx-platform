@@ -35,7 +35,6 @@ test.describe("portal action stats matrix", () => {
 
   for (const user of portalUsers) {
     test(`portal action stats align for ${user.email}`, async ({ page }) => {
-      test.setTimeout(600_000);
       await runWithRuntimeErrors(
         page,
         { label: `portal action matrix ${user.email}` },

@@ -58,7 +58,6 @@ test.describe("portal workflow studio smoke", () => {
   });
 
   test("loads workflow studio and operation library", async ({ page }) => {
-    test.slow();
     if (!demoContext.available) {
       test.skip(true, demoContext.reason ?? "Demo accounts missing.");
     }
