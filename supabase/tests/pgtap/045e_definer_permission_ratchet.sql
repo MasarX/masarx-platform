@@ -79,6 +79,8 @@ CREATE TEMP TABLE definer_permission_no_check (
 );
 
 INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('public.support_message_is_customer_facing_v1(text,text)',
+   'RLS helper derives the caller organization from the authenticated session and reads only customer-facing lookup metadata; no organization ID is accepted from the caller.'),
   ('api.check_my_plan_entitlement_v1(text)',
    'Says only whether the plan of the caller''s own organization allows one entitlement.'),
   ('public.current_user_org_id()',
