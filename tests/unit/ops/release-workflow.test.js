@@ -67,14 +67,23 @@ describe('release workflow contract', () => {
     expect(pack.run).toContain('build_vercel portal');
     expect(pack.run).toContain('tar --sort=name --mtime=\'@0\' --owner=0 --group=0 --numeric-owner');
     expect(pack.run).toContain('npm run build:landing');
-    expect(manifest.run).toContain('sha256sum masarx-release.tar.gz builds/*.tar.gz > SHA256SUMS');
+    expect(manifest.run).toContain('sha256sum masarx-release.tar.gz builds/*.tar.gz builds/fieldops.aab > SHA256SUMS');
+    expect(manifest.run).toContain("builds.mobile.aab = { file: 'builds/fieldops.aab', sha256: digestOf('builds/fieldops.aab') }");
+    expect(workflow.jobs['build-bundle'].needs).toContain('android-sign');
+    expect(workflow.jobs['build-bundle'].if).toContain("needs.android-sign.result == 'success'");
     const mobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Attach the signed FieldOps mobile artifact for this commit');
     expect(mobile.uses).toContain('actions/download-artifact@');
     expect(mobile.with.name).toContain('fieldops-android-ci-');
     const verifyMobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Verify the signed FieldOps mobile artifact for this commit');
+    expect(verifyMobile.env.SIGNED_MOBILE_ARTIFACT).toBe('${{ needs.android-sign.outputs.artifact }}');
     expect(verifyMobile.run).toContain('apksigner');
+    expect(verifyMobile.run).toContain('jarsigner -verify -strict "$aab"');
+    expect(verifyMobile.run).toContain('fieldops.aab');
+    expect(verifyMobile.run).toContain('aab_sha256');
     expect(verifyMobile.run).toContain('receipt.json');
     expect(verifyMobile.run).not.toContain(':app:assembleRelease');
+    const uploadBundle = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Upload immutable release bundle');
+    expect(uploadBundle.with.path).toContain('${{ runner.temp }}/release/builds/fieldops.aab');
   });
 });
 
@@ -260,6 +269,7 @@ describe('Release bundle promotion and rollback', () => {
   test.each([
     'valid', 'changed archive', 'changed checksum', 'missing checksum', 'missing archive', 'another commit in the manifest',
     'another digest in the manifest', 'another commit in the archive', 'invalid attestation',
+    'missing mobile AAB', 'changed mobile AAB', 'missing mobile AAB in manifest',
   ])('release, staging and rollback verification with %s', state => {
     const release = path.join(directory, 'release');
     const source = path.join(directory, 'source');
@@ -280,6 +290,12 @@ describe('Release bundle promotion and rollback', () => {
       fs.writeFileSync(path.join(release, file), `fixture ${surface} bytes`);
       return [surface, { file, sha256: createHash('sha256').update(fs.readFileSync(path.join(release, file))).digest('hex') }];
     }));
+    const aabFile = 'builds/fieldops.aab';
+    fs.writeFileSync(path.join(release, aabFile), 'fixture fieldops aab bytes');
+    const aabDigest = createHash('sha256').update(fs.readFileSync(path.join(release, aabFile))).digest('hex');
+    if (state !== 'missing mobile AAB in manifest') {
+      builds.mobile.aab = { file: aabFile, sha256: aabDigest };
+    }
     fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
       commit: state === 'another commit in the manifest' ? 'b'.repeat(40) : commit, ref: 'refs/heads/main',
       bundle: { sha256: state === 'another digest in the manifest' ? 'c'.repeat(64) : digest }, builds,
@@ -287,15 +303,19 @@ describe('Release bundle promotion and rollback', () => {
     fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({ schema: 1, commit, builds }));
     if (state === 'changed archive') fs.appendFileSync(archive, 'changed');
     if (state === 'missing archive') fs.rmSync(archive);
+    if (state === 'changed mobile AAB') fs.appendFileSync(path.join(release, aabFile), 'tampered');
+    if (state === 'missing mobile AAB') fs.rmSync(path.join(release, aabFile));
     if (state !== 'missing checksum') {
       const sourceDigest = state === 'changed checksum' ? 'c'.repeat(64) : digest;
       fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${sourceDigest}  masarx-release.tar.gz\n` +
-        surfaces.map(surface => `${builds[surface].sha256}  ${builds[surface].file}`).join('\n') + '\n');
+        surfaces.map(surface => `${builds[surface].sha256}  ${builds[surface].file}`).join('\n') +
+        `\n${aabDigest}  ${aabFile}\n`);
     }
     const env = { ATTESTED: String(state !== 'invalid attestation'), GITHUB_SHA: commit, RELEASE_SHA: commit };
     expect(verification['working-directory']).toBe('release');
     expect(shell(attestation + verification.run, env, release).status === 0).toBe(state === 'valid');
-    expect(shell(attestation + rollback, env, release).status === 0).toBe(state === 'valid');
+    const rollbackValid = state === 'valid' || state === 'missing mobile AAB in manifest';
+    expect(shell(attestation + rollback, env, release).status === 0).toBe(rollbackValid);
     if (state === 'valid') expect(fs.readFileSync(path.join(release, 'github-output'), 'utf8')).toBe(`digest=${digest}\n`);
   });
 

@@ -65,15 +65,15 @@ The deep security check writes its audit artifacts to the runner temporary direc
 
 ### Post-deploy health and rollback
 
-The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) after every publisher. If a publisher or a health check fails, the job fails and restores every surface it can. Staging runs [`stg-health.cjs`](scripts/deploy/stg-health.cjs) in each publishing job; it blocks the release and does not roll back. For unified multi-surface readiness, fast smoke verification, and automatic rollback (owner-gated in `prod`), use [`post-deploy-verify.cjs`](scripts/deploy/post-deploy-verify.cjs).
+The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) after every publisher. If a publisher or a health check fails, the job fails and restores every surface it can. Staging runs [`stg-health.cjs`](scripts/deploy/stg-health.cjs) in each publishing job and automatically runs `stg-rollback` (`stg-health.cjs rollback`) on any staging deploy or post-deploy smoke failure, blocking qualification and restoring every restorable surface to its previous verified version.
 
-| Surface | Health check | Automatic rollback |
-| --- | --- | --- |
-| Console, Portal | `/healthz` returns 200 with `ok: true` (503 if unconfigured); Portal `/` returns a page and Console optionally validates legacy redirect | Previous Vercel alias |
-| Console V2 | `/healthz` returns 200 with `ok: true` (503 if bindings missing) and `/` returns a page | Previous Worker version |
-| Ingress | `/healthz` returns 200 with `ok: true`; it returns 503 without an upstream or rewrite rules | Previous Worker version and cron schedules |
-| Landing | `/healthz` returns 200 with `ok: true` and `/` returns a page | Previous Pages production deployment (`prod` only, owner-approved); `dev`/`stg` use archive restore below |
-| Database, Edge Functions | `/auth/v1/health` plus the Edge smoke | None; roll forward |
+| Surface | Health check | Automatic DEV rollback | Automatic STG rollback |
+| --- | --- | --- | --- |
+| Console, Portal | `/` returns a page | Previous Vercel alias | Immutable preview URL (`unchanged`) |
+| Console V2 | `/` returns a page | Previous Worker version | Previous Worker version |
+| Ingress | `/healthz` returns 200 with `ok: true`; it returns 503 without an upstream or rewrite rules | Previous Worker version and cron schedules | Previous Worker version and cron schedules |
+| Landing | `/` returns a page | None; use the archive steps below | None; use the archive steps below |
+| Database, Edge Functions | `/auth/v1/health` plus the Edge smoke | None; roll forward | None; roll forward (`stg-wipe` clears staging data) |
 
 The job summary lists each surface's rollback outcome:
 
