@@ -136,7 +136,7 @@ test('accepts successful producer reruns while retaining run, workflow and SHA p
     assert(provenanceMatches({ ...context, run_attempt: '2' }, context));
     assert(!provenanceMatches({ ...context, run_attempt: '3' }, context));
     assert(!provenanceMatches({ ...context, run_attempt: '2', tested_sha: 'd'.repeat(40) }, context));
-    for (const attempt of ['0', '-1', 'not-an-attempt']) {
+    for (const attempt of ['0', '-1', 'not-an-attempt', 2, ['2']]) {
       assert(!provenanceMatches({ ...context, run_attempt: attempt }, context), `accepted invalid attempt ${attempt}`);
     }
     assert(!provenanceMatches({ ...context, run_attempt: '2' }, context, { latestAttempt: '1' }));

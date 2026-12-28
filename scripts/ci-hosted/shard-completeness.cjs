@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 
-const validRunAttempt = value => /^[1-9]\d*$/.test(String(value));
+const validRunAttempt = value => typeof value === 'string' && /^[1-9]\d*$/.test(value);
 
 // A GitHub Actions rerun keeps the same run ID, workflow and checkout SHA while
 // incrementing run_attempt. A producer rerun can therefore be newer than the

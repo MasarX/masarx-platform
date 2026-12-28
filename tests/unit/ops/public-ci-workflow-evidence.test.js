@@ -292,6 +292,12 @@ describe('public CI workflow contract', () => {
       expect(verify(shards, inventory, '2', { UNIT_SHARDS: '{}' }).status).toBe(1);
       const later = { ...JSON.parse(ui_shard_1), provenance: { ...provenance('ui', '1'), run_attempt: '2' } };
       expect(verify({ ...shards, ui_shard_1: JSON.stringify(later) }, inventory, '2').status).toBe(0);
+      const rerunSelector = {
+        ...selector,
+        provenance: JSON.stringify({ ...provenance('append-only'), run_attempt: '2' }),
+        pr_pin_attempt: '2',
+      };
+      expect(verify(shards, inventory, '2', { SELECTOR: JSON.stringify(rerunSelector) }).status).toBe(0);
       const future = { ...later, provenance: { ...later.provenance, run_attempt: '3' } };
       expect(verify({ ...shards, ui_shard_1: JSON.stringify(future) }, inventory, '2').status).toBe(1);
       const mismatchedRerun = { ...later, provenance: { ...later.provenance, run_id: '2' } };
