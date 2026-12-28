@@ -180,7 +180,7 @@ describe('public CI workflow contract', () => {
     expect(unit.outputs.jest_2).toBeUndefined();
     expect(ui.outputs.jest_2).toBe("${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}");
     const verify = gate.steps.find(step => step.run === 'node scripts/ci-hosted/test-selection-guard.cjs --verify-pr');
-    expect(verify.if).toBe("${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}");
+    expect(verify.if).toBe("${{ !cancelled() && steps.complete_producers.outcome == 'success' && steps.verdict-checkout.outcome == 'success' }}");
     expect(verify['continue-on-error']).toBeUndefined();
     expect(verify.env).toEqual({
       SELECTOR: '${{ toJSON(needs.append-only.outputs) }}',

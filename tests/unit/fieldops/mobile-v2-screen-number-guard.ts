@@ -48,6 +48,9 @@ const BARE_LENGTH = /^[\w.?!]+\.length$/;
 const ID_NAME = /^(?:key|testID|nativeID|id|code|tracking|trackingNumber|barcode|reference|ref)$|(?:Id|Code)$/;
 const ID_PREFIX = /^[A-Z][A-Z0-9]*-(?:[A-Z0-9]+-)*$/;
 const ID_SUFFIX = /^[-A-Z0-9]*$/;
+// FieldOps scan IDs are machine keys. Their lowercase namespace is deliberate
+// and must remain distinct from user-facing labels.
+const MACHINE_ID_PREFIX = /^fieldops-scan-$/;
 const GEOMETRY_ATTRIBUTE = /^(?:style|viewBox|d|points|transform|strokeDasharray)$/;
 const SVG_PATH_START = /^[MmLlHhVvCcSsQqTtAaZz]\s*$/;
 const SVG_PATH_TEXT = /^[\sMmLlHhVvCcSsQqTtAaZz0-9.,-]*$/;
@@ -208,9 +211,19 @@ function stopsAtTemplate(template: ts.TemplateExpression): boolean {
   const tails = template.templateSpans.map((span) => span.literal.text);
   return (URL_SCHEME.test(head) && [head, ...tails].every((literal) => !/\s/.test(literal)))
     || (ID_PREFIX.test(head) && tails.every((literal) => ID_SUFFIX.test(literal)))
+    || (MACHINE_ID_PREFIX.test(head) && tails.every((literal) => ID_SUFFIX.test(literal)))
+    || isErrorMessageTemplate(template)
     || (SVG_PATH_START.test(head) && tails.length >= 2 && /^[\s,]/.test(tails[0]!)
       && [head, ...tails].every((literal) => SVG_PATH_TEXT.test(literal)))
     || (/^<(?:svg|path)\b/.test(head) && [head, ...tails].every((literal) => !literal.includes("<text")));
+}
+
+function isErrorMessageTemplate(template: ts.TemplateExpression): boolean {
+  const owner = template.parent;
+  if (!ts.isNewExpression(owner) && !ts.isCallExpression(owner)) return false;
+  if (owner.arguments[0] !== template) return false;
+  const callee = owner.expression;
+  return ts.isIdentifier(callee) && callee.text === "Error";
 }
 
 function isUrlMessage(template: ts.TemplateExpression, span: ts.Node): boolean {
@@ -1156,6 +1169,7 @@ const PASSING = [
   "<View key={`${props.done}`} testID={`row-${props.done}`} style={{ width: `${props.done}%` }} />;",
   'props.label.replace("{n}", () => format(props.done));',
   "const row = { id: `stop-${props.done}` };",
+  "const machineId = `fieldops-scan-${props.done}`;",
   "<Text>{props.children}</Text>;",
   "<View key={String(props.done)} testID={String(props.done)} id={String(props.done)} />;",
   "const item = { id: String(props.done), key: String(props.done) };",
@@ -1201,6 +1215,7 @@ const PASSING = [
   'declare function logDebugFailure(label: string, message: string, namespace: string): void; logDebugFailure("x", `${props.left ?? "?"}`, "ns");',
   "console.info(`${props.done} stops`);",
   "declare function addBreadcrumb(message: string): void; addBreadcrumb(`${props.done} stops`);",
+  "throw new Error(`batch rejected at ${props.done}`);",
   'const hourClock = props.done > 0 ? null : new Intl.DateTimeFormat("en", { hour: "numeric" }); const hourPart = hourClock?.formatToParts(0).find((p) => p.type === "hour"); const localHour = hourPart ? Number(hourPart.value) : null;',
   // #1850: JsonRecord property writes and reads used only in machine sinks.
   "const logRec: JsonRecord = {}; logRec.note = String(props.done); console.info(logRec.note);",

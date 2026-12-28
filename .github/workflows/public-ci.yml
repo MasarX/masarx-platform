@@ -1546,6 +1546,7 @@ jobs:
       VERDICT_BASE: ${{ needs.append-only.outputs.pr_base }}
     steps:
       - name: Require the complete producer set
+        id: complete_producers
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           PGTAP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}
@@ -1797,7 +1798,7 @@ jobs:
             [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
           done
       - name: Verify logical partitions using the pinned base
-        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.complete_producers.outcome == 'success' && steps.verdict-checkout.outcome == 'success' }}
         env:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
