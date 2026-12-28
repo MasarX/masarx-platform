@@ -2736,7 +2736,7 @@ jobs:
       LANDING_TENANT_SIGNUP_ENDPOINT: /__tenant-signup
       LANDING_ENABLE_INTAKE_MOCKS: '1'
       DATABASE_REQUESTED: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true') }}
-      FULL_CI_REQUESTED: ${{ github.event_name != 'pull_request' }}
+      FULL_CI_REQUESTED: *full-ci
       DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}

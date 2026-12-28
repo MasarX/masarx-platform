@@ -79,6 +79,7 @@ function checkUiShards(inventory, shards) {
 }
 
 function selfCheck() {
+  assertMainWorkflowContract();
   checkUiShards(['a', 'b'], [['a'], ['b']]);
   assert.throws(() => checkUiShards(['a', 'b'], [['a'], ['a']]), /overlapping/);
   assert.throws(() => checkUiShards(['a', 'b', 'c'], [['a'], ['b']]), /missing/);
@@ -119,6 +120,12 @@ function selfCheck() {
 function workflow(name) {
   const { parse } = require('yaml');
   return parse(fs.readFileSync('.github/workflows/' + name + '.yml', 'utf8'));
+}
+
+function assertMainWorkflowContract(main = workflow('main')) {
+  assert.equal(main.on?.pull_request, undefined, 'main.yml must not define a pull_request trigger');
+  assert.equal(main.jobs?.['ci-gate']?.env?.FULL_CI_REQUESTED, 'true',
+    'ci-gate must require FULL_CI_REQUESTED to be true');
 }
 
 function ciStep(workflow, job, command, gate) {
@@ -355,6 +362,7 @@ function jestInventory(lane, files, shards, listJest, base) {
 
 function ciCoverage(files, quarantine) {
   const main = workflow('main');
+  assertMainWorkflowContract(main);
   // Hosted CI is the producer set its gate requires. The other lanes run their own browser commands.
   const ci = { jobs: Object.fromEntries(['ci-gate', ...main.jobs['ci-gate'].needs].map(id => [id, main.jobs[id]])) };
   const covered = new Set();
@@ -568,7 +576,7 @@ function ciCoverage(files, quarantine) {
   for (const entry of hostedQaCoverage(ci, readJson('package.json').scripts)) covered.add(entry);
 
   const databaseResult = ciStep(ci, 'ci-gate', 'node scripts/ci-hosted/database-result.cjs');
-  const fullCiExpression = "${{ github.event_name != 'pull_request' }}";
+  const fullCiExpression = 'true';
   if (ci.jobs['ci-gate']?.env?.FULL_CI_REQUESTED !== fullCiExpression ||
       databaseResult.env?.HOSTED_INTEGRATION_REQUIRED !== '${{ env.FULL_CI_REQUESTED }}') {
     throw new Error('CI gate does not require hosted integration coverage');
@@ -673,4 +681,7 @@ if (require.main === module) {
   }
 }
 
-module.exports = { jestInventory, checkPreviewLegs, checkTerminalLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };
+module.exports = {
+  jestInventory, checkPreviewLegs, checkTerminalLegs, playwrightCases, inventory, hostedQaCoverage,
+  coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory, assertMainWorkflowContract,
+};
