@@ -102,6 +102,7 @@ function resolveGitBase(ref = 'HEAD^1', { cwd = process.cwd(), read = execFileSy
     cwd,
     encoding: 'utf8',
     timeout: 15000,
+    stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();
   if (!/^[a-f0-9]{40}$/.test(out)) throw new Error(`Invalid git base resolved from ${ref}`);
   return out;

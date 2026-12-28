@@ -84,7 +84,7 @@ test('self-gate enables all checks on non-PR events except the selective main pu
   }
 });
 
-test('main push skips pure unit execution for workflow and CI configuration changes', () => {
+test('main push runs full contract lanes for workflow and CI configuration changes', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-push-ci-'));
   try {
     const git = setupRepo(tmp);
@@ -96,8 +96,8 @@ test('main push skips pure unit execution for workflow and CI configuration chan
     git(['commit', '-q', '-m', 'workflow-only change']);
 
     const res = evaluateSelfGate({ cwd: tmp, event: 'push', runnerTemp: tmp, withTia: true });
-    assert.equal(res.source, 'trusted_current_selector_ci_only');
-    assert.equal(res.unit, 'false');
+    assert.equal(res.source, 'trusted_current_selector_full_push');
+    assert.equal(res.unit, 'true');
     assert.equal(res.ui, 'true');
     assert.equal(res.console_v2_vitest, 'true');
     assert.equal(res.tia_mode, 'full');
@@ -110,7 +110,7 @@ test('main push skips pure unit execution for workflow and CI configuration chan
   }
 });
 
-test('main push selects affected unit tests for source changes', () => {
+test('main push runs full contract lanes for source changes', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-push-source-'));
   try {
     const git = setupRepo(tmp);
@@ -125,12 +125,12 @@ test('main push selects affected unit tests for source changes', () => {
     git(['commit', '-q', '-m', 'source change']);
 
     const res = evaluateSelfGate({ cwd: tmp, event: 'push', runnerTemp: tmp, withTia: true });
-    assert.equal(res.source, 'trusted_current_selector');
+    assert.equal(res.source, 'trusted_current_selector_full_push');
     assert.equal(res.unit, 'true');
     assert.equal(res.ui, 'true');
     assert.equal(res.console_v2_vitest, 'true');
-    assert.equal(res.tia_mode, 'tia');
-    assert.equal(res.affected_unit_tests, 'tests/unit/calc.test.js');
+    assert.equal(res.tia_mode, 'full');
+    assert.equal(res.affected_unit_tests, '');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

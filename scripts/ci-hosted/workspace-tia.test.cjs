@@ -452,6 +452,7 @@ test('fail-open selector unit test covers unreadable diffs, missing bases, and u
       { cwd: tmp, env: scrubbedLocalEnv(), encoding: 'utf8' },
     );
     assert.equal(cliMissingBase.status, 0);
+    assert.doesNotMatch(cliMissingBase.stderr, /fatal: Needed a single revision/);
     const cliResult = JSON.parse(cliMissingBase.stdout);
     assert.equal(cliResult.mode, 'full');
     assert.equal(cliResult.reason, 'changed_files_unavailable');
