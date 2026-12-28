@@ -37,6 +37,7 @@ type MobileClientParams = {
   getTraceContext?: () => MobileTraceContext;
   onRequestFailure?: (context: MobileRequestFailureContext) => void;
   onRequestTrace?: (event: MobileRequestTraceEvent) => void;
+  onSessionRevoked?: () => Promise<void> | void;
 };
 
 function toHex(n: number) {
@@ -126,11 +127,20 @@ function safeHeaders(input?: HeadersInit) {
   return headers;
 }
 
+function parseOrigin(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 function createMobileFetch(
   onRequestFailure?: (context: MobileRequestFailureContext) => void,
   getTraceContext: () => MobileTraceContext = createTraceContext,
   onRequestTrace?: (event: MobileRequestTraceEvent) => void,
-  onSessionRevoked?: (bearer: string | null) => void
+  onSessionRevoked?: (bearer: string) => void,
+  supabaseOrigin: string | null = null
 ) {
   return async (input: Request | URL | string, init: RequestInit = {}) => {
     const traceContext = getTraceContext();
@@ -192,9 +202,19 @@ function createMobileFetch(
         traceparent: traceContext.traceparent,
       });
     }
-    if (response.status === 401 && onSessionRevoked && /\/rest\/v1\//.test(requestUrl)) {
+    if (
+      response.status === 401 &&
+      onSessionRevoked &&
+      supabaseOrigin &&
+      requestUrl.startsWith(`${supabaseOrigin}/rest/v1/`)
+    ) {
       const body = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
-      if (body?.code === "PT401") onSessionRevoked(new Headers(init.headers).get("authorization"));
+      if (body && typeof body === "object" && !Array.isArray(body) && body.code === "PT401") {
+        const requestBearer = headers.get("authorization");
+        if (requestBearer && /^Bearer\s+\S+$/.test(requestBearer)) {
+          onSessionRevoked(requestBearer);
+        }
+      }
     }
 
     return response;
@@ -202,6 +222,8 @@ function createMobileFetch(
 }
 
 export function createMobileClient(params: MobileClientParams) {
+  const supabaseOrigin = parseOrigin(params.supabaseUrl);
+  let revokingBearer: string | null = null;
   const client: SupabaseClient<any, any, any, any, any> = createClient(params.supabaseUrl, params.supabaseAnonKey, {
     db: { schema: params.schema ?? "api" },
     auth: {
@@ -216,9 +238,26 @@ export function createMobileClient(params: MobileClientParams) {
       // The session was ended elsewhere. auth-js would keep it until the access token expires, so sign this device
       // out, unless it has moved on to another session since the request was sent.
       fetch: createMobileFetch(params.onRequestFailure, params.getTraceContext, params.onRequestTrace,
-        (bearer) => void client.auth.getSession().then(async ({ data }) => {
-          if (bearer === `Bearer ${data.session?.access_token}`) await client.auth.signOut({ scope: "local" });
-        }).catch(() => undefined)),
+        (bearer) => {
+          if (revokingBearer === bearer) return;
+          void client.auth.getSession().then(async ({ data }) => {
+            const activeToken = data.session?.access_token;
+            if (typeof activeToken !== "string" || activeToken.length === 0) return;
+            if (bearer !== `Bearer ${activeToken}` || revokingBearer === bearer) return;
+            revokingBearer = bearer;
+            try {
+              await params.onSessionRevoked?.();
+            } catch {
+              // Always finish local sign-out even if local cleanup partially fails.
+            } finally {
+              try {
+                await client.auth.signOut({ scope: "local" });
+              } finally {
+                if (revokingBearer === bearer) revokingBearer = null;
+              }
+            }
+          }).catch(() => undefined);
+        }, supabaseOrigin),
     },
   });
   return client;

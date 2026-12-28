@@ -31,7 +31,10 @@ import {
 } from './auth';
 import { isMfaRequired } from '@masarx/ui/auth-assurance';
 import { hasWildcardCapability } from './capabilities';
-import { clearAllExternalIntakeSourceTokens } from './external-intake-token-handoff';
+import {
+  clearAllExternalIntakeSourceTokens,
+  pruneExternalIntakeSourceTokensForOwner,
+} from './external-intake-token-handoff';
 import { removeUnownedSavedViews, savedViewKey } from './saved-view-key';
 import {
   assertValidUserAccessScope,
@@ -80,6 +83,23 @@ const ANONYMOUS_USER: User = {
 
 const EMPTY_SCOPE: Scope = {};
 const ACTIVE_TENANT_SCOPE_STORAGE_PREFIX = 'nzxmhryhtqlzoshjkyozkpup.example.invalidnsoleV2.activeTenantScope.';
+const IDENTITY_REFRESH_TIMEOUT_MS = 15_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => {
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        globalThis.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 function activeTenantScopeStorageKey(userId: Id): string {
   return `${ACTIVE_TENANT_SCOPE_STORAGE_PREFIX}${userId}`;
@@ -209,12 +229,38 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
   const authGeneration = useRef(0);
 
   /**
-   * Call before showing an identity. Another person or organization starts with empty caches and
-   * freshly mounted screens; a token refresh for the same ones changes nothing.
+   * Call before showing an identity. Another person, organization, support visit, or rights set
+   * starts with empty caches and freshly mounted screens; an unchanged refresh keeps them.
    */
   const claimCaches = useCallback(
-    (owner: { userId: Id; organizationId: Id } | null) => {
-      const next = owner && JSON.stringify([owner.userId, owner.organizationId]);
+    (
+      owner: {
+        userId: Id;
+        organizationId: Id;
+        supportSessionId?: string | null;
+        accessScopeType?: AccessScopeType;
+        accessScopeId?: Id | null;
+        capabilities?: readonly Capability[];
+      } | null,
+      options?: { preserveStoredTokens?: boolean },
+    ) => {
+      if (owner) {
+        pruneExternalIntakeSourceTokensForOwner({
+          user_id: owner.userId,
+          organization_id: owner.organizationId,
+        });
+      }
+      const sortedCapabilities = owner?.capabilities ? [...new Set(owner.capabilities)].sort() : [];
+      const next =
+        owner &&
+        JSON.stringify([
+          owner.userId,
+          owner.organizationId,
+          owner.supportSessionId ?? null,
+          owner.accessScopeType ?? null,
+          owner.accessScopeId ?? null,
+          sortedCapabilities,
+        ]);
       const previous = cacheOwner.current;
       if (previous === next) return;
       cacheOwner.current = next;
@@ -222,7 +268,9 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       void queryClient.cancelQueries();
       queryClient.clear();
       ds.resetConsoleLiveMetadata();
-      clearAllExternalIntakeSourceTokens();
+      if (!options?.preserveStoredTokens) {
+        clearAllExternalIntakeSourceTokens();
+      }
       setCacheEpoch((epoch) => epoch + 1);
     },
     [queryClient],
@@ -251,31 +299,69 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       return;
     }
 
-    setLiveIdentity((prev) => ({
-      ...prev,
-      authStatus: prev.authStatus === 'mfa_required' ? 'mfa_required' : 'loading',
-      authError: null,
-    }));
+    setLiveIdentity((prev) => {
+      if (prev.authStatus === 'authenticated' && prev.snapshot) {
+        return prev.authError === null ? prev : { ...prev, authError: null };
+      }
+      return {
+        ...prev,
+        authStatus: prev.authStatus === 'mfa_required' ? 'mfa_required' : 'loading',
+        authError: null,
+      };
+    });
 
     const generation = authGeneration.current;
+    const deadline = Date.now() + IDENTITY_REFRESH_TIMEOUT_MS;
+    const remainingMs = () => Math.max(0, deadline - Date.now());
     const run = (async () => {
       try {
-        const { data, error } = await client.auth.getSession();
+        const { data, error } = await withTimeout(
+          client.auth.getSession(),
+          remainingMs(),
+          'Timed out reading Console session',
+        );
         if (generation !== authGeneration.current) return;
         if (error) throw error;
-        // The first session can be read before the auth client reports it.
-        sessionUserId.current ??= data.session?.user?.id ?? null;
+        const nextSessionUserId = data.session?.user?.id ?? null;
+        if (
+          sessionUserId.current &&
+          nextSessionUserId &&
+          nextSessionUserId !== sessionUserId.current
+        ) {
+          sessionUserId.current = nextSessionUserId;
+          clearAllExternalIntakeSourceTokens();
+          claimCaches(null);
+          setLiveScopeOverride(null);
+          setLiveIdentity({ authStatus: 'loading', authError: null, snapshot: null });
+        } else {
+          // The first session can be read before the auth client reports it.
+          sessionUserId.current ??= nextSessionUserId;
+        }
         if (!data.session) {
           clearPersistedActiveTenantScopes();
           dropIdentity('unauthenticated');
           return;
         }
-        const snapshot = await hydrateConsoleIdentity();
+        const snapshot = await withTimeout(
+          hydrateConsoleIdentity(),
+          remainingMs(),
+          'Timed out hydrating Console session',
+        );
         if (generation !== authGeneration.current) return;
-        const scopeOverride = readPersistedActiveTenantScope(snapshot.user);
+        const scopeOverride = snapshot.supportSession
+          ? null
+          : readPersistedActiveTenantScope(snapshot.user);
+        const organizationId =
+          snapshot.supportSession?.organization_id ||
+          scopeOverride?.tenant?.id ||
+          snapshot.user.organization_id;
         claimCaches({
           userId: snapshot.user.id,
-          organizationId: scopeOverride?.tenant?.id ?? snapshot.user.organization_id,
+          organizationId,
+          supportSessionId: snapshot.supportSession?.id ?? null,
+          accessScopeType: snapshot.user.access_scope_type,
+          accessScopeId: snapshot.user.access_scope_id,
+          capabilities: snapshot.capabilities,
         });
         setLiveScopeOverride(scopeOverride);
         setLiveIdentity({
@@ -286,6 +372,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       } catch (error) {
         if (generation !== authGeneration.current) return;
         const needsMfa = isMfaRequired(error);
+        claimCaches(null, { preserveStoredTokens: true });
         setLiveScopeOverride(null);
         setLiveIdentity({
           authStatus: needsMfa ? 'mfa_required' : 'error',
@@ -394,6 +481,10 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           claimCaches({
             userId: user.id,
             organizationId: merged.tenant?.id ?? user.organization_id,
+            supportSessionId: snapshot?.supportSession?.id ?? null,
+            accessScopeType: user.access_scope_type,
+            accessScopeId: user.access_scope_id,
+            capabilities,
           });
           setLiveScopeOverride(merged);
         },
@@ -437,7 +528,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         user.access_scope_type === 'client' || user.access_scope_type === 'sender',
       currentScopeType: () => user.access_scope_type ?? 'tenant',
       currentScopeId: () => user.access_scope_id ?? null,
-      currentTenantId: () => user.organization_id ?? '',
+      currentTenantId: () => scope.tenant?.id ?? user.organization_id ?? '',
     };
   }, [tick, bump, mockValue, liveIdentity, liveScopeOverride, refreshSession, claimCaches]);
 

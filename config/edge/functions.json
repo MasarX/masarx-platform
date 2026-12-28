@@ -153,7 +153,7 @@
     "outbound-wake": {"excluded": "This relay dispatches work on POST. Other methods only return an empty acknowledgement."},
     "webhook-receiver": {"method": "POST", "status": 401, "field": "error", "value": "Missing Authorization bearer token"},
     "label-renderer": {"method": "POST", "status": 401, "field": "error", "value": "Missing or invalid Authorization token"},
-    "label-designer-assets": {"method": "POST", "status": 400, "field": "error.code", "value": "mode_required"},
+    "label-designer-assets": {"method": "POST", "status": 403, "field": "error.code", "value": "auth_required"},
     "organization-profile": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
     "support-case-files": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
     "ui-resource-download": {"method": "GET", "status": 401, "field": "error", "value": "Missing authorization token."},

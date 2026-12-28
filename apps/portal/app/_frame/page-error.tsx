@@ -15,9 +15,15 @@ type Props = { error: Error & { digest?: string }; reset: () => void };
 export function PageError({ error, reset }: Props) {
   const t = useTranslations("portal.frame.states");
   const router = useRouter();
+  const safeReference = resolveRequestIdFromDigest(error.digest);
   React.useEffect(() => {
-    reportClientError(error, { context: "AppErrorPage", digest: error.digest, requestId: resolveRequestIdFromDigest(error.digest) });
-  }, [error]);
+    reportClientError(error, {
+      context: "AppErrorPage",
+      digest: safeReference,
+      requestId: safeReference,
+      includeDetails: false,
+    });
+  }, [error, safeReference]);
   if (isAccessRefusalUiError(error)) return <NoAccess />;
   return (
     <PageState
@@ -39,9 +45,9 @@ export function PageError({ error, reset }: Props) {
       }
     >
       <p>{t("error.text")}</p>
-      {error.digest ? (
+      {safeReference ? (
         <p className="mt-2 text-xs text-ui-subtle">
-          {t("error.reference")} <bdi className="font-mono">{error.digest}</bdi>
+          {t("error.reference")} <bdi className="font-mono">{safeReference}</bdi>
         </p>
       ) : null}
     </PageState>

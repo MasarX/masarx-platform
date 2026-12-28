@@ -6,6 +6,7 @@ import { StatusText } from "./mobile-status-announcement";
 import {
   buildMobileV2DriverApplicationFollowUp,
   formatMobileV2DriverApplicationStatusCopy,
+  isDriverApplicationRateLimitedError,
   readMobileV2DriverApplicationStatus,
   submitMobileV2DriverSignup,
   type MobileV2DriverApplicationFollowUp,
@@ -155,12 +156,28 @@ export function MobileV2DriverSignupFlow(
           selectedRoleIds,
         },
       });
-      const readback = result.applicationStatusToken ? await readStatus(result.applicationStatusToken) : null;
       setSignupResult(result);
-      setApplicationStatus(readback);
       setStep("profile");
-    } catch {
-      setErrorMessage(copy.submitFailed);
+      if (result.applicationStatusToken) {
+        try {
+          setApplicationStatus(await readStatus(result.applicationStatusToken));
+        } catch (statusError) {
+          setApplicationStatus(null);
+          if (isDriverApplicationRateLimitedError(statusError)) {
+            setErrorMessage(copy.statusRateLimited);
+          } else {
+            setErrorMessage(copy.statusFailed);
+          }
+        }
+      } else {
+        setApplicationStatus(null);
+      }
+    } catch (error) {
+      if (isDriverApplicationRateLimitedError(error)) {
+        setErrorMessage(copy.statusRateLimited);
+      } else {
+        setErrorMessage(copy.submitFailed);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -168,13 +185,17 @@ export function MobileV2DriverSignupFlow(
 
   const handleCheckStatus = async () => {
     const token = signupResult?.applicationStatusToken;
-    if (!token || checkingStatus) return;
+    if (!token || checkingStatus || submitting) return;
     setCheckingStatus(true);
     setErrorMessage(null);
     try {
       setApplicationStatus(await readStatus(token));
-    } catch {
-      setErrorMessage(copy.statusFailed);
+    } catch (error) {
+      if (isDriverApplicationRateLimitedError(error)) {
+        setErrorMessage(copy.statusRateLimited);
+      } else {
+        setErrorMessage(copy.statusFailed);
+      }
     } finally {
       setCheckingStatus(false);
     }
@@ -447,11 +468,11 @@ export function MobileV2DriverSignupFlow(
                   size="lg"
                   full
                   iconRight="refresh"
-                  disabled={checkingStatus}
+                  disabled={checkingStatus || submitting}
                   onPress={handleCheckStatus}
                   accessibilityLabel={copy.checkStatusA11y}
                 >
-                  {checkingStatus ? copy.checkingStatus : copy.checkStatus}
+                  {checkingStatus || submitting ? copy.checkingStatus : copy.checkStatus}
                 </FxButton>
               ) : null}
             </FxCol>

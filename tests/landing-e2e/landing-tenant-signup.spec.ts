@@ -184,18 +184,21 @@ test.describe("landing tenant signup intake", () => {
     await expect(page.locator("[data-tenant-signup-status]")).toContainText("رقم المرجع: tsr-arabic-long");
   });
 
-  test("deduped tenant signup still shows the backend request reference", async ({ page }) => {
+  test("repeat tenant signup shows neutral under-review status with the backend request reference", async ({ page }) => {
     await patchRuntimeConfig(page, {
       tenantSignupEndpoint: LANDING_TENANT_SIGNUP_ENDPOINT_MOCK,
       turnstileSiteKey: "",
     });
-    await page.route(LANDING_TENANT_SIGNUP_ROUTE, routePayload({ ok: true, deduped: true, request_id: "tsr-deduped" }, 200));
+    await page.route(
+      LANDING_TENANT_SIGNUP_ROUTE,
+      routePayload({ ok: true, status: "pending", queue_status: "pending", request_id: "tsr-deduped" }, 200),
+    );
 
     await page.goto("/?motion=off");
     await fillTenantSignupForm(page);
     await page.locator("[data-contact-form]").locator("[data-tenant-signup-submit]").click();
 
-    await expect(page.locator("[data-tenant-signup-status]")).toContainText("already received");
+    await expect(page.locator("[data-tenant-signup-status]")).toContainText("under review");
     await expect(page.locator("[data-tenant-signup-status]")).toContainText("Reference: tsr-deduped");
   });
 

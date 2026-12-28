@@ -273,6 +273,7 @@ runIfEdge('marketing-lead-intake edge (E2E)', () => {
       const first = await postLead(request);
       expect(first.status).toBe(200);
       expect(first.body).toMatchObject({ ok: true });
+      expect(typeof first.body.id).toBe('string');
       await expect(artifactCounts(email)).resolves.toEqual({
         leadCount: 1,
         workflowCount: 1,
@@ -281,7 +282,10 @@ runIfEdge('marketing-lead-intake edge (E2E)', () => {
 
       const second = await postLead(request);
       expect(second.status).toBe(200);
-      expect(second.body).toMatchObject({ ok: true, deduped: true });
+      expect(second.body).toMatchObject({ ok: true });
+      expect(second.body).not.toHaveProperty('deduped');
+      expect(typeof second.body.id).toBe('string');
+      expect(second.body.id).not.toBe(first.body.id);
       await expect(artifactCounts(email)).resolves.toEqual({
         leadCount: 1,
         workflowCount: 1,

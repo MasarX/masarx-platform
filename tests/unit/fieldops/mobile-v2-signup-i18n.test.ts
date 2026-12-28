@@ -525,6 +525,72 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
       if (assertNoLatin) {
         expect(untranslatedLatin(["REQ-9910"])).toEqual([]);
       }
+
+      mockReadStatus.mockRejectedValueOnce(Object.assign(new Error("Too many requests"), { code: "rate_limited", status: 429 }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: copy.checkStatusA11y }));
+      });
+      expect(collectVisibleAndAccessibleText().join(" ")).toContain(copy.statusRateLimited);
     },
   );
+
+  test.each([
+    ["en-SA", EN_STRINGS, false],
+    ["ar-SA", AR_STRINGS, true],
+  ] as const)(
+    "keeps the applicant status token and shows wait guidance when initial status read after signup returns 429 in %s",
+    async (locale, strings, assertNoLatin) => {
+      const copy = strings.driverSignupFlow;
+      mockSubmitSignup.mockResolvedValueOnce({
+        id: "REQ-4290",
+        status: "pending",
+        deduped: false,
+        dedupeReason: "",
+        applicationStatusToken: "tok-keep-429",
+      });
+      mockReadStatus.mockRejectedValueOnce(Object.assign(new Error("Too many requests"), { code: "rate_limited", status: 429 }));
+
+      await completeSignupFlow(locale, assertNoLatin);
+      const joined = collectVisibleAndAccessibleText().join(" ");
+      expect(joined).toContain(copy.applicationSentTitle);
+      expect(joined).toContain(copy.statusRateLimited);
+      expect(screen.getByRole("button", { name: copy.checkStatusA11y })).toBeTruthy();
+
+      mockReadStatus.mockResolvedValueOnce(buildStatus({ status: "pending", applicationState: "pending_review" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: copy.checkStatusA11y }));
+      });
+      expect(mockReadStatus).toHaveBeenLastCalledWith(expect.objectContaining({ token: "tok-keep-429" }));
+    },
+  );
+
+  test("disables Check status while the initial post-signup status read is still in flight", async () => {
+    const copy = EN_STRINGS.driverSignupFlow;
+    mockSubmitSignup.mockResolvedValueOnce({
+      id: "REQ-INFLIGHT",
+      status: "pending",
+      deduped: false,
+      dedupeReason: "",
+      applicationStatusToken: "tok-inflight",
+    });
+
+    let resolveInitialRead: ((value: ReturnType<typeof buildStatus>) => void) | null = null;
+    mockReadStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitialRead = resolve;
+        }),
+    );
+
+    await completeSignupFlow("en-SA", false);
+    const checkBtn = screen.getByRole("button", { name: copy.checkStatusA11y }) as HTMLButtonElement;
+    expect(checkBtn.disabled).toBe(true);
+    fireEvent.click(checkBtn);
+    expect(mockReadStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveInitialRead?.(buildStatus({ status: "pending", applicationState: "pending_review" }));
+    });
+    expect((screen.getByRole("button", { name: copy.checkStatusA11y }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

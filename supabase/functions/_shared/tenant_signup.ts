@@ -348,6 +348,7 @@ type ApprovalParams = {
   requestId: string;
   reviewerUserId: string | null;
   correlationId?: string | null;
+  traceId?: string | null;
   decisionReason?: string | null;
   decisionMetadata?: JsonRecord;
   inviteRedirectOverride?: string | null;
@@ -423,9 +424,11 @@ export const approveTenantSignupRequest = async (
   if (error) {
     const correlationId = normalizeUuid(params.correlationId) ??
       resolveCorrelationId(undefined, request.id);
-    await recordFailureDiagnostic({
+    const diagnosticOutcome = await recordFailureDiagnostic({
       service: "tenant-signup",
       correlationId,
+      traceId: params.traceId ?? null,
+      entityIds: { request_id: request.id },
       recordKind: "tenant_signup_review_failure",
       write: () => params.serviceClient.rpc("tenant_signup_request_record_error_v1", {
         p_request_id: request.id,
@@ -441,6 +444,7 @@ export const approveTenantSignupRequest = async (
 
     return {
       ok: false,
+      diagnostic_persisted: diagnosticOutcome.persisted,
       error: {
         code: "review_apply_failed",
         message: error.message || "review_apply_failed",

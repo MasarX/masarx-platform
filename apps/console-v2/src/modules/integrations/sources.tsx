@@ -513,7 +513,7 @@ export function SourcesModule() {
   const drawer = useDrawer();
   const modal = useModal();
   const navigate = useConsoleNavigator();
-  const { scope } = useIdentity();
+  const { user, scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.WEBHOOKS_READ);
   const tenantId = scope.tenant?.id ?? null;
   const tenantListOpts = useMemo(
@@ -570,6 +570,8 @@ export function SourcesModule() {
       token,
       source_id: sourceId ?? null,
       source_name: sourceName,
+      user_id: user.id,
+      organization_id: currentTenantId(),
     });
     if (!stashed) {
       pushToast(t('integrationsSources.sourcesModule.tokenHandoffIsUnavailable'), 'warn');

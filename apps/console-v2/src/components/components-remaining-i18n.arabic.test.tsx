@@ -200,16 +200,24 @@ describe('ErrorBoundary EN/AR localization', () => {
     },
   );
 
-  it('isolates technical error messages in <bdi> and works outside I18nProvider in Arabic', () => {
+  it('isolates opaque error references in <bdi>, hides raw messages, and sets RTL outside I18nProvider in Arabic', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     localStorage.setItem('console-v2.locale', 'ar');
+    function ThrowWithRef(): never {
+      throw Object.assign(new Error('raw secret details Bearer xyz'), { correlation_id: 'ERR_SYNC_503' });
+    }
     const { container } = render(
       <ErrorBoundary>
-        <ThrowError message="ERR_SYNC_503" />
+        <ThrowWithRef />
       </ErrorBoundary>,
     );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('dir', 'rtl');
+    expect(alert).toHaveAttribute('lang', 'ar');
     expect(screen.getByText('حدث خطأ غير متوقع')).toBeInTheDocument();
+    expect(screen.getByText('حدث خطأ غير متوقع. تم إشعار الفريق المختص.')).toBeInTheDocument();
     expect(screen.getByText('ERR_SYNC_503').tagName).toBe('BDI');
+    expect(alert.textContent).not.toContain('raw secret details');
     expect(screen.getByRole('button', { name: 'حاول مرة أخرى' })).toBeInTheDocument();
     expect(findUntranslated(container)).toEqual([]);
   });

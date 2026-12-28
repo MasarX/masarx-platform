@@ -118,9 +118,24 @@ DECLARE
   v_bundle_error text;
   v_receipt_id bigint := current_setting('app.pgtap_poll_fixture_receipt')::bigint;
   v_ui_result jsonb;
+  v_call_run uuid := gen_random_uuid();
+  v_call_step uuid := gen_random_uuid();
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Workflow polling fixture', 'workflow-polling-' || v_org);
+  -- A renderer call has a run of the organization that made it, and only runs of that organization read the response.
+  PERFORM set_config('app.workflow_run_id', v_call_run::text, true);
+  INSERT INTO public.workflow_runs SELECT (jsonb_populate_record(r, jsonb_build_object('id', v_call_run, 'idempotency_key', NULL,
+      'context', jsonb_build_object('organization_id', v_org)))).*
+    FROM public.outbound_calls o JOIN public.workflow_run_steps s ON s.id = o.workflow_run_step_id JOIN public.workflow_runs r ON r.id = s.workflow_run_id
+   WHERE o.sql_request_id = v_receipt_id;
+  INSERT INTO public.workflow_run_steps SELECT (jsonb_populate_record(s, jsonb_build_object('id', v_call_step, 'workflow_run_id', v_call_run))).*
+    FROM public.outbound_calls o JOIN public.workflow_run_steps s ON s.id = o.workflow_run_step_id WHERE o.sql_request_id = v_receipt_id;
+  PERFORM set_config('app.workflow_run_step_id', v_call_step::text, true);
+  INSERT INTO public.outbound_calls SELECT (jsonb_populate_record(o, jsonb_build_object('id', gen_random_uuid(), 'workflow_run_step_id', v_call_step,
+      'sql_request_id', nextval('public.outbound_request_id_seq'), 'idempotency_key', NULL))).*
+    FROM public.outbound_calls o WHERE o.sql_request_id = v_receipt_id RETURNING sql_request_id INTO STRICT v_receipt_id;
+  PERFORM set_config('app.workflow_run_step_id', '', true);
   v_run.id := gen_random_uuid();
   v_run.metadata := '{}'::jsonb;
   v_step.id := gen_random_uuid();
@@ -135,7 +150,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   SET LOCAL ROLE service_role;
   v_print_status := (workflow_handlers.execute_label_print_execute_v1(v_step, v_run)).operation_result #>> '{execute,http_status}';
-  v_run.context := jsonb_build_object('label_print', jsonb_build_object(
+  v_run.context := jsonb_build_object('organization_id', v_org, 'label_print', jsonb_build_object(
     'organization_id', v_org, 'policy', '{"default_expires_seconds":60,"max_labels_per_bundle":10}'::jsonb,
     'fresh_generation_required', true, 'fresh_resolve_mode', 'workflow_scope_only',
     'ready', jsonb_build_array(jsonb_build_object('label_id', v_label, 'file_url', 'https://example.test/label.pdf')),

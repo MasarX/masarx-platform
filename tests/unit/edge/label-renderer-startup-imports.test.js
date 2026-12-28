@@ -240,7 +240,10 @@ describe('label renderer internal errors', () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: expectedClass } });
     expect(renderer.logStructured).toHaveBeenCalledWith('error', 'label_renderer.request_failed', {
-      service: 'label-renderer', error_type: expect.any(String),
+      service: 'label-renderer',
+      correlation_id: expect.any(String),
+      trace_id: expect.any(String),
+      error_type: expect.any(String),
     });
   });
 
@@ -562,9 +565,12 @@ describe('label renderer response privacy', () => {
     ['lost acknowledgement', 1],
     ['legacy database', 1],
   ])('reports failed job persistence when completion is %s', async (outcome, count) => {
+    const requestCorrelationId = '550e8400-e29b-41d4-a716-446655440606';
+    const requestTraceId = '11112222333344445555666677778888';
+    const shipmentId = '99990000-0000-4000-8000-000000000606';
     const started = '2026-01-01T00:00:00.123456Z';
     const leased = Array.from({ length: count }, (_, index) => ({
-      ...job, id: String(index), attempts: index + 1,
+      ...job, id: String(index), shipment_id: shipmentId, attempts: index + 1,
       last_attempt_at: started, lease_expires_at: '2026-01-01T00:02:00.123456Z',
     }));
     const complete = jest.fn();
@@ -595,7 +601,11 @@ describe('label renderer response privacy', () => {
     });
     const response = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        'x-correlation-id': requestCorrelationId,
+        traceparent: `00-${requestTraceId}-00f067aa0ba902b7-01`,
+      },
       body: JSON.stringify({ max_jobs: count }),
     }));
     const body = await response.json();
@@ -621,14 +631,62 @@ describe('label renderer response privacy', () => {
     expect(rpc.mock.calls.filter(([name]) => name === 'compose_label_payload')).toHaveLength(count);
     for (const item of leased) {
       expect(renderer.logStructured).toHaveBeenCalledWith('warn', 'label_renderer.complete_label_jobs_retry',
-        expect.objectContaining({ job_id: item.id, attempt: 1 }));
+        expect.objectContaining({
+          correlation_id: requestCorrelationId,
+          trace_id: requestTraceId,
+          job_id: item.id,
+          shipment_id: shipmentId,
+          attempt: 1,
+        }));
       if (!saved) {
         expect(renderer.logStructured).toHaveBeenCalledWith('error', 'label_renderer.complete_label_jobs_failed',
           expect.objectContaining({
-            job_id: item.id, attempt: 2, stage: 'complete_label_jobs',
+            correlation_id: requestCorrelationId,
+            trace_id: requestTraceId,
+            job_id: item.id,
+            shipment_id: shipmentId,
+            attempt: 2,
+            stage: 'complete_label_jobs',
           }));
       }
     }
+    expect(JSON.stringify(renderer.logStructured.mock.calls)).not.toContain(upstreamText);
+  });
+
+  test('logs structured diagnostic and surfaces failure_log_persisted: false when bundle upload failure decision log fails', async () => {
+    const orgId = '22d717aa-49fc-4ac2-9bd2-b100fd7a3d11';
+    const correlationId = '550e8400-e29b-41d4-a716-446655440606';
+    const traceId = 'abcdef0123456789abcdef0123456789';
+    const renderer = printRenderer({
+      uploadFailure: true,
+      rpcs: {
+        log_decision: () => Promise.resolve({
+          data: null,
+          error: { code: '23505', message: `secret decision log failure ${upstreamText}` },
+        }),
+      },
+    });
+    const result = await renderer.api.handlePrintRequest(
+      { organization_id: orgId, shipments: [shipment] },
+      correlationId,
+      integration,
+      traceId,
+    );
+
+    expect(result.statusCode).toBe(500);
+    expect(result.body.failure_log_persisted).toBe(false);
+    expect(renderer.logStructured).toHaveBeenCalledWith(
+      'warn',
+      'edge.failure_diagnostic.write_failed',
+      expect.objectContaining({
+        service: 'label-renderer',
+        correlation_id: correlationId,
+        trace_id: traceId,
+        organization_id: orgId,
+        record_kind: 'label_bundle_upload_failure_decision',
+        db_error_code: '23505',
+      }),
+    );
     expect(JSON.stringify(renderer.logStructured.mock.calls)).not.toContain(upstreamText);
   });
 

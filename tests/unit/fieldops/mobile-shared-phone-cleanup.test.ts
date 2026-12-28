@@ -334,4 +334,66 @@ describe("FieldOps shared-phone cleanup (push token clear, temp camera photo del
     });
     expect(values.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
   });
+
+  test("PT401 revoked-session cleanup queues push-token clear before clearing device state, both when synced and when unsynced work is kept", async () => {
+    const { signOutMod } = loadSignOutModules();
+
+    // Case 1: unsynced deliveries exist -> preservedUnsyncedWork stays true AND push token clear is queued.
+    const { values: unsyncedValues, storage: unsyncedStorage } = makeStorage([
+      [signOutMod.STORAGE_KEYS.deviceId, "33333333-3333-4333-8333-333333333333"],
+      [signOutMod.STORAGE_KEYS.pushToken, "ExponentPushToken[revoked-driver-a]"],
+    ]);
+    const clearOutbox = jest.fn(async () => 0);
+    const clearCache = jest.fn(async () => 0);
+    const clearQueryCache = jest.fn();
+    const unsyncedOutcome = await signOutMod.runFieldOpsRevokedSessionCleanup({
+      hasOfflineScope: true,
+      outboxStore: {
+        list: jest.fn(async () => []),
+        clear: clearOutbox,
+        clearIfSynced: jest.fn(async () => ({ preservedUnsyncedWork: true })),
+      },
+      cacheStore: { clear: clearCache },
+      storage: unsyncedStorage,
+      clearQueryCache,
+    });
+    expect(unsyncedOutcome).toEqual({ preservedUnsyncedWork: true });
+    expect(clearOutbox).not.toHaveBeenCalled();
+    expect(clearCache).not.toHaveBeenCalled();
+    expect(clearQueryCache).toHaveBeenCalledTimes(1);
+    expect(unsyncedValues.has(signOutMod.STORAGE_KEYS.deviceId)).toBe(false);
+    expect(unsyncedValues.has(signOutMod.STORAGE_KEYS.pushToken)).toBe(false);
+    expect(JSON.parse(unsyncedValues.get(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY) ?? "null")).toEqual({
+      deviceId: "33333333-3333-4333-8333-333333333333",
+      pushToken: "ExponentPushToken[revoked-driver-a]",
+    });
+
+    // Next driver signing in on the same phone flushes the queued clear for Driver A's exact device+token.
+    const driverBRpc = jest.fn(async () => ({ error: null }));
+    await expect(signOutMod.flushPendingPushTokenClear(unsyncedStorage, driverBRpc)).resolves.toBe(true);
+    expect(driverBRpc).toHaveBeenCalledWith("clear_user_device_push_token_v1", {
+      p_device_id: "33333333-3333-4333-8333-333333333333",
+      p_push_token: "ExponentPushToken[revoked-driver-a]",
+    });
+    expect(unsyncedValues.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
+
+    // Case 2: fully synced -> local state cleared AND push token clear queued; deviceId-only (no pushToken) is not queued.
+    const { values: noTokenValues, storage: noTokenStorage } = makeStorage([
+      [signOutMod.STORAGE_KEYS.deviceId, "44444444-4444-4444-8444-444444444444"],
+    ]);
+    const syncedOutcome = await signOutMod.runFieldOpsRevokedSessionCleanup({
+      hasOfflineScope: true,
+      outboxStore: {
+        list: jest.fn(async () => []),
+        clear: clearOutbox,
+        clearIfSynced: jest.fn(async () => ({ preservedUnsyncedWork: false })),
+      },
+      cacheStore: { clear: clearCache },
+      storage: noTokenStorage,
+      clearQueryCache,
+    });
+    expect(syncedOutcome).toEqual({ preservedUnsyncedWork: false });
+    expect(noTokenValues.has(signOutMod.STORAGE_KEYS.deviceId)).toBe(false);
+    expect(noTokenValues.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
+  });
 });

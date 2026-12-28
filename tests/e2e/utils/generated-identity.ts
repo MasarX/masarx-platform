@@ -26,6 +26,9 @@ export type GeneratedIdentity = {
   senderId: string;
 };
 
+/** An identity made earlier, whose organization, client and sender the next one joins. */
+type SharedTenant = Pick<GeneratedIdentity, "organizationId" | "clientId" | "senderId">;
+
 type IdentityOptions = {
   label: string;
   locale?: string;
@@ -50,16 +53,18 @@ export function openGeneratedFixtureDatabase(options: IdentityOptions) {
   });
   return {
     pool,
-    createIdentity: (role: GeneratedRole) => createGeneratedIdentity(pool, supabaseUrl, role, options),
+    createIdentity: (role: GeneratedRole, tenant?: SharedTenant) =>
+      createGeneratedIdentity(pool, supabaseUrl, role, options, tenant),
   };
 }
 
-// Creates one confirmed user with a runtime-generated password in its own organization, client and sender.
+// Creates one confirmed user with a runtime-generated password, in its own organization, client and sender unless it joins one.
 async function createGeneratedIdentity(
   pool: Pool,
   supabaseUrl: string,
   role: GeneratedRole,
   options: IdentityOptions,
+  tenant?: SharedTenant,
 ): Promise<GeneratedIdentity> {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!serviceKey) throw new Error(`Generated ${options.label} fixtures require an isolated Auth Admin binding.`);
@@ -75,25 +80,29 @@ async function createGeneratedIdentity(
   const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
   if (error || !data.user) throw new Error(`Generated ${role} for ${options.label} could not be provisioned.`);
 
-  const { createClient, createOrganization, createSender, createUser } = await import(
-    "../../integration/helpers/tenant-utils.js"
-  );
+  const { createUser } = await import("../../integration/helpers/tenant-utils.js");
+  const { organizationId, clientId, senderId } = tenant ?? await createTenant(pool, options);
+  const scope_type = ROLE_SCOPES[role];
+  const accessScopeId = scope_type === "client" ? clientId : scope_type === "sender" ? senderId : undefined;
+  await createUser(pool, organizationId, email, {
+    id: data.user.id, userType: role, accessScopeType: scope_type, accessScopeId,
+    ...(scope_type === "tenant" ? { rbacTemplateKey: role } : {}),
+  });
+  return {
+    email, password, userId: data.user.id, user_type: role, scope_type,
+    organizationId, clientId, senderId,
+  };
+}
+
+async function createTenant(pool: Pool, options: IdentityOptions): Promise<SharedTenant> {
+  const { createClient, createOrganization, createSender } = await import("../../integration/helpers/tenant-utils.js");
   const names = options.names ?? {};
   const organization = await createOrganization(pool, names.organization ?? `E2E ${options.label}`, {
     locale: options.locale ?? "en",
   });
   const client = await createClient(pool, organization.id, names.client ?? `E2E ${options.label} client`);
   const senderId: string = await createSender(pool, client.id, names.sender ?? `E2E ${options.label} sender`);
-  const scope_type = ROLE_SCOPES[role];
-  const accessScopeId = scope_type === "client" ? client.id : scope_type === "sender" ? senderId : undefined;
-  await createUser(pool, organization.id, email, {
-    id: data.user.id, userType: role, accessScopeType: scope_type, accessScopeId,
-    ...(scope_type === "tenant" ? { rbacTemplateKey: role } : {}),
-  });
-  return {
-    email, password, userId: data.user.id, user_type: role, scope_type,
-    organizationId: organization.id, clientId: client.id, senderId,
-  };
+  return { organizationId: organization.id, clientId: client.id, senderId };
 }
 
 // Opens the fixture database, creates the identity and any per-spec rows, then closes the pool.

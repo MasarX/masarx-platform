@@ -120,7 +120,7 @@ import { SignInScreen } from "./src/mobile-v2-sign-in-screen";
 import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
-import { STORAGE_KEYS, clearOrQueuePushTokenOnSignOut, clearStoredDeviceState, flushPendingPushTokenClear, rememberStoredPushToken, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { STORAGE_KEYS, clearOrQueuePushTokenOnSignOut, clearStoredDeviceState, flushPendingPushTokenClear, rememberStoredPushToken, runFieldOpsLocalSignOut, runFieldOpsRevokedSessionCleanup } from "./src/mobile-sign-out";
 import { deleteTemporaryCameraPhoto } from "./src/mobile-camera-cleanup";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
@@ -160,6 +160,7 @@ import { MOBILE_TEST_IDS } from "./src/mobile-test-ids";
 import { useRowDirection, useTextStart } from "./src/mobile-shell-rtl";
 import { LocationScreen as LocationCaptureControls } from "./src/screens/LocationScreen";
 import { clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
+import { sanitizeMobileUiEventsForEnqueue } from "./src/mobile-ui-event-log";
 import {
   type MobileAddressPolicy,
   type MobileCommunicationPolicy,
@@ -1507,6 +1508,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const queryClient = useQueryClient();
   const safeAreaInsets = useSafeAreaInsets();
 
+  const revokedCleanupRef = React.useRef<() => Promise<void>>(async () => undefined);
   const client = React.useMemo(
     () =>
       createMobileClient({
@@ -1514,6 +1516,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         supabaseAnonKey: publicConfig.supabaseAnonKey,
         storage,
         onRequestTrace: logMobileRequestTrace,
+        onSessionRevoked: () => revokedCleanupRef.current(),
         onRequestFailure: (context) => {
           addMobileNetworkFailureBreadcrumb(context);
           const { method, url, status, statusText, correlationId, traceparent, error } = context;
@@ -1636,6 +1639,15 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         : createNativeKeyValueStore(offlineStoreScope, prepareStores),
     [offlineStoreScope, prepareStores]
   );
+  revokedCleanupRef.current = async () => {
+    await runFieldOpsRevokedSessionCleanup({
+      hasOfflineScope: Boolean(offlineStoreScope),
+      outboxStore,
+      cacheStore,
+      storage,
+      clearQueryCache: () => queryClient.clear(),
+    });
+  };
 
   const outboxInitQuery = useQuery({
     queryKey: ["outbox", "init", offlineScopeKey],
@@ -1758,7 +1770,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       .enqueue({
         rpc: "ui_log_events_v1",
         args: {
-          p_events: [
+          p_events: sanitizeMobileUiEventsForEnqueue([
             {
               event_type: "mobile_boot",
               captured_at: new Date().toISOString(),
@@ -1767,7 +1779,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
                 app: "fieldops",
               },
             },
-          ],
+          ]),
           p_app: "mobile",
         },
       })
@@ -2917,15 +2929,18 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         }
 
         if (events.length > 0 && outboxInitSuccess) {
-          await outbox.enqueue({
-            rpc: "ui_log_events_v1",
-            args: {
-              p_events: events,
-              p_app: "mobile",
-            },
-          });
-          queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
-          queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
+          const safeEvents = sanitizeMobileUiEventsForEnqueue(events);
+          if (safeEvents.length > 0) {
+            await outbox.enqueue({
+              rpc: "ui_log_events_v1",
+              args: {
+                p_events: safeEvents,
+                p_app: "mobile",
+              },
+            });
+            queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
+            queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
+          }
         }
 
         if (mobileSyncPolicy.enabled && effectiveOnline && !syncMutation.isPending) {
@@ -4770,11 +4785,13 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     async (events: Array<Record<string, unknown>>) => {
       if (!outboxInitSuccess) return;
       if (!events.length) return;
+      const safeEvents = sanitizeMobileUiEventsForEnqueue(events);
+      if (!safeEvents.length) return;
 
       await outbox.enqueue({
         rpc: "ui_log_events_v1",
         args: {
-          p_events: events,
+          p_events: safeEvents,
           p_app: "mobile",
         },
       });
