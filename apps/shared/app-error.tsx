@@ -37,10 +37,13 @@ function resolveAppErrorContext(): AppErrorContext {
     };
   } catch {
     const uiDefaults = getUiDefaults();
+    const docLang =
+      typeof document !== "undefined" ? document.documentElement?.lang?.trim() : "";
+    const fallbackLocale = docLang || "en";
     return {
       appName: "App",
-      locale: "en",
-      dir: "ltr",
+      locale: fallbackLocale,
+      dir: resolveLocaleDir(fallbackLocale, uiDefaults.rtlLocales),
       layoutMode: uiDefaults.layout.mode,
       layoutMaxWidth: uiDefaults.layout.maxWidth,
     };
@@ -53,6 +56,7 @@ function AppErrorContent({ error, reset }: ErrorPageProps) {
       context: "AppErrorPage",
       digest: error.digest,
       requestId: resolveRequestIdFromDigest(error.digest),
+      includeDetails: false,
     });
   }, [error]);
 

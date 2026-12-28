@@ -6,8 +6,29 @@ import { resolveLocaleDir } from "../../shared/i18n/direction";
 import ar from "../messages/areas/ar/frame.json";
 import en from "../messages/areas/en/frame.json";
 import { BrandMark } from "./_frame/brand";
+import { asLocale, LOCALE_COOKIE } from "./_frame/locale";
 import { PageError } from "./_frame/page-error";
 import "./globals.css";
+
+function readClientLocale(): string | null {
+  if (typeof document === "undefined") return null;
+  const cookieEntry = document.cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${LOCALE_COOKIE}=`));
+  let rawCookie: string | null = null;
+  if (cookieEntry) {
+    try {
+      rawCookie = decodeURIComponent(cookieEntry.slice(LOCALE_COOKIE.length + 1));
+    } catch {
+      rawCookie = null;
+    }
+  }
+  const fromCookie = asLocale(rawCookie);
+  if (fromCookie) return fromCookie;
+  const htmlLang = document.documentElement?.lang?.trim().toLowerCase().split("-")[0];
+  return asLocale(htmlLang);
+}
 
 /** The root layout itself failed, so nothing of it can be used here. */
 export default function GlobalError(props: { error: Error & { digest?: string }; reset: () => void }) {
@@ -18,6 +39,8 @@ export default function GlobalError(props: { error: Error & { digest?: string };
   } catch {
     // The settings may be what failed.
   }
+  const clientLocale = readClientLocale();
+  if (clientLocale) locale = clientLocale;
   const frame = locale.startsWith("ar") ? ar : en;
   return (
     <html lang={locale} dir={resolveLocaleDir(locale, getUiDefaults().rtlLocales)}>
