@@ -2,7 +2,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(73);
+SELECT plan(76);
 
 CREATE FUNCTION pg_temp.run_checks()
 RETURNS SETOF text
@@ -139,6 +139,7 @@ BEGIN
   -- Reading a scope does not grant writing it. A shared template and a template of a wider or sibling scope stay
   -- unchanged through every write RPC.
   EXECUTE 'SET LOCAL ROLE postgres';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   FOR v_case IN
     SELECT * FROM (VALUES
       ('global', v_global_template), ('tenant', v_tenant_template), ('foreign', v_foreign_tenant_template),
@@ -216,6 +217,12 @@ BEGIN
   RETURN NEXT lives_ok(format('SELECT api.ui_update_workflow_template_step_v1(%L::jsonb)', jsonb_build_object(
       'step_id', v_steps->>'client', 'patch', jsonb_build_object('operation_name', 'b4_changed'))),
     'a tenant administrator updates a step of a client template');
+  RETURN NEXT lives_ok(format('SELECT api.ui_set_workflow_template_status_v1(%L::jsonb)', jsonb_build_object(
+      'template_id', v_sender_template, 'status', 'active')),
+    'a tenant administrator switches a workflow of a sender on');
+  RETURN NEXT lives_ok(format('SELECT api.ui_set_workflow_template_status_v1(%L::jsonb)', jsonb_build_object(
+      'template_id', v_sender_template, 'status', 'draft')),
+    'and off again');
   RETURN NEXT throws_ok(format('SELECT api.ui_create_workflow_schedule_trigger_v1(%L::uuid, %L::jsonb)',
       v_foreign_tenant_template, '{"type":"interval","interval_seconds":3600}'),
     '42501', NULL, 'a schedule cannot point at another tenant template');
@@ -228,8 +235,11 @@ BEGIN
   RETURN NEXT lives_ok(format('SELECT api.ui_update_workflow_template_step_v1(%L::jsonb)', jsonb_build_object(
       'step_id', v_steps->>'sender', 'patch', jsonb_build_object('operation_name', 'b4_changed'))),
     'a client administrator updates a step of a sender template');
-  RETURN NEXT lives_ok(format('SELECT api.ui_set_workflow_template_status_v1(%L::jsonb)', jsonb_build_object(
+  RETURN NEXT throws_ok(format('SELECT api.ui_set_workflow_template_status_v1(%L::jsonb)', jsonb_build_object(
       'template_id', v_client_template, 'status', 'active')),
+    '42501', NULL, 'a client administrator does not switch a workflow on, which needs system.write');
+  RETURN NEXT lives_ok(format('SELECT api.ui_set_workflow_template_status_v1(%L::jsonb)', jsonb_build_object(
+      'template_id', v_client_template, 'status', 'draft')),
     'a client administrator changes the status of its own template');
   RETURN NEXT throws_ok(format('SELECT api.ui_run_workflow_schedule_trigger_v1(%L::uuid)', v_schedule),
     '42501', NULL, 'a client administrator cannot run a tenant schedule');
