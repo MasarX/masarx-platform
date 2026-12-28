@@ -187,6 +187,14 @@ describe("composer pending evidence lifecycle", () => {
     expect(transport.register).toHaveBeenCalledTimes(1);
   });
 
+  test("registered rows do not consume the unresolved capture limit", async () => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, record("registered"), 1);
+    await evidence.settle(scope, "registered", transport);
+    await evidence.stage(scope, record("next"), 1);
+    expect((await evidence.list(scope)).map(row => row.id)).toEqual(["registered", "next"]);
+  });
+
   test.each(["organizationId", "actorId", "subjectId", "commandKey"] as const)("isolates %s", async key => {
     const { evidence } = await fixture();
     await evidence.stage(scope, record(), 2);
