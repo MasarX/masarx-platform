@@ -2822,13 +2822,29 @@ jobs:
           const { isDeepStrictEqual } = require('node:util');
           const context = JSON.parse(process.env.GATE_PROVENANCE);
           const keys = (value, expected) => value && isDeepStrictEqual(Object.keys(value).sort(), expected);
-          const matches = (actual, producer_job, leg = '') => isDeepStrictEqual(actual, { ...context, producer_job, leg });
+          const matches = (actual, producer_job, leg = '') => {
+            if (!actual || typeof actual !== 'object') return false;
+            const expected = { ...context, producer_job, leg };
+            const { run_attempt: actualAttempt, ...actualRest } = actual;
+            const { run_attempt: expectedAttempt, ...expectedRest } = expected;
+            if (!isDeepStrictEqual(actualRest, expectedRest) || !/^[1-9]\d*$/.test(actualAttempt) ||
+                !/^[1-9]\d*$/.test(expectedAttempt) || !/^[1-9]\d*$/.test(process.env.GITHUB_RUN_ATTEMPT)) return false;
+            return actualAttempt === expectedAttempt ||
+              (BigInt(actualAttempt) > BigInt(expectedAttempt) &&
+               BigInt(actualAttempt) <= BigInt(process.env.GITHUB_RUN_ATTEMPT));
+          };
           const selector = JSON.parse(process.env.SELECTOR);
           const unit = JSON.parse(process.env.UNIT_SHARDS);
           const reports = JSON.parse(UI_SHARDS);
-          if (!matches(JSON.parse(selector.provenance), 'append-only')) throw new Error('Invalid selector provenance');
+          const selectorProvenance = JSON.parse(selector.provenance);
+          if (!matches(selectorProvenance, 'append-only') ||
+              (selector.pr_pin_attempt !== undefined && selectorProvenance.run_attempt !== selector.pr_pin_attempt)) {
+            throw new Error('Invalid selector provenance');
+          }
           if (process.env.GITHUB_EVENT_NAME === 'pull_request' &&
-              (selector.pr_base !== context.base_sha || selector.pr_pin_attempt !== context.run_attempt ||
+              (selector.pr_base !== context.base_sha ||
+               (selector.pr_pin_attempt !== undefined && selector.pr_pin_attempt !== context.run_attempt &&
+                selector.pr_pin_attempt !== process.env.GITHUB_RUN_ATTEMPT) ||
                ['unit', 'ui', 'typecheck', 'console_v2_vitest'].some(key => !['true', 'false'].includes(selector[key])))) {
             throw new Error('Invalid selection or PR pin');
           }
