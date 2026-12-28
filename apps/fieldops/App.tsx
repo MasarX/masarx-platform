@@ -121,7 +121,8 @@ import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
 import { isFieldOpsAuthOfflineReady, loadFieldOpsBootState } from "./src/mobile-boot-state";
-import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { STORAGE_KEYS, clearOrQueuePushTokenOnSignOut, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { deleteTemporaryCameraPhoto } from "./src/mobile-camera-cleanup";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
@@ -160,6 +161,7 @@ import { MOBILE_TEST_IDS } from "./src/mobile-test-ids";
 import { useRowDirection, useTextStart } from "./src/mobile-shell-rtl";
 import { LocationScreen as LocationCaptureControls } from "./src/screens/LocationScreen";
 import { clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
+import { sanitizeMobileUiEventsForEnqueue } from "./src/mobile-ui-event-log";
 import {
   type MobileAddressPolicy,
   type MobileCommunicationPolicy,
@@ -1758,7 +1760,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       .enqueue({
         rpc: "ui_log_events_v1",
         args: {
-          p_events: [
+          p_events: sanitizeMobileUiEventsForEnqueue([
             {
               event_type: "mobile_boot",
               captured_at: new Date().toISOString(),
@@ -1767,7 +1769,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
                 app: "fieldops",
               },
             },
-          ],
+          ]),
           p_app: "mobile",
         },
       })
@@ -2468,6 +2470,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     ? bootState.simulated_offline_v1 : null;
   const localeMode = typeof bootState?.locale_mode_v1 === "string"
     ? bootState.locale_mode_v1 : null;
+  // Preserve the query-shaped read contract while keeping all preference reads in one observer.
+  const localeModeQuery = React.useMemo(() => ({ data: localeMode }), [localeMode]);
   const directionMode = typeof bootState?.direction_mode_v1 === "string"
     ? bootState.direction_mode_v1 : null;
   const activeOpsSession = bootState?.fieldops_active_ops_session_v1 &&
@@ -2529,8 +2533,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const effectiveOnline = connectivitySnapshot.effectiveOnline;
   const connectivityStatus = connectivitySnapshot.status;
   const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
-    () => resolveEffectiveLocale({ storedValue: localeMode, policy: displayPolicy }),
-    [displayPolicy, localeMode]
+    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
+    [displayPolicy, localeModeQuery.data]
   );
   const connectivitySummary = React.useMemo(
     () =>
@@ -2863,15 +2867,18 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         }
 
         if (events.length > 0 && outboxInitSuccess) {
-          await outbox.enqueue({
-            rpc: "ui_log_events_v1",
-            args: {
-              p_events: events,
-              p_app: "mobile",
-            },
-          });
-          queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
-          queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
+          const safeEvents = sanitizeMobileUiEventsForEnqueue(events);
+          if (safeEvents.length > 0) {
+            await outbox.enqueue({
+              rpc: "ui_log_events_v1",
+              args: {
+                p_events: safeEvents,
+                p_app: "mobile",
+              },
+            });
+            queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
+            queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
+          }
         }
 
         if (mobileSyncPolicy.enabled && effectiveOnline && !syncMutation.isPending) {
@@ -3905,6 +3912,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       return;
     }
 
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       setIsCapturingComposerArtifact(true);
       setComposerError(null);
@@ -3917,6 +3925,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           skipProcessing: !composerSupportsPod,
         })
       );
+      capturedPhoto = photo;
       if (captureEpoch !== composerCaptureEpoch.current) return;
       const base64 = coerceValueText(photo.base64);
       if (!base64) {
@@ -3935,6 +3944,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       const strings = getFieldOpsStrings(selectedLocaleMode);
       if (captureEpoch === composerCaptureEpoch.current) setComposerError(composerIsSelfKyc ? strings.selfKyc.invalid : strings.pendingEvidence.failed);
     } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
       if (captureEpoch === composerCaptureEpoch.current) setIsCapturingComposerArtifact(false);
     }
   }, [
@@ -4706,10 +4718,13 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       if (!outboxInitSuccess) return;
       if (!events.length) return;
 
+      const safeEvents = sanitizeMobileUiEventsForEnqueue(events);
+      if (!safeEvents.length) return;
+
       await outbox.enqueue({
         rpc: "ui_log_events_v1",
         args: {
-          p_events: events,
+          p_events: safeEvents,
           p_app: "mobile",
         },
       });
@@ -6606,6 +6621,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 composerCaptureEpoch.current += 1;
                 await pendingEvidence.invalidate();
                 try {
+                  await clearOrQueuePushTokenOnSignOut(storage, async (fn, args) => await client.rpc(fn as any, args as any));
                   await clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null);
                   try {
                     const result = await client.auth.signOut({ scope: "local" });
@@ -9271,7 +9287,6 @@ function RouteSurfaceDetailExtensions({
               app: "fieldops",
               platform,
               opened,
-              url: input.url,
               ...input.metadata,
             },
           },
