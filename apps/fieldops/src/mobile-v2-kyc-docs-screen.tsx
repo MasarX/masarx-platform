@@ -27,6 +27,7 @@ import {
   resolveLocaleCode,
   type FieldOpsStrings,
 } from "./i18n";
+import { deleteTemporaryCameraPhoto } from "./mobile-camera-cleanup";
 import { MobileV2CameraCard, type MobileV2CameraHandle } from "./mobile-v2-camera-card";
 import { AK_SCREEN, AkFooter, AkGroup, AkNote, AkRow, AkSteps, AkTile, akText } from "./mobile-v2-account-kit";
 import { FxButton, FxChip } from "./mobile-v2-primitives";
@@ -146,6 +147,7 @@ export function MobileV2KycDocsScreen(
       setCameraError(sharedCopy.cameraNotReadyError);
       return;
     }
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
@@ -153,6 +155,7 @@ export function MobileV2KycDocsScreen(
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
+      capturedPhoto = photo;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
         setCameraError(sharedCopy.cameraNoImageError);
@@ -167,6 +170,10 @@ export function MobileV2KycDocsScreen(
       setCameraDocKey(null);
     } catch (error) {
       setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailedError, strings.routeReadAccess.title));
+    } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
     }
   };
 

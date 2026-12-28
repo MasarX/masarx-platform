@@ -120,7 +120,9 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
   ('public.workflow_run_paused_v1(uuid)',
    'Answers only for runs of the caller''s own organization, or any run for platform staff.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
-   'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
+   'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.'),
+  ('public.clear_user_device_push_token_v1(uuid,text)',
+   'Clears push_token only on the caller''s own device row (matched on auth.uid()) or an exact (device_id, push_token) pair held by a shared device.');
 
 -- Match the effective EXECUTE scope in 045a. Files run in separate
 -- transactions, and the Node pg runner reads each file as plain SQL.

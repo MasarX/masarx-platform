@@ -31,6 +31,7 @@ import {
   resolveLocaleCode,
 } from "./i18n";
 import { formatMobileV2Number, normalizeFieldOpsDigits } from "./mobile-v2-ops-helpers";
+import { deleteTemporaryCameraPhoto } from "./mobile-camera-cleanup";
 import { MobileV2CameraCard, type MobileV2CameraHandle } from "./mobile-v2-camera-card";
 import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkNote, AkSteps, AkTile, akText } from "./mobile-v2-account-kit";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
@@ -154,6 +155,7 @@ export function MobileV2KycVehicleScreen(
       setCameraError(sharedCopy.cameraNotReadyError);
       return;
     }
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
@@ -161,6 +163,7 @@ export function MobileV2KycVehicleScreen(
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
+      capturedPhoto = photo;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
         setCameraError(sharedCopy.cameraNoImageError);
@@ -175,6 +178,10 @@ export function MobileV2KycVehicleScreen(
       setCameraOpen(false);
     } catch (error) {
       setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailedError, strings.routeReadAccess.title));
+    } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
     }
   };
   const captured = istimaraStatus === "uploaded" || istimaraStatus === "approved";

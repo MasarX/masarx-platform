@@ -33,6 +33,7 @@ import {
 import {
   getMobileV2SupabaseSchemaClient,
   isRetryableRpcError,
+  isRevokedSessionRpcError,
   withMobileV2Attestation,
   type MobileV2AttestRpc,
   type MobileV2LookupValue,
@@ -548,7 +549,7 @@ export async function submitMobileV2RouteStopIncident(params: {
     throw new Error("route_stop_incident_invalid_request");
   }
 
-  const queueId = params.queueId ?? createOutboxId();
+  const queueId = params.queueId?.trim() || createOutboxId();
   const record: IncidentReadbackRecord = {
     version: 1,
     queueId,
@@ -596,15 +597,15 @@ export async function submitMobileV2RouteStopIncident(params: {
     return enqueueForRetry();
   }
 
-  const attestedArgs = await withMobileV2Attestation(
-    { attestRpc: params.attestRpc },
-    MOBILE_V2_INCIDENT_REPORT_RPC,
-    args,
-  );
-  const apiClient = getMobileV2SupabaseSchemaClient(params.supabase, "api");
   let data: unknown;
   let responseStatus: number | undefined;
   try {
+    const attestedArgs = await withMobileV2Attestation(
+      { attestRpc: params.attestRpc },
+      MOBILE_V2_INCIDENT_REPORT_RPC,
+      args,
+    );
+    const apiClient = getMobileV2SupabaseSchemaClient(params.supabase, "api");
     const result = await apiClient.rpc(MOBILE_V2_INCIDENT_REPORT_RPC, attestedArgs);
     responseStatus = result.status;
     if (result.error !== null && result.error !== undefined) {
@@ -612,7 +613,10 @@ export async function submitMobileV2RouteStopIncident(params: {
     }
     data = result.data;
   } catch (error) {
-    if (params.outbox !== undefined && isRetryableRpcError(error, responseStatus)) {
+    if (
+      params.outbox !== undefined &&
+      (isRetryableRpcError(error, responseStatus) || isRevokedSessionRpcError(error))
+    ) {
       return enqueueForRetry();
     }
     await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);

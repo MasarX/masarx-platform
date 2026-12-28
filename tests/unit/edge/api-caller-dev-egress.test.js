@@ -43,14 +43,16 @@ function loadWorker({
 } = {}) {
   let now = 0;
   const rpcNames = [];
+  const rpcArgs = {};
   const config = {
     EDGE_SUPABASE_URL: `${httpsPrefix}${fixtureHost('database')}`,
     EDGE_SUPABASE_ANON_KEY: ['anon', 'fixture'].join('-'),
     API_CALLER_DB_JWT: Array(3).fill('fixture').join('.'),
     ...env,
   };
-  const rpc = async name => {
+  const rpc = async (name, args) => {
     rpcNames.push(name);
+    rpcArgs[name] = args;
     return rpcErrors[name] ? { error: { message: rpcErrors[name] } } : rpcResults[name] ?? {};
   };
   const rpcResults = {
@@ -90,7 +92,7 @@ function loadWorker({
     }));
     return { status: response.status, data: await response.json() };
   };
-  return { invoke, fetch, warn, resolveDns, createHttpClient, client, rpcNames };
+  return { invoke, fetch, warn, resolveDns, createHttpClient, client, rpcNames, rpcArgs };
 }
 
 const dev = { EDGE_ENVIRONMENT: 'dev' };
@@ -328,5 +330,71 @@ describe('database round trips per single-job call', () => {
     expect(status).toBe(500);
     expect(data.error).toContain('active lease not found');
     expect(worker.rpcNames.at(-1)).toBe('mark_claimed_edge_job_success_v1');
+  });
+});
+
+describe('what the database learns about a request without an answer', () => {
+  // The texts are what the pinned Edge runtime (1.77.1) reports for each case.
+  const before = cause => `error sending request for url (${target}): client error (Connect): ${cause}`;
+  const after = cause => `error sending request from 127.0.0.1:1 for ${target} (127.0.0.1:2): client error (SendRequest): ${cause}`;
+  const failWith = async (message, { env = dev, ...options } = {}) => {
+    const worker = loadWorker({ env, ...options });
+    worker.fetch.mockRejectedValue(new TypeError(message));
+    expect((await worker.invoke()).status).toBe(502);
+    expect(worker.fetch).toHaveBeenCalled();
+    return worker.rpcArgs.mark_claimed_edge_job_failure_v1;
+  };
+
+  test.each([
+    ['name not found', before('dns error: failed to lookup address information: Name or service not known')],
+    ['connection refused', before('tcp connect error: Connection refused (os error 111)')],
+    ['no route', before('tcp connect error: Network is unreachable (os error 101)')],
+    ['TLS handshake', before('tls handshake eof')],
+    ['proxy without a tunnel', before('unsuccessful tunnel')],
+  ])('%s: the request was not sent', async (_label, message) => {
+    expect(await failWith(message)).toMatchObject({ p_status_code: 0, p_body: { code: 'request_not_sent' } });
+    // The guarded proxy hides the text of the error, but not this fact.
+    expect(await failWith(message, { env: { ...dev, API_CALLER_GUARDED_EGRESS_PROXY_URL: proxyUrl } }))
+      .toMatchObject({ p_body: { code: 'request_not_sent' }, p_error: 'Guarded egress proxy request failed' });
+  });
+
+  test.each([
+    ['closed after sending', after('connection closed before message completed')],
+    ['broken answer', after('invalid HTTP version parsed')],
+    ['timeout', 'Signal timed out.'],
+    ['an unknown text', 'something new'],
+    ['a text that only mentions the phase', 'proxy said: client error (Connect)'],
+  ])('%s: nobody knows', async (_label, message) => {
+    expect(await failWith(message)).toMatchObject({ p_status_code: 0, p_body: { code: 'request_outcome_unknown' } });
+    expect(await failWith(message, { env: { ...dev, API_CALLER_GUARDED_EGRESS_PROXY_URL: proxyUrl } }))
+      .toMatchObject({ p_body: { code: 'request_outcome_unknown' } });
+  });
+
+  test('an answer that breaks off or is too long arrived after sending', async () => {
+    const worker = loadWorker({ env: dev, policy: { max_response_bytes: 1 }, reply: new Response('too long') });
+    expect((await worker.invoke()).status).toBe(502);
+    expect(worker.rpcArgs.mark_claimed_edge_job_failure_v1).toMatchObject({ p_status_code: 0, p_body: { code: 'request_outcome_unknown' } });
+  });
+
+  test('our own rules stop a request before it is sent', async () => {
+    const worker = loadWorker({ env: dev, answers: { A: [loopbackIpv4], AAAA: [] } });
+    expect((await worker.invoke()).status).toBe(502);
+    expect(worker.fetch).not.toHaveBeenCalled();
+    expect(worker.rpcArgs.mark_claimed_edge_job_failure_v1).toMatchObject({ p_status_code: 0, p_body: { code: 'request_not_sent' } });
+  });
+
+  test('a target that failed after a redirect can have been reached before', async () => {
+    const worker = loadWorker({ env: { ...dev, API_CALLER_GUARDED_EGRESS_PROXY_URL: proxyUrl }, policy: { follow_redirects: true, max_redirects: 2 } });
+    worker.fetch.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: `${target}/next` } }))
+      .mockRejectedValueOnce(new TypeError(before('tls handshake eof')));
+    expect((await worker.invoke()).status).toBe(502);
+    expect(worker.fetch).toHaveBeenCalledTimes(2);
+    expect(worker.rpcArgs.mark_claimed_edge_job_failure_v1).toMatchObject({ p_body: { code: 'request_outcome_unknown' } });
+  });
+
+  test('an answer of the target is stored as it is', async () => {
+    const worker = loadWorker({ env: dev, reply: Response.json({ code: 'request_not_sent' }, { status: 503 }) });
+    expect((await worker.invoke()).data.result.status).toBe(503);
+    expect(worker.rpcArgs.mark_claimed_edge_job_failure_v1).toMatchObject({ p_status_code: 503, p_body: { code: 'request_not_sent' } });
   });
 });
