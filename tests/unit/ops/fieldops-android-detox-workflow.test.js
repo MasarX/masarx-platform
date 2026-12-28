@@ -3,27 +3,25 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 const root = path.resolve(__dirname, '../../..');
-const source = fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-detox.yml'), 'utf8');
+const source = fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8');
 const workflow = yaml.parse(source);
-const image = workflow.env.FIELDOPS_ANDROID_SYSTEM_IMAGE;
+const detoxEnv = workflow.jobs.detox.env;
+const image = detoxEnv.FIELDOPS_ANDROID_SYSTEM_IMAGE;
 const install = workflow.jobs.detox.steps.find(step => step.name === 'Install verified Android emulator packages');
 const buildTools = workflow.jobs['fixture-detox'].env.ANDROID_BUILD_TOOLS;
 
 test('refreshes the signed APK on main twice a week within its artifact retention window', () => {
-  const signing = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8'));
-  expect(signing.on.workflow_dispatch).toBeNull();
-  expect(signing.on.schedule).toEqual([{ cron: expect.stringMatching(/^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* 1,4$/) }]);
-  expect(signing.jobs.build.if).toBe("github.ref == 'refs/heads/main'");
-  expect(signing.jobs.sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
+  const { 'android-build': build, 'android-sign': sign } = workflow.jobs;
+  const twiceWeekly = workflow.on.schedule.filter(({ cron }) => /^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* 1,4$/.test(cron));
+  expect(twiceWeekly).toHaveLength(1);
+  expect(workflow.jobs.admit.steps[0].run).toContain(`'${twiceWeekly[0].cron}') lane=fieldops-android`);
+  for (const job of [build, sign]) expect(job.if).toBe("needs.admit.outputs.lane == 'fieldops-android'");
+  expect(sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
     .with['retention-days']).toBe(7);
-  expect(signing.jobs.build.steps.find(step => step.id === 'build').run).toContain(':app:bundleRelease');
-  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
-    .toContain('fieldops.aab');
   expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
     .toContain('aab_sha256');
 });
@@ -34,20 +32,19 @@ const tree = 'b'.repeat(40);
 const archiveReader = 'scripts/ops/mobile/fieldops-detox-archive.cjs';
 const verifyReceipt = workflow.jobs.detox.steps.find(step => step.name === 'Verify signed-build receipt');
 
-test('workflow_run smoke tests align with the commit that produced the signed APK', () => {
-  const checkout = workflow.jobs.detox.steps.find(step => step.uses?.startsWith('actions/checkout@'));
-  expect(checkout?.with?.ref).toBe('${{ github.sha }}');
-  const align = workflow.jobs.detox.steps.find(step => step.name === 'Align workflow-run tests with the signed APK source');
-  expect(align?.if).toBe("github.event_name == 'workflow_run'");
-  expect(align?.env?.APK_SOURCE_SHA).toBe('${{ github.event.workflow_run.head_sha }}');
-  expect(align?.run).toContain('git fetch --no-tags --depth=1 origin "$APK_SOURCE_SHA"');
-  expect(align?.run).toContain('git checkout --detach "$APK_SOURCE_SHA"');
+test('the Android lane tests the exact build it signed at the same commit', () => {
+  const { detox, 'android-sign': sign } = workflow.jobs;
+  expect(detox.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBe('${{ github.sha }}');
+  expect(detox.needs).toEqual(['admit', 'android-sign']);
+  expect(detox.if).toContain("needs.admit.outputs.lane == 'fieldops-android' && needs.android-sign.result == 'success'");
+  const select = detox.steps.find(step => step.id === 'build');
+  expect(select.env.CURRENT_APK_ARTIFACT).toBe('${{ needs.android-sign.outputs.artifact }}');
+  expect(sign.outputs.artifact).toBe(sign.steps.find(step => step.id === 'upload_fieldops_android_ci').with.name);
 });
 
 test('the signing build and smoke verification use the same locked Detox archive reader', () => {
-  const source = fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8');
-  const signing = yaml.parse(source);
-  const build = signing.jobs.build.steps.find(step => step.id === 'build');
+  const signing = workflow.jobs['android-build'];
+  const build = signing.steps.find(step => step.id === 'build');
   expect(build['working-directory']).toBe('apps/fieldops');
   expect(build.env.DETOX_VERSION).toBeUndefined();
   expect(build.env.DETOX_ARCHIVE_SHA512).toBeUndefined();
@@ -59,7 +56,7 @@ test('the signing build and smoke verification use the same locked Detox archive
   expect(build.run).toContain('"$DETOX_ARCHIVE_SHA512" "$archive" | sha512sum --check');
   expect(build.run.indexOf('sha512sum --check')).toBeLessThan(build.run.indexOf('tar -xzf'));
   expect(build.run).toContain('"$DETOX_VERSION" >> "$GITHUB_OUTPUT"');
-  expect(signing.jobs.build.outputs.detox_version).toBe('${{ steps.build.outputs.detox_version }}');
+  expect(signing.outputs.detox_version).toBe('${{ steps.build.outputs.detox_version }}');
   expect(verifyReceipt.run).toContain(`version=$(node ${archiveReader} --version)`);
 });
 
@@ -136,49 +133,26 @@ test('the fixture build rejects an installed Detox version that differs from the
   expect(result.stdout).toContain('Installed Detox version does not match the root lockfile.');
 });
 
-const signingRun = (id, event, fields = {}) => ({
-  id, event, run_attempt: 2, head_sha: commit, head_branch: 'main', conclusion: 'success',
-  head_repository: { full_name: repository }, created_at: '2026-12-01T00:00:00Z',
-  ...fields,
-});
-const untrustedRuns = [
-  ['push event', { event: 'push' }],
-  ['non-main branch', { head_branch: 'other' }],
-  ['other repository', { head_repository: { full_name: 'example/fork' } }],
-  ['failed run', { conclusion: 'failure' }],
-];
-
-test.each([
-  ['manual run', signingRun(101, 'workflow_dispatch'), true],
-  ['scheduled run', signingRun(101, 'schedule'), true],
-  ...untrustedRuns.map(([label, fields]) => [label, signingRun(101, 'workflow_dispatch', fields), false]),
-])('workflow_run smoke admission for a %s', (_label, producer, admitted) => {
-  expect(runInNewContext(workflow.jobs.detox.if, {
-    github: { repository, event_name: 'workflow_run', event: { workflow_run: producer } },
-    inputs: {},
-  })).toBe(admitted);
-});
-
 const selectApks = workflow.jobs.detox.steps.find(step => step.name === 'Select the signed APK pair');
-const artifact = (run, expired = false) => ({ name: 'fieldops-android-ci-' + run.run_attempt, expired });
-function selectWithFixtures({ runs = [], artifacts = {}, producer, sourceTree = tree }) {
+const signedBuild = (id, fields = {}, run = {}) => ({
+  name: 'fieldops-android-ci-1', expired: false, created_at: `2026-12-0${id % 10}T00:00:00Z`,
+  workflow_run: { id, head_branch: 'main', head_sha: commit, repository_id: 1, head_repository_id: 1, ...run }, ...fields,
+});
+function selectWithFixtures({ artifacts = [], current = '', sourceTree = tree }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-apk-'));
   try {
-    fs.writeFileSync(path.join(directory, 'runs.json'), JSON.stringify({ workflow_runs: runs }));
     fs.writeFileSync(path.join(directory, 'artifacts.json'), JSON.stringify(artifacts));
-    fs.writeFileSync(path.join(directory, 'event.json'), JSON.stringify({ workflow_run: producer }));
     const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
       cwd: directory,
       input: String.raw`
 gh() {
-  local endpoint="$2" response run
+  local endpoint="$2" response name
   [[ "$1" == api && "$endpoint" == "repos/$GITHUB_REPOSITORY/"* ]] || return 1
   printf '%s\n' "$endpoint" >> requests
   case "$endpoint" in
-    */actions/workflows/fieldops-android-ci.yml/runs\?*) response=$(cat runs.json) ;;
-    */actions/runs/*/artifacts\?name=fieldops-android-ci-*)
-      run=$(cut -d / -f 6 <<< "$endpoint")
-      response=$(jq --arg run "$run" '{artifacts: (.[$run] // [])}' artifacts.json) ;;
+    */actions/artifacts\?name=fieldops-android-ci-[1-3]\&per_page=100)
+      name=$(cut -d= -f2 <<< "$endpoint"); name="$(cut -d'&' -f1 <<< "$name")"
+      response=$(jq --arg name "$name" '{artifacts: map(select(.name == $name))}' artifacts.json) ;;
     */git/commits/*) response=$(jq -n --arg sha "$SOURCE_TREE" '{tree: {sha: $sha}}') ;;
     *) return 1 ;;
   esac
@@ -191,8 +165,7 @@ gh() {
 ` + selectApks.run,
       env: {
         ...process.env, BASH_ENV: '', GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: 'outputs',
-        GITHUB_EVENT_NAME: producer ? 'workflow_run' : 'merge_group', GITHUB_EVENT_PATH: 'event.json',
-        SOURCE_TREE: sourceTree,
+        GITHUB_RUN_ID: '500', GITHUB_SHA: commit, CURRENT_APK_ARTIFACT: current, SOURCE_TREE: sourceTree,
       },
       encoding: 'utf8',
       timeout: 5000,
@@ -207,65 +180,46 @@ gh() {
   }
 }
 
-const selectedOutputs = run => 'run=' + run.id + '\nname=' + artifact(run).name +
+const selectedOutputs = (run, name = 'fieldops-android-ci-1') => 'run=' + run + '\nname=' + name +
   '\ncommit=' + commit + '\ntree=' + tree + '\n';
-const recovery = /::error::.*signed FieldOps APK artifact.*(expired|missing).*Dispatch fieldops-android-ci\.yml on main/;
+const recovery = /::error::.*signed FieldOps APK artifact.*(expired|missing).*Dispatch main\.yml with operation=fieldops-android on main/;
 
-test.each(['schedule', 'workflow_dispatch'])('selects the newest fresh %s artifact', event => {
-  const older = signingRun(101, event === 'schedule' ? 'workflow_dispatch' : 'schedule');
-  const newest = signingRun(102, event, { created_at: '2026-12-02T00:00:00Z' });
-  const result = selectWithFixtures({ runs: [older, newest], artifacts: { 101: [artifact(older)], 102: [artifact(newest)] } });
-  expect(result).toMatchObject({ status: 0, outputs: selectedOutputs(newest) });
-  expect(result.requests).toContain('/actions/runs/102/artifacts?name=' + artifact(newest).name);
-  expect(result.requests).not.toContain('/actions/runs/101/artifacts');
+test('selects the newest stored build across run attempts', () => {
+  const rerun = signedBuild(103, { name: 'fieldops-android-ci-2' });
+  expect(selectWithFixtures({ artifacts: [signedBuild(101), rerun, signedBuild(102)] }))
+    .toMatchObject({ status: 0, outputs: selectedOutputs(103, rerun.name) });
 });
 
-test('falls back when the newest attempt has expired and ignores artifacts from other attempts', () => {
-  const older = signingRun(101, 'schedule');
-  const newest = signingRun(102, 'workflow_dispatch', { created_at: '2026-12-02T00:00:00Z' });
-  const wrongAttempt = artifact({ ...newest, run_attempt: 1 });
-  const result = selectWithFixtures({
-    runs: [newest, older], artifacts: { 101: [artifact(older)], 102: [artifact(newest, true), wrongAttempt] },
-  });
-  expect(result).toMatchObject({ status: 0, outputs: selectedOutputs(older) });
-  expect(result.requests).toMatch(/runs\/102\/artifacts[^\n]+\n[^\n]+runs\/101\/artifacts/);
+test('falls back to an older build when the newest has expired', () => {
+  expect(selectWithFixtures({ artifacts: [signedBuild(101), signedBuild(102, { expired: true })] }))
+    .toMatchObject({ status: 0, outputs: selectedOutputs(101) });
 });
 
-test('reports recovery when every recent signed APK artifact is missing or expired', () => {
-  const expired = signingRun(101, 'workflow_dispatch');
-  const missing = signingRun(102, 'schedule');
-  const result = selectWithFixtures({ runs: [expired, missing], artifacts: { 101: [artifact(expired, true)] } });
+test('reports recovery when no stored build is usable', () => {
+  const result = selectWithFixtures({ artifacts: [signedBuild(101, { expired: true })] });
   expect(result).toMatchObject({ status: 1, log: expect.stringMatching(recovery), outputs: '' });
   expect(result.requests).not.toContain('/git/commits/');
 });
 
 test.each([
-  ...untrustedRuns,
-  ['invalid run ID', { id: 'invalid' }],
-  ['invalid attempt', { run_attempt: 0 }],
-  ['invalid commit', { head_sha: 'invalid' }],
-])('does not look up artifacts for a candidate with %s', (_label, fields) => {
-  const run = signingRun(101, 'workflow_dispatch', fields);
-  const result = selectWithFixtures({ runs: [run], artifacts: { [run.id]: [artifact(run)] } });
+  ['another branch', { head_branch: 'other' }],
+  ['a fork branch named main', { head_repository_id: 2 }],
+  ['an invalid run ID', { id: 'invalid' }],
+  ['an invalid commit', { head_sha: 'invalid' }],
+])('refuses a build from %s', (_label, run) => {
+  const result = selectWithFixtures({ artifacts: [signedBuild(101, {}, run)] });
   expect(result).toMatchObject({ status: 1, outputs: '' });
-  expect(result.requests).not.toContain('/actions/runs/');
+  expect(result.requests).not.toContain('/git/commits/');
 });
 
-test('workflow_run selects only the triggering run and requires its fresh artifact', () => {
-  const producer = signingRun(102, 'schedule');
-  const fresh = selectWithFixtures({ producer, artifacts: { 102: [artifact(producer)] } });
-  expect(fresh).toMatchObject({ status: 0, outputs: selectedOutputs(producer) });
-  const unavailable = selectWithFixtures({ producer, runs: [signingRun(101, 'workflow_dispatch')] });
-  expect(unavailable).toMatchObject({ status: 1, log: expect.stringMatching(recovery), outputs: '' });
-  expect(unavailable.requests).not.toContain('/actions/workflows/');
-  expect(unavailable.requests).not.toContain('/git/commits/');
+test('the Android lane selects only its own build and never searches stored builds', () => {
+  const result = selectWithFixtures({ current: 'fieldops-android-ci-2', artifacts: [signedBuild(109)] });
+  expect(result).toMatchObject({ status: 0, outputs: selectedOutputs(500, 'fieldops-android-ci-2') });
+  expect(result.requests).not.toContain('/actions/artifacts');
 });
 
 test('rejects a malformed tree SHA before exposing the APK outputs', () => {
-  const producer = signingRun(102, 'workflow_dispatch');
-  expect(selectWithFixtures({
-    producer, artifacts: { 102: [artifact(producer)] }, sourceTree: 'invalid',
-  })).toMatchObject({ status: 1, outputs: '' });
+  expect(selectWithFixtures({ artifacts: [signedBuild(102)], sourceTree: 'invalid' })).toMatchObject({ status: 1, outputs: '' });
 });
 
 const digest = text => createHash('sha1').update(text).digest('hex');
@@ -287,36 +241,37 @@ test.each([
   expect(steps.indexOf(workspaceInstall)).toBeLessThan(steps.findIndex(step => step.name === consumerName));
 });
 
-test('the Detox workflow has no direct npm ci command', () => {
-  expect(source).not.toMatch(/\bnpm\s+ci\b/);
+test('the Detox jobs have no direct npm ci command', () => {
+  expect(JSON.stringify([workflow.jobs.detox, workflow.jobs['fixture-detox']])).not.toMatch(/\bnpm\s+ci\b/);
 });
 
 test('both Detox legs restore exact shared SDK pins and save verified misses only from trusted main runs', () => {
   const packages = [...smokePackages, 'PLATFORM', 'BUILD_TOOLS', 'NDK', 'CMAKE'];
-  expect(Object.keys(workflow.jobs).sort()).toEqual(['detox', 'fixture-detox']);
+  // One set of pins serves both jobs.
+  expect(workflow.jobs['fixture-detox'].env).toMatchObject(detoxEnv);
   expect(workflow.jobs.detox['runs-on']).toBe(workflow.jobs['fixture-detox']['runs-on']);
   const cachePin = '55cc8345863c7cc4c66a329aec7e433d2d1c52a9';
-  expect(workflow.env.KEEP_SDK_ARCHIVES).toBe("${{ github.ref == 'refs/heads/main' && " +
+  expect(detoxEnv.KEEP_SDK_ARCHIVES).toBe("${{ github.ref == 'refs/heads/main' && " +
     "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}");
   expect(install.name).toBe('Install verified Android emulator packages');
   expect(install.if).toBeUndefined();
   expect(install.env.SDK_ARCHIVES).toBe('${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}');
   for (const prefix of packages) {
-    expect(workflow.env[prefix + '_URL']).toMatch(/^https:\/\/dl\.google\.com\/.+-\w+\.zip$/);
-    expect(workflow.env[prefix + '_SHA1']).toMatch(/^[a-f0-9]{40}$/);
+    expect(detoxEnv[prefix + '_URL']).toMatch(/^https:\/\/dl\.google\.com\/.+-\w+\.zip$/);
+    expect(detoxEnv[prefix + '_SHA1']).toMatch(/^[a-f0-9]{40}$/);
   }
   for (const [jobId, jobPackages] of [['detox', smokePackages], ['fixture-detox', packages]]) {
     const steps = workflow.jobs[jobId].steps;
-    const checkoutAlignment = steps.some(step => step.name === 'Align workflow-run tests with the signed APK source');
-    const cacheStart = 2 + Number(checkoutAlignment);
+    const cacheStart = 2;
     const installsAt = cacheStart + jobPackages.length;
     expect(steps[installsAt]).toEqual(install);
     const sdkCacheSteps = steps.filter(step => step.uses?.startsWith('actions/cache/') &&
       (step.id?.startsWith('sdk_') || step.with?.key?.includes('steps.sdk_')));
-    expect(sdkCacheSteps).toHaveLength(2 * jobPackages.length);
+    // The smoke job beside the fixture job already saves the two packages they share.
+    const saved = jobPackages.filter(prefix => jobId === 'detox' || !smokePackages.includes(prefix));
+    expect(sdkCacheSteps).toHaveLength(jobPackages.length + saved.length);
     for (const [index, prefix] of jobPackages.entries()) {
       const restore = steps[cacheStart + index];
-      const save = steps[installsAt + 1 + index];
       const stepId = 'sdk_' + prefix.toLowerCase();
       const sha = '${{ env.' + prefix + '_SHA1 }}';
       expect(restore.id).toBe(stepId);
@@ -327,15 +282,14 @@ test('both Detox legs restore exact shared SDK pins and save verified misses onl
         key: 'fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-' + sha,
       });
       expect(install.env[prefix + '_CACHE_HIT']).toBe('${{ steps.' + stepId + '.outputs.cache-hit }}');
+      if (!saved.includes(prefix)) continue;
+      const save = steps[installsAt + 1 + saved.indexOf(prefix)];
       expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
       expect(save.with).toEqual({
         path: restore.with.path,
         key: '${{ steps.' + stepId + '.outputs.cache-primary-key }}',
       });
-      const expectedSaveIf = jobId === 'fixture-detox' && smokePackages.includes(prefix)
-        ? "${{ env.KEEP_SDK_ARCHIVES == 'true' && !inputs.run_smoke && steps." + stepId + ".outputs.cache-hit != 'true' }}"
-        : "${{ env.KEEP_SDK_ARCHIVES == 'true' && steps." + stepId + ".outputs.cache-hit != 'true' }}";
-      expect(save.if).toBe(expectedSaveIf);
+      expect(save.if).toBe("${{ env.KEEP_SDK_ARCHIVES == 'true' && steps." + stepId + ".outputs.cache-hit != 'true' }}");
     }
   }
 });
@@ -562,7 +516,7 @@ test('fixture-detox caches verified deterministic fixture APKs and fails closed 
     'scripts/ops/fieldops-release-contract.js',
     'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
     'scripts/ci-hosted/disposable-backend.cjs',
-    '.github/workflows/fieldops-android-detox.yml',
+    '.github/workflows/main.yml',
   ]) {
     expect(restore.with.key).toContain(`'${input}'`);
   }

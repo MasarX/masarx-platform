@@ -12,7 +12,7 @@ const { specs: journeySpecs, describeCase } = require('../../../scripts/ci-hoste
 
 const root = resolve(__dirname, '../../..');
 const workflowsDir = '.github/workflows';
-const workflowPath = `${workflowsDir}/deploy.yml`;
+const workflowPath = `${workflowsDir}/main.yml`;
 const read = file => readFileSync(join(root, file), 'utf8');
 const source = read(workflowPath);
 const workflow = parse(source);
@@ -52,9 +52,9 @@ test.each([
 });
 
 test('DEV browser report fails closed and depends on both deploy jobs on main', () => {
-  expect(job.needs).toEqual(['console', 'portal']);
+  expect(job.needs).toEqual(['admit', 'console', 'portal']);
   expect(job['continue-on-error']).toBeUndefined();
-  expect(job.if).toBe("success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
+  expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.console.result == 'success' && needs.portal.result == 'success' }}");
   expect(job.steps[0].with).toMatchObject({
     ref: '${{ inputs.expected_sha || github.sha }}',
     'persist-credentials': false,
@@ -95,7 +95,7 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
   expect(credentialSteps.map(step => step.name)).toEqual([
     'Require scoped DEV preview access', 'Verify and open the two DEV preview sessions',
   ]);
-  for (const name of job.needs) {
+  for (const name of job.needs.filter(need => need !== 'admit')) {
     expect(workflow.jobs[name].outputs.served_build_marker).toBe('${{ steps.deploy.outputs.served_build_marker }}');
     expect(workflow.jobs[name].outputs.preview_origin).toBe('${{ steps.deploy.outputs.preview_origin }}');
     const deploy = workflow.jobs[name].steps.find(step => step.id === 'deploy');
