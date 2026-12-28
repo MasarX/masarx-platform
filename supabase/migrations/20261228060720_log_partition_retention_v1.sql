@@ -1,0 +1,228 @@
+-- Technical logs are deleted when their period is over, and the erasure of an organization reaches the logs that stay longer.
+--
+-- * purge_log_retention_v1 also deletes API calls, webhook calls, alerts and provider health records after 90 days, as the retention
+--   schedule says for logs. Only the list of tables changes.
+-- * archive_old_partitions drops an old partition of these logs, of the table audit and of the settings resolutions. Until now it moved
+--   it to the schema archive, which nothing reads. The purge has emptied the partitions of the first five by then. A settings
+--   resolution stays for 12 months as before, because the list of decisions shows it.
+-- * tenant_erase_logs_v1 deletes the settings resolutions, provider health records and archived log rows of an organization.
+--   tenant_lifecycle_change_v1 calls it after the other steps of an erasure.
+--
+-- decision_log keeps its period and its archive. Finance and usage records in the archive are not touched. Partitions that are already
+-- in the archive stay there. Bodies start from the live definitions. No signature, owner or grant of an existing function changes.
+-- The first purge deletes at most 50,000 rows of each table per hour. Rollback: a later migration with the previous list and settings.
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+
+CREATE OR REPLACE FUNCTION public.purge_log_retention_v1(
+  p_targets jsonb DEFAULT '[
+    {"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"},
+    {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"},
+    {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"},
+    {"rel":"public.outbound_calls","ts":"completed_at","keep":"90 days"}, {"rel":"public.intake_auth_rejections","ts":"occurred_at","keep":"90 days"}, {"rel":"public.api_call_log","ts":"timestamp","keep":"90 days"}, {"rel":"public.webhook_log","ts":"timestamp","keep":"90 days"}, {"rel":"public.ops_alerts","ts":"created_at","keep":"90 days"}, {"rel":"public.provider_health_logs","ts":"created_at","keep":"90 days"}
+  ]'::jsonb,
+  p_batch integer DEFAULT 50000
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp
+SET lock_timeout TO '5s'
+AS $$
+DECLARE
+  t jsonb;
+  row_tableoid oid;
+  row_ctid tid;
+  deleted_count bigint;
+  row_deleted bigint;
+  skipped_fk_count bigint;
+  target_errors jsonb;
+  out jsonb := '{}'::jsonb;
+BEGIN
+  IF p_batch IS NULL OR p_batch < 1 THEN
+    RAISE EXCEPTION 'p_batch must be >= 1';
+  END IF;
+  FOR t IN SELECT * FROM jsonb_array_elements(p_targets) LOOP
+    deleted_count := 0;
+    skipped_fk_count := 0;
+    target_errors := '[]'::jsonb;
+    BEGIN
+      EXECUTE format(
+        'DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2)',
+        (t->>'rel')::regclass, t->>'ts')
+      USING t->>'keep', p_batch;
+      GET DIAGNOSTICS deleted_count = ROW_COUNT;
+    EXCEPTION
+      WHEN foreign_key_violation THEN
+        BEGIN
+          FOR row_tableoid, row_ctid IN EXECUTE format(
+            'SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2',
+            (t->>'rel')::regclass, t->>'ts')
+          USING t->>'keep', p_batch LOOP
+            BEGIN
+              EXECUTE format('DELETE FROM %1$s WHERE tableoid = $1 AND ctid = $2', (t->>'rel')::regclass)
+              USING row_tableoid, row_ctid;
+              GET DIAGNOSTICS row_deleted = ROW_COUNT;
+              deleted_count := deleted_count + row_deleted;
+            EXCEPTION
+              WHEN foreign_key_violation THEN
+                skipped_fk_count := skipped_fk_count + 1;
+              WHEN OTHERS THEN
+                target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+                EXIT;
+            END;
+          END LOOP;
+        EXCEPTION
+          WHEN OTHERS THEN
+            target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+        END;
+      WHEN OTHERS THEN
+        target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+    END;
+    out := out || jsonb_build_object(
+      t->>'rel',
+      jsonb_build_object('deleted', deleted_count, 'skipped_fk', skipped_fk_count, 'errors', target_errors));
+  END LOOP;
+  RETURN out;
+END;
+$$;
+
+UPDATE public.partitioning_config SET retention_months = 3, config = COALESCE(config, '{}') || '{"retention_policy": "delete"}'
+WHERE table_name IN ('api_call_log', 'webhook_log', 'ops_alerts', 'provider_health_logs', 'audit_table_changes');
+UPDATE public.partitioning_config SET config = COALESCE(config, '{}') || '{"retention_policy": "delete"}' WHERE table_name = 'settings_resolution_log';
+
+CREATE FUNCTION public.tenant_erase_logs_v1(p_organization_id uuid, p_batch integer DEFAULT 5000)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+DECLARE
+  v_started timestamptz := clock_timestamp();
+  v_table regclass;
+  v_count integer;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.organization_lifecycle WHERE organization_id = p_organization_id AND status = 'closed') THEN
+    RAISE EXCEPTION 'tenant_not_closed' USING ERRCODE = '22023';
+  END IF;
+  FOR v_table IN
+    SELECT 'public.settings_resolution_log'::regclass
+    UNION ALL SELECT 'public.provider_health_logs'::regclass
+    -- An archived partition keeps the name of its table in front.
+    UNION ALL SELECT c.oid::regclass FROM pg_class c
+      WHERE c.relnamespace = to_regnamespace('archive') AND c.relkind = 'r'
+        AND EXISTS (SELECT 1 FROM public.partitioning_config p WHERE starts_with(c.relname, p.table_name || '_') AND p.table_name NOT IN ('finance_events', 'usage_events'))
+        AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped)
+  LOOP
+    LOOP
+      -- The caller repeats an erasure that is not done.
+      IF clock_timestamp() - v_started > interval '3 seconds' THEN
+        RETURN FALSE;
+      END IF;
+      EXECUTE format('DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE organization_id = $1 LIMIT $2)', v_table)
+        USING p_organization_id, p_batch;
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+      EXIT WHEN v_count < p_batch;
+    END LOOP;
+  END LOOP;
+  RETURN TRUE;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.tenant_erase_logs_v1(uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+COMMENT ON FUNCTION public.tenant_erase_logs_v1(uuid, integer) IS
+  'Deletes the settings resolutions, provider health records and archived log rows of a closed organization. FALSE means: call again.';
+
+CREATE OR REPLACE FUNCTION public.tenant_lifecycle_change_v1(p_args jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_actor uuid := auth.uid();
+  v_action text := p_args ->> 'action';
+  v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
+  v_reason text := NULLIF(btrim(p_args ->> 'reason'), '');
+  v_staff boolean := COALESCE(public.is_platform_user(), FALSE);
+  v_name text;
+  v_before public.organization_lifecycle;
+  v_status text;
+  v_scheduled timestamptz;
+  v_done boolean := TRUE;
+BEGIN
+  IF v_staff THEN
+    PERFORM public.assert_platform_staff_v1('organizations.write');
+    IF v_org IS NOT DISTINCT FROM public.current_user_org_id() THEN
+      RAISE EXCEPTION 'own_organization' USING ERRCODE = '22023';
+    END IF;
+  ELSE
+    -- A customer may only plan or withdraw the closure of its own organization.
+    IF public.assert_own_tenant_v1('organizations.write') IS DISTINCT FROM v_org
+       OR COALESCE(v_action, '') NOT IN ('schedule_closure', 'cancel_closure') THEN
+      RAISE EXCEPTION 'platform_staff_required: organizations.write' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  -- The organization row serializes changes, also before a lifecycle row exists.
+  SELECT o.name INTO v_name FROM public.organizations o
+  WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' FOR UPDATE;
+  IF v_name IS NULL THEN
+    RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  SELECT * INTO v_before FROM public.organization_lifecycle WHERE organization_id = v_org;
+  v_status := COALESCE(v_before.status, 'active');
+  v_scheduled := v_before.closure_scheduled_for;
+
+  IF v_action IS NULL OR v_action = 'support_access'
+     OR NOT (v_action = ANY (public.tenant_allowed_actions_v1(v_status, v_scheduled))) THEN
+    RAISE EXCEPTION 'tenant_action_not_allowed' USING ERRCODE = '22023',
+      DETAIL = format('%s is not possible while the tenant is %s', COALESCE(v_action, 'This action'), v_status);
+  END IF;
+  IF v_reason IS NULL THEN
+    RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023';
+  END IF;
+  IF (v_action IN ('close', 'erase') OR (v_action = 'schedule_closure' AND NOT v_staff))
+     AND btrim(COALESCE(p_args ->> 'confirm_name', '')) IS DISTINCT FROM btrim(v_name) THEN
+    RAISE EXCEPTION 'confirm_name_mismatch' USING ERRCODE = '22023';
+  END IF;
+
+  CASE v_action
+    WHEN 'suspend' THEN v_status := 'suspended';
+    WHEN 'reactivate' THEN v_status := CASE WHEN v_scheduled IS NULL THEN 'active' ELSE 'closing' END;
+    WHEN 'schedule_closure' THEN
+      v_scheduled := statement_timestamp() + make_interval(days => public.tenant_lifecycle_policy_v1('closure_notice_days'));
+      v_status := CASE WHEN v_status = 'suspended' THEN v_status ELSE 'closing' END;
+    WHEN 'cancel_closure' THEN
+      v_scheduled := NULL;
+      v_status := CASE WHEN v_status = 'suspended' THEN v_status ELSE 'active' END;
+    WHEN 'close' THEN v_status := 'closed';
+    WHEN 'erase' THEN
+      v_done := public.tenant_erase_batch_v1(v_org);
+      IF v_done THEN v_done := public.tenant_erase_logs_v1(v_org); END IF;
+      IF v_done THEN v_status := 'erased'; END IF;
+  END CASE;
+
+  IF v_done THEN
+    INSERT INTO public.organization_lifecycle (organization_id, status, reason, closure_scheduled_for, changed_by)
+    VALUES (v_org, v_status, v_reason, v_scheduled, v_actor)
+    ON CONFLICT (organization_id) DO UPDATE
+    SET status = EXCLUDED.status, reason = EXCLUDED.reason, closure_scheduled_for = EXCLUDED.closure_scheduled_for,
+        changed_by = EXCLUDED.changed_by, changed_at = statement_timestamp();
+    IF v_status IN ('closed', 'erased') THEN
+      UPDATE public.tenant_support_sessions SET ended_at = LEAST(statement_timestamp(), expires_at), ended_by = v_actor
+      WHERE organization_id = v_org AND ended_at IS NULL;
+    END IF;
+    PERFORM public.log_decision(v_org, 'tenant_lifecycle', 'organization', v_org, v_action, v_status,
+      'tenant_lifecycle_change_v1', public.current_correlation_id(),
+      jsonb_build_object('actor_user_id', v_actor, 'from', COALESCE(v_before.status, 'active'), 'closure_scheduled_for', v_scheduled),
+      v_reason);
+  END IF;
+
+  RETURN jsonb_build_object('ok', TRUE, 'organization_id', v_org, 'action', v_action,
+    'lifecycle_status', v_status, 'closure_scheduled_for', v_scheduled, 'done', v_done,
+    -- While an erasure is not done: the files to delete before the next call.
+    'files', CASE WHEN v_done THEN NULL ELSE (SELECT l.erase_files FROM public.organization_lifecycle l WHERE l.organization_id = v_org) END);
+END;
+$function$;
+
+COMMIT;
