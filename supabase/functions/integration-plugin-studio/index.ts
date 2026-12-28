@@ -1500,10 +1500,14 @@ const persistFailureOperationReport = async (
   userClient: ReturnType<typeof createClient>,
   correlationId: string,
   report: JsonRecord,
+  traceId?: string | null,
+  organizationId?: string | null,
 ): Promise<{ persisted: boolean; report: JsonRecord | null }> => {
   const outcome = await recordFailureDiagnostic({
     service: SERVICE_NAME,
     correlationId,
+    traceId: traceId ?? null,
+    entityIds: organizationId ? { organization_id: organizationId } : null,
     recordKind: "plugin_studio_operation_report",
     write: () => userClient.rpc("ui_create_mapping_operation_report_v1", {
       p_report: report,
@@ -1960,6 +1964,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "Direct save requires mappings.write for tabular_import.",
           }),
+          trace.trace_id,
+          organizationId,
         );
 
         return studioResponse(
@@ -1998,6 +2004,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "No eligible save mode is available for this user and artifact.",
           }),
+          trace.trace_id,
+          organizationId,
         );
 
         return studioResponse(
@@ -2038,6 +2046,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "Submit blocked by review diagnostics.",
           }),
+          trace.trace_id,
+          organizationId,
         );
 
         return studioResponse(
@@ -2212,6 +2222,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           normalizedContract: completedNormalizedContract,
           errorMessage: message,
         }),
+        trace.trace_id,
+        organizationId,
       );
       reportPersisted = reportOutcome.persisted;
     }

@@ -46,12 +46,16 @@ describe('Console V2 catalog load failures', () => {
 
       expect(loadCatalog).toHaveBeenCalledTimes(1);
       expect(loadCatalog).toHaveBeenCalledWith('ar');
-      const alert = within(screen.getByRole('alert'));
-      expect(alert.getByRole('heading', { name: 'Something went wrong' })).toBeVisible();
-      expect(alert.getByText('Arabic catalog failed to load')).toBeVisible();
+      const alertEl = screen.getByRole('alert');
+      expect(alertEl).toHaveAttribute('dir', 'rtl');
+      expect(alertEl).toHaveAttribute('lang', 'ar');
+      const alert = within(alertEl);
+      expect(alert.getByRole('heading', { name: 'حدث خطأ غير متوقع' })).toBeVisible();
+      expect(alert.getByText('حدث خطأ غير متوقع. تم إشعار الفريق المختص.')).toBeVisible();
+      expect(alertEl.textContent).not.toContain('Arabic catalog failed to load');
       expect(reload).not.toHaveBeenCalled();
 
-      fireEvent.click(alert.getByRole('button', { name: 'Try again' }));
+      fireEvent.click(alert.getByRole('button', { name: 'حاول مرة أخرى' }));
 
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {

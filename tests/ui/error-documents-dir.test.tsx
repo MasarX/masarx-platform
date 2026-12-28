@@ -23,12 +23,19 @@ jest.mock("@masarx/config", () => ({ getPublicConfig, getUiDefaults }));
 
 import { AppGlobalErrorPage } from "../../apps/shared/app-error";
 import { MissingEnvNotice } from "../../apps/shared/missing-env";
+import PortalGlobalError from "../../apps/portal/app/global-error";
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: jest.fn() }),
+}));
 
 function rootWithLang(lang: string): Element | null {
   return document.querySelector(`[lang="${lang}"]`);
 }
 
 beforeEach(() => {
+  document.cookie = "masarx-portal-locale=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+  document.documentElement.removeAttribute("lang");
   getUiDefaults.mockReturnValue({
     layout: { mode: "full", maxWidth: "1200px" },
     rtlLocales: ["ar"],
@@ -43,6 +50,24 @@ describe("error and missing-configuration documents set dir from the locale", ()
     getPublicConfig.mockReturnValue({ appName: "TestApp", locale });
     render(<AppGlobalErrorPage error={new Error("boom")} reset={jest.fn()} />);
     expect(rootWithLang(locale)).toHaveAttribute("dir", dir);
+  });
+
+  test("portal global error honors Arabic user cookie with rtl direction even when default config is en", () => {
+    getPublicConfig.mockReturnValue({ appName: "Portal", locale: "en" });
+    document.cookie = "masarx-portal-locale=ar; path=/";
+    render(<PortalGlobalError error={new Error("root crash")} reset={jest.fn()} />);
+    expect(rootWithLang("ar")).toHaveAttribute("dir", "rtl");
+    expect(document.body.textContent).toContain("تعذّر تحميل هذه الصفحة");
+    expect(document.body.textContent).not.toContain("root crash");
+  });
+
+  test("portal global error ignores a malformed locale cookie instead of throwing URIError", () => {
+    getPublicConfig.mockReturnValue({ appName: "Portal", locale: "en" });
+    document.cookie = "masarx-portal-locale=%E0%A4%A; path=/";
+    document.documentElement.lang = "ar";
+    render(<PortalGlobalError error={new Error("root crash")} reset={jest.fn()} />);
+    expect(rootWithLang("ar")).toHaveAttribute("dir", "rtl");
+    expect(document.body.textContent).toContain("تعذّر تحميل هذه الصفحة");
   });
 
   test.each([
