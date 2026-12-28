@@ -45,12 +45,15 @@ BEGIN
   PERFORM public.upsert_settings_value_v1('access_control_policy',scope_kind,scope_id,access_policy,access_version,'F808 rollback capability fixture');
   PERFORM public.upsert_settings_value_v1('ui_read_registry',scope_kind,scope_id,registry,registry_version,'F808 rollback registry fixture');
  END LOOP;
+ -- The ids of this pair of organizations are from before the rule that an address id belongs to one organization.
+ ALTER TABLE public.addresses DISABLE TRIGGER trg_zz_addresses_keep_id_unique;
  INSERT INTO public.addresses(id,organization_id,client_id,raw_input,line1,city,province,country,validation_status,district,coordinates) VALUES
   (address_one,own_org,own_client,'F808 PRIVATE RAW','private line','Riyadh','Riyadh','SA','pending','North',ST_SetSRID(ST_MakePoint(46.7,24.7),4326)::geography),
   (address_two,own_org,own_client,'F808 PRIVATE RAW','private line','Jeddah','Makkah','SA','pending',NULL,ST_SetSRID(ST_MakePoint(39.2,21.5),4326)::geography),
   (address_null,own_org,own_client,'F808 PRIVATE RAW','private line','Dammam','Eastern','SA','pending',NULL,NULL),
   (address_one,own_org,sibling_client,'F808 PRIVATE RAW','private line','Sibling city','Riyadh','SA','pending',NULL,ST_SetSRID(ST_MakePoint(47,25),4326)::geography),
   (address_one,foreign_org,foreign_client,'F808 PRIVATE RAW','private line','Foreign city','Riyadh','SA','pending',NULL,ST_SetSRID(ST_MakePoint(48,26),4326)::geography);
+ ALTER TABLE public.addresses ENABLE TRIGGER trg_zz_addresses_keep_id_unique;
  INSERT INTO public.geocodes(id,address_id,organization_id,client_id,provider_name,coordinates,is_primary,expires_at,formatted_address,metadata) VALUES
   (geocode_one,address_one,own_org,own_client,'manual',ST_SetSRID(ST_MakePoint(46.7,24.7),4326)::geography,TRUE,NULL,'F808 PRIVATE FORMAT','{"secret":"F808 PRIVATE META"}'),
   (geocode_two,address_one,own_org,own_client,'manual',ST_SetSRID(ST_MakePoint(46.8,24.8),4326)::geography,FALSE,now()-interval '1 day','F808 PRIVATE FORMAT','{"secret":"F808 PRIVATE META"}'),

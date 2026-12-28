@@ -15,7 +15,7 @@
 --   * dispatch_followup_workflow checks the received webhook and completes only the response record of its own organization;
 --   * a run that waits for the reply of a recipient gets only replies to its own organization, and only such a run is told about them.
 --
--- The id of a shipment or an address stays unique across clients, and never changes. Two triggers see to it.
+-- The id of a shipment or an address belongs to one organization and never changes. Two triggers see to it.
 --
 -- Bodies start from the live definitions. No signature, data or grant changes, so the prior release keeps working.
 BEGIN;
@@ -2541,8 +2541,9 @@ BEGIN
 END;
 $function$;
 
--- The key of shipments and addresses is the id together with the client, so the table itself accepts one id for two clients. Every
--- lookup reads the id as unique. This keeps it unique, also for a direct write through the api views, and an id never changes.
+-- The key of shipments and addresses is the id together with the client, so the table itself accepts one id for two organizations. Lookups
+-- read the id as unique. This keeps an id in one organization, also for a direct write through the api views, and an id never changes.
+-- A row that repeats the id and the client goes on to the key and its conflict rule.
 CREATE FUNCTION public.keep_record_id_unique_v1()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -2561,9 +2562,9 @@ BEGIN
     RETURN NEW;
   END IF;
   IF TG_ARGV[0] = 'shipments' THEN
-    v_in_use := EXISTS (SELECT 1 FROM public.shipments s WHERE s.id = NEW.id AND s.client_id <> NEW.client_id);
+    v_in_use := EXISTS (SELECT 1 FROM public.shipments s WHERE s.id = NEW.id AND s.client_id <> NEW.client_id AND s.organization_id IS DISTINCT FROM NEW.organization_id);
   ELSE
-    v_in_use := EXISTS (SELECT 1 FROM public.addresses a WHERE a.id = NEW.id AND a.client_id <> NEW.client_id);
+    v_in_use := EXISTS (SELECT 1 FROM public.addresses a WHERE a.id = NEW.id AND a.client_id <> NEW.client_id AND a.organization_id IS DISTINCT FROM NEW.organization_id);
   END IF;
   IF v_in_use THEN
     RAISE EXCEPTION 'record_id_in_use' USING ERRCODE = '23505';
@@ -2573,9 +2574,10 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.keep_record_id_unique_v1() FROM PUBLIC, anon, authenticated;
 
-CREATE TRIGGER trg_shipments_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.shipments
+-- The names sort last, so the triggers see the organization that the scope trigger filled in.
+CREATE TRIGGER trg_zz_shipments_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.shipments
   FOR EACH ROW EXECUTE FUNCTION public.keep_record_id_unique_v1('shipments');
-CREATE TRIGGER trg_addresses_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.addresses
+CREATE TRIGGER trg_zz_addresses_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.addresses
   FOR EACH ROW EXECUTE FUNCTION public.keep_record_id_unique_v1('addresses');
 
 COMMIT;

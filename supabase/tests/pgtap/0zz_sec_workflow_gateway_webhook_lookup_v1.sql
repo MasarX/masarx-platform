@@ -289,7 +289,7 @@ SELECT is(pg_temp.replies(), 'wait_a: for a, wait_b: for b, wait_c: none, wait_d
 UPDATE workflow_runs SET created_at = now() + interval '1 day' WHERE id = pg_temp.i('wait_b');
 SELECT is(pg_temp.wait_run('wait_e', 'a', '{"recipient": "966500000000"}'), 'wait_a: for a, wait_b: for b, wait_c: none, wait_d: none, wait_e: for a', 'a later run gets the last reply to its own organization');
 
--- 10. The id of a shipment and of an address stays unique across clients.
+-- 10. The id of a shipment and of an address belongs to one organization.
 CREATE FUNCTION pg_temp.try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_temp.act('ops_a');
@@ -317,7 +317,7 @@ SELECT is(pg_temp.try(format('UPDATE api.shipments SET id = id, priority_score =
 INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status) VALUES (pg_temp.i('plain'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'Another street', 'Riyadh', 'Riyadh', 'pending');
 SELECT is(pg_temp.try(format('UPDATE api.addresses SET id = %L WHERE id = %L', pg_temp.i('address_b'), pg_temp.i('plain'))), '23514 record_id_cannot_change', 'nor can the id of an own address');
 SELECT throws_ok(format('INSERT INTO shipments(id, organization_id, client_id, service_type, tracking_number, status) VALUES (%L, %L, %L, ''delivery'', ''WRGDOUBLE'', ''pending'')', pg_temp.i('shipment_b'), pg_temp.i('org_a'), pg_temp.i('client_a')),
-  '23505', 'record_id_in_use', 'a new shipment cannot take the id of another one');
+  '23505', 'record_id_in_use', 'a new shipment cannot take the id of a shipment of another organization');
 SELECT throws_ok(format('INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status) VALUES (%L, %L, %L, ''x'', ''x'', ''x'', ''pending'')', pg_temp.i('address_b'), pg_temp.i('org_a'), pg_temp.i('client_a')), '23505', 'record_id_in_use', 'nor can a new address');
 SELECT pg_temp.b_unchanged('and the other organization stays as it was');
 -- An insert that repeats an own row reaches its conflict rule.
@@ -328,9 +328,9 @@ INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province,
 SELECT is((SELECT raw_input FROM addresses WHERE id = pg_temp.i('address_a')), 'Street of a', 'and one that repeats an own address changes nothing');
 -- A pair that is older than this rule: a run works on the shipment of its own organization only.
 SET CONSTRAINTS ALL IMMEDIATE;
-ALTER TABLE shipments DISABLE TRIGGER trg_shipments_keep_id_unique;
+ALTER TABLE shipments DISABLE TRIGGER trg_zz_shipments_keep_id_unique;
 INSERT INTO shipments(id, organization_id, client_id, service_type, tracking_number, status) VALUES (pg_temp.i('shipment_b'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'delivery', 'WRGOLDPAIR', 'pending');
-ALTER TABLE shipments ENABLE TRIGGER trg_shipments_keep_id_unique;
+ALTER TABLE shipments ENABLE TRIGGER trg_zz_shipments_keep_id_unique;
 SELECT is((SELECT array_agg(public.workflow_run_record_id_v1(r, 'public.shipments', pg_temp.i('shipment_b')::text) = pg_temp.i('shipment_b')) FROM (VALUES ('org_a'), ('org_b')) o(k),
   LATERAL jsonb_populate_record(NULL::workflow_runs, jsonb_build_object('context', jsonb_build_object('organization_id', pg_temp.i(o.k)))) r), ARRAY[true, true], 'each organization still finds its own shipment of an old pair');
 SELECT is(pg_temp.use('shipment_delete', '{}', jsonb_build_object('shipment_id', pg_temp.i('shipment_b')))->>'step', 'completed', 'shipment_delete cancels');
