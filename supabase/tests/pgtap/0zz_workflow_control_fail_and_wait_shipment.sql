@@ -112,7 +112,7 @@ INSERT INTO workflow_runs (
 VALUES (
   'eeeeeeee-0000-0000-0000-000000000113',
   'eeeeeeee-0000-0000-0000-000000000111',
-  1,
+  (SELECT version FROM public.workflow_templates WHERE id = 'eeeeeeee-0000-0000-0000-000000000111'),
   'test',
   'pending',
   '{}'::jsonb
@@ -239,7 +239,7 @@ INSERT INTO workflow_runs (
 VALUES (
   'eeeeeeee-0000-0000-0000-000000000203',
   'eeeeeeee-0000-0000-0000-000000000201',
-  1,
+  (SELECT version FROM public.workflow_templates WHERE id = 'eeeeeeee-0000-0000-0000-000000000201'),
   'test',
   'pending',
   jsonb_build_object('flags', jsonb_build_object('force_fail', false))
@@ -424,7 +424,7 @@ INSERT INTO workflow_runs (
 VALUES (
   'ffffffff-0000-0000-0000-000000000113',
   'ffffffff-0000-0000-0000-000000000111',
-  1,
+  (SELECT version FROM public.workflow_templates WHERE id = 'ffffffff-0000-0000-0000-000000000111'),
   'test',
   'pending',
   jsonb_build_object('organization_id', 'aaaaaaaa-0000-0000-0000-000000000111', 'api_gateway_request_id', '99990000-0000-0000-0000-000000000111')
@@ -672,7 +672,7 @@ BEGIN
           (v_wait_template,v_template,2,'wait_for_shipment','always','wait_for_shipment','v1','{"poll_interval_seconds":5,"max_wait_seconds":60}',true);
   PERFORM set_config('app.workflow_run_id',v_run::text,true);
   INSERT INTO public.workflow_runs(id,workflow_template_id,workflow_template_version,entry_point,workflow_status,context)
-    VALUES(v_run,v_template,1,'test','pending',jsonb_build_object('api_gateway_request_id',v_request,
+    VALUES(v_run,v_template,(SELECT version FROM public.workflow_templates WHERE id = v_template),'test','pending',jsonb_build_object('api_gateway_request_id',v_request,
       'organization_id',v_seed.organization_id));
   INSERT INTO public.workflow_run_steps(id,workflow_run_id,workflow_template_step_id,sequence_order,step_status,operation_name,handler_key,handler_version,max_retries,metadata,enqueued_at,created_at,updated_at)
     VALUES(v_dispatch,v_run,v_dispatch_template,1,'completed','dispatch_create','api_gateway_dispatch_outbound','v1',3,'{}',now(),now(),now()),

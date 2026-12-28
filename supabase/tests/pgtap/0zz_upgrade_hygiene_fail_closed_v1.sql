@@ -168,9 +168,9 @@ BEGIN
   );
 
   INSERT INTO public.workflow_run_steps (
-    id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, max_retries
+    id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, handler_key, max_retries
   )
-  VALUES (v_run_step_null_cs, v_run_null_cs, v_tpl_step, 1, 'pending', 'noop_step', 3);
+  VALUES (v_run_step_null_cs, v_run_null_cs, v_tpl_step, 1, 'pending', 'noop_step', 'workflow_binding_noop', 3);
 
   UPDATE public.workflow_run_steps
      SET step_status = 'in_progress'
@@ -241,9 +241,9 @@ BEGIN
     jsonb_build_object('organization_id', v_org, 'trigger_source', 'manual')
   );
   INSERT INTO public.workflow_run_steps (
-    id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, max_retries
+    id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, handler_key, max_retries
   )
-  VALUES (v_run_close_step, v_run_close_test, v_tpl_step, 1, 'pending', 'noop_step', 3);
+  VALUES (v_run_close_step, v_run_close_test, v_tpl_step, 1, 'pending', 'noop_step', 'workflow_binding_noop', 3);
 
   UPDATE public.workflow_templates
      SET version = version + 1,

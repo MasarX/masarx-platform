@@ -190,7 +190,7 @@ BEGIN
       SELECT COALESCE(
         jsonb_object_agg(
           t.task_id,
-          jsonb_strip_nulls(jsonb_build_object('present', TRUE, 'closeout', t.meta->'closeout'))
+          jsonb_build_object('present', TRUE, 'closeout', t.meta->'closeout')
         ),
         '{}'::jsonb
       )
