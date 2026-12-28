@@ -14,7 +14,7 @@
 
 ## Checks
 
-- **Pull requests**: [`.github/workflows/public-ci.yml`](.github/workflows/public-ci.yml) runs `append-only` (append-only migrations, install policy, helper self-checks, dependency review), `unit` (Unit Jest, ESLint, frontend lint, `lint:docs:ssot`, TypeScript typecheck), `ui` (Ui Jest, Console V2 Vitest), and `console-v2-visual` (when visual surfaces change). `ci-gate` is the required status check on `main`.
+- **Pull requests**: [`.github/workflows/public-ci.yml`](.github/workflows/public-ci.yml) runs `append-only` (append-only migrations, install policy, helper self-checks, dependency review), `unit` (Unit Jest, ESLint, frontend lint, `lint:docs:ssot`, TypeScript typecheck), `ui` (Ui Jest, Console V2 Vitest), `console-v2-visual` (when visual surfaces change), and conditional `database-build` + `database-pgtap` (only when files under `supabase/migrations/` or `supabase/functions/` change, keeping non-DB PRs on the fast path). `ci-gate` is the required status check on `main`.
 - **Path-filtered PR workflows**: [`.github/workflows/console-v2-auth-stack.yml`](.github/workflows/console-v2-auth-stack.yml), [`.github/workflows/verify-console-v2-worker.yml`](.github/workflows/verify-console-v2-worker.yml), and [`.github/workflows/renderer-upgrade-rehearsal.yml`](.github/workflows/renderer-upgrade-rehearsal.yml).
 - **Full suite and nightly**: [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) calls [`.github/workflows/nightly-suite.yml`](.github/workflows/nightly-suite.yml) (full `public-ci.yml` with from-zero DB build, pgTAP shards, integration tests, app builds, Playwright E2E, signed-in journeys, FieldOps Android Detox, plus extended browser/Edge tests). CodeQL, GHCR retention, and repository health/security checks run from [`.github/workflows/scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
 - **Mobile CI**: [`.github/workflows/fieldops-android-ci.yml`](.github/workflows/fieldops-android-ci.yml), [`.github/workflows/fieldops-android-detox.yml`](.github/workflows/fieldops-android-detox.yml), [`.github/workflows/fieldops-ios-a11y.yml`](.github/workflows/fieldops-ios-a11y.yml), and [`.github/workflows/fieldops-play-internal.yml`](.github/workflows/fieldops-play-internal.yml).
@@ -42,11 +42,11 @@ When migrating a scheduled check, move its bounded command and least-privilege p
 
 ## Deploys
 
-- **DEV and staging**: `.github/workflows/main.yml` is the continuous delivery train for pushes to `main` and manual runs pinned to the selected main SHA. It runs the full existing verification suite, creates one attested immutable source artifact, promotes that exact artifact to DEV, then staging, and requires post-deploy health and signed-in smoke checks. DEV health checks invoke the existing rollback path when a publication fails. Staging rollback remains an operator action through the provider's previous deployment because the configured providers do not share a common rollback API.
+- **DEV and staging**: `.github/workflows/main.yml` is the continuous delivery train for pushes to `main` and manual `workflow_dispatch` runs pinned to any selected first-parent `main` commit (`expected_sha`). It runs the full verification suite once, builds and attests immutable outputs exactly once per commit (Console, Portal, Console V2, Landing, and Edge bundles in `release-<sha>`, DEV runtime container images in `dev-container-images.yml`, and signed FieldOps Android APKs in `fieldops-android-ci.yml`), and promotes the exact signed `release-<sha>` digest continuously from `dev` to `stg` without rebuilding per environment. DEV health checks invoke the existing rollback path when a publication fails. Staging rollback remains an operator action through the provider's previous deployment because the configured providers do not share a common rollback API.
 - **Legacy DEV diagnostics**: `nightly.yml` remains available for its existing scheduled diagnostics and branch evidence compatibility. It is no longer the continuous promotion entry point.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
 - **Staging**: the continuous train promotes from `main`. `deploy-stg.yml` is retained as a manual release-candidate recovery workflow and no longer runs from a tag push.
-- **Releases**: pushing an annotated `v*` tag creates a post-live GitHub release snapshot. It verifies the exact commit and successful `main.yml` run, then publishes the already-attested source artifact and manifest. A version tag is never a deployment prerequisite.
+- **Releases**: pushing an annotated `v*` tag creates a post-live GitHub release snapshot. It verifies the exact commit and successful `main.yml` run, then publishes the already-attested `source.tar.gz`, `release-manifest.json`, `build-manifest.json`, and `SHA256SUMS`. A version tag is never a deployment prerequisite.
 - **Release notes**: platform staff with `feature_flags.write` write them in the Console under Platform, Releases, in English and Arabic. Organizations read them there, clients and senders in the Portal under Support. A change tied to a feature flag shows only where that flag is on.
 - **Feature flags**: Platform, Feature flags decides who gets a feature: everyone, a share of organizations, or chosen tenants, clients and senders. A flag can also hold back Console pages. Flags control rollout, never access; read one in SQL with `public.feature_flag_enabled_v1`.
 
@@ -73,28 +73,28 @@ After a failed `dev-health` job, re-run all jobs. Re-running only the failed job
 
 ### Landing archive retention and rollback
 
-Download `landing.tar.gz` and `SHA256SUMS` from the last good release (or qualified staging attempt) into a fresh directory and verify before restoring:
+Download `source.tar.gz`, `release-manifest.json`, `build-manifest.json`, and `SHA256SUMS` from the last good release (or `release-<sha>` from the main delivery train) into a fresh directory and verify before restoring:
 
 ```bash
 set -euo pipefail
-printf '%s  landing.tar.gz\n' "$LANDING_DIGEST" | cmp SHA256SUMS -
 sha256sum --check --strict SHA256SUMS
-gh attestation verify landing.tar.gz --repo "$REPO" \
-  --signer-workflow "$REPO/.github/workflows/deploy-stg.yml" \
+grep -Fxq "$SOURCE_DIGEST  source.tar.gz" SHA256SUMS
+gh attestation verify source.tar.gz --repo "$REPO" \
+  --signer-workflow "$REPO/.github/workflows/main.yml" \
   --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
-  --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
+  --source-ref "refs/heads/main" --format json \
   | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
     'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
 ```
 
 ## Gaps
 
-- Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`nightly.yml` / `deploy.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.
-- Staging and production deployments remain paused until release sign-off.
+- Full Console/Portal/FieldOps live E2E against shared cloud environments runs on `main.yml` / `nightly.yml` / `deploy.yml`; PR runs use fast unit, UI, typecheck, lint, conditional DB/pgTAP (for `supabase/migrations/` and `supabase/functions/`), and targeted stack checks.
+- Production deployments remain paused and reviewer-gated via `production-preflight.yml`.
 
 ### Provider deployment boundaries
 
-The current Vercel, Cloudflare, and Supabase integrations use their existing scoped deployment credentials and provider CLIs. They do not provide a single interoperable digest promotion or rollback API that can accept the GitHub artifact digest across all surfaces. The main train therefore seals and attests one immutable source artifact, verifies it at each promotion boundary, and passes the exact commit to the existing provider-native builds. Production remains outside the automatic train and requires the `prod` GitHub Environment review through the manual production preflight path.
+The current Vercel, Cloudflare, and Supabase integrations use their existing scoped deployment credentials and provider CLIs. They do not provide a single interoperable digest promotion or rollback API that can accept the GitHub artifact digest across all surfaces. The main train therefore builds, seals, and attests immutable Console, Portal, Console V2, Landing, Edge, container image, and mobile outputs once per commit, verifies their signatures and checksums at each promotion boundary, and materializes those exact prebuilt artifacts during `dev` and `stg` deploys without per-environment rebuilds. Production remains outside the automatic train and requires the `prod` GitHub Environment review through the manual production preflight path.
 
 ## Security
 

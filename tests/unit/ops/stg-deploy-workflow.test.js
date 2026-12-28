@@ -51,7 +51,7 @@ test('only an admitted numbered release candidate can enter the serialized stagi
   expect(staging.jobs.admit.permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
   expect(staging.jobs.deploy).toEqual({
     needs: ['admit', 'reset'],
-    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    permissions: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     with: {
       environment: 'stg',
@@ -64,7 +64,7 @@ test('only an admitted numbered release candidate can enter the serialized stagi
     },
   });
   expect(staging.jobs['qualify-landing']).toMatchObject({
-    needs: 'deploy',
+    needs: ['admit', 'deploy'],
     permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
   });
 });
@@ -76,14 +76,34 @@ test('manual staging dispatch validates the selected main commit instead of disp
   expect(verifier).not.toContain('"$expected" != "$GITHUB_SHA"');
 });
 
-test('main produces one attested build bundle and deploy jobs consume each immutable surface', () => {
+test('main produces one attested build bundle (apps, edge, images, mobile) and deploy jobs consume each immutable surface', () => {
   const main = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
+  const verifyRef = main.jobs['verify-ref'].steps.find(step => step.id === 'ref');
+  expect(verifyRef.run).toContain('git rev-list --first-parent HEAD | grep -Fx "$selected_sha"');
+  expect(verifyRef.run).not.toContain('"$EXPECTED_SHA" != "$GITHUB_SHA"');
+
   const build = main.jobs['build-artifact'];
   const buildRun = build.steps.find(step => step.id === 'metadata').run;
   expect(buildRun).toContain('build-manifest.json');
+  expect(buildRun).toContain("const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge']");
   expect(buildRun).toContain('const archive = `builds/${surface}.tar.gz`');
   expect(buildRun).toContain('tar --sort=name --mtime=');
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
+
+  expect(main.jobs['publish-dev-images']).toMatchObject({
+    uses: './.github/workflows/dev-container-images.yml',
+    with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
+  });
+  expect(main.jobs['build-mobile']).toMatchObject({
+    uses: './.github/workflows/fieldops-android-ci.yml',
+    with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
+  });
+
+  const dbMaterialize = database.steps.find(step => step.run?.includes('release-build.cjs materialize'));
+  expect(dbMaterialize.run).toContain(' edge');
+  expect(JSON.stringify(database)).not.toMatch(/npm run edge:sync-shared|npm run edge:prepare-resource-import-exceljs|verify-frozen-lock\.cjs/);
+  expect(database.steps.some(step => step.name === 'Check deployed Edge inventory')).toBe(true);
+  expect(deploy.run).toContain('bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"');
 
   for (const [jobName, surface] of [['console', 'console'], ['portal', 'portal'], ['console-v2', 'console-v2'], ['console-v2-stg', 'console-v2'], ['landing', 'landing']]) {
     const job = workflow.jobs[jobName];

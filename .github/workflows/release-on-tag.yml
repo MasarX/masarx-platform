@@ -87,8 +87,11 @@ jobs:
           cd release
           test -s source.tar.gz
           test -s release-manifest.json
+          test -s build-manifest.json
+          test -s SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
           checksum="$(sha256sum source.tar.gz)"
-          if ! cmp -s SHA256SUMS <(printf '%s\n' "$checksum"); then
+          if ! grep -Fxq "$checksum" SHA256SUMS; then
             echo '::error::Source archive does not match the recorded main-train checksum.'
             exit 1
           fi
@@ -116,6 +119,6 @@ jobs:
             echo '::error::Release tag no longer resolves to the verified commit.'
             exit 1
           fi
-          gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/SHA256SUMS \
+          gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" \
             --notes-file release/notes.md

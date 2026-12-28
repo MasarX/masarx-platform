@@ -3,13 +3,13 @@
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const {
-  existsSync, mkdirSync, readFileSync, writeFileSync,
+  existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,
 } = require('node:fs');
 const { resolve, join } = require('node:path');
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
-const surfaces = new Set(['console', 'portal', 'console-v2', 'landing']);
+const surfaces = new Set(['console', 'portal', 'console-v2', 'landing', 'edge']);
 
 function fail(message) {
   throw new Error(`Immutable release build ${message}.`);
@@ -54,7 +54,7 @@ function verify(root, expectedCommit, expectedSourceDigest, surface) {
   const sums = join(root, 'SHA256SUMS');
   if (!existsSync(sums)) fail('is missing SHA256SUMS');
   try {
-    execFileSync('sha256sum', ['--check', '--status', sums], { cwd: root, stdio: 'ignore' });
+    execFileSync('sha256sum', ['--check', '--strict', '--status', sums], { cwd: root, stdio: 'ignore' });
   } catch {
     fail('SHA256SUMS verification failed');
   }
@@ -71,8 +71,26 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     const output = resolve('dist/landing');
     mkdirSync(output, { recursive: true });
     execFileSync('tar', ['-xzf', archive, '-C', output]);
+  } else if (surface === 'edge') {
+    const deployEnv = process.env.DEPLOY_ENV || 'dev';
+    if (!['dev', 'stg'].includes(deployEnv)) fail(`does not support Edge deploy environment ${deployEnv}`);
+    const staging = resolve(process.env.RUNNER_TEMP || '/tmp', 'edge-release');
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    execFileSync('tar', ['-xzf', archive, '-C', staging]);
+    const frozenSource = join(staging, 'frozen');
+    const deployList = join(staging, `edge-deploy-${deployEnv}.tsv`);
+    if (!existsSync(join(frozenSource, 'SHA256SUMS')) || !existsSync(deployList)) {
+      fail('edge build is missing frozen bundles or deploy inventory');
+    }
+    const workdir = resolve(process.env.EDGE_FROZEN_WORKDIR || '.edge-frozen');
+    rmSync(workdir, { recursive: true, force: true });
+    mkdirSync(workdir, { recursive: true });
+    execFileSync('cp', ['-a', `${frozenSource}/.`, `${workdir}/`]);
+    writeFileSync(resolve('edge-deploy.tsv'), readFileSync(deployList));
   } else {
     const staging = resolve(process.env.RUNNER_TEMP || '/tmp', 'console-v2-release');
+    rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging, { recursive: true });
     execFileSync('tar', ['-xzf', archive, '-C', staging]);
     const output = resolve('apps/console-v2/dist');
@@ -87,14 +105,18 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
   }
 }
 
-const [command, root = process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'release-artifact') : '', commit, sourceDigest, surface] = process.argv.slice(2);
-try {
-  if (!['verify', 'materialize'].includes(command) || !root || !commit || !sourceDigest || !surfaces.has(surface)) {
-    throw new Error('usage: release-build.cjs <verify|materialize> <root> <commit> <source-digest> <surface>');
+if (require.main === module) {
+  const [command, root = process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'release-artifact') : '', commit, sourceDigest, surface] = process.argv.slice(2);
+  try {
+    if (!['verify', 'materialize'].includes(command) || !root || !commit || !sourceDigest || !surfaces.has(surface)) {
+      throw new Error('usage: release-build.cjs <verify|materialize> <root> <commit> <source-digest> <surface>');
+    }
+    if (command === 'verify') verify(root, commit, sourceDigest, surface);
+    else materialize(root, commit, sourceDigest, surface);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
-  if (command === 'verify') verify(root, commit, sourceDigest, surface);
-  else materialize(root, commit, sourceDigest, surface);
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
 }
+
+module.exports = { materialize, surfaces, verify };

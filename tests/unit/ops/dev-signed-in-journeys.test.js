@@ -7,7 +7,7 @@ const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = requir
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
-const { journeyAccounts, sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
+const { isDevDispatcherWorkflow, journeyAccounts, sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
 const { readServedSha, run, main, runPublishedJourneys } = require('../../../scripts/ci-hosted/dev-journeys.cjs');
 
 test('DEV journeys require both verified publications and use only the protected sweep secret', () => {
@@ -21,7 +21,17 @@ test('DEV journeys require both verified publications and use only the protected
   expect(job.if).toContain("needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != ''");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(job['runs-on']).toBe('ubuntu-24.04');
-  expect(job['continue-on-error']).toBe(true);
+  expect(job['continue-on-error']).toBeUndefined();
+  expect(isDevDispatcherWorkflow({
+    GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_SHA: 'a'.repeat(40),
+    DEPLOY_ENV: 'dev',
+  })).toBe(true);
   const secretSteps = job.steps.filter(step => JSON.stringify(step).includes('secrets.'));
   expect(secretSteps).toHaveLength(1);
   expect(secretSteps[0].env.DEV_SWEEP_JOURNEY_PASSWORDS).toBe('${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}');

@@ -25,21 +25,21 @@ const fullJobs = [
 ];
 const fullEvent = "${{ github.event_name != 'pull_request' }}";
 const fullRunning = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() }}";
-const coldBuildEvent = "${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}";
+const coldBuildEvent = "${{ !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true')) }}";
 const replayEvent = "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}";
-const shardEvent = "${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
+const shardEvent = "${{ !cancelled() && needs.database-replay-build.result != 'failure' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true')) }}";
 // Hosted Unit and Ui Jest legs export their own leg. A fixture that runs the evidence step sets the leg explicitly.
 const runnerLegReset = { RUNNER_LEG: '', PGTAP_SHARD: '' };
 const databaseCheckoutCondition = "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}";
 const browserEvent = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
-const fullOnlyConditions = [browserEvent, fullEvent, fullRunning, coldBuildEvent, replayEvent, shardEvent];
+const fullOnlyConditions = [browserEvent, fullEvent, fullRunning, replayEvent];
 
 function evaluateJobExpression(expression, context) {
   return runInNewContext(expression.replace(/^\$\{\{|\}\}$/g, '').replace(/needs\.([\w-]+)/g, "needs['$1']"),
     context, { timeout: 1000 });
 }
 
-function successfulJobGraph(event, inputs = {}, draft = false) {
+function successfulJobGraph(event, inputs = {}, draft = false, database = false) {
   const needs = {};
   const context = {
     github: { event_name: event, ref: 'refs/heads/main', event: { repository: { fork: false }, pull_request: { draft } } },
@@ -51,7 +51,7 @@ function successfulJobGraph(event, inputs = {}, draft = false) {
     [].concat(job.needs ?? []).forEach(result);
     needs[id] = {
       result: evaluateJobExpression(job.if, context) ? 'success' : 'skipped',
-      outputs: { pr_base: 'test-base', ui: 'true' },
+      outputs: { pr_base: 'test-base', ui: 'true', database: String(database) },
     };
     return needs[id];
   }

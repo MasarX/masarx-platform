@@ -67,6 +67,7 @@ test('renders the DEV heading and exact surface outcomes for a Nightly deploy on
     'landing-stg': skipped,
     ingress: { result: 'success', outputs: { url: 'https://ingress-dev.example.com' } },
     'api-caller-proof': success,
+    'signed-in-journeys': success,
     'stg-release-journeys': skipped,
   });
 
@@ -85,6 +86,7 @@ test('renders the DEV heading and exact surface outcomes for a Nightly deploy on
     '| landing-stg | skipped | ? |',
     '| ingress | success | https://ingress-dev.example.com |',
     '| api-caller-proof | success | ? |',
+    '| signed-in-journeys | success | ? |',
     '| stg-release-journeys | skipped | ? |',
     '',
   ]);
@@ -102,6 +104,7 @@ test('renders the staging heading and exact surface outcomes for a candidate tag
     'landing-stg': { result: 'success', outputs: { url: 'https://landing-stg.example.com' } },
     ingress: { result: 'success', outputs: { url: 'https://ingress-stg.example.com' } },
     'api-caller-proof': skipped,
+    'signed-in-journeys': skipped,
     'stg-release-journeys': success,
   });
 
@@ -120,6 +123,7 @@ test('renders the staging heading and exact surface outcomes for a candidate tag
     '| landing-stg | success | https://landing-stg.example.com |',
     '| ingress | success | https://ingress-stg.example.com |',
     '| api-caller-proof | skipped | ? |',
+    '| signed-in-journeys | skipped | ? |',
     '| stg-release-journeys | success | ? |',
     '',
   ]);

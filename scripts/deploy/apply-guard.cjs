@@ -183,6 +183,20 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
   }
 }
 
+async function mainCommitAllowed(get, expected, tip, record, label) {
+  if (typeof expected !== 'string' || !shaPattern.test(expected)) {
+    record(`G3: ${label} expected_sha must be a 40-character commit SHA`);
+    return false;
+  }
+  const comparison = await get('/compare/' + expected + '...' + tip);
+  if (!['identical', 'ahead'].includes(comparison?.status)) {
+    record(`G3: ${label} expected_sha is not on main`);
+    return false;
+  }
+  record(`G3: ${label} commit is on main`);
+  return true;
+}
+
 async function evaluate(get, env, record) {
   const workflowRef = env.GITHUB_WORKFLOW_REF;
   const workflowFile = workflowRef
@@ -192,7 +206,9 @@ async function evaluate(get, env, record) {
   const workflow = '/actions/workflows/' + encodeURIComponent(workflowFile) + '/runs';
   const releaseCandidateTag = env.GITHUB_REF?.startsWith('refs/tags/');
   const continuousStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
-  const stagingDeploy = releaseCandidateTag || continuousStaging;
+  const manualMainStaging = env.DEPLOY_ENV === 'stg' && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+    && env.GITHUB_REF === 'refs/heads/main' && workflowFile === 'deploy-stg.yml';
+  const stagingDeploy = releaseCandidateTag || continuousStaging || manualMainStaging;
 
   const tip = await mainTip(get);
   const maxHistoryDays = 400;
@@ -222,6 +238,9 @@ async function evaluate(get, env, record) {
     }
     record('G1: no superseding push');
     record('G3: not applicable to push');
+  } else if (!stagingDeploy && workflowFile === 'main.yml') {
+    record('G1: promotion runs after main verification');
+    if (!(await mainCommitAllowed(get, env.EXPECTED_SHA, tip, record, 'main train'))) return 'refused';
   } else if (!stagingDeploy) {
     record(workflowFile === 'nightly.yml' ? 'G1: promotion runs after Tier 3 checks' : 'G1: not applicable to dispatch');
     if (env.EXPECTED_SHA !== tip || env.GITHUB_SHA !== tip) {
@@ -234,21 +253,36 @@ async function evaluate(get, env, record) {
   const now = Date.now();
   const historyStart = new Date(now - Number(historyDays) * 24 * 60 * 60 * 1000);
   if (releaseCandidateTag && !(await releaseRefAllowed(get, env, record, tip))) return 'refused';
-  if (continuousStaging && (env.EXPECTED_SHA !== env.GITHUB_SHA || env.GITHUB_SHA !== tip)) {
-    record('G3: continuous staging SHA must match both github.sha and the main tip');
-    return 'refused';
+  if (continuousStaging) {
+    record('G1: continuous staging runs after DEV promotion');
+    if (!(await mainCommitAllowed(get, env.EXPECTED_SHA, tip, record, 'continuous staging'))) return 'refused';
+  }
+  if (manualMainStaging) {
+    record('G1: not applicable to manual staging dispatch');
+    if (!(await mainCommitAllowed(get, env.EXPECTED_SHA, tip, record, 'manual staging'))) return 'refused';
   }
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
   let latest;
   const histories = [{ workflow, branches: stagingDeploy ? [''] : deploymentBranches,
-    checkName: releaseCandidateTag ? 'deploy / database' : continuousStaging ? 'promote-stg / database' : 'database',
-    caller: releaseCandidateTag ? 'deploy' : undefined }];
+    checkName: (releaseCandidateTag || manualMainStaging) ? 'deploy / database' : continuousStaging ? 'promote-stg / database' : 'database',
+    caller: (releaseCandidateTag || manualMainStaging) ? 'deploy' : continuousStaging ? 'promote-stg' : undefined }];
   if (!stagingDeploy && workflowFile === 'nightly.yml') {
     histories[0].branches = ['main'];
     histories[0].checkName = 'promote-dev / database';
     histories[0].caller = 'promote-dev';
     histories.push({ workflow: '/actions/workflows/deploy.yml/runs', branches: deploymentBranches, checkName: 'database' });
+  } else if (!stagingDeploy && workflowFile === 'main.yml') {
+    histories[0].branches = ['main'];
+    histories[0].checkName = 'promote-dev / database';
+    histories[0].caller = 'promote-dev';
+    histories.push({ workflow: '/actions/workflows/nightly.yml/runs', branches: ['main'], checkName: 'promote-dev / database', caller: 'promote-dev' });
+    histories.push({ workflow: '/actions/workflows/deploy.yml/runs', branches: deploymentBranches, checkName: 'database' });
+  } else if (continuousStaging) {
+    histories[0].branches = ['main'];
+    histories.push({ workflow: '/actions/workflows/deploy-stg.yml/runs', branches: [''], checkName: 'deploy / database', caller: 'deploy' });
+  } else if (manualMainStaging) {
+    histories.push({ workflow: '/actions/workflows/main.yml/runs', branches: ['main'], checkName: 'promote-stg / database', caller: 'promote-stg' });
   }
   for (const history of histories) {
     for (const branch of history.branches) {

@@ -1,6 +1,12 @@
 name: FieldOps Android CI
 
 'on':
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: Optional first-parent main commit SHA selected by main.yml
+        type: string
+        required: false
   workflow_dispatch:
   schedule:
     - cron: '41 3 * * 1,4'
@@ -34,16 +40,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - name: Require successful CI on the checked-out commit
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
         run: |
           commit=$(git rev-parse HEAD)
           tree=$(git rev-parse 'HEAD^{tree}')
-          test "$commit" = "$GITHUB_SHA"
+          test "$commit" = "$EXPECTED_SHA"
           bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh ||
             bash scripts/ops/mobile/fieldops-apk-bootstrap-gate.sh "$GITHUB_REPOSITORY" "$commit"
           printf 'commit=%s\ntree=%s\n' "$commit" "$tree" >> "$GITHUB_OUTPUT"
@@ -187,6 +194,10 @@ jobs:
     environment:
       name: fieldops-android-ci-signing
       deployment: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -232,12 +243,13 @@ jobs:
           done
       - name: Verify both signatures and write the receipt
         env:
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
           SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
           SOURCE_TREE: ${{ needs.build.outputs.tree }}
           DETOX_VERSION: ${{ needs.build.outputs.detox_version }}
         run: |
           cd "$RUNNER_TEMP/signed-apks"
-          test "$SOURCE_COMMIT" = "$GITHUB_SHA"
+          test "$SOURCE_COMMIT" = "$EXPECTED_SHA"
           apksigner="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
           signer() {
             "$apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}'
@@ -252,6 +264,12 @@ jobs:
             --arg detox "$DETOX_VERSION" \
             '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, detox_version: $detox}' \
             > receipt.json
+          sha256sum fieldops.apk fieldops-androidTest.apk receipt.json > SHA256SUMS
+      - name: Attest the signed FieldOps APKs and receipt
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/signed-apks/SHA256SUMS
+          create-storage-record: false
       - name: Publish the verified FieldOps test build
         id: upload_fieldops_android_ci
         continue-on-error: true

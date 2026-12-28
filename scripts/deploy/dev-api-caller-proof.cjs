@@ -18,12 +18,13 @@ class TransientProofReadError extends Error {}
 
 function isPublishedDevCandidate(env) {
   const publication = /^([a-f0-9]{40}):([1-9][0-9]*)$/.exec(env.API_CALLER_PUBLICATION || '');
+  const expectedSha = env.EXPECTED_SHA || env.GITHUB_SHA || '';
   return env.GITHUB_ACTIONS === 'true'
     && env.DEPLOY_ENV === 'dev'
     && env.GITHUB_REF === 'refs/heads/main'
-    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '')
+    && /^[a-f0-9]{40}$/.test(expectedSha)
     && /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')
-    && publication?.[1] === env.GITHUB_SHA
+    && publication?.[1] === expectedSha
     // A failed-job rerun keeps successful dependencies from an earlier attempt of this run.
     && BigInt(publication[2]) <= BigInt(env.GITHUB_RUN_ATTEMPT);
 }
@@ -165,7 +166,7 @@ async function run(env, request = fetch, runTests = spawnSync, wait) {
       EDGE_TASK_TOKEN: invokeToken,
       RUN_EDGE_E2E: 'true',
       API_CALLER_GUARDED_EGRESS_PROOF_LANE: 'dev',
-      API_CALLER_GUARDED_EGRESS_PROOF_SHA: env.GITHUB_SHA,
+      API_CALLER_GUARDED_EGRESS_PROOF_SHA: env.EXPECTED_SHA || env.GITHUB_SHA,
       API_CALLER_DEPLOYED_EGRESS_ACTIVE_SHA: liveSha,
       API_CALLER_DEPLOYED_EGRESS_MODE: egressMode,
       API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH: receiptPath,

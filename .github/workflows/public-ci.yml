@@ -85,8 +85,11 @@ jobs:
 
   database-build:
     name: From-zero database build
-    needs: [policy-base]
-    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}
+    needs: [policy-base, append-only]
+    if: >-
+      ${{ !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true')) }}
     env:
       LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
@@ -298,12 +301,16 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [database-replay-build, policy-base]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
+    needs: [database-replay-build, policy-base, append-only]
+    if: >-
+      ${{ !cancelled() && needs.database-replay-build.result != 'failure' &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 6 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     outputs:
@@ -323,7 +330,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 2
       - *gate_context
       - *timing_begin
       - name: Detect subject
@@ -430,6 +437,7 @@ jobs:
       ui: ${{ steps.changes.outputs.ui }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
       console_v2_visual: ${{ steps.changes.outputs.console_v2_visual }}
+      database: ${{ steps.changes.outputs.database }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -505,7 +513,15 @@ jobs:
           gates=$(node "$selector_dir/changes.cjs" "$base")
           # A base selector without the visual gate (before #683) runs the visual check.
           grep -q '^console_v2_visual=' <<< "$gates" || gates+=$'\nconsole_v2_visual=true'
-          for gate in unit ui typecheck console_v2_vitest console_v2_visual; do
+          # A base selector before conditional PR DB verification checks supabase/migrations and supabase/functions.
+          if ! grep -q '^database=' <<< "$gates"; then
+            if [[ -n "$(git diff --no-renames --name-only "$base" HEAD -- supabase/migrations supabase/functions)" ]]; then
+              gates+=$'\ndatabase=true'
+            else
+              gates+=$'\ndatabase=false'
+            fi
+          fi
+          for gate in unit ui typecheck console_v2_vitest console_v2_visual database; do
             [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
             grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
           done
@@ -543,7 +559,7 @@ jobs:
         run: |
           if ! git diff --quiet "$BASE" HEAD -- scripts/ci-hosted/{changes,workspace-tia}.cjs; then
             proposal=$(node scripts/ci-hosted/changes.cjs "$BASE")
-            for key in unit ui typecheck console_v2_vitest console_v2_visual; do
+            for key in unit ui typecheck console_v2_vitest console_v2_visual database; do
               [[ "$(grep -c "^$key=" <<< "$proposal")" == 1 ]]
               value=$(grep -Ex "$key=(true|false)" <<< "$proposal")
               if [[ "$value" == "$key=false" && "$(jq -r --arg key "$key" '.[$key]' <<< "$PROTECTED")" != false ]]; then
@@ -1503,7 +1519,8 @@ jobs:
       contents: read
       pull-requests: read
     env:
-      DATABASE_REQUESTED: *full_ci
+      FULL_CI_REQUESTED: *full_ci
+      DATABASE_REQUESTED: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true') }}
       DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
@@ -1522,12 +1539,16 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          full_jobs = {'policy-base', 'database-build', 'database-replay-build', 'database-pgtap', 'build-console',
-                       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          database_jobs = {'database-build', 'database-pgtap'}
+          full_only_jobs = {'policy-base', 'database-replay-build', 'build-console',
+                            'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          full_jobs = full_only_jobs | database_jobs
           expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
           pgtap_jobs = {'policy-base', 'database-replay-build', 'database-pgtap'}
+          full_ci_requested = os.environ.get('FULL_CI_REQUESTED', os.environ['DATABASE_REQUESTED']) == 'true'
+          database_requested = os.environ['DATABASE_REQUESTED'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
@@ -1546,7 +1567,7 @@ jobs:
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
-              if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
+              if draft or (name in full_only_jobs and not full_ci_requested) or (name in database_jobs and not database_requested):
                   allowed = {'skipped'}
               elif pgtap_only and name not in pgtap_jobs:
                   allowed = {'skipped'}
@@ -1738,7 +1759,14 @@ jobs:
         run: |
           result=$(cd "$RUNNER_TEMP/parents.git" && node "$GITHUB_WORKSPACE/scripts/ci-hosted/changes.cjs" "$VERDICT_BASE")
           grep -q '^console_v2_visual=' <<< "$result" || result+=$'\nconsole_v2_visual=true'
-          for key in unit ui typecheck console_v2_vitest console_v2_visual; do
+          if ! grep -q '^database=' <<< "$result"; then
+            if [[ -n "$(git -C "$RUNNER_TEMP/parents.git" diff --no-renames --name-only "$VERDICT_BASE" HEAD -- supabase/migrations supabase/functions)" ]]; then
+              result+=$'\ndatabase=true'
+            else
+              result+=$'\ndatabase=false'
+            fi
+          fi
+          for key in unit ui typecheck console_v2_vitest console_v2_visual database; do
             expected=$(grep -Ex "$key=(true|false)" <<< "$result")
             [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
           done
@@ -1832,7 +1860,7 @@ jobs:
         if: *database_checked_out
         env:
           DATABASE_INVENTORY_ROOT: tested
-          HOSTED_INTEGRATION_REQUIRED: 'true'
+          HOSTED_INTEGRATION_REQUIRED: ${{ env.FULL_CI_REQUESTED }}
           BUILD_RESULT: ${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}
           PGTAP_RESULT: ${{ needs.database-pgtap.result }}
         run: node scripts/ci-hosted/database-result.cjs

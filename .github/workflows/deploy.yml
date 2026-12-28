@@ -560,6 +560,7 @@ jobs:
       DEPLOY_TARGET_ENV: &deploy-target-env ${{ vars.DEPLOY_TARGET_ENV }}
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
     # shortcut: Allow time for the first full apply, then set the steady-state limit from the measured first-deploy time.
@@ -586,10 +587,12 @@ jobs:
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
             stg:refs/heads/main)
-              [[ "$DEPLOY_CONTINUOUS_STG" == true ]] || {
-                echo '::error::Staging on main is reserved for the continuous promotion train'
+              if [[ "$DEPLOY_CONTINUOUS_STG" != true &&
+                !( "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                   "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/deploy-stg.yml@refs/heads/main" ) ]]; then
+                echo '::error::Staging on main requires the continuous promotion train or manual deploy-stg dispatch'
                 exit 1
-              }
+              fi
               ;;
             stg:*)
               if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
@@ -618,16 +621,16 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
-          if [[ -z "$ARTIFACT_NAME" && -z "$EXPECTED_SHA256" ]]; then
-            printf '%s\n' 'No release artifact was supplied by a legacy caller.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if [[ -z "$ARTIFACT_NAME" || -z "$EXPECTED_SHA256" || -z "$EXPECTED_COMMIT" ]]; then
+            echo '::error::Deploy requires an admitted release artifact name, SHA-256 digest, and expected_sha.'
+            exit 1
           fi
           [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$ARTIFACT_NAME" =~ ^release-[0-9a-f]{40}$ ]]
           [[ "$ARTIFACT_NAME" == "release-$EXPECTED_COMMIT" ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
       - name: Download the release artifact from this run
-        if: inputs.artifact_name != ''
+        if: steps.guard.outputs.configured == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           github-token: ${{ github.token }}
@@ -636,20 +639,30 @@ jobs:
           path: ${{ runner.temp }}/release-artifact
           digest-mismatch: error
       - name: Verify the release manifest and source digest
-        if: inputs.artifact_name != ''
+        if: steps.guard.outputs.configured == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA256: ${{ inputs.artifact_sha256 }}
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          ATTESTED_RUNNER_ENVIRONMENT: github-hosted
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/release-artifact"
           test -s release-manifest.json
+          test -s build-manifest.json
           test -s source.tar.gz
+          test -s SHA256SUMS
           jq -e --arg sha "$EXPECTED_COMMIT" --arg digest "$EXPECTED_SHA256" \
-            '.commit == $sha and .artifact_sha256 == $digest and .artifact == "source.tar.gz"' \
+            '.schema == 1 and .commit == $sha and .artifact_sha256 == $digest and .artifact == "source.tar.gz"' \
             release-manifest.json >/dev/null
-          printf '%s  %s\n' "$EXPECTED_SHA256" source.tar.gz | sha256sum --check --status
-          printf 'Verified release artifact %s (%s).\n' "$EXPECTED_COMMIT" "$EXPECTED_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum --check --strict --status SHA256SUMS
+          grep -Fxq "$EXPECTED_SHA256  source.tar.gz" SHA256SUMS
+          gh attestation verify source.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
+            --source-ref "refs/heads/main" --format json \
+            | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
+              'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
+          printf 'Verified signed release artifact %s (%s).\n' "$EXPECTED_COMMIT" "$EXPECTED_SHA256" >> "$GITHUB_STEP_SUMMARY"
       - name: Require database configuration for ingress redaction
         if: steps.guard.outputs.configured != 'true'
         run: |
@@ -677,7 +690,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - name: Verify every immutable application build in the admitted artifact
         if: steps.guard.outputs.configured == 'true'
@@ -686,7 +699,7 @@ jobs:
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
         run: |
           set -euo pipefail
-          for surface in console portal console-v2 landing; do
+          for surface in console portal console-v2 landing edge; do
             node scripts/deploy/release-build.cjs verify "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" "$surface"
           done
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
@@ -710,36 +723,17 @@ jobs:
         uses: ./.github/actions/ci-workspace-dependencies
         with:
           fresh: 'true'
-      - name: Install pinned Deno
-        if: *prepare-dev-edge
-        uses: &install-deno ./.github/actions/pinned-deno
       - name: Install pinned Supabase CLI
         if: *prepare-dev-edge
         uses: ./.github/actions/pinned-supabase
         with:
           deploy: 'true'
-      - name: Prepare edge packages and pinned CLI
+      - name: Materialize the verified immutable Edge build
         if: *prepare-dev-edge
-        run: |
-          npm run edge:sync-shared
-          npm run edge:prepare-resource-import-exceljs
-          node <<'NODE'
-          const assert = require('node:assert/strict');
-          const { statSync, writeFileSync } = require('node:fs');
-          const { functions } = require('./config/edge/functions.json');
-          const { functionsForDeploy } = require('./scripts/edge/functions-registry');
-          const enabled = functionsForDeploy(functions, process.env.DEPLOY_ENV);
-          assert.ok(enabled.length && new Set(enabled.map(f => f.name)).size === enabled.length);
-          for (const { name, auth_mode } of enabled) {
-            assert.ok(typeof name === 'string' && /^[a-z0-9-]+$/.test(name));
-            assert.ok(['supabase_jwt', 'public_no_jwt'].includes(auth_mode));
-            assert.ok(statSync(`supabase/functions/${name}/index.ts`).isFile());
-          }
-          writeFileSync('edge-deploy.tsv', enabled.map(f => `${f.name}\t${f.auth_mode}\n`).join(''));
-          NODE
-      - name: Build Edge bundles for upload
-        if: *prepare-dev-edge
-        run: &verify-edge-lock node scripts/edge/verify-frozen-lock.cjs
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+        run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" edge
       - name: Check deployed Edge inventory
         if: *prepare-dev-edge
         env:
@@ -776,6 +770,7 @@ jobs:
         id: deploy
         if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false'
         env: &dev-database-env
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           EDGE_DISPATCH_ENABLED: ${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -958,7 +953,7 @@ jobs:
             }
           done < <(printf '%s\n' "${edge_deploy[@]}")
           if [[ "$DEPLOY_ENV" == dev ]] && grep -q $'^api-caller\t' edge-deploy.tsv; then
-            printf 'api_caller_publication=%s:%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+            printf 'api_caller_publication=%s:%s\n' "${EXPECTED_SHA:-$GITHUB_SHA}" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           fi
       - name: Record database apply completion
         id: record_apply_completion
@@ -1007,7 +1002,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         with:
@@ -1078,7 +1073,7 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP/edge-node" --strip-components=1
           printf '%s\n' "$RUNNER_TEMP/edge-node/bin" >> "$GITHUB_PATH"
       - name: Install pinned Deno
-        uses: *install-deno
+        uses: ./.github/actions/pinned-deno
       - name: Install locked edge dependencies
         uses: ./.github/actions/ci-workspace-dependencies
         with:
@@ -1088,7 +1083,7 @@ jobs:
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
       - name: Verify Edge frozen lock
-        run: *verify-edge-lock
+        run: node scripts/edge/verify-frozen-lock.cjs
       - name: Prepare frozen Edge lock fixture
         run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - name: Self-check Edge frozen lock drift
@@ -1206,7 +1201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.guard.outputs.configured == 'true'
@@ -1251,6 +1246,7 @@ jobs:
         id: deploy
         if: steps.guard.outputs.configured == 'true'
         env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
@@ -1259,9 +1255,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          release_sha="${EXPECTED_COMMIT:-$GITHUB_SHA}"
           marker="_next/static/dev-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
-          printf '%s\n' "$GITHUB_SHA" > ".vercel/output/static/$marker"
-          url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$GITHUB_SHA")"
+          printf '%s\n' "$release_sha" > ".vercel/output/static/$marker"
+          url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$release_sha")"
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
           if [[ "$DEPLOY_ENV" == dev ]]; then
             node scripts/ops/vercel/validate-build.js dev-alias console "$url" "$marker"
@@ -1310,7 +1307,7 @@ jobs:
       - &console-v2-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - &console-v2-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
@@ -1376,7 +1373,7 @@ jobs:
     needs: database
     if: >-
       ${{ !cancelled() && inputs.environment == 'stg' && inputs.mode == 'deploy' &&
-      (startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/main' && inputs.continuous_stg)) &&
+      (startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/main' && (inputs.continuous_stg || (github.event_name == 'workflow_dispatch' && github.workflow_ref == format('{0}/.github/workflows/deploy-stg.yml@refs/heads/main', github.repository))))) &&
       needs.database.result == 'success' && needs.database.outputs.superseded == 'false' &&
       needs.database.outputs.configured == 'true' && needs.database.outputs.edge_deployed == 'true' }}
     runs-on: ubuntu-24.04
@@ -1463,7 +1460,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.guard.outputs.configured == 'true'
@@ -1508,6 +1505,7 @@ jobs:
         id: deploy
         if: steps.guard.outputs.configured == 'true'
         env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
@@ -1516,9 +1514,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          release_sha="${EXPECTED_COMMIT:-$GITHUB_SHA}"
           marker="_next/static/dev-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
-          printf '%s\n' "$GITHUB_SHA" > ".vercel/output/static/$marker"
-          url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$GITHUB_SHA")"
+          printf '%s\n' "$release_sha" > ".vercel/output/static/$marker"
+          url="$("$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" deploy --prebuilt --yes --meta "devCommitSha=$release_sha")"
           [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
           if [[ "$DEPLOY_ENV" == dev ]]; then
             node scripts/ops/vercel/validate-build.js dev-alias portal "$url" "$marker"
@@ -1642,7 +1641,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.guard.outputs.configured == 'true'
@@ -1790,7 +1789,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.guard.outputs.configured == 'true'
@@ -1898,7 +1897,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - name: Check published surfaces and restore previous deployments on failure
         env:
@@ -1934,7 +1933,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         with:
@@ -1946,6 +1945,7 @@ jobs:
           fresh: 'true'
       - name: Verify the deployed API caller
         env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           API_CALLER_PUBLICATION: ${{ needs.database.outputs.api_caller_publication }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -1984,7 +1984,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         with:
@@ -2069,10 +2069,12 @@ jobs:
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
             stg:refs/heads/main)
-              [[ "$DEPLOY_CONTINUOUS_STG" == true ]] || {
-                echo '::error::Staging on main is reserved for the continuous promotion train'
+              if [[ "$DEPLOY_CONTINUOUS_STG" != true &&
+                !( "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                   "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/deploy-stg.yml@refs/heads/main" ) ]]; then
+                echo '::error::Staging on main requires the continuous promotion train or manual deploy-stg dispatch'
                 exit 1
-              }
+              fi
               ;;
             stg:*)
               if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then

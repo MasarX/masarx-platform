@@ -30,9 +30,18 @@ jobs:
     name: Verify the main commit
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
     outputs:
       sha: ${{ steps.ref.outputs.sha }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/workflows/main.yml
+          sparse-checkout-cone-mode: false
       - name: Pin the exact main commit
         id: ref
         env:
@@ -40,12 +49,20 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          if [[ -n "$EXPECTED_SHA" && "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
-            echo '::error::expected_sha must match the selected main commit.'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            selected_sha="${EXPECTED_SHA:-$GITHUB_SHA}"
+          else
+            selected_sha="$GITHUB_SHA"
+          fi
+          if [[ ! "$selected_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Selected main commit must be a 40-character lowercase SHA.'
             exit 1
           fi
-          printf 'sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          if ! git rev-list --first-parent HEAD | grep -Fx "$selected_sha" > /dev/null; then
+            echo "::error::Selected commit $selected_sha is not on the first-parent history of main."
+            exit 1
+          fi
+          printf 'sha=%s\n' "$selected_sha" >> "$GITHUB_OUTPUT"
 
   verification:
     name: Full integration, pgTAP, browser, and mobile verification
@@ -88,7 +105,9 @@ jobs:
         with:
           fresh: 'true'
           deploy-tools: include
-      - name: Build one deterministic source artifact
+      - name: Install pinned Deno
+        uses: ./.github/actions/pinned-deno
+      - name: Build one deterministic release artifact
         id: metadata
         env:
           RELEASE_SHA: ${{ needs.verify-ref.outputs.sha }}
@@ -106,6 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          release_tree="$(git rev-parse 'HEAD^{tree}')"
           mkdir -p "$RUNNER_TEMP/release"
           git archive --format=tar.gz --prefix="masarx-$RELEASE_SHA/" "$RELEASE_SHA" > "$RUNNER_TEMP/release/source.tar.gz"
           digest="$(sha256sum "$RUNNER_TEMP/release/source.tar.gz" | cut -d' ' -f1)"
@@ -131,6 +151,7 @@ jobs:
           VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID_PORTAL" build_vercel portal "$VERCEL_PROJECT_ID_PORTAL" apps/portal
 
           DEPLOY_ENV=dev \
+            GITHUB_SHA="$RELEASE_SHA" \
             CONSOLE_V2_DEV_ORIGIN="$CONSOLE_V2_ORIGIN" \
             CONSOLE_V2_STG_ORIGIN="$CONSOLE_V2_ORIGIN" \
             GITHUB_REF=refs/heads/main \
@@ -154,12 +175,40 @@ jobs:
             npm run build:landing
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/release/builds/landing.tar.gz" -C dist/landing .
 
-          node - "$RELEASE_SHA" "$digest" "$RUNNER_TEMP/release" <<'NODE'
+          npm run edge:sync-shared
+          npm run edge:prepare-resource-import-exceljs
+          mkdir -p "$RUNNER_TEMP/release/edge-build"
+          node - "$RUNNER_TEMP/release/edge-build" <<'NODE'
+          const assert = require('node:assert/strict');
+          const { statSync, writeFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const { functions } = require('./config/edge/functions.json');
+          const { functionsForDeploy } = require('./scripts/edge/functions-registry');
+          const outDir = process.argv[2];
+          for (const targetEnv of ['dev', 'stg']) {
+            const enabled = functionsForDeploy(functions, targetEnv);
+            assert.ok(enabled.length && new Set(enabled.map(f => f.name)).size === enabled.length);
+            for (const { name, auth_mode } of enabled) {
+              assert.ok(typeof name === 'string' && /^[a-z0-9-]+$/.test(name));
+              assert.ok(['supabase_jwt', 'public_no_jwt'].includes(auth_mode));
+              assert.ok(statSync(`supabase/functions/${name}/index.ts`).isFile());
+            }
+            writeFileSync(join(outDir, `edge-deploy-${targetEnv}.tsv`), enabled.map(f => `${f.name}\t${f.auth_mode}\n`).join(''));
+          }
+          NODE
+          DEPLOY_ENV=dev \
+            GITHUB_SHA="$RELEASE_SHA" \
+            EDGE_FROZEN_WORKDIR="$RUNNER_TEMP/release/edge-build/frozen" \
+            node scripts/edge/verify-frozen-lock.cjs
+          bash scripts/edge/verify-frozen-manifest.sh "$RUNNER_TEMP/release/edge-build/frozen"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/release/builds/edge.tar.gz" -C "$RUNNER_TEMP/release/edge-build" .
+
+          node - "$RELEASE_SHA" "$release_tree" "$digest" "$RUNNER_TEMP/release" <<'NODE'
           const { createHash } = require('node:crypto');
           const { readFileSync, writeFileSync } = require('node:fs');
           const { join } = require('node:path');
-          const [commit, sourceDigest, root] = process.argv.slice(2);
-          const surfaces = ['console', 'portal', 'console-v2', 'landing'];
+          const [commit, tree, sourceDigest, root] = process.argv.slice(2);
+          const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge'];
           const builds = Object.fromEntries(surfaces.map(surface => {
             const archive = `builds/${surface}.tar.gz`;
             const sha256 = createHash('sha256').update(readFileSync(join(root, archive))).digest('hex');
@@ -167,18 +216,19 @@ jobs:
           }));
           writeFileSync(join(root, 'build-manifest.json'), JSON.stringify({ schema: 1, commit, builds }, null, 2) + '\n');
           writeFileSync(join(root, 'release-manifest.json'), JSON.stringify({
-            schema: 1, commit, tree: process.env.GITHUB_SHA, artifact: 'source.tar.gz',
+            schema: 1, commit, tree, artifact: 'source.tar.gz',
             artifact_sha256: sourceDigest, builds,
           }, null, 2) + '\n');
           NODE
           (cd "$RUNNER_TEMP/release" && sha256sum source.tar.gz builds/*.tar.gz > SHA256SUMS)
           printf 'artifact_name=release-%s\nartifact_sha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
-      - name: Attest the immutable source artifact
+      - name: Attest the immutable release artifacts
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
           create-storage-record: false
       - name: Upload the release manifest and artifact
+        id: upload_release_artifact
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
@@ -188,6 +238,9 @@ jobs:
           retention-days: 7
           compression-level: 0
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_release_artifact.outcome == 'failure'
+        run: exit 1
 
   publish-dev-images:
     name: Publish the verified DEV runtime images
@@ -201,12 +254,30 @@ jobs:
       attestations: write
     uses: ./.github/workflows/dev-container-images.yml
     secrets: inherit
+    with:
+      expected_sha: ${{ needs.verify-ref.outputs.sha }}
+
+  build-mobile:
+    name: Build, sign, and attest FieldOps mobile outputs
+    needs: [verify-ref, verification]
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/fieldops-android-ci.yml
+    secrets: inherit
+    with:
+      expected_sha: ${{ needs.verify-ref.outputs.sha }}
 
   promote-dev:
     name: Promote the exact artifact to DEV
     needs: [verify-ref, verification, build-artifact]
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
     uses: ./.github/workflows/deploy.yml
@@ -244,6 +315,7 @@ jobs:
     needs: [verify-ref, verification, build-artifact, promote-dev, stg_binding]
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
     uses: ./.github/workflows/deploy.yml
@@ -259,7 +331,7 @@ jobs:
 
   rollback-hook:
     name: Record rollback hook after a failed promotion
-    needs: [promote-dev, promote-stg]
+    needs: [verify-ref, promote-dev, promote-stg]
     if: ${{ failure() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -268,7 +340,7 @@ jobs:
     steps:
       - name: Record the failed artifact and operator rollback path
         env:
-          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ needs.verify-ref.outputs.sha || github.sha }}
         run: |
           set -euo pipefail
           {
@@ -280,16 +352,20 @@ jobs:
 
   train-summary:
     name: Main train summary
-    needs: [promote-dev, promote-stg]
+    needs: [promote-dev, promote-stg, publish-dev-images, build-mobile]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 3
     permissions: {}
     steps:
-      - name: Require both non-production promotions
+      - name: Require all train outputs and non-production promotions
         env:
           DEV_RESULT: ${{ needs.promote-dev.result }}
           STG_RESULT: ${{ needs.promote-stg.result }}
+          IMAGES_RESULT: ${{ needs.publish-dev-images.result }}
+          MOBILE_RESULT: ${{ needs.build-mobile.result }}
         run: |
           set -euo pipefail
-          printf 'DEV=%s\nSTG=%s\n' "$DEV_RESULT" "$STG_RESULT" >> "$GITHUB_STEP_SUMMARY"
-          [[ "$DEV_RESULT" == success && "$STG_RESULT" == success ]]
+          printf 'DEV=%s\nSTG=%s\nIMAGES=%s\nMOBILE=%s\n' \
+            "$DEV_RESULT" "$STG_RESULT" "$IMAGES_RESULT" "$MOBILE_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$DEV_RESULT" == success && "$STG_RESULT" == success && "$IMAGES_RESULT" == success && "$MOBILE_RESULT" == success ]]

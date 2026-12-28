@@ -32,7 +32,7 @@ test('checks only dev deployments from main, after every deploy job and the rend
   for (const name of job.needs.filter(name => name !== 'label-render-probe')) {
     expect(job.if).toContain(`needs.${name}.outputs.publication != ''`);
   }
-  expect(deploy.concurrency).toMatchObject({ 'cancel-in-progress': false, queue: 'max' });
+  expect(deploy.concurrency).toMatchObject({ 'cancel-in-progress': false });
   expect(job.steps.at(-1).env).not.toHaveProperty('DEV_WEB_ORIGINS');
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
@@ -70,8 +70,8 @@ test('DEV database jobs run in sequence, including when the label probe fails or
 test('DEV apply, diagnostics and manual database jobs share the non-cancelling release queue', () => {
   const lock = { group: 'dev-release', 'cancel-in-progress': false, queue: 'max' };
   const deployLock = {
-    ...lock,
     group: `\${{ (inputs.environment || 'dev') == 'dev' && '${lock.group}' || format('deploy-run-{0}', github.run_id) }}`,
+    'cancel-in-progress': false,
   };
   const backendBinding = /\b(?:vars|secrets)\s*(?:\.\s*|\[\s*['"])\w*(?:SUPABASE_\w+|DATABASE_URL\w*|DEV_SWEEP_JOURNEY_PASSWORDS)\b/i;
   const candidates = readdirSync(workflows).filter(file => /\.ya?ml$/i.test(file))
@@ -108,7 +108,7 @@ test('keeps deploy workflow permissions read-only', () => {
   expect(deploy.permissions).toEqual({ contents: 'read' });
   expect(Object.fromEntries(Object.entries(deploy.jobs)
     .filter(([, job]) => job.permissions).map(([name, job]) => [name, job.permissions])))
-    .toEqual({ database: { actions: 'read', checks: 'read', contents: 'read' } });
+    .toEqual({ database: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' } });
 });
 
 test('accepts a main page after a same-origin redirect and an API health response with status 200', async () => {

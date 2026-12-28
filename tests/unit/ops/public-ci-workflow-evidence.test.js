@@ -339,7 +339,7 @@ describe('public CI workflow contract', () => {
     }
     expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
     expect(jobs['policy-base'].needs).toBeUndefined();
-    expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
+    expect(jobs['ci-gate'].steps[0].run).toContain("full_only_jobs = {'policy-base', ");
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'policy-pin-'));
     const cwd = path.join(root, 'example/project');
@@ -498,7 +498,10 @@ describe('public CI workflow contract', () => {
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
-    expect(gate.env.DATABASE_REQUESTED).toBe(fullEvent);
+    expect(gate.env.FULL_CI_REQUESTED).toBe(fullEvent);
+    expect(gate.env.DATABASE_REQUESTED).toBe(
+      "${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true') }}",
+    );
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
     expect(checkout.if).toBe(databaseCheckoutCondition);
     expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
@@ -557,7 +560,7 @@ describe('public CI workflow contract', () => {
     expect(aggregate['continue-on-error']).toBeUndefined();
     expect(aggregate.env).toEqual({
       DATABASE_INVENTORY_ROOT: 'tested',
-      HOSTED_INTEGRATION_REQUIRED: 'true',
+      HOSTED_INTEGRATION_REQUIRED: '${{ env.FULL_CI_REQUESTED }}',
       BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
     });

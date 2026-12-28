@@ -31,6 +31,7 @@ jobs:
       deployment: false
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
       deployments: write
@@ -88,23 +89,32 @@ jobs:
           name: release-${{ steps.verify.outputs.sha }}
           path: ${{ runner.temp }}/release-artifact
           digest-mismatch: error
-      - name: Verify the admitted artifact manifest and digest
+      - name: Verify the admitted artifact manifest, digest, and provenance
         id: artifact_verify
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.verify.outputs.sha }}
           EXPECTED_ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+          ATTESTED_RUNNER_ENVIRONMENT: github-hosted
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/release-artifact"
           test -s release-manifest.json
+          test -s build-manifest.json
           test -s source.tar.gz
           test -s SHA256SUMS
           digest="$(sha256sum source.tar.gz | cut -d' ' -f1)"
           [[ "$EXPECTED_ARTIFACT_SHA256" =~ ^[a-f0-9]{64}$ && "$digest" == "$EXPECTED_ARTIFACT_SHA256" ]]
-          printf '%s  source.tar.gz\n' "$digest" | cmp SHA256SUMS -
+          sha256sum --check --strict --status SHA256SUMS
+          grep -Fxq "$digest  source.tar.gz" SHA256SUMS
           jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
             '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest' \
             release-manifest.json >/dev/null
+          gh attestation verify source.tar.gz --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
+            --source-ref "refs/heads/main" --format json \
+            | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
+              'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
           printf 'name=release-%s\nsha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
       - name: Guard staging database history
         env:
@@ -117,6 +127,7 @@ jobs:
       - name: Bind the configured staging project
         id: target
         env:
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/deploy/stg-database.cjs bind
       - &stg-install-cli
@@ -128,6 +139,7 @@ jobs:
         run: bash scripts/deploy/stg-database.sh previous
       - name: Validate the linked migration inputs before reset
         env:
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
@@ -137,6 +149,7 @@ jobs:
       - name: Check empty Storage and record the cleanup obligation
         id: receipt
         env:
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
@@ -164,12 +177,14 @@ jobs:
           bash scripts/deploy/stg-database.sh previous
       - name: Link the migration inputs to the admitted target
         env: &admitted-db
+          EXPECTED_SHA: ${{ needs.admit.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_DATABASE_BINDING: ${{ needs.admit.outputs.target }}
         run: bash scripts/deploy/stg-database.sh prepare
       - name: Reset staging to an empty database
         env: &cleanup-db
+          EXPECTED_SHA: ${{ needs.admit.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_DATABASE_BINDING: ${{ needs.admit.outputs.target }}
@@ -184,6 +199,7 @@ jobs:
     needs: [admit, reset]
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
     # The shared database job requires ingress redaction before publication.
@@ -198,7 +214,7 @@ jobs:
       artifact_sha256: ${{ needs.admit.outputs.artifact_sha256 }}
 
   qualify-landing:
-    needs: deploy
+    needs: [admit, deploy]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -221,8 +237,10 @@ jobs:
         with:
           subject-checksums: release/SHA256SUMS
       - name: Record the qualified Landing archive
+        env:
+          RELEASE_SHA: ${{ needs.admit.outputs.sha }}
         run: |
-          printf 'Landing %s (%s), run %s attempt %s\n\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Landing %s (%s), run %s attempt %s\n\n' "$GITHUB_REF_NAME" "${RELEASE_SHA:-$GITHUB_SHA}" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
 
   backup-restore:

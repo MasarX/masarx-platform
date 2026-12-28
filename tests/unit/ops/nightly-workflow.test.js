@@ -303,7 +303,7 @@ test('the main delivery train owns promotion and image publication', () => {
   expect(nightly.jobs['promote-dev']).toBeUndefined();
   expect(main.jobs['promote-dev']).toMatchObject({
     needs: ['verify-ref', 'verification', 'build-artifact'],
-    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    permissions: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     secrets: 'inherit',
     with: { environment: 'dev', mode: 'deploy' },
