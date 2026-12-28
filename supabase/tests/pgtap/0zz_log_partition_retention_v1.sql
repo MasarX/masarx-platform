@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(19);
+SELECT plan(23);
 
 CREATE TEMP TABLE lpr(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO lpr(key) VALUES ('org_a'), ('org_b'), ('staff'), ('provider');
@@ -83,6 +83,18 @@ INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.a
 SELECT is(ARRAY[pg_temp.left(name, 'org_a'), pg_temp.left(name, 'org_b')], ARRAY[a, b], name || CASE a WHEN 0 THEN ': its rows are gone, those of the other one stay' ELSE ' stays as it was' END) FROM lpr_place;
 SELECT is((SELECT string_agg(name || ' ' || pg_temp.left(name, 'org_a') || ' ' || (pg_temp.left(name, 'org_b') > 0), ', ' ORDER BY name) FROM lpr_table WHERE name IN ('settings_resolution_log', 'provider_health_logs')),
   'provider_health_logs 0 true, settings_resolution_log 0 true', 'so are its settings resolutions and provider health records');
+
+-- What the log of settings resolutions keeps.
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true), set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', 'service_role', true);
+CREATE TEMP TABLE lpr_input(name text, given jsonb, kept jsonb);
+INSERT INTO lpr_input VALUES
+  ('a message reply without its recipient', '{"client_id":"c","message_id":"m","recipient":"synthetic"}', '{"client_id":"c","message_id":"m"}'),
+  ('a workflow step without the content of its task', '{"stage_key":"s","context":{"client_id":"c","binding_payload":{"task":{"metadata":{"email":"synthetic"}}}}}', '{"stage_key":"s","context":{"client_id":"c"}}'),
+  ('a value that is no object as it is', '["x"]', '["x"]');
+CREATE TEMP TABLE lpr_kept AS SELECT name, kept, log_settings_resolution(pg_temp.i('org_b'), 'lpr', 'global', NULL, NULL, NULL, 1, '[]', given, NULL) AS id FROM lpr_input;
+SELECT is((SELECT inputs FROM settings_resolution_log l WHERE l.id = k.id), k.kept, 'the log keeps ' || k.name) FROM lpr_kept k;
+SELECT marketing_lead_request_create_v1(p_email => 'lpr-lead@example.test', p_company => 'Synthetic', p_notes => 'lpr synthetic note', p_turnstile_verified => true) \g /dev/null
+SELECT is((SELECT count(*)::int FROM tasks WHERE metadata->>'email' = 'lpr-lead@example.test') || ' ' || (SELECT count(*)::int FROM settings_resolution_log WHERE inputs::text ~ 'lpr-lead|lpr synthetic'), '1 0', 'a lead gets its task, and the log does not hold its contact');
 
 SELECT * FROM finish();
 ROLLBACK;
