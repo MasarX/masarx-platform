@@ -1,28 +1,84 @@
 -- An imported row writes only records of the organization its import belongs to.
 --
--- One question is asked of the record a row changes, of the record as it will be written, and of every record it links
--- to: is it inside the run? That means:
---   * it belongs to the organization of the run, and to its client and sender when the run names one. An empty client or
---     sender is not inside a run that names one; an empty owner_sender_id is, because the whole client shares it;
---   * where a scope_type and scope_id say who owns it, that scope is inside the run;
---   * where only its parents say who owns it, those parents are inside the run;
---   * an account gets no scope wider than the run.
--- Rows that no organization owns, and new organizations, are for platform accounts and the service role. Everyone may
--- link to what every organization shares: global scopes, and lookup tables that signed-in users can read.
+-- Nothing is importable by default. For everyone except platform staff, an import may write only a table that
+-- tabular_import_ownership_v1() lists, and every record it writes, changes or links to has to lead to the organization
+-- of the import by the path that list names; to its client and sender too when the import names them. A table, a link or
+-- an unlinked id that has no rule is refused. Adding an importable table means adding its rule there.
+--
+-- The list holds what the import screens let an organization or client complete today: their own clients, senders,
+-- recipients, addresses, shipments and support cases, the boxes, numbers and transfer lines of shipments, and labels. Other tables
+-- have no importable field, or belong to the platform: accounts, organizations, workflows, API routes, shared lookups,
+-- logs and queues.
 --
 -- The check runs before a row is matched, so the answer is the same for a record that does not exist, and again before
--- it is written. An empty organization, client or sender cell takes the value of the run, like a column that is absent.
+-- it is written, on the record as it will be. An empty organization, client or sender cell takes the value of the
+-- import, like a column that is absent.
 --
--- Grants: the four new functions run for service_role and postgres only. The replaced functions keep their signatures
--- and grants, so the prior release keeps working.
+-- Platform access needs two things: the prepare step noted it in prepared_by_platform, which browser accounts cannot
+-- write, and the creator still is active platform staff outside a support session. A run without a creator has none.
+-- A run that platform staff prepared before this migration keeps working for the listed tables and is prepared again
+-- for the others.
+--
+-- Grants: the new functions run for service_role and postgres only. The replaced functions keep their signatures and
+-- grants, so the prior release keeps working.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
+
+ALTER TABLE public.tabular_import_runs ADD COLUMN prepared_by_platform BOOLEAN NOT NULL DEFAULT FALSE;
+COMMENT ON COLUMN public.tabular_import_runs.prepared_by_platform IS
+  'Set by the prepare step when platform staff outside a support session prepared the run.';
+
+CREATE FUNCTION public.tabular_import_ownership_v1()
+RETURNS TABLE(
+  relation TEXT, owner_field TEXT, owner_relation TEXT, client_field TEXT, sender_field TEXT, sender_shared BOOLEAN,
+  writes INTEGER, links INTEGER
+)
+LANGUAGE sql
+IMMUTABLE
+SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+-- owner_field: the field that names the organization, or the parent record in owner_relation that leads to it.
+-- client_field, sender_field: the fields that name them, where the table has them. Otherwise the parents decide.
+-- sender_shared: an empty sender means that the whole client shares the record.
+-- writes, links: the narrowest import that may write the table or link to it: 1 organization, 2 client, 3 sender. 0 is none.
+  VALUES
+    ('public.clients',                    'organization_id', NULL, 'id', NULL, FALSE, 2, 3),
+    ('public.recipients',                 'organization_id', NULL, 'client_id', 'owner_sender_id', TRUE, 3, 3),
+    ('public.addresses',                  'organization_id', NULL, 'client_id', NULL, FALSE, 3, 3),
+    ('public.shipments',                  'organization_id', NULL, 'client_id', 'sender_id', FALSE, 3, 3),
+    ('public.shipment_boxes',             'shipment_id', 'public.shipments', 'client_id', NULL, FALSE, 3, 0),
+    ('public.shipment_reference_numbers', 'shipment_id', 'public.shipments', 'client_id', NULL, FALSE, 3, 0),
+    ('public.warehouse_transfer_items',   'transfer_id', 'public.warehouse_transfers', 'client_id', NULL, FALSE, 2, 0),
+    ('public.support_cases',              'organization_id', NULL, 'client_id', 'sender_id', FALSE, 3, 0),
+    ('public.label_design_tokens',        'template_id', 'public.label_template_specs', NULL, NULL, FALSE, 3, 0),
+    ('public.label_sections',             'template_id', 'public.label_template_specs', NULL, NULL, FALSE, 3, 0),
+    -- The screens read senders through this view. A file can be checked against it; the writer takes tables only.
+    ('public.v_sender_summary',           'client_id', 'public.clients', 'client_id', 'id', FALSE, 3, 0),
+    -- Only linked to
+    ('public.senders',                    'client_id', 'public.clients', 'client_id', 'id', FALSE, 0, 3),
+    ('public.warehouse_transfers',        'organization_id', NULL, NULL, NULL, FALSE, 0, 2),
+    ('public.label_template_specs',       'organization_id', NULL, NULL, NULL, FALSE, 0, 3),
+    ('public.users',                      'organization_id', NULL, NULL, NULL, FALSE, 0, 3)
+$function$;
+
+CREATE FUNCTION public.tabular_import_by_platform_v1(p_run public.tabular_import_runs)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+  SELECT COALESCE(p_run.prepared_by_platform, FALSE) AND EXISTS (
+    SELECT 1 FROM public.users u
+     WHERE u.id = p_run.created_by AND u.access_scope_type = 'platform' AND u.status = 'active'
+       AND (public.support_session_for_user_v1(u.id)).id IS NULL
+  );
+$function$;
 
 CREATE FUNCTION public.tabular_import_record_outside_v1(
   p_run public.tabular_import_runs,
   p_relation REGCLASS,
   p_record JSONB,
-  p_trusted BOOLEAN,
+  p_platform BOOLEAN,
   p_linked BOOLEAN
 )
 RETURNS TEXT
@@ -32,163 +88,116 @@ SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 -- Returns the first field that puts a complete record outside the run, or NULL when the record is inside.
 DECLARE
-  v_field TEXT;
-  v_type TEXT;
+  v_rule RECORD;
   v_id UUID;
-  v_path JSONB;
-  v_owner RECORD;
+  v_client_id UUID;
+  v_scope_type TEXT;
   v_parent JSONB;
-  v_owned BOOLEAN := FALSE;
 BEGIN
-  IF p_relation = 'public.organizations'::regclass THEN
-    RETURN CASE WHEN p_trusted OR p_record->>'id' = p_run.organization_id::text THEN NULL ELSE 'id' END;
-  END IF;
-  IF (p_relation = 'public.clients'::regclass AND p_run.client_id IS NOT NULL AND p_record->>'id' IS DISTINCT FROM p_run.client_id::text)
-     OR (p_relation = 'public.senders'::regclass AND p_run.sender_id IS NOT NULL AND p_record->>'id' IS DISTINCT FROM p_run.sender_id::text) THEN
-    RETURN 'id';
+  SELECT * INTO v_rule FROM public.tabular_import_ownership_v1() o WHERE o.relation::regclass = p_relation;
+  IF p_platform THEN
+    -- Platform staff also reach tables without a rule. The fields that name an owner still have to match the run.
+    IF v_rule.relation IS NULL THEN
+      SELECT NULL::text AS relation, CASE WHEN p_record ? 'organization_id' THEN 'organization_id' END AS owner_field, NULL::text AS owner_relation,
+             CASE WHEN p_record ? 'client_id' THEN 'client_id' END AS client_field,
+             CASE WHEN p_record ? 'sender_id' THEN 'sender_id' END AS sender_field, FALSE AS sender_shared
+        INTO v_rule;
+    END IF;
+  ELSIF v_rule.relation IS NULL
+     OR (CASE WHEN p_linked THEN v_rule.links ELSE v_rule.writes END)
+        < (CASE WHEN p_run.sender_id IS NOT NULL THEN 3 WHEN p_run.client_id IS NOT NULL THEN 2 ELSE 1 END) THEN
+    RETURN 'resource';
   END IF;
 
-  IF p_record ? 'organization_id' THEN
-    IF public.mapping_studio_try_uuid_v1(p_record->>'organization_id') IS DISTINCT FROM p_run.organization_id THEN
-      RETURN 'organization_id';
-    END IF;
-    v_owned := TRUE;
+  IF v_rule.owner_relation IS NULL AND v_rule.owner_field IS NOT NULL
+     AND public.mapping_studio_try_uuid_v1(p_record->>v_rule.owner_field) IS DISTINCT FROM p_run.organization_id THEN
+    RETURN v_rule.owner_field;
   END IF;
 
-  -- The database fills an empty shipment_client_id from the shipment, which is checked as a linked record.
-  FOREACH v_field IN ARRAY ARRAY['client_id', 'shipment_client_id'] LOOP
-    CONTINUE WHEN NOT p_record ? v_field;
-    IF p_record->>v_field IS NULL THEN
-      IF v_field = 'client_id' AND p_run.client_id IS NOT NULL THEN
-        RETURN v_field;
-      END IF;
-      CONTINUE;
-    END IF;
-    v_id := public.mapping_studio_try_uuid_v1(p_record->>v_field);
-    IF v_id IS NULL OR (p_run.client_id IS NOT NULL AND v_id <> p_run.client_id) OR NOT EXISTS (
+  IF p_record->>'organization_id' IS DISTINCT FROM p_run.organization_id::text AND p_record ? 'organization_id' THEN
+    RETURN 'organization_id';
+  END IF;
+
+  IF v_rule.client_field IS NOT NULL THEN
+    v_id := public.mapping_studio_try_uuid_v1(p_record->>v_rule.client_field);
+    IF p_run.client_id IS NOT NULL AND v_id IS DISTINCT FROM p_run.client_id THEN
+      RETURN v_rule.client_field;
+    ELSIF p_record->>v_rule.client_field IS NOT NULL AND v_rule.client_field <> 'id' AND NOT EXISTS (
       SELECT 1 FROM public.clients c WHERE c.id = v_id AND c.organization_id = p_run.organization_id
     ) THEN
-      RETURN v_field;
+      RETURN v_rule.client_field;
     END IF;
-    v_owned := TRUE;
-  END LOOP;
+  END IF;
 
-  FOREACH v_field IN ARRAY ARRAY['sender_id', 'owner_sender_id'] LOOP
-    CONTINUE WHEN NOT p_record ? v_field;
-    IF p_record->>v_field IS NULL THEN
-      IF v_field = 'sender_id' AND p_run.sender_id IS NOT NULL THEN
-        RETURN v_field;
-      END IF;
-      CONTINUE;
-    END IF;
-    v_id := public.mapping_studio_try_uuid_v1(p_record->>v_field);
-    IF v_id IS NULL OR (p_run.sender_id IS NOT NULL AND v_id <> p_run.sender_id) OR NOT EXISTS (
+  IF v_rule.sender_field IS NOT NULL AND NOT (v_rule.sender_shared AND p_record->>v_rule.sender_field IS NULL) THEN
+    v_id := public.mapping_studio_try_uuid_v1(p_record->>v_rule.sender_field);
+    IF p_run.sender_id IS NOT NULL AND v_id IS DISTINCT FROM p_run.sender_id THEN
+      RETURN v_rule.sender_field;
+    ELSIF p_record->>v_rule.sender_field IS NOT NULL AND v_rule.sender_field <> 'id' AND NOT EXISTS (
       SELECT 1 FROM public.senders s JOIN public.clients c ON c.id = s.client_id
        WHERE s.id = v_id AND c.organization_id = p_run.organization_id AND (p_run.client_id IS NULL OR c.id = p_run.client_id)
     ) THEN
-      RETURN v_field;
+      RETURN v_rule.sender_field;
     END IF;
-    v_owned := TRUE;
-  END LOOP;
-
-  IF p_trusted THEN
-    RETURN NULL;
   END IF;
 
-  FOREACH v_field IN ARRAY ARRAY['scope_type', 'access_scope_type'] LOOP
-    -- An account that is only linked to belongs to its organization, whatever part of it the account can see.
-    CONTINUE WHEN NOT p_record ? v_field OR (v_field = 'access_scope_type' AND p_linked);
-    v_type := public.normalize_scope_type_v1(p_record->>v_field, TRUE);
-    IF v_field = 'access_scope_type' AND lower(btrim(p_record->>v_field)) NOT IN ('tenant', 'client', 'sender') THEN
-      RETURN v_field;
-    ELSIF v_field = 'scope_type' AND v_type = public.get_root_scope_type_key_v1() THEN
-      IF p_linked THEN
-        RETURN NULL;
-      END IF;
-      RETURN v_field;
-    ELSIF v_field = 'scope_type' AND NOT p_record ? 'scope_id' THEN
-      CONTINUE;
+  -- An account or a label template can belong to one client or sender. An import for a client uses only those of that
+  -- client, and the accounts of the organization itself.
+  IF p_run.client_id IS NOT NULL AND p_relation IN ('public.users'::regclass, 'public.label_template_specs'::regclass) THEN
+    v_scope_type := COALESCE(p_record->>'access_scope_type', p_record->>'template_scope_type');
+    v_id := public.mapping_studio_try_uuid_v1(COALESCE(p_record->>'access_scope_id', p_record->>'template_scope_id'));
+    v_client_id := CASE v_scope_type WHEN 'client' THEN v_id WHEN 'sender' THEN (SELECT s.client_id FROM public.senders s WHERE s.id = v_id) END;
+    IF NOT (p_relation = 'public.users'::regclass AND v_scope_type = 'tenant') AND (
+      v_client_id IS DISTINCT FROM p_run.client_id OR (p_run.sender_id IS NOT NULL AND (v_scope_type <> 'sender' OR v_id <> p_run.sender_id))
+    ) THEN
+      RETURN 'scope_type';
     END IF;
-
-    v_id := public.mapping_studio_try_uuid_v1(p_record->>(CASE v_field WHEN 'scope_type' THEN 'scope_id' ELSE 'access_scope_id' END));
-    IF v_field = 'access_scope_type' AND v_type = 'tenant' AND p_record->>'access_scope_id' IS NULL THEN
-      v_id := p_run.organization_id;
-    END IF;
-    v_path := public.resolve_scope_path_v1(v_type, v_id);
-    IF v_id IS NULL
-       OR NOT v_path @> jsonb_build_array(jsonb_build_object('scope_type', 'tenant', 'scope_id', p_run.organization_id))
-       OR (p_run.client_id IS NOT NULL
-           AND NOT v_path @> jsonb_build_array(jsonb_build_object('scope_type', 'client', 'scope_id', p_run.client_id)))
-       OR (p_run.sender_id IS NOT NULL
-           AND NOT v_path @> jsonb_build_array(jsonb_build_object('scope_type', 'sender', 'scope_id', p_run.sender_id))) THEN
-      RETURN v_field;
-    END IF;
-    v_owned := TRUE;
-  END LOOP;
-
-  IF v_owned THEN
-    RETURN NULL;
   END IF;
 
-  -- Nothing in the record names an owner. Its required parents do, except the account that made it.
-  FOR v_owner IN
-    SELECT * FROM public.tabular_import_links_v1(p_relation, ARRAY(SELECT jsonb_object_keys(p_record))) l
-     WHERE l.required AND l.owned AND l.parent <> 'public.users'::regclass AND p_record->>l.field IS NOT NULL
-  LOOP
-    EXECUTE format('SELECT to_jsonb(p) FROM %s p WHERE %s LIMIT 1', v_owner.parent, v_owner.matches) INTO v_parent USING p_record;
-    IF v_parent IS NULL OR public.tabular_import_record_outside_v1(p_run, v_owner.parent, v_parent, FALSE, TRUE) IS NOT NULL THEN
-      RETURN v_owner.field;
+  IF v_rule.owner_relation IS NOT NULL THEN
+    EXECUTE format('SELECT to_jsonb(p) FROM %s p WHERE p.id = $1 LIMIT 1', v_rule.owner_relation::regclass)
+      INTO v_parent USING public.mapping_studio_try_uuid_v1(p_record->>v_rule.owner_field);
+    IF v_parent IS NULL
+       OR public.tabular_import_record_outside_v1(p_run, v_rule.owner_relation::regclass, v_parent, p_platform, TRUE) IS NOT NULL THEN
+      RETURN v_rule.owner_field;
     END IF;
-    v_owned := TRUE;
-  END LOOP;
+  END IF;
 
-  RETURN CASE WHEN v_owned THEN NULL ELSE 'organization_id' END;
+  RETURN NULL;
 END;
 $function$;
 
 CREATE FUNCTION public.tabular_import_links_v1(p_relation REGCLASS, p_fields TEXT[])
-RETURNS TABLE(parent REGCLASS, field TEXT, matches TEXT, fields TEXT[], required BOOLEAN, owned BOOLEAN, shared BOOLEAN)
+RETURNS TABLE(parent REGCLASS, field TEXT, matches TEXT, fields TEXT[])
 LANGUAGE plpgsql
 STABLE
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
--- The links of a table that use one of these fields, apart from its organization, client and sender. "matches" finds the parent of the
--- record in $1 by the columns that are filled in. "owned": the parent names its organization. "shared": the parent is a
--- lookup table without owner that signed-in users can read.
-DECLARE
-  v_columns SMALLINT[] := ARRAY(
-    SELECT a.attnum FROM pg_attribute a
-     WHERE a.attrelid = p_relation AND a.attname = ANY (p_fields)
-       AND a.attname NOT IN ('organization_id', 'client_id', 'shipment_client_id', 'sender_id', 'owner_sender_id')
-  );
+-- The records these fields link to, apart from the organization, client and sender. "matches" finds the parent of the
+-- record in $1. A field that holds an id without a link has no parent. PL/pgSQL keeps the plan between the rows of a file.
 BEGIN
   RETURN QUERY
   SELECT k.confrelid::regclass,
-         min(child.attname) FILTER (WHERE NOT own.scope),
+         min(child.attname::text) FILTER (WHERE NOT own.scope),
          string_agg(format(CASE WHEN own.scope THEN '($1->>%2$L IS NULL OR p.%1$I = ($1->>%2$L)::%3$s)' ELSE 'p.%1$I = ($1->>%2$L)::%3$s' END,
            parent.attname, child.attname, format_type(parent.atttypid, parent.atttypmod)), ' AND '),
-         array_agg(child.attname::text) FILTER (WHERE NOT own.scope),
-         bool_and(child.attnotnull) FILTER (WHERE NOT own.scope),
-         k.confrelid = 'public.organizations'::regclass OR names.organization OR k.confrelid = 'public.senders'::regclass,
-         NOT names.organization AND NOT names.scope AND k.confrelid <> 'public.organizations'::regclass
-           AND has_table_privilege('authenticated', k.confrelid, 'SELECT')
-           AND NOT EXISTS (
-             SELECT 1 FROM pg_constraint up JOIN pg_attribute a ON a.attrelid = up.conrelid AND a.attnum = up.conkey[1]
-              WHERE up.conrelid = k.confrelid AND up.contype = 'f' AND a.attnotnull AND up.confrelid <> 'public.users'::regclass
-           )
+         array_agg(child.attname::text) FILTER (WHERE NOT own.scope)
     FROM pg_constraint k
    CROSS JOIN LATERAL unnest(k.conkey, k.confkey) AS pair(child_no, parent_no)
     JOIN pg_attribute child ON child.attrelid = k.conrelid AND child.attnum = pair.child_no
     JOIN pg_attribute parent ON parent.attrelid = k.confrelid AND parent.attnum = pair.parent_no
    CROSS JOIN LATERAL (
-     SELECT child.attname IN ('organization_id', 'client_id', 'shipment_client_id', 'sender_id', 'owner_sender_id') AS scope
+     SELECT child.attname IN ('id', 'organization_id', 'client_id', 'shipment_client_id', 'sender_id', 'owner_sender_id') AS scope
    ) own
-   CROSS JOIN LATERAL (
-     SELECT COALESCE(bool_or(a.attname = 'organization_id'), FALSE) AS organization, COALESCE(bool_or(a.attname = 'scope_type'), FALSE) AS scope
-       FROM pg_attribute a WHERE a.attrelid = k.confrelid AND a.attname IN ('organization_id', 'scope_type') AND NOT a.attisdropped
-   ) names
-   WHERE k.conrelid = p_relation AND k.contype = 'f' AND k.conparentid = 0 AND k.conkey && v_columns
-   GROUP BY k.oid, k.confrelid, names.organization, names.scope;
+   WHERE k.conrelid = p_relation AND k.contype = 'f' AND k.conparentid = 0
+   GROUP BY k.oid, k.confrelid
+  HAVING bool_or(NOT own.scope AND child.attname = ANY (p_fields))
+  UNION ALL
+  SELECT NULL::regclass, a.attname::text, NULL::text, ARRAY[a.attname::text]
+    FROM pg_attribute a
+   WHERE a.attrelid = p_relation AND a.attname = ANY (p_fields) AND a.atttypid IN ('uuid'::regtype, 'uuid[]'::regtype)
+     AND a.attname NOT IN ('id', 'organization_id', 'client_id', 'shipment_client_id', 'sender_id', 'owner_sender_id')
+     AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = p_relation AND k.contype = 'f' AND a.attnum = ANY (k.conkey));
 END;
 $function$;
 
@@ -204,30 +213,20 @@ LANGUAGE plpgsql
 STABLE
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
--- Returns the first field that points outside the run, or NULL when the row may be written.
+-- Returns the first field that points outside the run, or NULL when the row may be written. "resource": the run may not
+-- write this table at all.
 DECLARE
   v_relation REGCLASS := to_regclass(CASE WHEN p_relation LIKE '%.%' THEN p_relation ELSE 'public.' || p_relation END);
   v_row JSONB := COALESCE(p_row, '{}'::jsonb);
   v_id_column TEXT := COALESCE(NULLIF(btrim(COALESCE(p_id_column, '')), ''), 'id');
+  v_platform BOOLEAN := public.tabular_import_by_platform_v1(p_run);
   v_record JSONB;
-  v_trusted BOOLEAN;
   v_outside TEXT;
   v_link RECORD;
   v_parent JSONB;
 BEGIN
   IF v_relation IS NULL THEN
-    RETURN 'relation';
-  END IF;
-
-  -- The service role has no user. A signed-in caller always has one: the prepare step refuses a run without.
-  -- Platform staff in a support session act for that organization only.
-  v_trusted := p_run.created_by IS NULL OR EXISTS (
-    SELECT 1 FROM public.users u
-     WHERE u.id = p_run.created_by AND u.access_scope_type = 'platform' AND u.status = 'active'
-       AND (public.support_session_for_user_v1(u.id)).id IS NULL
-  );
-  IF NOT v_trusted AND v_relation = 'public.organizations'::regclass THEN
-    RETURN 'organization_id';
+    RETURN 'resource';
   END IF;
 
   IF NULLIF(btrim(COALESCE(p_target_record_id, '')), '') IS NOT NULL THEN
@@ -240,39 +239,44 @@ BEGIN
       WHEN data_exception THEN
         v_record := NULL;
     END;
-    IF v_record IS NULL OR public.tabular_import_record_outside_v1(p_run, v_relation, v_record, v_trusted, FALSE) IS NOT NULL THEN
-      RETURN v_id_column;
+    v_outside := CASE WHEN v_record IS NULL THEN v_id_column
+      ELSE public.tabular_import_record_outside_v1(p_run, v_relation, v_record, v_platform, FALSE) END;
+    IF v_outside IS NOT NULL THEN
+      RETURN CASE v_outside WHEN 'resource' THEN v_outside ELSE v_id_column END;
     END IF;
   ELSE
-    -- A new record starts empty. A scope the row leaves out takes the default of its column.
-    SELECT jsonb_object_agg(a.attname, CASE WHEN a.attname IN ('scope_type', 'access_scope_type')
-             THEN substring(pg_get_expr(d.adbin, d.adrelid) FROM '^''([^'']*)''::text$') END)
-      INTO v_record
-      FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-     WHERE a.attrelid = v_relation AND a.attnum > 0 AND NOT a.attisdropped;
+    -- A new record starts empty, so a missing owner counts as missing.
+    SELECT jsonb_object_agg(a.attname, NULL::text) INTO v_record
+      FROM pg_attribute a WHERE a.attrelid = v_relation AND a.attnum > 0 AND NOT a.attisdropped;
   END IF;
 
   -- The writer never sets the id, so the row cannot claim one.
   v_record := v_record || (v_row - v_id_column);
-  v_outside := public.tabular_import_record_outside_v1(p_run, v_relation, v_record, v_trusted, FALSE);
+  v_outside := public.tabular_import_record_outside_v1(p_run, v_relation, v_record, v_platform, FALSE);
   IF v_outside IS NOT NULL THEN
     RETURN v_outside;
   END IF;
 
   FOR v_link IN
-    SELECT * FROM public.tabular_import_links_v1(v_relation, ARRAY(SELECT jsonb_object_keys(v_row))) l
+    SELECT * FROM public.tabular_import_links_v1(v_relation, ARRAY(SELECT jsonb_object_keys(v_row - v_id_column))) l
      WHERE NOT EXISTS (SELECT 1 FROM unnest(l.fields) f WHERE v_record->>f IS NULL)
   LOOP
-    CONTINUE WHEN v_trusted AND NOT v_link.owned;
+    IF v_platform AND NOT EXISTS (
+      SELECT 1 FROM public.tabular_import_ownership_v1() o WHERE o.relation::regclass = v_link.parent
+    ) AND NOT EXISTS (
+      SELECT 1 FROM pg_attribute a WHERE a.attrelid = v_link.parent AND a.attname = 'organization_id' AND NOT a.attisdropped
+    ) THEN
+      CONTINUE;
+    ELSIF v_link.parent IS NULL THEN
+      RETURN v_link.field;
+    END IF;
     BEGIN
       EXECUTE format('SELECT to_jsonb(p) FROM %s p WHERE %s LIMIT 1', v_link.parent, v_link.matches) INTO v_parent USING v_record;
     EXCEPTION
       WHEN data_exception THEN
         v_parent := NULL;
     END;
-    IF v_parent IS NULL OR (
-      NOT v_link.shared AND public.tabular_import_record_outside_v1(p_run, v_link.parent, v_parent, v_trusted, TRUE) IS NOT NULL
-    ) THEN
+    IF v_parent IS NULL OR public.tabular_import_record_outside_v1(p_run, v_link.parent, v_parent, v_platform, TRUE) IS NOT NULL THEN
       RETURN v_link.field;
     END IF;
   END LOOP;
@@ -280,15 +284,6 @@ BEGIN
   RETURN NULL;
 END;
 $function$;
-
-REVOKE ALL ON FUNCTION public.tabular_import_record_outside_v1(public.tabular_import_runs, REGCLASS, JSONB, BOOLEAN, BOOLEAN)
-  FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tabular_import_record_outside_v1(public.tabular_import_runs, REGCLASS, JSONB, BOOLEAN, BOOLEAN) TO service_role;
-REVOKE ALL ON FUNCTION public.tabular_import_links_v1(REGCLASS, TEXT[]) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tabular_import_links_v1(REGCLASS, TEXT[]) TO service_role;
-REVOKE ALL ON FUNCTION public.tabular_import_row_outside_v1(public.tabular_import_runs, TEXT, JSONB, TEXT, TEXT)
-  FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.tabular_import_row_outside_v1(public.tabular_import_runs, TEXT, JSONB, TEXT, TEXT) TO service_role;
 
 CREATE FUNCTION public.tabular_import_row_outside_diagnostic_v1(p_field TEXT, p_row_number INTEGER)
 RETURNS JSONB
@@ -307,6 +302,16 @@ AS $function$
   ));
 $function$;
 
+REVOKE ALL ON FUNCTION public.tabular_import_ownership_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tabular_import_ownership_v1() TO service_role;
+REVOKE ALL ON FUNCTION public.tabular_import_by_platform_v1(public.tabular_import_runs) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tabular_import_by_platform_v1(public.tabular_import_runs) TO service_role;
+REVOKE ALL ON FUNCTION public.tabular_import_record_outside_v1(public.tabular_import_runs, REGCLASS, JSONB, BOOLEAN, BOOLEAN) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tabular_import_record_outside_v1(public.tabular_import_runs, REGCLASS, JSONB, BOOLEAN, BOOLEAN) TO service_role;
+REVOKE ALL ON FUNCTION public.tabular_import_links_v1(REGCLASS, TEXT[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tabular_import_links_v1(REGCLASS, TEXT[]) TO service_role;
+REVOKE ALL ON FUNCTION public.tabular_import_row_outside_v1(public.tabular_import_runs, TEXT, JSONB, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tabular_import_row_outside_v1(public.tabular_import_runs, TEXT, JSONB, TEXT, TEXT) TO service_role;
 REVOKE ALL ON FUNCTION public.tabular_import_row_outside_diagnostic_v1(TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.tabular_import_row_outside_diagnostic_v1(TEXT, INTEGER) TO service_role;
 
@@ -787,7 +792,8 @@ BEGIN
     summary,
     created_by,
     updated_by,
-    own_scope_only
+    own_scope_only,
+    prepared_by_platform
   )
   VALUES (
     v_org_id,
@@ -806,10 +812,17 @@ BEGIN
     jsonb_strip_nulls(jsonb_build_object('rule_source', v_rule_source, 'headers', v_headers)),
     v_user_id,
     v_user_id,
-    v_own_scope
+    v_own_scope,
+    public.is_platform_user()
   )
   RETURNING * INTO v_run;
   v_run_id := v_run.id;
+  IF public.tabular_import_row_outside_v1(v_run, v_relation, '{}'::jsonb, NULL, NULL) = 'resource' THEN
+    RAISE EXCEPTION 'tabular_import_prepare_v1 % cannot be imported here: %', v_resource_key, CASE
+      WHEN EXISTS (SELECT 1 FROM public.tabular_import_ownership_v1() o WHERE o.writes > 0 AND o.relation::regclass = to_regclass(v_relation))
+        THEN 'it belongs to the whole organization' ELSE 'only platform staff can import it' END
+      USING ERRCODE = '42501';
+  END IF;
 
   IF v_source_artifact_id IS NOT NULL THEN
     INSERT INTO public.artifact_links (

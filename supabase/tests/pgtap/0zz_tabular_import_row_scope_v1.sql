@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(70);
+SELECT no_plan();
 
 CREATE TEMP TABLE fixture AS
 SELECT gen_random_uuid() AS org, gen_random_uuid() AS other_org, gen_random_uuid() AS client, gen_random_uuid() AS other_client,
@@ -90,29 +90,20 @@ SELECT is(pg_temp.refused(pg_temp.prepare('shipments', 'create', jsonb_build_obj
   'client_id', client, 'sender_id', sender, 'tracking_number', 'SCOPE-4', 'client_reference_number', 'SCOPE-4',
   'recipient.client_id', other_client, 'recipient.name', 'X', 'recipient.phone_number', '+966500000009'))),
   'recipient.client_id', 'a linked record in the same file cannot name a client of another organization') FROM fixture;
-SELECT is(pg_temp.refused(pg_temp.prepare('workflow_templates', 'create', jsonb_build_object(
-  'name', 'import_scope_global', 'scope_type', 'global', 'status', 'draft', 'version', 1))),
-  'scope_type', 'an organization cannot add a workflow template for everyone');
-SELECT is(pg_temp.refused(pg_temp.prepare('workflow_templates', 'create', jsonb_build_object(
-  'name', 'import_scope_other', 'scope_type', 'tenant', 'scope_id', other_org, 'status', 'draft', 'version', 1))),
-  'scope_type', 'an organization cannot add a workflow template to another organization') FROM fixture;
-SELECT is(pg_temp.refused(pg_temp.prepare('organizations', 'create', jsonb_build_object('name', 'Import scope C', 'slug', 'import-row-c-' || org))),
-  'organization_id', 'an organization cannot add organizations') FROM fixture;
-SELECT is(pg_temp.refused(pg_temp.prepare('field_mappings', 'create', jsonb_build_object(
-  'mapping_domain', 'x', 'direction', 'inbound', 'provider_name', 'x', 'provider_value', 'x', 'canonical_value', 'x'))),
-  'organization_id', 'an organization cannot add rows to a table every organization shares');
+
+-- Tables that are not on the list.
+SELECT throws_ok(format('SELECT pg_temp.prepare(%L, ''create'', ''{"name": "x"}'')', key), '42501',
+  format('tabular_import_prepare_v1 %s cannot be imported here: only platform staff can import it', key), key || ' is not importable for an organization')
+  FROM unnest(ARRAY['organizations', 'workflow_templates', 'mapping_configs', 'branch_zones', 'support_messages']) key;
 
 -- Its own records still work.
 CREATE TEMP TABLE own AS SELECT
   pg_temp.prepare('recipients', 'upsert', jsonb_build_object(
     'client_id', client, 'external_id', 'EXT-1', 'name', 'Recipient A changed', 'phone_number', '+966500000001')) AS changed,
-  pg_temp.prepare('clients', 'create', jsonb_build_object('name', 'Client A2', 'slug', 'import-row-a2-' || org, 'status', 'active')) AS added,
-  pg_temp.prepare('workflow_templates', 'create', jsonb_build_object(
-    'name', 'import_scope_own', 'scope_type', 'tenant', 'scope_id', org, 'status', 'draft', 'version', 1)) AS template
+  pg_temp.prepare('clients', 'create', jsonb_build_object('name', 'Client A2', 'slug', 'import-row-a2-' || org, 'status', 'active')) AS added
 FROM fixture;
 SELECT is((changed->>'will_update')::int, 1, 'its own recipient is matched for an update') FROM own;
 SELECT is(pg_temp.refused(changed), NULL, 'its own recipient is not refused') FROM own;
-SELECT is(pg_temp.refused(template), NULL, 'its own workflow template is not refused') FROM own;
 SELECT is(pg_temp.refused(pg_temp.prepare('shipments', 'create', jsonb_build_object(
   'client_id', client, 'sender_id', sender, 'recipient_id', recipient, 'tracking_number', 'SCOPE-5', 'client_reference_number', 'SCOPE-5'))),
   NULL, 'a shipment of its own client, sender and recipient is not refused') FROM fixture;
@@ -145,15 +136,13 @@ SELECT is(pg_temp.refused(pg_temp.prepare('workflow_templates', 'create', jsonb_
   'name', 'import_scope_staff', 'scope_type', 'global', 'status', 'draft', 'version', 1), jsonb_build_object('tenant', org))),
   NULL, 'platform staff can add a workflow template for everyone') FROM fixture;
 
-SELECT ok(NOT has_function_privilege('authenticated', to_regprocedure(
-  'public.tabular_import_row_outside_v1(public.tabular_import_runs, text, jsonb, text, text)')::oid, 'EXECUTE'), 'browser accounts cannot call the check');
-
 -- The check itself, for records an import reaches in other ways than the prepare step above.
 CREATE TEMP TABLE more AS
 SELECT gen_random_uuid() AS sibling, gen_random_uuid() AS sibling_recipient, gen_random_uuid() AS sibling_sender, gen_random_uuid() AS former_staff,
-       gen_random_uuid() AS other_user, gen_random_uuid() AS own_case, gen_random_uuid() AS sibling_case, gen_random_uuid() AS branch, gen_random_uuid() AS zone,
-       gen_random_uuid() AS other_zone, gen_random_uuid() AS link, gen_random_uuid() AS own_template,
-       gen_random_uuid() AS other_template, gen_random_uuid() AS shared_template;
+       gen_random_uuid() AS other_user, gen_random_uuid() AS sibling_user, gen_random_uuid() AS sibling_box, gen_random_uuid() AS client_label, gen_random_uuid() AS own_shipment, gen_random_uuid() AS sibling_shipment,
+       gen_random_uuid() AS other_shipment, gen_random_uuid() AS branch, gen_random_uuid() AS second_branch, gen_random_uuid() AS other_branch,
+       gen_random_uuid() AS other_second_branch, gen_random_uuid() AS transfer, gen_random_uuid() AS other_transfer, gen_random_uuid() AS label,
+       gen_random_uuid() AS other_label, gen_random_uuid() AS other_template, gen_random_uuid() AS shared_template;
 GRANT SELECT ON more TO authenticated;
 INSERT INTO public.clients (id, organization_id, name, slug, status)
 SELECT sibling, org, 'Client A3', 'import-row-a3-' || sibling, 'active' FROM fixture, more;
@@ -164,22 +153,69 @@ SELECT sibling_recipient, org, sibling, 'EXT-SIBLING', 'Recipient A3', '+9665000
 INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
 SELECT former_staff, org, former_staff || '@example.invalid', 'Former staff', 'super_admin', 'suspended', 'platform' FROM fixture, more
 UNION ALL SELECT other_user, other_org, other_user || '@example.invalid', 'Other operator', 'ops_admin', 'active', 'tenant' FROM fixture, more;
-INSERT INTO public.support_cases (id, organization_id, client_id)
-SELECT own_case, org, client FROM fixture, more UNION ALL SELECT sibling_case, org, sibling FROM fixture, more;
-INSERT INTO public.branches (id, organization_id, code, name) SELECT branch, org, 'irs-' || left(branch::text, 8), 'Branch A' FROM fixture, more;
-INSERT INTO public.zones (id, organization_id, name, slug)
-SELECT zone, org, 'Zone A', 'irs-' || left(zone::text, 8) FROM fixture, more
-UNION ALL SELECT other_zone, other_org, 'Zone B', 'irs-' || left(other_zone::text, 8) FROM fixture, more;
-INSERT INTO public.branch_zones (id, branch_id, zone_id) SELECT link, branch, zone FROM more;
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+SELECT sibling_user, org, sibling_user || '@example.invalid', 'Client A3 admin', 'client_admin', 'active', 'client', sibling FROM fixture, more;
+CREATE FUNCTION pg_temp.lookup(p_category TEXT) RETURNS TEXT LANGUAGE sql AS $$
+  SELECT v.value FROM public.lookup_values v JOIN public.lookup_definitions d ON d.id = v.lookup_definition_id
+   WHERE d.category = p_category AND v.status = 'active' ORDER BY v.sort_order NULLS LAST, v.value LIMIT 1;
+$$;
+INSERT INTO public.shipments (id, organization_id, client_id, sender_id, tracking_number, status, service_type)
+SELECT s.id, s.org, s.client, s.sender, 'IRS-' || left(s.id::text, 8), pg_temp.lookup('shipment_status'), pg_temp.lookup('service_type')
+  FROM fixture f, more m, LATERAL (VALUES (m.own_shipment, f.org, f.client, f.sender), (m.sibling_shipment, f.org, m.sibling, NULL),
+    (m.other_shipment, f.other_org, f.other_client, f.other_sender)) AS s(id, org, client, sender);
+INSERT INTO public.branches (id, organization_id, code, name)
+SELECT b.id, b.org, 'irs-' || left(b.id::text, 8), 'Branch' FROM fixture f, more m,
+  LATERAL (VALUES (m.branch, f.org), (m.second_branch, f.org), (m.other_branch, f.other_org), (m.other_second_branch, f.other_org)) AS b(id, org);
+INSERT INTO public.warehouse_transfers (id, organization_id, from_branch_id, to_branch_id)
+SELECT transfer, org, branch, second_branch FROM fixture, more UNION ALL SELECT other_transfer, other_org, other_branch, other_second_branch FROM fixture, more;
+INSERT INTO public.label_template_specs (id, organization_id, template_key, template_scope_type, template_scope_id, renderer_config)
+SELECT label, org, 'irs-own', 'tenant', org, '{}'::jsonb FROM fixture, more
+UNION ALL SELECT client_label, org, 'irs-client', 'client', client, '{}'::jsonb FROM fixture, more
+UNION ALL SELECT other_label, other_org, 'irs-other', 'tenant', other_org, '{}'::jsonb FROM fixture, more;
 INSERT INTO public.workflow_templates (id, name, version, status, scope_type, scope_id)
-SELECT own_template, 'irs-' || own_template, 1, 'draft', 'tenant', org FROM fixture, more
-UNION ALL SELECT other_template, 'irs-' || other_template, 1, 'draft', 'tenant', other_org FROM fixture, more
+SELECT other_template, 'irs-' || other_template, 1, 'draft', 'tenant', other_org FROM fixture, more
 UNION ALL SELECT shared_template, 'irs-' || shared_template, 1, 'draft', 'global', NULL FROM more;
+
+-- One real import for every table an organization can import.
+CREATE TEMP TABLE valid AS
+SELECT v.* FROM fixture, more, LATERAL (VALUES
+  ('addresses', jsonb_build_object('client_id', client, 'raw_input', 'x', 'city', 'Riyadh', 'province', 'Riyadh', 'validation_status', pg_temp.lookup('address_validation_status'))),
+  ('recipients', jsonb_build_object('client_id', client, 'name', 'New', 'phone_number', '+966500000011', 'external_id', 'EXT-NEW')),
+  ('clients', jsonb_build_object('name', 'New', 'slug', 'import-row-new-' || org, 'status', 'active', 'account_manager_id', ops)),
+  ('shipments', jsonb_build_object('client_id', client, 'sender_id', sender, 'recipient_id', recipient, 'tracking_number', 'IRS-NEW',
+    'client_reference_number', 'IRS-NEW', 'service_type', pg_temp.lookup('service_type'), 'status', pg_temp.lookup('shipment_status'))),
+  ('shipment_boxes', jsonb_build_object('client_id', client, 'shipment_id', own_shipment, 'box_number', '7', 'barcode', 'IRSBOX:7')),
+  ('shipment_reference_numbers', jsonb_build_object('client_id', client, 'shipment_id', own_shipment, 'reference_type', pg_temp.lookup('shipment_reference_type'), 'reference_value', 'v')),
+  ('warehouse_transfer_items', jsonb_build_object('client_id', client, 'shipment_id', own_shipment, 'transfer_id', transfer, 'added_by_user_id', ops)),
+  ('label_sections', jsonb_build_object('template_id', label, 'section_key', 'irs', 'x', '1', 'y', '1', 'width', '1', 'height', '1')),
+  ('label_design_tokens', jsonb_build_object('template_id', label, 'token_type', pg_temp.lookup('label_design_token_type'), 'token_key', 'irs', 'value', '{"a": 1}'))
+) AS v(resource, row_data)
+UNION ALL SELECT 'support_cases', '{"subject": "x"}';
+GRANT SELECT ON valid TO authenticated;
+CREATE FUNCTION pg_temp.imported(p_resource TEXT, p_row JSONB) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_prepared JSONB; v_result TEXT;
+BEGIN
+  PERFORM pg_temp.act_as(ops) FROM fixture;
+  v_prepared := pg_temp.prepare(p_resource, 'create', p_row,
+    CASE WHEN p_resource = 'support_cases' THEN (SELECT jsonb_build_object('client', client, 'sender', sender) FROM fixture) ELSE '{}' END);
+  IF (v_prepared->>'blocked_count')::int > 0 THEN RETURN v_prepared#>>'{rows,0,diagnostics}'; END IF;
+  PERFORM pg_temp.run_import(v_prepared, (SELECT ops FROM fixture));
+  SELECT execution_status || CASE WHEN execution_status = 'succeeded' THEN '' ELSE diagnostics::text END INTO v_result
+    FROM public.tabular_import_run_rows WHERE run_id = (v_prepared->>'run_id')::uuid;
+  RETURN v_result;
+END;
+$$;
+-- Screens only read senders and shipment changes: the first is a view, the second has no field of its table.
+SELECT is(pg_temp.imported(resource, row_data), 'succeeded', 'an organization imports ' || resource) FROM valid;
+SELECT set_eq('SELECT resource FROM valid', $$SELECT r->>'key' FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') r
+  JOIN public.tabular_import_ownership_v1() o ON o.writes > 0 AND o.relation::regclass = to_regclass(r->>'relation')
+  WHERE (r#>>'{import,enabled}')::boolean AND r->>'key' NOT IN ('senders', 'customer_shipment_changes')$$,
+  'and every table on the list that the screens offer is covered above');
 
 CREATE FUNCTION pg_temp.outside(p_relation TEXT, p_row JSONB, p_target UUID DEFAULT NULL, p_run JSONB DEFAULT '{}'::jsonb)
 RETURNS TEXT LANGUAGE sql AS $$
   SELECT public.tabular_import_row_outside_v1(jsonb_populate_record(NULL::public.tabular_import_runs,
-    jsonb_build_object('organization_id', f.org, 'created_by', f.ops) || p_run), 'public.' || p_relation, p_row, 'id', p_target::text)
+    jsonb_build_object('organization_id', f.org, 'created_by', f.ops, 'prepared_by_platform', FALSE) || p_run), CASE WHEN p_relation LIKE '%.%' THEN p_relation ELSE 'public.' || p_relation END, p_row, 'id', p_target::text)
     FROM fixture f;
 $$;
 
@@ -195,7 +231,7 @@ RESET ROLE;
 SELECT is(pg_temp.outside('recipients', '{"organization_id": null}', recipient), 'organization_id', 'an update cannot empty the organization') FROM fixture;
 SELECT is(pg_temp.outside('recipients', '{"client_id": null}', recipient, jsonb_build_object('client_id', client)), 'client_id',
   'an import for one client cannot empty the client') FROM fixture;
-SELECT is(pg_temp.outside('support_cases', jsonb_build_object('organization_id', org), NULL, jsonb_build_object('client_id', client)), 'client_id',
+SELECT is(pg_temp.outside('addresses', jsonb_build_object('organization_id', org), NULL, jsonb_build_object('client_id', client)), 'client_id',
   'an import for one client names it on every record that has one') FROM fixture;
 SELECT is(pg_temp.outside('shipments', jsonb_build_object('organization_id', org, 'client_id', client, 'sender_id', NULL), NULL,
   jsonb_build_object('client_id', client, 'sender_id', sender)), 'sender_id', 'an import for one sender cannot leave the sender empty') FROM fixture;
@@ -208,68 +244,80 @@ SELECT is(pg_temp.outside('clients', '{"name": "X"}', sibling, jsonb_build_objec
 SELECT is(pg_temp.outside('clients', '{"name": "X"}', client, jsonb_build_object('client_id', client)), NULL, 'but it can change its own client') FROM fixture;
 SELECT is(pg_temp.outside('clients', jsonb_build_object('id', client, 'organization_id', org, 'name', 'X'), NULL, jsonb_build_object('client_id', client)),
   'id', 'an import for one client cannot add clients') FROM fixture;
-SELECT is(pg_temp.outside('workflow_templates', jsonb_build_object('scope_type', 'tenant', 'scope_id', org), other_template), 'id',
-  'a workflow template of another organization cannot change') FROM fixture, more;
-SELECT is(pg_temp.outside('workflow_templates', jsonb_build_object('scope_type', 'tenant', 'scope_id', org), shared_template), 'id',
-  'nor one that everyone shares') FROM fixture, more;
-SELECT is(pg_temp.outside('workflow_templates', '{"name": "X"}', own_template), NULL, 'its own workflow template can change') FROM more;
-SELECT is(pg_temp.outside('workflow_templates', '{"name": "X"}', shared_template, jsonb_build_object('created_by', staff)), NULL,
-  'platform staff can change one that everyone shares') FROM fixture, more;
-SELECT is(pg_temp.outside('workflow_templates', '{"name": "X"}', shared_template, jsonb_build_object('created_by', former_staff)), 'id',
-  'an inactive platform account cannot') FROM more;
+SELECT is(pg_temp.outside('recipients', jsonb_build_object('organization_id', org, 'client_id', client, 'name', 'X'), other_recipient), 'id',
+  'a recipient of another organization cannot be moved here') FROM fixture;
+INSERT INTO public.shipment_boxes (id, organization_id, client_id, shipment_id, box_number, barcode)
+SELECT sibling_box, org, sibling, sibling_shipment, 1, 'IRSSIBLING:1' FROM fixture, more;
+SELECT is(pg_temp.outside('shipment_boxes', jsonb_build_object('shipment_id', own_shipment, 'client_id', client), sibling_box, jsonb_build_object('client_id', client)), 'id',
+  'nor a box of another client, for an import that names a client') FROM fixture, more;
+-- Tables that are not on the list, whatever the row says.
+SELECT is_empty($$SELECT DISTINCT r->>'relation' FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') r
+  WHERE (r#>>'{import,enabled}')::boolean AND pg_temp.outside(r->>'relation', '{}') IS DISTINCT FROM 'resource'
+    AND NOT EXISTS (SELECT 1 FROM public.tabular_import_ownership_v1() o WHERE o.writes > 0 AND o.relation::regclass = to_regclass(r->>'relation'))$$,
+  'no table that the screens offer can be imported without a rule');
+SELECT is(pg_temp.outside(t.relation, t.row, t.target), 'resource', t.relation || ' is refused: ' || t.what)
+  FROM fixture, more, LATERAL (VALUES
+    ('mapping_configs', '{"organization_id": null}'::jsonb, NULL::uuid, 'no owner'),
+    ('workflow_templates', jsonb_build_object('scope_type', 'tenant', 'scope_id', org), other_template, 'a template of another organization'),
+    ('workflow_templates', jsonb_build_object('scope_type', 'tenant', 'scope_id', org), shared_template, 'a template everyone shares'),
+    ('workflow_schedule_triggers', jsonb_build_object('organization_id', org, 'scope_type', 'tenant', 'scope_id', other_org), NULL, 'another scope'),
+    ('users', jsonb_build_object('access_scope_type', 'client', 'access_scope_id', other_client), ops, 'an account'),
+    ('users', jsonb_build_object('organization_id', org, 'access_scope_type', 'platform'), NULL, 'a platform account'),
+    ('support_messages', jsonb_build_object('organization_id', org), NULL, 'a message'),
+    ('organizations', '{"name": "X"}', org, 'its own organization'), ('no_such_table', '{}', NULL, 'no table')) AS t(relation, row, target, what);
+
+-- Who counts as platform staff.
+SELECT is(pg_temp.outside('workflow_templates', '{"name": "X"}', shared_template, t.run), t.refused, t.what) FROM fixture, more, LATERAL (VALUES
+  (jsonb_build_object('created_by', staff, 'prepared_by_platform', TRUE), NULL, 'platform staff can change a shared template'),
+  (jsonb_build_object('created_by', former_staff, 'prepared_by_platform', TRUE), 'resource', 'an inactive platform account cannot'),
+  (jsonb_build_object('created_by', NULL, 'prepared_by_platform', TRUE), 'resource', 'a run without a creator cannot'),
+  (jsonb_build_object('created_by', NULL), 'resource', 'nor one without a creator that the prepare step did not note'),
+  (jsonb_build_object('created_by', ops, 'prepared_by_platform', TRUE), 'resource', 'nor an organization account, whatever the run says'),
+  (jsonb_build_object('created_by', staff), 'resource', 'nor a run that only names platform staff')) AS t(run, refused, what);
+SELECT is((SELECT array_agg(prepared_by_platform ORDER BY prepared_by_platform) FROM (SELECT DISTINCT r.prepared_by_platform FROM public.tabular_import_runs r, fixture f
+  WHERE r.organization_id = f.org AND r.created_by IN (f.staff, f.ops)) d), ARRAY[FALSE, TRUE], 'the prepare step notes who prepared a run');
+SELECT is((SELECT count(*)::int FROM public.tabular_import_runs r, fixture f WHERE r.prepared_by_platform AND r.created_by IS DISTINCT FROM f.staff AND r.organization_id = f.org), 0,
+  'and only for platform staff');
+SELECT ok(NOT has_column_privilege(r, 'public.tabular_import_runs', c, p), format('%s cannot %s %s of a run', r, lower(p), c))
+  FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['created_by', 'prepared_by_platform']) c, unnest(ARRAY['INSERT', 'UPDATE']) p;
+
 SELECT is(public.tabular_import_row_outside_v1(jsonb_populate_record(NULL::public.tabular_import_runs, jsonb_build_object('organization_id', org, 'created_by', ops)),
   'public.recipients', '{}', 'id', 'not-an-id'), 'id', 'a value that is no id is refused without an error') FROM fixture;
 
--- A table with an organization and a scope.
-SELECT is(pg_temp.outside('workflow_schedule_triggers', jsonb_build_object('organization_id', org, 'scope_id', other_org, 'workflow_template_id', own_template)),
-  'scope_type', 'the scope is checked next to the organization') FROM fixture, more;
-SELECT is(pg_temp.outside('workflow_schedule_triggers', jsonb_build_object('organization_id', org, 'scope_type', 'global', 'workflow_template_id', own_template)),
-  'scope_type', 'a schedule of one organization is not for everyone') FROM fixture, more;
-SELECT is(pg_temp.outside('workflow_schedule_triggers', jsonb_build_object('organization_id', org, 'scope_id', org, 'workflow_template_id', t.id)), t.refused, t.what)
-  FROM fixture, more, LATERAL (VALUES (own_template, NULL, 'it can run its own workflow'), (shared_template, NULL, 'it can run a workflow everyone shares'),
-    (other_template, 'workflow_template_id', 'it cannot run a workflow of another organization')) AS t(id, refused, what);
-
--- The scope of an account.
-SELECT is(pg_temp.outside('users', jsonb_build_object('organization_id', org) || t.scope, NULL, t.run), t.refused, t.what)
-  FROM fixture, more, LATERAL (VALUES
-    ('{}'::jsonb, '{}'::jsonb, NULL, 'an account for the whole organization can be added'),
-    (jsonb_build_object('access_scope_type', 'client', 'access_scope_id', client), '{}', NULL, 'an account for its own client can be added'),
-    (jsonb_build_object('access_scope_type', 'client', 'access_scope_id', other_client), '{}', 'access_scope_type', 'an account cannot see a client of another organization'),
-    (jsonb_build_object('access_scope_type', 'sender', 'access_scope_id', other_sender), '{}', 'access_scope_type', 'nor a sender of another organization'),
-    (jsonb_build_object('access_scope_type', 'tenant', 'access_scope_id', other_org), '{}', 'access_scope_type', 'nor another organization'),
-    (jsonb_build_object('access_scope_type', 'platform'), '{}', 'access_scope_type', 'nor every organization'),
-    ('{}', jsonb_build_object('client_id', client), 'access_scope_type', 'an import for one client cannot add an account for the whole organization')
-  ) AS t(scope, run, refused, what);
-SELECT is(pg_temp.outside('users', jsonb_build_object('access_scope_type', 'client', 'access_scope_id', other_client), ops), 'access_scope_type',
-  'an account cannot be moved to a client of another organization') FROM fixture;
-
 -- Linked records.
-SELECT is(pg_temp.outside('support_messages', jsonb_build_object('organization_id', org, 'support_case_id', t.id), NULL, jsonb_build_object('client_id', client)), t.refused, t.what)
-  FROM fixture, more, LATERAL (VALUES (own_case, NULL, 'a message can join a case of its own client'),
-    (sibling_case, 'support_case_id', 'a message cannot join a case of another client')) AS t(id, refused, what);
+SELECT is(pg_temp.outside('shipment_reference_numbers', jsonb_build_object('organization_id', org, 'client_id', client, 'shipment_id', t.id) || t.more, NULL, t.run), t.refused, t.what)
+  FROM fixture, more, LATERAL (VALUES
+    (own_shipment, '{}'::jsonb, jsonb_build_object('client_id', client, 'sender_id', sender), NULL, 'a number can join a shipment of its own sender'),
+    (own_shipment, '{}', jsonb_build_object('client_id', client, 'sender_id', sibling_sender), 'shipment_id', 'but not one of another sender'),
+    (sibling_shipment, '{}', jsonb_build_object('client_id', client), 'shipment_id', 'nor one of another client'),
+    (sibling_shipment, '{}', '{}', 'shipment_id', 'nor one of another client than the row names'),
+    (other_shipment, '{}', '{}', 'shipment_id', 'nor one of another organization'),
+    (gen_random_uuid(), '{}', '{}', 'shipment_id', 'nor one that does not exist'),
+    (own_shipment, jsonb_build_object('source_id', gen_random_uuid()), '{}', 'source_id', 'an id that leads nowhere is refused')) AS t(id, more, run, refused, what);
+SELECT is(pg_temp.outside('warehouse_transfer_items', jsonb_build_object('organization_id', org, 'client_id', client, 'shipment_id', own_shipment) || t.row, NULL, t.run), t.refused, t.what)
+  FROM fixture, more, LATERAL (VALUES
+    (jsonb_build_object('transfer_id', transfer, 'added_by_user_id', ops), jsonb_build_object('client_id', client), NULL, 'an import for one client can add its shipment to a transfer'),
+    (jsonb_build_object('transfer_id', other_transfer), '{}'::jsonb, 'transfer_id', 'but not to a transfer of another organization'),
+    (jsonb_build_object('transfer_id', transfer, 'added_by_user_id', other_user), '{}', 'added_by_user_id', 'nor name a person of another organization'),
+    (jsonb_build_object('transfer_id', transfer, 'added_by_user_id', sibling_user), jsonb_build_object('client_id', client), 'added_by_user_id', 'nor a person of another client'),
+    (jsonb_build_object('transfer_id', transfer), jsonb_build_object('client_id', client, 'sender_id', sender), 'resource', 'an import for one sender cannot')) AS t(row, run, refused, what);
+SELECT is(pg_temp.outside('label_sections', jsonb_build_object('organization_id', t.org, 'template_id', t.id), NULL, t.run), t.refused, t.what)
+  FROM fixture, more, LATERAL (VALUES (org, label, '{}'::jsonb, NULL, 'its own label can get a section'),
+    (org, other_label, '{}', 'template_id', 'a label of another organization cannot'),
+    (other_org, label, '{}', 'organization_id', 'nor can a section name another organization'),
+    (org, label, jsonb_build_object('client_id', client), 'template_id', 'an import for one client cannot change a label of the whole organization'),
+    (org, client_label, jsonb_build_object('client_id', client), NULL, 'but it can change a label of that client'),
+    (org, client_label, jsonb_build_object('client_id', sibling), 'template_id', 'and not one of another client'),
+    (org, client_label, jsonb_build_object('client_id', client, 'sender_id', sender), 'template_id', 'nor can an import for one sender change a label of its client')) AS t(org, id, run, refused, what);
 SELECT is(pg_temp.outside('shipments', jsonb_build_object('organization_id', org, 'client_id', client, 'sender_id', sender, 'recipient_id', recipient), NULL,
   jsonb_build_object('client_id', client, 'sender_id', sender)), NULL, 'an import for one sender can use a recipient its client shares') FROM fixture;
 UPDATE public.recipients SET owner_sender_id = sibling_sender FROM fixture, more WHERE id = recipient;
 SELECT is(pg_temp.outside('shipments', jsonb_build_object('organization_id', org, 'client_id', client, 'sender_id', sender, 'recipient_id', recipient), NULL,
   jsonb_build_object('client_id', client, 'sender_id', sender)), 'recipient_id', 'but not a recipient of another sender') FROM fixture;
 
--- Tables that belong to the organization of their parents.
-SELECT is(pg_temp.outside('branch_zones', t.row, t.target), t.refused, t.what)
-  FROM fixture, more, LATERAL (VALUES
-    (jsonb_build_object('branch_id', branch, 'zone_id', zone), NULL::uuid, NULL, 'its own branch and zone can be joined'),
-    (jsonb_build_object('branch_id', branch, 'zone_id', other_zone), NULL, 'zone_id', 'a zone of another organization cannot'),
-    ('{"priority": 1}', NULL, 'organization_id', 'a row that names no parent is refused'),
-    ('{"priority": 1}', link, NULL, 'its own row can change'),
-    (jsonb_build_object('zone_id', other_zone), link, 'zone_id', 'but not to a zone of another organization')) AS t(row, target, refused, what);
-SELECT is(pg_temp.outside('branch_memberships', jsonb_build_object('branch_id', branch, 'user_id', t.id, 'role_key', 'x')), t.refused, t.what)
-  FROM fixture, more, LATERAL (VALUES (ops, NULL, 'its own user can join its branch'), (other_user, 'user_id', 'a user of another organization cannot')) AS t(id, refused, what);
-INSERT INTO public.marketplace_request_kinds (kind_key, label, participant_type_supply_key)
-SELECT 'irs-' || org, 'Kind', participant_type_supply_key FROM fixture, (SELECT participant_type_supply_key FROM public.marketplace_request_kinds LIMIT 1) k;
-SELECT is(pg_temp.outside('marketplace_requests', jsonb_build_object('requester_organization_id', t.id, 'request_kind_key', 'irs-' || org, 'title', 'X')), t.refused, t.what)
-  FROM fixture, LATERAL (VALUES (org, NULL, 'a lookup value everyone reads can be used'), (other_org, 'requester_organization_id', 'a request cannot name another organization')) AS t(id, refused, what);
-
-SELECT ok(NOT has_function_privilege('authenticated', f, 'EXECUTE'), f::regprocedure || ' is not for browser accounts')
-  FROM unnest(ARRAY['public.tabular_import_links_v1(regclass, text[])', 'public.tabular_import_record_outside_v1(public.tabular_import_runs, regclass, jsonb, boolean, boolean)']::regprocedure[]) f;
+SELECT ok(NOT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE'), f || ' is not for browser accounts')
+  FROM (SELECT p.oid::regprocedure AS f FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('tabular_import_ownership_v1',
+    'tabular_import_by_platform_v1', 'tabular_import_record_outside_v1', 'tabular_import_links_v1', 'tabular_import_row_outside_v1', 'tabular_import_row_outside_diagnostic_v1')) fns;
 
 SELECT * FROM finish();
 ROLLBACK;
