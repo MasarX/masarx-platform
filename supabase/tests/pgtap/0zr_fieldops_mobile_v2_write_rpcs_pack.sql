@@ -219,9 +219,7 @@ BEGIN
     SELECT p.prosecdef
       INTO is_def
       FROM pg_proc p
-      JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'public' AND p.proname = v_pairs[i][1]
-     LIMIT 1;
+     WHERE p.oid = to_regprocedure('public.' || v_pairs[i][2]);
     RETURN NEXT ok(COALESCE(is_def, FALSE), format('public.%s is SECURITY DEFINER', v_pairs[i][1]));
   END LOOP;
 END;
