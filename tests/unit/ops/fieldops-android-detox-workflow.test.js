@@ -14,8 +14,8 @@ const image = detoxEnv.FIELDOPS_ANDROID_SYSTEM_IMAGE;
 const install = workflow.jobs.detox.steps.find(step => step.name === 'Install verified Android emulator packages');
 const buildTools = workflow.jobs['fixture-detox'].env.ANDROID_BUILD_TOOLS;
 
-test('refreshes the signed APK on main twice a week within its artifact retention window', () => {
-  const { 'android-build': build, 'android-sign': sign } = workflow.jobs;
+test('refreshes the signed APK and AAB on main twice a week and on the promotion train', () => {
+  const { 'android-build': build, 'android-sign': sign, 'build-bundle': bundle } = workflow.jobs;
   const twiceWeekly = workflow.on.schedule.filter(({ cron }) => /^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* 1,4$/.test(cron));
   expect(twiceWeekly).toHaveLength(1);
   expect(workflow.jobs.admit.steps[0].run).toContain(`'${twiceWeekly[0].cron}') lane=fieldops-android`);
@@ -23,9 +23,24 @@ test('refreshes the signed APK on main twice a week within its artifact retentio
     expect(job.if).toContain("needs.admit.outputs.lane == 'fieldops-android'");
     expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
   }
+  expect(sign.needs).toEqual(['admit', 'android-build']);
+  expect(sign.if).toContain("needs.android-build.result == 'success'");
+  expect(bundle.needs).toContain('android-sign');
+  expect(bundle.if).toContain("needs.android-sign.result == 'success'");
+  const buildStep = build.steps.find(step => step.id === 'build');
+  expect(buildStep.run).toContain(':app:bundleRelease');
+  expect(buildStep.run).toContain('fieldops.aab');
+  const signStep = sign.steps.find(step => step.name === 'Sign both APKs with the dedicated CI key');
+  expect(signStep.run).toContain('jarsigner');
+  expect(signStep.run).toContain('fieldops.aab');
+  const receiptStep = sign.steps.find(step => step.name === 'Verify both signatures and write the receipt');
+  expect(receiptStep.run).toContain('aab_sha256');
   expect(sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
     .with['retention-days']).toBe(7);
-  expect(sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
+  expect(signing.jobs.build.steps.find(step => step.id === 'build').run).toContain(':app:bundleRelease');
+  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
+    .toContain('fieldops.aab');
+  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
     .toContain('aab_sha256');
 });
 
