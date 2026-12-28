@@ -1020,6 +1020,13 @@ test('staging uses only the configured staging Console V2 origin and allowlist',
     .toBe(stagingOrigin);
 });
 
+test('production never falls back to the DEV Console V2 origin', () => {
+  const production = { DEPLOY_ENV: 'prod', CONSOLE_V2_DEV_ORIGIN: origin, CORS_ALLOW_ORIGIN: origin };
+  expect(() => targetOrigin(production)).toThrow('Set CONSOLE_V2_PROD_ORIGIN');
+  expect(targetOrigin({ ...production, CONSOLE_V2_PROD_ORIGIN: origin })).toBe(origin);
+  expect(() => targetOrigin({ ...production, DEPLOY_ENV: 'production' })).toThrow('DEPLOY_ENV must be dev, stg or prod');
+});
+
 test('staging runs the same live read with a staging-scoped synthetic dispatcher', async () => {
   const runFixture = jest.fn().mockResolvedValue({ cleanupErrors: [], cleaned: true });
   const readShipment = jest.fn();

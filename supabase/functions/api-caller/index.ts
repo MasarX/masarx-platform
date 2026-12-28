@@ -336,8 +336,8 @@ const runFetch = async (
   if (!egressPolicy) {
     throw new Error("Egress policy violation: effective policy is missing or disabled");
   }
-  if (EDGE_ENVIRONMENT === "stg" && egressPolicy.transportMode === "direct_trusted_host") {
-    throw new Error("Egress policy violation: staging requires guarded proxy transport");
+  if ((EDGE_ENVIRONMENT === "stg" || EDGE_ENVIRONMENT === "prod") && egressPolicy.transportMode === "direct_trusted_host") {
+    throw new Error("Egress policy violation: staging and production require guarded proxy transport");
   }
   enforceEgressPolicy(payload, method, timeoutSeconds, requestBody.payloadBytes, egressPolicy);
 

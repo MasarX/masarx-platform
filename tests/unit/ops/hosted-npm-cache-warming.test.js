@@ -9,7 +9,7 @@ const { install } = require('../../../scripts/ci-hosted/tasks.cjs');
 const root = path.resolve(__dirname, '../../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('warms the shared workspace and npm caches from main on push, schedule, and dispatch', () => {
+test('warms the shared workspace and npm caches from main on push and dispatch', () => {
   const warmFile = '.github/workflows/warm-ci-npm-cache.yml';
   expect(fs.existsSync(path.join(root, warmFile))).toBe(true);
   const workflow = yaml.parse(read(warmFile));
@@ -76,7 +76,6 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         warmFile,
       ],
     },
-    schedule: [{ cron: '17 5 * * *' }],
     workflow_dispatch: null,
   });
   expect(workflow.permissions).toEqual({ contents: 'read' });

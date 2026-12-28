@@ -1,4 +1,5 @@
 export declare function readEnv(primary: string, fallbacks?: string[]): string;
+export declare function isEdgeSmokeRequest(req: Request): boolean;
 export declare function resolveSupabaseUrl(configuredUrl: string): string;
 export declare function databaseErrorCodeForLog(code: unknown): string | null;
 export declare function normaliseHeaders(headers: Headers): Record<string, string>;

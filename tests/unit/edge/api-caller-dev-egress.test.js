@@ -243,15 +243,15 @@ test('DEV deploy writes the environment marker and verifies its digest before up
   expect(() => verify('dev')).toThrow('digest mismatch');
 });
 
-test('staging refuses direct transport even for an exactly allowlisted public IP', async () => {
+test.each(['stg', 'prod'])('%s refuses direct transport even for an exactly allowlisted public IP', async (environment) => {
   const worker = loadWorker({
-    env: { EDGE_ENVIRONMENT: 'stg' },
+    env: { EDGE_ENVIRONMENT: environment },
     spec: { url: `${httpsPrefix}${publicIpv4}/call` },
     policy: { transport_mode: 'direct_trusted_host', domain_allowlist: [publicIpv4] },
   });
   const { status, data } = await worker.invoke();
   expect(status).toBe(502);
-  expect(data.result.error).toContain('staging requires guarded proxy transport');
+  expect(data.result.error).toContain('staging and production require guarded proxy transport');
   expect(worker.resolveDns).not.toHaveBeenCalled();
   expect(worker.fetch).not.toHaveBeenCalled();
 });
