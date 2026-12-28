@@ -94,7 +94,6 @@ function makeRouteStops(): Array<StopSnapshotLike & {
 }
 
 describe("FieldOps deterministic bulk-route benchmarks", () => {
-  jest.setTimeout(30_000);
 
   test("ingests and queries 2,000 synthetic route stops in SQLite", () => {
     const memory = createMemorySqlite();
