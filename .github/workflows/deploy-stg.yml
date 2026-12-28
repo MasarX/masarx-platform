@@ -108,7 +108,9 @@ jobs:
           sha256sum --check --strict --status SHA256SUMS
           grep -Fxq "$digest  source.tar.gz" SHA256SUMS
           jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
-            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest' \
+            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest and
+             (.images | type == "object" and length > 0 and all(.[]; (.digest | test("^sha256:[a-f0-9]{64}$")))) and
+             (.mobile_aab.archive == "builds/fieldops.aab" and (.mobile_aab.sha256 | test("^[a-f0-9]{64}$")))' \
             release-manifest.json >/dev/null
           gh attestation verify source.tar.gz --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \

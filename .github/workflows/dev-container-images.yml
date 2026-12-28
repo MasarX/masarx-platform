@@ -7,6 +7,13 @@ name: Publish DEV container images
         description: Optional first-parent main commit SHA selected by main.yml
         type: string
         required: false
+    outputs:
+      manifest_artifact_id:
+        description: Artifact ID for the signed image manifest
+        value: ${{ jobs.publish.outputs.manifest_artifact_id }}
+      manifest_sha256:
+        description: SHA-256 for the signed image manifest
+        value: ${{ jobs.publish.outputs.manifest_sha256 }}
   workflow_dispatch:
 
 permissions: {}
@@ -66,6 +73,9 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    outputs:
+      manifest_artifact_id: ${{ steps.manifest.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.manifest_digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,6 +107,11 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/dev-container-images/images-manifest.json
           create-storage-record: false
+      - name: Record the image manifest digest
+        id: manifest_digest
+        run: |
+          digest=$(sha256sum "$RUNNER_TEMP/dev-container-images/images-manifest.json" | cut -d' ' -f1)
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - name: Upload images-manifest
         id: manifest
         continue-on-error: true

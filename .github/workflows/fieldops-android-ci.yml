@@ -7,6 +7,13 @@ name: FieldOps Android CI
         description: Optional first-parent main commit SHA selected by main.yml
         type: string
         required: false
+    outputs:
+      signed_artifact_id:
+        description: Artifact ID for the signed mobile outputs
+        value: ${{ jobs.sign.outputs.signed_artifact_id }}
+      aab_sha256:
+        description: SHA-256 for the signed FieldOps AAB
+        value: ${{ jobs.sign.outputs.aab_sha256 }}
   workflow_dispatch:
   schedule:
     - cron: '41 3 * * 1,4'
@@ -157,12 +164,14 @@ jobs:
           fi
           android/gradlew -p android --no-daemon "${gradle_args[@]}" --init-script "$DETOX_PROJECT/android.init.gradle" \
             -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
-            :app:assembleRelease :app:assembleAndroidTest
+            :app:assembleRelease :app:bundleRelease :app:assembleAndroidTest
 
           outputs="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/apk"
           aapt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt"
           app="$outputs/release/app-release.apk"
           test_apk="$outputs/androidTest/release/app-release-androidTest.apk"
+          aab="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/bundle/release/app-release.aab"
+          test -s "$aab"
           unzip -p "$app" assets/index.android.bundle > "$RUNNER_TEMP/index.android.bundle"
           test -s "$RUNNER_TEMP/index.android.bundle"
           test "$("$aapt" dump badging "$app" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")" = "$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS"
@@ -172,6 +181,7 @@ jobs:
           mkdir "$RUNNER_TEMP/build-apks"
           cp "$app" "$RUNNER_TEMP/build-apks/fieldops.apk"
           cp "$test_apk" "$RUNNER_TEMP/build-apks/fieldops-androidTest.apk"
+          cp "$aab" "$RUNNER_TEMP/build-apks/fieldops.aab"
           printf 'detox_version=%s\n' "$DETOX_VERSION" >> "$GITHUB_OUTPUT"
       - name: Stage APKs for CI signing
         id: stage
@@ -198,6 +208,9 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+    outputs:
+      signed_artifact_id: ${{ steps.upload_fieldops_android_ci.outputs.artifact-id }}
+      aab_sha256: ${{ steps.receipt.outputs.aab_sha256 }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -241,7 +254,13 @@ jobs:
               --ks-pass env:FIELDOPS_CI_KEYSTORE_PASSWORD --v4-signing-enabled false \
               --out "$RUNNER_TEMP/signed-apks/$apk" "$RUNNER_TEMP/build-apks/$apk"
           done
+          jarsigner=(jarsigner -keystore "$keystore" -storetype PKCS12
+            -storepass:env FIELDOPS_CI_KEYSTORE_PASSWORD)
+          "${jarsigner[@]}" "$RUNNER_TEMP/build-apks/fieldops.aab" fieldops-ci
+          "${jarsigner[@]}" -verify -strict "$RUNNER_TEMP/build-apks/fieldops.aab" fieldops-ci
+          cp "$RUNNER_TEMP/build-apks/fieldops.aab" "$RUNNER_TEMP/signed-apks/fieldops.aab"
       - name: Verify both signatures and write the receipt
+        id: receipt
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
           SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
@@ -259,12 +278,14 @@ jobs:
           test "$certificate" = "$(signer fieldops-androidTest.apk)"
           app_hash=$(sha256sum fieldops.apk | cut -d' ' -f1)
           test_hash=$(sha256sum fieldops-androidTest.apk | cut -d' ' -f1)
+          aab_hash=$(sha256sum fieldops.aab | cut -d' ' -f1)
           jq -n --arg commit "$SOURCE_COMMIT" --arg tree "$SOURCE_TREE" \
-            --arg signer "$certificate" --arg app "$app_hash" --arg test "$test_hash" \
+            --arg signer "$certificate" --arg app "$app_hash" --arg test "$test_hash" --arg aab "$aab_hash" \
             --arg detox "$DETOX_VERSION" \
-            '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, detox_version: $detox}' \
+            '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, aab_sha256: $aab, detox_version: $detox}' \
             > receipt.json
-          sha256sum fieldops.apk fieldops-androidTest.apk receipt.json > SHA256SUMS
+          sha256sum fieldops.apk fieldops-androidTest.apk fieldops.aab receipt.json > SHA256SUMS
+          printf 'aab_sha256=%s\n' "$aab_hash" >> "$GITHUB_OUTPUT"
       - name: Attest the signed FieldOps APKs and receipt
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

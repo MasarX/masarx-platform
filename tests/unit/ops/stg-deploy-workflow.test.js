@@ -83,10 +83,14 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   expect(verifyRef.run).not.toContain('"$EXPECTED_SHA" != "$GITHUB_SHA"');
 
   const build = main.jobs['build-artifact'];
+  expect(build.needs).toEqual(['verify-ref', 'verification', 'publish-dev-images', 'build-mobile']);
   const buildRun = build.steps.find(step => step.id === 'metadata').run;
   expect(buildRun).toContain('build-manifest.json');
   expect(buildRun).toContain("const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge']");
   expect(buildRun).toContain('const archive = `builds/${surface}.tar.gz`');
+  expect(buildRun).toContain('images_manifest_sha256');
+  expect(buildRun).toContain("archive: 'builds/fieldops.aab'");
+  expect(buildRun).toContain('sha256sum source.tar.gz images-manifest.json builds/*');
   expect(buildRun).toContain('tar --sort=name --mtime=');
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
 
@@ -98,6 +102,12 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
     uses: './.github/workflows/fieldops-android-ci.yml',
     with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
   });
+  expect(main.jobs['promote-dev'].needs).toEqual([
+    'verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile',
+  ]);
+  expect(main.jobs['promote-stg'].needs).toEqual([
+    'verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile', 'promote-dev', 'stg_binding',
+  ]);
 
   const dbMaterialize = database.steps.find(step => step.run?.includes('release-build.cjs materialize'));
   expect(dbMaterialize.run).toContain(' edge');

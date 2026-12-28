@@ -80,13 +80,14 @@ jobs:
 
   build-artifact:
     name: Build and attest the immutable release artifact
-    needs: [verify-ref, verification]
+    needs: [verify-ref, verification, publish-dev-images, build-mobile]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
       name: dev
       deployment: false
     permissions:
+      actions: read
       contents: read
       id-token: write
       attestations: write
@@ -110,6 +111,16 @@ jobs:
           deploy-tools: include
       - name: Install pinned Deno
         uses: ./.github/actions/pinned-deno
+      - name: Download the attested DEV image manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-manifest
+          path: ${{ runner.temp }}/release-inputs/images
+      - name: Download the attested FieldOps mobile outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fieldops-android-ci-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-inputs/mobile
       - name: Build one deterministic release artifact
         id: metadata
         env:
@@ -133,6 +144,13 @@ jobs:
           git archive --format=tar.gz --prefix="masarx-$RELEASE_SHA/" "$RELEASE_SHA" > "$RUNNER_TEMP/release/source.tar.gz"
           digest="$(sha256sum "$RUNNER_TEMP/release/source.tar.gz" | cut -d' ' -f1)"
           mkdir -p "$RUNNER_TEMP/release/builds"
+          test -s "$RUNNER_TEMP/release-inputs/images/images-manifest.json"
+          jq -e --arg sha "$RELEASE_SHA" '.commit == $sha and (.images | type == "object" and length > 0)' \
+            "$RUNNER_TEMP/release-inputs/images/images-manifest.json" >/dev/null
+          cp "$RUNNER_TEMP/release-inputs/images/images-manifest.json" "$RUNNER_TEMP/release/images-manifest.json"
+          mobile_aab=$(find "$RUNNER_TEMP/release-inputs/mobile" -type f -name fieldops.aab -print -quit)
+          test -n "$mobile_aab" && test -s "$mobile_aab"
+          cp "$mobile_aab" "$RUNNER_TEMP/release/builds/fieldops.aab"
 
           build_vercel() {
             local surface="$1" project="$2" root_directory="$3"
@@ -212,18 +230,26 @@ jobs:
           const { join } = require('node:path');
           const [commit, tree, sourceDigest, root] = process.argv.slice(2);
           const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge'];
+          const imagesManifest = JSON.parse(readFileSync(join(root, 'images-manifest.json')));
           const builds = Object.fromEntries(surfaces.map(surface => {
             const archive = `builds/${surface}.tar.gz`;
             const sha256 = createHash('sha256').update(readFileSync(join(root, archive))).digest('hex');
             return [surface, { archive, sha256 }];
           }));
-          writeFileSync(join(root, 'build-manifest.json'), JSON.stringify({ schema: 1, commit, builds }, null, 2) + '\n');
+          const mobile_aab = {
+            archive: 'builds/fieldops.aab',
+            sha256: createHash('sha256').update(readFileSync(join(root, 'builds/fieldops.aab'))).digest('hex'),
+          };
+          const images_manifest_sha256 = createHash('sha256').update(readFileSync(join(root, 'images-manifest.json'))).digest('hex');
+          writeFileSync(join(root, 'build-manifest.json'), JSON.stringify({
+            schema: 1, commit, builds, images: imagesManifest.images, mobile_aab,
+          }, null, 2) + '\n');
           writeFileSync(join(root, 'release-manifest.json'), JSON.stringify({
-            schema: 1, commit, tree, artifact: 'source.tar.gz',
-            artifact_sha256: sourceDigest, builds,
+            schema: 1, commit, tree, artifact: 'source.tar.gz', artifact_sha256: sourceDigest,
+            builds, images: imagesManifest.images, images_manifest_sha256, mobile_aab,
           }, null, 2) + '\n');
           NODE
-          (cd "$RUNNER_TEMP/release" && sha256sum source.tar.gz builds/*.tar.gz > SHA256SUMS)
+          (cd "$RUNNER_TEMP/release" && sha256sum source.tar.gz images-manifest.json builds/* > SHA256SUMS)
           printf 'artifact_name=release-%s\nartifact_sha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
       - name: Attest the immutable release artifacts
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -277,7 +303,7 @@ jobs:
 
   promote-dev:
     name: Promote the exact artifact to DEV
-    needs: [verify-ref, verification, build-artifact]
+    needs: [verify-ref, verification, build-artifact, publish-dev-images, build-mobile]
     permissions:
       actions: read
       attestations: read
@@ -315,7 +341,7 @@ jobs:
 
   promote-stg:
     name: Promote the exact artifact to staging
-    needs: [verify-ref, verification, build-artifact, promote-dev, stg_binding]
+    needs: [verify-ref, verification, build-artifact, publish-dev-images, build-mobile, promote-dev, stg_binding]
     permissions:
       actions: read
       attestations: read

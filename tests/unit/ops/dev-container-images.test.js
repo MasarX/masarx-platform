@@ -44,6 +44,16 @@ test('only protected main Nightly or main delivery train can publish and reruns 
           required: false,
         },
       },
+      outputs: {
+        manifest_artifact_id: {
+          description: 'Artifact ID for the signed image manifest',
+          value: '${{ jobs.publish.outputs.manifest_artifact_id }}',
+        },
+        manifest_sha256: {
+          description: 'SHA-256 for the signed image manifest',
+          value: '${{ jobs.publish.outputs.manifest_sha256 }}',
+        },
+      },
     },
     workflow_dispatch: null,
   });

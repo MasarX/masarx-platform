@@ -344,17 +344,30 @@ describe('Landing archive promotion and rollback', () => {
       fs.mkdirSync(release);
       const archive = Buffer.from('fixture source archive bytes');
       const digest = createHash('sha256').update(archive).digest('hex');
+      const imageManifest = Buffer.from('{"console":"sha256:' + '1'.repeat(64) + '"}\n');
+      const imageManifestDigest = createHash('sha256').update(imageManifest).digest('hex');
+      const mobileAab = Buffer.from('fixture signed FieldOps AAB bytes');
+      const mobileAabDigest = createHash('sha256').update(mobileAab).digest('hex');
       if (state !== 'missing archive') {
         fs.writeFileSync(path.join(release, 'source.tar.gz'), state === 'changed archive' ? 'changed bytes' : archive);
       }
       fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
         schema: 1, commit: sha, artifact: 'source.tar.gz', artifact_sha256: digest,
+        images: { console: { digest: 'sha256:' + '1'.repeat(64) } },
+        mobile_aab: { archive: 'builds/fieldops.aab', sha256: mobileAabDigest },
       }));
       fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({
         schema: 1, commit: sha, builds: {},
       }));
+      fs.mkdirSync(path.join(release, 'builds'));
+      fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
+      fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
       if (state !== 'missing checksum') {
-        fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  source.tar.gz\n`);
+        fs.writeFileSync(path.join(release, 'SHA256SUMS'), [
+          `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  source.tar.gz`,
+          `${imageManifestDigest}  images-manifest.json`,
+          `${mobileAabDigest}  builds/fieldops.aab`,
+        ].join('\n') + '\n');
       }
       const trustedRunner = 'fixture-hosted';
       const runnerEnvironment = state === 'unexpected signing runner' ? 'fixture-other' : trustedRunner;
@@ -423,9 +436,27 @@ describe('Landing archive promotion and rollback', () => {
     const release = path.join(directory, 'release');
     fs.mkdirSync(release);
     fs.writeFileSync(path.join(release, 'source.tar.gz'), archive);
-    fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({ schema: 1, commit: sha }));
+    const imageManifest = Buffer.from('{"console":"sha256:' + '1'.repeat(64) + '"}\n');
+    const mobileAab = Buffer.from('fixture signed FieldOps AAB bytes');
+    fs.mkdirSync(path.join(release, 'builds'));
+    fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
+    fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
+    const fullChecksum = [
+      checksum.trim(),
+      `${createHash('sha256').update(imageManifest).digest('hex')}  images-manifest.json`,
+      `${createHash('sha256').update(mobileAab).digest('hex')}  builds/fieldops.aab`,
+    ].join('\n') + '\n';
+    fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
+      schema: 1,
+      commit: sha,
+      images: { console: { digest: 'sha256:' + '1'.repeat(64) } },
+      mobile_aab: {
+        archive: 'builds/fieldops.aab',
+        sha256: createHash('sha256').update(mobileAab).digest('hex'),
+      },
+    }));
     fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({ schema: 1, commit: sha, builds: {} }));
-    fs.writeFileSync(path.join(release, 'SHA256SUMS'), checksum);
+    fs.writeFileSync(path.join(release, 'SHA256SUMS'), fullChecksum);
     const publication = shell(`
       node() {
         test "$*" = "scripts/ci-hosted/milestone-release-notes.cjs" || return 2
@@ -447,6 +478,6 @@ describe('Landing archive promotion and rollback', () => {
       ${publish.steps.at(-1).run}`, { SOURCE_DIGEST: digest, MAIN_TRAIN_RUN: '10', MAIN_TRAIN_ATTEMPT: '2' });
     expect(publication.status).toBe(0);
     expect(fs.readFileSync(path.join(directory, 'published/source.tar.gz'))).toEqual(archive);
-    expect(fs.readFileSync(path.join(directory, 'published/SHA256SUMS'), 'utf8')).toBe(checksum);
+    expect(fs.readFileSync(path.join(directory, 'published/SHA256SUMS'), 'utf8')).toBe(fullChecksum);
   });
 });

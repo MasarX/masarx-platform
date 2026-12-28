@@ -305,14 +305,14 @@ test('the main delivery train owns promotion and image publication', () => {
   expect(suite.jobs['promote-dev']).toBeUndefined();
   expect(nightly.jobs['promote-dev']).toBeUndefined();
   expect(main.jobs['promote-dev']).toMatchObject({
-    needs: ['verify-ref', 'verification', 'build-artifact'],
+    needs: ['verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile'],
     permissions: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     secrets: 'inherit',
     with: { environment: 'dev', mode: 'deploy' },
   });
   expect(main.jobs['promote-stg']).toMatchObject({
-    needs: ['verify-ref', 'verification', 'build-artifact', 'promote-dev', 'stg_binding'],
+    needs: ['verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile', 'promote-dev', 'stg_binding'],
     uses: './.github/workflows/deploy.yml',
     secrets: 'inherit',
     with: { environment: 'stg', mode: 'deploy', continuous_stg: true },
