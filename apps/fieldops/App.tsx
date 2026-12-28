@@ -120,7 +120,7 @@ import { SignInScreen } from "./src/mobile-v2-sign-in-screen";
 import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
-import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut, runFieldOpsRevokedSessionCleanup } from "./src/mobile-sign-out";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
@@ -1507,6 +1507,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const queryClient = useQueryClient();
   const safeAreaInsets = useSafeAreaInsets();
 
+  const revokedCleanupRef = React.useRef<() => Promise<void>>(async () => undefined);
   const client = React.useMemo(
     () =>
       createMobileClient({
@@ -1514,6 +1515,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         supabaseAnonKey: publicConfig.supabaseAnonKey,
         storage,
         onRequestTrace: logMobileRequestTrace,
+        onSessionRevoked: () => revokedCleanupRef.current(),
         onRequestFailure: (context) => {
           addMobileNetworkFailureBreadcrumb(context);
           const { method, url, status, statusText, correlationId, traceparent, error } = context;
@@ -1636,6 +1638,15 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         : createNativeKeyValueStore(offlineStoreScope, prepareStores),
     [offlineStoreScope, prepareStores]
   );
+  revokedCleanupRef.current = async () => {
+    await runFieldOpsRevokedSessionCleanup({
+      hasOfflineScope: Boolean(offlineStoreScope),
+      outboxStore,
+      cacheStore,
+      storage,
+      clearQueryCache: () => queryClient.clear(),
+    });
+  };
 
   const outboxInitQuery = useQuery({
     queryKey: ["outbox", "init", offlineScopeKey],

@@ -13,7 +13,15 @@ const RUN_ID = '22222222-2222-4222-8222-222222222222';
 const MARKETING_JWT = ['e30', Buffer.from(JSON.stringify({ role: 'edge_marketing_role' })).toString('base64url'), 'fixture'].join('.');
 const compiledCache = new Map();
 
-function loadHandler(name, { createResult = {}, marketingRpcBody = { ok: true, id: EXISTING_ID } } = {}) {
+function loadHandler(name, {
+  createResult = {},
+  marketingRpcBody = { ok: true, id: EXISTING_ID },
+  inviteRedirectTo = 'https://console.example.test/auth/callback',
+  inviteUserByEmailImpl = null,
+  createUserImpl = null,
+  reviewApplyResult = { data: { ok: true, status: 'approved' }, error: null },
+  withEdgeRuntime = true,
+} = {}) {
   const env = {
     EDGE_SUPABASE_URL: 'https://db.example.test',
     EDGE_SUPABASE_ANON_KEY: 'fixture.anon.jwt',
@@ -25,6 +33,8 @@ function loadHandler(name, { createResult = {}, marketingRpcBody = { ok: true, i
     TENANT_SIGNUP_IP_HASH_SALT: 'fixture-salt',
   };
   const calls = [];
+  const logs = [];
+  const waitUntilTasks = [];
   const serviceClient = {
     rpc: async (rpcName, input) => {
       calls.push({ kind: 'rpc', name: rpcName, input });
@@ -33,7 +43,7 @@ function loadHandler(name, { createResult = {}, marketingRpcBody = { ok: true, i
           data: {
             enabled: true,
             turnstile: { required: false },
-            onboarding: { invite_redirect_to: 'https://console.example.test/auth/callback' },
+            onboarding: { invite_redirect_to: inviteRedirectTo },
           },
           error: null,
         };
@@ -42,7 +52,10 @@ function loadHandler(name, { createResult = {}, marketingRpcBody = { ok: true, i
         return { data: { ok: true, id: EXISTING_ID, ...createResult }, error: null };
       }
       if (rpcName === 'tenant_signup_review_apply_v1') {
-        return { data: { ok: true, status: 'approved' }, error: null };
+        return reviewApplyResult;
+      }
+      if (rpcName === 'tenant_signup_request_record_error_v1') {
+        return { data: { ok: true }, error: null };
       }
       throw new Error(`Unexpected RPC: ${rpcName}`);
     },
@@ -70,16 +83,26 @@ function loadHandler(name, { createResult = {}, marketingRpcBody = { ok: true, i
       admin: {
         inviteUserByEmail: async (email, options) => {
           calls.push({ kind: 'invite', email, options });
+          if (inviteUserByEmailImpl) return inviteUserByEmailImpl(email, options);
+          return { data: { user: { id: EXISTING_ID } }, error: null };
+        },
+        createUser: async (input) => {
+          calls.push({ kind: 'create_user', input });
+          if (createUserImpl) return createUserImpl(input);
           return { data: { user: { id: EXISTING_ID } }, error: null };
         },
       },
     },
   };
   let handler;
+  const captureLog = (level) => (...args) => {
+    logs.push({ level, text: args.map((item) => String(item)).join(' ') });
+  };
   const sandbox = vm.createContext({
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder,
     AbortController, AbortSignal, performance, crypto: crypto.webcrypto, setTimeout, clearTimeout, btoa, atob,
-    console: { log() {}, warn() {}, error() {} },
+    console: { log: captureLog('log'), warn: captureLog('warn'), error: captureLog('error') },
+    ...(withEdgeRuntime ? { EdgeRuntime: { waitUntil: (promise) => { waitUntilTasks.push(promise); } } } : {}),
     Deno: { env: { get: (key) => env[key] }, serve: (fn) => { handler = fn; } },
     fetch: async (url, options = {}) => {
       const target = String(url);
@@ -117,7 +140,7 @@ function loadHandler(name, { createResult = {}, marketingRpcBody = { ok: true, i
     return mod.exports;
   }
   load(path.join(functionsRoot, name, 'index.ts'));
-  return { handler, calls };
+  return { handler, calls, logs, waitUntilTasks };
 }
 
 function makeRequest(name, body = {}) {
@@ -183,14 +206,225 @@ describe('public intake deduplication boundaries', () => {
         auto_approve: autoApprove,
         auto_approve_applied: false,
       });
-      // New requests in auto mode still run auto-approval (so the invite email carries the result).
+      // New requests in auto mode schedule auto-approval via waitUntil after replying.
+      expect(freshApp.waitUntilTasks).toHaveLength(autoApprove ? 1 : 0);
+      expect(dedupedApp.waitUntilTasks).toHaveLength(0);
+      await Promise.all(freshApp.waitUntilTasks);
       expect(freshApp.calls.some((c) => c.kind === 'invite')).toBe(autoApprove);
+      expect(freshApp.logs.filter((entry) => entry.level === 'error')).toEqual([]);
       // Matched requests never trigger approval or invite side effects.
       expect(dedupedApp.calls.some((c) => c.kind === 'table')).toBe(false);
       expect(dedupedApp.calls.some((c) => c.kind === 'invite')).toBe(false);
       expect(dedupedApp.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(false);
     },
   );
+
+  test('tenant-signup-intake returns pending before auto-approval finishes so fresh and matched timing match', async () => {
+    let releaseInvite = null;
+    const inviteBlocked = new Promise((resolve) => {
+      releaseInvite = () => resolve({ data: { user: { id: EXISTING_ID } }, error: null });
+    });
+    const app = loadHandler('tenant-signup-intake', {
+      createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+      inviteUserByEmailImpl: () => inviteBlocked,
+    });
+
+    const res = await app.handler(makeRequest('tenant-signup-intake'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      status: 'pending',
+      queue_status: 'pending',
+      request_id: ATTEMPT_ID,
+      auto_approve: true,
+      auto_approve_applied: false,
+    });
+    // Response returned before approval completed (review_apply has not run while invite is blocked).
+    expect(app.waitUntilTasks).toHaveLength(1);
+    expect(app.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(false);
+
+    releaseInvite();
+    await Promise.all(app.waitUntilTasks);
+    expect(app.calls.some((c) => c.kind === 'invite')).toBe(true);
+    expect(app.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(true);
+    expect(app.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+  });
+
+  test.each([
+    [
+      'missing invite_redirect_to returns ok:false',
+      { inviteRedirectTo: null },
+      'invite_redirect_required',
+    ],
+    [
+      'review_apply RPC failure returns ok:false',
+      { reviewApplyResult: { data: null, error: { message: 'db_write_failed' } } },
+      'review_apply_failed',
+    ],
+    [
+      'auth user creation throws structured code',
+      {
+        inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'invite_failed' } }),
+        createUserImpl: async () => ({ data: null, error: { message: 'create_auth_user_failed' } }),
+      },
+      'create_auth_user_failed',
+    ],
+    [
+      'unexpected freeform exception sanitizes PII from logged code',
+      {
+        inviteUserByEmailImpl: async () => {
+          throw new Error('Auth outage for person@example.test');
+        },
+      },
+      'auto_approve_exception',
+    ],
+  ])(
+    'tenant-signup-intake auto-approve still answers 200 pending and logs error code when %s',
+    async (_label, overrides, expectedCode) => {
+      const app = loadHandler('tenant-signup-intake', {
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+        ...overrides,
+      });
+
+      const res = await app.handler(makeRequest('tenant-signup-intake'));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        ok: true,
+        status: 'pending',
+        queue_status: 'pending',
+        request_id: ATTEMPT_ID,
+        auto_approve: true,
+        auto_approve_applied: false,
+      });
+
+      expect(app.waitUntilTasks).toHaveLength(1);
+      await Promise.all(app.waitUntilTasks);
+
+      const errorRecords = app.logs
+        .filter((entry) => entry.level === 'error')
+        .map((entry) => JSON.parse(entry.text));
+      const failureLog = errorRecords.find((record) => record.event === 'tenant_signup_auto_approve_failed');
+      expect(failureLog).toMatchObject({
+        level: 'error',
+        event: 'tenant_signup_auto_approve_failed',
+        request_id: ATTEMPT_ID,
+        code: expectedCode,
+      });
+      expect(JSON.stringify(failureLog)).not.toContain('person@example.test');
+    },
+  );
+
+  test.each([
+    [
+      'review_apply returns last_error_code',
+      {
+        inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down for person@example.test' } }),
+        createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+        reviewApplyResult: { data: { ok: true, status: 'approved', last_error_code: 'invite_email_failed' }, error: null },
+      },
+    ],
+    [
+      'invite fallback succeeds without DB echoing last_error_code',
+      {
+        inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down for person@example.test' } }),
+        createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+        reviewApplyResult: { data: { ok: true, status: 'approved' }, error: null },
+      },
+    ],
+  ])(
+    'tenant-signup-intake logs invite_email_failed without PII when approval succeeds but invite email fails (%s)',
+    async (_label, overrides) => {
+      const app = loadHandler('tenant-signup-intake', {
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+        ...overrides,
+      });
+
+      const res = await app.handler(makeRequest('tenant-signup-intake'));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        ok: true,
+        status: 'pending',
+        queue_status: 'pending',
+        request_id: ATTEMPT_ID,
+        auto_approve: true,
+        auto_approve_applied: false,
+      });
+
+      expect(app.waitUntilTasks).toHaveLength(1);
+      await Promise.all(app.waitUntilTasks);
+
+      const errorRecords = app.logs
+        .filter((entry) => entry.level === 'error')
+        .map((entry) => JSON.parse(entry.text));
+      const inviteFailureLog = errorRecords.find((record) => record.event === 'tenant_signup_auto_approve_invite_failed');
+      expect(inviteFailureLog).toMatchObject({
+        level: 'error',
+        event: 'tenant_signup_auto_approve_invite_failed',
+        request_id: ATTEMPT_ID,
+        code: 'invite_email_failed',
+      });
+      const serialized = JSON.stringify(inviteFailureLog);
+      expect(serialized).not.toContain('person@example.test');
+      expect(serialized).not.toContain('Person');
+      expect(serialized).not.toContain('smtp_down');
+    },
+  );
+
+  test('tenant-signup-intake does not synthesize invite_email_failed when review_apply returns ok:true for a non-approved status', async () => {
+    const app = loadHandler('tenant-signup-intake', {
+      createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+      inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down' } }),
+      createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+      reviewApplyResult: { data: { ok: true, status: 'rejected' }, error: null },
+    });
+    const res = await app.handler(makeRequest('tenant-signup-intake'));
+    expect(res.status).toBe(200);
+    await Promise.all(app.waitUntilTasks);
+    expect(app.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+  });
+
+  test('tenant-signup-intake without EdgeRuntime still completes auto-approval and logs failures with no unhandled rejection', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const okApp = loadHandler('tenant-signup-intake', {
+        withEdgeRuntime: false,
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+      });
+      const okRes = await okApp.handler(makeRequest('tenant-signup-intake'));
+      expect(okRes.status).toBe(200);
+      expect(okApp.waitUntilTasks).toHaveLength(0);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(okApp.calls.some((c) => c.kind === 'invite')).toBe(true);
+      expect(okApp.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(true);
+      expect(okApp.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+
+      const failApp = loadHandler('tenant-signup-intake', {
+        withEdgeRuntime: false,
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+        inviteUserByEmailImpl: async () => {
+          throw new Error('create_auth_user_failed');
+        },
+      });
+      const failRes = await failApp.handler(makeRequest('tenant-signup-intake'));
+      expect(failRes.status).toBe(200);
+      expect(failApp.waitUntilTasks).toHaveLength(0);
+      await new Promise((resolve) => setImmediate(resolve));
+      const errorRecords = failApp.logs
+        .filter((entry) => entry.level === 'error')
+        .map((entry) => JSON.parse(entry.text));
+      expect(errorRecords).toContainEqual(expect.objectContaining({
+        level: 'error',
+        event: 'tenant_signup_auto_approve_failed',
+        request_id: ATTEMPT_ID,
+        code: 'create_auth_user_failed',
+      }));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 
   test.each([
     ['missing ok flag', { id: ATTEMPT_ID }],
