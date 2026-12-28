@@ -89,7 +89,11 @@ export function createFieldOpsOutboxEntryExecutor(
     };
 
     if (entry.rpc === ROUTE_DEPARTURE_RPC) {
-      return createRouteDepartureExecutor(client, execute, attempt)(entry.rpc, entry.args, "rpc");
+      return createRouteDepartureExecutor(client, execute, attempt, { allowOwnerScopedV2: true })(
+        entry.rpc,
+        entry.args,
+        "rpc",
+      );
     }
     return attempt(execute, entry.args);
   };

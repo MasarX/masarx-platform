@@ -840,21 +840,162 @@ export function isMobileV2WriteQueued(error: unknown): boolean {
   return typeof error === "object" && error !== null && queuedOfflineErrors.has(error);
 }
 
+function keyPart(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+/**
+ * Stable logical action key for a waiting outbox write (same RPC and same shipment/stop/route).
+ * Repeating an action while an earlier copy is still queued reuses its idempotency key so the
+ * driver never records a duplicate cash drop, incident, withdrawal, return, or proof.
+ */
+export function resolvePendingWriteActionKey(
+  rpcName: string,
+  params: Record<string, unknown>,
+): string | null {
+  switch (rpcName) {
+    case "submit_fieldops_proof_v1": {
+      const stopId = keyPart(params.p_stop_id);
+      return stopId ? `proof:${stopId}:${keyPart(params.p_outcome)}` : null;
+    }
+    case "sign_fieldops_cash_drop_v2":
+    case "sign_fieldops_cash_drop_v1": {
+      const routeId = keyPart(params.p_route_run_id) || "active";
+      const amount = keyPart(params.p_actual_amount ?? params.p_actual_sar);
+      const currency = keyPart(params.p_currency) || "default";
+      return `cash_drop:${routeId}:${currency}:${amount}`;
+    }
+    case "mark_fieldops_return_received_v1": {
+      const stopId = keyPart(params.p_stop_id);
+      return stopId ? `return:${stopId}` : null;
+    }
+    case "submit_fieldops_incident_v1": {
+      const stopId = keyPart(params.p_stop_id) || "general";
+      const typeId = keyPart(params.p_type_id);
+      const statement = keyPart(params.p_statement);
+      return typeId ? `incident:${stopId}:${typeId}:${statement}` : null;
+    }
+    case "ui_confirm_route_run_departure_v1": {
+      const input = asRecord(params.p_input);
+      const routeId = keyPart(input?.route_run_id);
+      return routeId ? `departure:${routeId}` : null;
+    }
+    case "request_fieldops_wallet_withdraw_v1": {
+      const amount = keyPart(params.p_amount_sar);
+      return amount ? `withdraw:${amount}` : null;
+    }
+    case "submit_fieldops_damage_hold_v1": {
+      const parcelId = keyPart(params.p_parcel_id);
+      return parcelId ? `damage_hold:${parcelId}:${keyPart(params.p_severity_id)}` : null;
+    }
+    case "submit_fieldops_reschedule_v1": {
+      const stopId = keyPart(params.p_stop_id);
+      return stopId ? `reschedule:${stopId}:${keyPart(params.p_window_start)}:${keyPart(params.p_window_end)}` : null;
+    }
+    case "submit_fieldops_hold_decision_v1": {
+      const holdId = keyPart(params.p_hold_id);
+      return holdId ? `hold_decision:${holdId}:${keyPart(params.p_action)}` : null;
+    }
+    case "advance_fieldops_trip_stage_v1": {
+      const tripId = keyPart(params.p_trip_id);
+      return tripId ? `trip_stage:${tripId}:${keyPart(params.p_next_stage)}` : null;
+    }
+    case "induct_fieldops_parcel_v1": {
+      const tracking = keyPart(params.p_tracking_number);
+      return tracking ? `induct:${keyPart(params.p_bay)}:${tracking}` : null;
+    }
+    case "submit_fieldops_eod_recon_v1": {
+      return `eod_recon:${keyPart(params.p_route_run_id) || "active"}`;
+    }
+    case "record_scan_event_v1": {
+      const scan = asRecord(params.p_scan);
+      const barcode = keyPart(scan?.barcode);
+      if (!barcode) return null;
+      const target = keyPart(scan?.route_stop_id) || keyPart(scan?.route_run_id) || keyPart(scan?.source_id);
+      return `scan:${keyPart(scan?.scan_type)}:${target}:${barcode}`;
+    }
+    case "record_fieldops_cleaning_check_v1": {
+      const ids = Array.isArray(params.p_checked_ids)
+        ? [...params.p_checked_ids].map(keyPart).filter(Boolean).sort().join(",")
+        : "";
+      return `cleaning:${ids}`;
+    }
+    case "pass_fieldops_pre_shift_gate_v2": {
+      const shiftId = keyPart(params.p_shift_id);
+      return shiftId ? `pre_shift:${shiftId}` : null;
+    }
+    case "submit_fieldops_kyc_doc_v1": {
+      const docKey = keyPart(params.p_doc_key);
+      return docKey ? `kyc_doc:${docKey}` : null;
+    }
+    case "submit_fieldops_kyc_vehicle_v1": {
+      const plate = keyPart(params.p_plate);
+      return plate ? `kyc_vehicle:${plate}:${keyPart(params.p_vin)}` : null;
+    }
+    case "submit_fieldops_vehicle_photos_v1":
+      return "vehicle_photos";
+    default:
+      return null;
+  }
+}
+
+function reusePendingIdempotencyKey(
+  params: Record<string, unknown>,
+  existingArgs: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!existingArgs) return params;
+  const existingKey = existingArgs.p_idempotency_key;
+  if (typeof existingKey === "string" && existingKey.trim().length > 0 && "p_idempotency_key" in params) {
+    return { ...params, p_idempotency_key: existingKey };
+  }
+  const existingScan = asRecord(existingArgs.p_scan);
+  const nextScan = asRecord(params.p_scan);
+  const existingScanKey = existingScan?.idempotency_key;
+  if (
+    typeof existingScanKey === "string" &&
+    existingScanKey.trim().length > 0 &&
+    nextScan !== null &&
+    "idempotency_key" in nextScan
+  ) {
+    return { ...params, p_scan: { ...nextScan, idempotency_key: existingScanKey } };
+  }
+  return params;
+}
+
 export async function callRpcOrEnqueue(
   ctx: MobileV2RpcContext,
   rpcName: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
+  const outbox = ctx.outbox;
+  const actionKey = rpcName !== HUB_PICKUP_RELEASE_RPC ? resolvePendingWriteActionKey(rpcName, params) : null;
+  let existingPending: MobileV2OutboxEntryView | undefined;
+  let effectiveParams = params;
+  if (actionKey !== null && typeof outbox?.list === "function") {
+    const pending = await outbox
+      .list({ status: ["queued", "in_flight", "failed"], limit: 200 })
+      .catch(() => []);
+    existingPending = pending.find(
+      (row) =>
+        row.rpc === rpcName &&
+        row.args !== undefined &&
+        resolvePendingWriteActionKey(row.rpc, row.args) === actionKey,
+    );
+    if (existingPending !== undefined) {
+      effectiveParams = reusePendingIdempotencyKey(params, existingPending.args);
+    }
+  }
   try {
     return await callRpc({
       supabase: ctx.supabase,
       schema: "api",
       name: rpcName,
-      params,
+      params: effectiveParams,
       attestRpc: ctx.attestRpc,
     });
   } catch (error) {
-    const outbox = ctx.outbox;
     if (
       rpcName !== HUB_PICKUP_RELEASE_RPC &&
       outbox !== undefined &&
@@ -867,7 +1008,9 @@ export async function callRpcOrEnqueue(
       // write is a cheap local KV/SQLite insert; an outbox failure is
       // logged but never masks the original RPC error.
       try {
-        await outbox.enqueue({ rpc: rpcName, args: params });
+        if (existingPending === undefined) {
+          await outbox.enqueue({ rpc: rpcName, args: effectiveParams });
+        }
         if (typeof error === "object" && error !== null) queuedOfflineErrors.add(error);
         emitMobileV2TraceEvent("rpc.outbox.enqueued", { rpc: rpcName });
       } catch (enqueueError) {

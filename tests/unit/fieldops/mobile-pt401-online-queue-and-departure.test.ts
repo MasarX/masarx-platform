@@ -1,7 +1,11 @@
-import { isRetriableNetworkError, isRetriableSupabaseError } from "@masarx/api";
-import { createMobileClient, type MobileStorageAdapter } from "@masarx/auth/mobile";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
 import { AuthApiError, type SupabaseClient } from "@supabase/supabase-js";
 
+import { AR_STRINGS } from "../../../apps/fieldops/src/i18n/strings-ar";
+import { EN_STRINGS } from "../../../apps/fieldops/src/i18n/strings-en";
+import { activateCompletionReadbackScope } from "../../../apps/fieldops/src/mobile-completion-readback-storage";
 import { createFieldOpsOutboxEntryExecutor } from "../../../apps/fieldops/src/mobile-outbox-dead-clear";
 import {
   createRouteDepartureExecutor,
@@ -9,14 +13,21 @@ import {
   ROUTE_DEPARTURE_RPC,
   routeDepartureRequestState,
 } from "../../../apps/fieldops/src/mobile-route-departure";
+import { submitMobileV2RouteStopIncident } from "../../../apps/fieldops/src/mobile-v2-incident-evidence";
 import {
+  buildConfirmFieldopsRouteDepartureRpcInput,
   callRpcOrEnqueue,
   drainMobileV2Outbox,
   isMobileV2WriteQueued,
   isRetryableRpcError,
   isRevokedSessionRpcError,
   newIdempotencyKey,
+  recordMobileV2StopParcelScan,
+  signFieldopsCashDrop,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { submitMobileV2StopParcelScan } from "../../../apps/fieldops/src/mobile-v2-stop-parcel-scan";
+import { isRetriableNetworkError, isRetriableSupabaseError } from "../../../packages/api/src/retry";
+import { createMobileClient, createSupabaseExecutor, type MobileStorageAdapter } from "../../../packages/auth/src/mobile";
 import { createOutbox } from "../../../packages/mobile-core/src/outbox";
 import { createMemorySqlite } from "./sqlite-memory-db";
 
@@ -580,4 +591,345 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       }
     },
   );
+
+  test("Blocker 1: stop incident with photo is queued on report PT401 and attestation PT401, dedupes repeats, and resends once", async () => {
+    const memory = createMemorySqlite();
+    const ARTIFACT_ID = "88888888-8888-4888-8888-888888888888";
+    try {
+      const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
+      const storeA = createSqliteOutboxStore({ owner: { userId: DRIVER_A, organizationId: ORG_A } });
+      await storeA.init();
+      const outboxA = createOutbox(storeA);
+      const kvMap = new Map<string, unknown>();
+      const cacheStore = {
+        init: async () => undefined,
+        get: async <T>(k: string) => (kvMap.get(k) as T | undefined) ?? null,
+        set: async (k: string, v: unknown) => {
+          kvMap.set(k, v);
+        },
+        remove: async (k: string) => {
+          kvMap.delete(k);
+        },
+        clear: async () => {
+          const count = kvMap.size;
+          kvMap.clear();
+          return count;
+        },
+      };
+
+      activateCompletionReadbackScope(DRIVER_A, CONTEXT_A.scope);
+
+      // 1a) Report RPC returns PT401 -> queued with photo artifact_ids and local readback preserved.
+      const pt401Client = makeRpcSupabase(() => ({
+        data: null,
+        error: { code: "PT401", message: "Auth session revoked" },
+        status: 401,
+      }));
+      const firstOutcome = await submitMobileV2RouteStopIncident({
+        supabase: pt401Client,
+        cacheStore,
+        outbox: outboxA,
+        online: true,
+        scope: CONTEXT_A,
+        sourceTaskId: TASK_ID,
+        routeStopId: STOP_ID,
+        incidentType: "damage",
+        summary: "Box was wet",
+        artifactIds: [ARTIFACT_ID],
+        readScope: async () => null,
+      });
+      expect(firstOutcome.status).toBe("queued");
+      expect(kvMap.size).toBeGreaterThan(0);
+
+      // Repeating the same stop incident while queued reuses the first queueId (strictly 1 row).
+      const repeatOutcome = await submitMobileV2RouteStopIncident({
+        supabase: pt401Client,
+        cacheStore,
+        outbox: outboxA,
+        online: true,
+        scope: CONTEXT_A,
+        sourceTaskId: TASK_ID,
+        routeStopId: STOP_ID,
+        incidentType: "damage",
+        summary: "Box was wet",
+        artifactIds: [ARTIFACT_ID],
+        readScope: async () => null,
+      });
+      expect(repeatOutcome).toEqual({ status: "queued", queueId: firstOutcome.queueId });
+      const rowsAfterRepeat = await storeA.list();
+      expect(rowsAfterRepeat).toHaveLength(1);
+      expect(rowsAfterRepeat[0]?.id).toBe(firstOutcome.queueId);
+
+      // 1b) Attestation call throws PT401 -> caught inside try and queued cleanly.
+      await storeA.clear();
+      const okClient = makeRpcSupabase(() => ({ data: { ok: true }, error: null, status: 200 }));
+      const attestOutcome = await submitMobileV2RouteStopIncident({
+        supabase: okClient,
+        cacheStore,
+        outbox: outboxA,
+        attestRpc: async () => {
+          throw Object.assign(new Error("Auth session revoked"), { code: "PT401", status: 401 });
+        },
+        online: true,
+        scope: CONTEXT_A,
+        sourceTaskId: TASK_ID,
+        routeStopId: STOP_ID,
+        incidentType: "damage",
+        summary: "Corner crushed",
+        artifactIds: [ARTIFACT_ID],
+        readScope: async () => null,
+      });
+      expect(attestOutcome.status).toBe("queued");
+      expect(await storeA.list()).toHaveLength(1);
+      expect(okClient.__calls).toHaveLength(0);
+    } finally {
+      memory.db.close();
+    }
+  });
+
+  test("Blocker 2: real V2 departure row dispatches once through drainMobileV2Outbox with registered device and through background executor", async () => {
+    const memory = createMemorySqlite();
+    try {
+      const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
+      const storeA = createSqliteOutboxStore({ owner: { userId: DRIVER_A, organizationId: ORG_A } });
+      await storeA.init();
+      const outboxA = createOutbox(storeA);
+
+      const v2Input = buildConfirmFieldopsRouteDepartureRpcInput({ p_route_run_id: ROUTE_ID });
+      const pt401Client = makeRpcSupabase(() => ({
+        data: null,
+        error: { code: "PT401", message: "Auth session revoked" },
+        status: 401,
+      }));
+
+      // Queue real V2 shape ({ p_input }, no fieldops_departure_context) on PT401.
+      const err = await callRpcOrEnqueue(
+        { supabase: pt401Client, activeRole: "driver", outbox: outboxA },
+        ROUTE_DEPARTURE_RPC,
+        { p_input: v2Input },
+      ).catch((e: unknown) => e);
+      expect(isMobileV2WriteQueued(err)).toBe(true);
+
+      // Drain with registered deviceId (hits createFieldOpsOutboxEntryExecutor -> createRouteDepartureExecutor).
+      const online = makeDepartureClient(DRIVER_A);
+      online.server.mockResolvedValue({
+        data: { state: "accepted", result: { route_run_id: ROUTE_ID } },
+        error: null,
+        status: 200,
+      });
+      const drained = await drainMobileV2Outbox({
+        supabase: online.client,
+        outbox: outboxA,
+        deviceId: DEVICE_ID,
+        force: true,
+      });
+      expect(drained).toMatchObject({ attempted: 1, succeeded: 1, failed: 0, dead: 0 });
+      expect(await storeA.list()).toHaveLength(0);
+      expect(online.server).toHaveBeenCalledTimes(1);
+      expect(online.server).toHaveBeenCalledWith("execute_fieldops_outbox_entry_v1", expect.objectContaining({
+        p_device_id: DEVICE_ID,
+        p_rpc: ROUTE_DEPARTURE_RPC,
+        p_args: { p_input: v2Input },
+      }));
+
+      // Also verify background executor with allowOwnerScopedV2 dispatches a real V2 row once and rejects malformed ones.
+      await outboxA.enqueue({ rpc: ROUTE_DEPARTURE_RPC, args: { p_input: v2Input } });
+      const bgClient = makeDepartureClient(DRIVER_A);
+      const bgExec = createRouteDepartureExecutor(bgClient.client, jest.fn(), undefined, { allowOwnerScopedV2: true });
+      const bgSync = await outboxA.sync(bgExec, { shouldRetry });
+      expect(bgSync).toMatchObject({ attempted: 1, succeeded: 1, failed: 0, dead: 0 });
+      expect(await storeA.list()).toHaveLength(0);
+
+      await expect(
+        bgExec(ROUTE_DEPARTURE_RPC, { p_input: { route_run_id: "not-a-uuid", route_stop_id: null, task_id: null, ops_session_id: null } }),
+      ).rejects.toThrow(/Invalid departure lineage/);
+      await expect(
+        bgExec(ROUTE_DEPARTURE_RPC, { p_input: v2Input, unexpected: true }),
+      ).rejects.toThrow(/Invalid departure request fields/);
+    } finally {
+      memory.db.close();
+    }
+  });
+
+  test("Blocker 3 & P2-1: React Native Network request failed retries in background sync (not dead) and refresh_token_already_used stays queued", async () => {
+    const memory = createMemorySqlite();
+    try {
+      const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
+      const store = createSqliteOutboxStore({ owner: { userId: DRIVER_A, organizationId: ORG_A } });
+      await store.init();
+      const outbox = createOutbox(store);
+      const request = await enqueueRouteDeparture(outbox, CONTEXT_A, DEPARTURE_INPUT, "Request departure");
+
+      // Direct unit check on createSupabaseExecutor + isRetriableNetworkError for RN exact error text.
+      const rnNetworkError = new TypeError("Network request failed");
+      expect(isRetriableNetworkError(rnNetworkError)).toBe(true);
+      const rnPostgrestClient = {
+        rpc: async () => ({
+          data: null,
+          status: 0,
+          error: { code: "", hint: "", message: "TypeError: Network request failed" },
+        }),
+      } as unknown as SupabaseClient;
+      await expect(createSupabaseExecutor(rnPostgrestClient)("ui_me_v1", {})).rejects.toThrow(
+        "Failed to fetch RPC.",
+      );
+
+      // End-to-end background sync with real createMobileClient throwing TypeError("Network request failed").
+      const supabaseUrl = "https://rn-offline-test.supabase.co";
+      const storageKey = "sb-rn-offline-test-auth-token";
+      const tokenA = makeSyntheticJwt(DRIVER_A, "session-valid-1");
+      const storage = makeMemoryAuthStorage({ [storageKey]: makeSessionPayload(DRIVER_A, tokenA) });
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn(async () => {
+        throw new TypeError("Network request failed");
+      }) as typeof fetch;
+      try {
+        let isolatedCreateRouteDepartureExecutor!: typeof createRouteDepartureExecutor;
+        jest.isolateModules(() => {
+          jest.doMock(
+            "@masarx/auth/mobile",
+            () => require("../../../packages/auth/src/mobile"),
+          );
+          ({ createRouteDepartureExecutor: isolatedCreateRouteDepartureExecutor } =
+            require("../../../apps/fieldops/src/mobile-route-departure") as typeof import("../../../apps/fieldops/src/mobile-route-departure"));
+        });
+        try {
+          const client = createMobileClient({
+            supabaseUrl,
+            supabaseAnonKey: "synthetic-anon-key",
+            storage,
+          });
+          const bgResult = await outbox.sync(
+            isolatedCreateRouteDepartureExecutor(client, createSupabaseExecutor(client), undefined, { allowOwnerScopedV2: true }),
+            { shouldRetry },
+          );
+          expect(bgResult).toMatchObject({ attempted: 1, succeeded: 0, failed: 1, dead: 0 });
+          const saved = await store.get(request.id);
+          expect(saved?.status).toBe("failed");
+          expect(routeDepartureRequestState(saved)).toBe("pending");
+        } finally {
+          jest.dontMock("@masarx/auth/mobile");
+        }
+      } finally {
+        global.fetch = originalFetch;
+      }
+
+      // P2-1: refresh_token_already_used keeps departure queued (never dead).
+      await store.update(request.id, { status: "queued", attempt_count: 0, next_attempt_at: null });
+      const reusedTokenClient = makeDepartureClient(DRIVER_A);
+      reusedTokenClient.auth.getSession.mockResolvedValue({
+        data: { session: null },
+        error: new AuthApiError("Already used", 400, "refresh_token_already_used"),
+      });
+      const reusedResult = await outbox.sync(
+        createRouteDepartureExecutor(reusedTokenClient.client, jest.fn()),
+        { shouldRetry },
+      );
+      expect(reusedResult).toMatchObject({ attempted: 1, succeeded: 0, failed: 0, dead: 0 });
+      expect((await store.get(request.id))?.status).toBe("queued");
+    } finally {
+      memory.db.close();
+    }
+  });
+
+  test("P1: stop scan on PT401 reports queued (not refused) and repeated writes reuse first idempotency key without duplicates", async () => {
+    const memory = createMemorySqlite();
+    try {
+      const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
+      const store = createSqliteOutboxStore({ owner: { userId: DRIVER_A, organizationId: ORG_A } });
+      await store.init();
+      const outbox = createOutbox(store);
+      const pt401Client = makeRpcSupabase(() => ({
+        data: null,
+        error: { code: "PT401", message: "Auth session revoked" },
+        status: 401,
+      }));
+      const ctx = { supabase: pt401Client, activeRole: "driver" as const, outbox };
+
+      // Stop parcel scan returns queued (not refused) on PT401.
+      const scanArgs = {
+        p_scan: {
+          idempotency_key: newIdempotencyKey(),
+          scan_type: "stop_parcel",
+          barcode: "PKG-100",
+          route_stop_id: STOP_ID,
+          device_id: DEVICE_ID,
+        },
+      };
+      const scanOutcome = await submitMobileV2StopParcelScan({
+        args: scanArgs,
+        record: (args) => recordMobileV2StopParcelScan(ctx, args),
+        refetchStop: async () => null,
+        isRetryable: isRetryableRpcError,
+      });
+      expect(scanOutcome).toEqual({ kind: "queued" });
+      await store.clear();
+
+      // Repeating a cash drop while queued keeps strictly 1 outbox row and reuses the first idempotency key even on online retry.
+      const err1 = await signFieldopsCashDrop(ctx, {
+        p_expected_amount: 120,
+        p_actual_amount: 120,
+        p_currency: "SAR",
+        p_route_run_id: ROUTE_ID,
+        p_supervisor_name: null,
+        p_photo_id: null,
+      }).catch((e: unknown) => e);
+      expect(isMobileV2WriteQueued(err1)).toBe(true);
+      const [firstCashDrop] = await store.list();
+      const firstKey = firstCashDrop?.args.p_idempotency_key;
+      expect(typeof firstKey).toBe("string");
+
+      const err2 = await signFieldopsCashDrop(ctx, {
+        p_expected_amount: 120,
+        p_actual_amount: 120,
+        p_currency: "SAR",
+        p_route_run_id: ROUTE_ID,
+        p_supervisor_name: null,
+        p_photo_id: null,
+      }).catch((e: unknown) => e);
+      expect(isMobileV2WriteQueued(err2)).toBe(true);
+      expect(await store.list()).toHaveLength(1);
+
+      // Even if the driver retries online before background drain clears the row, the same first key is sent.
+      const onlineClient = makeRpcSupabase(() => ({
+        data: { decision_log_id: "dl-1", state: "balanced", currency: "SAR" },
+        error: null,
+        status: 200,
+      }));
+      await signFieldopsCashDrop(
+        { supabase: onlineClient, activeRole: "driver", outbox },
+        {
+          p_expected_amount: 120,
+          p_actual_amount: 120,
+          p_currency: "SAR",
+          p_route_run_id: ROUTE_ID,
+          p_supervisor_name: null,
+          p_photo_id: null,
+        },
+      );
+      expect(onlineClient.__calls[0]?.params.p_idempotency_key).toBe(firstKey);
+
+      // Verify EN and AR queued strings exist and all key V2 screen handlers check isMobileV2WriteQueued.
+      expect(EN_STRINGS.delivered.waitingToSend).toBe("Saved, will send online");
+      expect(AR_STRINGS.delivered.waitingToSend).toBe("محفوظ، يُرسل عند الاتصال");
+      const previewSource = fs.readFileSync(
+        path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-preview-screen.tsx"),
+        "utf8",
+      );
+      for (const toastId of [
+        "route-departure-queued-",
+        "cod-handoff-queued-",
+        "cd-queued-",
+        "stop-rto-queued-",
+        "rto-queued-",
+        "pickup-closeout-queued-",
+        "wd-queued-",
+        "inc-queued-",
+      ]) {
+        expect(previewSource).toContain(toastId);
+      }
+    } finally {
+      memory.db.close();
+    }
+  });
 });

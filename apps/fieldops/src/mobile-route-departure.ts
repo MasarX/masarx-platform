@@ -37,17 +37,24 @@ export function routeDepartureQueueId(context: ActorScope, routeRunId: string) {
   if (!uuid.test(routeRunId)) throw new Error("Invalid departure route.");
   return "fieldops:departure:v1:" + JSON.stringify([context.actor, context.scope, routeRunId]);
 }
-function departureArgs(value: unknown) {
-  const args = record(value);
-  exactKeys(args, ["p_input", "fieldops_departure_context"]);
-  const context = actorScope(args.fieldops_departure_context);
-  const input = record(args.p_input);
+function departureInput(value: unknown) {
+  const input = record(value);
   exactKeys(input, ["route_run_id", "route_stop_id", "task_id", "ops_session_id"]);
   if (typeof input.route_run_id !== "string" || !uuid.test(input.route_run_id) ||
       ["route_stop_id", "task_id", "ops_session_id"].some(key =>
         !(input[key] === null || typeof input[key] === "string" && uuid.test(input[key] as string))))
     throw new Error("Invalid departure lineage.");
-  return { context, input };
+  return input;
+}
+function departureArgs(value: unknown, allowOwnerScopedV2 = false): { context: ActorScope | null; input: Record<string, unknown> } {
+  const args = record(value);
+  if (allowOwnerScopedV2 && !Object.hasOwn(args, "fieldops_departure_context")) {
+    exactKeys(args, ["p_input"]);
+    return { context: null, input: departureInput(args.p_input) };
+  }
+  exactKeys(args, ["p_input", "fieldops_departure_context"]);
+  const context = actorScope(args.fieldops_departure_context);
+  return { context, input: departureInput(args.p_input) };
 }
 export async function enqueueRouteDeparture(
   outbox: Pick<ReturnType<typeof createOutbox>, "enqueue">,
@@ -65,7 +72,7 @@ export async function enqueueRouteDeparture(
     display: { actionLabel, targetLabel: input.routeRunId } });
   const saved = departureArgs(entry.args);
   if (entry.rpc !== ROUTE_DEPARTURE_RPC || (entry.transport ?? "rpc") !== "rpc" ||
-      entry.id !== id || saved.context.actor !== context.actor || saved.context.scope !== context.scope ||
+      entry.id !== id || saved.context?.actor !== context.actor || saved.context?.scope !== context.scope ||
       Object.keys(args.p_input).some(key => saved.input[key] !== args.p_input[key as keyof typeof args.p_input]))
     throw new Error("A different departure request is already retained. Review Outbox before retrying.");
   return entry;
@@ -79,6 +86,7 @@ const REVOKED_SESSION_AUTH_CODES = new Set([
   "session_expired",
   "session_revoked",
   "refresh_token_not_found",
+  "refresh_token_already_used",
 ]);
 
 function asRevokedSessionError(error: unknown): unknown {
@@ -108,15 +116,17 @@ export function createRouteDepartureExecutor(
   client: ReturnType<typeof createMobileClient>, execute: RpcExecutor,
   executeBound: (executor: RpcExecutor, args: Record<string, unknown>) => Promise<unknown> =
     (executor, args) => executor(ROUTE_DEPARTURE_RPC, args, "rpc"),
+  options: { allowOwnerScopedV2?: boolean } = {},
 ): RpcExecutor {
   return async (rpc, args, transport = "rpc") => {
     if (rpc !== ROUTE_DEPARTURE_RPC) return execute(rpc, args, transport);
     if (transport !== "rpc") throw new Error("Departure requires canonical RPC transport.");
-    const { context, input } = departureArgs(args);
+    const { context, input } = departureArgs(args, options.allowOwnerScopedV2 === true);
     const sessionResult = await boundedCompletionRead(() => client.auth.getSession());
     if (sessionResult.error) throw asRevokedSessionError(sessionResult.error);
     const session = sessionResult.data.session;
-    if (session?.user.id !== context.actor || !session.access_token)
+    const expectedActor = context?.actor ?? session?.user.id ?? null;
+    if (!expectedActor || session?.user.id !== expectedActor || !session.access_token)
       throw new Error("Departure session is unavailable.");
     const token = session.access_token;
     // Check scope via PostgREST before GoTrue getUser() so a server-revoked session raises PT401
@@ -127,8 +137,9 @@ export function createRouteDepartureExecutor(
       return signal ? request.abortSignal(signal) : request;
     } } as unknown as ReturnType<typeof createMobileClient>);
     const me = await boundedCompletionRead(signal => bound(signal)("ui_me_v1", {}, "rpc"));
-    const verified = completionScopeFromMe(me, context.actor);
-    if (!verified || verified.scope !== context.scope) throw new Error("Departure scope changed.");
+    const verified = completionScopeFromMe(me, expectedActor);
+    if (!verified || (context !== null && verified.scope !== context.scope))
+      throw new Error("Departure scope changed.");
     const user = await boundedCompletionRead(() => client.auth.getUser());
     if (user.error) {
       const normalized = asRevokedSessionError(user.error);
@@ -147,10 +158,10 @@ export function createRouteDepartureExecutor(
       }
       throw user.error;
     }
-    if (user.data.user?.id !== context.actor) throw new Error("Departure account changed.");
+    if (user.data.user?.id !== expectedActor) throw new Error("Departure account changed.");
     const current = await boundedCompletionRead(() => client.auth.getSession());
     if (current.error) throw asRevokedSessionError(current.error);
-    if (current.data.session?.user.id !== context.actor || current.data.session.access_token !== token)
+    if (current.data.session?.user.id !== expectedActor || current.data.session.access_token !== token)
       throw new Error("Departure session changed before dispatch.");
     return executeBound(bound(), { p_input: input });
   };

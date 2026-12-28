@@ -278,7 +278,7 @@ export function createSupabaseExecutor(
         // PostgREST wraps rejected fetches; retain transport provenance rather
         // than treating arbitrary database error text as a network failure.
         if (result.status === 0 && error.code === "" && error.hint === "" &&
-            /^TypeError: (?:failed to fetch|fetch failed|networkerror(?: when attempting to fetch resource\.)?)$/i.test(error.message)) {
+            /^TypeError: (?:failed to fetch|fetch failed|network request failed|networkerror(?: when attempting to fetch resource\.)?)$/i.test(error.message)) {
           const networkError = new TypeError("Failed to fetch RPC.");
           Object.defineProperty(networkError, "cause", { value: error, configurable: true });
           throw networkError;

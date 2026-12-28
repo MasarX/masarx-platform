@@ -246,7 +246,12 @@ function ensureBackgroundClient() {
       );
     },
   });
-  backgroundExecutor = createRouteDepartureExecutor(backgroundClient, createSupabaseExecutor(backgroundClient));
+  backgroundExecutor = createRouteDepartureExecutor(
+    backgroundClient,
+    createSupabaseExecutor(backgroundClient),
+    undefined,
+    { allowOwnerScopedV2: true },
+  );
   return { client: backgroundClient, executor: backgroundExecutor };
 }
 

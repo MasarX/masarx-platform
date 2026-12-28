@@ -33,6 +33,7 @@ import {
 import {
   getMobileV2SupabaseSchemaClient,
   isRetryableRpcError,
+  isRevokedSessionRpcError,
   withMobileV2Attestation,
   type MobileV2AttestRpc,
   type MobileV2LookupValue,
@@ -548,7 +549,46 @@ export async function submitMobileV2RouteStopIncident(params: {
     throw new Error("route_stop_incident_invalid_request");
   }
 
-  const queueId = params.queueId ?? createOutboxId();
+  let queueId = params.queueId?.trim() || "";
+  let reusedPendingQueueId = false;
+  if (!queueId && typeof params.outbox?.list === "function") {
+    const pending = await params.outbox
+      .list({ status: ["queued", "in_flight", "failed"], limit: 200 })
+      .catch(() => []);
+    const existing = pending.find((entry) => {
+      if (entry.rpc !== MOBILE_V2_INCIDENT_REPORT_RPC) return false;
+      const entryArgs =
+        entry.args !== null && typeof entry.args === "object"
+          ? (entry.args as Record<string, unknown>)
+          : null;
+      const entryParams =
+        entryArgs?.p_params !== null && typeof entryArgs?.p_params === "object"
+          ? (entryArgs.p_params as Record<string, unknown>)
+          : null;
+      return (
+        entryArgs?.p_selection_id === params.sourceTaskId &&
+        entryParams?.incident_type === incidentType &&
+        entryParams?.summary === summary
+      );
+    });
+    const existingParams =
+      existing?.args?.p_params !== null && typeof existing?.args?.p_params === "object"
+        ? (existing.args.p_params as Record<string, unknown>)
+        : null;
+    const existingKey =
+      typeof existingParams?.retry_key === "string" && existingParams.retry_key.trim().length > 0
+        ? existingParams.retry_key.trim()
+        : typeof existing?.id === "string" && existing.id.trim().length > 0
+          ? existing.id.trim()
+          : "";
+    if (existingKey.length > 0) {
+      queueId = existingKey;
+      reusedPendingQueueId = true;
+    }
+  }
+  if (!queueId) {
+    queueId = createOutboxId();
+  }
   const record: IncidentReadbackRecord = {
     version: 1,
     queueId,
@@ -566,9 +606,14 @@ export async function submitMobileV2RouteStopIncident(params: {
     artifactIds: normalizedArtifacts,
   });
 
-  await rememberIncidentReadback(params.cacheStore, record);
+  if (!reusedPendingQueueId) {
+    await rememberIncidentReadback(params.cacheStore, record);
+  }
 
   const enqueueForRetry = async (): Promise<MobileV2StopIncidentSubmitOutcome> => {
+    if (reusedPendingQueueId) {
+      return { status: "queued", queueId };
+    }
     if (params.outbox === undefined) {
       await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
       throw new Error("route_stop_incident_outbox_unavailable");
@@ -596,15 +641,15 @@ export async function submitMobileV2RouteStopIncident(params: {
     return enqueueForRetry();
   }
 
-  const attestedArgs = await withMobileV2Attestation(
-    { attestRpc: params.attestRpc },
-    MOBILE_V2_INCIDENT_REPORT_RPC,
-    args,
-  );
-  const apiClient = getMobileV2SupabaseSchemaClient(params.supabase, "api");
   let data: unknown;
   let responseStatus: number | undefined;
   try {
+    const attestedArgs = await withMobileV2Attestation(
+      { attestRpc: params.attestRpc },
+      MOBILE_V2_INCIDENT_REPORT_RPC,
+      args,
+    );
+    const apiClient = getMobileV2SupabaseSchemaClient(params.supabase, "api");
     const result = await apiClient.rpc(MOBILE_V2_INCIDENT_REPORT_RPC, attestedArgs);
     responseStatus = result.status;
     if (result.error !== null && result.error !== undefined) {
@@ -612,10 +657,15 @@ export async function submitMobileV2RouteStopIncident(params: {
     }
     data = result.data;
   } catch (error) {
-    if (params.outbox !== undefined && isRetryableRpcError(error, responseStatus)) {
+    if (
+      params.outbox !== undefined &&
+      (isRetryableRpcError(error, responseStatus) || isRevokedSessionRpcError(error))
+    ) {
       return enqueueForRetry();
     }
-    await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
+    if (!reusedPendingQueueId) {
+      await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
+    }
     throw error;
   }
 

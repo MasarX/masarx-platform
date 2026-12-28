@@ -16,6 +16,7 @@ import {
   callRpcOrEnqueue,
   fieldopsSurfaceQuery,
   isRetryableRpcError,
+  isRevokedSessionRpcError,
   mobileV2MalformedPayload,
   newIdempotencyKey,
   parseWriteEnvelope,
@@ -180,13 +181,40 @@ export async function sendMobileV2SupportMessage(
 ): Promise<"sent" | "queued"> {
   if (ctx.supabase === null) return "sent";
   const rpc = "submit_fieldops_support_message_v1";
-  const args = { p_topic: input.topicId, p_message: input.message.trim(), p_idempotency_key: newIdempotencyKey() };
+  const trimmedMessage = input.message.trim();
+  let key = newIdempotencyKey();
+  let alreadyQueued = false;
+  if (typeof ctx.outbox?.list === "function") {
+    const pending = await ctx.outbox
+      .list({ status: ["queued", "in_flight", "failed"], limit: 200 })
+      .catch(() => []);
+    const existing = pending.find(
+      (entry) =>
+        entry.rpc === rpc &&
+        entry.args?.p_topic === input.topicId &&
+        entry.args?.p_message === trimmedMessage &&
+        typeof entry.args?.p_idempotency_key === "string" &&
+        entry.args.p_idempotency_key.trim().length > 0,
+    );
+    if (existing && typeof existing.args?.p_idempotency_key === "string") {
+      key = existing.args.p_idempotency_key;
+      alreadyQueued = true;
+    }
+  }
+  const args = { p_topic: input.topicId, p_message: trimmedMessage, p_idempotency_key: key };
   try {
     parseWriteEnvelope(await callRpcOrEnqueue({ ...ctx, outbox: undefined }, rpc, args), "sent");
     return "sent";
   } catch (error) {
-    if (ctx.outbox === undefined || !isRetryableRpcError(error)) throw error;
-    await ctx.outbox.enqueue({ rpc, args });
+    if (
+      ctx.outbox === undefined ||
+      !(isRetryableRpcError(error) || isRevokedSessionRpcError(error))
+    ) {
+      throw error;
+    }
+    if (!alreadyQueued) {
+      await ctx.outbox.enqueue({ rpc, args });
+    }
     return "queued";
   }
 }

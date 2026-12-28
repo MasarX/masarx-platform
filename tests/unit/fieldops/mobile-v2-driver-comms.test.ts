@@ -106,6 +106,33 @@ describe("sending a message to dispatch", () => {
     expect(enqueue).toHaveBeenCalledWith({ rpc: "submit_fieldops_support_message_v1", args: rpc.mock.calls[0]![1] });
   });
 
+  test("queues on PT401 ended session and reuses the first idempotency key on repeat", async () => {
+    const pt401 = { data: null, error: { code: "PT401", message: "Auth session revoked" }, status: 401 };
+    const rpc = jest.fn().mockResolvedValue(pt401);
+    const queued: Array<{ rpc: string; args: Record<string, unknown> }> = [];
+    const outbox = {
+      enqueue: jest.fn(async (entry: { rpc: string; args: Record<string, unknown> }) => {
+        queued.push(entry);
+      }),
+      list: jest.fn(async () =>
+        queued.map((entry, idx) => ({
+          id: `msg-${idx}`,
+          rpc: entry.rpc,
+          args: entry.args,
+          status: "queued" as const,
+          created_at: "2026-12-20T09:00:00.000Z",
+        })),
+      ),
+    };
+    const ctx = { ...context(rpc), outbox } as MobileV2RpcContext;
+
+    await expect(sendMobileV2SupportMessage(ctx, input)).resolves.toBe("queued");
+    await expect(sendMobileV2SupportMessage(ctx, input)).resolves.toBe("queued");
+    expect(outbox.enqueue).toHaveBeenCalledTimes(1);
+    expect(queued).toHaveLength(1);
+    expect(rpc.mock.calls[1]![1]).toEqual(rpc.mock.calls[0]![1]);
+  });
+
   test("fails when the phone could not store it, or the server refused it", async () => {
     const full = jest.fn().mockRejectedValue(new Error("disk full"));
     await expect(sendMobileV2SupportMessage(context(jest.fn().mockResolvedValue(networkError), full), input))
