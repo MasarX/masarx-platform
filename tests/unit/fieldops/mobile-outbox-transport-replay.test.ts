@@ -518,3 +518,20 @@ describe("FieldOps outbox transport replay (#994)", () => {
     expect(isRetryableRpcError(new Error("Unsupported outbox transport."))).toBe(false);
   });
 });
+
+test("a completion the server refuses is kept as not sent and the work behind it still goes out", async () => {
+  const store = createMemoryOutboxStore();
+  const outbox = createOutbox(store);
+  await outbox.enqueue({ id: "refused", rpc: "ui_execute_command_v1", args: { p_action_key: "tasks.complete", p_selection_id: "approval" } });
+  await outbox.enqueue({ id: "stop", rpc: "ui_execute_command_v1", args: { p_action_key: "tasks.complete", p_selection_id: "stop" } });
+
+  const result = await outbox.sync(async (_rpc, args) => {
+    if (args.p_selection_id === "approval")
+      throw Object.assign(new Error("task cod_manager_approval requires settlements.write capability"), { code: "42501" });
+    return { ok: true };
+  }, { shouldRetry: (error) => isRetriableNetworkError(error) || isRetriableSupabaseError(error) });
+
+  expect(result).toMatchObject({ attempted: 2, succeededIds: ["stop"], failed: 0, dead: 1 });
+  expect(await store.get("refused")).toMatchObject({ status: "dead", attempt_count: 1 });
+  expect(await store.get("stop")).toBeNull();
+});
