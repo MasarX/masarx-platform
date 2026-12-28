@@ -130,7 +130,7 @@ test.each([undefined, ''])('DEV defaults to 30 days for %p and ignores staging r
     '## DEV database guard', '', '- G1: no superseding push',
     '- G3: not applicable to push', '- G2: re-armed after run 1', '',
   ].join('\n'));
-  expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
+  expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\nrearmed=true\n');
 });
 
 test.each([

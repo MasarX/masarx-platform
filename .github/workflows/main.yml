@@ -3825,6 +3825,8 @@ jobs:
         if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false'
         env: &dev-database-env
           EDGE_DISPATCH_ENABLED: ${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}
+          DEV_MIGRATION_REARMED: ${{ steps.apply_guard.outputs.rearmed == 'true' && 'true' || 'false' }}
+          DEV_MIGRATION_REPAIR: ${{ steps.apply_guard.outputs.rearmed == 'true' && vars.DEV_MIGRATION_REPAIR == '20261225025500' && '1' || '0' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
@@ -3926,6 +3928,9 @@ jobs:
           apply_status=preapply-failed
           : > "$deploy_temp/db-push.log"
           trap 'rm -f "$deploy_temp/edge.env"
+          if [[ -n "${cron_paused:-}" ]]; then
+            bash scripts/deploy/pause-dev-cron.sh resume || echo "::warning::DEV scheduled jobs resume by themselves later"
+          fi
           if [[ -f "$deploy_temp/db-push.log" ]]; then
             node scripts/deploy/apply-guard.cjs summarize "$deploy_temp/db-push.log" "$apply_status" "${apply_elapsed:-$SECONDS}" ||
               echo "::warning::Could not write database apply evidence"
@@ -3933,6 +3938,8 @@ jobs:
           rm -f "$deploy_temp/db-push.log"; rmdir "$deploy_temp"' EXIT
           if [[ "$DEPLOY_ENV" == dev ]]; then
             bash scripts/deploy/drain-pg-net.sh check
+            bash scripts/deploy/pause-dev-cron.sh pause
+            cron_paused=1
           fi
           preapply_mode=executor
           if [[ "$DEPLOY_ENV" == dev ]]; then
@@ -3941,6 +3948,12 @@ jobs:
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
+          # A re-armed DEV apply may have rolled back the landed list-read migration. Re-run
+          # its non-policy statements and record the old version before db push can replay it.
+          if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true &&
+            "${DEV_MIGRATION_REPAIR:-0}" == 1 ]]; then
+            node scripts/deploy/repair-dev-failed-migration.cjs
+          fi
           apply_status=1
           if [[ "$DEPLOY_ENV" == dev ]]; then
             bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"
@@ -3950,6 +3963,9 @@ jobs:
             bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
           apply_status=0
           apply_elapsed=$SECONDS
+          if [[ -n "${cron_paused:-}" ]]; then
+            bash scripts/deploy/pause-dev-cron.sh resume && cron_paused=
+          fi
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
           printf 'apply_completed=true\n' >> "$GITHUB_OUTPUT"
           node scripts/deploy/prove-ingress-redaction.cjs

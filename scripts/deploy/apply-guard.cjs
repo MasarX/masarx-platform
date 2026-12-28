@@ -381,7 +381,9 @@ async function guard(env, fetchRequest = fetch, releaseRefOnly = false) {
     }
     throw new Error(`GitHub API returned HTTP ${response.status} for ${endpoint}`);
   };
+  let rearmed = false;
   const record = decision => {
+    if (decision.startsWith('G2: re-armed after ')) rearmed = true;
     appendFileSync(env.GITHUB_STEP_SUMMARY, `- ${decision}\n`);
     console.log(decision);
   };
@@ -391,6 +393,7 @@ async function guard(env, fetchRequest = fetch, releaseRefOnly = false) {
     const result = await evaluate(get, env, record);
     if (result === 'refused') return 1;
     appendFileSync(env.GITHUB_OUTPUT, `superseded=${result === 'superseded'}\n`);
+    if (rearmed) appendFileSync(env.GITHUB_OUTPUT, 'rearmed=true\n');
     return 0;
   } catch (error) {
     const detail = error instanceof HistoryLimitError ? 'history scan limit reached' : error?.message || 'unknown error';
