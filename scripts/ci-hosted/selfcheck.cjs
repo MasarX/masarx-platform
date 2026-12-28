@@ -557,7 +557,7 @@ const {
 // that changes how bash or Git start. Any other value removes the allowance, so the job counts against the limit.
 const policyPin = {
   file: './.github/workflows/public-ci.yml', id: 'policy-base',
-  job: { name: 'Pin the default-branch policy', if: "${{ github.event_name != 'pull_request' && !cancelled() }}",
+  job: { name: 'Pin the default-branch policy', if: "${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap' || inputs.reuse_database_replay) && !cancelled() }}",
     'runs-on': 'ubuntu-24.04', 'timeout-minutes': 3, outputs: { base: '${{ steps.pin.outputs.base }}' } },
   step: { name: 'Resolve the policy commit for this run', id: 'pin',
     env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
@@ -674,6 +674,13 @@ assert.ok(changeSelection?.run.includes('gate-unit-tests.cjs'));
 assert.ok(changeSelection?.run.includes('git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'));
 assert.ok(changeSelection?.run.includes("gate='unit_full=true'"));
 assert.ok(changeSelection?.run.includes('config_only=true'));
+assert.ok(!changeSelection?.run.includes('.github/*'));
+for (const path of ['.github/workflows/*.yml', 'scripts/ci-hosted/database-replay.cjs', 'scripts/ci-hosted/database-selfcheck.cjs', 'scripts/ci-hosted/selfcheck.cjs']) {
+  assert.ok(changeSelection?.run.includes(path), `missing protected fallback allowlist entry ${path}`);
+}
+for (const path of ['supabase/tests/pgtap/*', 'supabase/config.toml', 'supabase/seed.sql']) {
+  assert.ok(changeSelection?.run.includes(path), `missing database impact entry ${path}`);
+}
 assert.ok(!changeSelection?.run.includes('scripts/ci-hosted/*'));
 assert.ok(!changeSelection?.run.includes('scripts/deploy/*'));
 assert.ok(!changeSelection?.run.includes('config/ci/*'));

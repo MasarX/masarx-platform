@@ -719,7 +719,7 @@ unzip() { printf 'unpacked\n'; }
       type: 'choice', options: ['all', 'pgtap'], default: 'all',
     });
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
-      .toBe("${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.suites == 'pgtap' }}");
+      .toBe("${{ inputs.suites == 'pgtap' }}");
     const full = ['policy-base', 'database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'console-v2-visual', 'ci-gate'];
     // The pgTAP producers record the run's policy pin (#2659).
@@ -732,6 +732,7 @@ unzip() { printf 'unpacked\n'; }
         [full[0], ...full.slice(2, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
       [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
       [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
+      ['pull_request', { suites: 'pgtap' }, diagnostic, 'ci-gate'],
       ['workflow_call', {}, full, 'ci-gate'],
       ['push', {}, full, 'ci-gate'],
       ['schedule', {}, full, 'ci-gate'],
@@ -1174,7 +1175,9 @@ unzip() { printf 'unpacked\n'; }
       fs.writeFileSync(path.join(fixture, '.github/workflows/synthetic.yml'), 'name: synthetic\non: workflow_dispatch\njobs: {}\n');
       fs.mkdirSync(path.join(fixture, 'tests/unit/ops'), { recursive: true });
       fs.writeFileSync(path.join(fixture, 'tests/unit/ops/public-ci-workflow.test.js'), "test('contract fixture', () => {});\n");
-      fs.writeFileSync(path.join(fixture, 'scripts/ci-hosted/selfcheck.cjs'), "'use strict';\n");
+      for (const helper of ['selfcheck.cjs', 'database-replay.cjs', 'database-selfcheck.cjs']) {
+        fs.writeFileSync(path.join(fixture, 'scripts/ci-hosted', helper), "'use strict';\n");
+      }
       fs.mkdirSync(path.join(fixture, 'docs/security'), { recursive: true });
       fs.writeFileSync(path.join(fixture, 'docs/security/role-access-matrix.md'), '# Synthetic matrix\n');
       fs.writeFileSync(path.join(fixture, 'DELIVERY.md'), '# Synthetic delivery guide\n');
@@ -1203,6 +1206,7 @@ unzip() { printf 'unpacked\n'; }
 
       for (const [label, filePath, content] of [
         ['unknown ci-hosted helper', 'scripts/ci-hosted/unknown-helper.cjs', "'use strict';\n"],
+        ['unknown github path', '.github/unknown-helper.cjs', "'use strict';\n"],
         ['deploy script', 'scripts/deploy/synthetic.cjs', "'use strict';\n"],
         ['ci config', 'config/ci/synthetic.json', '{}\n'],
         ['unlisted ops test', 'tests/unit/ops/synthetic-workflow.test.js', "test('unlisted', () => {});\n"],
@@ -1285,7 +1289,11 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.jobs['ci-gate'].needs).toEqual(['ci-gate-checks', 'database-pgtap']);
     expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
-      .toBe("${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.suites == 'pgtap' }}");
+      .toBe("${{ inputs.suites == 'pgtap' }}");
+    const changesRun = gate.jobs['ci-gate-checks'].steps.find(step => step.id === 'changes').run;
+    for (const path of ['supabase/migrations/', 'supabase/functions/', 'supabase/tests/pgtap/', 'supabase/config.toml', 'supabase/seed.sql']) {
+      expect(changesRun).toContain(path);
+    }
   });
 
   test('selects the tests that read a workflow, config or document change without the full suite', () => {

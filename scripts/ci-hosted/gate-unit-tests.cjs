@@ -62,7 +62,9 @@ function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests:
       for (const test of related) tests.add(test);
     }
   }
-  if (!tests.size && files.some(isSource)) return { full: true, tests: [], unmatched: [] };
+  // A config/document change with no related pure test is unsafe to skip. Fail closed with the
+  // full pure suite instead of returning an empty selection that silently passes the gate.
+  if (!tests.size && inputs.length) return { full: true, tests: [], unmatched };
   return { full: false, tests: [...tests].sort(), unmatched };
 }
 

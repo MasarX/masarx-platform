@@ -52,7 +52,8 @@ const INPUT_TERM = /^(!?)inputs\.([a-z_]+)(?: (==|!=) '([^']*)')?$/;
 
 // Each top-level conjunct that reads only inputs, alone or as a parenthesized disjunction.
 function inputGuards(condition) {
-  const conjuncts = topLevelTerms(conditionText(condition), '&&') ?? [];
+  const text = conditionText(condition);
+  const conjuncts = topLevelTerms(text, '&&') ?? [];
   return conjuncts.flatMap(conjunct => {
     const group = /^\((.*)\)$/.exec(conjunct);
     const terms = group ? topLevelTerms(group[1], '||') : [conjunct];
@@ -61,6 +62,11 @@ function inputGuards(condition) {
     return [parsed.map(([, negated, name, operator, literal]) => ({ negated: Boolean(negated), name, operator, literal }))];
   });
 }
+
+const databaseReplayInputTerms = [
+  { negated: false, name: 'suites', operator: '==', literal: 'pgtap' },
+  { negated: false, name: 'reuse_database_replay' },
+];
 
 // GitHub reads an absent input as null: falsy and unequal to every literal. Unknown values select the job.
 // String equality ignores case in GitHub expressions.
@@ -83,7 +89,9 @@ function maxDispatchCases(jobs, event, callInputs, measure) {
   // Count every combination of the input values that job guards test, and keep the widest.
   const domains = new Map();
   for (const job of Object.values(jobs)) {
-    for (const term of inputGuards(job.if).flat()) {
+    const terms = inputGuards(job.if).flat();
+    if (job === jobs['database-replay-build']) terms.push(...databaseReplayInputTerms);
+    for (const term of terms) {
       const domain = domains.get(term.name) ?? new Set();
       if (term.operator) domain.add(term.literal).add(null);
       else domain.add(false).add(true);
@@ -126,7 +134,18 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     const eventGuard = leadingEvent.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
     const absent = name => (callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch');
-    if (inputGuardSkips(condition, name => (absent(name) ? null : effectiveInputs[name]))) continue;
+    if (id === 'database-replay-build' && condition.includes('inputs.suites')) {
+      if (databaseReplayInputTerms.every(term => inputTerm(term, absent(term.name) ? null : effectiveInputs[term.name]) === false)) continue;
+    } else if (id === 'database-pgtap' && condition.includes('inputs.suites')) {
+      const pgtapOnly = { negated: false, name: 'suites', operator: '==', literal: 'pgtap' };
+      if (inputTerm(pgtapOnly, absent(pgtapOnly.name) ? null : effectiveInputs[pgtapOnly.name]) === false
+        && event === 'pull_request') continue;
+    } else if (id === 'policy-base' && condition.includes('inputs.suites') && event === 'pull_request') {
+      const pgtap = { negated: false, name: 'suites', operator: '==', literal: 'pgtap' };
+      const reuse = { negated: false, name: 'reuse_database_replay' };
+      if (inputTerm(pgtap, absent(pgtap.name) ? null : effectiveInputs[pgtap.name]) === false
+        && inputTerm(reuse, absent(reuse.name) ? null : effectiveInputs[reuse.name]) === false) continue;
+    } else if (inputGuardSkips(condition, name => (absent(name) ? null : effectiveInputs[name]))) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;

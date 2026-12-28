@@ -84,7 +84,7 @@ jobs:
           database=false
           while IFS= read -r file; do
             case "$file" in
-              supabase/migrations/*|supabase/functions/*) database=true ;;
+              supabase/migrations/*|supabase/functions/*|supabase/tests/pgtap/*|supabase/config.toml|supabase/seed.sql) database=true ;;
             esac
           done < <(git diff --name-only --no-renames "$base" HEAD)
           printf 'database=%s\n' "$database" >> "$GITHUB_OUTPUT"
@@ -94,7 +94,7 @@ jobs:
             [[ -n "$file" ]] || continue
             changed_any=true
             case "$file" in
-              .github/*|DELIVERY.md|docs/security/role-access-matrix.md) ;;
+              .github/workflows/*.yml|.github/workflows/*.yaml|.github/actions/ci-workspace-dependencies/action.yml|.github/actions/ci-workspace-dependencies/action.yaml|.github/ci-settings.json|.github/ci-timings.json|DELIVERY.md|docs/security/role-access-matrix.md) ;;
               scripts/ci-hosted/database-replay.cjs|scripts/ci-hosted/database-selfcheck.cjs|scripts/ci-hosted/gate-unit-tests.cjs|scripts/ci-hosted/hosted-workflow-budget.cjs|scripts/ci-hosted/selfcheck.cjs) ;;
               tests/unit/ops/actionlint-current-schema.test.js|tests/unit/ops/console-v2-auth-stack-workflow.test.js|tests/unit/ops/console-v2-worker.test.js|tests/unit/ops/hosted-workflow-budget.test.js) ;;
               tests/unit/ops/lint-action-pins.test.js|tests/unit/ops/nightly-workflow.test.js|tests/unit/ops/public-ci-workflow-evidence.test.js|tests/unit/ops/public-ci-workflow-gates.test.js) ;;
