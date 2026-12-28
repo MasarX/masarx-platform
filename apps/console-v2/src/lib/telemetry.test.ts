@@ -76,6 +76,10 @@ describe('console-v2 telemetry redaction', () => {
         nested: {
           api_key: 'super-secret',
           customer_name: 'Hidden Person',
+          phoneNumber: '+٩٦٦٥٠٠٠٠٠١٢٣',
+          dobValue: '1993-07-08',
+          healthStatus: 'private-health',
+          note: 'اتصل على ٠٥٠٠٠٠٠١٢٣ trace 4bf92f3577b34da6a3ce929d0e0e4736',
           shipment_id: '00000000-0000-4000-8000-000000000009',
         },
       },
@@ -88,6 +92,10 @@ describe('console-v2 telemetry redaction', () => {
           nested: {
             api_key: '[redacted]',
             customer_name: '[redacted]',
+            phoneNumber: '[redacted]',
+            dobValue: '[redacted]',
+            healthStatus: '[redacted]',
+            note: 'اتصل على [redacted] trace 4bf92f3577b34da6a3ce929d0e0e4736',
             shipment_id: '00000000-0000-4000-8000-000000000009',
           },
         },

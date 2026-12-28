@@ -15,9 +15,12 @@ export interface TelemetryEvent {
 }
 
 const TELEMETRY_SENSITIVE_KEY_RE =
-  /(?:pass(?:word|code)?|secret|token|api[_-]?key|authorization|cookie|jwt|private[_-]?key|signature|stack|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
+  /(?:pass(?:word|code)?|secret|token|api[_-]?key|authorization|cookie|jwt|private[_-]?key|signature|stack|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|birth[_-]?date|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
 const TELEMETRY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TELEMETRY_TRACE_ID_RE = /^[0-9a-f]{32}$/i;
+const TELEMETRY_TRACEPARENT_RE = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+const TELEMETRY_PROTECTED_ID_SPAN_RE =
+  /\b(?:[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
 const TELEMETRY_BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
 const TELEMETRY_JWT_RE = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 const TELEMETRY_PREFIXED_SECRET_RE =
@@ -27,8 +30,55 @@ const TELEMETRY_SECRET_PREFIX_RE =
 const TELEMETRY_SNAKE_SEGMENT_RE = /^(?:[a-z]{1,20}|[a-z]{1,12}\d{1,4}|\d{1,4}[a-z]{1,12}|\d{1,6})$/i;
 const TELEMETRY_OPAQUE_TOKEN_RE = /[A-Za-z0-9+/=_-]{32,}/g;
 const TELEMETRY_EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const TELEMETRY_PHONE_RE =
+  /(^|[^A-Za-z0-9_\u0660-\u0669\u06F0-\u06F9-])((?:\+|[0\u0660\u06F0]{2})[ \t\u00A0]?[0-9\u0660-\u0669\u06F0-\u06F9][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0().-]{6,18}[0-9\u0660-\u0669\u06F0-\u06F9]|[0\u0660\u06F0][5\u0665\u06F5][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0-]{7,12}[0-9\u0660-\u0669\u06F0-\u06F9]|[9\u0669\u06F9][6\u0666\u06F6]{2}[ \t\u00A0-]?[5\u0665\u06F5][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0-]{7,12}[0-9\u0660-\u0669\u06F0-\u06F9]|[\u0660-\u0669\u06F0-\u06F9][\u0660-\u0669\u06F0-\u06F9 \t\u00A0().-]{6,16}[\u0660-\u0669\u06F0-\u06F9])(?=$|[^A-Za-z0-9_\u0660-\u0669\u06F0-\u06F9-])/g;
 const TELEMETRY_KV_SECRET_RE =
   /(^|[^a-z0-9_-])((?:["']?)(?:authorization|cookie|set-cookie|x-api-key|(?:[a-z0-9]+[_-])*(?:api[_-]?key|password|secret|token|signature|private[_-]?key))["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/gi;
+
+function normalizeTelemetryKey(key: string): string {
+  return key
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+}
+
+function normalizeTelemetryDigits(value: string): string {
+  return value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x0660 && code <= 0x0669) return String(code - 0x0660);
+    if (code >= 0x06f0 && code <= 0x06f9) return String(code - 0x06f0);
+    return ch;
+  });
+}
+
+function redactTelemetryPhonesInSegment(segment: string): string {
+  return segment.replace(TELEMETRY_PHONE_RE, (full, prefix: string, phone: string) => {
+    const normalized = normalizeTelemetryDigits(phone);
+    if (/^(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(normalized)) {
+      return full;
+    }
+    const digitCount = normalized.replace(/\D/g, '').length;
+    if (digitCount < 8 || digitCount > 15) {
+      return full;
+    }
+    return `${prefix}[redacted]`;
+  });
+}
+
+function redactTelemetryPhones(text: string): string {
+  let result = '';
+  let lastIndex = 0;
+  TELEMETRY_PROTECTED_ID_SPAN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TELEMETRY_PROTECTED_ID_SPAN_RE.exec(text)) !== null) {
+    result += redactTelemetryPhonesInSegment(text.slice(lastIndex, match.index));
+    result += match[0];
+    lastIndex = match.index + match[0].length;
+  }
+  result += redactTelemetryPhonesInSegment(text.slice(lastIndex));
+  return result;
+}
 
 function isSnakeCaseIdentifier(token: string): boolean {
   if (!token.includes('_')) return false;
@@ -41,30 +91,39 @@ function isSnakeCaseIdentifier(token: string): boolean {
 
 function sanitizeTelemetryString(value: string): string {
   const trimmed = value.trim();
-  if (TELEMETRY_UUID_RE.test(trimmed) || TELEMETRY_TRACE_ID_RE.test(trimmed)) return trimmed;
-  return value
-    .replace(TELEMETRY_BEARER_RE, '$1 [redacted]')
-    .replace(TELEMETRY_KV_SECRET_RE, '$1$2[redacted]')
-    .replace(TELEMETRY_JWT_RE, '[redacted]')
-    .replace(TELEMETRY_PREFIXED_SECRET_RE, '[redacted]')
-    .replace(TELEMETRY_EMAIL_RE, '[redacted]')
-    .replace(TELEMETRY_OPAQUE_TOKEN_RE, (token) => {
-      if (
-        TELEMETRY_UUID_RE.test(token) ||
-        TELEMETRY_TRACE_ID_RE.test(token) ||
-        isSnakeCaseIdentifier(token)
-      ) {
-        return token;
-      }
-      return '[redacted]';
-    });
+  if (
+    TELEMETRY_UUID_RE.test(trimmed) ||
+    TELEMETRY_TRACE_ID_RE.test(trimmed) ||
+    TELEMETRY_TRACEPARENT_RE.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return redactTelemetryPhones(
+    value
+      .replace(TELEMETRY_BEARER_RE, '$1 [redacted]')
+      .replace(TELEMETRY_KV_SECRET_RE, '$1$2[redacted]')
+      .replace(TELEMETRY_JWT_RE, '[redacted]')
+      .replace(TELEMETRY_PREFIXED_SECRET_RE, '[redacted]')
+      .replace(TELEMETRY_EMAIL_RE, '[redacted]')
+      .replace(TELEMETRY_OPAQUE_TOKEN_RE, (token) => {
+        if (
+          TELEMETRY_UUID_RE.test(token) ||
+          TELEMETRY_TRACE_ID_RE.test(token) ||
+          TELEMETRY_TRACEPARENT_RE.test(token) ||
+          isSnakeCaseIdentifier(token)
+        ) {
+          return token;
+        }
+        return '[redacted]';
+      }),
+  );
 }
 
-function isSensitiveTelemetryKey(key: string): boolean {
-  const trimmed = key.trim();
-  if (!trimmed) return false;
-  if (/^has[_-]/i.test(trimmed)) return false;
-  return TELEMETRY_SENSITIVE_KEY_RE.test(trimmed);
+function isSensitiveTelemetryKey(key: string, value?: unknown): boolean {
+  const normalized = normalizeTelemetryKey(key);
+  if (!normalized) return false;
+  if (/^has[_-]/i.test(normalized) && typeof value === 'boolean') return false;
+  return TELEMETRY_SENSITIVE_KEY_RE.test(normalized);
 }
 
 function sanitizeTelemetryValue(value: unknown, depth = 0): unknown {
@@ -76,8 +135,9 @@ function sanitizeTelemetryValue(value: unknown, depth = 0): unknown {
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (k === 'stack' || k === 'component_stack') continue;
-      out[k] = isSensitiveTelemetryKey(k) ? '[redacted]' : sanitizeTelemetryValue(v, depth + 1);
+      const normalizedKey = normalizeTelemetryKey(k);
+      if (normalizedKey === 'stack' || normalizedKey === 'component_stack') continue;
+      out[k] = isSensitiveTelemetryKey(k, v) ? '[redacted]' : sanitizeTelemetryValue(v, depth + 1);
     }
     return out;
   }

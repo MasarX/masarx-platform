@@ -158,4 +158,30 @@ describe('workspace/trace-log', () => {
     expect(JSON.stringify(sanitized)).not.toContain('driver@example.test');
     expect(JSON.stringify(sanitized)).not.toContain('/internal/path.js');
   });
+
+  test('sanitizeLogFields redacts camelCase contact/health keys and Arabic-Indic phone digits while preserving IDs', () => {
+    const requestId = '00000000-0000-4000-8000-000000000099';
+    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const sanitized = sanitizeLogFields({
+      requestId,
+      traceId,
+      hasHealthNotes: true,
+      serviceHealth: 'ok',
+      phoneNumber: '+966500000123',
+      dobValue: '1990-02-03',
+      healthStatus: 'private-health',
+      note: `Call +٩٦٦ ٥٠ ٠٠٠ ٠١٢٣ or ٠٥٠٠٠٠٠١٢٣ for ${requestId} ${traceId}`,
+    });
+
+    expect(sanitized).toEqual({
+      requestId,
+      traceId,
+      hasHealthNotes: true,
+      serviceHealth: 'ok',
+      phoneNumber: '[REDACTED]',
+      dobValue: '[REDACTED]',
+      healthStatus: '[REDACTED]',
+      note: `Call [REDACTED] or [REDACTED] for ${requestId} ${traceId}`,
+    });
+  });
 });

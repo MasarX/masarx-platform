@@ -225,6 +225,53 @@ export function isStatementTimeoutUiError(error: unknown): boolean {
   return false;
 }
 
+const UI_SANITIZER_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UI_SANITIZER_TRACE_ID_PATTERN = /^[0-9a-f]{32}$/i;
+const UI_SANITIZER_TRACEPARENT_PATTERN =
+  /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+const UI_SANITIZER_PROTECTED_ID_SPAN_PATTERN =
+  /\b(?:[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
+const UI_SANITIZER_PHONE_PATTERN =
+  /(^|[^A-Za-z0-9_\u0660-\u0669\u06F0-\u06F9-])((?:\+|[0\u0660\u06F0]{2})[ \t\u00A0]?[0-9\u0660-\u0669\u06F0-\u06F9][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0().-]{6,18}[0-9\u0660-\u0669\u06F0-\u06F9]|[0\u0660\u06F0][5\u0665\u06F5][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0-]{7,12}[0-9\u0660-\u0669\u06F0-\u06F9]|[9\u0669\u06F9][6\u0666\u06F6]{2}[ \t\u00A0-]?[5\u0665\u06F5][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0-]{7,12}[0-9\u0660-\u0669\u06F0-\u06F9]|[\u0660-\u0669\u06F0-\u06F9][\u0660-\u0669\u06F0-\u06F9 \t\u00A0().-]{6,16}[\u0660-\u0669\u06F0-\u06F9])(?=$|[^A-Za-z0-9_\u0660-\u0669\u06F0-\u06F9-])/g;
+
+function normalizeUiSanitizerDigits(value: string) {
+  return value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x0660 && code <= 0x0669) return String(code - 0x0660);
+    if (code >= 0x06f0 && code <= 0x06f9) return String(code - 0x06f0);
+    return ch;
+  });
+}
+
+function redactUiErrorPhonesInSegment(segment: string) {
+  return segment.replace(UI_SANITIZER_PHONE_PATTERN, (full, prefix: string, phone: string) => {
+    const normalized = normalizeUiSanitizerDigits(phone);
+    if (/^(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(normalized)) {
+      return full;
+    }
+    const digitCount = normalized.replace(/\D/g, "").length;
+    if (digitCount < 8 || digitCount > 15) {
+      return full;
+    }
+    return `${prefix}[redacted]`;
+  });
+}
+
+function redactUiErrorPhones(text: string) {
+  let result = "";
+  let lastIndex = 0;
+  UI_SANITIZER_PROTECTED_ID_SPAN_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = UI_SANITIZER_PROTECTED_ID_SPAN_PATTERN.exec(text)) !== null) {
+    result += redactUiErrorPhonesInSegment(text.slice(lastIndex, match.index));
+    result += match[0];
+    lastIndex = match.index + match[0].length;
+  }
+  result += redactUiErrorPhonesInSegment(text.slice(lastIndex));
+  return result;
+}
+
 export function sanitizeUiError(message: string | null) {
   if (!message) return null;
   let sanitized = message;
@@ -250,7 +297,14 @@ export function sanitizeUiError(message: string | null) {
     }
   );
   sanitized = sanitized.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted]");
-  sanitized = sanitized.replace(/[A-Za-z0-9+/=_-]{32,}/g, "[redacted]");
+  sanitized = redactUiErrorPhones(sanitized);
+  sanitized = sanitized.replace(/[A-Za-z0-9+/=_-]{32,}/g, (token) =>
+    UI_SANITIZER_UUID_PATTERN.test(token) ||
+    UI_SANITIZER_TRACE_ID_PATTERN.test(token) ||
+    UI_SANITIZER_TRACEPARENT_PATTERN.test(token)
+      ? token
+      : "[redacted]"
+  );
   return sanitized.trim() || null;
 }
 

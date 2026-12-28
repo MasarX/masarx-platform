@@ -61,10 +61,14 @@ export const resolveSupabaseUrl = (configuredUrl) => {
 const LOG_SENSITIVE_KEY_PATTERN =
   /(authorization|cookie|set-cookie|x-api-key|api[_-]?key|password|secret|token|signature|private[_-]?key)/i;
 const LOG_PRIVATE_DATA_KEY_PATTERN =
-  /(?:^(?:.*(?:name|email|phone|address|contact|payload|headers|body|path|url)|query[_-]?(?:string|params)|content[_-]?type|rpc[_-]?error|error[_-]?stack)$|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
+  /(?:^(?:.*(?:name|email|phone|address|contact|payload|headers|body|path|url)|query[_-]?(?:string|params)|content[_-]?type|rpc[_-]?error|error[_-]?stack)$|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|birth[_-]?date|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
 const LOG_JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 const LOG_BEARER_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=._-]+\b/gi;
 const LOG_EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const LOG_PROTECTED_ID_SPAN_PATTERN =
+  /\b(?:[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\b/gi;
+const LOG_PHONE_PATTERN =
+  /(^|[^A-Za-z0-9_\u0660-\u0669\u06F0-\u06F9-])((?:\+|[0\u0660\u06F0]{2})[ \t\u00A0]?[0-9\u0660-\u0669\u06F0-\u06F9][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0().-]{6,18}[0-9\u0660-\u0669\u06F0-\u06F9]|[0\u0660\u06F0][5\u0665\u06F5][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0-]{7,12}[0-9\u0660-\u0669\u06F0-\u06F9]|[9\u0669\u06F9][6\u0666\u06F6]{2}[ \t\u00A0-]?[5\u0665\u06F5][0-9\u0660-\u0669\u06F0-\u06F9 \t\u00A0-]{7,12}[0-9\u0660-\u0669\u06F0-\u06F9]|[\u0660-\u0669\u06F0-\u06F9][\u0660-\u0669\u06F0-\u06F9 \t\u00A0().-]{6,16}[\u0660-\u0669\u06F0-\u06F9])(?=$|[^A-Za-z0-9_\u0660-\u0669\u06F0-\u06F9-])/g;
 const LOG_KV_SECRET_PATTERN =
   /(^|[^a-z0-9_-])((?:["']?)(?:authorization|cookie|set-cookie|x-api-key|(?:[a-z0-9]+[_-])*(?:api[_-]?key|password|secret|token|signature|private[_-]?key))["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/gi;
 const INGRESS_SECRET_QUERY_PATTERN =
@@ -143,17 +147,67 @@ export const redactIngressForwardedHeaders = (headers = {}) => {
   return redacted;
 };
 
+const TRACEPARENT_FULL_PATTERN = /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+
+const normalizeLogKey = (key) =>
+  String(key ?? "")
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase();
+
+const normalizeLogDigits = (value) =>
+  value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x0660 && code <= 0x0669) return String(code - 0x0660);
+    if (code >= 0x06f0 && code <= 0x06f9) return String(code - 0x06f0);
+    return ch;
+  });
+
+const redactPhoneNumbersInSegment = (segment) =>
+  segment.replace(LOG_PHONE_PATTERN, (full, prefix, phone) => {
+    const normalized = normalizeLogDigits(phone);
+    if (/^(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(normalized)) {
+      return full;
+    }
+    const digitCount = normalized.replace(/\D/g, "").length;
+    if (digitCount < 8 || digitCount > 15) {
+      return full;
+    }
+    return `${prefix}[redacted]`;
+  });
+
+const redactPhoneNumbersForLog = (text) => {
+  let result = "";
+  let lastIndex = 0;
+  LOG_PROTECTED_ID_SPAN_PATTERN.lastIndex = 0;
+  let match;
+  while ((match = LOG_PROTECTED_ID_SPAN_PATTERN.exec(text)) !== null) {
+    result += redactPhoneNumbersInSegment(text.slice(lastIndex, match.index));
+    result += match[0];
+    lastIndex = match.index + match[0].length;
+  }
+  result += redactPhoneNumbersInSegment(text.slice(lastIndex));
+  return result;
+};
+
 const redactStringForLog = (value) => {
   if (typeof value !== "string") return value;
   const trimmed = value.trim();
-  if (UUID_CANONICAL_PATTERN.test(trimmed) || TRACEPARENT_TRACE_ID_PATTERN.test(trimmed)) {
+  if (
+    UUID_CANONICAL_PATTERN.test(trimmed) ||
+    TRACEPARENT_TRACE_ID_PATTERN.test(trimmed) ||
+    TRACEPARENT_FULL_PATTERN.test(trimmed)
+  ) {
     return trimmed;
   }
-  return redactIngressSecretText(value)
-    .replace(LOG_BEARER_PATTERN, "$1 [redacted]")
-    .replace(LOG_KV_SECRET_PATTERN, "$1$2[redacted]")
-    .replace(LOG_JWT_PATTERN, "[redacted_jwt]")
-    .replace(LOG_EMAIL_PATTERN, "[redacted]");
+  return redactPhoneNumbersForLog(
+    redactIngressSecretText(value)
+      .replace(LOG_BEARER_PATTERN, "$1 [redacted]")
+      .replace(LOG_KV_SECRET_PATTERN, "$1$2[redacted]")
+      .replace(LOG_JWT_PATTERN, "[redacted_jwt]")
+      .replace(LOG_EMAIL_PATTERN, "[redacted]"),
+  );
 };
 
 export const redactLogValue = (value, maxDepth = 6) => {
@@ -172,8 +226,9 @@ export const redactLogValue = (value, maxDepth = 6) => {
     if (typeof current === "object") {
       const out = {};
       for (const [key, rawValue] of Object.entries(current)) {
-        const isBooleanFlagKey = /^has[_-]/i.test(key) && typeof rawValue === "boolean";
-        if (!isBooleanFlagKey && (LOG_SENSITIVE_KEY_PATTERN.test(key) || LOG_PRIVATE_DATA_KEY_PATTERN.test(key))) {
+        const normalizedKey = normalizeLogKey(key);
+        const isBooleanFlagKey = /^has[_-]/i.test(normalizedKey) && typeof rawValue === "boolean";
+        if (!isBooleanFlagKey && (LOG_SENSITIVE_KEY_PATTERN.test(normalizedKey) || LOG_PRIVATE_DATA_KEY_PATTERN.test(normalizedKey))) {
           out[key] = "[redacted]";
         } else {
           out[key] = walk(rawValue, depth + 1);
