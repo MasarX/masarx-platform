@@ -120,7 +120,8 @@ import { SignInScreen } from "./src/mobile-v2-sign-in-screen";
 import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
-import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { STORAGE_KEYS, clearOrQueuePushTokenOnSignOut, clearStoredDeviceState, flushPendingPushTokenClear, rememberStoredPushToken, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { deleteTemporaryCameraPhoto } from "./src/mobile-camera-cleanup";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
@@ -2971,6 +2972,16 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   });
 
   React.useEffect(() => {
+    if (!expoPushToken) return;
+    void rememberStoredPushToken(storage, expoPushToken).catch(() => undefined);
+  }, [expoPushToken, storage]);
+
+  React.useEffect(() => {
+    if (!effectiveOnline || !me?.user?.id) return;
+    void flushPendingPushTokenClear(storage, (fn, args) => client.rpc(fn as any, args as any)).catch(() => undefined);
+  }, [client, effectiveOnline, me?.user?.id, storage]);
+
+  React.useEffect(() => {
     if (!effectiveOnline) {
       failedPushTokenRef.current = null;
       return;
@@ -3958,6 +3969,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       return;
     }
 
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       setIsCapturingComposerArtifact(true);
       setComposerError(null);
@@ -3970,6 +3982,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           skipProcessing: !composerSupportsPod,
         })
       );
+      capturedPhoto = photo;
       if (captureEpoch !== composerCaptureEpoch.current) return;
       const base64 = coerceValueText(photo.base64);
       if (!base64) {
@@ -3988,6 +4001,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       const strings = getFieldOpsStrings(selectedLocaleMode);
       if (captureEpoch === composerCaptureEpoch.current) setComposerError(composerIsSelfKyc ? strings.selfKyc.invalid : strings.pendingEvidence.failed);
     } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
       if (captureEpoch === composerCaptureEpoch.current) setIsCapturingComposerArtifact(false);
     }
   }, [
@@ -5005,6 +5021,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       composerCaptureEpoch.current += 1;
       await pendingEvidence.invalidate();
       await runFieldOpsLocalSignOut({
+        clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, (fn, args) => client.rpc(fn as any, args as any)),
         clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
         signOutLocal: () => client.auth.signOut({ scope: "local" }),
         afterClear: () => replaceEvidenceManagerAfterClear(async () => {
@@ -6658,16 +6675,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 const clearEpoch = ++evidenceClearEpoch.current;
                 composerCaptureEpoch.current += 1;
                 await pendingEvidence.invalidate();
-                try {
-                  await clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null);
-                  try {
-                    const result = await client.auth.signOut({ scope: "local" });
-                    if (result.error) throw result.error;
-                  } catch (error) {
-                    logDebugFailure("failed to sign out from diagnostics clear", error);
-                  }
-                } finally {
-                  await replaceEvidenceManagerAfterClear(async () => {
+                await runFieldOpsLocalSignOut({
+                  clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, (fn, args) => client.rpc(fn as any, args as any)),
+                  clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
+                  signOutLocal: () => client.auth.signOut({ scope: "local" }),
+                  afterClear: () => replaceEvidenceManagerAfterClear(async () => {
                     const remaining = await client.auth.getSession();
                     if (remaining.error || !remaining.data.session) return null;
                     const verified = await client.auth.getUser();
@@ -6675,16 +6687,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     return verified.data.user?.id ?? null;
                   }, sessionUserId, () => clearEpoch === evidenceClearEpoch.current &&
                     evidenceLifecycle.current?.manager === pendingEvidence,
-                  () => setEvidenceManagerRevision(current => current + 1));
-                }
-                setMobileCrashReportingUser(null);
-                try {
-                  await clearMobileTelemetryEvents();
-                } catch (error) {
-                  logDebugFailure("failed to clear telemetry during diagnostics clear", error);
-                }
-                await clearStoredDeviceState(storage);
-                queryClient.clear();
+                  () => setEvidenceManagerRevision(current => current + 1)),
+                  clearStoredState: () => clearStoredDeviceState(storage),
+                  clearQueryCache: () => queryClient.clear(),
+                });
               }}
               onRetryDeviceRegistration={() => registerDeviceMutation.mutate(undefined)}
             />
