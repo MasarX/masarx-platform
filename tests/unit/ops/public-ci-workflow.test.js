@@ -1144,7 +1144,7 @@ unzip() { printf 'unpacked\n'; }
     // These inline commands need no repository files before checkout.
     expect(beforeCheckout.sort()).toEqual([
       'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
-      'public-ci.yml/ci-gate/Require the complete producer set',
+      'public-ci.yml/ci-gate/complete_producers',
       'public-ci.yml/ci-gate/evidence',
       'public-ci.yml/ci-gate/verdict-base',
       'public-ci.yml/database-build/Record database job start',
