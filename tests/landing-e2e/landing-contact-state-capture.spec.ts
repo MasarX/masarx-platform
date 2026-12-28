@@ -95,13 +95,13 @@ test.describe("landing contact interaction capture", () => {
     await expect(statusLocator).toContainText("Something went wrong");
     await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-error.png");
 
-    // Deduped success message.
-    activeContactResponse = routePayload({ ok: true, deduped: true }, 200);
+    // Repeat submission still renders the same neutral confirmation message.
+    activeContactResponse = routePayload({ ok: true, id: "22222222-2222-4222-8222-222222222222" }, 200);
     await goTo();
     await setContactInputs(formLocator);
     await submitButton.click();
     await expect(statusLocator).toHaveText(
-      "Your request was already received.",
+      "Your request is under review.",
     );
     await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-deduped.png");
   });
