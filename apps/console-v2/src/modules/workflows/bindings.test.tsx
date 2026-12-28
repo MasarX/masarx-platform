@@ -10,13 +10,14 @@
 //   - W11-6 (CLAIM-WORKFLOWS-DEFERRED): Dispatches tab surfaces the canonical
 //     workflow_binding_dispatches ledger.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IdentityProvider } from '@/lib/identity';
 import { renderWithProviders } from '@/test/render';
 import { BindingsModule } from './bindings';
 import * as apiMod from '@/lib/api';
+import * as toastStore from '@/components/toastStore';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 import { ownViewKey } from '@/test/helpers/saved-view';
 
@@ -337,6 +338,29 @@ describe('BindingsModule', () => {
       expect(within(readback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent('Refreshed');
     });
 
+    it.each([
+      [
+        'a missing permission',
+        'Capability denied: tasks.write for the step task_enqueue_dynamic',
+        'You do not have a permission this workflow needs. Ask your organization admin for access.',
+      ],
+      ['any other error', 'network error', 'Disabled: could not be saved. Nothing changed. Refresh, then try again.'],
+    ])('says why a change was not saved: %s', async (_case, message, expected) => {
+      const user = userEvent.setup();
+      const seedSpy = vi.spyOn(apiMod, 'isConsoleSeedModeEnabled').mockReturnValue(false);
+      const toastSpy = vi.spyOn(toastStore, 'pushToast');
+      registerSpy.mockRejectedValue(new Error(message));
+      try {
+        await mountAndWait();
+        await user.click((await screen.findAllByLabelText(/Open binding/i))[0]!);
+        await user.click(await screen.findByRole('button', { name: /^Disable$/ }));
+        await waitFor(() => expect(toastSpy).toHaveBeenLastCalledWith(expected, 'danger'));
+      } finally {
+        seedSpy.mockRestore();
+        toastSpy.mockRestore();
+      }
+    });
+
     it('Disable and Re-enable actions write through register_workflow_binding_v1 for backend-backed status readback', async () => {
       const user = userEvent.setup();
       await mountAndWait();
@@ -537,7 +561,6 @@ describe('BindingsModule', () => {
       expect(src).toContain('seedDiagnosticsEnabled');
       expect(src).not.toContain('(offline preview)');
       expect(src).toMatch(/if \(seedDiagnosticsEnabled\)[\s\S]*patchBinding\(row\.id, patch\)/);
-      expect(src).toMatch(/pushToast\(fill\(t\('workflowGaps\.saveFailedShort'\)/);
     });
   });
 });

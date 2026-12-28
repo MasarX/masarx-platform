@@ -207,6 +207,7 @@ const messages: CatalogShape<typeof English> = {
       sharedReadOnly: 'تستخدم كل المؤسسات هذا القالب المشترك. انشر نسخة منه لتعديله.',
       stepUpdated: 'حُدّثت الخطوة',
       stepUpdateFailed: 'تعذّر حفظ تحديث الخطوة. راجع الخطوة وحاول مرة أخرى.',
+      permissionMissing: 'ليس لديك إذن يحتاجه سير العمل هذا. اطلب الوصول من مسؤول مؤسستك.',
     },
     version: {
       placeholder: 'تبديل الإصدار…',

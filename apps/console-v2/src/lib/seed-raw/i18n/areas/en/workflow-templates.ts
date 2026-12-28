@@ -204,6 +204,8 @@ const messages = {
       sharedReadOnly: 'Every organization runs this shared template. Publish a copy to change it.',
       stepUpdated: 'Step updated',
       stepUpdateFailed: 'Step update could not be saved. Review the step and try again.',
+      permissionMissing:
+        'You do not have a permission this workflow needs. Ask your organization admin for access.',
     },
     version: {
       placeholder: 'Switch version…',
