@@ -38,7 +38,7 @@ export function IntegrationHealthPage({
         description={t("description")}
       />
       {loadState === "error" ? (
-        <div role="alert">
+        <div>
           <ErrorState
             title={t("error.title")}
             description={t("error.description")}

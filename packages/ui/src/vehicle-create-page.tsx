@@ -15,7 +15,7 @@ export async function VehicleCreatePage({ testIdPrefix }: VehicleCreatePageProps
   const t = createUiTranslator("ui.vehicleCreate");
   const ui = createUiServerClient();
   const renderError = (message: string) => (
-    <div role="alert" data-testid={`${testIdPrefix}-error`}>
+    <div data-testid={`${testIdPrefix}-error`}>
       <VehicleCreateReadError message={message} />
     </div>
   );
