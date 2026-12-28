@@ -152,7 +152,8 @@
     "dev:console:v2": "npm --prefix apps/console-v2 run dev --",
     "dev:console:legacy": "npm --prefix apps/console run dev --",
     "runtime:registry:reconcile": "node scripts/ops/workspace/runtime-registry-reconcile.js",
-    "local:proof-auth": "node scripts/ops/workspace/local-proof-auth.js"
+    "local:proof-auth": "node scripts/ops/workspace/local-proof-auth.js",
+    "ci:upgrade-hygiene:rehearsal": "node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
