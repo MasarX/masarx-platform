@@ -156,20 +156,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // current key plane. This handler validates the signed-in user's JWT through
   // the canonical API/RLS path before performing any asset operation.
   const headerToken = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
+  if (!headerToken) {
+    return json(403, { ok: false, error: { code: "auth_required", message: "Authentication required" } }, corsHeaders);
+  }
 
   let payload: unknown;
   try {
-    payload = (await parseRequestBody(req)).json;
+    // Cap the request stream before parsing (5 MiB binary file ~= 6.7 MiB base64 + JSON envelope).
+    payload = (await parseRequestBody(req, { maxBytes: 8 * 1024 * 1024 })).json;
   } catch (error) {
+    if ((error as { status?: number })?.status === 413) {
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, corsHeaders);
+    }
     return rejectWithLog(400, "invalid_json", "Invalid JSON payload", error);
   }
 
   const mode = asString((payload as any)?.mode);
   const bodyUserJwt = asString((payload as any)?.user_jwt);
   if (!mode) return json(400, { ok: false, error: { code: "mode_required" } }, corsHeaders);
-  if (!headerToken && !bodyUserJwt) {
-    return json(403, { ok: false, error: { code: "auth_required", message: "Authentication required" } }, corsHeaders);
-  }
 
   try {
     const tryWhoami = async (jwt: string) => {

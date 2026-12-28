@@ -27,8 +27,8 @@ const workerKeys = {
     'LABEL_RENDERER_GATEWAY_JWT', ...guardedEgress],
   'api-gateway': ['API_GATEWAY_DB_JWT', 'API_GATEWAY_CORS_ALLOW_ORIGINS'],
   'contactless-pod-intake': [serviceRole, 'CONTACTLESS_POD_DB_JWT', 'CONTACTLESS_POD_SIGNING_ORIGIN'],
-  'driver-application-documents': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS'],
-  'driver-application-status': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS'],
+  'driver-application-documents': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'DRIVER_SIGNUP_IP_HASH_SALT'],
+  'driver-application-status': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'DRIVER_SIGNUP_IP_HASH_SALT'],
   'driver-signup-intake': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'DRIVER_SIGNUP_IP_HASH_SALT',
     'DRIVER_SIGNUP_TURNSTILE_SECRET_KEY'],
   'fieldops-android-integrity-submit': [serviceRole],
@@ -56,7 +56,7 @@ const workerKeys = {
   'tenant-signup-review': [serviceRole],
   'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN'],
   'ui-resource-download': [serviceRole],
-  'user-password-reset': [serviceRole],
+  'user-password-reset': [serviceRole, 'CONSOLE_V2_ORIGIN'],
   'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
 };
 
