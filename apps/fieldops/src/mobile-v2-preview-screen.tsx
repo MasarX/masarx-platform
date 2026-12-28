@@ -1031,26 +1031,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     ?? (isShowcase ? MOBILE_V2_PREVIEW_CONNECTIVITY : MOBILE_V2_UNKNOWN_CONNECTIVITY);
   const online = connectivity.online;
   const queueCount = connectivity.queueCount;
-  const podEvidence = React.useMemo(
-    () => props.incidentCacheStore === undefined || props.incidentCacheStore === null
-      ? null
-      : createPendingEvidence(props.incidentCacheStore),
-    [props.incidentCacheStore],
-  );
-  const podEvidenceScope = React.useMemo<EvidenceScope | null>(() => {
-    const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
-    const actorId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
-    if (organizationId === null || actorId === null || !isMobileV2PersistedUuid(activeStopId)) return null;
-    return {
-      organizationId,
-      actorId,
-      subjectId: activeStopId,
-      commandKey: "artifact_capture",
-      bucket: MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET,
-      registrationRpc: "register_mobile_artifact_v1",
-      storagePathPrefix: `${organizationId}/pod/${activeStopId}/`,
-    };
-  }, [activeStopId, mobileRpc.policyContext]);
   // #2200: the showcase fixtures mark their dead entries "failed"; a showcase
   // "Clear dead" hides them, as the native shell's store clear removes them.
   const [showcaseDeadCleared, setShowcaseDeadCleared] = React.useState(false);
@@ -1146,6 +1126,26 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // the visible route run even after this stop becomes terminal.
   // #600: live mode starts with no stop; only the showcase opens the demo stop.
   const [activeStopId, setActiveStopId] = React.useState<string>(isShowcase ? SAMPLE_STOP.id : "");
+  const podEvidence = React.useMemo(
+    () => props.incidentCacheStore === undefined || props.incidentCacheStore === null
+      ? null
+      : createPendingEvidence(props.incidentCacheStore),
+    [props.incidentCacheStore],
+  );
+  const podEvidenceScope = React.useMemo<EvidenceScope | null>(() => {
+    const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+    const actorId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+    if (organizationId === null || actorId === null || !isMobileV2PersistedUuid(activeStopId)) return null;
+    return {
+      organizationId,
+      actorId,
+      subjectId: activeStopId,
+      commandKey: "artifact_capture",
+      bucket: MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET,
+      registrationRpc: "register_mobile_artifact_v1",
+      storagePathPrefix: `${organizationId}/pod/${activeStopId}/`,
+    };
+  }, [activeStopId, mobileRpc.policyContext]);
   const activeStopTaskId = isMobileV2PersistedUuid(activeStopId)
     ? `stop:${activeStopId}`
     : activeStopId;
