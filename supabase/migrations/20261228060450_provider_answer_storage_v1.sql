@@ -465,6 +465,355 @@ BEGIN
 END;
 $function$;
 
+-- Does this call create a shipment at a provider? Sending such a call twice can create it twice.
+CREATE FUNCTION public.outbound_call_creates_shipment_v1(p_call UUID)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (SELECT 1 FROM public.outbound_calls o
+      JOIN public.api_gateway_requests g ON g.outbound_call_id = o.id OR g.id = public.mapping_studio_try_uuid_v1(o.context->>'api_gateway_request_id')
+      JOIN public.api_routes r ON r.id = g.route_id
+    WHERE o.id = p_call AND r.policy#>>'{postprocess,mode}' = 'shipment_create_v1');
+$$;
+
+CREATE FUNCTION public.shipment_creation_unknown_v1()
+RETURNS TEXT LANGUAGE sql IMMUTABLE SET search_path TO 'pg_catalog', 'pg_temp' AS $$
+  SELECT 'shipment_creation_unknown: the provider may have created this shipment; check with the provider before sending it again';
+$$;
+
+CREATE OR REPLACE FUNCTION public.mark_outbound_call_failure_v2(p_job_id uuid, p_status_code integer, p_headers jsonb, p_body jsonb, p_error text, p_performed_by_system text, p_correlation_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_job public.outbound_calls%ROWTYPE;
+  v_org UUID;
+  v_next_retry_count INT;
+  v_new_status TEXT;
+  v_headers_norm JSONB := public.normalize_headers(COALESCE(p_headers, '{}'::jsonb));
+
+  v_provider_id UUID := NULL;
+  v_attempt_number INT := NULL;
+
+  v_policy_row RECORD;
+  v_policy JSONB := '{}'::jsonb;
+  v_policy_scope_type TEXT;
+  v_policy_scope_id UUID;
+  v_policy_settings_id UUID;
+  v_policy_settings_version_id UUID;
+  v_policy_version INT;
+  v_scope_path JSONB := '[]'::jsonb;
+  v_settings_resolution_id UUID;
+
+  v_retryable_codes JSONB := NULL;
+  v_retryable_ranges JSONB := NULL;
+  v_permanent_ranges JSONB := NULL;
+  v_retry_after_header TEXT;
+  v_respect_retry_after BOOLEAN := NULL;
+  v_backoff JSONB := NULL;
+  v_max_delay_seconds INT := NULL;
+
+  v_is_permanent BOOLEAN := FALSE;
+  v_is_retryable BOOLEAN := FALSE;
+  v_should_retry BOOLEAN := FALSE;
+  v_backoff_seconds INT := 0;
+  v_retry_after_seconds INT := NULL;
+  v_delay_seconds INT := 0;
+  v_retry_reason TEXT := NULL;
+
+  v_executor TEXT := NULLIF(btrim(COALESCE(p_performed_by_system, '')), '');
+  v_failover_candidate JSONB := NULL;
+  v_unknown BOOLEAN := FALSE;
+BEGIN
+  IF to_regclass('public.outbound_calls') IS NULL THEN
+    RETURN;
+  END IF;
+
+  IF v_executor IS NULL THEN
+    v_executor := 'unknown_executor';
+  END IF;
+
+  SELECT *
+  INTO v_job
+  FROM public.outbound_calls
+  WHERE id = p_job_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Outbound call % not found', p_job_id;
+  END IF;
+
+  v_org := public.resolve_organization_id_strict('outbound_call', p_job_id);
+
+  IF v_job.target_type = 'provider' THEN
+    v_provider_id := v_job.target_id;
+  END IF;
+
+  SELECT *
+  INTO v_policy_row
+  FROM public.resolve_settings_row_from_context(
+    'outbound_retry_policy',
+    jsonb_strip_nulls(COALESCE(v_job.context, '{}'::jsonb) || jsonb_build_object('organization_id', v_org))
+  )
+  LIMIT 1;
+
+  IF NOT FOUND OR v_policy_row.value IS NULL THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing';
+  END IF;
+
+  v_policy := v_policy_row.value;
+  v_policy_scope_type := v_policy_row.scope_type;
+  v_policy_scope_id := v_policy_row.scope_id;
+  v_policy_settings_id := v_policy_row.settings_id;
+  v_policy_settings_version_id := v_policy_row.settings_version_id;
+  v_policy_version := v_policy_row.version;
+  v_scope_path := COALESCE(v_policy_row.scope_path, '[]'::jsonb);
+
+  IF v_policy ? 'call_type_overrides' AND jsonb_typeof(v_policy->'call_type_overrides') = 'object' THEN
+    v_policy := public.jsonb_deep_merge(
+      v_policy,
+      COALESCE(v_policy->'call_type_overrides'->v_job.call_type, '{}'::jsonb)
+    );
+  END IF;
+
+  v_settings_resolution_id := public.log_settings_resolution(
+    p_organization_id := v_org,
+    p_category := 'outbound_retry_policy',
+    p_winning_scope_type := v_policy_scope_type,
+    p_winning_scope_id := v_policy_scope_id,
+    p_winning_settings_id := v_policy_settings_id,
+    p_winning_settings_version_id := v_policy_settings_version_id,
+    p_winning_version := v_policy_version,
+    p_scope_path := v_scope_path,
+    p_inputs := jsonb_strip_nulls(jsonb_build_object(
+      'job_id', p_job_id,
+      'call_type', v_job.call_type,
+      'target_type', v_job.target_type,
+      'target_id', v_job.target_id,
+      'status_code', p_status_code,
+      'executor', v_executor
+    )),
+    p_merge_notes := NULL
+  );
+
+  v_retryable_codes := v_policy#>'{http,retryable_status_codes}';
+  v_retryable_ranges := v_policy#>'{http,retryable_status_ranges}';
+  v_permanent_ranges := v_policy#>'{http,permanent_status_ranges}';
+  v_retry_after_header := lower(NULLIF(v_policy#>>'{http,retry_after_header}', ''));
+  v_respect_retry_after := NULLIF(v_policy->>'respect_retry_after', '')::BOOLEAN;
+  v_backoff := v_policy->'backoff_seconds';
+  v_max_delay_seconds := NULLIF(v_policy->>'max_retry_delay_seconds', '')::INT;
+
+  IF v_retry_after_header IS NULL THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_retry_after_header';
+  END IF;
+  IF v_retryable_codes IS NULL OR jsonb_typeof(v_retryable_codes) <> 'array' THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_retryable_status_codes';
+  END IF;
+  IF v_retryable_ranges IS NULL OR jsonb_typeof(v_retryable_ranges) <> 'array' THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_retryable_status_ranges';
+  END IF;
+  IF v_permanent_ranges IS NULL OR jsonb_typeof(v_permanent_ranges) <> 'array' THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_permanent_status_ranges';
+  END IF;
+  IF v_respect_retry_after IS NULL THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_respect_retry_after';
+  END IF;
+  IF jsonb_typeof(v_backoff) <> 'array' OR jsonb_array_length(v_backoff) = 0 THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_backoff_seconds';
+  END IF;
+  IF v_max_delay_seconds IS NULL OR v_max_delay_seconds < 0 THEN
+    RAISE EXCEPTION 'outbound_retry_policy_missing_max_retry_delay_seconds';
+  END IF;
+
+  v_next_retry_count := v_job.retry_count + 1;
+  v_attempt_number := v_next_retry_count;
+
+  v_is_retryable := EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements_text(v_retryable_codes) AS c(val)
+    WHERE (c.val)::INT = p_status_code
+  ) OR EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(v_retryable_ranges) AS r(elem)
+    WHERE jsonb_typeof(r.elem) = 'array'
+      AND jsonb_array_length(r.elem) = 2
+      AND p_status_code BETWEEN (r.elem->>0)::INT AND (r.elem->>1)::INT
+  );
+
+  v_is_permanent := (NOT v_is_retryable) AND EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements(v_permanent_ranges) AS r(elem)
+    WHERE jsonb_typeof(r.elem) = 'array'
+      AND jsonb_array_length(r.elem) = 2
+      AND p_status_code BETWEEN (r.elem->>0)::INT AND (r.elem->>1)::INT
+  );
+
+  -- A new shipment goes out again only when the provider cannot have created it: the api-caller proves that nothing was sent,
+  -- or the provider itself refused it. No answer, or the answer of a gateway in front of the provider (502, 504, 520, 524),
+  -- proves neither.
+  v_unknown := ((COALESCE(p_status_code, 0) = 0 AND p_body->>'code' IS DISTINCT FROM 'request_not_sent') OR p_status_code IN (502, 504, 520, 524))
+    AND public.outbound_call_creates_shipment_v1(p_job_id);
+  v_should_retry := v_is_retryable AND NOT v_unknown AND (v_next_retry_count < v_job.max_retries);
+
+  SELECT COALESCE(NULLIF(value, '')::INT, 0)
+  INTO v_backoff_seconds
+  FROM jsonb_array_elements_text(v_backoff) WITH ORDINALITY AS arr(value, idx)
+  WHERE idx = LEAST(jsonb_array_length(v_backoff), GREATEST(1, v_next_retry_count))
+  LIMIT 1;
+
+  v_delay_seconds := GREATEST(COALESCE(v_backoff_seconds, 0), 0);
+
+  IF v_respect_retry_after THEN
+    BEGIN
+      v_retry_after_seconds := NULLIF(v_headers_norm->>v_retry_after_header, '')::INT;
+    EXCEPTION
+      WHEN others THEN
+        v_retry_after_seconds := NULL;
+    END;
+    IF v_retry_after_seconds IS NOT NULL AND v_retry_after_seconds > v_delay_seconds THEN
+      v_delay_seconds := v_retry_after_seconds;
+    END IF;
+  END IF;
+
+  IF v_max_delay_seconds IS NOT NULL AND v_max_delay_seconds > 0 THEN
+    v_delay_seconds := LEAST(v_delay_seconds, v_max_delay_seconds);
+  END IF;
+
+  IF v_should_retry THEN
+    v_failover_candidate := public.resolve_outbound_failover_candidate_v1(
+      p_job_id,
+      'http_failure',
+      p_status_code,
+      p_error
+    );
+  END IF;
+
+  IF v_should_retry THEN
+    v_new_status := 'failed';
+    v_retry_reason := CASE
+      WHEN COALESCE((v_failover_candidate->>'applied')::BOOLEAN, FALSE) THEN 'provider_failover_scheduled'
+      ELSE 'retry_scheduled'
+    END;
+  ELSE
+    v_new_status := 'permanently_failed';
+    v_retry_reason := CASE
+      WHEN v_unknown THEN 'shipment_creation_unknown'
+      WHEN v_is_permanent THEN 'permanent_status_code'
+      WHEN NOT v_is_retryable THEN 'not_retryable_by_policy'
+      WHEN v_next_retry_count >= v_job.max_retries THEN 'max_retries_exhausted'
+      ELSE 'retry_disallowed'
+    END;
+  END IF;
+
+  UPDATE public.outbound_calls
+  SET
+    status = v_new_status,
+    retry_count = v_next_retry_count,
+    response_status_code = p_status_code,
+    response_headers = COALESCE(p_headers, '{}'::jsonb),
+    response_body = COALESCE(p_body, '{}'::jsonb),
+    error_message = CASE WHEN v_unknown THEN public.shipment_creation_unknown_v1() ELSE p_error END,
+    scheduled_at = CASE
+      WHEN v_new_status = 'failed' THEN now() + make_interval(secs => COALESCE(NULLIF(v_failover_candidate->>'delay_seconds', '')::INT, v_delay_seconds))
+      ELSE public.outbound_calls.scheduled_at
+    END,
+    completed_at = CASE WHEN v_new_status = 'permanently_failed' THEN now() ELSE NULL END,
+    lease_expires_at = NULL,
+    context = CASE
+      WHEN context IS NULL THEN NULL
+      ELSE (context - 'edge_dispatch' - 'async_request_id')
+    END
+  WHERE id = p_job_id;
+
+  PERFORM public.record_outbound_call_provider_failure_v1(
+    p_job_id,
+    p_status_code,
+    p_error,
+    v_executor,
+    p_correlation_id
+  );
+
+  IF COALESCE((v_failover_candidate->>'applied')::BOOLEAN, FALSE) THEN
+    PERFORM public.apply_outbound_call_failover_v1(
+      p_job_id,
+      v_failover_candidate,
+      v_executor,
+      p_correlation_id
+    );
+  END IF;
+
+  IF v_job.call_type IN ('comms_whatsapp', 'comms_sms', 'comms_email', 'comms_voice')
+     AND v_provider_id IS NOT NULL
+     AND v_attempt_number IS NOT NULL THEN
+    IF NOT EXISTS (
+      SELECT 1
+      FROM public.comms_attempts ca
+      WHERE ca.outbound_call_id = p_job_id
+        AND ca.attempt_number = v_attempt_number
+    ) THEN
+      INSERT INTO public.comms_attempts (
+        outbound_call_id,
+        provider_id,
+        attempt_number,
+        status,
+        provider_message_id,
+        error_code,
+        error_message,
+        cost,
+        timestamp
+      )
+      VALUES (
+        p_job_id,
+        v_provider_id,
+        v_attempt_number,
+        'failed',
+        NULL,
+        v_retry_reason,
+        p_error,
+        v_job.cost,
+        now()
+      );
+    END IF;
+  END IF;
+
+  PERFORM public.log_decision(
+    p_organization_id := v_org,
+    p_decision_category := 'outbound_call',
+    p_resource_type := 'outbound_call',
+    p_resource_id := p_job_id,
+    p_decision_point := 'http_execution',
+    p_decision_outcome := v_new_status,
+    p_performed_by_system := v_executor,
+    p_correlation_id := p_correlation_id,
+    p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
+      'status', p_status_code,
+      'error', p_error,
+      'next_retry_count', v_next_retry_count,
+      'max_retries', v_job.max_retries,
+      'retryable', v_is_retryable,
+      'permanent', v_is_permanent,
+      'retry_after_seconds', v_retry_after_seconds,
+      'delay_seconds', COALESCE(NULLIF(v_failover_candidate->>'delay_seconds', '')::INT, v_delay_seconds),
+      'retry_reason', v_retry_reason,
+      'failover_applied', COALESCE((v_failover_candidate->>'applied')::BOOLEAN, FALSE),
+      'failover_to_provider_id', v_failover_candidate->>'to_provider_id'
+    )),
+    p_decision_reason := format('Outbound HTTP request failed (executor=%s).', v_executor),
+    p_settings_resolution_id := v_settings_resolution_id
+  );
+
+  IF v_new_status = 'permanently_failed' THEN
+    BEGIN
+      PERFORM public.finalize_outbound_workflow_step_v1(p_job_id, v_executor);
+    EXCEPTION
+      WHEN others THEN
+        NULL;
+    END;
+  END IF;
+END;
+$function$;
+
 -- A call without a result in time counts as an attempt and ends when none is left.
 CREATE OR REPLACE FUNCTION public.requeue_expired_edge_jobs(p_limit integer DEFAULT 100)
  RETURNS TABLE(job_id uuid, previous_status text, lease_expires_at timestamp with time zone, retry_count integer)
@@ -514,8 +863,7 @@ BEGIN
         -- Nobody reported a result in time, so nobody knows what the provider did. A new shipment is not sent again: the provider
         -- can have created it. Any other call counts as an attempt and waits like one. It gets at least one more, because the
         -- worker can have stopped before it sent anything.
-        v_creates := NOT v_answered AND EXISTS (SELECT 1 FROM public.api_gateway_requests g JOIN public.api_routes r ON r.id = g.route_id
-          WHERE (g.outbound_call_id = v_record.id OR g.id = public.mapping_studio_try_uuid_v1(v_record.context->>'api_gateway_request_id')) AND r.policy#>>'{postprocess,mode}' = 'shipment_create_v1');
+        v_creates := NOT v_answered AND public.outbound_call_creates_shipment_v1(v_record.id);
         v_attempts := v_record.retry_count + 1;
         v_final := v_creates OR v_attempts >= GREATEST(v_record.max_retries, 2);
         SELECT p.value INTO v_policy FROM public.resolve_settings_row_from_context('outbound_retry_policy',
@@ -530,7 +878,7 @@ BEGIN
             retry_count = v_attempts,
             lease_expires_at = CASE WHEN v_answered AND NOT v_final THEN now() + make_interval(secs => COALESCE(v_wait, 0)) END,
             edge_lease_token = NULL,
-            error_message = CASE WHEN v_creates THEN 'shipment_creation_unknown: the provider may have created this shipment; check with the provider before sending it again'
+            error_message = CASE WHEN v_creates THEN public.shipment_creation_unknown_v1()
                 WHEN v_final AND v_answered THEN format('answer_not_processed: the provider answered, but the answer could not be processed in %s attempts', v_attempts)
                 WHEN v_final THEN format('no_result_reported: no result was stored for this call after %s attempts', v_attempts) ELSE error_message END,
             completed_at = CASE WHEN v_final THEN now() ELSE completed_at END,
@@ -575,7 +923,7 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB) TO service_role;
+REVOKE ALL ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB), public.outbound_call_creates_shipment_v1(UUID), public.shipment_creation_unknown_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB), public.outbound_call_creates_shipment_v1(UUID), public.shipment_creation_unknown_v1() TO service_role;
 
 COMMIT;

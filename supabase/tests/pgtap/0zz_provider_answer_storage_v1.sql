@@ -16,8 +16,9 @@ SET LOCAL session_replication_role = replica;
 INSERT INTO shipments (id, organization_id, client_id, tracking_number, status, service_type) SELECT shipment, org, client, tracking, 'created', 'delivery' FROM f;
 SET LOCAL session_replication_role = origin;
 
--- A call to a provider in the place where its workflow makes it.
-CREATE TEMP TABLE kinds AS
+-- A call to a provider in the place where its workflow makes it. A test database can hold more routes and templates than the
+-- shipped ones, so each kind takes one.
+CREATE TEMP TABLE kinds AS SELECT DISTINCT ON (kind) * FROM (
 SELECT 'cancellation' AS kind, r.id AS route, r.provider_id AS provider, '{}'::jsonb AS body, '{}'::jsonb AS answer, jsonb_build_object('api_gateway_path_params', jsonb_build_object('shipmentId', tracking)) AS context, 'api_gateway_shipment_cancel_default_v1' AS workflow, 'api_gateway_dispatch_outbound' AS step
   FROM f, api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_cancel_v1'
 UNION ALL
@@ -27,7 +28,8 @@ SELECT 'new shipment', r.id, r.provider_id, '{"pkg": {"receiverName": "Receiver"
 UNION ALL
 SELECT 'geocoding', NULL, t.provider_id, '{}', '{"items": [{"title": "X", "resultType": "houseNumber", "address": {"label": "X", "countryCode": "SAU", "city": "Riyadh"}, "position": {"lat": 24.7, "lng": 46.7}, "scoring": {"queryScore": 0.98, "fieldScore": {"city": 1}}}]}',
        jsonb_build_object('operation_template_id', t.id, 'operation_name', t.operation_name, 'address_id', address), 'workflow_geocoding_standard', 'provider_dispatch'
-  FROM f, operation_templates t WHERE t.operation_name = 'geocoding_here_forward_v1';
+  FROM f, operation_templates t JOIN providers p ON p.id = t.provider_id WHERE t.operation_name = 'geocoding_here_forward_v1' AND p.name = 'here_geocoding'
+) shipped ORDER BY kind, route, provider;
 SELECT set_eq('SELECT kind FROM kinds', ARRAY['cancellation', 'new shipment', 'geocoding'], 'the shipped configuration has all three kinds of calls');
 
 CREATE FUNCTION pg_temp.make_call(p_kind TEXT, p_limit INT) RETURNS UUID LANGUAGE plpgsql AS $$
@@ -89,7 +91,7 @@ $$;
 
 -- The other kinds of calls: a change of a shipment, a message, an update to a client and a label.
 CREATE TEMP TABLE simple AS SELECT s.*, gen_random_uuid() AS id, gen_random_uuid() AS token FROM (
-  SELECT 'change of a shipment' AS kind, 'provider_api' AS call_type, r.provider_id AS target, r.id AS route, '{}'::jsonb AS answer FROM api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_update_v1'
+  (SELECT 'change of a shipment' AS kind, 'provider_api' AS call_type, r.provider_id AS target, r.id AS route, '{}'::jsonb AS answer FROM api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_update_v1' ORDER BY r.id LIMIT 1)
   UNION ALL SELECT m.kind, m.call_type, CASE WHEN m.call_type <> 'client_webhook' THEN (SELECT id FROM providers ORDER BY id LIMIT 1) END, NULL, m.answer FROM (VALUES ('WhatsApp message', 'comms_whatsapp', '{"messages": [{"id": "wamid.1"}]}'::jsonb), ('SMS', 'comms_sms', '{"id": "1"}'), ('email', 'comms_email', '{"id": "1"}'), ('update to a client', 'client_webhook', '{}'), ('label', 'provider_api', '{"ok": true}')) AS m(kind, call_type, answer)) s;
 CREATE TEMP TABLE requests AS SELECT id AS call, gen_random_uuid() AS id FROM simple WHERE route IS NOT NULL;
 INSERT INTO api_gateway_requests (id, organization_id, client_id, sender_id, source_id, correlation_id, route_id, method, path, request_headers, request_body, received_at) SELECT q.id, org, client, sender, source, gen_random_uuid(), s.route, 'PUT', '/x', '{}', '{}', now() FROM requests q JOIN simple s ON s.id = q.call, f;
@@ -156,6 +158,39 @@ SELECT is(pg_temp.round(id, NULL), 'nothing reported', what || ': nobody reports
 SELECT is(concat_ws(' ', o.status, s.step_status, o.error_message), 'permanently_failed failed shipment_creation_unknown: the provider may have created this shipment; check with the provider before sending it again', what || ': the call and its workflow step have failed and say why') FROM unsure JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
 SELECT is(pg_temp.round(id, NULL), 'not sent', what || ': it does not go out again') FROM unsure;
 SELECT is((SELECT count(*)::int FROM outbound_calls n JOIN workflow_run_steps w ON w.id = n.workflow_run_step_id WHERE w.workflow_run_id = s.workflow_run_id), 1, what || ': and its workflow makes no second call') FROM unsure JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
+-- The same after a reported failure. Only a proof that nothing was sent, or a refusal by the provider itself, sends it again.
+CREATE FUNCTION pg_temp.failed(p_kind TEXT, p_code INT, p_body JSONB) RETURNS UUID LANGUAGE plpgsql AS $$
+DECLARE v_call UUID := pg_temp.make_call(p_kind, 3); v_token UUID; v_result TEXT;
+BEGIN
+  SELECT lease_token INTO v_token FROM public.claim_edge_job_by_id_v1(v_call);
+  v_result := pg_temp.as_caller(format('SELECT api.mark_claimed_edge_job_failure_v1(%L, %L, %L, ''{}'', %L, ''the first error'', 5)', v_call, v_token, p_code, p_body));
+  IF v_result <> 'done' THEN RAISE EXCEPTION '%', v_result; END IF;
+  RETURN v_call;
+END;
+$$;
+CREATE TEMP TABLE failures AS SELECT x.*, pg_temp.failed(kind, code, body) AS id FROM (VALUES
+  ('new shipment', 0, '{"code": "request_not_sent"}'::jsonb, TRUE), ('new shipment', 429, NULL, TRUE), ('new shipment', 500, NULL, TRUE), ('new shipment', 503, NULL, TRUE),
+  ('new shipment', 0, '{"code": "request_outcome_unknown"}', FALSE), ('new shipment', 0, NULL, FALSE), ('new shipment', 502, NULL, FALSE), ('new shipment', 504, '{"code": "request_not_sent"}', FALSE), ('new shipment', 520, NULL, FALSE), ('new shipment', 524, NULL, FALSE),
+  ('cancellation', 0, '{"code": "request_outcome_unknown"}', TRUE), ('cancellation', 504, NULL, TRUE), ('geocoding', 0, NULL, TRUE)) AS x(kind, code, body, again);
+SELECT is(concat_ws(' ', o.status, o.retry_count, s.step_status, o.error_message), CASE WHEN x.again THEN 'failed 1 in_progress the first error' ELSE 'permanently_failed 1 failed shipment_creation_unknown: the provider may have created this shipment; check with the provider before sending it again' END,
+  format('%s, status %s %s: %s', x.kind, x.code, x.body->>'code', CASE WHEN x.again THEN 'goes out again later' ELSE 'has failed and does not go out again' END)) FROM failures x JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
+SELECT is((SELECT d.decision_inputs->>'retry_reason' || ', ' || (d.decision_inputs->>'error') FROM decision_log d WHERE d.resource_id = x.id AND d.decision_point = 'http_execution'), 'shipment_creation_unknown, the first error', 'the decision log keeps the first error') FROM failures x WHERE NOT x.again AND x.code = 502;
+-- After the check with the provider the order can be sent as a new request.
+INSERT INTO kinds SELECT 'order sent again', route, provider, jsonb_set(body, '{pkg,invoiceNumber}', '"PA-2"'), answer || jsonb_build_object('id', 12345653, 'barcode', (SELECT tracking FROM f) || '-AGAIN'), context, workflow, step FROM kinds WHERE kind = 'new shipment';
+CREATE TEMP TABLE again AS SELECT pg_temp.failed('order sent again', 0, NULL) AS first;
+INSERT INTO users (id, organization_id, email, full_name, user_type, status, access_scope_type) SELECT person, org, person || '@example.invalid', 'Operator', 'ops_admin', 'active', 'tenant' FROM f, (SELECT gen_random_uuid() AS person) p;
+CREATE FUNCTION pg_temp.seen(p_call UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_run UUID := (SELECT s.workflow_run_id FROM public.outbound_calls o JOIN public.workflow_run_steps s ON s.id = o.workflow_run_step_id WHERE o.id = p_call); v_seen TEXT;
+BEGIN
+  PERFORM set_config('request.jwt.claims', (SELECT jsonb_build_object('sub', id, 'role', 'authenticated', 'aal', 'aal2')::text FROM public.users JOIN pg_temp.f ON organization_id = org WHERE full_name = 'Operator'), TRUE), set_config('role', 'authenticated', TRUE);
+  SELECT workflow_status || ' ' || split_part(failure_reason, ':', 1) INTO v_seen FROM api.workflow_runs WHERE id = v_run;
+  PERFORM set_config('role', 'none', TRUE), set_config('request.jwt.claims', '', TRUE);
+  RETURN v_seen;
+END;
+$$;
+SELECT is(pg_temp.seen(first), 'failed shipment_creation_unknown', 'an operator sees the failed order and why in the workflow runs') FROM again;
+SELECT is(pg_temp.round(pg_temp.make_call('order sent again', 3), answer), 'done', 'an order that ended as unknown can be sent as a new request') FROM kinds, again WHERE kind = 'order sent again';
+SELECT is((SELECT count(*)::int FROM shipments s, f WHERE s.client_id = f.client AND s.tracking_number = f.tracking || '-AGAIN'), 1, 'and its shipment exists here once');
 CREATE TEMP TABLE late AS SELECT pg_temp.make_call('geocoding', 1) AS id;
 SELECT is(pg_temp.round(id, NULL), 'nothing reported', 'a worker stops before it reports') FROM late;
 SELECT is(o.status || ' ' || o.retry_count, 'pending_edge 1', 'one lost round does not end a call, also with a limit of one') FROM outbound_calls o JOIN late USING (id);
@@ -189,6 +224,6 @@ SELECT is(pg_temp.later(id), 'completed 1 200 {"confirmed": true}', 'when the pr
 SELECT is((SELECT status FROM shipments JOIN f ON shipments.id = f.shipment), 'cancelled', 'and the shipment is canceled');
 SELECT ok(NOT context ? 'answer_not_processed', 'nothing is left to do') FROM outbound_calls JOIN kept USING (id);
 
-SELECT ok(NOT has_function_privilege(r, 'public.signed_in_service_v1()', 'EXECUTE'), r || ' cannot call signed_in_service_v1') FROM unnest(ARRAY['anon', 'authenticated']) r;
+SELECT ok(NOT has_function_privilege(r, fn, 'EXECUTE'), r || ' cannot call ' || fn) FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.signed_in_service_v1()', 'public.provider_answer_setting_allowed_v1(text, jsonb, jsonb)', 'public.outbound_call_creates_shipment_v1(uuid)', 'public.shipment_creation_unknown_v1()']) fn;
 SELECT * FROM finish();
 ROLLBACK;

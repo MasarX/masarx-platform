@@ -321,6 +321,7 @@ const runFetch = async (
   payload: CallRequest,
   egressEnvelope: EgressPolicyEnvelope | null,
   isRenderer: boolean,
+  transmission: { possible: boolean },
 ): Promise<CallResponse> => {
   if (!payload.url) throw new Error("Missing url");
   const method = (payload.method ?? "POST").toUpperCase() as HttpMethod;
@@ -360,6 +361,7 @@ const runFetch = async (
     guardedFetch: GUARDED_EGRESS_PROXY_URL || GUARDED_EGRESS_PROXY_USERNAME || GUARDED_EGRESS_PROXY_PASSWORD
       ? guardedProxyFetch
       : undefined,
+    transmission,
   }) as CallResponse;
 };
 
@@ -435,6 +437,7 @@ const executeClaimedJob = async (
 
   let callResult: CallResponse;
   let dispatchError: string | undefined;
+  const transmission = { possible: false };
   let leaseRenewedAt: number | null = null;
   const isRenderer = typeof dispatch.renderer_credential_ref === "string";
   const isSensitiveMessage = dispatch.sensitive_recipient_message === true;
@@ -468,7 +471,7 @@ const executeClaimedJob = async (
       : mergedDispatch;
     callResult = await runFetch(sendDispatch, isSensitiveMessage && egressEnvelope
       ? { ...egressEnvelope, policy: { ...egressEnvelope.policy, follow_redirects: false } }
-      : egressEnvelope, isRenderer);
+      : egressEnvelope, isRenderer, transmission);
     // A provider can echo the message in any response field.
     if (isSensitiveMessage) {
       callResult = {
@@ -555,7 +558,10 @@ const executeClaimedJob = async (
       p_lease_token: leaseToken,
       p_status_code: callResult.status,
       p_headers: callResult.headers,
-      p_body: callResult.body,
+      // Without an answer the database must know whether the target can have the request, before it sends it again.
+      p_body: dispatchError === undefined || isRenderer || isSensitiveMessage
+        ? callResult.body
+        : { code: transmission.possible ? "request_outcome_unknown" : "request_not_sent" },
       p_error: dispatchError ?? callResult.error ?? `HTTP ${callResult.status}`,
       p_latency_ms: callResult.latency_ms,
     });

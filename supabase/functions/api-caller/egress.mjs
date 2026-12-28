@@ -305,6 +305,11 @@ const resolveCiSimulatedProvider = (settings) => {
   return new URL("/functions/v1/ci-provider-simulator", stackUrl);
 };
 
+// The Edge runtime names the phase in which a request failed. "Connect" covers the name lookup, the connection, a proxy tunnel
+// and the TLS handshake, so no byte of the request was sent. Every other failure can mean that the target has the request.
+export const failedBeforeSending = (error) => error?.failedBeforeSending === true ||
+  /^error sending request for url \(\S*\): client error \(Connect\)/.test(String(error?.message ?? ""));
+
 export const executeBoundedEgress = async ({
   url,
   method,
@@ -322,6 +327,8 @@ export const executeBoundedEgress = async ({
   now = () => performance.now(),
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  // Tells the caller, also after an error, whether the target can have received the request.
+  transmission = { possible: false },
 }) => {
   const localRendererUrl = localRendererEndpoint ? new URL(localRendererEndpoint) : null;
   const isLocalRenderer = localRendererUrl?.protocol === "http:" && localRendererUrl.href === url;
@@ -385,13 +392,21 @@ export const executeBoundedEgress = async ({
         // shortcut: fetch resolves again after validation, use a peer-pinning client when Edge supports one.
         console.warn("egress_proxy_bypassed_dev");
       }
-      const response = await fetchImpl((localEndpoint ?? currentUrl).href, {
-        method: currentMethod,
-        headers: headersToRecord(currentHeaders),
-        body: currentMethod === "GET" || currentMethod === "HEAD" ? undefined : currentBody,
-        redirect: "manual",
-        signal: controller.signal,
-      });
+      const sentBefore = transmission.possible;
+      transmission.possible = true;
+      let response;
+      try {
+        response = await fetchImpl((localEndpoint ?? currentUrl).href, {
+          method: currentMethod,
+          headers: headersToRecord(currentHeaders),
+          body: currentMethod === "GET" || currentMethod === "HEAD" ? undefined : currentBody,
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      } catch (error) {
+        transmission.possible = sentBefore || !failedBeforeSending(error);
+        throw error;
+      }
 
       const location = response.headers.get("location");
       if (localEndpoint || bypassProxy || !policy.followRedirects || !location || !REDIRECT_STATUSES.has(response.status)) {
