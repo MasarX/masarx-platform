@@ -354,3 +354,21 @@ test.each(["/.//untrusted.example.test", "/safe/..//untrusted.example.test"])(
     }
   },
 );
+
+test("auth callback and sign-out responses prohibit caching and strip referrer on redirects", async () => {
+  const callbackOk = await handleAuthCallback(requestFor("/auth/callback?code=synthetic-code&next=/home"));
+  const callbackErr = await handleAuthCallback(requestFor("/auth/callback?error=access_denied"));
+  const signOutOk = await handleSignOut(
+    requestFor("/auth/sign-out", { headers: { "sec-fetch-site": "same-origin" } }),
+  );
+  const signOutBlocked = await handleSignOut(
+    requestFor("/auth/sign-out", { headers: { "sec-fetch-site": "cross-site" } }),
+  );
+
+  for (const response of [callbackOk, callbackErr, signOutOk]) {
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  }
+  expect(signOutBlocked.status).toBe(403);
+  expect(signOutBlocked.headers.get("cache-control")).toBe("no-store");
+});

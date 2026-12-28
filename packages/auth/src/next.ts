@@ -101,7 +101,11 @@ function redirectWithinApp(target: URL) {
   const pathname = `/${target.pathname.replace(/^\/+/, "")}`;
   return new NextResponse(null, {
     status: 307,
-    headers: { location: `${pathname}${target.search}${target.hash}` },
+    headers: {
+      location: `${pathname}${target.search}${target.hash}`,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    },
   });
 }
 
@@ -186,7 +190,7 @@ export async function handleSignOut(request: Request, options: SignOutOptions = 
   if (!trustedRequest.ok) {
     const response = NextResponse.json(
       { error: trustedRequest.message, code: trustedRequest.code },
-      { status: trustedRequest.status }
+      { status: trustedRequest.status, headers: { "cache-control": "no-store" } }
     );
     response.headers.set(REQUEST_ID_HEADER, requestId);
     reportAuthServerEvent(logId, "auth.sign_out.blocked.untrusted_request");
