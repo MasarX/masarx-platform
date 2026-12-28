@@ -75,6 +75,7 @@ async function checkReplayArtifact(temp) {
   await assert.rejects(verifyReplayArtifact(directory, binding, tamperedDigest), { code: 'ENOENT', path: archive });
   assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'workflow_dispatch', DATABASE_REPLAY_REQUESTED: 'true' }), true);
   assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'workflow_call', DATABASE_REPLAY_REQUESTED: 'true' }), true);
+  assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'pull_request', DATABASE_REPLAY_REQUESTED: 'true' }), true);
   assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'merge_group', DATABASE_REPLAY_REQUESTED: 'true' }), false);
   assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'workflow_dispatch', DATABASE_REPLAY_REQUESTED: 'false' }), false);
   assert.equal(isReplayRequested({ DATABASE_REPLAY_REQUESTED: 'true' }), false);

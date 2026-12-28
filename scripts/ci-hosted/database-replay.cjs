@@ -15,7 +15,7 @@ const imagePattern = /^sha256:[a-f0-9]{64}$/;
 const rendererPlaceholder = 'EXAMPLE_PASSWORD';
 
 function isReplayRequested(env = process.env) {
-  return ['workflow_dispatch', 'workflow_call'].includes(env?.GITHUB_EVENT_NAME)
+  return ['pull_request', 'workflow_dispatch', 'workflow_call'].includes(env?.GITHUB_EVENT_NAME)
     && env?.DATABASE_REPLAY_REQUESTED === 'true';
 }
 
