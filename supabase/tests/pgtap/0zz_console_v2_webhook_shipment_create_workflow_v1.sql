@@ -243,7 +243,7 @@ BEGIN
     v_template_version,
     'webhook',
     'in_progress',
-    jsonb_build_object('webhook_id', v_webhook_id)
+    jsonb_build_object('webhook_id', v_webhook_id, 'organization_id', (SELECT organization_id FROM public.webhook_sources WHERE id = v_source_id))
   );
 
   PERFORM set_config('app.workflow_run_id', v_run_id::TEXT, true);
@@ -341,6 +341,7 @@ BEGIN
     'completed',
     jsonb_build_object(
       'webhook_id', v_webhook_id,
+      'organization_id', (SELECT organization_id FROM public.webhook_sources WHERE id = v_source_id),
       'canonical_intent', 'shipment.create',
       'correlation_id', '77770000-0000-4000-8000-000000770247'
     )
