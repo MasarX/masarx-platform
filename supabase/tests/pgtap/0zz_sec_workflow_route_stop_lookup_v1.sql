@@ -53,6 +53,9 @@ BEGIN
   v_run := (api.ui_start_workflow_run_v1(pg_temp.i('tpl_a'), jsonb_build_object('n', gen_random_uuid()))->>'workflow_run_id')::uuid;
   RESET ROLE;
   PERFORM pg_temp.act(NULL);
+  -- A decision of this organization names the run in its review.
+  UPDATE public.tasks SET metadata = metadata || jsonb_build_object('resolution_workflow_run_id', v_run, 'resolution_action', p_values->>'resolution_action', 'resolution_status', 'scheduled')
+   WHERE id = (p_values->>'dispatch_exception_review_task_id')::uuid AND organization_id = pg_temp.i('org_a');
   PERFORM public.progress_workflow_run(v_run);
   PERFORM public.progress_workflow_run(v_run);
   -- Ids of this run and of the record say nothing about whether the record was found.
