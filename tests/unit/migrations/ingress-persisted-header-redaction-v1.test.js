@@ -524,7 +524,28 @@ describe('ingress persisted header and query redaction migration', () => {
       assertRegistered();
     };
     expect(() => discoverWithExpandedSensitiveNames(sql)).not.toThrow();
-    expect(() => discoverWithExpandedSensitiveNames(`${sql}\n${laterMigrations.join('\n')}`)).not.toThrow();
+    const sqlRegistry = parseRegistry(sql);
+    // The migration is checked above. Parse each live or synthetic writer in
+    // its own language context, without prepending SQL to JavaScript.
+    const discoverWriter = (source) => discoverWithExpandedSensitiveNames(source, {
+      preParsedRegistry: sqlRegistry,
+    });
+    // Scan each later migration on its own. Joined into one text, a single
+    // unicode escape sent all of them to the parser, which then lost its place
+    // in the SQL and missed the escaped call.
+    const discoverMigrations = (migrations) => migrations.forEach((source) => discoverWriter(source));
+    expect(() => discoverMigrations(laterMigrations)).not.toThrow();
+    // An odd backtick in one migration must not hide a call in the next one.
+    const earlierMigration = "-- a stray ` in a comment\nSELECT E' \\u00A0\\u2003';\n";
+    expect(() => discoverMigrations([earlierMigration])).not.toThrow();
+    for (const [hiddenWriter, expectedPath] of [
+      ["DO $$ client.from('api_gateway_replay_log').ins\\u0065rt({ replay_query: value }); $$;\n",
+        'api_gateway_replay_log.replay_query'],
+      ["DO $$ const payload = { context: { api_gateway: { replay_url: value } } }; client.fr\\u{6f}m('workflow_runs').upd\\u0061te(payload); $$;\n",
+        'workflow_runs.context.api_gateway.replay_url'],
+    ]) {
+      expect(() => discoverMigrations([earlierMigration, hiddenWriter])).toThrow(expectedPath);
+    }
     // Earlier migrations are immutable execution history: this migration's
     // registry, trigger installation, and backfill reconcile their final
     // schema. Scan live writers here; later migrations are scanned above.
@@ -542,12 +563,6 @@ describe('ingress persisted header and query redaction migration', () => {
       .split(/\r?\n/)
       .filter((name) => name && /\.(?:js|cjs|mjs|ts|tsx|sql|yml|yaml)$/i.test(name));
     const repositoryWriters = [...new Set([...trackedWriters, ...untrackedWriters])];
-    const sqlRegistry = parseRegistry(sql);
-    // The migration is checked above. Parse each live or synthetic writer in
-    // its own language context, without prepending SQL to JavaScript.
-    const discoverWriter = (source) => discoverWithExpandedSensitiveNames(source, {
-      preParsedRegistry: sqlRegistry,
-    });
     for (const writerPath of repositoryWriters) {
       const writerSource = fs.readFileSync(path.join(process.cwd(), writerPath), 'utf8');
       expect(() => discoverWriter(writerSource)).not.toThrow();
