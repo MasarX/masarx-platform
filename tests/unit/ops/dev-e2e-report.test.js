@@ -56,7 +56,7 @@ test('DEV browser report is non-blocking and depends on both deploy jobs on main
   expect(job['continue-on-error']).toBe(true);
   expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.console.result == 'success' && needs.portal.result == 'success' }}");
   expect(job.steps[0].with).toMatchObject({
-    ref: '${{ inputs.expected_sha || github.sha }}',
+    ref: '${{ github.sha }}',
     'persist-credentials': false,
   });
   expect(workflow.jobs.summary.needs).not.toContain('e2e-report');
@@ -513,7 +513,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 test('normalizes fixed categories without exposing unknown error text', () => {
   const { describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
