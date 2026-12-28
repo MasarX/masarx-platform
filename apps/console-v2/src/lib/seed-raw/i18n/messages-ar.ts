@@ -1,6 +1,5 @@
-// Every Arabic message. The first render waits for the whole language, so it is one download.
+// Every Arabic message. Areas load in parallel so the catalog does not become one monolithic chunk.
 export { ar as base } from './ar';
 export const areas = import.meta.glob<Record<string, unknown>>('./areas/ar/*.ts', {
-  eager: true,
   import: 'default',
 });

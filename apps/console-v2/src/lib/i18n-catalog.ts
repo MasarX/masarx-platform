@@ -32,7 +32,13 @@ function mergeArea(target: Catalog, area: Catalog, source: string, path = ''): v
 async function buildCatalog(locale: Locale): Promise<Catalog> {
   const { base, areas } = await messages[locale]();
   const catalog: Catalog = structuredClone(base);
-  for (const [source, area] of Object.entries(areas)) mergeArea(catalog, area, source);
+  // Keep each area as its own async chunk. Promise.all preserves the existing
+  // complete-catalog contract while allowing the browser to fetch independent
+  // areas concurrently instead of waiting on one monolithic language file.
+  const loadedAreas = await Promise.all(
+    Object.entries(areas).map(async ([source, loadArea]) => [source, await loadArea()] as const),
+  );
+  for (const [source, area] of loadedAreas) mergeArea(catalog, area, source);
   return catalog;
 }
 
