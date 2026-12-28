@@ -81,6 +81,9 @@ const context = {
   tested_sha: 'c'.repeat(40), workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
   workflow_sha: 'c'.repeat(40), run_id: '123', run_attempt: '1', producer_job: 'ci-gate', leg: '',
 };
+// GitHub always provides this in CI. Keep local contract fixtures explicit so
+// provenance checks fail closed when the environment is absent.
+process.env.GITHUB_RUN_ATTEMPT ||= context.run_attempt;
 
 function digest(values) {
   return { count: values.length, digest: createHash('sha256').update(JSON.stringify(values.sort())).digest('hex') };
@@ -169,6 +172,15 @@ test('accepts only same-run prior-attempt pgTAP artifacts for a partial PR rerun
   assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-999-1/pgtap.json', options), false);
   assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-0/pgtap.json', options), false);
   assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-1/pgtap.json', { ...options, allow: false }), false);
+  assert.equal(isReusedDatabaseArtifact('evil/pgtap-summary-3-123-1/pgtap.json', options), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-01/pgtap.json', options), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-1.0/pgtap.json', options), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-1/pgtap.json', {
+    ...options, provenance: { run_attempt: '2' },
+  }), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-2/pgtap.json', {
+    ...options, currentAttempt: 3, provenance: { run_attempt: '2' },
+  }), true);
 });
 
 test('allows prior non-database partition evidence only under the explicit PR rerun policy', () => {
@@ -176,12 +188,15 @@ test('allows prior non-database partition evidence only under the explicit PR re
     ALLOW_REUSED_DATABASE_ATTEMPT: process.env.ALLOW_REUSED_DATABASE_ATTEMPT,
     GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME,
     DATABASE_REQUESTED: process.env.DATABASE_REQUESTED,
+    GITHUB_RUN_ATTEMPT: process.env.GITHUB_RUN_ATTEMPT,
   };
   process.env.ALLOW_REUSED_DATABASE_ATTEMPT = 'true';
   process.env.GITHUB_EVENT_NAME = 'pull_request';
   process.env.DATABASE_REQUESTED = 'true';
+  process.env.GITHUB_RUN_ATTEMPT = '2';
   try {
-    assert.equal(provenanceMatches({ ...context, run_attempt: '1' }, { ...context, run_attempt: '2' }), true);
+    assert.equal(provenanceMatches({ ...context, run_attempt: '1', producer_job: 'unit' },
+      { ...context, run_attempt: '2', producer_job: 'unit' }), true);
     assert.equal(provenanceMatches({ ...context, run_attempt: '1', producer_job: 'database-pgtap' },
       { ...context, run_attempt: '2', producer_job: 'database-pgtap' }), false);
   } finally {
@@ -189,6 +204,19 @@ test('allows prior non-database partition evidence only under the explicit PR re
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test('fails closed when the active attempt is missing or invalid', () => {
+  const previous = process.env.GITHUB_RUN_ATTEMPT;
+  delete process.env.GITHUB_RUN_ATTEMPT;
+  try {
+    assert.equal(provenanceMatches(context, context), false);
+    assert.equal(provenanceMatches(context, context, { latestAttempt: '0' }), false);
+    assert.equal(provenanceMatches(context, context, { latestAttempt: 'not-an-attempt' }), false);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+    else process.env.GITHUB_RUN_ATTEMPT = previous;
   }
 });
 
@@ -247,7 +275,7 @@ test('the protected PR gate requires consolidated Unit reports on leg 1 and reje
       provenance: { ...context, producer_job: 'append-only' }, unitFiles: null, vitest: false,
     }) };
     return spawnSync(process.execPath, [require.resolve('./test-selection-guard.cjs'), '--verify-pr'], {
-      encoding: 'utf8', timeout: 5000, env: { GATE_PROVENANCE: JSON.stringify(context),
+      encoding: 'utf8', timeout: 5000, env: { ...process.env, GITHUB_RUN_ATTEMPT: '1', GATE_PROVENANCE: JSON.stringify(context),
         SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(unit), UI_SHARDS: '{}' },
     });
   }
@@ -451,7 +479,7 @@ test('consolidated Unit runner executes both logical partitions on leg 1 and pas
   };
   const gate = spawnSync(process.execPath, [require.resolve('./test-selection-guard.cjs'), '--verify-pr'], {
     encoding: 'utf8', timeout: 5000,
-    env: { GATE_PROVENANCE: JSON.stringify(context), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(unitOutputs), UI_SHARDS: '{}' },
+    env: { ...process.env, GITHUB_RUN_ATTEMPT: '1', GATE_PROVENANCE: JSON.stringify(context), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(unitOutputs), UI_SHARDS: '{}' },
   });
   assert.equal(gate.status, 0, gate.stderr);
 });

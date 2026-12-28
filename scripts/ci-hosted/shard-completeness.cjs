@@ -15,9 +15,8 @@ function provenanceMatches(actual, expected, { latestAttempt = process.env.GITHU
   const { run_attempt: expectedAttempt, ...expectedRest } = expected;
   if (!isDeepStrictEqual(actualRest, expectedRest)) return false;
   if (!validRunAttempt(actualAttempt) || !validRunAttempt(expectedAttempt)) return false;
-  if (latestAttempt !== undefined && !validRunAttempt(latestAttempt)) return false;
-  if (latestAttempt !== undefined &&
-      (BigInt(expectedAttempt) > BigInt(latestAttempt) || BigInt(actualAttempt) > BigInt(latestAttempt))) return false;
+  if (!validRunAttempt(latestAttempt)) return false;
+  if (BigInt(expectedAttempt) > BigInt(latestAttempt) || BigInt(actualAttempt) > BigInt(latestAttempt)) return false;
   if (String(actualAttempt) === String(expectedAttempt)) return true;
   if (BigInt(actualAttempt) > BigInt(expectedAttempt)) return true;
   // A partial database PR rerun can reuse successful non-database evidence
@@ -26,7 +25,7 @@ function provenanceMatches(actual, expected, { latestAttempt = process.env.GITHU
   return process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true'
     && process.env.GITHUB_EVENT_NAME === 'pull_request'
     && process.env.DATABASE_REQUESTED === 'true'
-    && !['database-build', 'database-pgtap'].includes(actualRest.producer_job)
+    && ['append-only', 'unit', 'ui'].includes(actualRest.producer_job)
     && BigInt(actualAttempt) < BigInt(expectedAttempt);
 }
 

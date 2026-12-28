@@ -1647,6 +1647,7 @@ jobs:
           UI_SHARD_COUNT: ${{ needs.ui.outputs.shard_count }}
           UI_INVENTORY: ${{ needs.unit.outputs.ui_inventory }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+          ALLOW_REUSED_DATABASE_ATTEMPT: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
         run: |
           node - <<'NODE'
           const { GITHUB_RUN_ID: run, CI_EXPECTED_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
@@ -1670,8 +1671,8 @@ jobs:
             // evidence. Database producers remain bound to the current attempt.
             const reusable = process.env.GITHUB_EVENT_NAME === 'pull_request'
               && process.env.DATABASE_REQUESTED === 'true'
-              && BigInt(actualAttempt) === 1n && BigInt(expectedAttempt) > 1n
-              && !['database-build', 'database-pgtap'].includes(actualRest.producer_job);
+              && BigInt(actualAttempt) < BigInt(expectedAttempt)
+              && ['append-only', 'unit', 'ui'].includes(actualRest.producer_job);
             return reusable || BigInt(actualAttempt) > BigInt(expectedAttempt);
           };
           const context = JSON.parse(process.env.GATE_PROVENANCE);
@@ -1801,6 +1802,7 @@ jobs:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+          ALLOW_REUSED_DATABASE_ATTEMPT: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
         run: node scripts/ci-hosted/test-selection-guard.cjs --verify-pr
       - name: Check out trusted database policy and evaluator
         id: database-policy

@@ -10,13 +10,17 @@ const { validWall } = require('./file-cost.cjs');
 const { verifyShardPartition } = require('./shard-completeness.cjs');
 
 const PGTAP_SHARD_COUNT = 6;
-function isReusedDatabaseArtifact(file, { artifact, runId, currentAttempt, allow = false } = {}) {
+function isReusedDatabaseArtifact(file, { artifact, runId, currentAttempt, allow = false, provenance } = {}) {
   if (!allow || !artifact || !runId || !Number.isSafeInteger(currentAttempt) || currentAttempt < 2) return false;
   const producerDir = path.basename(path.dirname(file));
   const prefix = `${artifact}-${runId}-`;
   if (!producerDir.startsWith(prefix)) return false;
-  const reusedAttempt = Number(producerDir.slice(prefix.length));
-  return Number.isSafeInteger(reusedAttempt) && reusedAttempt >= 1 && reusedAttempt < currentAttempt;
+  if (path.dirname(file) !== producerDir) return false;
+  const reusedAttemptText = producerDir.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(reusedAttemptText)) return false;
+  const reusedAttempt = Number(reusedAttemptText);
+  if (!Number.isSafeInteger(reusedAttempt) || reusedAttempt >= currentAttempt) return false;
+  return !provenance || provenance.run_attempt === reusedAttemptText;
 }
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
@@ -30,10 +34,11 @@ function databaseResult(build, shards, inventory, env = process.env, entries = [
     // A partial PR rerun may reuse a successful database artifact from attempt 1.
     // Keep the producer, run, SHA, workflow, and leg bound while allowing only
     // the attempt field to remain at the original attempt.
-    if (env.ALLOW_REUSED_DATABASE_ATTEMPT !== 'true' || !actual || actual.run_attempt !== '1') return false;
+    if (env.ALLOW_REUSED_DATABASE_ATTEMPT !== 'true' || !actual) return false;
     const { run_attempt: _actualAttempt, ...actualRest } = actual;
     const { run_attempt: _expectedAttempt, ...expectedRest } = expected;
-    return isDeepStrictEqual(actualRest, expectedRest);
+    if (!/^[1-9]\d*$/.test(_actualAttempt) || !/^[1-9]\d*$/.test(_expectedAttempt)) return false;
+    return BigInt(_actualAttempt) < BigInt(_expectedAttempt) && isDeepStrictEqual(actualRest, expectedRest);
   };
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
     && context.tested_sha === expectedSha && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
@@ -145,6 +150,7 @@ function main() {
         runId: process.env.GITHUB_RUN_ID,
         currentAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
         allow: process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true',
+        provenance: row?.provenance,
       });
       if (!flat && file !== path.join(artifact + '-' + suffix, name) && !reused) {
         errors.push(`Invalid report artifact: ${file}`);

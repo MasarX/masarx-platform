@@ -186,6 +186,7 @@ describe('public CI workflow contract', () => {
       SELECTOR: '${{ toJSON(needs.append-only.outputs) }}',
       UNIT_SHARDS: '${{ toJSON(needs.unit.outputs) }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
+      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
   });
 
@@ -554,6 +555,7 @@ describe('public CI workflow contract', () => {
       UI_SHARD_COUNT: '${{ needs.ui.outputs.shard_count }}',
       UI_INVENTORY: '${{ needs.unit.outputs.ui_inventory }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
+      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
     const aggregate = gate.steps.at(-1);
     expect(aggregate.if).toBe("${{ always() && steps.database-inputs.outcome == 'success' }}");
