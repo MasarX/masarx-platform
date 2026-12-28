@@ -226,7 +226,7 @@
     "exceljs": "^4.4.0",
     "jszip": "3.10.2",
     "leaflet": "^1.9.4",
-    "postgres": "3.4.9",
+    "postgres": "4.3.0",
     "react-day-picker": "^10.0.2"
   },
   "overrides": {
