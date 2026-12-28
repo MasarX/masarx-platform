@@ -30,7 +30,8 @@ INSERT INTO public.location_pings(organization_id, actor_user_id, coordinates, c
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', CASE WHEN p_user IS NULL THEN '{}'
     ELSE jsonb_build_object('sub', p_user, 'role', 'authenticated')::text END, TRUE),
-    set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', '', TRUE);
+    set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), TRUE),
+    set_config('request.jwt.claim.role', CASE WHEN p_user IS NULL THEN '' ELSE 'authenticated' END, TRUE);
 $$;
 -- Visible fixture pings, by label.
 CREATE FUNCTION pg_temp.seen() RETURNS text LANGUAGE sql VOLATILE AS $$
