@@ -5,14 +5,16 @@
 --     context, the settings or the input of the step. The key does not matter, because a step can read an id from any
 --     path. An owner other than the organization of the run fails the run. Records of the platform organization are
 --     shared, an unknown id is left to the step, and a run of the platform may serve one organization;
---   * a document that came from outside may carry ids of its sender. The steps that look up what it names inside their own
---     organization skip it. The geocoding and label steps check only the ids that they take from it. Any other step,
---     and any step added later, checks all of it;
+--   * a document that came from outside may carry ids of its sender, for example when a partner on this platform sends its
+--     own shipment id. Most steps forward the document, look up what it names inside their own organization, or read no id
+--     from it, so the engine leaves it to them. workflow_document_ids_v1 gives the geocoding and label steps only ids of
+--     the organization of the run, and any other id counts as absent. A step that is not in that list, and any step added
+--     later, checks the document too;
 --   * workflow_async_response_v1 answers "not completed" for a response that another organization's call received. The
 --     label steps and the output status read use it.
 --
 -- Bodies start from the live definitions. No signature, data or existing grant changes, so the prior release keeps
--- working. Effective grants: EXECUTE on the two new functions to their owner and service_role only.
+-- working. Effective grants: EXECUTE on the three new functions to their owner and service_role only.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
@@ -37,13 +39,20 @@ COMMENT ON FUNCTION public.workflow_async_response_v1(bigint, uuid) IS
 CREATE FUNCTION public.workflow_input_organizations_v1(p_input jsonb)
 RETURNS uuid[]
 LANGUAGE plpgsql
-STABLE
 SECURITY DEFINER
 SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
 DECLARE
   v_ids uuid[];
+  -- A waiting step can poll many times in one transaction. Look the same input of a step up once.
+  v_key text := concat(current_setting('app.workflow_run_step_id', true), ' ', md5(p_input::text), ' ');
+  v_known text := current_setting('masarx.workflow_input_owners', true);
+  v_owners uuid[];
 BEGIN
+  IF starts_with(v_known, v_key) THEN
+    RETURN substr(v_known, length(v_key) + 1)::uuid[];
+  END IF;
+
   -- Every notation that a cast to uuid accepts, in any string or key.
   SELECT array_agg(DISTINCT m[1]::uuid) INTO v_ids
     FROM regexp_matches(p_input::text, '[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}', 'gi') AS m;
@@ -56,7 +65,7 @@ BEGIN
     SELECT x.resource_id FROM public.manual_review_tasks x WHERE x.id = ANY (v_ids) AND x.resource_id IS NOT NULL
     UNION SELECT x.resource_id FROM public.tasks x WHERE x.id = ANY (v_ids) AND x.resource_id IS NOT NULL);
 
-  RETURN ARRAY(SELECT DISTINCT owner.organization_id FROM (
+  v_owners := ARRAY(SELECT DISTINCT owner.organization_id FROM (
     SELECT x.organization_id FROM public.addresses x WHERE x.id = ANY (v_ids)
     UNION ALL SELECT x.organization_id FROM public.alert_rules x WHERE x.id = ANY (v_ids)
     UNION ALL SELECT x.organization_id FROM public.alert_triggers x WHERE x.id = ANY (v_ids)
@@ -144,12 +153,49 @@ BEGIN
   ) AS owner
   WHERE owner.organization_id <> '00000000-0000-0000-0000-000000000000'
   ORDER BY 1);
+  PERFORM set_config('masarx.workflow_input_owners', v_key || v_owners::text, true);
+  RETURN v_owners;
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.workflow_input_organizations_v1(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.workflow_input_organizations_v1(jsonb) TO service_role;
 COMMENT ON FUNCTION public.workflow_input_organizations_v1(jsonb) IS
   'The organizations, other than the platform, that own the records whose ids appear in the input of a workflow step.';
+
+CREATE FUNCTION public.workflow_document_ids_v1(
+  p_run public.workflow_runs, OUT shipment_id uuid, OUT address_id uuid, OUT webhook_source_id uuid)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+DECLARE
+  v_document jsonb := p_run.context->'transformed_payload';
+  v_org uuid;
+BEGIN
+  IF v_document IS NULL THEN
+    RETURN;
+  END IF;
+  v_org := public.resolve_workflow_context_org_id(p_run.context, p_run.workflow_template_id);
+  -- The first id of each kind that names a record of the organization. A run of the platform may serve any organization.
+  SELECT s.id INTO shipment_id
+    FROM unnest(ARRAY[v_document->>'shipment_id', v_document#>>'{shipment,id}']) WITH ORDINALITY AS named(id, position)
+    JOIN public.shipments s ON s.id = CASE WHEN pg_input_is_valid(named.id, 'uuid') THEN named.id::uuid END
+   WHERE v_org IN (s.organization_id, '00000000-0000-0000-0000-000000000000') ORDER BY named.position LIMIT 1;
+  SELECT a.id INTO address_id
+    FROM unnest(ARRAY[v_document#>>'{shipment,destination_address_id}', v_document#>>'{shipment,address_id}']) WITH ORDINALITY AS named(id, position)
+    JOIN public.addresses a ON a.id = CASE WHEN pg_input_is_valid(named.id, 'uuid') THEN named.id::uuid END
+   WHERE v_org IN (a.organization_id, '00000000-0000-0000-0000-000000000000') ORDER BY named.position LIMIT 1;
+  SELECT w.id INTO webhook_source_id
+    FROM unnest(ARRAY[v_document->>'webhook_source_id', v_document->>'source_id']) WITH ORDINALITY AS named(id, position)
+    JOIN public.webhook_sources w ON w.id = CASE WHEN pg_input_is_valid(named.id, 'uuid') THEN named.id::uuid END
+   WHERE v_org IN (w.organization_id, '00000000-0000-0000-0000-000000000000') ORDER BY named.position LIMIT 1;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.workflow_document_ids_v1(public.workflow_runs) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.workflow_document_ids_v1(public.workflow_runs) TO service_role;
+COMMENT ON FUNCTION public.workflow_document_ids_v1(public.workflow_runs) IS
+  'The shipment, address and webhook source that the received document of a run names, when they belong to its organization.';
 
 CREATE OR REPLACE FUNCTION public.progress_workflow_run_base(p_workflow_run_id uuid, p_operation_result jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb
@@ -352,20 +398,17 @@ BEGIN
     v_input := (v_run.context - ARRAY['payload', 'transformed_payload', 'headers', 'http_response'])
         #- '{api_gateway,request_body}' #- '{workflow,context_patch,payload}' #- '{workflow,context_patch,transformed_payload}'
         #- '{workflow,context_patch,http_response}';
-    IF v_handler_key IN ('address_intake', 'basket_assign', 'geo_ai_extract', 'geo_coordinate', 'geo_decision', 'geo_local_lookup',
-         'geo_normalize', 'geo_short_code_registry', 'geocode_cache', 'label_job', 'promise_assign', 'provider_dispatch', 'zone_assign') THEN
-        -- These steps take only these ids from a document.
-        v_input := v_input || jsonb_build_object('document_ids', jsonb_build_array(
-            v_run.context#>'{transformed_payload,shipment_id}', v_run.context#>'{transformed_payload,shipment,id}',
-            v_run.context#>'{transformed_payload,shipment,address_id}', v_run.context#>'{transformed_payload,shipment,destination_address_id}',
-            v_run.context#>'{transformed_payload,shipment_box_id}', v_run.context#>'{transformed_payload,box,id}'));
-    ELSIF v_handler_key NOT IN ('api_gateway_dispatch_outbound', 'api_gateway_materialize_addresses', 'comms_reply', 'compute_webhook_ack',
-         'context_extract_from_mapping', 'context_require', 'context_set_defaults', 'dispatch_followup_workflow', 'persist_http_response',
-         'reserve_identifiers', 'reserve_shipment_identifiers', 'shipment_create', 'shipment_delete', 'shipment_modify',
-         'shipment_reschedule', 'shipment_resort', 'shipment_status_update', 'shipment_update_action', 'shipment_update_address',
-         'shipment_update_attachment', 'shipment_update_driver', 'shipment_update_geocode', 'start_workflow', 'wait_for_shipment',
-         'wait_workflow', 'workflow_control') THEN
-        -- Those steps look up what a document names inside their own organization, or read no id from it. Any other step may
+    IF v_handler_key NOT IN ('address_intake', 'api_gateway_dispatch_outbound', 'api_gateway_materialize_addresses', 'basket_assign',
+         'comms_reply', 'compute_webhook_ack', 'context_extract_from_mapping', 'context_require', 'context_set_defaults',
+         'dispatch_followup_workflow', 'geo_ai_extract', 'geo_coordinate', 'geo_decision', 'geo_local_lookup',
+         'geo_normalize', 'geo_short_code_registry', 'geocode_cache', 'geocode_manual_review_enqueue', 'label_job',
+         'outbound_http', 'persist_http_response', 'promise_assign', 'provider_dispatch', 'render_http_response',
+         'reserve_identifiers', 'reserve_shipment_identifiers', 'shipment_create', 'shipment_created_notification',
+         'shipment_delete', 'shipment_modify', 'shipment_reschedule', 'shipment_resort', 'shipment_status_update',
+         'shipment_update_action', 'shipment_update_address', 'shipment_update_attachment', 'shipment_update_driver',
+         'shipment_update_geocode', 'start_workflow', 'task_enqueue', 'wait_for_shipment', 'wait_workflow',
+         'workflow_control', 'zone_assign') THEN
+        -- Those steps take only records of their own organization from a document, or read no id from it. Any other step may
         -- read an id from any path.
         v_input := v_run.context;
     END IF;
@@ -375,7 +418,7 @@ BEGIN
        OR (v_input_orgs[1]::text IS DISTINCT FROM v_run_org AND cardinality(v_input_orgs) = 1
            -- A run of the platform may serve one organization.
            AND v_run_org IS DISTINCT FROM '00000000-0000-0000-0000-000000000000') THEN
-        RAISE EXCEPTION 'workflow_run_reference_outside_organization' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'workflow_run_reference_outside_organization: the step names a record of another organization' USING ERRCODE = '42501';
     END IF;
 
     v_proc := to_regprocedure(format('%I.%I%s', v_handler.handler_schema, v_handler.handler_name, v_handler.handler_signature));
@@ -3154,6 +3197,873 @@ BEGIN
     );
 
     RETURN v_response;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.geocoding_extract_context(p_run workflow_runs)
+ RETURNS TABLE(organization_id uuid, client_id uuid, sender_id uuid, shipment_id uuid, address_id uuid)
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_context JSONB := COALESCE(p_run.context, '{}'::jsonb);
+    v_shipment_id UUID;
+    v_address_id UUID;
+    v_org UUID;
+    v_client UUID;
+    v_sender UUID;
+    v_addr UUID;
+    v_document RECORD;
+    v_context_org UUID;
+    v_context_client UUID;
+    v_context_sender UUID;
+BEGIN
+    v_document := public.workflow_document_ids_v1(p_run);
+    v_shipment_id := COALESCE(
+        NULLIF(v_context->>'shipment_id', '')::UUID,
+        NULLIF(v_context->'shipment'->>'id', '')::UUID,
+        v_document.shipment_id
+    );
+
+    v_address_id := COALESCE(
+        NULLIF(v_context->>'address_id', '')::UUID,
+        NULLIF(v_context->'shipment'->>'destination_address_id', '')::UUID,
+        NULLIF(v_context->'shipment'->>'address_id', '')::UUID,
+        v_document.address_id
+    );
+
+    v_context_org := NULLIF(v_context->>'organization_id', '')::UUID;
+    v_context_client := NULLIF(v_context->>'client_id', '')::UUID;
+    v_context_sender := NULLIF(v_context->>'sender_id', '')::UUID;
+
+    IF v_shipment_id IS NOT NULL THEN
+        SELECT
+            s.organization_id,
+            s.client_id,
+            s.sender_id,
+            s.destination_address_id
+        INTO v_org, v_client, v_sender, v_addr
+        FROM public.shipments s
+        WHERE s.id = v_shipment_id;
+    ELSIF v_address_id IS NOT NULL THEN
+        SELECT
+            s.id,
+            s.organization_id,
+            s.client_id,
+            s.sender_id,
+            s.destination_address_id
+        INTO v_shipment_id, v_org, v_client, v_sender, v_addr
+        FROM public.shipments s
+        WHERE s.destination_address_id = v_address_id
+          AND (v_context_client IS NULL OR s.client_id = v_context_client)
+        ORDER BY s.created_at DESC NULLS LAST
+        LIMIT 1;
+    END IF;
+
+    v_org := COALESCE(v_org, v_context_org);
+    v_client := COALESCE(v_client, v_context_client);
+    v_sender := COALESCE(v_sender, v_context_sender);
+    v_addr := COALESCE(v_addr, v_address_id);
+
+    RETURN QUERY
+    SELECT
+        v_org,
+        v_client,
+        v_sender,
+        v_shipment_id,
+        v_addr;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.geocoding_extract_policy_context_v1(p_run workflow_runs)
+ RETURNS TABLE(organization_id uuid, client_id uuid, sender_id uuid, shipment_id uuid, address_id uuid, webhook_source_id uuid)
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_context JSONB := COALESCE(p_run.context, '{}'::jsonb);
+    v_shipment_id UUID;
+    v_address_id UUID;
+    v_source_id UUID;
+    v_org UUID;
+    v_client UUID;
+    v_sender UUID;
+    v_addr UUID;
+    v_document RECORD;
+    v_context_org UUID;
+    v_context_client UUID;
+    v_context_sender UUID;
+    v_source_org UUID;
+    v_source_client UUID;
+    v_source_sender UUID;
+BEGIN
+    v_document := public.workflow_document_ids_v1(p_run);
+    v_shipment_id := COALESCE(
+        NULLIF(v_context->>'shipment_id', '')::UUID,
+        NULLIF(v_context->'shipment'->>'id', '')::UUID,
+        v_document.shipment_id
+    );
+
+    v_address_id := COALESCE(
+        NULLIF(v_context->>'address_id', '')::UUID,
+        NULLIF(v_context->'shipment'->>'destination_address_id', '')::UUID,
+        NULLIF(v_context->'shipment'->>'address_id', '')::UUID,
+        v_document.address_id
+    );
+
+    v_source_id := COALESCE(
+        NULLIF(v_context->>'webhook_source_id', '')::UUID,
+        NULLIF(v_context->>'source_id', '')::UUID,
+        NULLIF(v_context->'webhook'->>'source_id', '')::UUID,
+        v_document.webhook_source_id
+    );
+
+    v_context_org := NULLIF(v_context->>'organization_id', '')::UUID;
+    v_context_client := NULLIF(v_context->>'client_id', '')::UUID;
+    v_context_sender := NULLIF(v_context->>'sender_id', '')::UUID;
+
+    IF v_shipment_id IS NOT NULL THEN
+        SELECT
+            s.organization_id,
+            s.client_id,
+            s.sender_id,
+            s.destination_address_id
+        INTO v_org, v_client, v_sender, v_addr
+        FROM public.shipments s
+        WHERE s.id = v_shipment_id;
+    ELSIF v_address_id IS NOT NULL THEN
+        SELECT
+            s.id,
+            s.organization_id,
+            s.client_id,
+            s.sender_id,
+            s.destination_address_id
+        INTO v_shipment_id, v_org, v_client, v_sender, v_addr
+        FROM public.shipments s
+        WHERE s.destination_address_id = v_address_id
+          AND (v_context_client IS NULL OR s.client_id = v_context_client)
+        ORDER BY s.created_at DESC NULLS LAST
+        LIMIT 1;
+    END IF;
+
+    IF v_source_id IS NOT NULL THEN
+        SELECT
+            ws.organization_id,
+            s.client_id,
+            ws.sender_id
+        INTO v_source_org, v_source_client, v_source_sender
+        FROM public.webhook_sources ws
+        LEFT JOIN public.senders s ON s.id = ws.sender_id
+        WHERE ws.id = v_source_id;
+
+        IF v_source_org IS NULL THEN
+            RAISE EXCEPTION 'geocoding_extract_context: webhook_source_id % not found', v_source_id
+                USING ERRCODE = '23503';
+        END IF;
+
+        IF v_org IS NOT NULL AND v_source_org <> v_org THEN
+            RAISE EXCEPTION 'geocoding_extract_context: source organization does not match workflow context'
+                USING ERRCODE = '23514';
+        END IF;
+        IF v_sender IS NOT NULL AND v_source_sender IS NOT NULL AND v_source_sender <> v_sender THEN
+            RAISE EXCEPTION 'geocoding_extract_context: source sender does not match shipment sender'
+                USING ERRCODE = '23514';
+        END IF;
+        IF v_client IS NOT NULL AND v_source_client IS NOT NULL AND v_source_client <> v_client THEN
+            RAISE EXCEPTION 'geocoding_extract_context: source client does not match shipment client'
+                USING ERRCODE = '23514';
+        END IF;
+    END IF;
+
+    v_org := COALESCE(v_org, v_context_org, v_source_org);
+    v_client := COALESCE(v_client, v_context_client, v_source_client);
+    v_sender := COALESCE(v_sender, v_context_sender, v_source_sender);
+    v_addr := COALESCE(v_addr, v_address_id);
+
+    RETURN QUERY
+    SELECT
+        v_org,
+        v_client,
+        v_sender,
+        v_shipment_id,
+        v_addr,
+        v_source_id;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION workflow_handlers.execute_label_job_v1(p_step workflow_run_steps, p_run workflow_runs, p_operation_result jsonb DEFAULT '{}'::jsonb)
+ RETURNS workflow_handler_response
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_metadata JSONB := COALESCE(p_step.metadata, '{}'::jsonb);
+    v_action TEXT := COALESCE(NULLIF(v_metadata->>'action', ''), CASE
+        WHEN p_step.operation_name = 'wait_for_label_job' THEN 'wait'
+        ELSE 'enqueue'
+    END);
+    v_label_type TEXT;
+    v_shipment_id UUID;
+    v_shipment_box_id UUID;
+    v_label_job_id UUID;
+    v_label_record label_jobs%ROWTYPE;
+    v_poll_seconds INT;
+    v_max_wait_seconds INT;
+    v_total_wait INT;
+    v_now TIMESTAMPTZ := now();
+    v_context JSONB;
+    v_response public.workflow_handler_response;
+    v_label_jobs JSONB;
+    v_defaults JSONB;
+    v_policy_ctx JSONB;
+    v_default_poll INT;
+    v_default_max_wait INT;
+BEGIN
+    IF v_action = 'enqueue' THEN
+        v_label_type := COALESCE(NULLIF(v_metadata->>'label_type', ''), 'shipping');
+
+        v_shipment_id := COALESCE(
+            NULLIF(p_run.context->>'shipment_id', '')::UUID,
+            (public.workflow_document_ids_v1(p_run)).shipment_id,
+            NULLIF(p_run.context->'shipment'->>'id', '')::UUID
+        );
+
+        v_shipment_box_id := COALESCE(
+            NULLIF(p_run.context->>'shipment_box_id', '')::UUID,
+            -- A received document may carry ids of its sender.
+            (SELECT b.id FROM public.shipment_boxes b
+              WHERE b.shipment_id = v_shipment_id
+                AND b.id::text IN (lower(p_run.context#>>'{transformed_payload,shipment_box_id}'), lower(p_run.context#>>'{transformed_payload,box,id}'))
+              ORDER BY b.id::text = lower(p_run.context#>>'{transformed_payload,shipment_box_id}') DESC NULLS LAST LIMIT 1),
+            NULLIF(p_run.context->'shipment_box'->>'id', '')::UUID
+        );
+
+        IF v_shipment_id IS NULL THEN
+            RAISE EXCEPTION 'execute_label_job_v1: shipment_id not available in workflow context for run %', p_step.workflow_run_id;
+        END IF;
+
+        v_label_job_id := request_label_generation(
+            v_shipment_id,
+            v_label_type,
+            NULL,
+            COALESCE(NULLIF(v_metadata->>'requested_source', ''), 'workflow'),
+            v_shipment_box_id,
+            COALESCE(NULLIF(v_metadata->>'job_purpose', ''), 'primary')
+        );
+
+        v_label_jobs := COALESCE(p_run.context->'label_jobs', '[]'::jsonb)
+            || jsonb_build_object(
+                'label_job_id', v_label_job_id,
+                'label_type', v_label_type,
+                'workflow_step_id', p_step.workflow_template_step_id,
+                'created_at', v_now
+            );
+
+        v_context := jsonb_set(
+            COALESCE(p_run.context, '{}'::jsonb),
+            '{label_jobs}',
+            v_label_jobs,
+            TRUE
+        );
+
+        v_response.status := 'completed';
+        v_response.operation_result := jsonb_build_object(
+            'status', 'queued',
+            'label_job_id', v_label_job_id,
+            'label_type', v_label_type,
+            'shipment_id', v_shipment_id,
+            'shipment_box_id', v_shipment_box_id
+        );
+        v_response.context_patch := v_context;
+
+        RETURN v_response;
+    END IF;
+
+    IF v_action <> 'wait' THEN
+        RAISE EXCEPTION 'execute_label_job_v1: unsupported action %', v_action;
+    END IF;
+
+    SELECT (operation_result->>'label_job_id')::UUID
+    INTO v_label_job_id
+    FROM workflow_run_steps
+    WHERE workflow_run_id = p_step.workflow_run_id
+      AND sequence_order < p_step.sequence_order
+      AND operation_name = 'generate_label_job'
+    ORDER BY sequence_order DESC
+    LIMIT 1;
+
+    IF v_label_job_id IS NULL THEN
+        v_label_job_id := NULLIF(v_metadata->>'label_job_id', '')::UUID;
+    END IF;
+
+    IF v_label_job_id IS NULL THEN
+        RAISE EXCEPTION 'execute_label_job_v1: label_job_id not found for run %', p_step.workflow_run_id;
+    END IF;
+
+    SELECT *
+    INTO v_label_record
+    FROM label_jobs
+    WHERE id = v_label_job_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'execute_label_job_v1: label job % missing for workflow run %', v_label_job_id, p_step.workflow_run_id;
+    END IF;
+
+    v_policy_ctx := jsonb_strip_nulls(jsonb_build_object(
+        'organization_id', v_label_record.organization_id,
+        'client_id', v_label_record.client_id,
+        'sender_id', COALESCE(p_run.context->>'sender_id', NULL),
+        'webhook_source_id', COALESCE(p_run.context->>'webhook_source_id', NULL)
+    ));
+
+    SELECT value
+      INTO v_defaults
+      FROM public.resolve_settings_row_from_context('workflow_defaults', v_policy_ctx)
+     LIMIT 1;
+
+    IF v_defaults IS NULL THEN
+        v_defaults := public.resolve_settings('workflow_defaults', 'global', NULL);
+    END IF;
+
+    BEGIN
+      v_default_poll := NULLIF(v_defaults->>'poll_seconds', '')::INT;
+    EXCEPTION
+      WHEN others THEN
+        v_default_poll := NULL;
+    END;
+
+    BEGIN
+      v_default_max_wait := NULLIF(v_defaults->>'max_wait_seconds', '')::INT;
+    EXCEPTION
+      WHEN others THEN
+        v_default_max_wait := NULL;
+    END;
+
+    IF v_default_poll IS NULL OR v_default_max_wait IS NULL THEN
+        RAISE EXCEPTION 'execute_label_job_v1: workflow_defaults poll/max_wait missing';
+    END IF;
+
+    v_poll_seconds := COALESCE(NULLIF(v_metadata->>'poll_interval_seconds', '')::INT, v_default_poll);
+    v_max_wait_seconds := COALESCE(NULLIF(v_metadata->>'max_wait_seconds', '')::INT, v_default_max_wait);
+    v_total_wait := GREATEST(0, (extract(epoch FROM (v_now - p_step.enqueued_at)))::INT);
+
+    IF v_label_record.status = 'succeeded' THEN
+        v_response.status := 'completed';
+        v_response.operation_result := jsonb_build_object(
+            'status', v_label_record.status,
+            'label_job_id', v_label_record.id,
+            'file_url', v_label_record.output_file_url,
+            'renderer_metadata', v_label_record.renderer_metadata
+        );
+        RETURN v_response;
+    ELSIF v_label_record.status = 'failed' THEN
+        v_response.status := 'failed';
+        v_response.workflow_status := 'failed';
+        v_response.last_error := COALESCE(v_label_record.error_reason, 'label_generation_failed');
+        v_response.operation_result := jsonb_build_object(
+            'status', v_label_record.status,
+            'label_job_id', v_label_record.id,
+            'error_reason', v_label_record.error_reason
+        );
+        RETURN v_response;
+    ELSIF v_total_wait >= v_max_wait_seconds THEN
+        v_response.status := 'failed';
+        v_response.workflow_status := 'failed';
+        v_response.last_error := 'label_generation_timeout';
+        v_response.operation_result := jsonb_build_object(
+            'status', v_label_record.status,
+            'label_job_id', v_label_record.id,
+            'error_reason', 'timeout'
+        );
+        RETURN v_response;
+    ELSE
+        v_response.status := 'pending';
+        v_response.next_run_at := v_now + make_interval(secs => GREATEST(v_poll_seconds, 15));
+        v_response.retry_attempt := LEAST(p_step.retry_attempt + 1, p_step.max_retries);
+        v_response.operation_result := jsonb_build_object(
+            'status', v_label_record.status,
+            'label_job_id', v_label_record.id,
+            'next_poll_seconds', GREATEST(v_poll_seconds, 15)
+        );
+        RETURN v_response;
+    END IF;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION workflow_handlers.execute_shipment_created_notification_v1(p_step workflow_run_steps, p_run workflow_runs, p_operation_result jsonb DEFAULT '{}'::jsonb)
+ RETURNS workflow_handler_response
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'workflow_handlers', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_ctx JSONB := COALESCE(p_run.context, '{}'::jsonb);
+  v_meta JSONB := COALESCE(v_ctx->'payload'->'resource'->'metadata', '{}'::jsonb);
+  v_shipment_id UUID := COALESCE(
+    NULLIF(v_ctx#>>'{shipment,id}', '')::UUID,
+    NULLIF(v_ctx->>'shipment_id', '')::UUID,
+    NULLIF(v_ctx->>'planned_shipment_id', '')::UUID,
+    NULLIF(v_ctx#>>'{workflow,context_patch,shipment,id}', '')::UUID
+  );
+  v_org_id UUID := NULL;
+  v_client_id UUID := NULL;
+  v_sender_id UUID := NULL;
+  v_recipient_id UUID := NULL;
+  v_settings RECORD;
+  v_settings_resolution_id UUID := NULL;
+  v_scope_path JSONB := '[]'::jsonb;
+  v_shipment RECORD;
+  v_recipient RECORD;
+  v_policy JSONB := '{}'::jsonb;
+  v_render_context JSONB := '{}'::jsonb;
+  v_tracking_link_base TEXT := 'https://nzxmhryhtqlzoshjkyozkpup.example.invalid';
+  v_tracking_link_path TEXT := '/track/';
+  v_tracking_link TEXT := NULL;
+  v_message_template TEXT := 'Your shipment {{tracking_number}} is ready. Track it here: {{tracking_link}}';
+  v_message TEXT := NULL;
+  v_priority INT := 80;
+  v_max_retries INT := 3;
+  v_enabled BOOLEAN := TRUE;
+  v_channel TEXT := 'sms';
+  v_outbound_id UUID := NULL;
+  v_decision_outcome TEXT := 'skipped';
+  v_decision_reason TEXT := NULL;
+  v_corr UUID := NULL;
+  v_response public.workflow_handler_response;
+BEGIN
+  BEGIN
+    v_corr := NULLIF(v_ctx->>'correlation_id', '')::UUID;
+  EXCEPTION
+    WHEN others THEN
+      v_corr := NULL;
+  END;
+
+  IF v_shipment_id IS NULL THEN
+    v_response.status := 'completed';
+    v_response.operation_result := jsonb_build_object('queued', FALSE, 'reason', 'shipment_missing');
+    RETURN v_response;
+  END IF;
+
+  SELECT s.id, s.organization_id, s.client_id, s.sender_id, s.tracking_number, s.recipient_id, s.metadata
+    INTO v_shipment
+    FROM public.shipments s
+   WHERE s.id = v_shipment_id
+   LIMIT 1;
+
+  IF v_shipment.id IS NULL THEN
+    v_response.status := 'completed';
+    v_response.operation_result := jsonb_build_object('queued', FALSE, 'reason', 'shipment_not_found');
+    RETURN v_response;
+  END IF;
+
+  v_org_id := v_shipment.organization_id;
+  v_client_id := v_shipment.client_id;
+  v_sender_id := v_shipment.sender_id;
+  v_recipient_id := COALESCE(
+    v_shipment.recipient_id,
+    -- A received document may carry ids of its sender.
+    (SELECT r.id FROM public.recipients r WHERE r.id = NULLIF(v_meta->>'recipient_id', '')::UUID AND r.organization_id = v_org_id),
+    NULLIF(v_ctx->>'recipient_id', '')::UUID,
+    NULLIF(v_ctx#>>'{workflow,context_patch,shipment,recipient_id}', '')::UUID
+  );
+
+  IF v_shipment.recipient_id IS NULL AND v_recipient_id IS NOT NULL THEN
+    UPDATE public.shipments
+       SET recipient_id = v_recipient_id,
+           updated_at = now()
+     WHERE id = v_shipment_id
+       AND recipient_id IS NULL;
+  END IF;
+
+  SELECT r.id, NULLIF(btrim(r.name), '') AS name, NULLIF(btrim(r.email), '') AS email, NULLIF(btrim(r.phone_number), '') AS phone_number
+    INTO v_recipient
+    FROM public.recipients r
+   WHERE r.id = v_recipient_id
+   LIMIT 1;
+
+  v_render_context := jsonb_strip_nulls(jsonb_build_object(
+    'shipment_id', v_shipment_id,
+    'tracking_number', v_shipment.tracking_number,
+    'tracking_link', NULL,
+    'recipient_id', v_recipient_id,
+    'recipient_name', v_recipient.name,
+    'organization_id', v_org_id,
+    'client_id', v_client_id,
+    'sender_id', v_sender_id
+  ));
+
+  SELECT *
+    INTO v_settings
+    FROM public.resolve_settings_row_from_context(
+      'shipment_created_notification_policy',
+      jsonb_strip_nulls(jsonb_build_object(
+        'organization_id', v_org_id,
+        'client_id', v_client_id,
+        'sender_id', v_sender_id
+      ))
+    )
+   LIMIT 1;
+
+  IF v_settings.settings_id IS NOT NULL THEN
+    v_scope_path := COALESCE(v_settings.scope_path, '[]'::jsonb);
+    v_settings_resolution_id := public.log_settings_resolution(
+      p_organization_id := v_org_id,
+      p_category := 'shipment_created_notification_policy',
+      p_winning_scope_type := v_settings.scope_type,
+      p_winning_scope_id := v_settings.scope_id,
+      p_winning_settings_id := v_settings.settings_id,
+      p_winning_settings_version_id := v_settings.settings_version_id,
+      p_winning_version := v_settings.version,
+      p_scope_path := v_scope_path,
+      p_inputs := jsonb_strip_nulls(jsonb_build_object(
+        'organization_id', v_org_id,
+        'client_id', v_client_id,
+        'sender_id', v_sender_id,
+        'shipment_id', v_shipment_id
+      )),
+      p_merge_notes := NULL
+    );
+
+    v_policy := COALESCE(v_settings.value, '{}'::jsonb);
+    BEGIN
+      v_enabled := COALESCE(NULLIF(v_policy->>'enabled', '')::BOOLEAN, TRUE);
+    EXCEPTION
+      WHEN others THEN
+        v_enabled := TRUE;
+    END;
+    BEGIN
+      v_priority := COALESCE(NULLIF(v_policy->>'priority', '')::INT, v_priority);
+    EXCEPTION
+      WHEN others THEN
+        v_priority := 80;
+    END;
+    BEGIN
+      v_max_retries := COALESCE(NULLIF(v_policy->>'max_retries', '')::INT, v_max_retries);
+    EXCEPTION
+      WHEN others THEN
+        v_max_retries := 3;
+    END;
+
+    v_channel := lower(COALESCE(NULLIF(btrim(v_policy->>'channel'), ''), 'sms'));
+    v_tracking_link_base := COALESCE(NULLIF(btrim(v_policy->>'tracking_link_base_url'), ''), v_tracking_link_base);
+    v_tracking_link_path := COALESCE(NULLIF(btrim(v_policy->>'tracking_link_path'), ''), v_tracking_link_path);
+    v_message_template := COALESCE(NULLIF(v_policy->>'message_template', ''), v_message_template);
+  END IF;
+
+  IF NOT v_enabled THEN
+    v_decision_outcome := 'skipped';
+    v_decision_reason := 'policy_disabled';
+  ELSIF v_channel <> 'sms' THEN
+    v_decision_outcome := 'skipped';
+    v_decision_reason := 'unsupported_channel';
+  ELSIF v_recipient_id IS NULL THEN
+    v_decision_outcome := 'skipped';
+    v_decision_reason := 'recipient_missing';
+  ELSIF v_recipient.id IS NULL THEN
+    v_decision_outcome := 'skipped';
+    v_decision_reason := 'recipient_not_found';
+  ELSIF v_recipient.phone_number IS NULL THEN
+    v_decision_outcome := 'skipped';
+    v_decision_reason := 'recipient_phone_missing';
+  ELSE
+    v_tracking_link := rtrim(v_tracking_link_base, '/') || '/' || ltrim(v_tracking_link_path, '/');
+    v_render_context := jsonb_strip_nulls(v_render_context || jsonb_build_object('tracking_link', v_tracking_link));
+    v_message := trim(both '"' FROM public.render_template(to_jsonb(v_message_template), v_render_context)::text);
+    IF v_message IS NULL OR btrim(v_message) = '' THEN
+      v_decision_outcome := 'skipped';
+      v_decision_reason := 'message_template_empty';
+    ELSE
+      BEGIN
+        INSERT INTO public.outbound_calls (
+          call_type,
+          target_type,
+          target_id,
+          method,
+          url,
+          headers,
+          body,
+          priority,
+          max_retries,
+          context,
+          correlation_id,
+          shipment_id
+        )
+        VALUES (
+          'comms_sms',
+          'recipient',
+          v_recipient_id,
+          'POST',
+          'comms://sms',
+          '{}'::jsonb,
+          jsonb_strip_nulls(jsonb_build_object(
+            'stage', 'shipment_created',
+            'message', v_message,
+            'tracking_number', v_shipment.tracking_number,
+            'tracking_link', v_tracking_link,
+            'shipment_id', v_shipment_id,
+            'recipient_id', v_recipient_id,
+            'payload', jsonb_strip_nulls(jsonb_build_object(
+              'shipment_id', v_shipment_id,
+              'tracking_number', v_shipment.tracking_number,
+              'tracking_link', v_tracking_link
+            ))
+          )),
+          GREATEST(COALESCE(v_priority, 80), 0),
+          GREATEST(COALESCE(v_max_retries, 3), 0),
+          jsonb_strip_nulls(jsonb_build_object(
+            'source', 'shipment_created_notification',
+            'workflow_run_id', p_run.id,
+            'workflow_run_step_id', p_step.id,
+            'settings_resolution_id', v_settings_resolution_id
+          )),
+          v_corr,
+          v_shipment_id
+        )
+        RETURNING id INTO v_outbound_id;
+
+        v_decision_outcome := 'queued';
+        v_decision_reason := 'shipment_created_notification_enqueued';
+      EXCEPTION
+        WHEN others THEN
+          v_decision_outcome := 'failed';
+          v_decision_reason := SQLERRM;
+      END;
+    END IF;
+  END IF;
+
+  BEGIN
+    PERFORM public.log_decision(
+      p_organization_id := v_org_id,
+      p_decision_category := 'outbound_call',
+      p_resource_type := 'shipment',
+      p_resource_id := v_shipment_id,
+      p_decision_point := 'shipment_created_notification',
+      p_decision_outcome := v_decision_outcome,
+      p_performed_by_system := 'workflow_handlers.execute_shipment_created_notification_v1',
+      p_correlation_id := v_corr,
+      p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
+        'shipment_id', v_shipment_id,
+        'tracking_number', v_shipment.tracking_number,
+        'tracking_link', v_tracking_link,
+        'recipient_id', v_recipient_id,
+        'channel', 'sms',
+        'outbound_call_id', v_outbound_id,
+        'settings_resolution_id', v_settings_resolution_id
+      )),
+      p_decision_reason := v_decision_reason,
+      p_settings_resolution_id := v_settings_resolution_id
+    );
+  EXCEPTION
+    WHEN others THEN
+      NULL;
+  END;
+
+  v_response.status := 'completed';
+  v_response.operation_result := jsonb_strip_nulls(jsonb_build_object(
+    'queued', v_decision_outcome = 'queued',
+    'channel', 'sms',
+    'outbound_call_id', v_outbound_id,
+    'tracking_number', v_shipment.tracking_number,
+    'tracking_link', v_tracking_link,
+    'recipient_id', v_recipient_id,
+    'reason', CASE WHEN v_decision_outcome = 'queued' THEN NULL ELSE v_decision_reason END
+  ));
+  v_response.context_patch := jsonb_build_object('shipment_created_notification', v_response.operation_result);
+  RETURN v_response;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION workflow_handlers.execute_task_enqueue_v2(p_step workflow_run_steps, p_run workflow_runs, p_operation_result jsonb DEFAULT '{}'::jsonb)
+ RETURNS workflow_handler_response
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+  v_meta JSONB := COALESCE(p_step.metadata, '{}'::jsonb);
+  v_ctx JSONB := COALESCE(p_run.context, '{}'::jsonb);
+
+  v_task_type_key TEXT := lower(NULLIF(btrim(COALESCE(v_meta->>'task_type_key', '')), ''));
+  v_context_key TEXT := COALESCE(NULLIF(btrim(COALESCE(v_meta->>'context_key', '')), ''), 'task');
+  v_task_context_path TEXT := NULLIF(btrim(COALESCE(v_meta->>'task_context_path', '')), '');
+  v_resource_id_path TEXT := NULLIF(btrim(COALESCE(v_meta->>'resource_id_path', '')), '');
+
+  v_when_path TEXT := NULLIF(btrim(COALESCE(v_meta->>'when_path', '')), '');
+  v_when_value JSONB := NULL;
+  v_should_run BOOLEAN := TRUE;
+
+  v_task_context JSONB := '{}'::jsonb;
+  v_task_metadata JSONB := COALESCE(v_meta->'task_metadata', '{}'::jsonb);
+
+  v_org_id UUID := NULL;
+  v_resource_type TEXT := NULLIF(btrim(COALESCE(v_meta->>'resource_type', '')), '');
+  v_resource_id UUID := NULL;
+
+  v_queue_key TEXT := NULLIF(btrim(COALESCE(v_meta->>'queue_key', '')), '');
+  v_priority INT := NULL;
+  v_sla_minutes INT := NULL;
+  v_idempotency_key TEXT := COALESCE(
+    NULLIF(btrim(COALESCE(v_meta->>'idempotency_key', '')), ''),
+    format('workflow_run:%s:step:%s', p_run.id, p_step.id)
+  );
+  v_actor_system TEXT := COALESCE(NULLIF(btrim(COALESCE(v_meta->>'actor_system', '')), ''), 'workflow_engine');
+
+  v_resource_id_json JSONB := NULL;
+  v_task_context_json JSONB := NULL;
+
+  v_created RECORD;
+  v_resp workflow_handler_response;
+BEGIN
+  IF v_task_type_key IS NULL THEN
+    RAISE EXCEPTION 'task_enqueue: missing metadata.task_type_key (workflow_run_id=% step_id=%)', p_run.id, p_step.id;
+  END IF;
+
+  -- Conditional execution: when_path (row-driven).
+  IF v_when_path IS NOT NULL THEN
+    v_when_value := public.safe_jsonpath_query_first(
+      jsonb_build_object('context', v_ctx, 'operation_result', COALESCE(p_operation_result, '{}'::jsonb)),
+      v_when_path
+    );
+    IF v_when_value IS NULL THEN
+      v_should_run := FALSE;
+    ELSIF jsonb_typeof(v_when_value) = 'boolean' THEN
+      v_should_run := (v_when_value)::boolean;
+    ELSIF jsonb_typeof(v_when_value) = 'number' THEN
+      v_should_run := (COALESCE(NULLIF(btrim(v_when_value #>> '{}'), ''), '0')::numeric <> 0);
+    ELSE
+      v_should_run := (lower(btrim(COALESCE(v_when_value #>> '{}', ''))) IN ('true', '1', 'yes', 'y', 'on'));
+    END IF;
+  END IF;
+
+  IF v_should_run IS NOT TRUE THEN
+    v_resp.status := 'completed';
+    v_resp.workflow_status := NULL;
+    v_resp.operation_result := jsonb_strip_nulls(jsonb_build_object(
+      'status', 'skipped',
+      'skipped', TRUE,
+      'reason', 'when_path_false',
+      'task_type_key', v_task_type_key,
+      'context_key', v_context_key
+    ));
+    v_resp.context_patch := jsonb_build_object(
+      v_context_key,
+      jsonb_strip_nulls(jsonb_build_object(
+        'status', 'skipped',
+        'skipped', TRUE,
+        'reason', 'when_path_false',
+        'task_type_key', v_task_type_key
+      ))
+    );
+    RETURN v_resp;
+  END IF;
+
+  -- task_context: default to full workflow context; can be overridden by jsonpath.
+  v_task_context := v_ctx;
+  IF v_task_context_path IS NOT NULL THEN
+    v_task_context_json := public.safe_jsonpath_query_first(
+      jsonb_build_object('context', v_ctx, 'operation_result', COALESCE(p_operation_result, '{}'::jsonb)),
+      v_task_context_path
+    );
+    IF v_task_context_json IS NOT NULL AND jsonb_typeof(v_task_context_json) = 'object' THEN
+      v_task_context := v_task_context_json;
+    END IF;
+  END IF;
+
+  -- organization_id must be present for service-driven calls.
+  BEGIN
+    v_org_id := NULLIF(COALESCE(v_task_context->>'organization_id', v_ctx->>'organization_id'), '')::uuid;
+  EXCEPTION
+    WHEN others THEN
+      v_org_id := NULL;
+  END;
+  IF v_org_id IS NULL THEN
+    RAISE EXCEPTION 'task_enqueue: organization_id missing from workflow context (workflow_run_id=% step_id=%)', p_run.id, p_step.id;
+  END IF;
+
+  IF v_org_id IS DISTINCT FROM public.resolve_workflow_context_org_id(v_ctx, p_run.workflow_template_id) THEN
+    RAISE EXCEPTION 'task_enqueue: task organization is outside the workflow run scope'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- resource_id: optional; resolved from jsonpath when configured.
+  IF v_resource_id_path IS NOT NULL THEN
+    v_resource_id_json := public.safe_jsonpath_query_first(
+      jsonb_build_object('context', v_ctx, 'operation_result', COALESCE(p_operation_result, '{}'::jsonb)),
+      v_resource_id_path
+    );
+    BEGIN
+      v_resource_id := NULLIF(btrim(COALESCE(v_resource_id_json #>> '{}', '')), '')::uuid;
+    EXCEPTION
+      WHEN others THEN
+        v_resource_id := NULL;
+    END;
+  ELSE
+    BEGIN
+      v_resource_id := NULLIF(btrim(COALESCE(v_meta->>'resource_id', '')), '')::uuid;
+    EXCEPTION
+      WHEN others THEN
+        v_resource_id := NULL;
+    END;
+  END IF;
+
+  -- A configured path can lead into a received document, which may carry ids of its sender.
+  IF v_org_id <> '00000000-0000-0000-0000-000000000000' AND EXISTS (
+    SELECT 1 FROM unnest(public.workflow_input_organizations_v1(jsonb_build_array(v_resource_id, CASE WHEN v_task_context_path IS NOT NULL
+      THEN v_task_context - ARRAY['payload', 'transformed_payload', 'headers', 'http_response'] END))) AS owner WHERE owner <> v_org_id) THEN
+    RAISE EXCEPTION 'workflow_run_reference_outside_organization: the step names a record of another organization' USING ERRCODE = '42501';
+  END IF;
+
+  BEGIN v_priority := NULLIF(btrim(COALESCE(v_meta->>'priority', '')), '')::int; EXCEPTION WHEN others THEN v_priority := NULL; END;
+  BEGIN v_sla_minutes := NULLIF(btrim(COALESCE(v_meta->>'sla_minutes', '')), '')::int; EXCEPTION WHEN others THEN v_sla_minutes := NULL; END;
+
+  -- Ensure task metadata carries parent workflow linkage (avoid confusion with tasks.workflow_run_id child workflows).
+  v_task_metadata := public.jsonb_deep_merge(
+    COALESCE(v_task_metadata, '{}'::jsonb),
+    jsonb_strip_nulls(jsonb_build_object(
+      'parent_workflow_run_id', p_run.id,
+      'parent_workflow_step_id', p_step.id
+    ))
+  );
+
+  SELECT *
+    INTO v_created
+    FROM workflow_handlers.enqueue_system_task_v1(
+      jsonb_strip_nulls(jsonb_build_object(
+        'task_type_key', v_task_type_key,
+        'context', public.jsonb_deep_merge(v_task_context, jsonb_build_object('organization_id', v_org_id)),
+        'resource_type', NULLIF(lower(btrim(v_resource_type)), ''),
+        'resource_id', v_resource_id,
+        'queue_key', v_queue_key,
+        'priority', v_priority,
+        'sla_minutes', v_sla_minutes,
+        'idempotency_key', v_idempotency_key,
+        'metadata', v_task_metadata,
+        'actor_system', v_actor_system
+      ))
+    )
+    LIMIT 1;
+
+  IF v_created.task_id IS NULL THEN
+    RAISE EXCEPTION 'task_enqueue: create_task_system_v1 returned NULL task_id (workflow_run_id=% step_id=%)', p_run.id, p_step.id;
+  END IF;
+
+  v_resp.status := 'completed';
+  v_resp.workflow_status := NULL;
+  v_resp.operation_result := jsonb_strip_nulls(jsonb_build_object(
+    'task_id', v_created.task_id,
+    'task_event_id', v_created.task_event_id,
+    'task_workflow_run_id', v_created.workflow_run_id,
+    'task_type_key', v_task_type_key,
+    'resource_type', NULLIF(lower(btrim(v_resource_type)), ''),
+    'resource_id', v_resource_id
+  ));
+  v_resp.context_patch := jsonb_build_object(
+    v_context_key,
+    jsonb_strip_nulls(jsonb_build_object(
+      'task_id', v_created.task_id,
+      'task_event_id', v_created.task_event_id,
+      'task_workflow_run_id', v_created.workflow_run_id,
+      'task_type_key', v_task_type_key,
+      'resource_type', NULLIF(lower(btrim(v_resource_type)), ''),
+      'resource_id', v_resource_id
+    ))
+  );
+  RETURN v_resp;
 END;
 $function$;
 
