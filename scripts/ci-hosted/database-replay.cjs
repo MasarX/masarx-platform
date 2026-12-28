@@ -15,7 +15,8 @@ const imagePattern = /^sha256:[a-f0-9]{64}$/;
 const rendererPlaceholder = 'EXAMPLE_PASSWORD';
 
 function isReplayRequested(env = process.env) {
-  return env?.GITHUB_EVENT_NAME === 'workflow_dispatch' && env?.DATABASE_REPLAY_REQUESTED === 'true';
+  return ['workflow_dispatch', 'workflow_call'].includes(env?.GITHUB_EVENT_NAME)
+    && env?.DATABASE_REPLAY_REQUESTED === 'true';
 }
 
 // Hash each basename and the digest of its exact bytes in replay order.

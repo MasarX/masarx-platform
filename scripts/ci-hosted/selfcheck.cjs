@@ -638,13 +638,13 @@ for (const { job, output, legs } of Object.values(prLayout)) {
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 // The dedicated gate is the sole pull-request workflow. Full CI remains reusable and is never a PR trigger.
-assert.equal(prAdmission.planned, 1);
+assert.equal(prAdmission.planned, 4);
 const ciGateWorkflow = readHostedWorkflow('./.github/workflows/ci-gate.yml');
 assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request']);
 assert.deepEqual(ciGateWorkflow.permissions, { contents: 'read' });
-assert.equal(Object.keys(ciGateWorkflow.jobs).length, 1);
+assert.equal(Object.keys(ciGateWorkflow.jobs).length, 2);
 assert.equal(ciGateWorkflow.jobs['ci-gate'].name, 'ci-gate');
-assert.equal(countHostedJobs(ciGateWorkflow.jobs, 'pull_request', readHostedWorkflow), 1);
+assert.equal(countHostedJobs(ciGateWorkflow.jobs, 'pull_request', readHostedWorkflow), 7);
 assert.ok(!workflowEvents(hostedWorkflows['./.github/workflows/public-ci.yml'].on).includes('pull_request'));
 const ciGateSteps = ciGateWorkflow.jobs['ci-gate'].steps;
 const migrationGuard = ciGateSteps.find(step => step.name === 'Require append-only migrations with protected-base guard');
@@ -664,6 +664,10 @@ assert.equal(fullUnit?.if, "steps.changes.outputs.unit_full == 'true'");
 assert.equal(fullUnit?.run, 'npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
 const skippedUnit = ciGateSteps.find(step => step.name === 'Summarize skipped unit tests');
 assert.equal(skippedUnit?.if, "steps.changes.outputs.unit_full != 'true' && (steps.changes.outputs.unit != 'true' || steps.changes.outputs.unit_tests == '')");
+const databasePgtap = ciGateWorkflow.jobs['database-pgtap'];
+assert.equal(databasePgtap?.if, "\${{ needs.ci-gate.outputs.database == 'true' }}");
+assert.equal(databasePgtap?.uses, './.github/workflows/public-ci.yml');
+assert.deepEqual(databasePgtap?.with, { suites: 'pgtap' });
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);

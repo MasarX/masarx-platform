@@ -24,6 +24,8 @@ jobs:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      database: ${{ steps.changes.outputs.database }}
     steps:
       - name: Check out the pull request merge revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -66,6 +68,13 @@ jobs:
           set -euo pipefail
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
           printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          database=false
+          while IFS= read -r file; do
+            case "$file" in
+              supabase/migrations/*|supabase/functions/*) database=true ;;
+            esac
+          done < <(git diff --name-only --no-renames "$base" HEAD)
+          printf 'database=%s\n' "$database" >> "$GITHUB_OUTPUT"
           selector_dir="$RUNNER_TEMP/ci-gate-selector"
           mkdir -p "$selector_dir"
           for file in changes.cjs workspace-tia.cjs; do
@@ -98,7 +107,7 @@ jobs:
           fi
           grep -qE '^unit_full=(true|false)$' <<< "$gate"
           printf '%s\n' "$gate" >> "$GITHUB_OUTPUT"
-          printf 'Protected selector result\n%s\n%s\n' "$selected" "$gate" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Protected selector result\ndatabase=%s\n%s\n%s\n' "$database" "$selected" "$gate" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check formatting
         run: node scripts/ci-hosted/tasks.cjs source --base "${{ steps.changes.outputs.base }}" --head HEAD
@@ -139,3 +148,11 @@ jobs:
             echo
             echo 'Skipped: no pure in-memory unit test reads the changed files.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  database-pgtap:
+    name: Database pgTAP verification
+    needs: ci-gate
+    if: ${{ needs.ci-gate.outputs.database == 'true' }}
+    uses: ./.github/workflows/public-ci.yml
+    with:
+      suites: pgtap

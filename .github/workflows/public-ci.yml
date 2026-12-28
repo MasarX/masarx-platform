@@ -49,7 +49,7 @@ defaults:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   CI: 'true'
-  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}
+  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
   ENV_FILE_OVERRIDE: '0'
@@ -1526,7 +1526,7 @@ jobs:
       - name: Require the complete producer set
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          PGTAP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}
+          PGTAP_ONLY: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.suites == 'pgtap' }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
           # Any regeneration request skips the compare job, including one refused on another branch.

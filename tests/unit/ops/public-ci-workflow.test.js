@@ -667,7 +667,7 @@ unzip() { printf 'unpacked\n'; }
     const ciCounts = Object.fromEntries(['schedule', 'workflow_call', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
     const prGate = readWorkflow('ci-gate.yml');
-    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(1);
+    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(7);
     // The production counter must match the widest evaluated dispatch graph.
     const counts = [];
     for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
@@ -719,7 +719,7 @@ unzip() { printf 'unpacked\n'; }
       type: 'choice', options: ['all', 'pgtap'], default: 'all',
     });
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
-      .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}");
+      .toBe("${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.suites == 'pgtap' }}");
     const full = ['policy-base', 'database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'console-v2-visual', 'ci-gate'];
     // The pgTAP producers record the run's policy pin (#2659).
@@ -1112,6 +1112,21 @@ unzip() { printf 'unpacked\n'; }
         }
       }
     }
+  });
+
+  test('escalates database-path PRs to hosted pgTAP while leaving other PRs on ci-gate', () => {
+    const gate = readWorkflow('ci-gate.yml');
+    const escalation = gate.jobs['database-pgtap'];
+    expect(gate.jobs['ci-gate'].outputs.database).toBe("${{ steps.changes.outputs.database }}");
+    expect(escalation).toMatchObject({
+      needs: 'ci-gate',
+      if: "${{ needs.ci-gate.outputs.database == 'true' }}",
+      uses: './.github/workflows/public-ci.yml',
+      with: { suites: 'pgtap' },
+    });
+    expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
+    expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
+      .toBe("${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.suites == 'pgtap' }}");
   });
 
   test('selects the tests that read a workflow, config or document change without the full suite', () => {

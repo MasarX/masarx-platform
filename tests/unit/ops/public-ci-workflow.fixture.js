@@ -26,13 +26,14 @@ const fullJobs = [
 const fullEvent = "${{ github.event_name != 'pull_request' }}";
 const fullRunning = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() }}";
 const coldBuildEvent = "${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}";
-const replayEvent = "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}";
+const replayEvent = "${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}";
 const shardEvent = "${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
+const databaseEscalation = "${{ needs.ci-gate.outputs.database == 'true' }}";
 // Hosted Unit and Ui Jest legs export their own leg. A fixture that runs the evidence step sets the leg explicitly.
 const runnerLegReset = { RUNNER_LEG: '', PGTAP_SHARD: '' };
 const databaseCheckoutCondition = "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}";
 const browserEvent = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
-const fullOnlyConditions = [browserEvent, fullEvent, fullRunning, coldBuildEvent, replayEvent, shardEvent];
+const fullOnlyConditions = [browserEvent, fullEvent, fullRunning, coldBuildEvent, replayEvent, shardEvent, databaseEscalation];
 
 function evaluateJobExpression(expression, context) {
   return runInNewContext(expression.replace(/^\$\{\{|\}\}$/g, '').replace(/needs\.([\w-]+)/g, "needs['$1']"),
@@ -64,6 +65,7 @@ module.exports = {
   browserEvent,
   checkout,
   coldBuildEvent,
+  databaseEscalation,
   databaseCheckoutCondition,
   downloadArtifact,
   fullEvent,
