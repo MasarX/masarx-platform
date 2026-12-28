@@ -241,6 +241,8 @@ BEGIN
     jsonb_build_object('fixture', 'foreign'), now()
   );
 
+  -- The table refuses such a run now. An earlier release could have stored it.
+  SET LOCAL session_replication_role = replica;
   PERFORM set_config('app.workflow_run_id', v_inconsistent_run::TEXT, TRUE);
   INSERT INTO public.workflow_runs (
     id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata, completed_at
@@ -249,6 +251,7 @@ BEGIN
     jsonb_build_object('organization_id', v_foreign_org, 'client_id', v_client, 'sender_id', v_sender),
     jsonb_build_object('fixture', 'inconsistent'), now()
   );
+  SET LOCAL session_replication_role = origin;
 
   PERFORM set_config('app.workflow_run_id', v_template_scope_run::TEXT, TRUE);
   INSERT INTO public.workflow_runs (

@@ -3,7 +3,8 @@ const { resolve } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parse } = require('yaml');
 const { checkBackup } = require('../../../scripts/deploy/check-supabase-backup.cjs');
-const { requireProductionPreflight } = require('../../../scripts/deploy/require-production-preflight.cjs');
+const { buildEdgeDbJwtBundle, createEdgeDbJwt } = require('../../../scripts/ops/workspace/edge-db-jwt');
+const { productionConfigProblems, requireProductionPreflight } = require('../../../scripts/deploy/require-production-preflight.cjs');
 
 const bash = process.platform === 'win32' ? resolve(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 const now = Date.parse('2026-01-02T12:00:00Z');
@@ -104,6 +105,81 @@ test('refuses production apply when preflight evidence cannot be read', () => {
   expect(() => requireProductionPreflight(admission, exec)).toThrow('invalid production preflight run inventory');
 });
 
+const secret = 'synthetic-jwt-secret'.repeat(2);
+const otherRefs = ['d'.repeat(20), 's'.repeat(20)];
+const managedUrl = ref => ['https:', '', [ref, 'supabase', 'co'].join('.')].join('/');
+const site = name => ['https:', '', [name, 'masarx-synthetic', 'com'].join('.')].join('/');
+const releaseEnv = {
+  SUPABASE_PROJECT_REF: projectRef,
+  NONPROD_SUPABASE_PROJECT_REFS: otherRefs.join(','),
+  NEXT_PUBLIC_SUPABASE_URL: managedUrl(projectRef),
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_synthetic',
+  CONSOLE_BASE_URL: site('console'),
+  CONSOLE_V2_PROD_ORIGIN: site('console-v2'),
+  CORS_ALLOW_ORIGIN: [site('console'), site('console-v2'), site('portal')].join(','),
+  LANDING_SITE_URL: site('www'),
+  LANDING_TURNSTILE_SITE_KEY: '0x4AAAAAAASynthetic',
+};
+const releaseEdge = {
+  EDGE_ENVIRONMENT: 'prod', EDGE_REQUIRE_DB_JWT: '1', EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0',
+  EDGE_INTERNAL_CALLER_ROLES: 'edge_api_caller_role',
+  API_CALLER_GUARDED_EGRESS_PROXY_URL: site('egress'),
+  API_CALLER_GUARDED_EGRESS_PROXY_USERNAME: 'fixture', API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD: 'fixture',
+  ...Object.fromEntries(['API_GATEWAY', 'DRIVER_SIGNUP', 'LABEL_RENDERER', 'MARKETING', 'PUBLIC_TRACKING', 'TENANT_SIGNUP']
+    .map(name => [`${name}_CORS_ALLOW_ORIGINS`, site('www')])),
+  CONSOLE_V2_ORIGIN: site('console-v2'), CONSOLE_WEBHOOK_TESTER_ORIGIN: site('console-v2'),
+  MARKETING_IP_HASH_SALT: 'fixture-salt', MARKETING_TURNSTILE_SECRET_KEY: '0x4AAAAAAASyntheticSecret',
+  LABEL_RENDERER_SIGNING_KEY: 'a1'.repeat(32),
+  LABEL_RENDERER_GATEWAY_JWT: createEdgeDbJwt({ secret, role: 'edge_renderer_gateway_role', nowSec: now / 1000 }),
+  ...Object.fromEntries(Object.entries(buildEdgeDbJwtBundle({ secret, nowSec: now / 1000, includeMarketing: true }))
+    .map(([name, value]) => [name.toUpperCase(), value])),
+};
+
+test('accepts complete production settings', () => {
+  expect(productionConfigProblems(releaseEnv, releaseEdge, now)).toEqual([]);
+});
+
+test.each(Object.keys(releaseEnv))('refuses production settings without %s', name => {
+  expect(productionConfigProblems({ ...releaseEnv, [name]: '' }, releaseEdge, now).join('\n')).toContain(name);
+});
+
+test.each(Object.keys(releaseEdge))('refuses function settings without %s', name => {
+  const { [name]: _removed, ...edge } = releaseEdge;
+  expect(productionConfigProblems(releaseEnv, edge, now).join('\n')).toContain(`Edge ${name}`);
+});
+
+test.each([
+  ['a DEV project', { SUPABASE_PROJECT_REF: otherRefs[0] }, {}, 'SUPABASE_PROJECT_REF is a DEV or staging project'],
+  ['a staging API address', { NEXT_PUBLIC_SUPABASE_URL: managedUrl(otherRefs[1]) }, {}, 'NEXT_PUBLIC_SUPABASE_URL points to a DEV or staging project'],
+  ['only one non-production reference', { NONPROD_SUPABASE_PROJECT_REFS: otherRefs[0] }, {}, 'must list the DEV and staging'],
+  ['a loopback web origin', { CORS_ALLOW_ORIGIN: `${site('console-v2')},http://localhost:3000` }, {}, 'CORS_ALLOW_ORIGIN must be an absolute HTTPS URL'],
+  ['an origin with a path', { LANDING_SITE_URL: `${site('www')}/home` }, {}, 'LANDING_SITE_URL must list exact origins'],
+  ['Console V2 outside the allowlist', { CORS_ALLOW_ORIGIN: site('console') }, {}, 'must include CONSOLE_V2_PROD_ORIGIN'],
+  ['a Turnstile test site key', { LANDING_TURNSTILE_SITE_KEY: `1x${'0'.repeat(20)}AA` }, {}, 'LANDING_TURNSTILE_SITE_KEY must be a real'],
+  ['a Turnstile test secret', {}, { MARKETING_TURNSTILE_SECRET_KEY: `1x${'0'.repeat(31)}AA` }, 'is a Cloudflare test key'],
+  ['the DEV environment marker', {}, { EDGE_ENVIRONMENT: 'dev' }, 'Edge EDGE_ENVIRONMENT must be prod'],
+  ['service-role fallback', {}, { EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '1' }, 'Edge EDGE_ALLOW_SERVICE_ROLE_FALLBACK must be 0'],
+  ['the smoke shortcut', {}, { EDGE_SMOKE_ALLOW: '1' }, 'Edge EDGE_SMOKE_ALLOW is test-only'],
+  ['local QA mode', {}, { PUBLIC_EDGE_LOCAL_QA_ENABLED: '1' }, 'Edge PUBLIC_EDGE_LOCAL_QA_ENABLED is test-only'],
+  ['a DEV function address', {}, { LABEL_RENDERER_INVOKE_URL: `${managedUrl(otherRefs[0])}/functions/v1/label-renderer` }, 'Edge LABEL_RENDERER_INVOKE_URL points to a DEV'],
+  ['a token for another role', {}, { WEBHOOK_DB_JWT: releaseEdge.API_CALLER_DB_JWT }, 'Edge WEBHOOK_DB_JWT is not a usable edge_webhook_role token (role)'],
+  ['an expired token', {}, { MARKETING_DB_JWT: createEdgeDbJwt({ secret, role: 'edge_marketing_role', nowSec: now / 1000 - 7200, ttlSec: 3600 }) }, '(expiry)'],
+])('refuses %s without printing any value', (_label, env, edge, expected) => {
+  const settings = [{ ...releaseEnv, ...env }, { ...releaseEdge, ...edge }];
+  const output = productionConfigProblems(...settings, now).join('\n');
+  expect(output).toContain(expected);
+  for (const value of settings.flatMap(Object.values)) if (value.length > 20) expect(output).not.toContain(value);
+});
+
+test('the config command fails closed on an unreadable function settings file', () => {
+  const result = spawnSync(process.execPath, [
+    resolve(__dirname, '../../../scripts/deploy/require-production-preflight.cjs'), 'config',
+  ], { env: { ...process.env, ...releaseEnv, EDGE_SECRET_FILE: '/nonexistent/edge.env' }, encoding: 'utf8' });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe('production_config=fail EDGE_SECRET_FILE is missing or unreadable\n');
+});
+
 const runbook = readFileSync(resolve(__dirname, '../../../docs/ops/production-release.md'), 'utf8');
 const commands = [...runbook.matchAll(/```bash\r?\n([\s\S]*?)\r?\n```/g)].map(([, block]) => block.split(/\r?\n/));
 const providerCommand = /\$(SUPABASE|VERCEL|WRANGLER)_CLI/;
@@ -131,7 +207,8 @@ test('gates all production apply blocks and stops on command failure', () => {
     expect(approval).toBeGreaterThanOrEqual(0);
     expect(lines[approval]).toContain('"$APP_RUN" "$repo" "$tag" "$RELEASE_SHA" || exit 1');
     expect(approval).toBeLessThan(backupCheck);
-    expect(backupCheck).toBeLessThan(provider);
+    expect(lines[backupCheck + 1]).toBe('node scripts/deploy/require-production-preflight.cjs config || exit 1');
+    expect(backupCheck + 1).toBeLessThan(provider);
   }
 });
 

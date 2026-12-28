@@ -865,4 +865,15 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
     expect(app.calls).toHaveLength(1);
   });
+
+  test.each([
+    ['ci', 202], [undefined, 202], ['stg', 401], ['prod', 401],
+  ])('the smoke shortcut in %s answers %i without a token', async (environment, status) => {
+    const app = loadHandler({ env: { EDGE_SMOKE_ALLOW: '1', EDGE_ENVIRONMENT: environment } });
+    const response = await app.handler(new Request('https://edge.example.test/webhook-receiver', {
+      method: 'POST', headers: { 'x-smoke-test': 'edge-allow' }, body: '{}',
+    }));
+    expect(response.status).toBe(status);
+    expect(app.calls).toEqual([]);
+  });
 });

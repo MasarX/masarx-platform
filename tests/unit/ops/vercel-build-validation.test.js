@@ -1,7 +1,10 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { validatePublicKey, verifyPrebuilt } = require('../../../scripts/ops/vercel/validate-build');
+const { spawnSync } = require('node:child_process');
+const {
+  hostedUrlProblem, isHostedRelease, validatePublicBuildConfig, validatePublicKey, verifyPrebuilt,
+} = require('../../../scripts/ops/vercel/validate-build');
 
 const jwt = role => [
   Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url'),
@@ -16,6 +19,149 @@ test('accepts only public Supabase key types without exposing rejected values', 
     expect(() => validatePublicKey(key)).toThrow(/^NEXT_PUBLIC_SUPABASE_ANON_KEY must be an anon JWT or sb_publishable_ key$/);
   }
 });
+
+const projectRef = 'a'.repeat(20);
+const managedUrl = ref => ['https:', '', [ref, 'supabase', 'co'].join('.')].join('/');
+const refJwt = (role, ref) => [{ alg: 'HS256' }, { role, ref }]
+  .map(part => Buffer.from(JSON.stringify(part)).toString('base64url')).concat('synthetic-signature').join('.');
+const hostedEnv = {
+  DEPLOY_ENV: 'prod', NEXT_PUBLIC_SUPABASE_URL: managedUrl(projectRef), NEXT_PUBLIC_SUPABASE_ANON_KEY: refJwt('anon', projectRef),
+};
+
+test('treats only staging and production builds as hosted releases', () => {
+  for (const env of [
+    { DEPLOY_ENV: 'stg' }, { DEPLOY_ENV: 'prod' }, { VERCEL_ENV: 'production' },
+    { FIELDOPS_BUILD_PROFILE: 'stg' }, { FIELDOPS_BUILD_PROFILE: 'production' },
+  ]) expect(isHostedRelease(env)).toBe(true);
+  for (const env of [{}, { DEPLOY_ENV: 'dev' }, { DEPLOY_ENV: 'ci' }, { VERCEL_ENV: 'preview' }, { FIELDOPS_BUILD_PROFILE: 'development' }]) {
+    expect(isHostedRelease(env)).toBe(false);
+  }
+});
+
+test.each([
+  ['', 'is required'], ['not a url', 'absolute HTTPS URL'], ['http://api.masarx.com', 'absolute HTTPS URL'],
+  ['https://user:pass@api.masarx.com', 'without credentials'], ['https://localhost:54321', 'local or placeholder'],
+  ['https://127.0.0.1', 'local or placeholder'], ['https://[::1]', 'local or placeholder'], ['https://kong', 'local or placeholder'],
+  ['https://db.internal', 'local or placeholder'], ['https://api.example.invalid', 'local or placeholder'],
+  ['https://example.com.', 'local or placeholder'], [managedUrl('example'), 'local or placeholder'],
+])('refuses %s as a hosted address', (value, reason) => {
+  expect(hostedUrlProblem(value)).toContain(reason);
+});
+
+test('accepts complete hosted settings and synthetic settings outside releases', () => {
+  expect(() => validatePublicBuildConfig(hostedEnv)).not.toThrow();
+  expect(() => validatePublicBuildConfig({ ...hostedEnv, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_synthetic' })).not.toThrow();
+  expect(() => validatePublicBuildConfig({
+    DEPLOY_ENV: 'dev', NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'c1'.repeat(32),
+  })).not.toThrow();
+  expect(() => validatePublicBuildConfig({})).not.toThrow();
+});
+
+test.each([
+  ['a missing URL', { NEXT_PUBLIC_SUPABASE_URL: '' }, 'NEXT_PUBLIC_SUPABASE_URL is required'],
+  ['a missing key', { NEXT_PUBLIC_SUPABASE_ANON_KEY: ' ' }, 'NEXT_PUBLIC_SUPABASE_ANON_KEY is required'],
+  ['a loopback URL', { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }, 'NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTPS URL'],
+  ['a placeholder key', { NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key' }, 'must be an anon JWT'],
+  ['a key from another project', { NEXT_PUBLIC_SUPABASE_ANON_KEY: refJwt('anon', 'b'.repeat(20)) }, 'belongs to a different project'],
+  ['another target project', { SUPABASE_PROJECT_REF: 'b'.repeat(20) }, 'does not match SUPABASE_PROJECT_REF'],
+  ['a local optional URL', { EXTRA_URL: 'https://localhost' }, 'EXTRA_URL must not use a local'],
+])('refuses a hosted build with %s without printing values', (_label, change, reason) => {
+  const env = { ...hostedEnv, ...change };
+  let message;
+  try { validatePublicBuildConfig(env, { optionalUrls: ['EXTRA_URL'] }); } catch (error) { ({ message } = error); }
+  expect(message).toContain(reason);
+  for (const value of Object.values(env).filter(value => value.trim().length > 5)) expect(message).not.toContain(value);
+});
+
+test.each(['sb_secret_synthetic', refJwt('service_role', projectRef)])('never lets a privileged key into a public build (%#)', key => {
+  for (const DEPLOY_ENV of ['prod', 'dev', undefined]) {
+    expect(() => validatePublicBuildConfig({ ...hostedEnv, DEPLOY_ENV, NEXT_PUBLIC_SUPABASE_ANON_KEY: key }))
+      .toThrow('NEXT_PUBLIC_SUPABASE_ANON_KEY must not hold a secret or privileged key');
+  }
+});
+
+test.each(['console', 'portal'])('%s stops a production build that points at a local backend', app => {
+  const run = phase => spawnSync(process.execPath, ['-e', `
+    require('./scripts/frontend/prepare-map-worker').prepareMapWorker = () => {};
+    require('./apps/${app}/next.config.js')('${phase}', {}).catch(error => { console.error(error.message); process.exit(7); });
+  `], {
+    cwd: path.resolve(__dirname, '../../..'), encoding: 'utf8',
+    env: { ...process.env, ...hostedEnv, NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' },
+  });
+  const build = run('phase-production-build');
+  expect(build.stderr).toContain('NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTPS URL');
+  expect(build.status).toBe(7);
+  expect(run('phase-production-server').status).toBe(0);
+}, 30_000);
+
+test('Console V2 refuses builds that would ship demo data or no backend', () => {
+  const live = {
+    VITE_USE_SEED: 'false', VITE_SUPABASE_URL: managedUrl(projectRef), VITE_SUPABASE_ANON_KEY: 'sb_publishable_synthetic',
+  };
+  const cases = [
+    [{ DEPLOY_ENV: 'prod', ...live }, 'ok'],
+    [{ DEPLOY_ENV: 'prod', ...live, VITE_USE_SEED: '' }, 'must build with VITE_USE_SEED=false'],
+    [{ DEPLOY_ENV: 'prod', ...live, VITE_AUTH_REDIRECT_URL: 'http://localhost:5175' }, 'VITE_AUTH_REDIRECT_URL must be'],
+    [{ ...live, VITE_SUPABASE_URL: '' }, 'VITE_SUPABASE_URL is required'],
+    [{ ...live, VITE_SUPABASE_ANON_KEY: '' }, 'VITE_SUPABASE_ANON_KEY is required'],
+    [{ ...live, VITE_SUPABASE_URL: 'http://127.0.0.1:54321', VITE_SUPABASE_ANON_KEY: 'c1'.repeat(32) }, 'ok'],
+    [{ VITE_USE_SEED: 'true' }, 'ok'],
+    [{ VITE_USE_SEED: 'true', VITE_SUPABASE_ANON_KEY: 'sb_secret_synthetic' }, 'must not hold a secret'],
+    [{ VITE_SUPABASE_ANON_KEY: jwt('service_role') }, 'must not hold a secret'],
+  ];
+  expectConsoleV2Builds(cases);
+}, 60_000);
+
+test('Console V2 staging and production builds ignore local env files', () => {
+  const file = [
+    'VITE_USE_SEED=false', `VITE_SUPABASE_URL=${managedUrl(projectRef)}`, 'VITE_SUPABASE_ANON_KEY=sb_publishable_local',
+  ].join('\n');
+  const exported = {
+    VITE_USE_SEED: 'false', VITE_SUPABASE_URL: managedUrl(projectRef), VITE_SUPABASE_ANON_KEY: 'sb_publishable_synthetic',
+  };
+  expectConsoleV2Builds([
+    [{}, 'ok'],
+    [{ DEPLOY_ENV: 'stg', VITE_USE_SEED: 'false' }, 'VITE_SUPABASE_ANON_KEY is required'],
+    [{ DEPLOY_ENV: 'prod', VITE_USE_SEED: 'false' }, 'VITE_SUPABASE_URL is required'],
+    // Vite loads the files again for import.meta.env unless envDir is false.
+    [{ DEPLOY_ENV: 'prod', ...exported }, 'ok envDir=false'],
+  ], { '.env': file, '.env.local': file, '.env.production.local': file });
+}, 60_000);
+
+// Loads a copy of the real config, so that env files can sit next to it without touching the checkout.
+function expectConsoleV2Builds(cases, envFiles = {}) {
+  const repo = path.resolve(__dirname, '../../..');
+  const source = path.join(repo, 'apps/console-v2');
+  const app = path.join(root, 'apps/console-v2');
+  for (const name of ['node_modules', 'packages', 'scripts']) fs.symlinkSync(path.join(repo, name), path.join(root, name), 'junction');
+  fs.mkdirSync(path.join(app, 'node_modules'), { recursive: true });
+  for (const name of fs.readdirSync(source).filter(name => name === 'package.json' || name.endsWith('.ts'))) {
+    fs.copyFileSync(path.join(source, name), path.join(app, name));
+  }
+  for (const [name, content] of Object.entries(envFiles)) fs.writeFileSync(path.join(app, name), content);
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (name.startsWith('VITE_') || ['DEPLOY_ENV', 'VERCEL_ENV', 'FIELDOPS_BUILD_PROFILE'].includes(name)) delete env[name];
+  }
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { createRequire } from 'node:module';
+    import { pathToFileURL } from 'node:url';
+    const vite = await import(pathToFileURL(createRequire(${JSON.stringify(path.join(source, 'package.json'))}).resolve('vite')));
+    const base = { ...process.env };
+    const results = [];
+    for (const change of ${JSON.stringify(cases.map(([change]) => change))}) {
+      process.env = { ...base, ...change };
+      try {
+        const { config } = await vite.loadConfigFromFile({ command: 'build', mode: 'production' }, ${JSON.stringify(path.join(app, 'vite.config.ts'))}, undefined, 'silent');
+        results.push('ok envDir=' + config.envDir);
+      } catch (error) { results.push(error.message); }
+    }
+    console.log('RESULT' + JSON.stringify(results));
+  `], { cwd: app, encoding: 'utf8', env });
+  const results = JSON.parse(result.stdout.match(/RESULT(.*)/)?.[1] ?? JSON.stringify([result.stderr]));
+  expect(results).toHaveLength(cases.length);
+  cases.forEach(([, expected], index) => expect(results[index]).toContain(expected));
+}
 
 let root;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'prebuilt-validation-')); });
