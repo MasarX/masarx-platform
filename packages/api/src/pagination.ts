@@ -90,7 +90,11 @@ function isValidSortValue(value: unknown): value is string | number | boolean | 
   return (
     value === null ||
     typeof value === "string" ||
-    (typeof value === "number" && Number.isFinite(value)) ||
+    (
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      (!Number.isInteger(value) || Number.isSafeInteger(value))
+    ) ||
     typeof value === "boolean"
   );
 }
