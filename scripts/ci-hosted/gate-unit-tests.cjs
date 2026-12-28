@@ -11,6 +11,8 @@ const FULL_SUITE_INPUT_RE = /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.
 const CONFIG_ONLY_RE = /^(?:\.github|config|scripts\/ci-hosted|scripts\/ops\/ci|docs)\/|^[^/]+\.md$/;
 const DOCUMENT_RE = /^docs\/|^[^/]+\.md$/;
 const BROWSER_HELPER_TEST_RE = /^tests\/unit\/e2e\//;
+// A source change that selects no pure unit test proves nothing, so it runs the full suite.
+const isSource = file => !isConfigOnly(file) && !file.startsWith('tests/');
 const isPureUnitTest = file => tia.UNIT_TEST_RE.test(file) && !BROWSER_HELPER_TEST_RE.test(file);
 const isConfigOnly = file => !FULL_SUITE_INPUT_RE.test(file) && (CONFIG_ONLY_RE.test(file) || isPureUnitTest(file));
 
@@ -58,6 +60,7 @@ function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests:
       for (const test of related) tests.add(test);
     }
   }
+  if (!tests.size && files.some(isSource)) return { full: true, tests: [], unmatched: [] };
   return { full: false, tests: [...tests].sort(), unmatched };
 }
 

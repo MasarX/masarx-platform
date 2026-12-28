@@ -1126,6 +1126,12 @@ unzip() { printf 'unpacked\n'; }
       expect([file, pick(['.github/workflows/ci-gate.yml', file]).full]).toEqual([file, true]);
     }
     expect(pick([]).full).toBe(true);
+    // Fail closed when a source change selects no pure unit test, or only tests from the e2e folder.
+    for (const affected of ['', 'tests/unit/e2e/navigation.test.ts']) {
+      expect(pick(['apps/console-v2/src/a.tsx'], 'tia', affected)).toEqual({ full: true, tests: [], unmatched: [] });
+    }
+    expect(pick(['apps/console-v2/src/a.tsx'], 'tia', 'tests/unit/e2e-env.test.ts').full).toBe(false);
+    expect(pick(['tests/ui/a.test.tsx'], 'tia').full).toBe(false);
     expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }))
       .toEqual({ full: false, tests: [], unmatched: [] });
   });
