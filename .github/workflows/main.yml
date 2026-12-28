@@ -3257,7 +3257,6 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-      packages: write
     outputs:
       digest: ${{ steps.bundle.outputs.digest }}
     steps:
