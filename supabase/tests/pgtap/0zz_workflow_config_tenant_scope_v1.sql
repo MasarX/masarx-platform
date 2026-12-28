@@ -188,7 +188,8 @@ SELECT is(pg_temp.rule(pg_temp.i('map_shared'), NULL, (SELECT id FROM wcs_rule))
 RESET ROLE;
 
 -- 4. Runs without an organization, and traces -----------------------------------------------------------------------
-SELECT pg_temp.act(NULL);
+-- A worker starts these runs, so there is no signed-in user.
+SELECT set_config(claim, '', true) FROM unnest(ARRAY['request.jwt.claims', 'request.jwt.claim.sub', 'request.jwt.claim.role']) claim;
 CREATE TEMP TABLE wcs_run AS
 SELECT label, start_workflow_run(pg_temp.i(CASE label WHEN 'b' THEN 'tpl_b' ELSE 'tpl_a' END), ctx || jsonb_build_object('n', label)) AS id
   FROM (VALUES

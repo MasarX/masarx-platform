@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(97);
+SELECT plan(101);
 
 CREATE TEMP TABLE wso(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wso(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'step_a', 'tpl_client', 'tpl_sender', 'tpl_open', 'mapping_a', 'mapping_b', 'client_a', 'client_b', 'sender_a', 'sender_b', 'shipment_a', 'shipment_b', 'task_a', 'task_b', 'recipient_a', 'recipient_b', 'staff', 'stranger']);
@@ -242,6 +242,29 @@ END;
 $$;
 SELECT is(pg_temp.child_of(named), 'org_a', 'and a child run, whose settings name ' || how)
   FROM (VALUES (pg_temp.i('org_b')::text, 'another'), ('', 'an empty one'), (NULL, 'none')) v(named, how);
+CREATE FUNCTION pg_temp.by_trigger(p_patch jsonb) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_trigger uuid; v_source uuid; v_result text;
+BEGIN
+  PERFORM pg_temp.act('ops_a');
+  SET LOCAL ROLE authenticated;
+  v_trigger := (api.ui_create_workflow_run_trigger_v1(pg_temp.i('tpl_a'), pg_temp.i('tpl_open'), ARRAY['completed'], p_patch, true, NULL)->>'workflow_run_trigger_id')::uuid;
+  RESET ROLE;
+  PERFORM pg_temp.act(NULL);
+  UPDATE public.workflow_run_triggers SET created_at = now() - interval '1 hour' WHERE id = v_trigger;
+  v_source := public.start_workflow_run(pg_temp.i('tpl_a'), jsonb_build_object('organization_id', pg_temp.i('org_a'), 'idempotency_key', gen_random_uuid()));
+  UPDATE public.workflow_runs SET workflow_status = 'completed', completed_at = now() WHERE id = v_source;
+  UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'workflow_run_triggers_worker';
+  PERFORM public.run_workflow_run_triggers_worker();
+  SELECT COALESCE((SELECT w.key FROM wso w WHERE w.id::text = r.context->>'organization_id'), f.last_error, f.fire_status) INTO v_result
+    FROM public.workflow_trigger_fires f LEFT JOIN public.workflow_runs r ON r.id = f.target_workflow_run_id WHERE f.workflow_run_trigger_id = v_trigger AND f.source_workflow_run_id = v_source;
+  DELETE FROM public.workflow_trigger_fires WHERE workflow_run_trigger_id = v_trigger;
+  DELETE FROM public.workflow_run_triggers WHERE id = v_trigger;
+  RETURN v_result;
+END;
+$$;
+SELECT is(pg_temp.by_trigger(patch), result, 'a run trigger that names ' || what)
+  FROM (VALUES (jsonb_build_object('organization_id', pg_temp.i('org_b')), 'org_a', 'another organization starts its own'), ('{"organization_id":""}', 'org_a', 'an empty one starts its own'), ('{}', 'org_a', 'none starts its own'),
+    (jsonb_build_object('client_id', pg_temp.i('client_b')), 'workflow_run_organization_mismatch', 'a client of another one starts nothing')) v(patch, result, what);
 -- Functions that run with the rights of their owner still start a run only for the caller.
 CREATE FUNCTION pg_temp.started_by(p_user text, p_org text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE v_run uuid;
