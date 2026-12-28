@@ -4,10 +4,10 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(29);
+SELECT plan(47);
 
 CREATE TEMP TABLE wrs(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
-INSERT INTO wrs(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'stop_a', 'stop_b', 'plan_a', 'plan_b', 'review_a', 'review_b', 'review_mixed', 'file_b', 'box_b', 'staff', 'event_b', 'missing']);
+INSERT INTO wrs(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'stop_a', 'stop_b', 'plan_a', 'plan_b', 'review_a', 'review_b', 'review_mixed', 'file_b', 'box_b', 'staff', 'event_b', 'action_a', 'action_b', 'tpl_b', 'end_b', 'branch_a', 'branch_b', 'vehicle_a', 'vehicle_b', 'missing']);
 GRANT SELECT ON wrs TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM wrs WHERE key = $1 $$;
 CREATE FUNCTION pg_temp.act(p_key text) RETURNS void LANGUAGE sql AS $$
@@ -82,6 +82,14 @@ INSERT INTO shipment_boxes(id, shipment_id, organization_id, client_id, box_numb
 INSERT INTO artifacts(id, organization_id, storage_bucket, storage_key) VALUES (pg_temp.i('file_b'), pg_temp.i('org_b'), 'artifacts', 'wrs/' || pg_temp.i('file_b'));
 INSERT INTO shipment_actions(shipment_id, organization_id, client_id, action_type, action_category, canonical_status, "timestamp", action_data)
 VALUES (pg_temp.i('shipment_b'), pg_temp.i('org_b'), pg_temp.i('client_b'), 'status_update', 'operational', 'out_for_delivery', now(), jsonb_build_object('task_event_id', pg_temp.i('event_b')));
+-- What the driver of each tenant wrote about its stop.
+INSERT INTO shipment_actions(id, shipment_id, organization_id, client_id, action_type, action_category, canonical_status, "timestamp", action_data)
+SELECT pg_temp.i('action_' || o), pg_temp.i('shipment_' || o), pg_temp.i('org_' || o), pg_temp.i('client_' || o), 'status_update', 'operational', 'out_for_delivery', now() - interval '1 hour',
+       jsonb_build_object('route_stop_id', pg_temp.i('stop_' || o), 'artifact_ids', jsonb_build_array(pg_temp.i('file_b')), 'task_event_payload', jsonb_build_object('exception_notes', 'Note of ' || o, 'service_type', 'delivery', 'allowed_ndr_actions', '["cancel"]'::jsonb))
+  FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO branches(id, organization_id, code, name) SELECT pg_temp.i('branch_' || o), pg_temp.i('org_' || o), 'wrs', 'Branch ' || o FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO vehicles(id, organization_id, branch_id, plate_number, status, is_active, metadata)
+SELECT pg_temp.i('vehicle_' || o), pg_temp.i('org_' || o), pg_temp.i('branch_' || o), 'WRS-' || o, 'active', true, '{"capacity":{"weight_kg":777}}' FROM unnest(ARRAY['a', 'b']) o;
 
 CREATE FUNCTION pg_temp.finish_stop(p_stop text, p_payload jsonb) RETURNS jsonb LANGUAGE sql AS $$
   SELECT pg_temp.use('route_stop_finalize', '{}', jsonb_build_object('resource_type', 'route_stop', 'resource_id', pg_temp.i(p_stop), 'payload', jsonb_build_object('task_event_payload', '{"status_reason":"customer_refused"}'::jsonb) || p_payload));
@@ -99,6 +107,30 @@ BEGIN
   RETURN (SELECT t.metadata - ARRAY['parent_workflow_run_id', 'parent_workflow_step_id'] FROM workflow_run_steps s JOIN tasks t ON t.id::text = COALESCE(s.operation_result->>'task_id', s.operation_result #>> '{task_ids,0}')
     WHERE s.handler_key = p_handler AND t.organization_id = pg_temp.i('org_a') AND t.resource_id = pg_temp.i(p_stop));
 END;
+$$;
+CREATE FUNCTION pg_temp.review_task(p_action text) RETURNS jsonb LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.use('task_enqueue_many', jsonb_build_object('items_jsonpath', '$.items', 'task_type_key', 'dispatch_exception_review', 'resource_type', 'shipment', 'task_metadata', jsonb_build_object('shipment_action_id', pg_temp.i(p_action))),
+    jsonb_build_object('items', jsonb_build_array(pg_temp.i('shipment_a'))));
+  RETURN (SELECT t.metadata - ARRAY['parent_workflow_run_id', 'parent_workflow_step_id', 'shipment_action_id'] FROM tasks t WHERE t.organization_id = pg_temp.i('org_a') AND t.metadata->>'shipment_action_id' = pg_temp.i(p_action)::text AND t.metadata ? 'parent_workflow_run_id');
+END;
+$$;
+-- An own plan that names these records: what freezing it says, or else what the step that applies it says.
+CREATE FUNCTION pg_temp.plan_with(p_solution jsonb, p_constraints jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_plan uuid;
+BEGIN
+  SELECT p.route_plan_id INTO v_plan FROM create_route_plan_v1(jsonb_build_object('organization_id', pg_temp.i('org_a'), 'requested_by_user_id', pg_temp.i('ops_a'), 'planned_date', '2026-04-04', 'idempotency_key', gen_random_uuid(), 'constraints', p_constraints,
+    'solution', jsonb_build_object('stops', jsonb_build_array(jsonb_build_object('client_id', pg_temp.i('client_a'), 'shipment_id', pg_temp.i('shipment_a')))) || p_solution)) p;
+  BEGIN
+    PERFORM freeze_route_plan_v1(jsonb_build_object('route_plan_id', v_plan));
+  EXCEPTION WHEN others THEN
+    RETURN jsonb_build_object('step', 'not frozen', 'answer', regexp_replace(SQLSTATE || SQLERRM, '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'id', 'g'));
+  END;
+  RETURN pg_temp.use('route_plan_apply', '{}', jsonb_build_object('route_plan_id', v_plan));
+END;
+$$;
+CREATE FUNCTION pg_temp.stops_of(p_client text, p_shipment text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('stops', jsonb_build_array(jsonb_build_object('client_id', pg_temp.i(p_client), 'shipment_id', pg_temp.i(p_shipment))));
 $$;
 CREATE FUNCTION pg_temp.state_of(p_org uuid) RETURNS text LANGUAGE sql AS $$
   SELECT concat_ws(' ', (SELECT string_agg(md5(s::text), ',' ORDER BY s.id) FROM shipments s WHERE s.organization_id = p_org), (SELECT string_agg(md5(a::text), ',' ORDER BY a.id) FROM shipment_actions a WHERE a.organization_id = p_org),
@@ -130,6 +162,22 @@ SELECT is(pg_temp.stop_task(handler, 'stop_b'), pg_temp.stop_task(handler, 'miss
 INSERT INTO wrs_review SELECT 'direct', t.task_id FROM create_task_system_v1(jsonb_build_object('task_type_key', 'route_stop_execute', 'idempotency_key', 'wrs-direct', 'actor_system', 'test', 'resource_type', 'route_stop', 'resource_id', pg_temp.i('stop_b'),
   'context', jsonb_build_object('organization_id', pg_temp.i('org_a')))) t;
 SELECT is((SELECT metadata - 'actor_system' FROM tasks WHERE id = (SELECT task_id FROM wrs_review WHERE o = 'direct')), '{}'::jsonb, 'and so does a task that no workflow creates');
+SELECT is(pg_temp.review_task('action_b'), pg_temp.review_task('missing'), 'a review task that names a shipment action of another organization says no more than one for a missing action');
+SELECT is(pg_temp.review_task('action_a')->>'exception_notes', 'Note of a', 'an own action gives its notes');
+
+-- Records inside an own route plan or an own run.
+SELECT is(pg_temp.plan_with(jsonb_build_object(kind || CASE kind WHEN 'driver' THEN '_user_id' ELSE '_id' END, pg_temp.i(foreign_key)), limits), pg_temp.plan_with(jsonb_build_object(kind || CASE kind WHEN 'driver' THEN '_user_id' ELSE '_id' END, pg_temp.i('missing')), limits),
+          'an own plan with a ' || kind || ' of another organization gets the answer for a missing ' || kind || label)
+  FROM (VALUES ('driver', 'ops_b', '{}'::jsonb, ''), ('vehicle', 'vehicle_b', '{}', ''), ('driver', 'ops_b', '{"required_driver_skill_keys":["heavy"]}', ', also when skills are required'),
+               ('vehicle', 'vehicle_b', '{"capacity_demand":{"weight_kg":9999}}', ', also when the load is checked')) v(kind, foreign_key, limits, label);
+SELECT is(pg_temp.plan_with(pg_temp.stops_of(c, 'shipment_b'), '{}'), pg_temp.plan_with(pg_temp.stops_of(m, 'missing'), '{}'), 'and so does one with a ' || label)
+  FROM (VALUES ('client_b', 'missing', 'client of another organization'), ('client_a', 'client_a', 'shipment of another organization')) v(c, m, label);
+SELECT is(pg_temp.use('route_run_create', '{}', pg_temp.stops_of('client_a', 'shipment_a') || jsonb_build_object(field, pg_temp.i(foreign_key))), pg_temp.use('route_run_create', '{}', pg_temp.stops_of('client_a', 'shipment_a') || jsonb_build_object(field, pg_temp.i('missing'))),
+          'route_run_create with a foreign ' || field || ' gets the answer for a missing one')
+  FROM (VALUES ('branch_id', 'branch_b'), ('driver_user_id', 'ops_b'), ('vehicle_id', 'vehicle_b')) v(field, foreign_key);
+SELECT pg_temp.b_unchanged('the other organization stays as it was');
+SELECT is(pg_temp.plan_with(jsonb_build_object('driver_user_id', pg_temp.i('ops_a'), 'vehicle_id', pg_temp.i('vehicle_a')), '{"capacity_demand":{"weight_kg":10}}')->>'step', 'completed', 'an own plan with an own driver and an own vehicle is applied');
+SELECT is(pg_temp.use('route_run_create', '{}', pg_temp.stops_of('client_a', 'shipment_a') || jsonb_build_object('branch_id', pg_temp.i('branch_a'), 'driver_user_id', pg_temp.i('ops_a'), 'vehicle_id', pg_temp.i('vehicle_a')))->>'step', 'completed', 'and so is an own route');
 
 -- Own records. The route goes to a partner fleet: the route, the stop and the shipment stay with the operator.
 SELECT is(a.assignment_mode, 'partner_fleet', 'the own route is handed to a partner fleet') FROM assign_route_run_v1(jsonb_build_object('route_run_id', (SELECT route_run_id FROM wrs_route WHERE o = 'a'), 'partner_id', 'partner-1', 'partner_name', 'Partner', 'actor_user_id', pg_temp.i('ops_a'))) a;
@@ -150,6 +198,21 @@ SELECT is((SELECT metadata #>> '{delivery_completion,otp_last4}' FROM shipments 
 SELECT pg_temp.finish_stop('stop_a', jsonb_build_object('actor_user_id', pg_temp.i(who))) FROM unnest(ARRAY['ops_a', 'ops_b', 'staff']) who;
 SELECT is(EXISTS (SELECT 1 FROM shipment_actions WHERE shipment_id = pg_temp.i('shipment_a') AND performed_by_user_id = pg_temp.i(who)), named, 'the history ' || CASE WHEN named THEN 'names ' ELSE 'does not name ' END || label)
   FROM (VALUES ('ops_a', true, 'an own person'), ('ops_b', false, 'a person of another organization'), ('staff', true, 'staff of the platform')) v(who, named, label);
+
+-- A task that moves from an own stop to one of another organization.
+UPDATE tasks SET resource_id = pg_temp.i('stop_b') WHERE organization_id = pg_temp.i('org_a') AND resource_type = 'route_stop' AND resource_id = pg_temp.i('stop_a');
+SELECT is((SELECT count(*)::int FROM tasks WHERE organization_id = pg_temp.i('org_a') AND resource_id = pg_temp.i('stop_b') AND metadata ?| ARRAY['customer', 'contact', 'address', 'route_stop']), 0, 'a task that moves to another stop keeps no contact details of the previous one');
+
+-- The history of tenant A names the stop of tenant B, which then finishes that stop itself.
+INSERT INTO shipment_actions(shipment_id, organization_id, client_id, action_type, action_category, canonical_status, "timestamp", action_data)
+VALUES (pg_temp.i('shipment_a'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'cancel_requested', 'operational', 'out_for_delivery', now() + interval '1 minute', jsonb_build_object('route_stop_id', pg_temp.i('stop_b')));
+INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id) VALUES (pg_temp.i('tpl_b'), 'wrs other', 1, 'active', 'tenant', pg_temp.i('org_b'));
+INSERT INTO workflow_template_steps(id, workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version, enabled, metadata) VALUES (pg_temp.i('end_b'), pg_temp.i('tpl_b'), 1, 'finish', 'success', 'route_stop_finalize', 'v11', true, '{}');
+SELECT progress_workflow_run(start_workflow_run(pg_temp.i('tpl_b'), jsonb_build_object('organization_id', pg_temp.i('org_b'), 'resource_type', 'route_stop', 'resource_id', pg_temp.i('stop_b'),
+  'payload', '{"task_event_payload":{"status_reason":"customer_refused","otp_confirmed":true,"otp_last4":"9876"}}'::jsonb)));
+SELECT is((SELECT metadata #>> '{delivery_completion,otp_last4}' FROM shipments WHERE id = pg_temp.i('shipment_b')), '9876', 'the proof goes to the shipment of the stop');
+SELECT is((SELECT metadata #>> '{delivery_completion,otp_last4}' FROM shipments WHERE id = pg_temp.i('shipment_a')), '1234', 'and not to the shipment whose history names the stop');
+SELECT is((SELECT array_agg(DISTINCT t.organization_id) FROM tasks t JOIN workflow_runs r ON r.id::text = t.metadata->>'parent_workflow_run_id' WHERE r.workflow_template_id = pg_temp.i('tpl_b')), ARRAY[pg_temp.i('org_b')], 'the tasks that follow belong to its organization');
 
 SELECT * FROM finish();
 ROLLBACK;
