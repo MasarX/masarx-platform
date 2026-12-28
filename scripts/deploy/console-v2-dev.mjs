@@ -410,7 +410,7 @@ async function deploy() {
   await checkDomain(cf, hostname, name);
   const previous = await activeVersion();
   if (!await deploymentAllowed(previous)) return superseded();
-  if (dev) {
+  if (dev || staging) {
     devHealth.recordPublication('console-v2', { origin, name, previous: previous?.id ?? null, tag },
       env.CLOUDFLARE_API_TOKEN);
   }

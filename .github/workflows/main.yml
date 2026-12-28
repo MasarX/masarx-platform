@@ -3261,13 +3261,14 @@ jobs:
 
   build-bundle:
     name: Build and attest immutable release bundle
-    needs: [admit, main-gate, build-container-image]
+    needs: [admit, main-gate, build-container-image, android-sign]
     # Skipped suite legs would skip every later job without these explicit result checks.
     if: >-
       ${{ needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.main-gate.result == 'success' &&
-      needs.build-container-image.result == 'success' }}
+      needs.build-container-image.result == 'success' &&
+      needs.android-sign.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: dev
@@ -3415,17 +3416,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_BUILD_TOOLS: '36.0.0'
+          SIGNED_MOBILE_ARTIFACT: ${{ needs.android-sign.outputs.artifact }}
         run: |
           set -euo pipefail
+          test "$SIGNED_MOBILE_ARTIFACT" = "fieldops-android-ci-$GITHUB_RUN_ATTEMPT"
           mobile_release="$RUNNER_TEMP/mobile-release"
           apk="$mobile_release/fieldops.apk"
           test_apk="$mobile_release/fieldops-androidTest.apk"
+          aab="$mobile_release/fieldops.aab"
           receipt="$mobile_release/receipt.json"
-          test -s "$apk" -a -s "$test_apk" -a -s "$receipt"
+          test -s "$apk" -a -s "$test_apk" -a -s "$aab" -a -s "$receipt"
           tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq '.tree.sha')"
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$tree" \
-            '.commit == $sha and .tree == $tree and ([.apk_sha256, .test_apk_sha256] | all(test("^[0-9a-f]{64}$")))' "$receipt" > /dev/null
-          jq -r '"\(.apk_sha256)  fieldops.apk", "\(.test_apk_sha256)  fieldops-androidTest.apk"' "$receipt" |
+            '.commit == $sha and .tree == $tree and ([.apk_sha256, .test_apk_sha256, .aab_sha256] | all(test("^[0-9a-f]{64}$")))' "$receipt" > /dev/null
+          jq -r '"\(.apk_sha256)  fieldops.apk", "\(.test_apk_sha256)  fieldops-androidTest.apk", "\(.aab_sha256)  fieldops.aab"' "$receipt" |
             (cd "$mobile_release" && sha256sum --check --strict -)
           apksigner="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
           "$apksigner" verify "$apk"
@@ -3436,7 +3440,13 @@ jobs:
           certificate="$(signer "$apk")"
           [[ "$certificate" =~ ^[0-9a-f]{64}$ ]]
           test "$certificate" = "$(signer "$test_apk")"
+          unzip -Z1 "$aab" | grep -Fxq 'base/assets/index.android.bundle'
+          jarsigner -verify -strict "$aab"
+          test "$(keytool -printcert -jarfile "$aab" | grep -c '^Signer #')" -eq 1
+          aab_cert="$(keytool -printcert -jarfile "$aab" | awk -F'SHA256:[[:space:]]*' '/SHA256:/ { gsub(/:/, "", $2); print tolower($2); exit }')"
+          test "$certificate" = "$aab_cert"
           jq -e --arg signer "$certificate" '.signer_cert_sha256 == $signer' "$receipt" > /dev/null
+          cp "$aab" "$RUNNER_TEMP/release/builds/fieldops.aab"
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             -czf "$RUNNER_TEMP/release/builds/mobile.tar.gz" -C "$mobile_release" .
       - name: Verify the checked-in Edge frozen lock contract
@@ -3459,16 +3469,18 @@ jobs:
           const { join } = require('node:path');
           const [root, commit] = process.argv.slice(2);
           const files = ['console', 'portal', 'console-v2', 'landing', 'edge', 'container-image', 'mobile'];
+          const digestOf = file => createHash('sha256').update(readFileSync(join(root, file))).digest('hex');
           const builds = Object.fromEntries(files.map(surface => {
             const file = `builds/${surface}.tar.gz`;
-            return [surface, { file, sha256: createHash('sha256').update(readFileSync(join(root, file))).digest('hex') }];
+            return [surface, { file, sha256: digestOf(file) }];
           }));
+          builds.mobile.aab = { file: 'builds/fieldops.aab', sha256: digestOf('builds/fieldops.aab') };
           const manifest = JSON.parse(readFileSync(join(root, 'release-manifest.json'), 'utf8'));
           manifest.builds = builds;
           writeFileSync(join(root, 'release-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
           writeFileSync(join(root, 'build-manifest.json'), `${JSON.stringify({ schema: 1, commit, builds }, null, 2)}\n`);
           NODE
-          (cd "$RUNNER_TEMP/release" && sha256sum masarx-release.tar.gz builds/*.tar.gz > SHA256SUMS)
+          (cd "$RUNNER_TEMP/release" && sha256sum masarx-release.tar.gz builds/*.tar.gz builds/fieldops.aab > SHA256SUMS)
       - name: Attest release bundle
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -3487,6 +3499,7 @@ jobs:
             ${{ runner.temp }}/release/release-manifest.json
             ${{ runner.temp }}/release/build-manifest.json
             ${{ runner.temp }}/release/builds/*.tar.gz
+            ${{ runner.temp }}/release/builds/fieldops.aab
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -3524,7 +3537,12 @@ jobs:
           jq -e --arg sha "$EXPECTED_SHA" --arg digest "$BUNDLE_DIGEST" \
             '.commit == $sha and .bundle.sha256 == $digest and .ref == "refs/heads/main" and
              (.builds | keys | sort) == ["console", "console-v2", "container-image", "edge", "landing", "mobile", "portal"] and
-             all(.builds[]; (.file | test("^builds/[a-z0-9-]+\\.tar\\.gz$")) and (.sha256 | test("^[a-f0-9]{64}$")))' release-manifest.json
+             all(.builds[]; (.file | test("^builds/[a-z0-9-]+\\.tar\\.gz$")) and (.sha256 | test("^[a-f0-9]{64}$"))) and
+             .builds.mobile.aab.file == "builds/fieldops.aab" and (.builds.mobile.aab.sha256 | test("^[a-f0-9]{64}$"))' release-manifest.json
+          aab_file="$(jq -er '.builds.mobile.aab.file' release-manifest.json)"
+          aab_expected="$(jq -er '.builds.mobile.aab.sha256' release-manifest.json)"
+          test -s "$aab_file"
+          printf '%s  %s\n' "$aab_expected" "$aab_file" | sha256sum --check --status -
           for subject in masarx-release.tar.gz release-manifest.json; do
             gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
@@ -3648,8 +3666,10 @@ jobs:
           digest="$(sha256sum release/masarx-release.tar.gz | cut -d' ' -f1)"
           test "$digest" = "${RELEASE_DIGEST:?Missing admitted release digest}"
           jq -e --arg sha "$EXPECTED_SHA" --arg digest "$digest" \
-            '.commit == $sha and .bundle.sha256 == $digest and (.builds | length == 7)' \
+            '.commit == $sha and .bundle.sha256 == $digest and (.builds | length == 7) and
+             .builds.mobile.aab.file == "builds/fieldops.aab" and (.builds.mobile.aab.sha256 | test("^[a-f0-9]{64}$"))' \
             release/release-manifest.json > /dev/null
+          test -s release/builds/fieldops.aab
       - &materialize-release-surface
         name: Materialize the verified immutable release surface
         if: steps.guard.outputs.configured == 'true'
@@ -4505,6 +4525,7 @@ jobs:
           [[ "$CLOUDFLARE_PAGES_PROJECT_LANDING" =~ ^[a-z0-9-]+$ ]]
           tooling/apps/deploy/node_modules/.bin/wrangler pages deploy "$RUNNER_TEMP/landing-pages" \
             --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true
+          node scripts/deploy/stg-health.cjs record-landing
           printf 'url=https://%s.%s.pages.dev\n' "$DEPLOY_ENV" "$CLOUDFLARE_PAGES_PROJECT_LANDING" >> "$GITHUB_OUTPUT"
       - name: Verify that staging serves the archived Landing index
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
@@ -4644,9 +4665,11 @@ jobs:
             node scripts/deploy/dev-health.cjs ingress
             exit
           fi
+          node scripts/deploy/stg-health.cjs prepare-ingress
           if ! WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/ingress-deploy.ndjson" \
             tooling/apps/deploy/node_modules/.bin/wrangler deploy \
-            --config tooling/apps/api-ingress-worker/deploy.json >/dev/null 2>&1; then
+            --config tooling/apps/api-ingress-worker/deploy.json \
+            --tag "stg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >/dev/null 2>&1; then
             echo '::error::Staging ingress Worker publication failed.'
             exit 1
           fi
@@ -4669,6 +4692,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'url={url}\n')
           PY
+          node scripts/deploy/stg-health.cjs record-ingress
 
       - name: Check staging ingress health
         id: staging-health
@@ -5683,13 +5707,18 @@ jobs:
           jq -e --arg sha "$GITHUB_SHA" --arg digest "$digest" \
             '.commit == $sha and .bundle.sha256 == $digest and .ref == "refs/heads/main" and
              (.builds | keys | sort) == ["console", "console-v2", "container-image", "edge", "landing", "mobile", "portal"] and
-             all(.builds[]; (.file | test("^builds/[a-z0-9-]+\\.tar\\.gz$")) and (.sha256 | test("^[a-f0-9]{64}$")))' release-manifest.json > /dev/null
-          jq -e --arg sha "$GITHUB_SHA" '.schema == 1 and .commit == $sha and (.builds | length == 7)' build-manifest.json > /dev/null
+             all(.builds[]; (.file | test("^builds/[a-z0-9-]+\\.tar\\.gz$")) and (.sha256 | test("^[a-f0-9]{64}$"))) and
+             .builds.mobile.aab.file == "builds/fieldops.aab" and (.builds.mobile.aab.sha256 | test("^[a-f0-9]{64}$"))' release-manifest.json > /dev/null
+          jq -e --arg sha "$GITHUB_SHA" '.schema == 1 and .commit == $sha and (.builds | length == 7) and .builds.mobile.aab.file == "builds/fieldops.aab" and (.builds.mobile.aab.sha256 | test("^[a-f0-9]{64}$"))' build-manifest.json > /dev/null
           for surface in console portal console-v2 landing edge container-image mobile; do
             archive="$(jq -er --arg surface "$surface" '.builds[$surface].file' release-manifest.json)"
             expected="$(jq -er --arg surface "$surface" '.builds[$surface].sha256' release-manifest.json)"
             printf '%s  %s\n' "$expected" "$archive" | sha256sum --check --status -
           done
+          aab_file="$(jq -er '.builds.mobile.aab.file' release-manifest.json)"
+          aab_expected="$(jq -er '.builds.mobile.aab.sha256' release-manifest.json)"
+          test -s "$aab_file"
+          printf '%s  %s\n' "$aab_expected" "$aab_file" | sha256sum --check --status -
           # git archive records its commit in the tar header, so the digest also proves the deployed source.
           [[ "$(gzip -dc masarx-release.tar.gz | git get-tar-commit-id)" == "$GITHUB_SHA" ]]
           for subject in masarx-release.tar.gz release-manifest.json; do
@@ -5902,6 +5931,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       superseded: ${{ steps.deploy.outputs.superseded }}
+      publication: ${{ steps.deploy.outputs.publication }}
       # A superseded deploy exits successfully and skips the readout.
       staging_healthy: ${{ steps.deploy.outcome == 'success' && steps.deploy.outputs.superseded != 'true' }}
     env:
@@ -6091,6 +6121,49 @@ jobs:
               raise SystemExit(f'::error::Required staging publishers did not pass health checks: {", ".join(failures)}')
           PY
 
+  stg-rollback:
+    name: Roll back staging on post-deploy smoke failure
+    needs: [admit, stg-admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary]
+    if: >-
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
+      (needs.stg-database.result != 'skipped' || needs.stg-console.outputs.publication != '' ||
+      needs.console-v2-stg.outputs.publication != '' || needs.stg-portal.outputs.publication != '' ||
+      needs.landing-stg.outputs.publication != '' || needs.stg-ingress.outputs.publication != '') &&
+      (needs.stg-summary.result != 'success' ||
+      needs.stg-database.result == 'failure' || needs.stg-console.result == 'failure' ||
+      needs.console-v2-stg.result == 'failure' || needs.stg-portal.result == 'failure' ||
+      needs.landing-stg.result == 'failure' || needs.stg-ingress.result == 'failure' ||
+      needs.stg-release-journeys.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: stg
+      deployment: false
+    permissions:
+      contents: read
+    env:
+      DEPLOY_ENV: stg
+      DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Restore previous staging surfaces after post-deploy smoke failure
+        env:
+          STG_DATABASE_RESULT: ${{ needs.stg-database.result }}
+          CONSOLE_PUBLICATION: ${{ needs.stg-console.outputs.publication }}
+          CONSOLE_V2_PUBLICATION: ${{ needs.console-v2-stg.outputs.publication }}
+          PORTAL_PUBLICATION: ${{ needs.stg-portal.outputs.publication }}
+          LANDING_PUBLICATION: ${{ needs.landing-stg.outputs.publication }}
+          INGRESS_PUBLICATION: ${{ needs.stg-ingress.outputs.publication }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_CONSOLE_V2_API_TOKEN: ${{ secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN }}
+          CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID }}
+        run: node scripts/deploy/stg-health.cjs rollback
+
   qualify-landing:
     needs: [admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary]
     if: >-
@@ -6183,7 +6256,7 @@ jobs:
         run: exit 1
 
   stg-wipe:
-    needs: [admit, stg-admit, stg-reset, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary, qualify-landing, stg-backup-restore]
+    needs: [admit, stg-admit, stg-reset, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary, stg-rollback, qualify-landing, stg-backup-restore]
     if: ${{ always() && needs.admit.outputs.lane == 'train' && needs.stg-admit.outputs.receipt != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -6340,7 +6413,7 @@ jobs:
     # Build the signed mobile input before the hosted gate. The artifact is only admitted into
     # the release bundle after main-gate succeeds, while this ordering keeps detox acyclic.
     needs: [admit]
-    if: needs.admit.outputs.lane == 'fieldops-android'
+    if: ${{ (needs.admit.outputs.lane == 'fieldops-android' || needs.admit.outputs.lane == 'train') && !cancelled() }}
     runs-on: ubuntu-24.04
     env:
       ANDROID_BUILD_TOOLS: '36.0.0'
@@ -6493,6 +6566,32 @@ jobs:
           mkdir "$RUNNER_TEMP/build-apks"
           cp "$app" "$RUNNER_TEMP/build-apks/fieldops.apk"
           cp "$test_apk" "$RUNNER_TEMP/build-apks/fieldops-androidTest.apk"
+          aab_init="$RUNNER_TEMP/fieldops-aab.init.gradle"
+          cat > "$aab_init" <<'GRADLE'
+          gradle.beforeProject { project ->
+              if (project.path == ':app') {
+                  project.pluginManager.withPlugin('com.android.application') {
+                      project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                          if (android.defaultConfig.applicationId != System.getenv('NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS')) {
+                              throw new GradleException('Unexpected FieldOps Android application ID.')
+                          }
+                          android.buildTypes.getByName('release').signingConfig = null
+                      }
+                  }
+              }
+          }
+          GRADLE
+          android/gradlew -p android --no-daemon "${gradle_args[@]}" --init-script "$aab_init" \
+            -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
+            :app:bundleRelease
+          bundle="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/bundle/release/app-release.aab"
+          entries=$(unzip -Z1 "$bundle")
+          grep -Fxq 'base/assets/index.android.bundle' <<< "$entries"
+          if grep -Eiq '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$' <<< "$entries"; then
+            echo '::error::The release bundle already carries a JAR signature.'
+            exit 1
+          fi
+          cp "$bundle" "$RUNNER_TEMP/build-apks/fieldops.aab"
           printf 'detox_version=%s\n' "$DETOX_VERSION" >> "$GITHUB_OUTPUT"
       - name: Stage APKs for CI signing
         id: stage
@@ -6511,7 +6610,9 @@ jobs:
   android-sign:
     name: FieldOps Android sign
     needs: [admit, android-build]
-    if: needs.admit.outputs.lane == 'fieldops-android'
+    if: >-
+      ${{ (needs.admit.outputs.lane == 'fieldops-android' || needs.admit.outputs.lane == 'train') &&
+      !cancelled() && needs.android-build.result == 'success' }}
     permissions: {}
     outputs:
       artifact: fieldops-android-ci-${{ github.run_attempt }}
@@ -6565,6 +6666,13 @@ jobs:
               --ks-pass env:FIELDOPS_CI_KEYSTORE_PASSWORD --v4-signing-enabled false \
               --out "$RUNNER_TEMP/signed-apks/$apk" "$RUNNER_TEMP/build-apks/$apk"
           done
+          cp "$RUNNER_TEMP/build-apks/fieldops.aab" "$RUNNER_TEMP/signed-apks/fieldops.aab"
+          jarsigner -keystore "$keystore" -storetype PKCS12 \
+            -storepass:env FIELDOPS_CI_KEYSTORE_PASSWORD \
+            "$RUNNER_TEMP/signed-apks/fieldops.aab" fieldops-ci
+          jarsigner -verify -strict -keystore "$keystore" -storetype PKCS12 \
+            -storepass:env FIELDOPS_CI_KEYSTORE_PASSWORD \
+            "$RUNNER_TEMP/signed-apks/fieldops.aab" fieldops-ci
       - name: Verify both signatures and write the receipt
         env:
           SOURCE_COMMIT: ${{ needs.android-build.outputs.commit }}
@@ -6580,12 +6688,17 @@ jobs:
           certificate=$(signer fieldops.apk)
           [[ "$certificate" =~ ^[0-9a-f]{64}$ ]]
           test "$certificate" = "$(signer fieldops-androidTest.apk)"
+          jarsigner -verify -strict fieldops.aab
+          test "$(keytool -printcert -jarfile fieldops.aab | grep -c '^Signer #')" -eq 1
+          aab_cert="$(keytool -printcert -jarfile fieldops.aab | awk -F'SHA256:[[:space:]]*' '/SHA256:/ { gsub(/:/, "", $2); print tolower($2); exit }')"
+          test "$certificate" = "$aab_cert"
           app_hash=$(sha256sum fieldops.apk | cut -d' ' -f1)
           test_hash=$(sha256sum fieldops-androidTest.apk | cut -d' ' -f1)
+          aab_hash=$(sha256sum fieldops.aab | cut -d' ' -f1)
           jq -n --arg commit "$SOURCE_COMMIT" --arg tree "$SOURCE_TREE" \
             --arg signer "$certificate" --arg app "$app_hash" --arg test "$test_hash" \
-            --arg detox "$DETOX_VERSION" \
-            '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, detox_version: $detox}' \
+            --arg aab "$aab_hash" --arg detox "$DETOX_VERSION" \
+            '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, aab_sha256: $aab, detox_version: $detox}' \
             > receipt.json
       - name: Publish the verified FieldOps test build
         id: upload_fieldops_android_ci

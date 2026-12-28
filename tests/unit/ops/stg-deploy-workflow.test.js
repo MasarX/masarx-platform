@@ -30,7 +30,7 @@ function runPython(step, env, directory) {
 test('staging lanes can enter the serialized lifecycle only after the bundle is verified', () => {
   const { jobs } = workflow;
   const staged = Object.entries(jobs).filter(([, job]) => (job.environment?.name ?? job.environment) === 'stg').map(([id]) => id);
-  expect(staged.sort()).toEqual(['stg-admit', 'stg-reset', 'stg-backup-restore', 'stg-wipe', ...surfaces.filter(id => id !== 'stg-summary')].sort());
+  expect(staged.sort()).toEqual(['stg-admit', 'stg-reset', 'stg-rollback', 'stg-backup-restore', 'stg-wipe', ...surfaces.filter(id => id !== 'stg-summary')].sort());
   const ancestors = id => [].concat(jobs[id].needs ?? []).flatMap(need => [need, ...ancestors(need)]);
   for (const id of [...staged, 'stg-summary', 'qualify-landing']) {
     expect([...jobs[id].if.matchAll(/lane == '([\w-]+)'/g)].map(([, lane]) => lane)).toEqual(['train']);
@@ -158,7 +158,7 @@ test('runs backup after qualification and attempts wipe even when the reset runn
   expect(backup.steps.map(step => step.env?.EXPECTED_SHA).filter(Boolean)).toEqual(['${{ needs.stg-admit.outputs.sha }}']);
   expect(backup.steps.map(step => step.env?.STG_DATABASE_BINDING).filter(Boolean)).toEqual(['${{ needs.stg-admit.outputs.target }}']);
   expect(reset.outputs).toBeUndefined();
-  expect(wipe.needs).toEqual(['admit', 'stg-admit', 'stg-reset', ...surfaces, 'qualify-landing', 'stg-backup-restore']);
+  expect(wipe.needs).toEqual(['admit', 'stg-admit', 'stg-reset', ...surfaces, 'stg-rollback', 'qualify-landing', 'stg-backup-restore']);
   expect(wipe.if).toBe("${{ always() && needs.admit.outputs.lane == 'train' && needs.stg-admit.outputs.receipt != '' }}");
   expect(wipe.environment).toEqual(admit.environment);
   expect(wipe.steps.at(-2)).toMatchObject({

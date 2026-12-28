@@ -1,11 +1,14 @@
 jest.mock('node:timers/promises', () => ({ setTimeout: jest.fn().mockResolvedValue(undefined) }));
 
 const { spawnSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
-const { resolve } = require('node:path');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
-const { checkHealth } = require('../../../scripts/deploy/dev-health.cjs');
-const { checkStagingHealth, requiredStagingPublishers } = require('../../../scripts/deploy/stg-health.cjs');
+const { checkHealth, recordPublication } = require('../../../scripts/deploy/dev-health.cjs');
+const {
+  checkStagingHealth, requiredStagingPublishers, rollbackStaging,
+} = require('../../../scripts/deploy/stg-health.cjs');
 const { verifyStartup } = require('../../../scripts/qa/verify-dev-edge-startup.cjs');
 const { functionsForDeploy } = require('../../../scripts/edge/functions-registry');
 const { functions } = require('../../../config/edge/functions.json');
@@ -197,4 +200,137 @@ test('staging admission requires database health and every publisher result and 
       expect(refusal.stderr).toContain(`Required staging publishers did not pass health checks: ${name}`);
     }
   }
+});
+
+test('staging wires automated rollback on post-deploy smoke failure with read-only permissions and no DB management secrets', () => {
+  const rollbackJob = jobs['stg-rollback'];
+  expect(rollbackJob).toBeDefined();
+  expect(rollbackJob.environment).toEqual({ name: 'stg', deployment: false });
+  expect(rollbackJob.permissions).toEqual({ contents: 'read' });
+  expect(rollbackJob.needs).toEqual([
+    'admit', 'stg-admit', 'stg-database', 'stg-console', 'console-v2-stg',
+    'stg-portal', 'landing-stg', 'stg-ingress', 'stg-release-journeys', 'stg-summary',
+  ]);
+  expect(rollbackJob.if).toContain("needs.admit.outputs.lane == 'train'");
+  expect(rollbackJob.if).toContain("needs.stg-summary.result != 'success'");
+  expect(rollbackJob.steps.at(-1).run).toBe('node scripts/deploy/stg-health.cjs rollback');
+  expect(JSON.stringify(rollbackJob)).not.toMatch(/SUPABASE_\w*(?:ACCESS|MANAGEMENT|DB_PASSWORD)\w*/i);
+  expect(jobs['console-v2-stg'].outputs.publication).toBe('${{ steps.deploy.outputs.publication }}');
+  expect(jobs['stg-ingress'].steps.find(step => step.id === 'deploy').run)
+    .toContain('node scripts/deploy/stg-health.cjs prepare-ingress');
+  expect(jobs['stg-ingress'].steps.find(step => step.id === 'deploy').run)
+    .toContain('node scripts/deploy/stg-health.cjs record-ingress');
+  expect(jobs['landing-stg'].steps.find(step => step.id === 'deploy').run)
+    .toContain('node scripts/deploy/stg-health.cjs record-landing');
+  expect(jobs['stg-wipe'].needs).toContain('stg-rollback');
+});
+
+test('rollbackStaging automatically restores Worker versions and cron schedules and records outcomes', async () => {
+  const previous = '11111111-1111-4111-8111-111111111111';
+  const candidate = '22222222-2222-4222-8222-222222222222';
+  const rollbackId = '33333333-3333-4333-8333-333333333333';
+  const account = 'a'.repeat(32);
+  const cfToken = 'fixture-cf-token';
+  const consoleV2Token = 'fixture-cv2-token';
+  const vercelToken = 'fixture-vercel-token';
+  const directory = mkdtempSync(join(tmpdir(), 'stg-rollback-'));
+  const summaryPath = join(directory, 'summary.md');
+
+  const seal = (surface, payload, token) => {
+    const out = join(directory, `${surface}.out`);
+    recordPublication(surface, payload, token, { GITHUB_RUN_ID: '91', GITHUB_RUN_ATTEMPT: '1', GITHUB_OUTPUT: out });
+    return readFileSync(out, 'utf8').trim().slice('publication='.length);
+  };
+
+  try {
+    const consoleV2Origin = `https://${['console-v2-stg', 'fixture', 'invalid'].join('.')}`;
+    const cv2Receipt = seal('console-v2', {
+      name: 'console-v2-stg', previous, candidate, origin: consoleV2Origin,
+    }, consoleV2Token);
+    const ingressReceipt = seal('ingress', {
+      name: 'ingress-stg', previous, candidate, origin, path: '/healthz', previousCrons: ['0 * * * *'],
+    }, cfToken);
+    const consoleReceipt = seal('console', { origin: 'https://console-preview.vercel.app', immutablePreview: true }, vercelToken);
+    const landingReceipt = seal('landing', { origin: 'https://stg.landing-fixture.pages.dev' }, cfToken);
+
+    const okJson = result => Response.json({ success: true, result });
+    const traffic = versionId => [{ version_id: versionId, percentage: 100 }];
+    let ingressCrons = [{ cron: '* * * * *' }];
+
+    const request = jest.fn(async (url, options = {}) => {
+      const target = String(url);
+      const method = options.method ?? 'GET';
+      if (target === `${consoleV2Origin}/`) return new Response('<html>ok</html>', { status: 200 });
+      if (target === `${origin}/healthz`) return Response.json({ ok: true });
+      if (target.endsWith('/deployments') && method === 'GET') {
+        return okJson({ deployments: [{ versions: traffic(candidate) }] });
+      }
+      if (target.endsWith('/deployments') && method === 'POST') {
+        return okJson({ id: rollbackId });
+      }
+      if (target.endsWith(`/deployments/${rollbackId}`) && method === 'GET') {
+        return okJson({ id: rollbackId, versions: traffic(previous) });
+      }
+      if (target.endsWith('/schedules') && method === 'GET') {
+        return okJson({ schedules: ingressCrons });
+      }
+      if (target.endsWith('/schedules') && method === 'PUT') {
+        ingressCrons = JSON.parse(options.body);
+        return okJson({ schedules: ingressCrons });
+      }
+      throw new Error(`Unexpected request: ${method} ${target}`);
+    });
+
+    const log = { log: jest.fn(), error: jest.fn() };
+    const result = await rollbackStaging({
+      ...stage,
+      GITHUB_RUN_ID: '91',
+      GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_STEP_SUMMARY: summaryPath,
+      STG_DATABASE_RESULT: 'success',
+      CONSOLE_V2_PUBLICATION: cv2Receipt,
+      INGRESS_PUBLICATION: ingressReceipt,
+      CONSOLE_PUBLICATION: consoleReceipt,
+      LANDING_PUBLICATION: landingReceipt,
+      VERCEL_TOKEN: vercelToken,
+      CLOUDFLARE_API_TOKEN: cfToken,
+      CLOUDFLARE_ACCOUNT_ID: account,
+      CLOUDFLARE_CONSOLE_V2_API_TOKEN: consoleV2Token,
+      CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID: account,
+    }, log, request);
+
+    expect(result).toEqual({
+      ok: true,
+      outcomes: {
+        'console-v2': 'restored',
+        ingress: 'restored',
+        console: 'unchanged',
+        landing: 'unavailable',
+        database: 'unavailable',
+      },
+    });
+    expect(ingressCrons).toEqual([{ cron: '0 * * * *' }]);
+    const summary = readFileSync(summaryPath, 'utf8');
+    expect(summary).toContain('### Post-deploy staging rollback');
+    expect(summary).toContain('| console-v2 | restored |');
+    expect(summary).toContain('| ingress | restored |');
+    expect(summary).toContain('| console | unchanged |');
+    expect(summary).toContain('Needs an operator: database, landing.');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rollbackStaging fails closed when a staging publication receipt is tampered or stale', async () => {
+  const log = { log: jest.fn(), error: jest.fn() };
+  const result = await rollbackStaging({
+    ...stage,
+    GITHUB_RUN_ID: '91',
+    GITHUB_RUN_ATTEMPT: '2',
+    CONSOLE_V2_PUBLICATION: '1.tampered',
+    CLOUDFLARE_CONSOLE_V2_API_TOKEN: 'fixture-token',
+    CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID: 'a'.repeat(32),
+  }, log, jest.fn());
+  expect(result).toEqual({ ok: false, outcomes: { 'console-v2': 'failed' } });
+  expect(log.error).toHaveBeenCalledWith('staging console-v2 rollback=failed');
 });
