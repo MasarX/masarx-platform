@@ -3,7 +3,13 @@ import type { KeyValueStore, OutboxStore } from "@masarx/mobile-core";
 
 import { clearCompletionReadbacks } from "./mobile-completion-readback-storage";
 import { clearEvidenceLocalState } from "./mobile-pending-evidence";
-import { clearStoredDeviceState, runFieldOpsLocalSignOut } from "./mobile-sign-out";
+import {
+  clearOrQueuePushTokenOnSignOut,
+  clearStoredDeviceState,
+  queuePendingPushTokenClear,
+  runFieldOpsLocalSignOut,
+  type FieldOpsPushClearRpc,
+} from "./mobile-sign-out";
 import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "./mobile-v2-driver-shift";
 
 /** The app-owned stores the V2 shell clears on sign-out (#986). */
@@ -22,12 +28,17 @@ export const MOBILE_V2_SIGN_OUT_INCOMPLETE = "mobile_v2_sign_out_incomplete";
 /** Runs the shared FieldOps sign-out lifecycle for the V2 shell. Rejects while the driver is still signed in. */
 export async function signOutMobileV2(params: {
   readonly auth: { signOut: (options: { scope: "local" }) => Promise<{ error: unknown }> };
+  readonly rpc?: FieldOpsPushClearRpc;
   readonly stores: MobileV2LocalStores;
   readonly storage: MobileStorageAdapter;
   readonly shellQueryClient: { clear: () => void };
 }): Promise<void> {
-  const { stores, storage } = params;
+  const { stores, storage, rpc } = params;
   const signedOut = await runFieldOpsLocalSignOut({
+    clearServerPushToken: () =>
+      rpc
+        ? clearOrQueuePushTokenOnSignOut(storage, rpc)
+        : queuePendingPushTokenClear(storage, { requirePushToken: true }),
     clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(NO_PENDING_EVIDENCE,
       () => stores.outboxStore.clear(), () => stores.cacheStore.clear()), async () => null),
     signOutLocal: () => params.auth.signOut({ scope: "local" }),

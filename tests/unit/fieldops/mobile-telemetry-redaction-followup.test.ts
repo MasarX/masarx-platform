@@ -430,11 +430,14 @@ describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remo
         " ".repeat(65536),
         "\n".repeat(65536),
       ];
+      // Warm up regex compilation on the over-cap path before measuring CPU time so
+      // isolated runs (-t) do not charge one-time V8 JIT compilation to the first input.
+      redactMobileLogText(`warmup ${"x".repeat(8200)}`);
       for (const input of inputs) {
-        const start = Date.now();
+        const start = process.cpuUsage();
         const out = redactMobileLogText(input);
-        const elapsedMs = Date.now() - start;
-        expect(elapsedMs).toBeLessThan(250);
+        const { user, system } = process.cpuUsage(start);
+        expect(user + system).toBeLessThan(250_000);
         expect(out.length).toBeLessThanOrEqual(8210);
       }
     });

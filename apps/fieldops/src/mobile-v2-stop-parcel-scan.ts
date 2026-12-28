@@ -16,6 +16,7 @@ import {
 } from "./mobile-v2-pod-readback";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { taskRouteStopId } from "./mobile-v2-route-departure";
+import { isMobileV2WriteQueued } from "./mobile-v2-rpc-hooks";
 import type { MobileV2Task } from "./mobile-v2-tasks-types";
 
 export const MOBILE_V2_STOP_PARCEL_SCAN_TYPE = "stop_parcel";
@@ -189,7 +190,9 @@ export async function submitMobileV2StopParcelScan(input: {
   try {
     await input.record(input.args);
   } catch (error) {
-    return input.isRetryable(error) ? { kind: "queued" } : { kind: "refused", error };
+    return isMobileV2WriteQueued(error) || input.isRetryable(error)
+      ? { kind: "queued" }
+      : { kind: "refused", error };
   }
   const barcode = String(input.args.p_scan.barcode ?? "");
   const readback = await refreshMobileV2PodReadback(

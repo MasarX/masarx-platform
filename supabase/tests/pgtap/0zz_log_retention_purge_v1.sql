@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(29);
+SELECT plan(34);
 
 SELECT has_function(
   'public',
@@ -89,7 +89,7 @@ SELECT diag('purge catalog defaults: ' || pg_get_expr(proargdefaults, 0))
 FROM pg_proc WHERE oid='public.purge_log_retention_v1(jsonb,integer)'::regprocedure;
 SELECT is(
   (SELECT jsonb_build_object('targets',targets,'batch',batch) FROM pg_temp.purge_default_arguments()),
-  jsonb_build_object('targets','[{"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"}, {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"}, {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"}, {"rel":"public.outbound_calls","ts":"completed_at","keep":"90 days"}]'::jsonb,'batch',50000),
+  jsonb_build_object('targets','[{"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"}, {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"}, {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"}, {"rel":"public.outbound_calls","ts":"completed_at","keep":"90 days"}, {"rel":"public.intake_auth_rejections","ts":"occurred_at","keep":"90 days"}, {"rel":"public.api_call_log","ts":"timestamp","keep":"90 days"}, {"rel":"public.webhook_log","ts":"timestamp","keep":"90 days"}, {"rel":"public.ops_alerts","ts":"created_at","keep":"90 days"}, {"rel":"public.provider_health_logs","ts":"created_at","keep":"90 days"}]'::jsonb,'batch',50000),
   'purge function defaults are semantically exact'
 );
 
@@ -114,6 +114,26 @@ SELECT throws_ok(
   'p_batch must be >= 1',
   'p_batch < 1 is rejected'
 );
+
+-- Refused intake requests: append-only, and the purge is the only way out after 90 days.
+CREATE TEMP TABLE purge_rejections(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), age interval NOT NULL);
+INSERT INTO purge_rejections(age) VALUES ('91 days'), ('90 days'), ('1 day');
+INSERT INTO public.intake_auth_rejections(id, service, surface, credential_kind, failure_code, http_status, occurred_at)
+SELECT id, 'api_gateway', 'api_gateway', 'source_token', 'unauthorized', 401, now() - age FROM purge_rejections;
+SELECT throws_ok($$DELETE FROM public.intake_auth_rejections WHERE id IN (SELECT id FROM purge_rejections WHERE age <= interval '90 days')$$,
+  '2F003', NULL, 'a refused request cannot be deleted within 90 days');
+SELECT throws_ok($$UPDATE public.intake_auth_rejections SET failure_message = 'changed' WHERE id IN (SELECT id FROM purge_rejections WHERE age > interval '90 days')$$,
+  '2F003', NULL, 'and cannot be changed at any age');
+CREATE TEMP TABLE purge_rejections_result AS SELECT public.purge_log_retention_v1() -> 'public.intake_auth_rejections' AS value;
+SELECT is((SELECT value->'errors' FROM purge_rejections_result), '[]'::jsonb, 'the hourly purge may delete older ones');
+SELECT is((SELECT array_agg(p.age::text ORDER BY p.age) FROM purge_rejections p JOIN public.intake_auth_rejections r ON r.id = p.id), ARRAY['1 day', '90 days'],
+  'only the one older than 90 days is gone');
+SET LOCAL session_replication_role = replica;
+INSERT INTO public.webhook_source_token_history(source_id, organization_id, retired_auth_token_hash, retired_reason, retired_at, created_at)
+SELECT id, id, 'synthetic', 'rotated', now() - interval '1 year', now() - interval '1 year' FROM purge_rejections WHERE age = interval '91 days';
+SET LOCAL session_replication_role = origin;
+SELECT throws_ok($$DELETE FROM public.webhook_source_token_history WHERE source_id IN (SELECT id FROM purge_rejections)$$,
+  '2F003', NULL, 'the history of webhook tokens cannot be deleted at any age');
 
 CREATE TEMP TABLE purge_batch (
   id integer PRIMARY KEY,

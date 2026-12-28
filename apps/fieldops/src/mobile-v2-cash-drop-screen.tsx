@@ -8,6 +8,7 @@
 // The cash-drop resolver supplies the expected amount and currency.
 
 import * as React from "react";
+import { deleteTemporaryCameraPhoto } from "./mobile-camera-cleanup";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -270,6 +271,7 @@ export function MobileV2CashDropScreen(
       setCameraError(copy.cameraNotReady);
       return;
     }
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
@@ -277,6 +279,7 @@ export function MobileV2CashDropScreen(
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
+      capturedPhoto = photo;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
         setCameraError(copy.cameraNoImage);
@@ -291,6 +294,10 @@ export function MobileV2CashDropScreen(
       setCameraOpen(false);
     } catch {
       setCameraError(copy.cameraCaptureFailed);
+    } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
     }
   }, [captureBusy, copy, props]);
 

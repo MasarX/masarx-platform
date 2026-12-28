@@ -35,6 +35,7 @@ export type OutboxEntry = {
   attempt_count: number;
   next_attempt_at: string | null;
   last_error: string | null;
+  owner_user_id?: string | null;
 };
 
 export type OutboxEnqueueInput = {

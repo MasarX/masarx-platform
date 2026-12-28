@@ -16,6 +16,7 @@ import {
   callRpcOrEnqueue,
   fieldopsSurfaceQuery,
   isRetryableRpcError,
+  isRevokedSessionRpcError,
   mobileV2MalformedPayload,
   newIdempotencyKey,
   parseWriteEnvelope,
@@ -180,12 +181,21 @@ export async function sendMobileV2SupportMessage(
 ): Promise<"sent" | "queued"> {
   if (ctx.supabase === null) return "sent";
   const rpc = "submit_fieldops_support_message_v1";
-  const args = { p_topic: input.topicId, p_message: input.message.trim(), p_idempotency_key: newIdempotencyKey() };
+  const args = {
+    p_topic: input.topicId,
+    p_message: input.message.trim(),
+    p_idempotency_key: newIdempotencyKey(),
+  };
   try {
     parseWriteEnvelope(await callRpcOrEnqueue({ ...ctx, outbox: undefined }, rpc, args), "sent");
     return "sent";
   } catch (error) {
-    if (ctx.outbox === undefined || !isRetryableRpcError(error)) throw error;
+    if (
+      ctx.outbox === undefined ||
+      !(isRetryableRpcError(error) || isRevokedSessionRpcError(error))
+    ) {
+      throw error;
+    }
     await ctx.outbox.enqueue({ rpc, args });
     return "queued";
   }
