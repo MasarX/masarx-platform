@@ -58,7 +58,7 @@ function successfulJobGraph(event, inputs = {}) {
     [].concat(job.needs ?? []).forEach(result);
     needs[id] = {
       result: evaluateJobExpression(job.if, context) ? 'success' : 'skipped',
-      outputs: { pr_base: 'test-base', ui: 'true', database: String(database) },
+      outputs: { pr_base: 'test-base', ui: 'true' },
     };
     return needs[id];
   }

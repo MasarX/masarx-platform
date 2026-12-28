@@ -34,7 +34,7 @@ test('sweep provisioning has one canonical DEV main dispatch job and only upload
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const database = parse(read('.github/workflows/main.yml')).jobs.database;
-  expect(job.concurrency).toEqual({ group: database.concurrency.group, queue: 'max', 'cancel-in-progress': false });
+  expect(job.concurrency).toEqual({ group: database.concurrency.group, 'cancel-in-progress': false });
   expect(job.steps[0].uses).toBe(database.steps.find(step => step.uses?.startsWith('actions/checkout')).uses);
   expect(job.steps[0].with['persist-credentials']).toBe(false);
   expect(job.steps[1].uses).toBe(database.steps.find(step => step.uses?.startsWith('actions/setup-node')).uses);

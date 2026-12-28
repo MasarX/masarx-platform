@@ -51,9 +51,9 @@ test.each([
   }
 });
 
-test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
+test('DEV browser report fails closed and depends on both deploy jobs on main', () => {
   expect(job.needs).toEqual(['admit', 'console', 'portal']);
-  expect(job['continue-on-error']).toBe(true);
+  expect(job['continue-on-error']).toBeUndefined();
   expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.console.result == 'success' && needs.portal.result == 'success' }}");
   expect(job.steps[0].with).toMatchObject({
     ref: '${{ github.sha }}',

@@ -375,7 +375,7 @@ test('manifest contains exactly the release identity, seven digest references an
   expect(makeManifest({ ...args, env: manual })).toEqual(manifest);
   const mainTrainPush = {
     ...env,
-    GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'main.yml'),
+    GITHUB_WORKFLOW_REF: mainRef,
     GITHUB_EVENT_NAME: 'push',
   };
   expect(makeManifest({ ...args, env: mainTrainPush })).toEqual(manifest);
