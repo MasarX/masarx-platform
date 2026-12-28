@@ -75,5 +75,5 @@ describe('i18n literal baseline', () => {
   test('the repository holds no literal beyond the baseline, and the baseline has no stale line', () => {
     const baseline = readBaseline();
     expect(check(scanRepo(), baseline)).toEqual([]);
-  }, 60000);
+  });
 });

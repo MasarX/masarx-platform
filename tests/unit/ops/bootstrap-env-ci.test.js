@@ -229,10 +229,6 @@ describe('bootstrap-env-ci', () => {
   });
 
 
-  // This file spawns subprocesses and temporary HTTP servers; the default Jest
-  // timeout is too tight for full-suite CI contention on self-hosted runners.
-  jest.setTimeout(30_000);
-
   test('supports stdout target without writing .env.cloud', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-env-ci-stdout-'));
     const res = await runScript({

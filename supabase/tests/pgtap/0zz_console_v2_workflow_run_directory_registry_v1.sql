@@ -102,10 +102,13 @@ SELECT set_config(
 );
 SET LOCAL ROLE authenticated;
 
+-- All registry assertions use the same authenticated context and unchanged settings.
+SELECT set_config('test.run_directory_registry', public.ui_read_registry_v1()::text, true);
+
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item
+      FROM jsonb_array_elements(current_setting('test.run_directory_registry')::jsonb->'resources') item
      WHERE item->>'key' = 'workflow_run_directory'
   ),
   'workflow_run_directory is registered for Console V2 reads'
@@ -114,7 +117,7 @@ SELECT ok(
 SELECT is(
   (
     SELECT item->>'relation'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item
+      FROM jsonb_array_elements(current_setting('test.run_directory_registry')::jsonb->'resources') item
      WHERE item->>'key' = 'workflow_run_directory'
      LIMIT 1
   ),
@@ -125,7 +128,7 @@ SELECT is(
 SELECT is(
   (
     SELECT item->>'id_column'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item
+      FROM jsonb_array_elements(current_setting('test.run_directory_registry')::jsonb->'resources') item
      WHERE item->>'key' = 'workflow_run_directory'
      LIMIT 1
   ),
@@ -136,7 +139,7 @@ SELECT is(
 SELECT is(
   (
     SELECT item->>'capability_read'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item
+      FROM jsonb_array_elements(current_setting('test.run_directory_registry')::jsonb->'resources') item
      WHERE item->>'key' = 'workflow_run_directory'
      LIMIT 1
   ),

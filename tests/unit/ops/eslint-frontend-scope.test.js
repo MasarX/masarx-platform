@@ -38,9 +38,9 @@ describe('frontend import lint scope', () => {
     observed = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
       cwd: ROOT,
       encoding: 'utf8',
-      timeout: 30000,
+      timeout: 9000,
     }));
-  }, 35000);
+  });
 
   test.each(PATHS)('%s enforces frontend import policy only when in an app', (filePath, frontend) => {
     expect(observed[filePath]).toEqual({
