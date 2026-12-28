@@ -92,11 +92,18 @@ test("requires every scorecard file and strict mode for the backup rehearsal", (
   try {
     mkdirSync(join(root, ".github/workflows"), { recursive: true });
     mkdirSync(join(root, "scripts/deploy"), { recursive: true });
+    const mainWorkflowStub = [
+      "jobs:",
+      "  stg-admit:",
+      "  stg-database:",
+      "  stg-rollback:",
+      "  stg-backup-restore:",
+      "  production-preflight:",
+      "",
+    ].join("\n");
     for (const file of [
       "DELIVERY.md",
-      ".github/workflows/deploy-stg.yml",
-      ".github/workflows/production-preflight.yml",
-      ".github/workflows/stg-backup.yml",
+      ".github/workflows/main.yml",
       "scripts/deploy/check-stg-env.cjs",
       "scripts/deploy/require-production-preflight.cjs",
       "scripts/deploy/stg-health.cjs",
@@ -106,11 +113,24 @@ test("requires every scorecard file and strict mode for the backup rehearsal", (
         join(root, file),
         file.endsWith(".sh")
           ? "#!/usr/bin/env bash\nset -euo pipefail\n"
-          : "fixture",
+          : file === ".github/workflows/main.yml"
+            ? mainWorkflowStub
+            : "fixture",
       );
     expect(requiredFileCheck(root)).toEqual(
       expect.objectContaining({ status: "PASS" }),
     );
+    writeFileSync(
+      join(root, ".github/workflows/main.yml"),
+      "jobs:\n  stg-admit:\n",
+    );
+    expect(requiredFileCheck(root)).toEqual(
+      expect.objectContaining({
+        status: "FAIL",
+        detail: expect.stringContaining("missing_main_workflow_jobs="),
+      }),
+    );
+    writeFileSync(join(root, ".github/workflows/main.yml"), mainWorkflowStub);
     writeFileSync(
       join(root, "scripts/deploy/stg-backup-restore.sh"),
       "#!/usr/bin/env bash\n",
