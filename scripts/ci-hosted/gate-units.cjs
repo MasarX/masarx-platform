@@ -40,13 +40,13 @@ function planUnits(files, { select = selectWithTia, root = process.cwd() } = {})
   }
 
   const selection = select(productSource, 'pull_request', { root });
+  if (deletedContractTest) return plan('full', 'A CI contract test was deleted, so the full suite is required.');
   if (selection.unit === false) return existingContractTests.length
     ? plan('selected', `${existingContractTests.length} changed CI contract test file(s).`, existingContractTests)
     : plan('skip', `The protected selector maps no unit test to: ${list(productSource)}.`);
   if (selection.unit !== true || selection.tia_mode !== 'tia') {
     return plan('full', `The import graph cannot bound the effect of: ${list(productSource)}.`);
   }
-  if (deletedContractTest) return plan('full', 'A CI contract test was deleted, so the full suite is required.');
   const affected = selection.affected_unit_tests.split(',').filter(Boolean);
   const tests = [...new Set([...affected.filter(file => !browserFixture.test(file)), ...existingContractTests])];
   if (tests.length) return plan('selected', `${tests.length} affected test files.`, tests);
