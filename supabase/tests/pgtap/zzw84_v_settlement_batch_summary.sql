@@ -65,7 +65,7 @@ BEGIN
     id, organization_id, kind, scope_type, status, version, metadata
   )
   VALUES (
-    v_batch, v_org, 'cod', 'driver_shift', 'open', 1,
+    v_batch, v_org, 'cod', 'branch_day', 'open', 1,
     jsonb_build_object(
       'expected_amount', 500,
       'collected_amount', 480,
@@ -108,7 +108,7 @@ BEGIN
     id, organization_id, kind, scope_type, status, version, metadata
   )
   VALUES (
-    v_batch, v_org, 'cod', 'driver_shift', 'approved', 1,
+    v_batch, v_org, 'cod', 'branch_day', 'approved', 1,
     jsonb_build_object(
       'expected_amount', 30,
       'collected_amount', 30,

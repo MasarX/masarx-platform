@@ -111,8 +111,13 @@ BEGIN
     SELECT count(*) = 200 AND count(*) FILTER (WHERE row_value->>'id' IN (known_trip::text, bare_trip::text)) = 2
     FROM jsonb_array_elements(api.resolve_fieldops_trips_v1('driver')) row_value),
     'the list is bounded and keeps open trips ahead of finished ones');
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claims', '{}'::text, true);
   EXECUTE 'SET LOCAL ROLE postgres';
   DELETE FROM public.route_runs WHERE organization_id = fixture_org AND status = 'completed';
+  PERFORM set_config('request.jwt.claim.sub', fixture_driver::text, true);
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', fixture_driver, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   SELECT row_value INTO trip FROM jsonb_array_elements(api.resolve_fieldops_trips_v1('driver')) row_value
   WHERE row_value->>'id' = foreign_hub_trip::text;
