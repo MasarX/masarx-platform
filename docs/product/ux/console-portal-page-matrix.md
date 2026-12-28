@@ -141,6 +141,7 @@ Sources:
 | Page | Route | State model | Notes |
 | --- | --- | --- | --- |
 | Home | `/` | loading, empty, error, partial | Greeting, four shipment counts that open the matching Shipments view, work waiting for the person (staff queues, only those their capabilities allow), shipments that need attention, recent shipments, quick actions, the organization's configured report, commands and lists (`ui_dashboard_config_v1`), and closed account details. Every count is its own read; a failed one is named and can be retried. |
+| Overview | `/overview` | loading, empty, error, partial | The Portal dashboard, kept as a stable destination when a configured role landing sends the person to another page. |
 | Sign-in | `/signin` | redirect | Opens `/`, which shows sign-in to a signed-out person. |
 | Track | `/tracking` | loading, empty, error, signed out | One or more numbers (up to 50); a card per shipment with status, progress, last shipment event and delivery day, then the numbers not found. Customer-safe fields only, limited by the signed-in role; staff also get the Console handoff. `?id=` opens the shipment. |
 | Change delivery | `/resources/shipments/change?id=:shipment_id` | loading, error, denied, submitted | A client or sender asks for a new day, a new address, a cancellation or a return of one shipment through `shipment_change_request_submit_v1`, sees why a change is closed, and follows earlier requests. Staff who can change shipments go to `/operations/shipment-amend-cancel`. |
