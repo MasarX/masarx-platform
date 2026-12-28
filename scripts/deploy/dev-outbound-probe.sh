@@ -136,6 +136,7 @@ WITH jobs AS (
       ) THEN 'egress_proxy_unavailable'
       WHEN o.error_message IN (
         'Guarded egress proxy URL must be an exact HTTPS origin',
+        'Guarded egress proxy URL must not use a local or private address',
         'Guarded egress proxy username and password must be configured together',
         'Guarded egress proxy credentials are invalid',
         'Deno guarded proxy client initialization failed'
