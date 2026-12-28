@@ -81,6 +81,7 @@ BEGIN
     ) VALUES (
         v_run_id, v_template_id, 1, 'test', 'in_progress',
         jsonb_build_object(
+            'organization_id', v_org_id,
             'requested_by', v_requested_by,
             'label_print', jsonb_build_object(
                 'organization_id', v_org_id,
