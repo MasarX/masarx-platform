@@ -558,6 +558,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.list_lookup_values_catalog_json_v1(boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.list_lookup_values_catalog_v1(boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.list_lookup_values_v1(text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.list_upgrade_notices_v1(integer)', '{authenticated}', 'reviewed: caller checks user_has_capability_v1(workflow_runs.read) and user_has_resource_capability_v1(label_template_validation, read) with tenant/client/sender RLS scope', 'postgres'),
   ('public.list_usage_events_v1(uuid, text, timestamp with time zone, timestamp with time zone, integer, integer)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.log_decision(uuid,text,text,uuid,text,text,text,uuid,jsonb,text,uuid)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.log_decision_v1(uuid,text,text,uuid,text,text,text,uuid,jsonb,text)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),

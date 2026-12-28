@@ -1,0 +1,548 @@
+-- pgTAP: Upgrade hygiene fail-closed guards, self-healing label validation,
+-- workflow freshness (NULL steps_checksum, backfill compatibility, terminal/failure
+-- cleanup, authenticated trigger execution), and tenant/client/sender/capability
+-- isolation for list_upgrade_notices_v1.
+
+BEGIN;
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SELECT no_plan();
+
+CREATE FUNCTION pg_temp.uh_sign_in(p_user_id uuid)
+RETURNS void
+LANGUAGE sql
+AS $$
+  SELECT
+    set_config('request.jwt.claim.sub', p_user_id::text, true),
+    set_config('request.jwt.claim.role', 'authenticated', true),
+    set_config('request.jwt.claims', jsonb_build_object('sub', p_user_id, 'role', 'authenticated')::text, true);
+$$;
+
+CREATE FUNCTION pg_temp.uh_sign_out()
+RETURNS void
+LANGUAGE sql
+AS $$
+  SELECT
+    set_config('request.jwt.claim.sub', '', true),
+    set_config('request.jwt.claim.role', '', true),
+    set_config('request.jwt.claims', '', true);
+$$;
+
+CREATE FUNCTION pg_temp.test_upgrade_hygiene_v1()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $test$
+DECLARE
+  v_org uuid := gen_random_uuid();
+  v_org2 uuid := gen_random_uuid();
+  v_client1 uuid := gen_random_uuid();
+  v_client2 uuid := gen_random_uuid();
+  v_client9 uuid := gen_random_uuid();
+  v_sender1 uuid := gen_random_uuid();
+  v_sender1b uuid := gen_random_uuid();
+  v_sender2 uuid := gen_random_uuid();
+  u_ops uuid := gen_random_uuid();
+  u_ops2 uuid := gen_random_uuid();
+  u_driver uuid := gen_random_uuid();
+  u_client1 uuid := gen_random_uuid();
+  u_client2 uuid := gen_random_uuid();
+  u_sender1 uuid := gen_random_uuid();
+  u_sender1b uuid := gen_random_uuid();
+
+  v_tpl_null_cs uuid := gen_random_uuid();
+  v_tpl_step uuid := gen_random_uuid();
+  v_tpl_ver integer;
+  v_run_null_cs uuid := gen_random_uuid();
+  v_run_step_null_cs uuid := gen_random_uuid();
+  v_pinned_cs text;
+
+  v_run_client1 uuid := gen_random_uuid();
+  v_run_client2 uuid := gen_random_uuid();
+  v_run_sender1 uuid := gen_random_uuid();
+  v_run_sender1b uuid := gen_random_uuid();
+  v_run_chained uuid := gen_random_uuid();
+  v_run_org_only uuid := gen_random_uuid();
+  v_run_org2 uuid := gen_random_uuid();
+  v_run_close_test uuid := gen_random_uuid();
+  v_run_close_step uuid := gen_random_uuid();
+
+  v_lbl_healthy_v1 uuid := gen_random_uuid();
+  v_lbl_broken_v2 uuid := gen_random_uuid();
+  v_lbl_stale_bad uuid := gen_random_uuid();
+  v_lbl_client1 uuid := gen_random_uuid();
+  v_lbl_client2 uuid := gen_random_uuid();
+  v_lbl_sender1 uuid := gen_random_uuid();
+  v_lbl_sender1b uuid := gen_random_uuid();
+  v_lbl_org2 uuid := gen_random_uuid();
+
+  v_resolved record;
+  v_notices jsonb;
+  v_wf_ids uuid[];
+  v_lbl_ids uuid[];
+  v_status text;
+  v_rule_version text;
+BEGIN
+  PERFORM pg_temp.uh_sign_out();
+
+  -- 1) Direct execution of internal freshness helpers/triggers stays closed to anon/authenticated.
+  RETURN NEXT ok(
+    NOT has_function_privilege('anon', 'public.workflow_template_effective_steps_checksum_v1(uuid)', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.workflow_template_effective_steps_checksum_v1(uuid)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.workflow_run_template_is_stale_v1(public.workflow_runs)', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.workflow_run_template_is_stale_v1(public.workflow_runs)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.workflow_run_pin_template_checksum_v1()', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.workflow_run_pin_template_checksum_v1()', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.guard_workflow_run_step_freshness_v1()', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.guard_workflow_run_step_freshness_v1()', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.invalidate_label_template_validation_v1()', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.invalidate_label_template_validation_v1()', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.list_upgrade_notices_v1(integer)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.list_upgrade_notices_v1(integer)', 'EXECUTE'),
+    'Internal freshness helpers stay closed to anon/authenticated while list_upgrade_notices_v1 is authenticated-only'
+  );
+
+  -- 2) Seed isolated organizations, clients, senders, and users.
+  PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+  INSERT INTO public.organizations (id, name, slug) VALUES
+    (v_org, 'Upgrade Hygiene Org 1', 'uh-org1-' || v_org),
+    (v_org2, 'Upgrade Hygiene Org 2', 'uh-org2-' || v_org2);
+  PERFORM set_config('app.organization_onboarding_source', '', true);
+
+  INSERT INTO public.clients (id, organization_id, name, slug, status) VALUES
+    (v_client1, v_org, 'UH Client 1', 'uh-c1-' || v_client1, 'active'),
+    (v_client2, v_org, 'UH Client 2', 'uh-c2-' || v_client2, 'active'),
+    (v_client9, v_org2, 'UH Client 9', 'uh-c9-' || v_client9, 'active');
+
+  INSERT INTO public.senders (id, client_id, name, status) VALUES
+    (v_sender1, v_client1, 'UH Sender 1', 'active'),
+    (v_sender1b, v_client1, 'UH Sender 1b', 'active'),
+    (v_sender2, v_client2, 'UH Sender 2', 'active');
+
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id) VALUES
+    (u_ops, v_org, u_ops || '@example.test', 'Ops 1', 'ops_admin', 'active', 'tenant', NULL),
+    (u_ops2, v_org2, u_ops2 || '@example.test', 'Ops 2', 'ops_admin', 'active', 'tenant', NULL),
+    (u_driver, v_org, u_driver || '@example.test', 'Driver 1', 'driver', 'active', 'tenant', NULL),
+    (u_client1, v_org, u_client1 || '@example.test', 'Client 1 Admin', 'client_admin', 'active', 'client', v_client1),
+    (u_client2, v_org, u_client2 || '@example.test', 'Client 2 Admin', 'client_admin', 'active', 'client', v_client2),
+    (u_sender1, v_org, u_sender1 || '@example.test', 'Sender 1 User', 'sender_user', 'active', 'sender', v_sender1),
+    (u_sender1b, v_org, u_sender1b || '@example.test', 'Sender 1b User', 'sender_user', 'active', 'sender', v_sender1b);
+
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['ops_admin'], u_ops);
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org2, ARRAY['ops_admin'], u_ops2);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT r.organization_id, u.id, r.id, u.id
+  FROM (VALUES (v_org, u_ops), (v_org2, u_ops2)) AS u(org, id)
+  JOIN public.rbac_roles r ON r.organization_id = u.org AND r.key = 'ops_admin'
+  ON CONFLICT DO NOTHING;
+
+  -- 3) Workflow freshness: template with NULL steps_checksum must still pin a non-null
+  --    effective checksum and allow healthy step execution.
+  INSERT INTO public.workflow_templates (id, name, version, status, scope_type, scope_id, steps_checksum)
+  VALUES (v_tpl_null_cs, 'uh-null-checksum-' || v_tpl_null_cs, 1, 'active', 'global', NULL, NULL);
+
+  INSERT INTO public.workflow_template_steps (
+    id, workflow_template_id, sequence_order, operation_name, transition_condition, enabled, handler_key
+  )
+  VALUES (v_tpl_step, v_tpl_null_cs, 1, 'noop_step', 'always', TRUE, 'workflow_binding_noop');
+
+  -- Force steps_checksum back to NULL after step-insert trigger so NULL steps_checksum is exercised.
+  UPDATE public.workflow_templates SET steps_checksum = NULL WHERE id = v_tpl_null_cs;
+  SELECT version INTO v_tpl_ver FROM public.workflow_templates WHERE id = v_tpl_null_cs;
+
+  PERFORM set_config('app.workflow_run_id', v_run_null_cs::text, true);
+  INSERT INTO public.workflow_runs (
+    id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context
+  )
+  VALUES (
+    v_run_null_cs, v_tpl_null_cs, v_tpl_ver, 'manual', 'pending',
+    jsonb_build_object('organization_id', v_org, 'trigger_source', 'manual')
+  );
+
+  SELECT workflow_template_steps_checksum INTO v_pinned_cs
+    FROM public.workflow_runs WHERE id = v_run_null_cs;
+  RETURN NEXT ok(
+    v_pinned_cs IS NOT NULL AND btrim(v_pinned_cs) <> '',
+    'Workflow run pins a non-null effective checksum even when workflow_templates.steps_checksum is NULL'
+  );
+
+  INSERT INTO public.workflow_run_steps (
+    id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, max_retries
+  )
+  VALUES (v_run_step_null_cs, v_run_null_cs, v_tpl_step, 1, 'pending', 'noop_step', 3);
+
+  UPDATE public.workflow_run_steps
+     SET step_status = 'in_progress'
+   WHERE id = v_run_step_null_cs;
+  RETURN NEXT is(
+    (SELECT step_status FROM public.workflow_run_steps WHERE id = v_run_step_null_cs),
+    'in_progress',
+    'Fresh run on template with NULL steps_checksum advances to in_progress'
+  );
+
+  -- 4) Mutating the template marks the active run stale; forward step transition fails closed
+  --    with 40001 while terminal/failure cleanup transitions and close_workflow_run succeed.
+  UPDATE public.workflow_templates
+     SET version = version + 1,
+         steps_checksum = md5('mutated-template-v2')
+   WHERE id = v_tpl_null_cs;
+
+  RETURN NEXT ok(
+    public.workflow_run_template_is_stale_v1((SELECT wr FROM public.workflow_runs wr WHERE wr.id = v_run_null_cs)),
+    'Active run is flagged stale after template changes'
+  );
+
+  BEGIN
+    UPDATE public.workflow_run_steps
+       SET step_status = 'completed'
+     WHERE id = v_run_step_null_cs;
+    RETURN NEXT ok(FALSE, 'Advancing a stale workflow run step should fail closed with 40001');
+  EXCEPTION WHEN SQLSTATE '40001' THEN
+    RETURN NEXT ok(TRUE, 'Advancing a stale workflow run step fails closed with SQLSTATE 40001');
+  END;
+
+  -- Terminal/failure cleanup on a stale run must be permitted.
+  UPDATE public.workflow_run_steps
+     SET step_status = 'failed'
+   WHERE id = v_run_step_null_cs;
+  RETURN NEXT is(
+    (SELECT step_status FROM public.workflow_run_steps WHERE id = v_run_step_null_cs),
+    'failed',
+    'Stale workflow run permits marking step failed during failure cleanup'
+  );
+
+  -- Authenticated close_workflow_run cancellation cleanup (setting step_status = skipped/cancelled) succeeds.
+  SELECT version INTO v_tpl_ver FROM public.workflow_templates WHERE id = v_tpl_null_cs;
+  PERFORM set_config('app.workflow_run_id', v_run_close_test::text, true);
+  INSERT INTO public.workflow_runs (
+    id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context
+  )
+  VALUES (
+    v_run_close_test, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'trigger_source', 'manual')
+  );
+  INSERT INTO public.workflow_run_steps (
+    id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, max_retries
+  )
+  VALUES (v_run_close_step, v_run_close_test, v_tpl_step, 1, 'pending', 'noop_step', 3);
+
+  UPDATE public.workflow_templates
+     SET version = version + 1,
+         steps_checksum = md5('mutated-template-v3')
+   WHERE id = v_tpl_null_cs;
+
+  PERFORM pg_temp.uh_sign_in(u_ops);
+  SET LOCAL ROLE authenticated;
+  PERFORM public.close_workflow_run(v_run_close_test, 'cancelled');
+  SET LOCAL ROLE postgres;
+  PERFORM pg_temp.uh_sign_out();
+
+  RETURN NEXT is(
+    (SELECT workflow_status FROM public.workflow_runs WHERE id = v_run_close_test),
+    'cancelled',
+    'Authenticated close_workflow_run cancels a stale run without permission or freshness failure'
+  );
+  RETURN NEXT ok(
+    NOT public.workflow_run_template_is_stale_v1((SELECT wr FROM public.workflow_runs wr WHERE wr.id = v_run_close_test)),
+    'Cancelled workflow run is no longer stale'
+  );
+
+  -- 5) Label validation: stamping validation_rule_version on upsert, revalidating pending/stale rows,
+  --    and resolve_label_template checking rule version without breaking healthy templates.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_healthy_v1, v_org, 'uh_shipping', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_inch', 4, 'height_inch', 6, 'margin_inch', 0.1),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 80, 'height', 20)
+      )
+    ),
+    '[]'::jsonb
+  );
+
+  -- Simulate an outdated validation_rule_version on an existing row; validate_label_template must overwrite it.
+  UPDATE public.label_template_validation
+     SET validation_rule_version = 'legacy-v0'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+
+  PERFORM public.validate_label_template(v_lbl_healthy_v1, v_org, NULL);
+  SELECT validation_status, validation_rule_version
+    INTO v_status, v_rule_version
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'passed' AND v_rule_version = '20261228100000-v1',
+    'validate_label_template stamps validation_rule_version on ON CONFLICT DO UPDATE'
+  );
+
+  -- Editing renderer_config invalidates validation to pending; assert_label_template_published must revalidate pending rows.
+  UPDATE public.label_template_specs
+     SET renderer_config = jsonb_build_object(
+       'page', jsonb_build_object('width_inch', 4, 'height_inch', 6, 'margin_inch', 0.1),
+       'blocks', jsonb_build_array(
+         jsonb_build_object('type', 'text', 'x', 24, 'y', 24, 'width', 80, 'height', 20)
+       )
+     )
+   WHERE id = v_lbl_healthy_v1 AND organization_id = v_org;
+
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
+    'pending',
+    'Updating label_template_specs.renderer_config invalidates validation cache to pending'
+  );
+
+  PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
+    'passed',
+    'assert_label_template_published revalidates pending rows and passes healthy templates'
+  );
+
+  -- Add an invalid v2 alongside stale healthy v1; resolve_label_template (latest) must still resolve healthy v1.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_broken_v2, v_org, 'uh_shipping', 2, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_inch', 4, 'height_inch', 6),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'barcode', 'x', 500, 'y', 500, 'width', 40, 'height', 20)
+      )
+    ),
+    '[]'::jsonb
+  );
+
+  -- Mark healthy v1 with a stale rule version to prove resolve_label_template revalidates rather than breaking.
+  UPDATE public.label_template_validation
+     SET validation_rule_version = 'legacy-v0'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+
+  -- Broken template falsely marked passed under an old rule version must NOT bypass resolve_label_template.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_stale_bad, v_org, 'uh_stale_bad', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_inch', 4, 'height_inch', 6),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'barcode', 'x', 500, 'y', 500, 'width', 40, 'height', 20)
+      )
+    ),
+    '[]'::jsonb
+  );
+  UPDATE public.label_template_validation
+     SET validation_status = 'passed',
+         validation_errors = '[]'::jsonb,
+         validation_rule_version = 'legacy-v0'
+   WHERE template_id = v_lbl_stale_bad AND organization_id = v_org;
+
+  PERFORM public.upsert_settings_value_v1(
+    'label_design', 'tenant', v_org,
+    jsonb_build_object(
+      'templates', jsonb_build_object(
+        'shipping', jsonb_build_object('template_key', 'uh_shipping'),
+        'bad_label', jsonb_build_object('template_key', 'uh_stale_bad')
+      )
+    ),
+    1, 'pgtap: upgrade hygiene label template rule version check'
+  );
+
+  SELECT * INTO v_resolved
+    FROM public.resolve_label_template(v_org, NULL, NULL, 'shipping')
+   LIMIT 1;
+  RETURN NEXT is(
+    v_resolved.template_id,
+    v_lbl_healthy_v1,
+    'resolve_label_template revalidates stale healthy v1 even when newer v2 is invalid'
+  );
+  RETURN NEXT is(
+    (SELECT validation_rule_version FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
+    '20261228100000-v1',
+    'resolve_label_template upgrades validation_rule_version after revalidating healthy template'
+  );
+
+  BEGIN
+    PERFORM * FROM public.resolve_label_template(v_org, NULL, NULL, 'bad_label');
+    RETURN NEXT ok(FALSE, 'resolve_label_template must reject broken template with stale passed cache');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'resolve_label_template revalidates stale passed cache and fails closed on invalid template');
+  END;
+
+  -- 6) list_upgrade_notices_v1 isolation: tenant, client, sender, chained-run, and capability boundaries.
+  UPDATE public.workflow_runs SET workflow_status = 'cancelled' WHERE id = v_run_null_cs;
+
+  SELECT version INTO v_tpl_ver FROM public.workflow_templates WHERE id = v_tpl_null_cs;
+
+  PERFORM set_config('app.workflow_run_id', v_run_client1::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_client1, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'client_id', v_client1, 'trigger_source', 'manual'));
+
+  PERFORM set_config('app.workflow_run_id', v_run_client2::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_client2, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'client_id', v_client2, 'trigger_source', 'manual'));
+
+  PERFORM set_config('app.workflow_run_id', v_run_sender1::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_sender1, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'client_id', v_client1, 'sender_id', v_sender1, 'trigger_source', 'manual'));
+
+  PERFORM set_config('app.workflow_run_id', v_run_sender1b::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_sender1b, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'sender_id', v_sender1b, 'trigger_source', 'manual'));
+
+  PERFORM set_config('app.workflow_run_id', v_run_chained::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_chained, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'client_id', v_client1, 'trigger_source', 'workflow_run_trigger'));
+
+  PERFORM set_config('app.workflow_run_id', v_run_org_only::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_org_only, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org, 'trigger_source', 'manual'));
+
+  PERFORM set_config('app.workflow_run_id', v_run_org2::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run_org2, v_tpl_null_cs, v_tpl_ver, 'manual', 'in_progress',
+    jsonb_build_object('organization_id', v_org2, 'client_id', v_client9, 'trigger_source', 'manual'));
+
+  UPDATE public.workflow_templates
+     SET version = version + 1, steps_checksum = md5('mutated-template-v4')
+   WHERE id = v_tpl_null_cs;
+
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  ) VALUES
+    (v_lbl_client1, v_org, 'uh_c1', 1, 'client', v_client1, '{"page":{"width_inch":4,"height_inch":6},"blocks":[{"type":"barcode","x":500,"y":500,"width":20,"height":20}]}'::jsonb, '[]'::jsonb),
+    (v_lbl_client2, v_org, 'uh_c2', 1, 'client', v_client2, '{"page":{"width_inch":4,"height_inch":6},"blocks":[{"type":"barcode","x":500,"y":500,"width":20,"height":20}]}'::jsonb, '[]'::jsonb),
+    (v_lbl_sender1, v_org, 'uh_s1', 1, 'sender', v_sender1, '{"page":{"width_inch":4,"height_inch":6},"blocks":[{"type":"barcode","x":500,"y":500,"width":20,"height":20}]}'::jsonb, '[]'::jsonb),
+    (v_lbl_sender1b, v_org, 'uh_s1b', 1, 'sender', v_sender1b, '{"page":{"width_inch":4,"height_inch":6},"blocks":[{"type":"barcode","x":500,"y":500,"width":20,"height":20}]}'::jsonb, '[]'::jsonb),
+    (v_lbl_org2, v_org2, 'uh_o2', 1, 'tenant', v_org2, '{"page":{"width_inch":4,"height_inch":6},"blocks":[{"type":"barcode","x":500,"y":500,"width":20,"height":20}]}'::jsonb, '[]'::jsonb);
+
+  -- 6a) Unprivileged driver without workflow_runs.read or label_template_validation read gets 0 notices.
+  PERFORM pg_temp.uh_sign_in(u_driver);
+  SET LOCAL ROLE authenticated;
+  v_notices := public.list_upgrade_notices_v1(100);
+  SET LOCAL ROLE postgres;
+  PERFORM pg_temp.uh_sign_out();
+  RETURN NEXT is(
+    (v_notices->'workflow_runs'->>'count')::int, 0,
+    'Unprivileged driver without workflow_runs.read sees 0 workflow upgrade notices'
+  );
+  RETURN NEXT is(
+    (v_notices->'label_templates'->>'count')::int, 0,
+    'Unprivileged driver without label_template_validation read sees 0 label upgrade notices'
+  );
+
+  -- 6b) Org1 ops_admin sees all org1 stale runs/templates and ZERO org2 records.
+  PERFORM pg_temp.uh_sign_in(u_ops);
+  SET LOCAL ROLE authenticated;
+  v_notices := public.list_upgrade_notices_v1(100);
+  SET LOCAL ROLE postgres;
+  PERFORM pg_temp.uh_sign_out();
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_wf_ids
+    FROM jsonb_array_elements(v_notices->'workflow_runs'->'records') r;
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_lbl_ids
+    FROM jsonb_array_elements(v_notices->'label_templates'->'records') r;
+  RETURN NEXT ok(
+    v_run_client1 = ANY(v_wf_ids)
+    AND v_run_client2 = ANY(v_wf_ids)
+    AND v_run_org_only = ANY(v_wf_ids)
+    AND NOT (v_run_org2 = ANY(v_wf_ids)),
+    'Org1 ops_admin sees org1 stale workflow runs and never org2 runs'
+  );
+  RETURN NEXT ok(
+    v_lbl_client1 = ANY(v_lbl_ids)
+    AND v_lbl_client2 = ANY(v_lbl_ids)
+    AND NOT (v_lbl_org2 = ANY(v_lbl_ids)),
+    'Org1 ops_admin sees org1 stale label templates and never org2 templates'
+  );
+
+  -- 6c) Org2 ops_admin sees ONLY org2 records and ZERO org1 records.
+  PERFORM pg_temp.uh_sign_in(u_ops2);
+  SET LOCAL ROLE authenticated;
+  v_notices := public.list_upgrade_notices_v1(100);
+  SET LOCAL ROLE postgres;
+  PERFORM pg_temp.uh_sign_out();
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_wf_ids
+    FROM jsonb_array_elements(v_notices->'workflow_runs'->'records') r;
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_lbl_ids
+    FROM jsonb_array_elements(v_notices->'label_templates'->'records') r;
+  RETURN NEXT ok(
+    v_run_org2 = ANY(v_wf_ids) AND NOT (v_run_client1 = ANY(v_wf_ids)),
+    'Org2 ops_admin sees org2 stale workflow runs and never org1 runs'
+  );
+  RETURN NEXT ok(
+    v_lbl_org2 = ANY(v_lbl_ids) AND NOT (v_lbl_client1 = ANY(v_lbl_ids)),
+    'Org2 ops_admin sees org2 stale label templates and never org1 templates'
+  );
+
+  -- 6d) Client 1 admin sees client1 + client1 senders runs (never client2, chained, org-only, or org2)
+  --     and client1 + client1 senders + tenant/global label templates (never client2 or org2).
+  PERFORM pg_temp.uh_sign_in(u_client1);
+  SET LOCAL ROLE authenticated;
+  v_notices := public.list_upgrade_notices_v1(100);
+  SET LOCAL ROLE postgres;
+  PERFORM pg_temp.uh_sign_out();
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_wf_ids
+    FROM jsonb_array_elements(v_notices->'workflow_runs'->'records') r;
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_lbl_ids
+    FROM jsonb_array_elements(v_notices->'label_templates'->'records') r;
+  RETURN NEXT ok(
+    v_run_client1 = ANY(v_wf_ids)
+    AND v_run_sender1 = ANY(v_wf_ids)
+    AND v_run_sender1b = ANY(v_wf_ids)
+    AND NOT (v_run_client2 = ANY(v_wf_ids))
+    AND NOT (v_run_chained = ANY(v_wf_ids))
+    AND NOT (v_run_org_only = ANY(v_wf_ids))
+    AND NOT (v_run_org2 = ANY(v_wf_ids)),
+    'Client 1 admin workflow notices preserve client/sender RLS and exclude other clients, chained runs, and org-only runs'
+  );
+  RETURN NEXT ok(
+    v_lbl_client1 = ANY(v_lbl_ids)
+    AND v_lbl_sender1 = ANY(v_lbl_ids)
+    AND v_lbl_sender1b = ANY(v_lbl_ids)
+    AND NOT (v_lbl_client2 = ANY(v_lbl_ids))
+    AND NOT (v_lbl_org2 = ANY(v_lbl_ids)),
+    'Client 1 admin label notices preserve client/sender RLS and exclude client 2 and org 2 templates'
+  );
+
+  -- 6e) Sender 1 sees ONLY sender1 + inherited client1/tenant label templates (never sibling sender1b or client2)
+  --     and ZERO unauthorized workflow runs.
+  PERFORM pg_temp.uh_sign_in(u_sender1);
+  SET LOCAL ROLE authenticated;
+  v_notices := public.list_upgrade_notices_v1(100);
+  SET LOCAL ROLE postgres;
+  PERFORM pg_temp.uh_sign_out();
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_wf_ids
+    FROM jsonb_array_elements(v_notices->'workflow_runs'->'records') r;
+  SELECT COALESCE(array_agg((r->>'id')::uuid), '{}'::uuid[]) INTO v_lbl_ids
+    FROM jsonb_array_elements(v_notices->'label_templates'->'records') r;
+  RETURN NEXT ok(
+    NOT (v_run_sender1b = ANY(v_wf_ids))
+    AND NOT (v_run_client1 = ANY(v_wf_ids))
+    AND NOT (v_run_client2 = ANY(v_wf_ids))
+    AND NOT (v_run_chained = ANY(v_wf_ids)),
+    'Sender 1 workflow notices never expose sibling sender, client-only, other client, or chained runs'
+  );
+  RETURN NEXT ok(
+    v_lbl_sender1 = ANY(v_lbl_ids)
+    AND v_lbl_client1 = ANY(v_lbl_ids)
+    AND NOT (v_lbl_sender1b = ANY(v_lbl_ids))
+    AND NOT (v_lbl_client2 = ANY(v_lbl_ids))
+    AND NOT (v_lbl_org2 = ANY(v_lbl_ids)),
+    'Sender 1 label notices see own sender and inherited client1 templates but never sibling sender1b, client2, or org2'
+  );
+END;
+$test$;
+
+SELECT * FROM pg_temp.test_upgrade_hygiene_v1();
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;
