@@ -54,7 +54,7 @@ function loadEdgeHandler(name, { env = {}, createClient, fetchImpl } = {}) {
         return { createClient };
       }
       if (specifier === 'npm:@xmldom/xmldom@0.9.12') {
-        return { DOMParser: class { parseFromString() { throw new Error('not needed'); } } };
+        return require('@xmldom/xmldom');
       }
       if (!specifier.startsWith('.')) throw new Error(`Unexpected module: ${specifier}`);
       return load(path.resolve(path.dirname(resolved), specifier));
@@ -218,5 +218,159 @@ describe('driver-application-status and driver-application-documents per-address
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ ok: false, error: { code: 'server_misconfigured' } });
     expect(rpcCalls).toEqual([]);
+  });
+});
+
+describe('ui-resource-download workflow_runs.output_url origin and HTTPS enforcement', () => {
+  function buildDownloadHandler(outputUrl, env = {}) {
+    const createClient = () => ({
+      rpc: async (name) => {
+        if (name === 'ui_get_workflow_run_output_status_v1') {
+          return {
+            data: {
+              organization_id: TOKEN,
+              output_url: outputUrl,
+              status_checked_at: '2026-12-28T00:00:00Z',
+            },
+            error: null,
+          };
+        }
+        throw new Error(`Unexpected RPC: ${name}`);
+      },
+      storage: { from: () => ({ createSignedUrls: jest.fn() }) },
+    });
+    return loadEdgeHandler('ui-resource-download', { createClient, env });
+  }
+
+  test.each([
+    ['javascript URI', 'javascript:alert(1)'],
+    ['data URI', 'data:text/html,<script>alert(1)</script>'],
+    ['non-HTTPS Supabase URL', 'http://db.example.test/storage/v1/object/sign/labels/org/1.pdf'],
+    ['unlisted HTTPS origin', 'https://evil.example.test/phish.html'],
+    ['HTTPS URL with embedded credentials', 'https://user:pass@db.example.test/storage/v1/object/sign/labels/org/1.pdf'],
+    ['protocol-relative URL', '//evil.example.test/phish.html'],
+  ])('refuses workflow_runs.output_url when %s', async (_label, badUrl) => {
+    const handler = buildDownloadHandler(badUrl, {
+      UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: 'https://cdn.example.test',
+    });
+    const res = await handler(new Request('https://db.example.test/functions/v1/ui-resource-download?workflow_run_id=run-1', {
+      headers: { authorization: 'Bearer user-jwt' },
+    }));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body).not.toHaveProperty('url');
+  });
+
+  test.each([
+    ['HTTPS Supabase origin', 'https://db.example.test/storage/v1/object/sign/labels/org/1.pdf?token=ok', {}],
+    ['configured HTTPS allowed origin', 'https://cdn.example.test/labels/1.pdf', { UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: 'https://cdn.example.test' }],
+  ])('returns workflow_runs.output_url for valid %s', async (_label, goodUrl, env) => {
+    const handler = buildDownloadHandler(goodUrl, env);
+    const res = await handler(new Request('https://db.example.test/functions/v1/ui-resource-download?workflow_run_id=run-1', {
+      headers: { authorization: 'Bearer user-jwt' },
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      url: goodUrl,
+      expires_at: '2026-12-28T00:00:00Z',
+    });
+  });
+});
+
+describe('label-designer-assets active SVG refusal and attachment signed URLs', () => {
+  function buildAssetHandler() {
+    const upload = jest.fn(async () => ({ error: null }));
+    const createSignedUrls = jest.fn(async (paths) => ({
+      data: [{ signedUrl: `https://db.example.test/storage/v1/object/sign/label-render-assets/${paths[0]}?token=ok` }],
+      error: null,
+    }));
+    const createClient = () => ({
+      rpc: () => ({
+        single: async () => ({
+          data: { ok: true, organization_id: TOKEN, can_read: true, can_write: true },
+          error: null,
+        }),
+      }),
+      storage: { from: () => ({ upload, createSignedUrls }) },
+    });
+    const handler = loadEdgeHandler('label-designer-assets', { createClient });
+    return { handler, upload, createSignedUrls };
+  }
+
+  const uploadSvg = (handler, svgText) => handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+    method: 'POST',
+    headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'upload',
+      file_name: 'logo.svg',
+      content_type: 'image/svg+xml',
+      file_base64: Buffer.from(svgText, 'utf8').toString('base64'),
+    }),
+  }));
+
+  test.each([
+    ['script element', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
+    ['root onload handler', '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>'],
+    ['child onclick handler', '<svg xmlns="http://www.w3.org/2000/svg"><g onclick="alert(1)"><rect width="10" height="10"/></g></svg>'],
+    ['foreignObject element', '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject></svg>'],
+    ['external image href', '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example.test/leak.png"/></svg>'],
+    ['external xlink:href on use', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://evil.example.test/sprite.svg#x"/></svg>'],
+    ['javascript href on anchor', '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><text>x</text></a></svg>'],
+    ['external @import in style', '<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example.test/x.css");</style><rect width="10" height="10"/></svg>'],
+    ['external url() in fill', '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil.example.test/p.svg#g)"/></svg>'],
+    ['SMIL animate element', '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" to="javascript:alert(1)"/></svg>'],
+    ['xml-stylesheet processing instruction', '<?xml-stylesheet type="text/xsl" href="https://evil.example.test/x.xsl"?><svg xmlns="http://www.w3.org/2000/svg"/>'],
+  ])('refuses active SVG upload (%s) before storage', async (_label, svgText) => {
+    const { handler, upload } = buildAssetHandler();
+    const res = await uploadSvg(handler, svgText);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: { code: 'invalid_image' } });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  test('accepts normal vector SVG logo with defs, local style url(#id), and local use #ref', async () => {
+    const { handler, upload } = buildAssetHandler();
+    const normalLogo = [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">',
+      '<defs><linearGradient id="g1"><stop offset="0%" stop-color="#0ea5e9"/></linearGradient><g id="mark"><circle cx="10" cy="10" r="8"/></g></defs>',
+      '<style>.brand{fill:url(#g1);stroke:#111;}</style>',
+      '<rect class="brand" width="120" height="40" rx="4"/>',
+      '<use href="#mark"/><text x="24" y="25">MasarX</text>',
+      '</svg>',
+    ].join('');
+    const res = await uploadSvg(handler, normalLogo);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, path: `${TOKEN}/designer/logo.svg` });
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  test('signs existing SVG and non-raster assets with download:true (attachment) while keeping raster inline', async () => {
+    const { handler, createSignedUrls } = buildAssetHandler();
+    const svgPath = `${TOKEN}/designer/legacy-logo.svg`;
+    const svgRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'signed_url', path: svgPath, expires_seconds: 120 }),
+    }));
+    expect(svgRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([svgPath], 120, { download: true });
+
+    const legacyPath = `${TOKEN}/designer/logo.asset`;
+    const legacyRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'signed_url', path: legacyPath, expires_seconds: 120 }),
+    }));
+    expect(legacyRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([legacyPath], 120, { download: true });
+
+    const pngPath = `${TOKEN}/designer/logo.png`;
+    const pngRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'signed_url', path: pngPath, expires_seconds: 120 }),
+    }));
+    expect(pngRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([pngPath], 120);
   });
 });

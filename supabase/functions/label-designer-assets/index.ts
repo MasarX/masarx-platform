@@ -45,6 +45,90 @@ const decodeBase64 = (raw: string): Uint8Array => {
 };
 
 
+const BLOCKED_SVG_ELEMENTS = new Set([
+  "script",
+  "foreignobject",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "frame",
+  "frameset",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+  "handler",
+  "listener",
+  "base",
+  "meta",
+  "link",
+]);
+
+const SVG_URL_ATTRIBUTES = new Set([
+  "href",
+  "xlink:href",
+  "src",
+  "action",
+  "formaction",
+  "poster",
+  "data",
+  "ping",
+]);
+
+const hasOnlyLocalFragmentUrls = (raw: string): boolean => {
+  const cleaned = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/[\x00-\x1f\x7f]/g, "");
+  if (/(?:@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:|data\s*:)/i.test(cleaned)) {
+    return false;
+  }
+  for (const match of cleaned.matchAll(/url\s*\(([^)]*)\)/gi)) {
+    const target = match[1].trim().replace(/^["']|["']$/g, "").trim();
+    if (!target.startsWith("#")) return false;
+  }
+  return true;
+};
+
+const isSafeSvgDocument = (doc: { childNodes?: { length: number; [index: number]: any } }): boolean => {
+  const stack: any[] = [];
+  const rootChildren = doc.childNodes;
+  if (rootChildren) {
+    for (let i = 0; i < rootChildren.length; i += 1) stack.push(rootChildren[i]);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    // Refuse processing instructions such as <?xml-stylesheet ...?>.
+    if (node.nodeType === 7 && String(node.target || "").toLowerCase() !== "xml") return false;
+    if (node.nodeType === 1) {
+      const localName = String(node.localName || node.nodeName || "").toLowerCase();
+      if (BLOCKED_SVG_ELEMENTS.has(localName)) return false;
+      if (localName === "style" && !hasOnlyLocalFragmentUrls(String(node.textContent || ""))) {
+        return false;
+      }
+      const attrs = node.attributes;
+      if (attrs) {
+        for (let i = 0; i < attrs.length; i += 1) {
+          const attr = attrs[i];
+          const attrLocal = String(attr.localName || attr.name || "").toLowerCase();
+          const attrName = String(attr.name || "").toLowerCase();
+          const attrVal = String(attr.value || "");
+          if (attrLocal.startsWith("on") || attrName.startsWith("on")) return false;
+          if (SVG_URL_ATTRIBUTES.has(attrLocal) || SVG_URL_ATTRIBUTES.has(attrName)) {
+            const normalizedRef = attrVal.replace(/[\x00-\x1f\x7f]/g, "").trim();
+            if (!normalizedRef.startsWith("#")) return false;
+          }
+          if (!hasOnlyLocalFragmentUrls(attrVal)) return false;
+        }
+      }
+    }
+    const children = node.childNodes;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) stack.push(children[i]);
+    }
+  }
+  return true;
+};
+
 const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): string | null => {
   if (isPngContainer(bytes)) return "image/png";
   if (isJpegContainer(bytes)) return "image/jpeg";
@@ -84,8 +168,11 @@ const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): stri
     const source = decoder.decode(bytes);
     const doc = new DOMParser({ onError: () => { throw new Error("Invalid SVG XML"); } })
       .parseFromString(source, "application/xml");
-    return doc.documentElement?.localName === "svg" && doc.documentElement.namespaceURI === "http://www.w3.org/2000/svg"
-      ? `image/svg+xml${!bom && charset !== undefined ? `; charset=${decoder.encoding}` : ""}` : null;
+    if (doc.documentElement?.localName !== "svg" || doc.documentElement.namespaceURI !== "http://www.w3.org/2000/svg") {
+      return null;
+    }
+    if (!isSafeSvgDocument(doc)) return null;
+    return `image/svg+xml${!bom && charset !== undefined ? `; charset=${decoder.encoding}` : ""}`;
   } catch {
     return null;
   }
@@ -239,7 +326,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return json(403, { ok: false, error: { code: "forbidden_path" } }, corsHeaders);
       }
       const ttl = Number.isFinite(expires) && expires > 0 ? Math.min(600, Math.floor(expires)) : 60;
-      const { data, error } = await storageClient.storage.from(ASSET_BUCKET).createSignedUrls([path], ttl);
+      // Serve SVG and non-raster assets as attachment downloads so existing SVG files never open inline as active documents.
+      const forceDownload = !/\.(png|jpe?g|webp)$/i.test(path);
+      const { data, error } = forceDownload
+        ? await storageClient.storage.from(ASSET_BUCKET).createSignedUrls([path], ttl, { download: true })
+        : await storageClient.storage.from(ASSET_BUCKET).createSignedUrls([path], ttl);
       const signed = data?.[0];
       if (error || !signed?.signedUrl) {
         return rejectWithLog(400, "signed_url_failed", "Could not create a signed URL", error ?? signed?.error ?? "Missing signed URL");
