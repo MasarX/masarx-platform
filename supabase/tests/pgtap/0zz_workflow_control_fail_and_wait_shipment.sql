@@ -409,6 +409,16 @@ VALUES (
   'v1',
   jsonb_build_object('poll_interval_seconds', 5, 'max_wait_seconds', 60),
   TRUE
+), (
+  'ffffffff-0000-0000-0000-000000000115',
+  'ffffffff-0000-0000-0000-000000000111',
+  2,
+  'dispatch_create',
+  'always',
+  'api_gateway_dispatch_outbound',
+  'v1',
+  '{}'::jsonb,
+  TRUE
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -540,7 +550,7 @@ DECLARE
   v_pack uuid;
   v_foreign_run public.workflow_runs;
   v_count integer;
-  v_dispatch_template uuid := gen_random_uuid();
+  v_dispatch_template uuid := 'ffffffff-0000-0000-0000-000000000115';
   v_dispatch uuid := gen_random_uuid();
   v_provider uuid;
   v_route uuid;
@@ -572,8 +582,6 @@ BEGIN
   INSERT INTO public.api_routes(pack_id,route_name,enabled,method,path_template,policy)
     VALUES(v_pack,'f823-'||v_request,true,'POST','/pgtap/f823/'||v_request,'{"workflow":{"intent":"shipment.create"}}') RETURNING id INTO v_route;
   PERFORM set_config('app.workflow_run_id',v_run.id::text,true);
-  INSERT INTO public.workflow_template_steps(id,workflow_template_id,sequence_order,operation_name,transition_condition,handler_key,handler_version,metadata,enabled)
-    VALUES(v_dispatch_template,v_run.workflow_template_id,2,'dispatch_create','always','api_gateway_dispatch_outbound','v1','{}',true);
   INSERT INTO public.workflow_run_steps(id,workflow_run_id,workflow_template_step_id,sequence_order,step_status,operation_name,handler_key,handler_version,max_retries,metadata,enqueued_at,created_at,updated_at)
     VALUES(v_dispatch,v_run.id,v_dispatch_template,2,'completed','dispatch_create','api_gateway_dispatch_outbound','v1',3,'{}',now(),now(),now());
   -- This matrix supplies immutable input composites; only the separate engine case proves persistence.

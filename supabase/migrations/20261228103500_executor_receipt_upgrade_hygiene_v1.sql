@@ -7,8 +7,8 @@ SET search_path TO public, extensions, pg_temp;
 GRANT EXECUTE ON FUNCTION public.guard_workflow_run_step_freshness_v1() TO ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.invalidate_label_template_validation_v1() TO ui_rpc_executor;
 
--- Re-check the run/template identity directly in the trigger so an active run
--- cannot advance after either the template version or effective checksum changes.
+-- Delegate freshness decisions to the shared stale-run helper so terminal-run
+-- exemptions remain a single source of truth.
 CREATE OR REPLACE FUNCTION public.guard_workflow_run_step_freshness_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -32,15 +32,7 @@ BEGIN
       USING ERRCODE = '40001';
   END IF;
 
-  IF v_run.workflow_template_steps_checksum IS NULL
-     OR NOT EXISTS (
-       SELECT 1
-         FROM public.workflow_templates wt
-        WHERE wt.id = v_run.workflow_template_id
-          AND wt.version = v_run.workflow_template_version
-          AND public.workflow_template_effective_steps_checksum_v1(wt.id)
-              IS NOT DISTINCT FROM v_run.workflow_template_steps_checksum
-     ) THEN
+  IF public.workflow_run_template_is_stale_v1(v_run) THEN
     RAISE EXCEPTION 'workflow_run_stale: template changed after run % was created', NEW.workflow_run_id
       USING ERRCODE = '40001';
   END IF;
@@ -106,8 +98,7 @@ BEGIN
              )
            )
            AND (
-             (e->'block' ? 'width' AND jsonb_typeof(e->'block'->'width') <> 'null')
-             OR NOT (e->'block' ? 'max_width')
+             NOT (e->'block' ? 'max_width')
              OR jsonb_typeof(e->'block'->'max_width') = 'null'
              OR (
                jsonb_typeof(e->'block'->'max_width') IN ('number', 'string')
@@ -125,8 +116,7 @@ BEGIN
              )
            )
            AND (
-             (e->'block' ? 'height' AND jsonb_typeof(e->'block'->'height') <> 'null')
-             OR NOT (e->'block' ? 'max_height')
+             NOT (e->'block' ? 'max_height')
              OR jsonb_typeof(e->'block'->'max_height') = 'null'
              OR (
                jsonb_typeof(e->'block'->'max_height') IN ('number', 'string')
@@ -135,8 +125,10 @@ BEGIN
              )
            )
            AND (
-             (NOT (e->'block' ? 'width') OR jsonb_typeof(e->'block'->'width') = 'null')
-             AND (NOT (e->'block' ? 'height') OR jsonb_typeof(e->'block'->'height') = 'null')
+             NOT (e->'block' ? 'width')
+             OR jsonb_typeof(e->'block'->'width') = 'null'
+             OR NOT (e->'block' ? 'height')
+             OR jsonb_typeof(e->'block'->'height') = 'null'
            )
          ) IS NOT TRUE
       ) INTO v_all_errors_allowed;
@@ -151,7 +143,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.assert_label_template_published(UUID, UUID)
-  IS 'Publish gate requiring the active validation rule version and rejecting malformed explicit width/max_width or height/max_height values.';
+  IS 'Publish gate requiring the active validation rule version and allowing only text block dimension omissions with positive finite supplied dimensions.';
 REVOKE ALL ON FUNCTION public.assert_label_template_published(UUID, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.assert_label_template_published(UUID, UUID) TO service_role;
 
@@ -162,7 +154,10 @@ DECLARE
   v_before JSONB;
   v_after JSONB;
   v_current JSONB;
-  v_delta JSONB;
+  v_added JSONB;
+  v_removed JSONB;
+  v_expected_added JSONB;
+  v_expected_after JSONB;
 BEGIN
   LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
   IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
@@ -188,31 +183,37 @@ BEGIN
 
   SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
       entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
-    INTO v_delta
-    FROM (
-      SELECT entry
-      FROM jsonb_array_elements(v_current) AS current_plan(entry)
-      WHERE NOT v_after @> jsonb_build_array(entry)
-    ) AS additions;
+    INTO v_added
+    FROM jsonb_array_elements(v_current) AS current_plan(entry)
+   WHERE NOT v_after @> jsonb_build_array(entry);
+  SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
+    INTO v_removed
+    FROM jsonb_array_elements(v_after) AS prior_plan(entry)
+   WHERE NOT v_current @> jsonb_build_array(entry);
 
-  IF jsonb_array_length(v_delta) IS DISTINCT FROM 2
-     OR NOT v_delta @> jsonb_build_array(
-       jsonb_build_object('object_kind', 'function',
-         'object_id', 'public.guard_workflow_run_step_freshness_v1()'::regprocedure::oid,
-         'privilege', 'EXECUTE', 'column_name', NULL),
-       jsonb_build_object('object_kind', 'function',
-         'object_id', 'public.invalidate_label_template_validation_v1()'::regprocedure::oid,
-         'privilege', 'EXECUTE', 'column_name', NULL)
-     )
-     OR jsonb_build_array(
-       jsonb_build_object('object_kind', 'function',
-         'object_id', 'public.guard_workflow_run_step_freshness_v1()'::regprocedure::oid,
-         'privilege', 'EXECUTE', 'column_name', NULL),
-       jsonb_build_object('object_kind', 'function',
-         'object_id', 'public.invalidate_label_template_validation_v1()'::regprocedure::oid,
-         'privilege', 'EXECUTE', 'column_name', NULL)
-     ) @> v_delta IS NOT TRUE THEN
-    RAISE EXCEPTION 'Unexpected executor privilege plan delta for upgrade hygiene triggers: %', v_delta;
+  SELECT jsonb_agg(jsonb_build_object(
+      'object_kind', 'function',
+      'object_id', signature::regprocedure::oid,
+      'privilege', 'EXECUTE',
+      'column_name', NULL)
+    ORDER BY signature::regprocedure::oid)
+    INTO v_expected_added
+    FROM unnest(ARRAY[
+      'public.guard_workflow_run_step_freshness_v1()',
+      'public.invalidate_label_template_validation_v1()'
+    ]) AS signatures(signature);
+  IF v_added IS DISTINCT FROM v_expected_added OR v_removed <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'Unexpected executor privilege plan delta for upgrade hygiene triggers: added=% removed=%',
+      v_added, v_removed;
+  END IF;
+
+  SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    INTO v_expected_after
+    FROM jsonb_array_elements(v_after || v_expected_added) AS sealed(entry);
+  IF v_current IS DISTINCT FROM v_expected_after THEN
+    RAISE EXCEPTION 'Upgrade hygiene executor receipt does not match the expected sealed plan';
   END IF;
 
   INSERT INTO public.marketplace_review_readback_state_v1(key, value)
@@ -220,11 +221,16 @@ BEGIN
     'predecessor_seal', v_seal,
     'plan_before', v_before,
     'plan_after', v_after,
-    'added', v_delta
+    'added', v_expected_added,
+    'removed', v_removed
   ));
 
   UPDATE public.marketplace_review_readback_state_v1
-     SET value = v_current
+     SET value = (
+       SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+         entry->>'privilege', entry->>'column_name')
+         FROM jsonb_array_elements(value || v_expected_added) AS sealed(entry)
+     )
    WHERE key IN ('plan_before', 'plan_after');
 
   IF (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after')

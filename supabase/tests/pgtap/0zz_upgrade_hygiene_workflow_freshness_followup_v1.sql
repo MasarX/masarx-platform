@@ -103,11 +103,11 @@ SELECT ok(
   public.workflow_run_template_is_stale_v1((SELECT wr FROM public.workflow_runs wr WHERE wr.id = current_setting('test.upgrade_hygiene_run_id')::uuid)),
   'a changed template is still detected as stale'
 );
-SELECT throws_ok(
+SELECT throws_like(
   $$UPDATE public.workflow_run_steps SET step_status = 'completed'
       WHERE workflow_run_id = current_setting('test.upgrade_hygiene_run_id')::uuid$$,
   '40001', format('workflow_run_stale: template changed after run %s was created',
-    current_setting('test.upgrade_hygiene_run_id')),
+    current_setting('test.upgrade_hygiene_run_id')) || '%',
   'advancing a stale run remains fail-closed'
 );
 

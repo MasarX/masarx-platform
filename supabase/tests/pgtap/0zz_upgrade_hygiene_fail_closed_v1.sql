@@ -109,6 +109,27 @@ BEGIN
     'Internal freshness helpers stay closed to anon/authenticated while list_upgrade_notices_v1 is authenticated-only'
   );
 
+  RETURN NEXT ok(
+    (SELECT jsonb_array_length(value->'added') = 2
+        AND value->'removed' = '[]'::jsonb
+        AND value->'added' @> jsonb_build_array(
+          jsonb_build_object('object_kind', 'function',
+            'object_id', 'public.guard_workflow_run_step_freshness_v1()'::regprocedure::oid,
+            'privilege', 'EXECUTE', 'column_name', NULL),
+          jsonb_build_object('object_kind', 'function',
+            'object_id', 'public.invalidate_label_template_validation_v1()'::regprocedure::oid,
+            'privilege', 'EXECUTE', 'column_name', NULL))
+     FROM public.marketplace_review_readback_state_v1
+    WHERE key = 'upgrade_hygiene_executor_receipt_v1'),
+    'The upgrade-hygiene receipt records exactly the two reviewed executor additions'
+  );
+  RETURN NEXT is(
+    (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after'),
+    (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+       FROM public.ui_rpc_executor_privilege_plan_v1() AS p),
+    'The upgrade-hygiene sealed successor plan matches the live executor plan'
+  );
+
   -- 2) Seed isolated organizations, clients, senders, and users.
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug) VALUES
@@ -812,6 +833,22 @@ BEGIN
    WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
   PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
   RETURN NEXT ok(TRUE, 'assert_label_template_published allows explicit text-only omitted-dim block_dim_invalid under active rule version');
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"code":"block_dim_invalid","block":{"type":"text","x":20,"y":20,"height":20,"max_height":24}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+  RETURN NEXT ok(TRUE, 'assert_label_template_published restores the symmetric omitted-width OR path');
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"code":"block_dim_invalid","block":{"type":"text","x":20,"y":20,"max_width":80,"max_height":24}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+  RETURN NEXT ok(TRUE, 'assert_label_template_published accepts positive finite max dimensions with omitted base dimensions');
 
   -- Revalidate healthy v1 cleanly back to passed before resolve_label_template tests.
   PERFORM public.validate_label_template(v_lbl_healthy_v1, v_org, NULL);
