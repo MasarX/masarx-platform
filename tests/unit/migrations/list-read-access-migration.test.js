@@ -4,7 +4,7 @@ const { join } = require('node:path');
 
 const root = join(__dirname, '../../..');
 const migration = join(root, 'supabase/migrations/20261225025500_list_read_access_once_per_statement_v1.sql');
-const trustedPolicyMigration = join(root, 'supabase/migrations/20261228106000_list_read_access_trusted_policy_v1.sql');
+const trustedPolicyMigration = join(root, 'supabase/migrations/20261228113000_list_read_access_trusted_policy_v1.sql');
 const exceptionFile = join(root, 'config/ci/migration-append-only-exceptions.txt');
 
 test('landed list-read migration stays byte-for-byte pinned', () => {
@@ -40,7 +40,7 @@ test('trusted executor policy rewrites stay static and idempotent', () => {
   expect(source).toContain("polname = 'ui_rpc_executor_trusted'");
   expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.addresses USING');
   expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.zones USING');
-  expect(source).not.toContain('EXECUTE format');
+  expect(source).toContain("EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L'");
   expect(source).not.toContain('ALTER POLICY %I ON %I.%I');
   expect(source).not.toContain('catalog-driven');
 

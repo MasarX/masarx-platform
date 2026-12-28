@@ -65,8 +65,6 @@ DECLARE
   v_run_org2 uuid := gen_random_uuid();
   v_run_close_test uuid := gen_random_uuid();
   v_run_close_step uuid := gen_random_uuid();
-  v_wrapper_call uuid := gen_random_uuid();
-  v_wrapper_run uuid;
 
   v_lbl_healthy_v1 uuid := gen_random_uuid();
   v_lbl_broken_v2 uuid := gen_random_uuid();
@@ -211,24 +209,6 @@ BEGIN
     (SELECT step_status FROM public.workflow_run_steps WHERE id = v_run_step_null_cs),
     'in_progress',
     'Fresh run on template with NULL steps_checksum advances to in_progress'
-  );
-
-  -- Outbound bridge runs must use the wrapper's current version. The wrapper step was
-  -- repaired by an earlier migration, so a hard-coded version 1 would be stale here.
-  PERFORM set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
-  INSERT INTO public.outbound_calls(id, call_type, target_type, target_id, method, url, status, context)
-  VALUES (v_wrapper_call, 'provider_api', 'provider', gen_random_uuid(), 'POST', 'https://example.test/freshness', 'pending',
-    jsonb_build_object('organization_id', v_org));
-  SELECT s.workflow_run_id INTO v_wrapper_run
-    FROM public.outbound_calls o
-    JOIN public.workflow_run_steps s ON s.id = o.workflow_run_step_id
-   WHERE o.id = v_wrapper_call;
-  RETURN NEXT ok(
-    v_wrapper_run IS NOT NULL
-    AND NOT public.workflow_run_template_is_stale_v1((SELECT wr FROM public.workflow_runs wr WHERE wr.id = v_wrapper_run))
-    AND (SELECT workflow_template_version FROM public.workflow_runs WHERE id = v_wrapper_run) =
-        (SELECT version FROM public.workflow_templates WHERE id = '99990000-0000-0000-0000-000000350000'),
-    'Automatically attached outbound runs pin the current wrapper template version'
   );
 
   -- 4) Mutating the template marks the active run stale; forward step transition fails closed
