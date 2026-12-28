@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+/* Verify and materialize the immutable application outputs from the main train. */
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const {
+  existsSync, mkdirSync, readFileSync, writeFileSync,
+} = require('node:fs');
+const { resolve, join } = require('node:path');
+
+const shaPattern = /^[a-f0-9]{40}$/;
+const digestPattern = /^[a-f0-9]{64}$/;
+const surfaces = new Set(['console', 'portal', 'console-v2', 'landing']);
+
+function fail(message) {
+  throw new Error(`Immutable release build ${message}.`);
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    fail(`could not read ${file}`);
+  }
+}
+
+function digest(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function verify(root, expectedCommit, expectedSourceDigest, surface) {
+  if (!shaPattern.test(expectedCommit)) fail('has an invalid expected commit');
+  if (!digestPattern.test(expectedSourceDigest)) fail('has an invalid source digest');
+  if (!surfaces.has(surface)) fail(`does not support surface ${surface}`);
+  const release = readJson(join(root, 'release-manifest.json'));
+  const builds = readJson(join(root, 'build-manifest.json'));
+  if (release.schema !== 1 || release.commit !== expectedCommit || release.artifact !== 'source.tar.gz') {
+    fail('manifest commit does not match the admitted commit');
+  }
+  const source = join(root, 'source.tar.gz');
+  if (!existsSync(source) || digest(source) !== expectedSourceDigest || release.artifact_sha256 !== expectedSourceDigest) {
+    fail('source artifact digest does not match the admitted digest');
+  }
+  if (builds.schema !== 1 || builds.commit !== expectedCommit || !builds.builds?.[surface]) {
+    fail(`has no immutable ${surface} build`);
+  }
+  const entry = builds.builds[surface];
+  if (!/^builds\/[a-z0-9-]+\.tar\.gz$/.test(entry.archive) || !digestPattern.test(entry.sha256)) {
+    fail(`has an invalid ${surface} build entry`);
+  }
+  const archive = join(root, entry.archive);
+  if (!existsSync(archive) || digest(archive) !== entry.sha256) {
+    fail(`${surface} build digest does not match its manifest`);
+  }
+  const sums = join(root, 'SHA256SUMS');
+  if (!existsSync(sums)) fail('is missing SHA256SUMS');
+  try {
+    execFileSync('sha256sum', ['--check', '--status', sums], { cwd: root, stdio: 'ignore' });
+  } catch {
+    fail('SHA256SUMS verification failed');
+  }
+  return { archive, entry };
+}
+
+function materialize(root, expectedCommit, expectedSourceDigest, surface) {
+  const { archive } = verify(root, expectedCommit, expectedSourceDigest, surface);
+  if (surface === 'console' || surface === 'portal') {
+    const output = resolve('.vercel/output');
+    mkdirSync(output, { recursive: true });
+    execFileSync('tar', ['-xzf', archive, '-C', output]);
+  } else if (surface === 'landing') {
+    const output = resolve('dist/landing');
+    mkdirSync(output, { recursive: true });
+    execFileSync('tar', ['-xzf', archive, '-C', output]);
+  } else {
+    const staging = resolve(process.env.RUNNER_TEMP || '/tmp', 'console-v2-release');
+    mkdirSync(staging, { recursive: true });
+    execFileSync('tar', ['-xzf', archive, '-C', staging]);
+    const output = resolve('apps/console-v2/dist');
+    mkdirSync(output, { recursive: true });
+    execFileSync('cp', ['-a', `${join(staging, 'dist')}/.`, `${output}/`]);
+    const config = readJson(join(staging, 'console-v2-wrangler.json'));
+    const origin = process.env.CONSOLE_V2_TARGET_ORIGIN;
+    if (typeof origin !== 'string' || !origin) fail('is missing the target Console V2 origin');
+    config.assets = { ...config.assets, directory: output };
+    config.vars = { ...config.vars, DEV_ORIGIN: origin };
+    writeFileSync(join(process.env.RUNNER_TEMP || '/tmp', 'console-v2-wrangler.json'), JSON.stringify(config));
+  }
+}
+
+const [command, root = process.env.RUNNER_TEMP ? join(process.env.RUNNER_TEMP, 'release-artifact') : '', commit, sourceDigest, surface] = process.argv.slice(2);
+try {
+  if (!['verify', 'materialize'].includes(command) || !root || !commit || !sourceDigest || !surfaces.has(surface)) {
+    throw new Error('usage: release-build.cjs <verify|materialize> <root> <commit> <source-digest> <surface>');
+  }
+  if (command === 'verify') verify(root, commit, sourceDigest, surface);
+  else materialize(root, commit, sourceDigest, surface);
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

@@ -65,7 +65,7 @@ jobs:
     name: Build and attest the immutable release artifact
     needs: [verify-ref, verification]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -79,20 +79,99 @@ jobs:
           ref: ${{ needs.verify-ref.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install the locked build and deployment dependencies
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
+          deploy-tools: include
       - name: Build one deterministic source artifact
         id: metadata
         env:
           RELEASE_SHA: ${{ needs.verify-ref.outputs.sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID_CONSOLE: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
+          VERCEL_PROJECT_ID_PORTAL: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          CONSOLE_V2_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+          CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
+          CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+          LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
+          CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           mkdir -p "$RUNNER_TEMP/release"
           git archive --format=tar.gz --prefix="masarx-$RELEASE_SHA/" "$RELEASE_SHA" > "$RUNNER_TEMP/release/source.tar.gz"
           digest="$(sha256sum "$RUNNER_TEMP/release/source.tar.gz" | cut -d' ' -f1)"
-          jq -n --arg commit "$RELEASE_SHA" --arg tree "$(git rev-parse "$RELEASE_SHA^{tree}")" --arg digest "$digest" \
-            '{schema: 1, commit: $commit, tree: $tree, artifact: "source.tar.gz", artifact_sha256: $digest}' \
-            > "$RUNNER_TEMP/release/release-manifest.json"
-          printf '%s  source.tar.gz\n' "$digest" > "$RUNNER_TEMP/release/SHA256SUMS"
+          mkdir -p "$RUNNER_TEMP/release/builds"
+
+          build_vercel() {
+            local surface="$1" project="$2" root_directory="$3"
+            rm -rf .vercel
+            "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" pull --yes --environment=preview --git-branch=main
+            node - "$root_directory" <<'NODE'
+          const fs = require('node:fs');
+          const project = JSON.parse(fs.readFileSync('.vercel/project.json', 'utf8'));
+          Object.assign(project.settings, { rootDirectory: process.argv[2], framework: 'nextjs', buildCommand: 'npm run build', installCommand: '', outputDirectory: null });
+          fs.writeFileSync('.vercel/project.json', JSON.stringify(project));
+          NODE
+            NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
+              NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+              "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" build --output .vercel/output
+            tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/release/builds/$surface.tar.gz" -C .vercel/output .
+          }
+
+          VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID_CONSOLE" build_vercel console "$VERCEL_PROJECT_ID_CONSOLE" apps/console
+          VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID_PORTAL" build_vercel portal "$VERCEL_PROJECT_ID_PORTAL" apps/portal
+
+          DEPLOY_ENV=dev \
+            CONSOLE_V2_DEV_ORIGIN="$CONSOLE_V2_ORIGIN" \
+            CONSOLE_V2_STG_ORIGIN="$CONSOLE_V2_ORIGIN" \
+            GITHUB_REF=refs/heads/main \
+            VITE_USE_SEED=false VITE_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
+            VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            SUPABASE_PROJECT_REF="$(printf '%s' "$NEXT_PUBLIC_SUPABASE_URL" | sed -nE 's#https://([a-z]{20})\.supabase\.co/?#\1#p')" \
+            node scripts/deploy/console-v2-dev.mjs build
+          mkdir -p "$RUNNER_TEMP/release/console-v2-build/dist"
+          cp -a apps/console-v2/dist/. "$RUNNER_TEMP/release/console-v2-build/dist/"
+          cp "$RUNNER_TEMP/console-v2-wrangler.json" "$RUNNER_TEMP/release/console-v2-build/"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/release/builds/console-v2.tar.gz" -C "$RUNNER_TEMP/release/console-v2-build" .
+
+          DEPLOY_ENV=dev \
+            LANDING_SITE_URL="https://dev.${CLOUDFLARE_PAGES_PROJECT_LANDING}.pages.dev" \
+            LANDING_CONTACT_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/marketing-lead-intake" \
+            LANDING_TENANT_SIGNUP_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/tenant-signup-intake" \
+            LANDING_DRIVER_SIGNUP_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-signup-intake" \
+            LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-application-status" \
+            LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-application-documents" \
+            LANDING_TRACKING_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/public-shipment-tracking" \
+            npm run build:landing
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/release/builds/landing.tar.gz" -C dist/landing .
+
+          node - "$RELEASE_SHA" "$digest" "$RUNNER_TEMP/release" <<'NODE'
+          const { createHash } = require('node:crypto');
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const [commit, sourceDigest, root] = process.argv.slice(2);
+          const surfaces = ['console', 'portal', 'console-v2', 'landing'];
+          const builds = Object.fromEntries(surfaces.map(surface => {
+            const archive = `builds/${surface}.tar.gz`;
+            const sha256 = createHash('sha256').update(readFileSync(join(root, archive))).digest('hex');
+            return [surface, { archive, sha256 }];
+          }));
+          writeFileSync(join(root, 'build-manifest.json'), JSON.stringify({ schema: 1, commit, builds }, null, 2) + '\n');
+          writeFileSync(join(root, 'release-manifest.json'), JSON.stringify({
+            schema: 1, commit, tree: process.env.GITHUB_SHA, artifact: 'source.tar.gz',
+            artifact_sha256: sourceDigest, builds,
+          }, null, 2) + '\n');
+          NODE
+          (cd "$RUNNER_TEMP/release" && sha256sum source.tar.gz builds/*.tar.gz > SHA256SUMS)
           printf 'artifact_name=release-%s\nartifact_sha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
       - name: Attest the immutable source artifact
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

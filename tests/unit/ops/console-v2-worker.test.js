@@ -851,7 +851,7 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   const job = jobs['console-v2'];
   const [guard] = job.steps;
   const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
-  const build = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs build');
+  const build = job.steps.find(step => step.name === 'Materialize the verified immutable Console V2 build');
   const deploy = job.steps.find(step => step.id === 'deploy');
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
@@ -866,6 +866,8 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(guard.run).not.toContain('secrets.');
   expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(checkout));
   expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(build));
+  expect(build.run).toContain('release-build.cjs materialize');
+  expect(JSON.stringify(job)).not.toContain('console-v2-dev.mjs build');
   expect(guard.env).toEqual({
     CONFIGURED: "${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 != '' && vars.CONSOLE_V2_DEV_ORIGIN != '' && "
       + "vars.SUPABASE_PROJECT_REF != '' && secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN != '' && "
@@ -925,13 +927,11 @@ test.each([
   expect(result.stderr).toBe('');
 });
 
-test('the Next.js Console build binds redirect origins to their own environments', () => {
+test('the Console deploy consumes the immutable prebuilt output', () => {
   const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-  const { env } = jobs.console.steps.find(step => step.name === 'Build prebuilt app');
-  expect(env.CONSOLE_V2_LEGACY_REDIRECTS).toBe('${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}');
-  expect(env.CONSOLE_V2_ORIGIN).toBe(
-    "${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (inputs.environment == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}",
-  );
+  const materialize = jobs.console.steps.find(step => step.name === 'Materialize the verified immutable Console build');
+  expect(materialize.run).toContain('release-build.cjs materialize');
+  expect(JSON.stringify(jobs.console)).not.toContain('vercel" build');
 });
 
 const dispatcherCredentialDiagnostic =
@@ -1064,8 +1064,9 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   const devCleanupCommand = 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures';
-  expect(stage.steps.slice(1, -1)).toEqual(jobs['console-v2'].steps.slice(1, -2)
-    .filter(step => step.run !== devCleanupCommand));
+  expect(stage.steps.some(step => step.name === 'Download the immutable Console V2 staging build outputs')).toBe(true);
+  expect(stage.steps.some(step => step.name === 'Materialize the verified immutable Console V2 staging build')).toBe(true);
+  expect(stage.steps.some(step => step.run === 'node scripts/deploy/console-v2-dev.mjs build')).toBe(false);
   expect(stage.steps.some(step => step.run === devCleanupCommand)).toBe(false);
   expect(JSON.stringify(stage)).not.toMatch(/DEV_SWEEP_(?:JOURNEY_PASSWORDS|DISPATCHER_PASSWORD)/);
   const readout = stage.steps.at(-1);

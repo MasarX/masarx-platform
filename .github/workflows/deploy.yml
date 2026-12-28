@@ -679,6 +679,16 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify every immutable application build in the admitted artifact
+        if: steps.guard.outputs.configured == 'true'
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+        run: |
+          set -euo pipefail
+          for surface in console portal console-v2 landing; do
+            node scripts/deploy/release-build.cjs verify "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" "$surface"
+          done
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.guard.outputs.configured == 'true'
         with:
@@ -1209,6 +1219,21 @@ jobs:
         with:
           fresh: 'true'
           deploy-tools: include
+      - name: Download the immutable Console build outputs
+        if: steps.guard.outputs.configured == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - name: Materialize the verified immutable Console build
+        if: steps.guard.outputs.configured == 'true'
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+        run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console
       - name: Pull project configuration
         if: steps.guard.outputs.configured == 'true'
         env:
@@ -1217,29 +1242,11 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
         run: |
           "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" pull --yes --environment=preview --git-branch="$DEPLOY_ENV"
-      - name: Build prebuilt app
+      - name: Verify the prebuilt Console files
         if: steps.guard.outputs.configured == 'true'
-        env:
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_APP_BASE_PATH: '/'
-          CONSOLE_V2_LEGACY_REDIRECTS: ${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}
-          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (inputs.environment == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
-          node <<'NODE'
-          const fs = require('node:fs');
-          const file = '.vercel/project.json';
-          const project = JSON.parse(fs.readFileSync(file, 'utf8'));
-          Object.assign(project.settings, { rootDirectory: 'apps/console', framework: 'nextjs', buildCommand: 'npm run build', installCommand: '', outputDirectory: null });
-          fs.writeFileSync(file, JSON.stringify(project));
-          NODE
-          "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" build --output .vercel/output
-      - name: Verify prebuilt files
-        if: steps.guard.outputs.configured == 'true'
-        run: node scripts/ops/vercel/validate-build.js prebuilt
+          node scripts/ops/vercel/validate-build.js prebuilt
       - name: Deploy prebuilt app
         id: deploy
         if: steps.guard.outputs.configured == 'true'
@@ -1316,6 +1323,21 @@ jobs:
         with:
           fresh: 'true'
           deploy-tools: include
+      - name: Download the immutable Console V2 build outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - &console-v2-artifact
+        name: Materialize the verified immutable Console V2 build
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+          CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+        run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console-v2
       - name: Clean up stale DEV dispatcher fixtures
         env:
           DEV_FIXTURE_TIMEOUT_MINUTES: *dev-console-v2-timeout-minutes
@@ -1323,14 +1345,6 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
         run: node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures
-      - &console-v2-build
-        name: Build Console V2 in live mode
-        env:
-          CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
-          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-          NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
-          NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
-        run: node scripts/deploy/console-v2-dev.mjs build
       - &console-v2-chromium
         name: Install lockfile-selected Chromium
         uses: ./.github/actions/ci-chromium-dependencies
@@ -1398,7 +1412,20 @@ jobs:
       - *console-v2-checkout
       - *console-v2-node
       - *console-v2-install
-      - *console-v2-build
+      - name: Download the immutable Console V2 staging build outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - name: Materialize the verified immutable Console V2 staging build
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+          CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
+        run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console-v2
       - *console-v2-chromium
       - *console-v2-deploy
       - name: Verify served assets, security headers, and a live dispatcher read
@@ -1449,6 +1476,21 @@ jobs:
         with:
           fresh: 'true'
           deploy-tools: include
+      - name: Download the immutable Portal build outputs
+        if: steps.guard.outputs.configured == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - name: Materialize the verified immutable Portal build
+        if: steps.guard.outputs.configured == 'true'
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+        run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" portal
       - name: Pull project configuration
         if: steps.guard.outputs.configured == 'true'
         env:
@@ -1457,27 +1499,11 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
         run: |
           "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" pull --yes --environment=preview --git-branch="$DEPLOY_ENV"
-      - name: Build prebuilt app
+      - name: Verify the prebuilt Portal files
         if: steps.guard.outputs.configured == 'true'
-        env:
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_APP_BASE_PATH: '/'
         run: |
           node scripts/ops/vercel/validate-build.js public-key
-          node <<'NODE'
-          const fs = require('node:fs');
-          const file = '.vercel/project.json';
-          const project = JSON.parse(fs.readFileSync(file, 'utf8'));
-          Object.assign(project.settings, { rootDirectory: 'apps/portal', framework: 'nextjs', buildCommand: 'npm run build', installCommand: '', outputDirectory: null });
-          fs.writeFileSync(file, JSON.stringify(project));
-          NODE
-          "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" build --output .vercel/output
-      - name: Verify prebuilt files
-        if: steps.guard.outputs.configured == 'true'
-        run: node scripts/ops/vercel/validate-build.js prebuilt
+          node scripts/ops/vercel/validate-build.js prebuilt
       - name: Deploy prebuilt app
         id: deploy
         if: steps.guard.outputs.configured == 'true'
@@ -1623,52 +1649,21 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
-      - name: Install locked Landing dependencies
+      - name: Download the immutable Landing build outputs
         if: steps.guard.outputs.configured == 'true'
-        run: npm run ci:install:landing
-      - name: Resolve Landing endpoints
-        id: landing-endpoints
-        if: steps.guard.outputs.configured == 'true'
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-        run: |
-          python3 - <<'PY'
-          import json, os
-          supabase_origin = os.environ['NEXT_PUBLIC_SUPABASE_URL'].strip().rstrip('/')
-          functions = {
-              'LANDING_CONTACT_ENDPOINT': 'marketing-lead-intake',
-              'LANDING_TENANT_SIGNUP_ENDPOINT': 'tenant-signup-intake',
-              'LANDING_DRIVER_SIGNUP_ENDPOINT': 'driver-signup-intake',
-              'LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT': 'driver-application-status',
-              'LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT': 'driver-application-documents',
-              'LANDING_TRACKING_ENDPOINT': 'public-shipment-tracking',
-          }
-          endpoints = {}
-          if supabase_origin:
-              endpoints = {key: f'{supabase_origin}/functions/v1/{name}' for key, name in functions.items()}
-              endpoints['LANDING_DRIVER_STATUS_ENDPOINT'] = endpoints['LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT']
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'endpoints={json.dumps(endpoints)}\n')
-          PY
-      - name: Build landing and install locked CLIs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - name: Materialize the verified immutable Landing build
         if: steps.guard.outputs.configured == 'true'
         env:
-          LANDING_TURNSTILE_SITE_KEY: *landing-turnstile-site-key
-          CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          LANDING_CONTACT_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_CONTACT_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_CONTACT_ENDPOINT }}
-          LANDING_TENANT_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TENANT_SIGNUP_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_TENANT_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_SIGNUP_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_SIGNUP_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_SIGNUP_ENDPOINT }}
-          LANDING_DRIVER_STATUS_ENDPOINT: ${{ fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && (vars.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT || vars.LANDING_DRIVER_STATUS_ENDPOINT)) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT }}
-          LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT }}
-          LANDING_TRACKING_ENDPOINT: ${{ (env.DEPLOY_ENV != 'stg' && vars.LANDING_TRACKING_ENDPOINT) || fromJSON(steps.landing-endpoints.outputs.endpoints || '{}').LANDING_TRACKING_ENDPOINT }}
-        run: |
-          if [[ ! "$LANDING_TRACKING_ENDPOINT" =~ [^[:space:]] ]]; then
-            echo '::error::LANDING_TRACKING_ENDPOINT is required for a hosted Landing build.' >&2
-            exit 1
-          fi
-          LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
+          EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+        run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" landing
       - name: Install locked deployment tools
         if: steps.guard.outputs.configured == 'true'
         uses: ./.github/actions/ci-workspace-dependencies

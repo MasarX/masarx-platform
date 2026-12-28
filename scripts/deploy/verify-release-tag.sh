@@ -3,9 +3,9 @@ set -euo pipefail
 
 if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && -n "${EXPECTED_SHA:-}" ]]; then
   expected="${EXPECTED_SHA:-}"
-  if [[ ! "$expected" =~ ^[0-9a-f]{40}$ || "$expected" != "$GITHUB_SHA" ||
+  if [[ ! "$expected" =~ ^[0-9a-f]{40}$ ||
         "$(git rev-parse HEAD)" != "$expected" ]]; then
-    echo '::error::Manual staging dispatch requires expected_sha to match the selected commit.'
+    echo '::error::Manual staging dispatch requires expected_sha to match the checked-out commit.'
     exit 1
   fi
   if ! git rev-list --first-parent refs/remotes/origin/main | grep -Fx "$expected" > /dev/null; then
