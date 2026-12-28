@@ -384,6 +384,9 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
     ['23. SMIL animate element', '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" to="javascript:alert(1)"/></svg>', 'svg_active_content'],
     ['24. xml-stylesheet processing instruction', '<?xml-stylesheet type="text/xsl" href="https://evil.example.test/x.xsl"?><svg xmlns="http://www.w3.org/2000/svg"/>', 'svg_active_content'],
     ['25. DOCTYPE internal subset ATTLIST default onload', '<!DOCTYPE svg [<!ATTLIST svg onload CDATA "alert(1)">]><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', 'svg_active_content'],
+    ['26. CSS escape backslash in presentation fill attribute', '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\\75rl(https://evil.example.test/p.svg#g)"/></svg>', 'svg_external_reference'],
+    ['27. CSS comment marks inside string around external url', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url("https://evil.example.test/a/*") url("*/#ok")}</style></svg>', 'svg_external_reference'],
+    ['28. unclosed url( at end of style block', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{background:url(https://evil.example.test/a</style></svg>', 'svg_external_reference'],
   ])('refuses active/external SVG upload (%s) before storage', async (_label, svgText, expectedReason) => {
     const { handler, upload } = buildAssetHandler();
     const res = await uploadSvg(handler, svgText);
@@ -429,7 +432,7 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
     ].join('')],
     ['Inkscape vector logo', [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="120" height="40" viewBox="0 0 120 40">',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" sodipodi:docname="C:\\Users\\designer\\logo.svg" width="120" height="40" viewBox="0 0 120 40">',
       '<g inkscape:label="Layer 1" inkscape:groupmode="layer"><path d="M4 20 L116 20" stroke="#111827" stroke-width="4"/></g>',
       '</svg>',
     ].join('')],
@@ -453,11 +456,13 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
   test('decides forced download from stored content type rather than filename extension', async () => {
     const spoofedPngPath = `${TOKEN}/designer/logo.png`;
     const realPngPath = `${TOKEN}/designer/real.png`;
+    const legacyJpgPath = `${TOKEN}/designer/photo.jpg`;
     const unknownMimePath = `${TOKEN}/designer/legacy.jpg`;
     const { handler, createSignedUrls } = buildAssetHandler({
       storedContentTypes: {
         [spoofedPngPath]: 'image/svg+xml',
         [realPngPath]: 'image/png',
+        [legacyJpgPath]: 'image/jpg',
       },
     });
 
@@ -487,5 +492,14 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
     }));
     expect(realRes.status).toBe(200);
     expect(createSignedUrls).toHaveBeenLastCalledWith([realPngPath], 120);
+
+    // Stored image/jpg alias is treated as image/jpeg (inline).
+    const jpgRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'signed_url', path: legacyJpgPath, expires_seconds: 120 }),
+    }));
+    expect(jpgRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([legacyJpgPath], 120);
   });
 });

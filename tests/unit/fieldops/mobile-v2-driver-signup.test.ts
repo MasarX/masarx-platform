@@ -3,6 +3,7 @@ import {
   buildMobileV2DriverApplicationFollowUp,
   buildMobileV2DriverSignupPayload,
   formatMobileV2DriverApplicationStatusCopy,
+  isDriverApplicationRateLimitedError,
   parseMobileV2DriverSignupRoleOptions,
   readMobileV2DriverApplicationStatus,
   resolveMobileV2DriverSignupEndpoints,
@@ -547,5 +548,39 @@ describe("Mobile V2 driver signup helpers", () => {
       reason: "license_expired",
       requestedDocuments: ["driver_license", "vehicle_registration"],
     });
+  });
+
+  test("attaches typed status and code on HTTP errors and identifies rate-limited responses without inspecting message", async () => {
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () =>
+        JSON.stringify({
+          ok: false,
+          error: {
+            code: "rate_limited",
+            message: "Too many requests",
+          },
+        }),
+    });
+
+    let caught: unknown = null;
+    try {
+      await readMobileV2DriverApplicationStatus({
+        endpoint: "http://127.0.0.1:57429/functions/v1/driver-application-status",
+        anonKey: "anon-key",
+        origin: "http://127.0.0.1:3333",
+        token: "status-token-429",
+        fetchImpl,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).toMatchObject({ code: "rate_limited", status: 429 });
+    expect(isDriverApplicationRateLimitedError(caught)).toBe(true);
+    expect(isDriverApplicationRateLimitedError(new Error("rate_limited"))).toBe(false);
+    expect(isDriverApplicationRateLimitedError({ code: "server_error", status: 500 })).toBe(false);
   });
 });

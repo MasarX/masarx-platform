@@ -96,7 +96,50 @@ const SVG_URL_ATTRIBUTES = new Set([
   "classid",
 ]);
 
+const SVG_CSS_PRESENTATION_ATTRIBUTES = new Set([
+  "style",
+  "fill",
+  "stroke",
+  "clip-path",
+  "mask",
+  "filter",
+  "marker-start",
+  "marker-mid",
+  "marker-end",
+  "cursor",
+  "shape-outside",
+  "offset-path",
+  "background",
+  "background-image",
+]);
+
 const SAFE_INLINE_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+const stripCssCommentsOutsideStrings = (raw: string): string => {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "*") {
+      const end = raw.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+};
 
 type SvgRejection = { reason: string; message: string };
 
@@ -120,7 +163,8 @@ const SVG_REJECTIONS = {
 } as const;
 
 const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgRejection | null => {
-  const cleaned = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/[\x00-\x1f\x7f]/g, "");
+  const withoutControls = raw.replace(/[\x00-\x1f\x7f]/g, "");
+  const cleaned = isCssContext ? stripCssCommentsOutsideStrings(withoutControls) : withoutControls;
   if (isCssContext && cleaned.includes("\\")) return SVG_REJECTIONS.externalRef;
   if (/(?:expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:)/i.test(cleaned)) {
     return SVG_REJECTIONS.active;
@@ -133,8 +177,11 @@ const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgReject
     return SVG_REJECTIONS.embeddedImage;
   }
   if (/data\s*:/i.test(cleaned)) return SVG_REJECTIONS.active;
-  for (const match of cleaned.matchAll(/url\s*\(([^)]*)\)/gi)) {
-    const target = match[1].trim().replace(/^["']|["']$/g, "").trim();
+  for (const match of cleaned.matchAll(/url\s*\(/gi)) {
+    const start = (match.index ?? 0) + match[0].length;
+    const closeIdx = cleaned.indexOf(")", start);
+    if (closeIdx === -1) return SVG_REJECTIONS.externalRef;
+    const target = cleaned.slice(start, closeIdx).trim().replace(/^["']|["']$/g, "").trim();
     if (!target.startsWith("#")) return SVG_REJECTIONS.externalRef;
   }
   return null;
@@ -197,7 +244,7 @@ const inspectSvgDocument = (
               return SVG_REJECTIONS.externalRef;
             }
           }
-          const valErr = inspectSvgCssOrAttrValue(attrVal, attrLocal === "style");
+          const valErr = inspectSvgCssOrAttrValue(attrVal, SVG_CSS_PRESENTATION_ATTRIBUTES.has(attrLocal));
           if (valErr) return valErr;
         }
       }
@@ -266,13 +313,18 @@ const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): stri
   }
 };
 
+const normalizeStoredMime = (raw: string): string => {
+  const mime = raw.split(";", 1)[0].trim().toLowerCase();
+  return mime === "image/jpg" ? "image/jpeg" : mime;
+};
+
 const readStoredContentType = async (bucketApi: any, path: string): Promise<string> => {
   try {
     if (typeof bucketApi.info === "function") {
       const { data, error } = await bucketApi.info(path);
       if (!error && data) {
         const raw = asString(data.contentType ?? data.content_type ?? data.metadata?.mimetype);
-        if (raw) return raw.split(";", 1)[0].trim().toLowerCase();
+        if (raw) return normalizeStoredMime(raw);
       }
     }
   } catch {
@@ -287,7 +339,7 @@ const readStoredContentType = async (bucketApi: any, path: string): Promise<stri
       if (!error && Array.isArray(data)) {
         const match = data.find((entry: any) => entry?.name === fileName);
         const raw = asString(match?.metadata?.mimetype ?? match?.content_type ?? match?.contentType);
-        if (raw) return raw.split(";", 1)[0].trim().toLowerCase();
+        if (raw) return normalizeStoredMime(raw);
       }
     }
   } catch {
