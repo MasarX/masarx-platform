@@ -167,6 +167,7 @@ export function ResourceDownloadAction({
       });
       const allUrls: string[] = [];
       const allErrors: Array<{ id: string; error: string }> = [];
+      let lastResponseRequestId: string | undefined;
       for (const batch of chunkLabelSelection(selectedIds, limit)) {
         const href = buildHref(downloadBasePath, {
           resource: resourceKey,
@@ -186,6 +187,7 @@ export function ResourceDownloadAction({
           credentials: "include",
         });
         const requestIdFromResponse = response.headers.get(REQUEST_ID_HEADER)?.trim();
+        if (requestIdFromResponse) lastResponseRequestId = requestIdFromResponse;
         const payload = (await response.json().catch(() => ({}))) as BulkDownloadPayload;
         if (!response.ok) {
           const error = new Error(
@@ -205,13 +207,13 @@ export function ResourceDownloadAction({
       if (allUrls.length === 0) {
         const backendError = allErrors[0]?.error;
         const error = backendError ? new Error(backendError) : new UiMessageError(t("errors.noUrls"));
-        (error as { requestId?: string }).requestId = requestId;
+        (error as { requestId?: string }).requestId = lastResponseRequestId ?? requestId;
         throw error;
       }
       const trustedUrls = safeDownloadUrls(allUrls);
       if (trustedUrls.length !== allUrls.length) {
         const error = new UiMessageError("Blocked unsafe download URL returned by API.");
-        (error as { requestId?: string }).requestId = requestId;
+        (error as { requestId?: string }).requestId = lastResponseRequestId ?? requestId;
         throw error;
       }
       let downloaded = 0;

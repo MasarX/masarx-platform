@@ -175,7 +175,9 @@ test("large label downloads issue bounded requests in order", async () => {
         maxBatch={1}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Download selected labels (3)" }));
+    const button = screen.getByRole("button", { name: "Download selected labels" });
+    expect(button).toHaveTextContent("Download labels (3)");
+    await userEvent.click(button);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     const ids = fetchMock.mock.calls.map(([href]) => new URL(href, window.location.origin).searchParams.get("ids"));
     expect(ids).toEqual(["1", "2", "3"]);
