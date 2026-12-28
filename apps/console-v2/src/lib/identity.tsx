@@ -31,7 +31,10 @@ import {
 } from './auth';
 import { isMfaRequired } from '@masarx/ui/auth-assurance';
 import { hasWildcardCapability } from './capabilities';
-import { clearAllExternalIntakeSourceTokens } from './external-intake-token-handoff';
+import {
+  clearAllExternalIntakeSourceTokens,
+  pruneExternalIntakeSourceTokensForOwner,
+} from './external-intake-token-handoff';
 import { removeUnownedSavedViews, savedViewKey } from './saved-view-key';
 import {
   assertValidUserAccessScope,
@@ -213,8 +216,15 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
    * freshly mounted screens; a token refresh for the same ones changes nothing.
    */
   const claimCaches = useCallback(
-    (owner: { userId: Id; organizationId: Id } | null) => {
-      const next = owner && JSON.stringify([owner.userId, owner.organizationId]);
+    (owner: { userId: Id; organizationId: Id; supportSessionId?: string | null } | null) => {
+      if (owner) {
+        pruneExternalIntakeSourceTokensForOwner({
+          user_id: owner.userId,
+          organization_id: owner.organizationId,
+        });
+      }
+      const next =
+        owner && JSON.stringify([owner.userId, owner.organizationId, owner.supportSessionId ?? null]);
       const previous = cacheOwner.current;
       if (previous === next) return;
       cacheOwner.current = next;
@@ -251,11 +261,21 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       return;
     }
 
-    setLiveIdentity((prev) => ({
-      ...prev,
-      authStatus: prev.authStatus === 'mfa_required' ? 'mfa_required' : 'loading',
-      authError: null,
-    }));
+    setLiveIdentity((prev) => {
+      if (prev.authStatus === 'authenticated' && prev.snapshot && prev.authError === null) {
+        return prev;
+      }
+      return {
+        ...prev,
+        authStatus:
+          prev.authStatus === 'mfa_required'
+            ? 'mfa_required'
+            : prev.authStatus === 'authenticated' && prev.snapshot
+              ? 'authenticated'
+              : 'loading',
+        authError: null,
+      };
+    });
 
     const generation = authGeneration.current;
     const run = (async () => {
@@ -263,8 +283,21 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         const { data, error } = await client.auth.getSession();
         if (generation !== authGeneration.current) return;
         if (error) throw error;
-        // The first session can be read before the auth client reports it.
-        sessionUserId.current ??= data.session?.user?.id ?? null;
+        const nextSessionUserId = data.session?.user?.id ?? null;
+        if (
+          sessionUserId.current &&
+          nextSessionUserId &&
+          nextSessionUserId !== sessionUserId.current
+        ) {
+          sessionUserId.current = nextSessionUserId;
+          clearAllExternalIntakeSourceTokens();
+          claimCaches(null);
+          setLiveScopeOverride(null);
+          setLiveIdentity({ authStatus: 'loading', authError: null, snapshot: null });
+        } else {
+          // The first session can be read before the auth client reports it.
+          sessionUserId.current ??= nextSessionUserId;
+        }
         if (!data.session) {
           clearPersistedActiveTenantScopes();
           dropIdentity('unauthenticated');
@@ -272,10 +305,17 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         }
         const snapshot = await hydrateConsoleIdentity();
         if (generation !== authGeneration.current) return;
-        const scopeOverride = readPersistedActiveTenantScope(snapshot.user);
+        const scopeOverride = snapshot.supportSession
+          ? null
+          : readPersistedActiveTenantScope(snapshot.user);
+        const organizationId =
+          snapshot.supportSession?.organization_id ||
+          scopeOverride?.tenant?.id ||
+          snapshot.user.organization_id;
         claimCaches({
           userId: snapshot.user.id,
-          organizationId: scopeOverride?.tenant?.id ?? snapshot.user.organization_id,
+          organizationId,
+          supportSessionId: snapshot.supportSession?.id ?? null,
         });
         setLiveScopeOverride(scopeOverride);
         setLiveIdentity({
@@ -286,6 +326,8 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       } catch (error) {
         if (generation !== authGeneration.current) return;
         const needsMfa = isMfaRequired(error);
+        clearAllExternalIntakeSourceTokens();
+        claimCaches(null);
         setLiveScopeOverride(null);
         setLiveIdentity({
           authStatus: needsMfa ? 'mfa_required' : 'error',
@@ -394,6 +436,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           claimCaches({
             userId: user.id,
             organizationId: merged.tenant?.id ?? user.organization_id,
+            supportSessionId: snapshot?.supportSession?.id ?? null,
           });
           setLiveScopeOverride(merged);
         },
@@ -437,7 +480,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         user.access_scope_type === 'client' || user.access_scope_type === 'sender',
       currentScopeType: () => user.access_scope_type ?? 'tenant',
       currentScopeId: () => user.access_scope_id ?? null,
-      currentTenantId: () => user.organization_id ?? '',
+      currentTenantId: () => scope.tenant?.id ?? user.organization_id ?? '',
     };
   }, [tick, bump, mockValue, liveIdentity, liveScopeOverride, refreshSession, claimCaches]);
 

@@ -728,6 +728,8 @@ describe('webhook-tester · UI surface (market parity)', () => {
       token,
       source_id: 'whs_handoff_webhook',
       source_name: 'Handoff webhook source',
+      user_id: 'usr_admin_rashed',
+      organization_id: 'org_rashed',
     });
     try {
       window.history.replaceState({}, '', '/integrations/webhook-tester');
@@ -742,6 +744,37 @@ describe('webhook-tester · UI surface (market parity)', () => {
     } finally {
       sessionStorage.clear();
       receiverSpy.mockRestore();
+      backendSpy.mockRestore();
+      seedModeSpy.mockRestore();
+    }
+  });
+
+  it('refuses and deletes a stashed handoff token that belongs to another user or organization', async () => {
+    const seedModeSpy = vi.spyOn(apiMod, 'isConsoleSeedModeEnabled').mockReturnValue(false);
+    const backendSpy = vi.spyOn(apiMod, 'hasConsoleLiveBackend').mockReturnValue(true);
+    sessionStorage.clear();
+    stashExternalIntakeSourceToken('webhook-tester', {
+      token: 'src_handoff_token_other_owner',
+      source_id: 'whs_other_owner',
+      source_name: 'Other owner source',
+      user_id: 'usr_other_admin',
+      organization_id: 'org_other',
+    });
+    try {
+      window.history.replaceState({}, '', '/integrations/webhook-tester');
+      renderWithProviders(<WebhookTesterModule />, {
+        identity: {
+          user: { id: 'usr_current_admin', organization_id: 'org_current' },
+          scope: { tenant: { id: 'org_current', label: 'Current Org', rank: 2 } },
+          capabilities: ['all'],
+        },
+      });
+
+      await waitFor(() => expect(sessionStorage.length).toBe(0));
+      expect(screen.queryByLabelText(/Source token/i)).toBeNull();
+      expect(screen.queryByDisplayValue('src_handoff_token_other_owner')).toBeNull();
+    } finally {
+      sessionStorage.clear();
       backendSpy.mockRestore();
       seedModeSpy.mockRestore();
     }
