@@ -61,8 +61,34 @@ jobs:
           done
           node "$selector_dir/gate-units.cjs" "$base" "$RUNNER_TEMP/unit-tests.txt"
 
+      - name: Load the trusted append-only migration guard
+        id: migration-guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${{ steps.plan.outputs.base }}"
+          guard_dir="$RUNNER_TEMP/guards/scripts/ci-hosted"
+          mkdir -p "$guard_dir"
+          for file in base-guard.cjs target-policy.cjs migrations.cjs migration-functions.cjs sql-lexer.cjs; do
+            path="scripts/ci-hosted/$file"
+            [[ "$(git ls-tree "$base" -- "$path")" == '100644 blob '* ]] || {
+              echo "::error::Missing plain trusted migration guard $path"
+              exit 1
+            }
+            git show "$base:$path" > "$guard_dir/$file"
+            [[ -s "$guard_dir/$file" ]]
+          done
+          printf 'dir=%s\n' "$guard_dir" >> "$GITHUB_OUTPUT"
+
       - name: Require append-only migrations
-        run: node scripts/ci-hosted/base-guard.cjs migrations.cjs "${{ steps.plan.outputs.base }}"
+        run: |
+          set -euo pipefail
+          result=0
+          node "${{ steps.migration-guard.outputs.dir }}/base-guard.cjs" migrations.cjs "${{ steps.plan.outputs.base }}" || result=$?
+          if ! git diff --quiet "${{ steps.plan.outputs.base }}" HEAD -- scripts/ci-hosted/migrations.cjs; then
+            node scripts/ci-hosted/migrations.cjs "${{ steps.plan.outputs.base }}"
+          fi
+          exit "$result"
 
       - name: Review dependency changes
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
