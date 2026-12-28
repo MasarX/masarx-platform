@@ -470,6 +470,7 @@ import {
   firstMobileUiEventType,
   normalizeMobileUiEvents,
   resolveMobileUiEventLogReadback,
+  sanitizeMobileUiEventsForEnqueue,
   type MobileUiEventLogResult,
 } from "./mobile-ui-event-log";
 import {
@@ -2685,7 +2686,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               route_stop_id: isMobileV2PersistedUuid(activeStopId) ? activeStopId : null,
               task_id: activeStopTaskId,
               tracking: liveStop.trackingCode,
-              customer_name: liveStop.customerName,
               ...routeEvent.metadata,
             },
           });
@@ -9048,14 +9048,14 @@ function MobileV2NativeShellBody(props: {
             .enqueue({
               rpc: "ui_log_events_v1",
               args: {
-                p_events: [
+                p_events: sanitizeMobileUiEventsForEnqueue([
                   buildMobilePushTokenSyncedEvent({
                     platform: Platform.OS,
                     deviceId: nextDeviceId,
                     provider: activePushPolicy.provider,
                     reason: input.reason,
                   }),
-                ],
+                ]),
                 p_app: "mobile",
               },
             })

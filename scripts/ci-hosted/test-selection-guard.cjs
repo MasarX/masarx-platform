@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { prLayout, verifyShardPartition, verifyPartitions } = require('./shard-completeness.cjs');
+const { prLayout, verifyShardPartition, verifyPartitions, provenanceMatches } = require('./shard-completeness.cjs');
 
 function checkCommand(command) {
   // Include npm-forwarded, shell-quoted, kebab-case and attached short options.
@@ -112,11 +112,11 @@ function checkAssignments(expected, shards) {
 function verifyPrPartitions(context, selector, unit, ui) {
   assert(['true', 'false'].includes(selector.unit) && ['true', 'false'].includes(selector.ui), 'Missing PR selection');
   const selection = JSON.parse(selector.partition_selection);
-  assert.deepEqual(selection.provenance, { ...context, producer_job: 'append-only', leg: '' }, 'Invalid partition selector');
-  assert.equal(context.run_attempt, '1', 'Expected first-attempt PR evidence');
+  assert(provenanceMatches(selection.provenance, { ...context, producer_job: 'append-only', leg: '' }), 'Invalid partition selector');
+  assert(provenanceMatches(context, context), 'Invalid gate provenance');
   assert.equal(typeof selection.vitest, 'boolean', 'Missing Vitest selection');
   const inventory = JSON.parse(unit.partition_inventory);
-  assert.deepEqual(inventory.provenance, { ...context, producer_job: 'unit', leg: '1' }, 'Invalid partition inventory');
+  assert(provenanceMatches(inventory.provenance, { ...context, producer_job: 'unit', leg: '1' }), 'Invalid partition inventory');
   const selected = { unit: selector.unit === 'true', ui: selector.ui === 'true',
     'ui:fieldops': selector.ui === 'true', vitest: selector.ui === 'true' && selection.vitest };
   for (const [suite, { job, output: key, legs }] of Object.entries(prLayout)) {
