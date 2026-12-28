@@ -10,6 +10,8 @@ DECLARE
   working uuid := gen_random_uuid();
   org uuid;
   template uuid;
+  follow_up uuid;
+  template_step uuid;
   client uuid;
   run uuid;
   step uuid;
@@ -24,10 +26,14 @@ BEGIN
 
   CREATE TEMP TABLE work (org uuid, kind text, id uuid);
   FOREACH org IN ARRAY ARRAY[paused, working] LOOP
-    template := gen_random_uuid(); client := gen_random_uuid(); run := gen_random_uuid(); step := gen_random_uuid(); trigger_id := gen_random_uuid();
+    template := gen_random_uuid(); follow_up := gen_random_uuid(); template_step := gen_random_uuid(); client := gen_random_uuid(); run := gen_random_uuid(); step := gen_random_uuid(); trigger_id := gen_random_uuid();
     INSERT INTO public.clients (id, organization_id, name, slug, status) VALUES (client, org, 'Client', 'pw-' || client, 'active');
     INSERT INTO public.workflow_templates (id, name, description, version, status, scope_type, scope_id, notes)
-    VALUES (template, 'pw-' || template, 'Pause test', 1, 'active', 'tenant', org, 'Pause test');
+    VALUES (template, 'pw-' || template, 'Pause test', 1, 'active', 'tenant', org, 'Pause test'),
+      (follow_up, 'pw-' || follow_up, 'Pause test follow-up', 1, 'active', 'tenant', org, 'Pause test');
+    -- A step of a fixed type: what the run does must not depend on which seeded step comes first.
+    INSERT INTO public.workflow_template_steps (id, workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version)
+    VALUES (template_step, template, 1, 'pause_test', 'success', 'outbound_http', 'v1');
     INSERT INTO public.workflow_schedule_triggers (id, organization_id, scope_type, scope_id, workflow_template_id, schedule, next_run_at)
     VALUES (gen_random_uuid(), org, 'tenant', org, template, '{"type": "interval", "interval_seconds": 60}', now() - interval '1 minute');
     INSERT INTO work SELECT org, 'schedule', s.id FROM public.workflow_schedule_triggers s WHERE s.organization_id = org;
@@ -36,9 +42,9 @@ BEGIN
     INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
     VALUES (run, template, 1, 'manual', 'pending', CASE WHEN org = paused THEN '{}'::jsonb ELSE jsonb_build_object('organization_id', org) END);
     INSERT INTO public.workflow_run_steps (id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, max_retries, run_at, handler_key, handler_version)
-    SELECT step, run, s.id, 1, 'pending', 'pause_test', 3, now() - interval '1 minute', s.handler_key, 'v1' FROM public.workflow_template_steps s ORDER BY s.id LIMIT 1;
+    VALUES (step, run, template_step, 1, 'pending', 'pause_test', 3, now() - interval '1 minute', 'outbound_http', 'v1');
     INSERT INTO public.workflow_run_triggers (id, organization_id, scope_type, scope_id, source_workflow_template_id, target_workflow_template_id)
-    VALUES (trigger_id, org, 'tenant', org, template, gen_random_uuid());
+    VALUES (trigger_id, org, 'tenant', org, template, follow_up);
     INSERT INTO public.workflow_trigger_fires (organization_id, workflow_run_trigger_id, source_workflow_run_id) VALUES (org, trigger_id, run);
     INSERT INTO public.domain_events (organization_id, event_type, status) VALUES (org, 'pause_test', 'pending');
     INSERT INTO public.outbound_calls (call_type, target_type, target_id, method, url, status, priority, workflow_run_step_id, scheduled_at, context)
