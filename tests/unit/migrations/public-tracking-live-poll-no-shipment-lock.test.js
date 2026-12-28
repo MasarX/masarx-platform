@@ -83,9 +83,12 @@ describe("Issue #1267: public tracking poll avoids shipment row locks", () => {
   });
 
   test("pgTAP regression fixture covers lock-free polls, 60s refresh, and cooldown retention", () => {
-    expect(pgtapSql).toContain("SELECT plan(14);");
+    expect(pgtapSql).toContain("SELECT plan(15);");
     expect(pgtapSql).toContain(
-      "non-area poll acquires no RowShareLock and leaves the shipment tuple xmax untouched",
+      "\\yFOR\\s+(NO\\s+KEY\\s+|KEY\\s+)?(UPDATE|SHARE)\\y",
+    );
+    expect(pgtapSql).toContain(
+      "non-area poll acquires no shipment row lock and leaves shipment xmax untouched",
     );
     expect(pgtapSql).toContain(
       "cached poll within 60s takes zero row lock on the shipment tuple",
