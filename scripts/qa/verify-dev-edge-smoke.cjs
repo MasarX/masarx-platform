@@ -53,21 +53,25 @@ async function verifySmoke(projectRef, anonKey, origins, probe = fetch, { functi
       if (entry.excluded) return { name: entry.name, outcome: 'EXCLUDED', reason: entry.excluded };
       const started = performance.now();
       let status = 'unavailable';
-      let outcome = 'FAIL';
+      let reason = 'request-failed';
       try {
         const response = await probe(entry.url, { ...entry.request, signal: AbortSignal.timeout(10_000) });
         status = response.status;
-        if (status === entry.status && !response.headers.has('sb-error-code')) {
+        if (response.headers.has('sb-error-code')) reason = 'platform-error';
+        else if (status !== entry.status) reason = `expected-status-${entry.status}`;
+        else {
+          reason = 'unexpected-body';
           const payload = await response.json();
           const marker = entry.field === 'error.code' ? payload?.error?.code : payload?.[entry.field];
-          if (marker === entry.value) outcome = 'PASS';
-        } else {
-          await response.body?.cancel();
+          if (marker === entry.value) reason = undefined;
         }
-      } catch {
-        // The status and failed outcome are sufficient without exposing the URL or response.
+        if (reason && !response.bodyUsed) await response.body?.cancel();
+      } catch (error) {
+        // The status and reason are sufficient without exposing the URL or response.
+        if (error?.name === 'TimeoutError') reason = 'timeout';
       }
-      return { name: entry.name, status, durationMs: Math.round(performance.now() - started), outcome };
+      return { name: entry.name, status, durationMs: Math.round(performance.now() - started),
+        outcome: reason ? 'FAIL' : 'PASS', ...(reason && { reason }) };
     }));
     results.push(...batch);
   }

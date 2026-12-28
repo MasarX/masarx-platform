@@ -35,6 +35,29 @@ describe('api-caller guarded proxy transport', () => {
     }
   });
 
+  test.each([
+    ['loopback', '127.0.0.1'], ['decimal loopback', '2130706433'], ['hex loopback', '0x7f000001'], ['short loopback', '127.1'],
+    ['private 10/8', '10.0.0.5'], ['private 172.16/12', '172.16.0.5'], ['private 192.168/16', '192.168.1.5'],
+    ['link-local', '169.254.10.1'], ['metadata', '169.254.169.254'], ['CGNAT', '100.64.0.1'], ['unspecified', '0.0.0.0'],
+    ['IPv6 loopback', '[::1]'], ['IPv6 unique-local', '[fd00::1]'], ['IPv6 metadata', '[fd00:ec2::254]'],
+    ['IPv6 link-local', '[fe80::1]'], ['IPv4-mapped loopback', '[::ffff:127.0.0.1]'],
+    ['localhost', 'localhost'], ['localhost with a trailing dot', 'localhost.'], ['localhost subdomain', 'proxy.localhost'],
+    ['metadata hostname', 'metadata.google.internal'],
+  ])('refuses a %s proxy before creating a client or sending', async (_label, host) => {
+    const createHttpClient = jest.fn();
+    const fetchImpl = jest.fn();
+    const guardedFetch = proxy.createGuardedProxyFetch({ url: `https://${host}:8443`, createHttpClient, fetchImpl });
+    await expect(guardedFetch('https://destination.example', { method: 'GET' })).rejects.toThrow('local or private address');
+    expect(createHttpClient).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test('accepts public proxy addresses and hostnames that only resemble local ones', () => {
+    for (const url of ['https://8.8.8.8', 'https://[2606:4700:4700::1111]:8443', 'https://localhost.example', 'https://internal.example']) {
+      expect(proxy.resolveGuardedProxyConfiguration({ url }).url).toBe(url);
+    }
+  });
+
   test('passes separately configured credentials through Deno proxy basicAuth', async () => {
     const client = { id: 'guarded-client' };
     const createHttpClient = jest.fn(() => client);

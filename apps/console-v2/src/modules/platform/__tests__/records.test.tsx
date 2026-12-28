@@ -1,11 +1,12 @@
 // The All records pages: the index, one list, its panel, editing, ordering, refusals and Arabic.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
 import * as records from '@/lib/data-source/records';
 import * as savedViews from '@/lib/data-source/saved-views';
 import { RecordsIndexModule } from '@/modules/platform/records/index-page';
 import { RecordsListModule } from '@/modules/platform/records/list';
+import { ReferenceInput } from '@/modules/platform/records/record-edit';
 import { FIELD_NAMES, RESOURCE_NAMES_AR } from '@/modules/platform/records/words';
 import { Route as LegacyResourceRoute } from '@/routes/console/resources/$resource';
 import { renderWithProviders } from '@/test/render';
@@ -37,6 +38,7 @@ beforeEach(() => {
   visit();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
@@ -61,6 +63,50 @@ describe('records index', () => {
 });
 
 describe('records list', () => {
+  it('debounces reference searches before reading matching names', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+      organizations: {
+        relation: 'public.organizations',
+        capability_read: 'organizations.read',
+        columns: [{ key: 'name', type: 'text' }],
+      },
+    });
+    const list = vi.spyOn(records, 'listRecords').mockResolvedValue({
+      rows: [],
+      total: 0,
+      isEstimate: false,
+    });
+    renderWithProviders(
+      <ReferenceInput
+        id="organization"
+        value=""
+        shown=""
+        source={{ resource: 'organizations', names: ['name'] }}
+        onChange={() => undefined}
+      />,
+      { capabilities: ['all'] },
+    );
+    const search = screen.getByRole('searchbox');
+    expect(list).toHaveBeenCalledTimes(1);
+    list.mockClear();
+
+    fireEvent.change(search, { target: { value: 'a' } });
+    fireEvent.change(search, { target: { value: 'ac' } });
+    fireEvent.change(search, { target: { value: 'acm' } });
+    expect(list).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith('organizations', {
+      filters: [{ op: 'or', rules: [{ key: 'name', op: 'ilike', value: '%acm%' }] }],
+      limit: 25,
+    });
+    vi.useRealTimers();
+  });
+
   it('asks the server for the sort, the filters and the search in the address', async () => {
     const list = vi.spyOn(records, 'listRecords');
     visit(`?f=${encodeURIComponent(JSON.stringify([{ key: 'status', op: 'eq', value: 'verified' }]))}`);
