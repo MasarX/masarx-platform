@@ -9,6 +9,12 @@ const { buildSecurityHeaders } = securityHeadersModule as {
   }) => Array<{ key: string; value: string }>;
 };
 
+const NO_REFERRER_PATHS = new Set([
+  "/auth/callback",
+  "/auth/sign-out",
+  "/api/resource-download",
+]);
+
 function makeNonce() {
   return crypto.randomUUID().replace(/-/g, "");
 }
@@ -33,6 +39,11 @@ export function createSecurityMiddleware(supabaseUrl?: string) {
     headers.forEach(({ key, value }) => {
       response.headers.set(key, value);
     });
+    const normalizedPath = request.nextUrl.pathname.replace(/\/+$/, "") || "/";
+    if (NO_REFERRER_PATHS.has(normalizedPath)) {
+      response.headers.set("Referrer-Policy", "no-referrer");
+    }
+    response.headers.set("Cache-Control", "no-store");
     response.headers.set("x-nonce", nonce);
     return response;
   };
