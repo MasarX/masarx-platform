@@ -706,7 +706,7 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
             LOCAL_GATE_BASE_SHA="$SELF_GATE_BASE"
-          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' || "$GITHUB_EVENT_NAME" == 'workflow_call' || "$GITHUB_EVENT_NAME" == 'push' ]]; then
             git fetch --no-tags --filter=blob:none origin "$DEFAULT_BRANCH"
             if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
               git fetch --no-tags --filter=blob:none --unshallow origin "$CI_EXPECTED_SHA"

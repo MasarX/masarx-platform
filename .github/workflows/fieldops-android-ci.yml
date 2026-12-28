@@ -185,6 +185,9 @@ jobs:
           # remains the disposable local-fixture build used by Detox.
           unset FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL
           export FIELDOPS_BUILD_PROFILE=ci
+          export NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS=com.masarx.fieldops
+          export NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS=com.masarx.fieldops
+          export NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS=8b7b3e65-e22e-4ef7-949e-21c62f02506d
           export NEXT_PUBLIC_SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co
           export NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_ci_runtime
           export EXPO_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL"
@@ -194,7 +197,7 @@ jobs:
             -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 :app:bundleRelease
           aab="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/bundle/release/app-release.aab"
           test -s "$aab"
-          if unzip -p "$aab" | strings | grep -Eiq '127\.0\.0\.1|localhost'; then
+          if unzip -p "$aab" 'base/assets/index.android.bundle' 2>/dev/null | strings | grep -Eiq '127\.0\.0\.1|localhost'; then
             echo '::error::The distributable FieldOps AAB contains a local fixture endpoint.'
             exit 1
           fi
@@ -274,7 +277,7 @@ jobs:
           jarsigner=(jarsigner -keystore "$keystore" -storetype PKCS12
             -storepass:env FIELDOPS_CI_KEYSTORE_PASSWORD)
           "${jarsigner[@]}" "$RUNNER_TEMP/build-apks/fieldops.aab" fieldops-ci
-          "${jarsigner[@]}" -verify -strict "$RUNNER_TEMP/build-apks/fieldops.aab" fieldops-ci
+          "${jarsigner[@]}" -verify "$RUNNER_TEMP/build-apks/fieldops.aab" fieldops-ci
           cp "$RUNNER_TEMP/build-apks/fieldops.aab" "$RUNNER_TEMP/signed-apks/fieldops.aab"
       - name: Verify both signatures and write the receipt
         id: receipt

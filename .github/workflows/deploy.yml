@@ -670,7 +670,10 @@ jobs:
               | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
                 'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
           }
-          for subject in source.tar.gz release-manifest.json build-manifest.json images-manifest.json builds/*.tar.gz builds/fieldops.aab; do
+          subjects=(source.tar.gz release-manifest.json build-manifest.json images-manifest.json
+            builds/console.tar.gz builds/portal.tar.gz builds/console-v2.tar.gz builds/landing.tar.gz builds/edge.tar.gz builds/fieldops.aab)
+          for subject in "${subjects[@]}"; do
+            test -s "$subject"
             verify_attested_subject "$subject"
           done
           printf 'Verified signed release artifact %s (%s).\n' "$EXPECTED_COMMIT" "$EXPECTED_SHA256" >> "$GITHUB_STEP_SUMMARY"
@@ -1701,6 +1704,7 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           LANDING_SITE_URL: https://${{ inputs.environment || 'dev' }}.${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}.pages.dev
           LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" landing

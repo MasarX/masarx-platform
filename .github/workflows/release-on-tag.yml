@@ -109,7 +109,10 @@ jobs:
               | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
                 'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
           }
-          for subject in source.tar.gz release-manifest.json build-manifest.json images-manifest.json builds/*.tar.gz builds/fieldops.aab; do
+          subjects=(source.tar.gz release-manifest.json build-manifest.json images-manifest.json
+            builds/console.tar.gz builds/portal.tar.gz builds/console-v2.tar.gz builds/landing.tar.gz builds/edge.tar.gz builds/fieldops.aab)
+          for subject in "${subjects[@]}"; do
+            test -s "$subject"
             verify_attested_subject "$subject"
           done
           printf 'digest=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
@@ -127,6 +130,6 @@ jobs:
             echo '::error::Release tag no longer resolves to the verified commit.'
             exit 1
           fi
-          gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/SHA256SUMS \
+          gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/images-manifest.json release/SHA256SUMS release/builds/*.tar.gz release/builds/fieldops.aab \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" \
             --notes-file release/notes.md

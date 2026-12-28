@@ -75,7 +75,7 @@ describe('public CI workflow contract', () => {
     });
     try {
       const checkout = steps.find(step => step.uses?.startsWith('actions/checkout@'));
-      expect(checkout.with.ref).toBeUndefined();
+      expect(checkout.with.ref).toBe('${{ inputs.expected_sha || github.sha }}');
       expect(checkout.with['fetch-depth']).toBe(2);
       git(['init', '--quiet']);
       const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
@@ -206,7 +206,7 @@ describe('public CI workflow contract', () => {
     );
     const selector = { provenance: JSON.stringify(provenance('append-only')), pr_pin_attempt: '1',
       pr_base: provenance('append-only').base_sha, unit: 'true', ui: 'true', console_v2_vitest: 'true', typecheck: 'true' };
-    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
+    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, CI_EXPECTED_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
       GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit', ['1'])) };
     const reports = path.join(cwd, 'ci-reports');
     const output = path.join(cwd, 'output');
@@ -371,7 +371,7 @@ describe('public CI workflow contract', () => {
       git('switch', '-qc', 'topic');
       git('commit', '-q', '--allow-empty', '-m', 'branch under test');
       const tested = git('rev-parse', 'HEAD');
-      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
+      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, CI_EXPECTED_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/topic' };
 
       expect(run(pinStep, dispatch).status).toBe(0);
@@ -381,7 +381,7 @@ describe('public CI workflow contract', () => {
         [{ DEFAULT_BRANCH: 'bad..name' }, 'Invalid default branch.'],
         [{ DEFAULT_BRANCH: 'absent' }, 'Could not resolve the default branch.'],
         [{ GITHUB_REPOSITORY: 'example/absent' }, 'Could not resolve the default branch.'],
-        [{ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'main' }, 'Invalid policy commit.'],
+        [{ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'main', CI_EXPECTED_SHA: 'main' }, 'Invalid policy commit.'],
       ]) {
         const failed = run(pinStep, { ...dispatch, ...extra });
         expect(failed).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::' + error) });
@@ -423,7 +423,7 @@ describe('public CI workflow contract', () => {
       expect(run(evidence, { ...dispatch, GITHUB_JOB: 'append-only' }).stderr).toContain('Invalid evidence base');
       const onMain = { GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/main' };
       git('switch', '-q', 'main');
-      const mainRun = { ...onMain, GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced };
+      const mainRun = { ...onMain, GITHUB_SHA: advanced, CI_EXPECTED_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced };
       expect(run(pinStep, mainRun).status).toBe(0);
       expect(outputs()).toEqual({ base: advanced });
       expect(run(evidence, { ...mainRun, POLICY_BASE: advanced, GITHUB_JOB: 'ci-gate' }).stderr).toBe('');
@@ -432,7 +432,7 @@ describe('public CI workflow contract', () => {
         .toContain('Wrong default-branch policy pin');
       expect(run(evidence, { ...mainRun, GITHUB_JOB: 'append-only' }).stderr).toContain('Wrong default-branch policy pin');
       expect(run(evidence, { GITHUB_EVENT_NAME: 'pull_request', POLICY_BASE: pinned, GITHUB_JOB: 'unit', GITHUB_REF: 'refs/pull/1/merge',
-        GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
+        GITHUB_SHA: advanced, CI_EXPECTED_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge' }).stderr)
         .toContain('Unexpected policy pin');
       git('switch', '-q', 'topic');
@@ -504,7 +504,7 @@ describe('public CI workflow contract', () => {
     );
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
     expect(checkout.if).toBe(databaseCheckoutCondition);
-    expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
+    expect(checkout.with).toMatchObject({ ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false });
     expect(checkout.with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
       'supabase/tests/pgtap',
       'tests/integration',

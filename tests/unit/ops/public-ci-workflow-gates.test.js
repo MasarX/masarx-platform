@@ -431,7 +431,7 @@ describe('public CI workflow contract', () => {
     const appendSteps = jobs['append-only'].steps;
     expect(appendSteps.findIndex(step => step.id === 'whitespace-fast'))
       .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
-    expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$GITHUB_SHA"');
+    expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$CI_EXPECTED_SHA"');
     expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
@@ -796,7 +796,7 @@ describe('public CI workflow contract', () => {
       git('switch', '-q', 'main');
       git('merge', '--no-ff', '-qm', 'test merge', 'candidate');
       const tested = git('rev-parse', 'HEAD');
-      const pin = { GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested, PR_HEAD: head, VERDICT_BASE: base };
+      const pin = { GITHUB_SHA: tested, CI_EXPECTED_SHA: tested, GITHUB_WORKFLOW_SHA: tested, PR_HEAD: head, VERDICT_BASE: base };
       const evidence = gate.find(step => step.id === 'evidence');
       expect(run(evidence, pin).status).toBe(0);
       const context = JSON.parse(fs.readFileSync(environment, 'utf8').split('GATE_PROVENANCE=')[1]);

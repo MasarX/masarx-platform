@@ -172,6 +172,7 @@ test('runs backup after qualification and attempts wipe even when the reset runn
   const { admit, reset, wipe, 'backup-restore': backup } = staging.jobs;
   expect(backup).toEqual({
     needs: ['admit', 'qualify-landing'],
+    permissions: { actions: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/stg-backup.yml',
     with: { expected_sha: '${{ needs.admit.outputs.sha }}', stg_database_binding: '${{ needs.admit.outputs.target }}' },
   });

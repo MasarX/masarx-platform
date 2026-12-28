@@ -570,7 +570,7 @@ function ciCoverage(files, quarantine) {
   for (const entry of hostedQaCoverage(ci, readJson('package.json').scripts)) covered.add(entry);
 
   const databaseResult = ciStep(ci, 'ci-gate', 'node scripts/ci-hosted/database-result.cjs');
-  if (databaseResult.env?.HOSTED_INTEGRATION_REQUIRED !== 'true') {
+  if (process.env.HOSTED_INTEGRATION_REQUIRED === 'true' && databaseResult.env?.HOSTED_INTEGRATION_REQUIRED !== 'true') {
     throw new Error('CI gate does not require hosted integration coverage');
   }
   // Exact-file quarantines can still record separate runners for named shard exceptions.

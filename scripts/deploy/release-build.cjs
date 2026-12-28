@@ -53,7 +53,7 @@ function injectPublicConfig(root, surface) {
     if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(supabaseUrl ?? '')) fail('is missing the target Supabase URL');
     replacements.push(['https://abcdefghijklmnopqrst.supabase.co', supabaseUrl.replace(/\/$/, '')]);
   }
-  if (['console', 'portal', 'console-v2'].includes(surface)) {
+  if (['console', 'portal', 'console-v2', 'landing'].includes(surface)) {
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
     if (!anonKey || (!anonKey.startsWith('sb_publishable_') && anonKey.split('.').length !== 3)) {
       fail('is missing the target public Supabase key');
@@ -163,6 +163,7 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     if (!existsSync(buildMarkerFile)) fail('is missing the environment-neutral Console V2 build marker');
     renameSync(buildMarkerFile, targetMarkerFile);
     config.name = workerName;
+    config.main = resolve('tooling/apps/console-v2-worker/index.mjs');
     config.assets = { ...config.assets, directory: output };
     config.vars = { ...config.vars, DEV_ORIGIN: origin };
     if (process.env.NEXT_PUBLIC_SUPABASE_URL) config.vars.SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');

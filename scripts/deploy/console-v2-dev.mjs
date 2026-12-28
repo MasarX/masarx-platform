@@ -200,7 +200,7 @@ function prepare() {
     .map(link => link.match(/\bhref="(https:\/\/[^"/]+)[/"]/)?.[1]).filter(Boolean));
   const fontOrigins = new Set(links.filter(link => /\brel="preconnect"/.test(link) && /\bcrossorigin\b/.test(link))
     .map(link => link.match(/\bhref="(https:\/\/[^"/]+)[/"]/)?.[1]).filter(Boolean));
-  const fieldops = env.DEPLOY_ENV === 'dev' ? FIELDOPS_BASE_PATH : undefined;
+  const fieldops = ['dev', 'build'].includes(env.DEPLOY_ENV) ? FIELDOPS_BASE_PATH : undefined;
   if (fieldops) {
     exportFieldopsWeb({
       cwd: process.cwd(),

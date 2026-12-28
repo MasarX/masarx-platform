@@ -95,7 +95,7 @@ describe('release workflow contract', () => {
     expect(archiveVerification.run).toContain('gh attestation verify "$subject"');
     expect(archiveVerification.env.ATTESTED_RUNNER_ENVIRONMENT).toBe('github-hosted');
     expect(publication.run).toContain('"$current_sha" != "$RELEASE_SHA"');
-    expect(publication.run).toContain('gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/SHA256SUMS');
+    expect(publication.run).toContain('gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/images-manifest.json release/SHA256SUMS release/builds/*.tar.gz release/builds/fieldops.aab');
     expect(publication.run).toContain('--verify-tag');
     expect(publish.steps.map(step => step.id || step.name)).toEqual([
       'Check out release-note sources at the verified commit', 'candidate', 'Download the immutable artifact from that main train', 'archive', 'Publish GitHub release',
@@ -370,6 +370,9 @@ describe('Landing archive promotion and rollback', () => {
       fs.mkdirSync(path.join(release, 'builds'));
       fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
       fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
+      for (const surface of ['console', 'portal', 'console-v2', 'landing', 'edge']) {
+        fs.writeFileSync(path.join(release, `builds/${surface}.tar.gz`), `${surface} build`);
+      }
       const releaseManifestDigest = createHash('sha256').update(fs.readFileSync(path.join(release, 'release-manifest.json'))).digest('hex');
       const buildManifestDigest = createHash('sha256').update(fs.readFileSync(path.join(release, 'build-manifest.json'))).digest('hex');
       if (state !== 'missing checksum') {
@@ -378,6 +381,8 @@ describe('Landing archive promotion and rollback', () => {
           `${releaseManifestDigest}  release-manifest.json`,
           `${buildManifestDigest}  build-manifest.json`,
           `${imageManifestDigest}  images-manifest.json`,
+          ...['console', 'portal', 'console-v2', 'landing', 'edge'].map(surface =>
+            `${createHash('sha256').update(fs.readFileSync(path.join(release, `builds/${surface}.tar.gz`))).digest('hex')}  builds/${surface}.tar.gz`),
           `${mobileAabDigest}  builds/fieldops.aab`,
         ].join('\n') + '\n');
       }
@@ -430,7 +435,21 @@ describe('Landing archive promotion and rollback', () => {
     const swapped = 'swapped source archive bytes';
     const digest = createHash('sha256').update(swapped).digest('hex');
     fs.writeFileSync(path.join(directory, 'source.tar.gz'), swapped);
-    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), `${digest}  source.tar.gz\n`);
+    fs.writeFileSync(path.join(directory, 'release-manifest.json'), '{}\n');
+    fs.writeFileSync(path.join(directory, 'build-manifest.json'), '{}\n');
+    fs.writeFileSync(path.join(directory, 'images-manifest.json'), '{}\n');
+    fs.mkdirSync(path.join(directory, 'builds'));
+    const subjects = ['console', 'portal', 'console-v2', 'landing', 'edge'];
+    for (const surface of subjects) fs.writeFileSync(path.join(directory, `builds/${surface}.tar.gz`), `${surface} build`);
+    fs.writeFileSync(path.join(directory, 'builds/fieldops.aab'), 'mobile build\n');
+    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), [
+      `${digest}  source.tar.gz`,
+      ...['release-manifest.json', 'build-manifest.json', 'images-manifest.json']
+        .map(file => `${createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')}  ${file}`),
+      ...subjects.map(surface => `builds/${surface}.tar.gz`)
+        .map(file => `${createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')}  ${file}`),
+      `${createHash('sha256').update(fs.readFileSync(path.join(directory, 'builds/fieldops.aab'))).digest('hex')}  builds/fieldops.aab`,
+    ].join('\n') + '\n');
     const docs = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8');
     const rollback = docs.split('### Landing archive retention and rollback')[1].split('```bash\n')[1].split('```')[0];
     const env = {
@@ -453,9 +472,14 @@ describe('Landing archive promotion and rollback', () => {
     fs.mkdirSync(path.join(release, 'builds'));
     fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
     fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
+    for (const surface of ['console', 'portal', 'console-v2', 'landing', 'edge']) {
+      fs.writeFileSync(path.join(release, `builds/${surface}.tar.gz`), `${surface} build`);
+    }
     const fullChecksum = [
       checksum.trim(),
       `${createHash('sha256').update(imageManifest).digest('hex')}  images-manifest.json`,
+      ...['console', 'portal', 'console-v2', 'landing', 'edge'].map(surface =>
+        `${createHash('sha256').update(fs.readFileSync(path.join(release, `builds/${surface}.tar.gz`))).digest('hex')}  builds/${surface}.tar.gz`),
       `${createHash('sha256').update(mobileAab).digest('hex')}  builds/fieldops.aab`,
     ].join('\n') + '\n';
     fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
@@ -484,7 +508,10 @@ describe('Landing archive promotion and rollback', () => {
             test "\${*: -2}" = '--notes-file release/notes.md' || return 2
             grep -Fxq 'Synthetic milestone release notes' release/notes.md || return 2
             mkdir published
-            cp -- "$4" "$5" "$6" "$7" published/
+            for asset in "\${@:4}"; do
+              [[ "$asset" == --repo ]] && break
+              cp -- "$asset" published/
+            done
             ;;
           *) return 2 ;;
         esac

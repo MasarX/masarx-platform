@@ -168,6 +168,7 @@ jobs:
             local surface="$1" project="$2" root_directory="$3"
             rm -rf .vercel
             "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" pull --yes --environment=preview --git-branch=main
+            rm -f .vercel/.env.*
             node - "$root_directory" <<'NODE'
           const fs = require('node:fs');
           const project = JSON.parse(fs.readFileSync('.vercel/project.json', 'utf8'));
@@ -270,7 +271,7 @@ jobs:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
           create-storage-record: false
       - name: Attest each release manifest and immutable build subject
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd9 # v4.2.2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             ${{ runner.temp }}/release/release-manifest.json

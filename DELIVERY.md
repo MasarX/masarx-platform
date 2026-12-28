@@ -88,7 +88,10 @@ verify_attested_subject() {
     | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
       'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
 }
-for subject in source.tar.gz release-manifest.json build-manifest.json images-manifest.json builds/*.tar.gz builds/fieldops.aab; do
+subjects=(source.tar.gz release-manifest.json build-manifest.json images-manifest.json
+  builds/console.tar.gz builds/portal.tar.gz builds/console-v2.tar.gz builds/landing.tar.gz builds/edge.tar.gz builds/fieldops.aab)
+for subject in "${subjects[@]}"; do
+  test -s "$subject"
   verify_attested_subject "$subject"
 done
 ```
