@@ -255,7 +255,10 @@ test('treats a base selector without the visual gate as selecting the comparison
       });
       return { status: result.status, output: fs.readFileSync(output, 'utf8') };
     };
-    expect(select('')).toEqual({ status: 0, output: selectorOutput.replaceAll('\\n', '\n') });
+    expect(select('')).toEqual({
+      status: 0,
+      output: selectorOutput.replace('database=false\\n', 'console_v2_visual=true\\ndatabase=false\\n').replaceAll('\\n', '\n'),
+    });
     expect(select('console_v2_visual=false\\n').output).toContain('console_v2_visual=false\n');
     expect(select('console_v2_visual=false\\nconsole_v2_visual=true\\n').status).not.toBe(0);
 
@@ -264,7 +267,7 @@ test('treats a base selector without the visual gate as selecting the comparison
     const replay = selector => spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + '\n' + recompute], {
       encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: dir, GITHUB_WORKSPACE: dir, SELECTOR_OUT: selectorOutput, SELECTOR: JSON.stringify(selector) },
     }).status;
-    const selected = { unit: 'false', ui: 'false', typecheck: 'false', console_v2_vitest: 'false' };
+    const selected = { unit: 'false', ui: 'false', typecheck: 'false', console_v2_vitest: 'false', database: 'false' };
     expect(replay({ ...selected, console_v2_visual: 'true' })).toBe(0);
     expect(replay({ ...selected, console_v2_visual: 'false' })).toBe(1);
   } finally {
