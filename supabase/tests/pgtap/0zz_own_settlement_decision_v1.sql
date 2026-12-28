@@ -372,6 +372,16 @@ BEGIN
     format('UPDATE public.settlement_batches SET metadata = jsonb_build_object(''expected_amount'', 99) WHERE id = %L::uuid', v_b1),
     '23514', NULL, 'a locked settlement amount cannot be rewritten'
   );
+  RETURN NEXT throws_ok(
+    format('UPDATE public.settlement_batches SET id = gen_random_uuid() WHERE id = %L::uuid', v_b1),
+    '23514', NULL, 'a settlement batch id cannot be rewritten');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.settlement_batches SET organization_id = %L::uuid WHERE id = %L::uuid', (SELECT solo_org FROM f), v_b1),
+    '23514', NULL, 'a settlement batch organization cannot be rewritten');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.settlement_batch_finance_events SET organization_id = %L::uuid WHERE settlement_batch_id = %L::uuid AND finance_event_id = %L::uuid AND finance_occurred_at = %L::timestamptz',
+      (SELECT solo_org FROM f), v_b1, v_event, v_at),
+    '23514', NULL, 'a settlement ledger membership organization cannot be rewritten');
 END;
 $$;
 SELECT * FROM pg_temp.p0_finance_membership_regressions();
