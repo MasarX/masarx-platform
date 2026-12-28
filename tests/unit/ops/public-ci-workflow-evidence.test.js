@@ -563,6 +563,7 @@ describe('public CI workflow contract', () => {
       HOSTED_INTEGRATION_REQUIRED: '${{ env.FULL_CI_REQUESTED }}',
       BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
+      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
   });

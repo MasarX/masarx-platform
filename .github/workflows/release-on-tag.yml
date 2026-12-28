@@ -119,6 +119,10 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_TAG: ${{ format('{0}-rc.1', env.RELEASE_TAG) }}
+          STAGING_RUN: ${{ steps.candidate.outputs.run }}
+          STAGING_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
+          LANDING_DIGEST: ${{ steps.archive.outputs.digest }}
           MAIN_TRAIN_RUN: ${{ steps.candidate.outputs.run }}
           MAIN_TRAIN_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
           SOURCE_DIGEST: ${{ steps.archive.outputs.digest }}

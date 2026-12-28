@@ -15,7 +15,18 @@ function databaseResult(build, shards, inventory, env = process.env, entries = [
   const context = JSON.parse(env.GATE_PROVENANCE);
   const expectedSha = env.CI_EXPECTED_SHA || env.GITHUB_SHA;
   const buildJob = env.DATABASE_REPLAY_REQUESTED === 'true' ? 'database-replay-build' : 'database-build';
-  const matchesProvenance = (record, producer_job, leg = '') => isDeepStrictEqual(record?.provenance, { ...context, producer_job, leg });
+  const matchesProvenance = (record, producer_job, leg = '') => {
+    const actual = record?.provenance;
+    const expected = { ...context, producer_job, leg };
+    if (isDeepStrictEqual(actual, expected)) return true;
+    // A partial PR rerun may reuse a successful database artifact from attempt 1.
+    // Keep the producer, run, SHA, workflow, and leg bound while allowing only
+    // the attempt field to remain at the original attempt.
+    if (env.ALLOW_REUSED_DATABASE_ATTEMPT !== 'true' || !actual || actual.run_attempt !== '1') return false;
+    const { run_attempt: _actualAttempt, ...actualRest } = actual;
+    const { run_attempt: _expectedAttempt, ...expectedRest } = expected;
+    return isDeepStrictEqual(actualRest, expectedRest);
+  };
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
     && context.tested_sha === expectedSha && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
     && context.repo === env.GITHUB_REPOSITORY && context.workflow === env.GITHUB_WORKFLOW_REF
@@ -121,7 +132,9 @@ function main() {
       const artifact = build ? 'backend-summary' : 'pgtap-summary-' + String(row?.shard).split('/')[0];
       // download-artifact flattens a single match. Multiple matches must preserve the producer directory.
       const flat = build && files.length === 1 && file === name;
-      if (!flat && file !== path.join(artifact + '-' + suffix, name)) {
+      const reused = process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true'
+        && /^\d+-[1-9]\d+$/.test(path.basename(path.dirname(file)));
+      if (!flat && file !== path.join(artifact + '-' + suffix, name) && !reused) {
         errors.push(`Invalid report artifact: ${file}`);
         return undefined;
       }

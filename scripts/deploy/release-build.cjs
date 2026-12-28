@@ -6,6 +6,7 @@ const {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 } = require('node:fs');
 const { resolve, join } = require('node:path');
+const { validatePublicBuildConfig, isHostedRelease } = require('../ops/vercel/validate-build');
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -41,7 +42,13 @@ function replaceInTree(root, replacements) {
           changed = true;
         }
       }
-      if (changed) writeFileSync(file, contents);
+      if (changed) {
+        if (entry.name === '_headers') {
+          contents = contents.split('\n').map(line => line.replace(/^(\s*[^:]+:\s*)(.*)$/,
+            (_, prefix, value) => `${prefix}${value.replace(/\s+/g, ' ').replace(/\s+;/g, ';').trim()}`)).join('\n');
+        }
+        writeFileSync(file, contents);
+      }
     }
   }
 }
@@ -49,15 +56,16 @@ function replaceInTree(root, replacements) {
 function injectPublicConfig(root, surface) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const replacements = [];
+  const hosted = isHostedRelease(process.env);
   if (['console', 'portal', 'console-v2', 'landing'].includes(surface)) {
     if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(supabaseUrl ?? '')) fail('is missing the target Supabase URL');
     replacements.push(['https://abcdefghijklmnopqrst.supabase.co', supabaseUrl.replace(/\/$/, '')]);
   }
   if (['console', 'portal', 'console-v2', 'landing'].includes(surface)) {
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-    if (!anonKey || (!anonKey.startsWith('sb_publishable_') && anonKey.split('.').length !== 3)) {
-      fail('is missing the target public Supabase key');
-    }
+    try { validatePublicBuildConfig(process.env, { hosted, required: hosted, keyRequired: true }); }
+    catch (error) { fail(error.message); }
+    if (!anonKey) fail('is missing the target public Supabase key');
     replacements.push(['sb_publishable_runtime_placeholder', anonKey]);
   }
   if (surface === 'console-v2') {
@@ -66,15 +74,20 @@ function injectPublicConfig(root, surface) {
     replacements.push(['https://console-v2-runtime.invalid', origin.replace(/\/$/, '')]);
     const mapTileOrigins = process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS?.trim() ?? '';
     const trustedExternalDataOrigins = process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS?.trim() ?? '';
-    replacements.push(['https://map-tile-runtime.invalid', mapTileOrigins]);
-    replacements.push(['https://trusted-data-runtime.invalid', trustedExternalDataOrigins]);
+    const cspOrigins = value => value.split(',').map(item => item.trim()).filter(Boolean).join(' ');
+    replacements.push(['https://map-tile-runtime.invalid', cspOrigins(mapTileOrigins)]);
+    replacements.push(['https://trusted-data-runtime.invalid', cspOrigins(trustedExternalDataOrigins)]);
+    replacements.push(['wss://abcdefghijklmnopqrst.supabase.co', supabaseUrl.replace(/\/$/, '').replace(/^https:/, 'wss:')]);
   }
   if (surface === 'landing') {
     const site = process.env.LANDING_SITE_URL?.trim();
     if (!/^https:\/\/[^\s/]+$/.test(site ?? '')) fail('is missing the target Landing URL');
+    if (hosted && /(?:localhost|\.invalid$|\.example$|127\.0\.0\.1)/i.test(site)) fail('has an invalid hosted Landing URL');
     replacements.push(['https://landing-runtime.invalid', site.replace(/\/$/, '')]);
     const turnstile = process.env.LANDING_TURNSTILE_SITE_KEY?.trim();
+    if (hosted && (!turnstile || /^[123]x0{10,}[A-F]{2}$/.test(turnstile))) fail('requires a real hosted Turnstile site key');
     if (turnstile) replacements.push(['0x4AAAAAAAruntime', turnstile]);
+    else if (surface === 'landing') fail('is missing the Landing Turnstile site key');
   }
   if (replacements.length) replaceInTree(root, replacements);
 }
