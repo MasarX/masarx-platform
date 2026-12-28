@@ -43,6 +43,7 @@ curl --silent --show-error --max-time 5 --write-out '\n%{http_code} %{time_total
 
 3. A response with an `sb-error-code` header came from the Supabase platform, not our code. Check [Supabase status](https://status.supabase.com). `BOOT_ERROR` right after a deploy points to the new bundle or a missing secret.
 4. Many `401` or `404` responses with healthy probes are usually a caller's token or path. They do not count against availability.
+5. Once `tenant-signup-intake` runs in `auto` approval mode, staff must monitor `/organizations/requests` for requests that stay `pending` longer than a few minutes (a stopped background worker leaves no log line) or record `invite_email_failed`.
 
 **Mitigate and roll back**
 
