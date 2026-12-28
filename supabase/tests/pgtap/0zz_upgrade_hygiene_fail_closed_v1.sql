@@ -297,27 +297,29 @@ BEGIN
     'validate_label_template stamps validation_rule_version on ON CONFLICT DO UPDATE'
   );
 
-  -- Editing renderer_config invalidates validation to pending; assert_label_template_published must revalidate pending rows.
-  UPDATE public.label_template_specs
-     SET renderer_config = jsonb_build_object(
-       'page', jsonb_build_object('width_inch', 4, 'height_inch', 6, 'margin_inch', 0.1),
-       'blocks', jsonb_build_array(
-         jsonb_build_object('type', 'text', 'x', 24, 'y', 24, 'width', 80, 'height', 20)
-       )
-     )
-   WHERE id = v_lbl_healthy_v1 AND organization_id = v_org;
-
-  RETURN NEXT is(
-    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
-    'pending',
-    'Updating label_template_specs.renderer_config invalidates validation cache to pending'
+  -- Label template specs are immutable. A changed layout must be inserted as a
+  -- new version, so an in-place update is rejected and the existing validation
+  -- result remains intact.
+  RETURN NEXT throws_ok(
+    format($q$UPDATE public.label_template_specs
+      SET renderer_config = %L::jsonb
+      WHERE id = %L AND organization_id = %L$q$,
+      jsonb_build_object(
+        'page', jsonb_build_object('width_inch', 4, 'height_inch', 6, 'margin_inch', 0.1),
+        'blocks', jsonb_build_array(
+          jsonb_build_object('type', 'text', 'x', 24, 'y', 24, 'width', 80, 'height', 20)
+        )
+      )::text, v_lbl_healthy_v1, v_org),
+    'P0001',
+    'Label template specs are immutable; insert a new version instead.',
+    'Updating label_template_specs.renderer_config is rejected because specs are immutable'
   );
 
   PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
   RETURN NEXT is(
     (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
     'passed',
-    'assert_label_template_published revalidates pending rows and passes healthy templates'
+    'assert_label_template_published preserves the healthy immutable template validation'
   );
 
   -- Add an invalid v2 alongside stale healthy v1; resolve_label_template (latest) must still resolve healthy v1.
