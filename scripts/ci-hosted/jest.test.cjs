@@ -251,6 +251,19 @@ test('only the pinned TIA decision can authorize an empty Unit partition', () =>
   assert.throws(() => verify(inventory.unit), /Incorrect selected files/);
 });
 
+test('missing selected partition inventory fails closed with a field diagnostic', () => {
+  const { verifyPrPartitions } = require('./test-selection-guard.cjs');
+  const { plan, reports } = fixture(['1', '1']);
+  const unit = { jest_plan: JSON.stringify(plan), jest_1: JSON.stringify(reports['unit/1']) };
+  const selector = {
+    unit: 'true', ui: 'false',
+    partition_selection: JSON.stringify({ provenance: { ...context, producer_job: 'append-only' }, unitFiles: null, vitest: false }),
+  };
+  assert.throws(() => verifyPrPartitions(context, selector, unit, {}), /Missing Unit partition inventory/);
+  assert.throws(() => verifyPrPartitions(context, selector, { ...unit, partition_inventory: '{' }, {}),
+    /Invalid Unit partition inventory/);
+});
+
 function createConsolidatedUnitFixture(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-consolidated-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
