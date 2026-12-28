@@ -1,14 +1,15 @@
--- pgTAP: a plugin request stays inside both domain allowlists, also when the two lists share no domain.
+-- pgTAP: a plugin request stays inside both domain allowlists, also when the lists share no domain or are not valid.
 SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(16);
+SELECT plan(56);
 
 SELECT is(public.outbound_domain_allowlist_v1(base, plugin), expected, label)
   FROM (VALUES
     ('[]'::jsonb, '[]'::jsonb, '[]'::jsonb, 'two empty lists do not restrict'),
     (NULL, NULL, '[]', 'two missing lists do not restrict'),
+    ('null', 'null', '[]', 'two null lists do not restrict'),
     ('["api.one.test"]', '[]', '["api.one.test"]', 'an empty plugin list keeps the outbound list'),
     ('[]', '["api.one.test"]', '["api.one.test"]', 'an empty outbound list keeps the plugin list'),
     ('["API.one.test.", "api.two.test"]', '["api.one.test"]', '["api.one.test"]', 'only the shared domain stays'),
@@ -16,8 +17,18 @@ SELECT is(public.outbound_domain_allowlist_v1(base, plugin), expected, label)
     ('["api.one.test"]', '["*.one.test"]', '["api.one.test"]', 'the narrower entry stays whichever side it is on'),
     ('["*.one.test"]', '["*.eu.one.test"]', '["*.eu.one.test"]', 'the narrower wildcard stays'),
     ('["*"]', '["api.one.test"]', '["api.one.test"]', 'a full wildcard adds no restriction'),
+    ('["*"]', '[]', '["*"]', 'a full wildcard stays when it is the only entry'),
+    ('["*.one.test"]', '[".one.test"]', '["no domain is in both allowlists"]', 'a wildcard does not keep an entry with a leading dot'),
     ('["api.one.test"]', '["api.two.test"]', '["no domain is in both allowlists"]', 'lists without a shared domain allow no host')
   ) AS t(base, plugin, expected, label);
+
+-- An invalid list allows no host, whichever side it is on and whatever the other list holds.
+SELECT is(public.outbound_domain_allowlist_v1(bad, other) || public.outbound_domain_allowlist_v1(other, bad),
+  '["no domain is in both allowlists", "no domain is in both allowlists"]'::jsonb,
+  format('invalid list %s with %s allows no host', bad, other))
+  FROM unnest(ARRAY['"api.one.test"', '{}', '7', 'true', '[""]', '["   "]', '["\t"]', '["\u00a0"]', '[null]', '[7]', '["."]', '[".."]',
+    '["*."]', '["*.."]', '["*. ."]', '["[*]"]', '["api.one.test", "*."]', '["api.one.test", null]']::jsonb[]) AS bad,
+       (VALUES ('[]'::jsonb), ('["api.one.test"]'::jsonb)) AS o(other);
 
 SELECT ok(NOT has_function_privilege(role_name, 'public.outbound_domain_allowlist_v1(jsonb,jsonb)', 'EXECUTE'),
   role_name || ' cannot call the helper')
@@ -54,6 +65,12 @@ SELECT is(pg_temp.allowlist('d1640000-0000-4000-8000-000000000004'), '["no domai
   'a plugin list outside the outbound list does not lift the restriction');
 SELECT is(pg_temp.allowlist('d1640000-0000-4000-8000-000000000005'), '["api.one.test"]'::jsonb,
   'a request that no plugin manages keeps the outbound list');
+
+-- The outbound policy schema does not check the list, so the resolver must.
+UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{policy,domain_allowlist}', '"api.one.test"')
+ WHERE category = 'outbound_egress_policy' AND scope_id = 'd1640000-0000-4000-8000-000000000001';
+SELECT is(pg_temp.allowlist('d1640000-0000-4000-8000-000000000005'), '["no domain is in both allowlists"]'::jsonb,
+  'an outbound list that is not a list allows no host for a request that no plugin manages');
 
 SELECT pg_temp.set_allowlists('["*.two.test"]', '["api.two.test"]');
 SELECT is(pg_temp.allowlist('d1640000-0000-4000-8000-000000000004'), '["api.two.test"]'::jsonb,

@@ -124,6 +124,16 @@ test.each(['blocked.test', 'api.blocked.test'])('a deny entry with a leading dot
   const f = fixture({ value: { ...policy, domain_allowlist: [], domain_denylist: ['.blocked.test'] } });
   expect(codes(await f.review({ request_config: { url_template: `https://${host}` } }))).toContain('egress_domain_denied');
 });
+test.each(['*.', '*..'])('allowlist entry %s allows no host', async (entry) => {
+  const f = fixture({ value: { ...policy, domain_allowlist: [entry], domain_denylist: [] } });
+  expect(codes(await f.review())).toContain('egress_domain_not_allowlisted');
+});
+test('extra trailing dots do not hide a denied or local host', async () => {
+  expect(codes(await fixture().review({ request_config: { url_template: 'https://blocked.provider.test../' } })))
+    .toContain('egress_domain_denied');
+  expect(codes(await fixture().review({ request_config: { url_template: 'https://localhost../' } })))
+    .toContain('egress_private_network_blocked');
+});
 test('exact allowlist does not admit subdomains and wildcard deny includes its root', async () => {
   const f = fixture({ value: { ...policy, domain_allowlist: ['api.provider.test'], domain_denylist: ['*.blocked.test'] } });
   expect(codes(await f.review({ request_config: { url_template: 'https://child.api.provider.test' } })))

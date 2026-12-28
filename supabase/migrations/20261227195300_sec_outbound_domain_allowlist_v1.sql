@@ -1,6 +1,7 @@
 -- A request sent for an integration plugin must satisfy both domain allowlists: the outbound policy and the plugin policy.
--- An empty list means "no restriction", so two lists without a common domain must not combine into an empty list.
--- They now combine into an entry that no host can match, and a wildcard on one side keeps the hosts it covers on the other.
+-- Only a missing list, null or [] means "no restriction". Two lists without a common domain, or a list that is not
+-- written correctly, give an entry that no host can match. A wildcard on one side keeps the hosts it covers on the other.
+-- Requests that no plugin manages go through the same check with the outbound list alone.
 -- Release compatible: the policy keeps its shape, so the api-caller of the previous release enforces it as it is.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
@@ -11,12 +12,18 @@ LANGUAGE sql
 IMMUTABLE
 SET search_path TO pg_catalog, pg_temp
 AS $function$
-  WITH entries AS (
-    SELECT DISTINCT side, rtrim(lower(btrim(value)), '.') AS name
+  WITH items AS (
+    -- A value that is not a list counts as a list with an invalid entry. "blank" is what JavaScript trims, so an entry
+    -- cannot look filled here and blank to the api-caller.
+    SELECT side, blank, jsonb_typeof(item) AS kind, btrim(item #>> '{}', blank) AS entry
       FROM (VALUES ('base', p_base), ('plugin', p_plugin)) AS lists(side, list)
-     CROSS JOIN LATERAL jsonb_array_elements_text(
-       CASE WHEN jsonb_typeof(list) = 'array' THEN list ELSE '[]'::jsonb END) AS e(value)
-     WHERE btrim(value) <> ''
+     CROSS JOIN (VALUES (E' \t\n\r\f\x0B\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF')) AS b(blank)
+     CROSS JOIN LATERAL jsonb_array_elements(CASE
+       WHEN list IS NULL OR jsonb_typeof(list) = 'null' THEN '[]'::jsonb
+       WHEN jsonb_typeof(list) = 'array' THEN list
+       ELSE '[null]'::jsonb END) AS e(item)
+  ), entries AS (
+    SELECT DISTINCT side, lower(rtrim(entry, blank || '.')) AS name FROM items
   ), kept AS (
     -- Keep the narrower entry of each pair. "*.example.com" covers its subdomains, not example.com itself.
     SELECT DISTINCT narrow.name
@@ -27,10 +34,14 @@ AS $function$
             FROM entries wide
            WHERE wide.side <> narrow.side
              AND (wide.name IN ('*', narrow.name)
-               OR (left(wide.name, 2) = '*.' AND right(narrow.name, length(wide.name) - 1) = substr(wide.name, 2)))
+               OR (left(wide.name, 2) = '*.' AND left(narrow.name, 1) <> '.'
+                 AND right(narrow.name, length(wide.name) - 1) = substr(wide.name, 2)))
         )
   )
   SELECT CASE
+    -- Only "*" itself allows every host. Other entries made of dots, stars and brackets name no domain.
+    WHEN EXISTS (SELECT 1 FROM items WHERE kind <> 'string' OR (entry <> '*' AND btrim(entry, blank || '.*[]') = ''))
+      THEN '["no domain is in both allowlists"]'::jsonb
     WHEN EXISTS (SELECT 1 FROM kept) THEN (SELECT jsonb_agg(name ORDER BY name) FROM kept)
     WHEN EXISTS (SELECT 1 FROM entries) THEN '["no domain is in both allowlists"]'::jsonb
     ELSE '[]'::jsonb
@@ -41,7 +52,7 @@ REVOKE ALL ON FUNCTION public.outbound_domain_allowlist_v1(jsonb, jsonb)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
 COMMENT ON FUNCTION public.outbound_domain_allowlist_v1(jsonb, jsonb) IS
-  'Domains allowed by both allowlists. An empty input list does not restrict; lists without a common domain allow no host.';
+  'Domains allowed by both allowlists. Only null or [] does not restrict; an invalid list, or lists without a common domain, allow no host.';
 
 CREATE OR REPLACE FUNCTION public.resolve_effective_outbound_egress_policy_v1(p_job_id uuid)
  RETURNS jsonb
@@ -135,10 +146,13 @@ BEGIN
       'domain_denylist', public.jsonb_text_array_union_v1(v_base_policy->'domain_denylist', v_plugin_policy->'domain_denylist'),
       'http_allowed_hosts', public.jsonb_text_array_union_v1(v_base_policy->'http_allowed_hosts', v_plugin_policy->'http_allowed_hosts')
     ));
-    v_effective := jsonb_set(v_effective, '{domain_allowlist}', public.outbound_domain_allowlist_v1(v_base_policy->'domain_allowlist', v_plugin_policy->'domain_allowlist'), TRUE);
     v_effective := jsonb_set(v_effective, '{allowed_methods}', public.jsonb_text_array_intersection_v1(v_base_policy->'allowed_methods', v_plugin_policy->'allowed_methods'), TRUE);
     v_effective := jsonb_set(v_effective, '{header_allowlist}', public.jsonb_text_array_intersection_v1(v_base_policy->'header_allowlist', v_plugin_policy->'header_allowlist'), TRUE);
   END IF;
+  v_effective := jsonb_set(v_effective, '{domain_allowlist}', public.outbound_domain_allowlist_v1(
+    v_base_policy->'domain_allowlist',
+    CASE WHEN COALESCE((v_plugin->>'enforce')::BOOLEAN, FALSE) THEN v_plugin_policy->'domain_allowlist' END
+  ), TRUE);
 
   RETURN jsonb_strip_nulls(jsonb_build_object(
     'enforce', TRUE,
