@@ -636,6 +636,27 @@ describe.each([
     expect(requestUiResourceDownload).toHaveBeenCalledWith({ accessToken: "token", resource: resourceType, id: validIdA, app });
   });
 
+  test("marks signed download redirect, batch JSON, and error responses non-cacheable with no-referrer", async () => {
+    requestUiResourceDownload
+      .mockResolvedValueOnce({ ok: true, url: `https://example.test/download/${validIdA}`, status: 200 })
+      .mockResolvedValueOnce({ ok: true, url: `https://example.test/download/${validIdB}`, status: 200 });
+
+    const redirectResponse = await route(
+      new NextRequest(`${requestBase}?resource=${resourceType}&id=${validIdA}`) as Parameters<ResourceDownloadRoute>[0]
+    );
+    const jsonResponse = await route(
+      new NextRequest(`${requestBase}?resource=${resourceType}&ids=${validIdB}`) as Parameters<ResourceDownloadRoute>[0]
+    );
+    const errorResponse = await route(
+      new NextRequest(requestBase) as Parameters<ResourceDownloadRoute>[0]
+    );
+
+    for (const response of [redirectResponse, jsonResponse, errorResponse]) {
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    }
+  });
+
 });
 
 describe("bounded resource download work", () => {
