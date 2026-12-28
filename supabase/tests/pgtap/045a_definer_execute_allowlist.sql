@@ -1301,6 +1301,9 @@ WHERE member.function_oid IS NULL
        OR NOT has_function_privilege(caller.role_name, p.oid, 'EXECUTE'))
 ORDER BY entry.signature, caller.role_name;
 
+INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres');
+
 SELECT is_empty(
   'SELECT * FROM pg_temp.definer_execute_unlisted',
   'Every public or api SECURITY DEFINER EXECUTE grant to anon or authenticated is allow-listed'
@@ -1329,8 +1332,6 @@ SELECT results_eq(
 );
 
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
-  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only customer-facing lookup metadata; it returns no caller or tenant data', 'postgres'),
-  ('public.support_message_is_customer_facing_v1(uuid,text,text)', '{authenticated}', 'RLS helper reads only organization-scoped customer-facing lookup metadata; it returns no caller or tenant data', 'postgres'),
   ('public.definer_execute_guard_fixture_v1()', '{anon,authenticated}', 'pgTAP fixture', current_user);
 
 -- Mutation: accept an entry if any listed role has EXECUTE. This assertion must fail.

@@ -56,7 +56,6 @@ WHERE ld.id = lv.lookup_definition_id
   AND lv.value = 'internal';
 
 CREATE OR REPLACE FUNCTION public.support_message_is_customer_facing_v1(
-  p_organization_id UUID,
   p_direction TEXT,
   p_channel TEXT
 )
@@ -66,7 +65,10 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
-  WITH direction_candidates AS (
+  WITH caller AS (
+    SELECT public.current_user_org_id() AS organization_id
+  ),
+  direction_candidates AS (
     SELECT
       (direction_value.metadata->>'customer_facing') = 'true' AS customer_facing,
       CASE
@@ -77,6 +79,7 @@ AS $$
     FROM public.lookup_definitions direction_definition
     JOIN public.lookup_values direction_value
       ON direction_value.lookup_definition_id = direction_definition.id
+    CROSS JOIN caller
     WHERE direction_definition.category = 'support_message_direction'
       AND direction_value.value = p_direction
       AND direction_value.status = 'active'
@@ -86,23 +89,23 @@ AS $$
       AND (direction_value.effective_until IS NULL OR direction_value.effective_until > now())
       AND (
         (
-          p_organization_id IS NULL
+          caller.organization_id IS NULL
           AND direction_definition.scope_type = 'global'
           AND direction_definition.organization_id IS NULL
           AND direction_value.organization_id IS NULL
         )
         OR (
-          p_organization_id IS NOT NULL
+          caller.organization_id IS NOT NULL
           AND (
             (
               direction_definition.scope_type = 'global'
               AND direction_definition.organization_id IS NULL
-              AND (direction_value.organization_id IS NULL OR direction_value.organization_id = p_organization_id)
+              AND (direction_value.organization_id IS NULL OR direction_value.organization_id = caller.organization_id)
             )
             OR (
               direction_definition.scope_type = 'tenant'
-              AND direction_definition.organization_id = p_organization_id
-              AND direction_value.organization_id = p_organization_id
+              AND direction_definition.organization_id = caller.organization_id
+              AND direction_value.organization_id = caller.organization_id
             )
           )
         )
@@ -119,6 +122,7 @@ AS $$
     FROM public.lookup_definitions channel_definition
     JOIN public.lookup_values channel_value
       ON channel_value.lookup_definition_id = channel_definition.id
+    CROSS JOIN caller
     WHERE channel_definition.category = 'support_message_channel'
       AND channel_value.value = p_channel
       AND channel_value.status = 'active'
@@ -128,23 +132,23 @@ AS $$
       AND (channel_value.effective_until IS NULL OR channel_value.effective_until > now())
       AND (
         (
-          p_organization_id IS NULL
+          caller.organization_id IS NULL
           AND channel_definition.scope_type = 'global'
           AND channel_definition.organization_id IS NULL
           AND channel_value.organization_id IS NULL
         )
         OR (
-          p_organization_id IS NOT NULL
+          caller.organization_id IS NOT NULL
           AND (
             (
               channel_definition.scope_type = 'global'
               AND channel_definition.organization_id IS NULL
-              AND (channel_value.organization_id IS NULL OR channel_value.organization_id = p_organization_id)
+              AND (channel_value.organization_id IS NULL OR channel_value.organization_id = caller.organization_id)
             )
             OR (
               channel_definition.scope_type = 'tenant'
-              AND channel_definition.organization_id = p_organization_id
-              AND channel_value.organization_id = p_organization_id
+              AND channel_definition.organization_id = caller.organization_id
+              AND channel_value.organization_id = caller.organization_id
             )
           )
         )
@@ -160,25 +164,7 @@ AS $$
   );
 $$;
 
--- Keep the original two-argument contract for direct callers and existing
--- tests. Policies pass the message organization through the scoped overload.
-CREATE OR REPLACE FUNCTION public.support_message_is_customer_facing_v1(
-  p_direction TEXT,
-  p_channel TEXT
-)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, extensions, pg_temp
-AS $$
-  SELECT public.support_message_is_customer_facing_v1(NULL::UUID, p_direction, p_channel);
-$$;
-
-REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(UUID, TEXT, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.support_message_is_customer_facing_v1(UUID, TEXT, TEXT)
-  TO authenticated, service_role, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT)
   TO authenticated, service_role, ui_rpc_executor;
 
@@ -190,7 +176,7 @@ ALTER POLICY support_messages_select ON public.support_messages
       AND organization_id = (SELECT public.current_user_org_id())
     )
     OR (
-      public.support_message_is_customer_facing_v1(organization_id, direction, channel)
+      public.support_message_is_customer_facing_v1(direction, channel)
       AND (
         (
           (SELECT public.current_user_scope_type()) = 'client'
@@ -228,7 +214,6 @@ ALTER POLICY support_case_events_select ON public.support_case_events
       (
         NOT (payload ? 'direction' OR payload ? 'support_message_id')
         OR public.support_message_is_customer_facing_v1(
-          organization_id,
           payload->>'direction',
           payload->>'channel'
         )
