@@ -77,7 +77,7 @@ jobs:
         env:
           APK_SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          test "$APK_SOURCE_SHA" =~ ^[a-f0-9]{40}$
+          [[ "$APK_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
           git fetch --no-tags --depth=1 origin "$APK_SOURCE_SHA"
           git checkout --detach "$APK_SOURCE_SHA"
       - &restore_sdk_emulator
