@@ -4,7 +4,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(32);
+SELECT plan(34);
 
 CREATE TEMP TABLE wrg(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wrg(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'staff', 'provider_a', 'provider_b', 'source_a', 'source_b', 'reply_a', 'reply_b', 'policy_a', 'policy_b', 'event_a', 'event_b', 'hook_a', 'hook_b', 'message_a', 'message_b', 'cancel_a', 'cancel_b', 'update_a', 'update_b', 'create_a', 'create_b', 'log_b', 'tpl_next', 'missing']);
@@ -191,6 +191,9 @@ SELECT is(pg_temp.webhook_step('shipment_status_update', 'hook_a')->>'step', 'co
 SELECT is((SELECT status FROM shipments WHERE id = pg_temp.i('shipment_a')), 'in_transit', 'and sets the status that the carrier reported');
 SELECT is(pg_temp.webhook_step('comms_reply', 'message_a')->>'step', 'completed', 'comms_reply handles the own message');
 SELECT is((SELECT p.opted_out FROM recipient_preferences p WHERE p.recipient_id = pg_temp.i('recipient_a') AND p.channel = 'whatsapp'), true, 'and follows the wish of the recipient');
+CREATE FUNCTION pg_temp.wait_for(p_request text) RETURNS jsonb LANGUAGE sql AS $$ SELECT pg_temp.use('wait_for_shipment', '{}', jsonb_build_object('api_gateway_request_id', pg_temp.i(p_request))); $$;
+SELECT is(pg_temp.wait_for('create_b'), pg_temp.wait_for('missing'), 'wait_for_shipment goes on waiting if only another organization has a shipment for the request');
+SELECT is(pg_temp.wait_for('create_a')->>'step', 'completed', 'and finds the own shipment');
 SELECT is(pg_temp.use('dispatch_followup_workflow', '{}', jsonb_build_object('webhook_id', pg_temp.i('hook_b'), 'workflow', jsonb_build_object('template_id', pg_temp.i('tpl_next'))))->>'step', 'completed', 'a follow-up starts');
 SELECT is((SELECT decision_inputs FROM decision_log WHERE id = pg_temp.i('log_b')), '{}', 'and leaves the response record of another organization alone');
 
