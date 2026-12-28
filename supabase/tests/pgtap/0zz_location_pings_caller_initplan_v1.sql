@@ -21,7 +21,7 @@ INSERT INTO public.users(id, organization_id, email, full_name, user_type, statu
 
 -- 'mismatch' names the driver as actor inside another organization; 'unowned' has no actor.
 INSERT INTO public.location_pings(organization_id, actor_user_id, coordinates, captured_at, metadata)
-  SELECT v.org_id, v.actor, extensions.ST_SetSRID(extensions.ST_MakePoint(46.7, 24.7), 4326)::extensions.geography,
+  SELECT v.org_id, v.actor, ST_SetSRID(ST_MakePoint(46.7, 24.7), 4326)::geography,
          now(), jsonb_build_object('case', v.label)
   FROM ids, LATERAL (VALUES (ids.org, ids.driver, 'driver'), (ids.org, ids.peer, 'peer'),
     (ids.other_org, ids.outsider, 'outsider'), (ids.other_org, ids.driver, 'mismatch'),
