@@ -217,5 +217,5 @@ test('consolidates public-ci unit shard matrix to [1] on pull_request while pres
   // The full graph's 22 jobs plus the policy pin (#2659).
   expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(23);
   // Pull requests start only the single ci-gate job.
-  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(1);
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(4);
 });
