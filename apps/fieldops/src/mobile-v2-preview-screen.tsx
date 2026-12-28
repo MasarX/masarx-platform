@@ -7216,10 +7216,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               eventType: "mobile_route_contact",
               metadata: {
                 channel: "call",
-                contact_target: "Recipient",
                 contact_role: "customer",
                 contact_source: "pod_otp",
-                phone: liveStop.customerPhone ?? null,
               },
             }) : undefined}
             codAmount={liveStop.cod?.amount}
@@ -7349,10 +7347,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 eventType: "mobile_route_contact",
                 metadata: {
                   channel: "call",
-                  contact_target: "Recipient",
                   contact_role: "customer",
                   contact_source: "stop_detail",
-                  phone: liveStop.customerPhone ?? null,
                 },
               })
             }
@@ -7365,10 +7361,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 eventType: "mobile_route_contact",
                 metadata: {
                   channel: "whatsapp",
-                  contact_target: "Recipient",
                   contact_role: "customer",
                   contact_source: "stop_detail",
-                  phone: liveStop.customerPhone ?? null,
                 },
               })
             }
@@ -7390,10 +7384,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   eventType: "mobile_route_navigate",
                   metadata: {
                     provider: "device_default",
-                    address: composeMobileV2AddressText({
-                      addressLines: liveStop.addressLines,
-                      addressNote: null,
-                    }),
                   },
                 },
               )
@@ -7593,7 +7583,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               return runIntent(
                 () => openMobileV2Maps(address),
                 { success: strings.shell.openingNavigation, missing: strings.stop.noAddress },
-                { eventType: "mobile_route_navigate", metadata: { provider: "device_default", address } },
+                { eventType: "mobile_route_navigate", metadata: { provider: "device_default" } },
               );
             }}
             onOpenActive={() => {
