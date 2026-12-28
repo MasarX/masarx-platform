@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(26);
+SELECT plan(29);
 
 CREATE TEMP TABLE lpr(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO lpr(key) VALUES ('org_a'), ('org_b'), ('staff'), ('provider'), ('provider_a'), ('provider_b');
@@ -30,6 +30,8 @@ BEGIN
       WHEN 'settings_resolution_log' THEN INSERT INTO settings_resolution_log(id, organization_id, category, scope_path, winning_scope_type, inputs, resolved_at) VALUES (gen_random_uuid(), pg_temp.i(o), 'x', '[]', 'global', '{"recipient":"synthetic"}', p_at);
       WHEN 'decision_log' THEN INSERT INTO decision_log(id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_reason, "timestamp")
         VALUES (gen_random_uuid(), pg_temp.i(o), 'x', 'x', gen_random_uuid(), 'x', 'x', 'synthetic', p_at);
+      WHEN 'audit_table_changes' THEN INSERT INTO audit_table_changes(id, organization_id, schema_name, table_name, op, pk, created_at)
+        VALUES (gen_random_uuid(), pg_temp.i(o), 'public', 'shipments', 'INSERT', '{}'::jsonb, p_at);
       WHEN 'finance_events' THEN EXECUTE format('INSERT INTO %s(organization_id) VALUES (%L)', 'archive.finance_events_lpr', pg_temp.i(o));
     END CASE;
   END LOOP;
@@ -42,17 +44,21 @@ BEGIN
   RETURN n;
 END $$;
 CREATE TEMP TABLE lpr_table(name text, stays boolean);
-INSERT INTO lpr_table VALUES ('api_call_log', false), ('webhook_log', false), ('ops_alerts', false), ('provider_health_logs', false), ('settings_resolution_log', false), ('decision_log', true);
+INSERT INTO lpr_table VALUES ('api_call_log', false), ('webhook_log', false), ('ops_alerts', false), ('provider_health_logs', false), ('settings_resolution_log', false), ('decision_log', true), ('audit_table_changes', true);
 
 -- A partition around the limit of 90 days, with a row on each side of it.
 SELECT format('CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)', name || '_lpr_limit', name || '_p0', date_trunc('day', now()) - interval '95 days', date_trunc('day', now()) - interval '85 days')
-  FROM lpr_table WHERE name NOT IN ('settings_resolution_log', 'decision_log') \gexec
-SELECT pg_temp.log(name, now() - a) FROM lpr_table, unnest(ARRAY['90 days 1 minute', '89 days 23 hours']::interval[]) a WHERE name NOT IN ('settings_resolution_log', 'decision_log');
+  FROM lpr_table WHERE name NOT IN ('settings_resolution_log', 'decision_log', 'audit_table_changes') \gexec
+SELECT pg_temp.log(name, now() - a) FROM lpr_table, unnest(ARRAY['90 days 1 minute', '89 days 23 hours']::interval[]) a WHERE name NOT IN ('settings_resolution_log', 'decision_log', 'audit_table_changes');
 CREATE TEMP TABLE lpr_purge AS SELECT purge_log_retention_v1() AS result;
 SELECT is(pg_temp.left(name || '_lpr_limit', 'org_a') || ' ' || (result->('public.' || name)->'errors')::text, '1 []', name || ': the purge deletes the row that is older than 90 days, and no other')
-  FROM lpr_table, lpr_purge WHERE name NOT IN ('settings_resolution_log', 'decision_log');
+  FROM lpr_table, lpr_purge WHERE name NOT IN ('settings_resolution_log', 'decision_log', 'audit_table_changes');
 
 -- Partitions whose period is over.
+SELECT ok(
+  COALESCE('lock_timeout=10s' = ANY(proconfig), false),
+  'archive_old_partitions bounds lock waits with lock_timeout=10s'
+) FROM pg_proc WHERE oid = 'public.archive_old_partitions()'::regprocedure;
 SELECT format('CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)', name || '_lpr_old', name || '_p0', '1990-01-01', '1990-02-01') FROM lpr_table \gexec
 SELECT pg_temp.log(name, '1990-01-15') FROM lpr_table;
 CREATE TEMP TABLE lpr_archive AS SELECT * FROM archive_old_partitions();
@@ -87,7 +93,7 @@ BEGIN
 END $$;
 SELECT is(pg_temp.erase(), 'erased', 'staff erase the organization');
 CREATE TEMP TABLE lpr_place(name text, a int, b int);
-INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.api_call_log_lpr_archived', 0, 3), ('archive.finance_events_lpr', 1, 1);
+INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.api_call_log_lpr_archived', 0, 3), ('archive.audit_table_changes_lpr_old', 1, 1), ('archive.finance_events_lpr', 1, 1);
 SELECT is(ARRAY[pg_temp.left(name, 'org_a'), pg_temp.left(name, 'org_b')], ARRAY[a, b], name || CASE a WHEN 0 THEN ': its rows are gone, those of the other one stay' ELSE ' stays as it was' END) FROM lpr_place;
 SELECT is((SELECT string_agg(name || ' ' || pg_temp.left(name, 'org_a') || ' ' || (pg_temp.left(name, 'org_b') > 0), ', ' ORDER BY name) FROM lpr_table WHERE name IN ('settings_resolution_log', 'provider_health_logs')),
   'provider_health_logs 0 true, settings_resolution_log 0 true', 'so are its settings resolutions and provider health records');

@@ -2,17 +2,18 @@
 --
 -- * purge_log_retention_v1 also deletes API calls, webhook calls, alerts and provider health records after 90 days, as the retention
 --   schedule says for logs. Only the list of tables changes.
--- * archive_old_partitions drops an old partition of these logs, of the table audit and of the settings resolutions. Until now it moved
---   it to the schema archive, which nothing reads. The purge has emptied the partitions of the first five by then. A settings
---   resolution stays for 12 months as before, because the list of decisions shows it.
+-- * archive_old_partitions drops an old partition of these four logs and of the settings resolutions, and bounds its lock waits with
+--   lock_timeout = 10s. Until now it moved them to the schema archive, which nothing reads. The purge has emptied the partitions of
+--   the first four by then. A settings resolution stays for 12 months as before, because the list of decisions shows it.
 -- * log_settings_resolution leaves out the recipient of a message reply and the content of a task, such as the contact of a sign-up.
 --   The row still says which setting was chosen and why.
 -- * tenant_erase_logs_v1 deletes the settings resolutions, provider health records and archived log rows of an organization.
 --   tenant_lifecycle_change_v1 calls it after the other steps of an erasure.
 --
--- decision_log keeps its period and its archive. Finance and usage records in the archive are not touched. Partitions that are already
--- in the archive stay there. Bodies start from the live definitions. No signature, owner or grant of an existing function changes.
--- The first purge deletes at most 50,000 rows of each table per hour. Rollback: a later migration with the previous list and settings.
+-- decision_log and audit_table_changes keep their periods and their archives. Finance, usage and table audit records in the archive
+-- are not touched. Partitions that are already in the archive stay there. Bodies start from the live definitions. No signature, owner
+-- or grant of an existing function changes. The first purge deletes at most 50,000 rows of each table per hour.
+-- Rollback: a later migration with the previous list and settings.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
@@ -90,8 +91,10 @@ END;
 $$;
 
 UPDATE public.partitioning_config SET retention_months = 3, config = COALESCE(config, '{}') || '{"retention_policy": "delete"}'
-WHERE table_name IN ('api_call_log', 'webhook_log', 'ops_alerts', 'provider_health_logs', 'audit_table_changes');
+WHERE table_name IN ('api_call_log', 'webhook_log', 'ops_alerts', 'provider_health_logs');
 UPDATE public.partitioning_config SET config = COALESCE(config, '{}') || '{"retention_policy": "delete"}' WHERE table_name = 'settings_resolution_log';
+
+ALTER FUNCTION public.archive_old_partitions() SET lock_timeout = '10s';
 
 CREATE OR REPLACE FUNCTION public.log_settings_resolution(p_organization_id uuid, p_category text, p_winning_scope_type text, p_winning_scope_id uuid, p_winning_settings_id uuid, p_winning_settings_version_id uuid, p_winning_version integer, p_scope_path jsonb DEFAULT '[]'::jsonb, p_inputs jsonb DEFAULT '{}'::jsonb, p_merge_notes jsonb DEFAULT NULL::jsonb)
  RETURNS uuid
@@ -179,7 +182,7 @@ BEGIN
     -- An archived partition keeps the name of its table in front.
     UNION ALL SELECT c.oid::regclass FROM pg_class c
       WHERE c.relnamespace = to_regnamespace('archive') AND c.relkind = 'r'
-        AND EXISTS (SELECT 1 FROM public.partitioning_config p WHERE starts_with(c.relname, p.table_name || '_') AND p.table_name NOT IN ('finance_events', 'usage_events'))
+        AND EXISTS (SELECT 1 FROM public.partitioning_config p WHERE starts_with(c.relname, p.table_name || '_') AND p.table_name NOT IN ('finance_events', 'usage_events', 'audit_table_changes'))
         AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped)
   LOOP
     LOOP
