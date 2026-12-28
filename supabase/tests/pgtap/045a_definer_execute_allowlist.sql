@@ -659,6 +659,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ops_maintenance_retry_webhook_inbox(jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.ops_sessions_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.ops_sweeper_dispatch_exception_review_sla_breaches(jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
+  ('public.organization_onboarding_deferred_v1()', '{anon,authenticated}', 'pre-existing; organizations trigger timing predicate executes under the row-writer role', 'postgres'),
   ('public.organization_profile_assert_writer_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.organization_profile_read_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.pass_fieldops_pre_shift_gate_v1(text,boolean,uuid)', '{authenticated}', 'audit-static: tenant scope, tasks.complete + routes.read RBAC, shift/route ownership, and actor-bound idempotency enforced', 'postgres'),
