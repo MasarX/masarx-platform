@@ -2,7 +2,7 @@
 // Unit test plan for the pull request gate. Every outcome carries a reason, so a skipped suite is never silent:
 //   skip      nothing that a unit test can observe changed
 //   selected  the import graph proves which unit tests the change affects
-//   fail      source changed but the import graph could not prove a safe test set
+//   full      source changed but the import graph could not prove a smaller safe test set
 const fs = require('node:fs');
 const { changedPaths, selectWithTia } = require('./changes.cjs');
 
@@ -24,7 +24,7 @@ const list = files => files.slice(0, 5).join(', ') + (files.length > 5 ? ` and $
 
 function planUnits(files, { select = selectWithTia, root = process.cwd() } = {}) {
   if (!Array.isArray(files)) {
-    return { mode: 'fail', tests: [], contracts: true, reason: 'The changed paths could not be read safely.' };
+    return { mode: 'full', tests: [], contracts: true, reason: 'The changed paths could not be read.' };
   }
   const contracts = files.some(file => contractInputs.test(file));
   const source = files.filter(file => !ciOnly.some(pattern => pattern.test(file)));
@@ -34,7 +34,7 @@ function planUnits(files, { select = selectWithTia, root = process.cwd() } = {})
   const selection = select(source, 'pull_request', { root });
   if (selection.unit === false) return plan('skip', `The protected selector maps no unit test to: ${list(source)}.`);
   if (selection.unit !== true || selection.tia_mode !== 'tia') {
-    return plan('fail', `The import graph cannot safely select unit tests for: ${list(source)}.`);
+    return plan('full', `The import graph cannot bound the effect of: ${list(source)}.`);
   }
   const affected = selection.affected_unit_tests.split(',').filter(Boolean);
   const tests = affected.filter(file => !browserFixture.test(file));
@@ -50,7 +50,7 @@ function main([base, listFile], env = process.env) {
   const plan = planUnits(files);
   fs.writeFileSync(listFile, plan.tests.map(file => file + '\n').join(''));
   fs.appendFileSync(env.GITHUB_OUTPUT, `mode=${plan.mode}\ncontracts=${plan.contracts}\n`);
-  const verb = { skip: 'Skipped', selected: 'Selected', fail: 'Failed closed' }[plan.mode];
+  const verb = { skip: 'Skipped', selected: 'Selected', full: 'Full suite' }[plan.mode];
   fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `## Unit tests\n\n${verb}: ${plan.reason}\n`);
   console.log(`${verb}: ${plan.reason}`);
 }

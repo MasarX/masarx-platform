@@ -98,6 +98,8 @@ test('main push skips pure unit execution for workflow and CI configuration chan
     const res = evaluateSelfGate({ cwd: tmp, event: 'push', runnerTemp: tmp, withTia: true });
     assert.equal(res.source, 'trusted_current_selector_ci_only');
     assert.equal(res.unit, 'false');
+    assert.equal(res.ui, 'true');
+    assert.equal(res.console_v2_vitest, 'true');
     assert.equal(res.tia_mode, 'full');
     assert.equal(res.affected_unit_tests, '');
     assert.equal(res.typecheck, 'true');

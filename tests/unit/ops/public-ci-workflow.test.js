@@ -1108,10 +1108,10 @@ unzip() { printf 'unpacked\n'; }
     ['source that no test imports', { 'scripts/deploy/lonely.cjs': 'module.exports = 2;\n' }],
     ['a lockfile', { 'package-lock.json': '{}' }],
     ['runtime configuration', { 'config/edge/functions.json': '{}' }],
-  ])('%s fails closed instead of running an unscoped unit suite', (_label, files) => {
+  ])('%s runs the full unit suite', (_label, files) => {
     const plan = runPlan(files);
-    expect(plan.mode).toBe('fail');
-    expect(plan.summary).toContain(`Failed closed: The import graph cannot safely select unit tests for: ${Object.keys(files)[0]}.`);
+    expect(plan.mode).toBe('full');
+    expect(plan.summary).toContain(`Full suite: The import graph cannot bound the effect of: ${Object.keys(files)[0]}.`);
   });
 
   test('a base without the plan uses the proposed plan with the base selector', () => {
@@ -1119,7 +1119,7 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test.each([
-    ['skip', '', 0, ''],
+    ['full', '', 0, '--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e'],
     ['selected', 'package.json\n', 0, '--maxWorkers=2 --runTestsByPath package.json'],
     ['selected', '', 1, 'The plan selected no unit tests.'],
     ['selected', 'tests/unit/missing.test.js\n', 1, 'Selected unit test is missing: tests/unit/missing.test.js'],

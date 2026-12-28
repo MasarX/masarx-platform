@@ -61,12 +61,6 @@ jobs:
           done
           node "$selector_dir/gate-units.cjs" "$base" "$RUNNER_TEMP/unit-tests.txt"
 
-      - name: Fail closed when source tests cannot be selected safely
-        if: steps.plan.outputs.mode == 'fail'
-        run: |
-          echo '::error::The unit selector could not safely bound the changed source. Refusing to run an unscoped Jest suite.'
-          exit 1
-
       - name: Load the trusted append-only migration guard
         id: migration-guard
         shell: bash
@@ -137,18 +131,18 @@ jobs:
 
       # The unit suites need the same fixtures and isolated environment as the full suite in main.yml.
       - name: Install pinned Deno for the Edge unit suites
-        if: steps.plan.outputs.mode == 'selected'
+        if: steps.plan.outputs.mode != 'skip'
         uses: ./.github/actions/pinned-deno
 
       - name: Prepare the Edge unit fixtures
-        if: steps.plan.outputs.mode == 'selected'
+        if: steps.plan.outputs.mode != 'skip'
         run: |
           bash scripts/edge/prepare-frozen-lock-fixture.sh
           # NPM_CONFIG_IGNORE_SCRIPTS also disables pretest:unit, which creates these mirrors.
           npm run edge:sync-shared
 
       - name: Run pure in-memory unit tests
-        if: steps.plan.outputs.mode == 'selected'
+        if: steps.plan.outputs.mode != 'skip'
         shell: bash
         env:
           UNIT_MODE: ${{ steps.plan.outputs.mode }}
@@ -162,7 +156,7 @@ jobs:
           set -euo pipefail
           jest_args=(--maxWorkers=2)
           case "$UNIT_MODE" in
-            skip) echo 'No unit tests selected.'; exit 0 ;;
+            full) jest_args+=(--testPathIgnorePatterns=tests/unit/e2e) ;;
             selected)
               mapfile -t selected < "$RUNNER_TEMP/unit-tests.txt"
               ((${#selected[@]} > 0)) || { echo '::error::The plan selected no unit tests.'; exit 1; }
