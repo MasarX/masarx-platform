@@ -20,6 +20,13 @@ const ROUTE_FILE_NAMES = new Set(["page.tsx", "route.ts"]);
 const LANDING_HTML_PATH = path.join(REPO_ROOT, "docs/marketing/landing-v2/index.html");
 const MATRIX_ROUTE_ALIASES = new Map<string, string>([
   ["/console/labels/designer", "/console/platform/labels"],
+  ["/console/insights/reporting", "/console/reporting"],
+  ["/console/insights/traces", "/console/observability/domain-events"],
+  ["/console/insights/ui-events", "/console/security/audit-logs"],
+  ["/console/operate/amend-cancel", "/console/operations/shipment-amend-cancel"],
+  ["/console/operate/exceptions", "/console/operations/exceptions"],
+  ["/console/operate/tracking-map", "/console/operations/tracking-map"],
+  ["/console/platform/records", "/console/resources/:resource"],
 ]);
 
 const normalizeRoutePath = (route: string) =>
