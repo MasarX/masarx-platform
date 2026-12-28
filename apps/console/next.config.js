@@ -85,9 +85,13 @@ const nextConfig = {
         headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
       },
       {
-        // The invite confirmation handler sets the referrer policy for each response.
-        source: "/:path((?!auth/invite-confirm/?$).*)",
+        // Invite confirmation sets its own referrer policy; auth and download routes use no-referrer below.
+        source: "/:path((?!(?:auth/(?:invite-confirm|callback|sign-out)|api/resource-download)/?$).*)",
         headers: securityHeaders.filter(({ key }) => key === "Referrer-Policy"),
+      },
+      {
+        source: "/:path((?:auth/(?:callback|sign-out)|api/resource-download)/?$)",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       ...(fieldopsDevHosting ? [{
         source: "/fieldops/:path*",

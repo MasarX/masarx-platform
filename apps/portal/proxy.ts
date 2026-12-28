@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createSecurityMiddleware } from "../shared/security-middleware";
 import { PATH_HEADER } from "./app/_frame/titles";
 
@@ -12,7 +12,12 @@ export const config = {
 const secure = createSecurityMiddleware(process.env.NEXT_PUBLIC_SUPABASE_URL);
 
 export function proxy(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+  if (pathname === "/delivery-signing" || pathname === "/delivery-signing/") {
+    // The handler sets its own nonce, strict CSP, Referrer-Policy, and Cache-Control.
+    return NextResponse.next();
+  }
   const headers = new Headers(request.headers);
-  headers.set(PATH_HEADER, request.nextUrl.pathname);
+  headers.set(PATH_HEADER, pathname);
   return secure(new NextRequest(request.url, { headers }));
 }

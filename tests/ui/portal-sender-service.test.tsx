@@ -95,6 +95,41 @@ describe("asking for a change", () => {
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
     expect(screen.queryByTestId("portal-shipment-change-submit")).not.toBeInTheDocument();
   });
+
+  const kinds = ["reschedule_date", "location_change", "cancel", "return"];
+
+  it.each([
+    ["en", "Cancel shipment The delivery route is final.", "Return shipment The delivery route is final."],
+    ["ar", "إلغاء الشحنة اعتُمد مسار التوصيل.", "إرجاع الشحنة اعتُمد مسار التوصيل."],
+  ] as const)("says that a final route closes the changes (%s)", async (locale, cancel, returned) => {
+    client({
+      ...allowed,
+      request_types: kinds.map((request_type) => ({ request_type, allowed: false, reason: request_type === "return" ? "shipment_status_not_allowed" : "shipment_route_frozen" })),
+    });
+    const view = await show(<ShipmentChange shipmentId={SHIPMENT} canAsk />, { scopeType: "sender", locale });
+    expect(await screen.findByRole("radio", { name: cancel })).toBeDisabled();
+    expect(screen.queryByRole("radio", { name: returned })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("portal-shipment-change-submit")).not.toBeInTheDocument();
+    expect(view.container).not.toHaveTextContent("shipment_route_frozen");
+  });
+
+  it.each([
+    ["en", "Cancel shipment", "Reason", "The delivery route is final."],
+    ["ar", "إلغاء الشحنة", "السبب", "اعتُمد مسار التوصيل."],
+  ] as const)("tells a sender whose route became final after the form was opened (%s)", async (locale, cancel, reason, refusal) => {
+    const submit = client(
+      { ...allowed, request_types: [...allowed.request_types, { request_type: "cancel", allowed: true }] },
+      jest.fn().mockResolvedValue({ ok: false, error: { code: "operation_not_allowed", reason: "shipment_route_frozen" } }),
+    );
+    await show(<ShipmentChange shipmentId={SHIPMENT} canAsk />, { scopeType: "sender", locale });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("radio", { name: cancel }));
+    await user.type(screen.getByLabelText(reason), "Ordered twice");
+    await user.click(screen.getByTestId("portal-shipment-change-submit"));
+    expect(await screen.findByTestId("portal-shipment-change-error")).toHaveTextContent(refusal);
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ shipment_id: SHIPMENT, request_type: "cancel", payload: { reason: "Ordered twice" } }));
+    expect(screen.queryByTestId("portal-shipment-change-sent")).not.toBeInTheDocument();
+  });
 });
 
 describe("deciding a change", () => {
