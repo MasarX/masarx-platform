@@ -233,8 +233,6 @@ $$;
 REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT)
   TO authenticated, service_role, ui_rpc_executor;
-GRANT EXECUTE ON FUNCTION public.guard_workflow_run_step_freshness_v1()
-  TO ui_rpc_executor;
 
 ALTER POLICY support_messages_select ON public.support_messages
   USING (
@@ -311,77 +309,6 @@ ALTER POLICY support_case_events_select ON public.support_case_events
 
 COMMENT ON POLICY support_case_events_select ON public.support_case_events IS
   'Platform and same-tenant users read all events. Client and sender scoped users read events for cases they own, except events that record a support message whose direction or channel is not marked customer-facing.';
-
--- 20261228100000 added the workflow-run freshness trigger after the previous executor
--- receipt epoch. Seal that one pre-existing dependency explicitly before this
--- migration records its own support-visibility helper.
-DO $resolver_receipt$
-DECLARE
-  v_seal text := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
-  v_digest text;
-  v_before jsonb;
-  v_after jsonb;
-  v_live jsonb;
-  v_added jsonb;
-  v_removed jsonb;
-  v_freshness_guard jsonb := jsonb_build_object(
-    'object_kind', 'function',
-    'object_id', 'public.guard_workflow_run_step_freshness_v1()'::regprocedure::oid,
-    'privilege', 'EXECUTE',
-    'column_name', NULL
-  );
-  v_helper jsonb := jsonb_build_object(
-    'object_kind', 'function',
-    'object_id', 'public.support_message_is_customer_facing_v1(text,text)'::regprocedure::oid,
-    'privilege', 'EXECUTE',
-    'column_name', NULL
-  );
-BEGIN
-  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
-  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
-    INTO v_digest FROM public.marketplace_review_readback_state_v1;
-  IF v_digest IS NULL OR v_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || v_digest THEN
-    RAISE EXCEPTION 'Privilege receipt integrity mismatch';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.marketplace_review_readback_state_v1 WHERE key = 'upgrade_hygiene_fail_closed_v1') THEN
-    RAISE EXCEPTION 'Duplicate upgrade-hygiene executor receipt';
-  END IF;
-  SELECT value INTO STRICT v_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
-  SELECT value INTO STRICT v_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
-  SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb)
-    INTO v_live FROM public.ui_rpc_executor_privilege_plan_v1() p;
-  SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
-      entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
-    INTO v_added FROM jsonb_array_elements(v_live) entry
-   WHERE NOT v_after @> jsonb_build_array(entry);
-  SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
-      entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
-    INTO v_removed FROM jsonb_array_elements(v_after) entry
-   WHERE NOT v_live @> jsonb_build_array(entry);
-  IF v_removed <> '[]'::jsonb OR jsonb_array_length(v_added) IS DISTINCT FROM 2
-     OR NOT v_added @> jsonb_build_array(v_freshness_guard)
-     OR NOT v_added @> jsonb_build_array(v_helper) THEN
-    RAISE EXCEPTION 'Unexpected upgrade-hygiene privilege-plan delta: added %, removed %', v_added, v_removed;
-  END IF;
-
-  INSERT INTO public.marketplace_review_readback_state_v1(key, value)
-  VALUES ('upgrade_hygiene_fail_closed_v1', jsonb_build_object(
-    'predecessor_seal', v_seal,
-    'plan_before', v_before,
-    'plan_after', v_after,
-    'added', jsonb_build_array(v_freshness_guard)
-  ));
-  UPDATE public.marketplace_review_readback_state_v1 SET value = (
-    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
-      entry->>'privilege', entry->>'column_name')
-    FROM jsonb_array_elements(value || jsonb_build_array(v_freshness_guard)) entry
-  ) WHERE key IN ('plan_before', 'plan_after');
-  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
-    INTO v_digest FROM public.marketplace_review_readback_state_v1;
-  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
-    'marketplace_review_readback_state_v1:sha256:' || v_digest);
-END;
-$resolver_receipt$;
 
 -- The shared read policies now depend on this SECURITY DEFINER helper. Seal the
 -- resulting ui_rpc_executor EXECUTE grant in the repository receipt before the
