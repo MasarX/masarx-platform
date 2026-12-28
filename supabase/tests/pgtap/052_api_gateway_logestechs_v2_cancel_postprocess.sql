@@ -135,7 +135,7 @@ BEGIN
     1,
     'test',
     'pending',
-    '{}'::jsonb
+    jsonb_build_object('organization_id', v_org)
   )
   ON CONFLICT (id) DO NOTHING;
 
