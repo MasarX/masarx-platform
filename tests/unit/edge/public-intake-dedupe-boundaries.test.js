@@ -20,6 +20,7 @@ function loadHandler(name, {
   inviteUserByEmailImpl = null,
   createUserImpl = null,
   reviewApplyResult = { data: { ok: true, status: 'approved' }, error: null },
+  withEdgeRuntime = true,
 } = {}) {
   const env = {
     EDGE_SUPABASE_URL: 'https://db.example.test',
@@ -101,7 +102,7 @@ function loadHandler(name, {
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder,
     AbortController, AbortSignal, performance, crypto: crypto.webcrypto, setTimeout, clearTimeout, btoa, atob,
     console: { log: captureLog('log'), warn: captureLog('warn'), error: captureLog('error') },
-    EdgeRuntime: { waitUntil: (promise) => { waitUntilTasks.push(promise); } },
+    ...(withEdgeRuntime ? { EdgeRuntime: { waitUntil: (promise) => { waitUntilTasks.push(promise); } } } : {}),
     Deno: { env: { get: (key) => env[key] }, serve: (fn) => { handler = fn; } },
     fetch: async (url, options = {}) => {
       const target = String(url);
@@ -312,6 +313,118 @@ describe('public intake deduplication boundaries', () => {
       expect(JSON.stringify(failureLog)).not.toContain('person@example.test');
     },
   );
+
+  test.each([
+    [
+      'review_apply returns last_error_code',
+      {
+        inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down for person@example.test' } }),
+        createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+        reviewApplyResult: { data: { ok: true, status: 'approved', last_error_code: 'invite_email_failed' }, error: null },
+      },
+    ],
+    [
+      'invite fallback succeeds without DB echoing last_error_code',
+      {
+        inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down for person@example.test' } }),
+        createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+        reviewApplyResult: { data: { ok: true, status: 'approved' }, error: null },
+      },
+    ],
+  ])(
+    'tenant-signup-intake logs invite_email_failed without PII when approval succeeds but invite email fails (%s)',
+    async (_label, overrides) => {
+      const app = loadHandler('tenant-signup-intake', {
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+        ...overrides,
+      });
+
+      const res = await app.handler(makeRequest('tenant-signup-intake'));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        ok: true,
+        status: 'pending',
+        queue_status: 'pending',
+        request_id: ATTEMPT_ID,
+        auto_approve: true,
+        auto_approve_applied: false,
+      });
+
+      expect(app.waitUntilTasks).toHaveLength(1);
+      await Promise.all(app.waitUntilTasks);
+
+      const errorRecords = app.logs
+        .filter((entry) => entry.level === 'error')
+        .map((entry) => JSON.parse(entry.text));
+      const inviteFailureLog = errorRecords.find((record) => record.event === 'tenant_signup_auto_approve_invite_failed');
+      expect(inviteFailureLog).toMatchObject({
+        level: 'error',
+        event: 'tenant_signup_auto_approve_invite_failed',
+        request_id: ATTEMPT_ID,
+        code: 'invite_email_failed',
+      });
+      const serialized = JSON.stringify(inviteFailureLog);
+      expect(serialized).not.toContain('person@example.test');
+      expect(serialized).not.toContain('Person');
+      expect(serialized).not.toContain('smtp_down');
+    },
+  );
+
+  test('tenant-signup-intake does not synthesize invite_email_failed when review_apply returns ok:true for a non-approved status', async () => {
+    const app = loadHandler('tenant-signup-intake', {
+      createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+      inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down' } }),
+      createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+      reviewApplyResult: { data: { ok: true, status: 'rejected' }, error: null },
+    });
+    const res = await app.handler(makeRequest('tenant-signup-intake'));
+    expect(res.status).toBe(200);
+    await Promise.all(app.waitUntilTasks);
+    expect(app.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+  });
+
+  test('tenant-signup-intake without EdgeRuntime still completes auto-approval and logs failures with no unhandled rejection', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const okApp = loadHandler('tenant-signup-intake', {
+        withEdgeRuntime: false,
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+      });
+      const okRes = await okApp.handler(makeRequest('tenant-signup-intake'));
+      expect(okRes.status).toBe(200);
+      expect(okApp.waitUntilTasks).toHaveLength(0);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(okApp.calls.some((c) => c.kind === 'invite')).toBe(true);
+      expect(okApp.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(true);
+      expect(okApp.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+
+      const failApp = loadHandler('tenant-signup-intake', {
+        withEdgeRuntime: false,
+        createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+        inviteUserByEmailImpl: async () => {
+          throw new Error('create_auth_user_failed');
+        },
+      });
+      const failRes = await failApp.handler(makeRequest('tenant-signup-intake'));
+      expect(failRes.status).toBe(200);
+      expect(failApp.waitUntilTasks).toHaveLength(0);
+      await new Promise((resolve) => setImmediate(resolve));
+      const errorRecords = failApp.logs
+        .filter((entry) => entry.level === 'error')
+        .map((entry) => JSON.parse(entry.text));
+      expect(errorRecords).toContainEqual(expect.objectContaining({
+        level: 'error',
+        event: 'tenant_signup_auto_approve_failed',
+        request_id: ATTEMPT_ID,
+        code: 'create_auth_user_failed',
+      }));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 
   test.each([
     ['missing ok flag', { id: ATTEMPT_ID }],

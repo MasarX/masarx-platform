@@ -84,7 +84,8 @@ BEGIN
   )
   VALUES (
     'provider_api', 'provider', fixture.provider_id, 'POST', 'https://example.test/test/parcel-reuse',
-    request_body, 'completed', 200, response_body, correlation_id, jsonb_build_object('api_gateway_request_id', request_id)
+    request_body, 'completed', 200, response_body, correlation_id,
+    jsonb_build_object('organization_id', fixture.organization_id, 'api_gateway_request_id', request_id)
   )
   RETURNING * INTO job;
 
