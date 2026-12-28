@@ -387,5 +387,23 @@ SELECT throws_ok(
 );
 RESET ROLE;
 
+SELECT has_trigger('public', 'route_runs', 'trg_guard_route_run_settlement_lineage_v1',
+  'route-run settlement lineage guard is installed');
+SELECT has_trigger('public', 'route_stops', 'trg_guard_route_stop_settlement_lineage_v1',
+  'route-stop settlement lineage guard is installed');
+CREATE FUNCTION pg_temp.route_lineage_regression() RETURNS SETOF text LANGUAGE plpgsql AS $$
+DECLARE
+  v_run uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO public.route_runs (id, organization_id, driver_user_id, status)
+  VALUES (v_run, (SELECT org FROM f), (SELECT ops FROM f), 'completed');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.route_runs SET driver_user_id = %L::uuid WHERE id = %L::uuid',
+      (SELECT driver FROM f), v_run),
+    '23514', NULL, 'completed route driver reassignment is blocked');
+END;
+$$;
+SELECT * FROM pg_temp.route_lineage_regression();
+
 SELECT * FROM finish();
 ROLLBACK;
