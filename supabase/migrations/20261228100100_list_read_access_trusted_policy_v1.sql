@@ -899,7 +899,10 @@ BEGIN
             'public.audit_capture_row_change()'::regprocedure
           )
      ) THEN
-    RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
+    RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %, identities %',
+      added, removed,
+      (SELECT string_agg((entry->>'object_id')::oid::regprocedure::text, ',')
+       FROM jsonb_array_elements(added) AS entries(entry));
   END IF;
   IF jsonb_array_length(added) > 0 THEN
     SELECT jsonb_agg(entry) INTO expected_after
