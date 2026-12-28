@@ -138,6 +138,7 @@ describe('tenant signup approval errors', () => {
           correlationId,
         })).resolves.toEqual({
           ok: false,
+          diagnostic_persisted: recordingOutcome === 'recorded',
           error: { code: 'review_apply_failed', message: 'Organization provisioning failed' },
         });
         expect(diagnosticExecuted).toBe(true);
@@ -245,6 +246,7 @@ describe('tenant signup approval errors', () => {
           event: 'edge.failure_diagnostic.write_failed',
           service: 'tenant-signup',
           correlation_id: requestUuid,
+          request_id: requestUuid,
           record_kind: 'tenant_signup_review_failure',
           db_error_code: 'request_not_pending',
         });

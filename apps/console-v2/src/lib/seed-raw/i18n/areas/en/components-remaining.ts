@@ -22,6 +22,7 @@ const messages = {
     errorBoundary: {
       title: 'Something went wrong',
       fallbackMessage: 'An unexpected error occurred. The team has been notified.',
+      referenceLabel: 'Reference:',
       tryAgain: 'Try again',
     },
     kvGrid: {
