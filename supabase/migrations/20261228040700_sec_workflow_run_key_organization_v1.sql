@@ -682,7 +682,7 @@ DECLARE
     );
     v_template_id UUID := NULLIF(v_followup#>>'{context_patch,followup_template_id}', '')::UUID;
     v_template_context JSONB := COALESCE(v_followup->'context_patch', '{}'::jsonb);
-    v_webhook_id UUID := NULLIF(v_context->>'webhook_id', '')::UUID;
+    v_webhook_id UUID := public.workflow_run_record_id_v1(p_run, 'public.webhook_inbox', v_context->>'webhook_id');
     v_organization_id UUID := NULLIF(v_context->>'organization_id', '')::UUID;
     v_correlation_id UUID := NULLIF(v_context->>'correlation_id', '')::UUID;
     v_followup_run_id UUID;
