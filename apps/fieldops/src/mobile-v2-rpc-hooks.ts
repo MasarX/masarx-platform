@@ -830,6 +830,11 @@ export function isRetryableRpcError(error: unknown, responseStatus?: number): bo
  */
 const queuedOfflineErrors = new WeakSet<object>();
 
+/** True when the server refused the call because this auth session was ended elsewhere (`PT401`). */
+export function isRevokedSessionRpcError(error: unknown): boolean {
+  return readRpcErrorFields(error).code === "PT401";
+}
+
 /** True when the failed write is stored on the phone and will be sent again when it is online. */
 export function isMobileV2WriteQueued(error: unknown): boolean {
   return typeof error === "object" && error !== null && queuedOfflineErrors.has(error);
@@ -840,6 +845,7 @@ export async function callRpcOrEnqueue(
   rpcName: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
+  const outbox = ctx.outbox;
   try {
     return await callRpc({
       supabase: ctx.supabase,
@@ -849,8 +855,11 @@ export async function callRpcOrEnqueue(
       attestRpc: ctx.attestRpc,
     });
   } catch (error) {
-    const outbox = ctx.outbox;
-    if (rpcName !== HUB_PICKUP_RELEASE_RPC && outbox !== undefined && isRetryableRpcError(error)) {
+    if (
+      rpcName !== HUB_PICKUP_RELEASE_RPC &&
+      outbox !== undefined &&
+      (isRetryableRpcError(error) || isRevokedSessionRpcError(error))
+    ) {
       // Await the enqueue so the work is durably queued BEFORE the
       // failure surfaces to the caller. A crash / RN context teardown
       // in the window between RPC failure and enqueue must never lose
@@ -903,6 +912,7 @@ export interface MobileV2OutboxEntryView {
   readonly created_at: string;
   readonly attempt_count?: number;
   readonly last_error?: string | null;
+  readonly owner_user_id?: string | null;
 }
 
 export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {

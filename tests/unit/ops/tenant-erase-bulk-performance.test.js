@@ -50,15 +50,19 @@ function stubTables(steps) {
     for (const match of text.matchAll(/\bt\.(\w+)|(?:^|[\s,])(\w+) = /g)) {
       const column = match[1] ?? match[2];
       if (columns.has(column)) continue;
+      const bytea = new RegExp(`\\b${column} = (?:CASE WHEN t\\.${column} IS NOT NULL THEN )?'[^']*'::bytea`).test(change);
       const json = /^(metadata|context|payload|details|row_old|row_new)$/.test(column) || new RegExp(
         `\\b${column} = (?:'\\{\\}'::jsonb|jsonb_build_object|public\\.jsonb_|CASE WHEN t\\.${column} IS NOT NULL THEN jsonb)`).test(text);
-      columns.set(column, column === 'enabled' ? 'boolean' : json ? 'jsonb'
+      columns.set(column, column === 'enabled' ? 'boolean' : bytea ? 'bytea' : json ? 'jsonb'
         : /_id$/.test(column) && column !== 'external_id' && column !== 'device_id' ? 'uuid' : 'text');
     }
   }
   // Read by subqueries of other steps, or by the function itself.
-  tables.get('public.outbound_calls').set('shipment_id', 'uuid').set('context', 'jsonb');
+  tables.get('public.outbound_calls').set('shipment_id', 'uuid').set('context', 'jsonb').set('workflow_run_step_id', 'uuid');
   tables.get('public.integration_connections').set('credentials_vault_id', 'uuid');
+  tables.get('public.provider_auth_configs').set('credentials_vault_id', 'uuid');
+  tables.get('public.settings').set('cached_value', 'jsonb');
+  tables.get('public.settings_versions').set('value', 'jsonb');
   return [...tables].map(([table, columns]) => `
     CREATE TABLE ${table} (${[...columns].map(column => column.join(' ')).join(', ')});
     CREATE TRIGGER count_update AFTER UPDATE ON ${table} REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION bench.count_rows();
@@ -90,7 +94,7 @@ function seed(name, counts) {
 }
 
 function script() {
-  const names = ['tenant_erase_batch_v1', 'jsonb_without_personal_data_v1'];
+  const names = ['tenant_erase_batch_v1', 'jsonb_without_personal_data_v1', 'jsonb_without_samples_v1'];
   const definitions = latestDefinitions({
     ...Object.fromEntries(names.map(name => [name, functionPattern(name)])),
     organization_lifecycle: /CREATE TABLE public\.organization_lifecycle \([\s\S]*?\n\);/,
@@ -108,7 +112,9 @@ function script() {
     SET client_min_messages = warning;
     CREATE SCHEMA auth; CREATE SCHEMA bench; CREATE SCHEMA vault; CREATE SCHEMA extensions;
     CREATE TABLE public.organizations (id uuid PRIMARY KEY);
-    CREATE TABLE public.clients (id uuid PRIMARY KEY, organization_id uuid);
+    CREATE TABLE public.providers (id uuid PRIMARY KEY, organization_id uuid);
+    CREATE TABLE public.baskets (id uuid PRIMARY KEY, organization_id uuid);
+    CREATE TABLE public.branches (id uuid PRIMARY KEY, organization_id uuid);
     CREATE TABLE bench.statements (seq bigserial, table_name text, changed bigint);
     CREATE FUNCTION bench.count_rows() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       INSERT INTO bench.statements (table_name, changed)
