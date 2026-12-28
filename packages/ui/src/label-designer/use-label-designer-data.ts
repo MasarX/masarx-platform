@@ -24,7 +24,7 @@ type Dispatch = React.Dispatch<LabelDesignerAction>;
 type RpcResponse<T = unknown> = {
   ok?: boolean;
   value?: T;
-  error?: { message?: unknown };
+  error?: { code?: unknown; message?: unknown };
   [key: string]: unknown;
 };
 
@@ -551,7 +551,7 @@ export function useDraftActions(
     if (!selectedScope || !state.organizationId) throw new UiMessageError("Scope context is missing.");
   }, [selectedScope, state.capabilities, state.organizationId]);
 
-  const createDraft = React.useCallback(async () => {
+  const insertDraft = React.useCallback(async () => {
     assertWriteScope();
     if (!selectedScope || !state.organizationId) {
       throw new UiMessageError("Scope context is missing.");
@@ -583,7 +583,12 @@ export function useDraftActions(
       throw new Error("Created draft does not match the requested new draft and scope.");
     }
     await loadScopeData(insertedDraft.id);
+    return insertedDraft.id;
   }, [assertWriteScope, loadScopeData, parseDraftEditorValue, selectedScope, state.draftName, state.labelType, state.organizationId, state.selectedDraftId, ui]);
+
+  const createDraft = React.useCallback(async () => {
+    await insertDraft();
+  }, [insertDraft]);
 
   const saveDraft = React.useCallback(async () => {
     assertWriteScope();
@@ -642,6 +647,13 @@ export function useDraftActions(
       },
     );
     if (response?.ok !== true) {
+      if (response?.error?.code === "draft_out_of_date") {
+        // Reading the drafts again marks this one, so the screen can offer a way on.
+        await loadScopeData(state.selectedDraftId);
+        throw new UiMessageError(
+          "A newer label design is in use. Review this draft, then continue in a new draft.",
+        );
+      }
       const message =
         asText(response?.error?.message) ||
         "Publish request failed. Check draft validation errors.";
@@ -650,7 +662,20 @@ export function useDraftActions(
     await loadScopeData(state.selectedDraftId);
   }, [loadScopeData, saveDraft, state.draftName, state.selectedDraftId, ui, validateDraft]);
 
-  return { createDraft, saveDraft, validateDraft, publishDraft, parseDraftEditorValue };
+  /** A new draft counts as started now, so it may replace the design in use. The old draft goes only once it exists. */
+  const continueInNewDraft = React.useCallback(async () => {
+    const oldId = state.selectedDraftId;
+    if (!oldId) throw new UiMessageError("Select a draft first.");
+    const newId = await insertDraft();
+    const response = await ui.rpc<RpcResponse>("label_designer_archive_draft", {
+      p_draft_id: oldId,
+      p_archive_reason: null,
+    });
+    await loadScopeData(newId);
+    if (response?.ok !== true) throw new UiMessageError("The new draft is ready, but the old one was not archived.");
+  }, [insertDraft, loadScopeData, state.selectedDraftId, ui]);
+
+  return { createDraft, saveDraft, validateDraft, publishDraft, continueInNewDraft, parseDraftEditorValue };
 }
 
 function readFileAsBase64Internal(file: File): Promise<string> {

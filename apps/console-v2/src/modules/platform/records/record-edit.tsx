@@ -1,5 +1,5 @@
 // record-edit.tsx: the edit form of a record's side panel. Sends only the fields that changed.
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { isTechnicalOperatorMessage } from '@/components/operatorMessages';
@@ -300,14 +300,19 @@ export function ReferenceInput({
   const { t, locale } = useI18n();
   const { hasCapability } = useIdentity();
   const [search, setSearch] = useState('');
+  const [settledSearch, setSettledSearch] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledSearch(search), 200);
+    return () => window.clearTimeout(timer);
+  }, [search]);
   const target = readResource(getReadRegistry(), source.resource, locale);
   const canList = Boolean(target) && hasCapability(target?.capabilityRead);
   const names = source.names.filter((name) =>
     target?.fields.some((field) => field.key === name && field.type === 'text'),
   );
   const filters: RecordFilter[] =
-    search.trim() && names.length
-      ? [{ op: 'or', rules: names.map((key) => ({ key, op: 'ilike', value: likeText(search) })) }]
+    settledSearch.trim() && names.length
+      ? [{ op: 'or', rules: names.map((key) => ({ key, op: 'ilike', value: likeText(settledSearch) })) }]
       : [];
   const options = useRecords(source.resource, { filters, limit: 25 }, canList);
   const rows = (options.data?.rows ?? []).map(objectRecord).filter((row) => rowName(source, row));

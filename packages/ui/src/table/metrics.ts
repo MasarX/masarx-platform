@@ -1,5 +1,6 @@
 import type { ResourceColumn } from "./columns";
 import { resolveColumnLabelByKey, toCsvRow } from "./columns";
+import { getCachedNumberFormatter } from "../intl-cache";
 
 export type ColumnMetric = {
   count: number;
@@ -84,7 +85,7 @@ export function getAggregationValue(
 export function formatMetricValue(value: number | null | undefined, locale = "en-US") {
   if (value === null || value === undefined) return "-";
   if (!Number.isFinite(value)) return "-";
-  return new Intl.NumberFormat(locale, {
+  return getCachedNumberFormatter(locale, {
     maximumFractionDigits: 2,
   }).format(value);
 }
@@ -92,7 +93,7 @@ export function formatMetricValue(value: number | null | undefined, locale = "en
 export function formatPercentValue(value: number | null | undefined, locale = "en-US") {
   if (value === null || value === undefined) return null;
   if (!Number.isFinite(value)) return null;
-  return new Intl.NumberFormat(locale, {
+  return getCachedNumberFormatter(locale, {
     maximumFractionDigits: 0,
   }).format(value);
 }

@@ -1,6 +1,9 @@
 const { generateKeyPairSync, randomBytes, randomUUID } = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const vm = require('node:vm');
+const ts = require('typescript');
 
 const edge = path.resolve(__dirname, '../../../supabase/functions');
 const load = (relativePath) => import(pathToFileURL(path.join(edge, relativePath)).href);
@@ -8,10 +11,12 @@ let decodeGoogleIntegrityToken;
 let verifyAndroidIntegrity;
 let handleAndroidIntegrityIngress;
 let matchesIntegrityServiceKey;
+let integrityRequest;
 
 beforeAll(async () => {
   ({ decodeGoogleIntegrityToken, verifyAndroidIntegrity } = await load('fieldops-android-integrity-verify/verify.mjs'));
-  ({ handleAndroidIntegrityIngress, matchesIntegrityServiceKey } = await load('_shared/android-integrity-request.mjs'));
+  integrityRequest = await load('_shared/android-integrity-request.mjs');
+  ({ handleAndroidIntegrityIngress, matchesIntegrityServiceKey } = integrityRequest);
 });
 
 function scenario() {
@@ -49,6 +54,77 @@ test('ingress requires a session and forwards only the session owner identity', 
   expect(verify).not.toHaveBeenCalled();
   expect((await handleAndroidIntegrityIngress(request(body, 'Bearer session'), getUserId, verify)).status).toBe(200);
   expect(verify).toHaveBeenCalledWith({ ...body, user_id: user });
+});
+
+// Runs the deployed handler. `answers` replaces the status that a backend path returns.
+async function submit(answers = {}) {
+  let serve;
+  const user = randomUUID();
+  const keys = {
+    EDGE_SUPABASE_URL: 'https://project.invalid',
+    EDGE_SUPABASE_ANON_KEY: randomUUID(),
+    EDGE_SUPABASE_SECRET_KEY: randomUUID(),
+  };
+  const send = jest.fn(async (url) => {
+    const { pathname } = new URL(url);
+    return Response.json(
+      { '/auth/v1/user': { id: user }, '/functions/v1/fieldops-android-integrity-verify': { verified: true } }[pathname] ?? {},
+      { status: answers[pathname] ?? 200 },
+    );
+  });
+  const source = fs.readFileSync(path.join(edge, 'fieldops-android-integrity-submit/index.ts'), 'utf8');
+  vm.runInNewContext(
+    ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+      .outputText,
+    {
+      exports: {},
+      Error,
+      Promise,
+      Deno: {
+        serve: (handler) => {
+          serve = handler;
+        },
+      },
+      require: (name) =>
+        name.endsWith('/mod.mjs') ? { readEnv: (key) => keys[key] } : { ...integrityRequest, integrityFetch: send },
+    },
+  );
+  const { body } = scenario();
+  const response = await serve(request(body, 'Bearer session'));
+  const calls = send.mock.calls.map(([url, options]) => ({ path: new URL(url).pathname, ...options }));
+  return {
+    response,
+    body,
+    user,
+    keys,
+    calls,
+    verified: calls.filter(({ headers }) => headers.apikey === keys.EDGE_SUPABASE_SECRET_KEY),
+  };
+}
+
+const SESSION_CHECK = '/rest/v1/rpc/auth_get_active_role_v1';
+
+test('the database accepts the session of a field user before the service key is used', async () => {
+  const { response, body, user, calls, verified } = await submit();
+  expect(response.status).toBe(200);
+  expect(calls.find(({ path: called }) => called === SESSION_CHECK)).toMatchObject({
+    method: 'POST',
+    headers: { Authorization: 'Bearer session', 'Content-Profile': 'api' },
+  });
+  expect(verified).toHaveLength(1);
+  expect(JSON.parse(verified[0].body)).toEqual({ ...body, user_id: user });
+  expect(calls.at(-1)).toBe(verified[0]);
+});
+
+test.each([
+  ['ended session', SESSION_CHECK, 401, 401],
+  ['missing second factor or view-only support', SESSION_CHECK, 403, 401],
+  ['unavailable session check', SESSION_CHECK, 500, 503],
+  ['token that Auth refuses', '/auth/v1/user', 401, 401],
+])('the service key is not used after: %s', async (_name, called, status, expected) => {
+  const { response, verified } = await submit({ [called]: status });
+  expect(response.status).toBe(expected);
+  expect(verified).toHaveLength(0);
 });
 
 test('the verifier requires its configured service credential', () => {

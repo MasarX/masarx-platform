@@ -4,6 +4,7 @@ import { createUiTranslator } from "./i18n";
 import { loadTrackingDataset } from "./tracking-map-composer";
 import { TrackingMap } from "./tracking-map";
 import { resolveTrackingMapConfiguration } from "./tracking-map-policy";
+import { getCachedDateTimeFormatter } from "./intl-cache";
 
 type Props = {
   searchParams: Record<string, string | string[] | undefined>;
@@ -47,7 +48,7 @@ export async function TrackingMapPage({ searchParams, locale, baseHref, testIdPr
         <tbody>{data.locations.map(row => <tr key={row.id}>
           <td>{row.trackingNumber ?? "-"}</td><td>{row.status?.replace(/_/g, " ") ?? "-"}</td>
           <td>{row.originCity ?? "-"}</td><td>{row.destinationCity ?? "-"}</td><td>{row.serviceType ?? "-"}</td>
-          <td>{row.updatedAt && Number.isFinite(Date.parse(row.updatedAt)) ? new Intl.DateTimeFormat(locale).format(new Date(row.updatedAt)) : "-"}</td>
+          <td>{row.updatedAt && Number.isFinite(Date.parse(row.updatedAt)) ? getCachedDateTimeFormatter(locale).format(new Date(row.updatedAt)) : "-"}</td>
         </tr>)}</tbody>
       </table> : null}
       {!data.pins.length && !data.locations.length ? <p role="status">{t(data.datasetEmpty ? "empty" : "emptyPage")}</p> : null}
