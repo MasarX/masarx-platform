@@ -397,15 +397,15 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
   });
 
   test.each([
-    ["getUser", new AuthApiError("Session not found", 403, "session_not_found")],
-    ["getUser", new AuthApiError("Session expired", 401, "session_expired")],
-    ["getUser", new AuthApiError("Session revoked", 401, "session_revoked")],
-    ["getSession", new AuthApiError("Refresh Token Not Found", 400, "refresh_token_not_found")],
-    ["getSession", new AuthApiError("Session expired", 401, "session_expired")],
-    ["dispatch", { code: "PT401", message: "Auth session revoked" }],
+    ["getUser", "session_not_found", new AuthApiError("Session not found", 403, "session_not_found")],
+    ["getUser", "session_expired", new AuthApiError("Session expired", 401, "session_expired")],
+    ["getUser", "session_revoked", new AuthApiError("Session revoked", 401, "session_revoked")],
+    ["getSession", "refresh_token_not_found", new AuthApiError("Refresh Token Not Found", 400, "refresh_token_not_found")],
+    ["getSession", "session_expired", new AuthApiError("Session expired", 401, "session_expired")],
+    ["dispatch", "PT401", { code: "PT401", message: "Auth session revoked" }],
   ] as const)(
-    "P1.4: ended-session refusal at %s keeps route departure queued (not dead) and resends once on return",
-    async (boundary, error) => {
+    "P1.4: ended-session refusal at %s (%s) keeps route departure queued (not dead) and resends once on return",
+    async (boundary, _codeLabel, error) => {
       const memory = createMemorySqlite();
       try {
         const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
