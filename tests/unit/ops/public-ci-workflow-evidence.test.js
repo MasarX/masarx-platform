@@ -337,7 +337,7 @@ describe('public CI workflow contract', () => {
       expect(jobs[name].steps.find(step => step.id === 'evidence').env.POLICY_BASE)
         .toBe('${{ needs.policy-base.outputs.base }}');
     }
-    expect(jobs['policy-base'].if).toBe("${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
+    expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
     expect(jobs['policy-base'].needs).toBeUndefined();
     expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
 
@@ -363,6 +363,7 @@ describe('public CI workflow contract', () => {
     const evidence = jobs['ci-gate'].steps.find(step => step.id === 'evidence').run;
     expect(jobs['ci-gate'].steps.find(step => step.id === 'evidence').env.PGTAP_ONLY).toBe('${{ inputs.suites == \'pgtap\' }}');
     expect(evidence).toContain("PGTAP_ONLY !== 'true' && base_sha !== process.env.VERDICT_BASE");
+    expect(evidence).toContain('workflow_sha !== tested_sha');
     const pinStep = jobs['policy-base'].steps.find(step => step.id === 'pin').run;
     try {
       fs.mkdirSync(cwd, { recursive: true });

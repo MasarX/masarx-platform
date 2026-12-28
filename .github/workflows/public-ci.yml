@@ -73,7 +73,7 @@ jobs:
     name: Pin the default-branch policy
     # Full CI resolves the policy commit once, so a push to the default branch mid-run
     # cannot give producers and ci-gate different expected provenance (#2659).
-    if: ${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -149,7 +149,7 @@ jobs:
           const objects = process.env.RUNNER_TEMP + '/parents.git';
           let base_sha = tested_sha;
           if (pr) {
-            if (POLICY_BASE && PGTAP_ONLY !== 'true') throw new Error('Unexpected policy pin');
+            if (POLICY_BASE) throw new Error('Unexpected policy pin');
             if (gate) {
               // Verify the pin from the merge object without checking out or executing PR files.
               git('init', '--quiet', '--bare', objects);
@@ -301,7 +301,7 @@ jobs:
   database-replay-build:
     name: From-zero database build (replay benchmark)
     needs: [policy-base]
-    if: *replay_requested
+    if: ${{ always() && ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) }}
     env:
       LOAD_PERFORMANCE_REQUESTED: *full_ci
     runs-on: ubuntu-24.04
@@ -316,7 +316,7 @@ jobs:
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [database-replay-build, policy-base]
-    if: ${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.database-replay-build.result != 'failure' }}
+    if: ${{ always() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -1544,7 +1544,7 @@ jobs:
           expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
-          pgtap_jobs = {'policy-base', 'database-replay-build', 'database-pgtap'}
+          pgtap_jobs = {'database-replay-build', 'database-pgtap'}
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:

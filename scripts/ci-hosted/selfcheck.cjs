@@ -557,7 +557,7 @@ const {
 // that changes how bash or Git start. Any other value removes the allowance, so the job counts against the limit.
 const policyPin = {
   file: './.github/workflows/public-ci.yml', id: 'policy-base',
-  job: { name: 'Pin the default-branch policy', if: "${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
+  job: { name: 'Pin the default-branch policy', if: "${{ github.event_name != 'pull_request' && !cancelled() }}",
     'runs-on': 'ubuntu-24.04', 'timeout-minutes': 3, outputs: { base: '${{ steps.pin.outputs.base }}' } },
   step: { name: 'Resolve the policy commit for this run', id: 'pin',
     env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
@@ -638,7 +638,7 @@ for (const { job, output, legs } of Object.values(prLayout)) {
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 // The dedicated gate is the sole pull-request workflow. Full CI remains reusable and is never a PR trigger.
-assert.equal(prAdmission.planned, 4);
+assert.equal(prAdmission.planned, 6);
 const ciGateWorkflow = readHostedWorkflow('./.github/workflows/ci-gate.yml');
 assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request']);
 assert.deepEqual(ciGateWorkflow.permissions, { contents: 'read' });
@@ -649,7 +649,7 @@ assert.deepEqual(ciGateWorkflow.jobs['ci-gate'].needs, ['ci-gate-checks', 'datab
 assert.equal(ciGateWorkflow.jobs['ci-gate'].if, 'always()');
 assert.equal(ciGateWorkflow.jobs['ci-gate']['timeout-minutes'], 5);
 assert.match(ciGateWorkflow.jobs['ci-gate'].steps[0].run, /Database pgTAP verification finished/);
-assert.equal(countHostedJobs(ciGateWorkflow.jobs, 'pull_request', readHostedWorkflow), 8);
+assert.equal(countHostedJobs(ciGateWorkflow.jobs, 'pull_request', readHostedWorkflow), 10);
 assert.ok(!workflowEvents(hostedWorkflows['./.github/workflows/public-ci.yml'].on).includes('pull_request'));
 const ciGateSteps = ciGateWorkflow.jobs['ci-gate-checks'].steps;
 const migrationGuard = ciGateSteps.find(step => step.name === 'Require append-only migrations with protected-base guard');
@@ -702,6 +702,7 @@ assert.equal(databasePgtap?.uses, './.github/workflows/public-ci.yml');
 assert.deepEqual(databasePgtap?.with, { suites: 'pgtap' });
 const publicWorkflowSource = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
 assert.ok(publicWorkflowSource.includes("PGTAP_ONLY !== 'true' && base_sha !== process.env.VERDICT_BASE"));
+assert.ok(publicWorkflowSource.includes("if: \${{ github.event_name != 'pull_request' && !cancelled() }}"));
 assert.ok(publicWorkflowSource.includes("AFFECTED_REQUESTED: \${{ github.event_name == 'pull_request' && inputs.suites != 'pgtap' }}"));
 assert.ok(publicWorkflowSource.includes('fetch-depth: 2'));
 for (const event of ['workflow_dispatch', 'schedule']) {

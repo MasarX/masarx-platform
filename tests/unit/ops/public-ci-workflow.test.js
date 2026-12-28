@@ -667,7 +667,7 @@ unzip() { printf 'unpacked\n'; }
     const ciCounts = Object.fromEntries(['schedule', 'workflow_call', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
     const prGate = readWorkflow('ci-gate.yml');
-    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(8);
+    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(10);
     // The production counter must match the widest evaluated dispatch graph.
     const counts = [];
     for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
@@ -724,6 +724,7 @@ unzip() { printf 'unpacked\n'; }
       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'console-v2-visual', 'ci-gate'];
     // The pgTAP producers record the run's policy pin (#2659).
     const diagnostic = ['policy-base', 'database-replay-build', 'database-pgtap', 'ci-gate'];
+    const prDiagnostic = ['database-replay-build', 'database-pgtap', 'ci-gate'];
     const branchDispatch = 'workflow_dispatch';
     const cases = [
       [branchDispatch, {}, full, 'ci-gate'],
@@ -732,7 +733,7 @@ unzip() { printf 'unpacked\n'; }
         [full[0], ...full.slice(2, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
       [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
       [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
-      ['pull_request', { suites: 'pgtap' }, diagnostic, 'ci-gate'],
+      ['pull_request', { suites: 'pgtap' }, prDiagnostic, 'ci-gate'],
       ['workflow_call', {}, full, 'ci-gate'],
       ['push', {}, full, 'ci-gate'],
       ['schedule', {}, full, 'ci-gate'],
@@ -772,11 +773,11 @@ unzip() { printf 'unpacked\n'; }
       expect(result.status).toBe(7);
     }
 
-    function selected(job, event, { action, draft = false, replay = false, replayResult = 'skipped', cancelled = false } = {}) {
+    function selected(job, event, { action, draft = false, replay = false, suites, replayResult = 'skipped', cancelled = false } = {}) {
       const expression = job.if.slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
       return runInNewContext(expression, {
         github: { event_name: event, event: { action, pull_request: { draft } } },
-        inputs: { reuse_database_replay: replay },
+        inputs: { reuse_database_replay: replay, suites },
         needs: {
           'database-replay-build': { result: replayResult },
         },
@@ -793,6 +794,11 @@ unzip() { printf 'unpacked\n'; }
     }
     expect(selected(jobs['database-build'], 'workflow_dispatch', { replay: true })).toBe(false);
     expect(selected(jobs['database-pgtap'], 'workflow_dispatch', { replayResult: 'failure' })).toBe(false);
+    expect(selected(jobs['append-only'], 'pull_request', { draft: false })).toBe(true);
+    expect(selected(jobs['append-only'], 'pull_request', { draft: true })).toBe(false);
+    expect(selected(jobs['database-pgtap'], 'pull_request', { suites: 'pgtap', draft: false })).toBe(true);
+    expect(selected(jobs['database-pgtap'], 'pull_request', { suites: 'pgtap', draft: true })).toBe(false);
+    expect(successfulJobGraph('pull_request', { suites: 'pgtap' }, true).jobs).toEqual(['ci-gate']);
   });
 
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {

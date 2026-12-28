@@ -140,11 +140,6 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
       const pgtapOnly = { negated: false, name: 'suites', operator: '==', literal: 'pgtap' };
       if (inputTerm(pgtapOnly, absent(pgtapOnly.name) ? null : effectiveInputs[pgtapOnly.name]) === false
         && event === 'pull_request') continue;
-    } else if (id === 'policy-base' && condition.includes('inputs.suites') && event === 'pull_request') {
-      const pgtap = { negated: false, name: 'suites', operator: '==', literal: 'pgtap' };
-      const reuse = { negated: false, name: 'reuse_database_replay' };
-      if (inputTerm(pgtap, absent(pgtap.name) ? null : effectiveInputs[pgtap.name]) === false
-        && inputTerm(reuse, absent(reuse.name) ? null : effectiveInputs[reuse.name]) === false) continue;
     } else if (inputGuardSkips(condition, name => (absent(name) ? null : effectiveInputs[name]))) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
@@ -175,8 +170,20 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
       }
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
+    const declaredInputs = called?.on.workflow_call?.inputs;
+    const literalInputs = called && declaredInputs
+      ? Object.fromEntries(Object.entries(declaredInputs).filter(([name]) =>
+        typeof job.with?.[name] === 'string' && !job.with[name].includes('${{'))
+        .map(([name]) => [name, job.with[name]]))
+      : {};
+    const suppliedInputs = called && declaredInputs && Object.keys(literalInputs).length
+      ? Object.fromEntries(Object.entries(declaredInputs).map(([name, definition]) => [name, {
+        ...definition,
+        default: literalInputs[name] ?? definition.default,
+      }]))
+      : (declaredInputs ?? {});
     weights[id] = legs * (called
-      ? count(called.jobs, event, readWorkflow, called.on.workflow_call?.inputs ?? {})
+      ? count(called.jobs, event, readWorkflow, suppliedInputs)
       : 1);
   }
   return weights;
