@@ -3,68 +3,79 @@
     "file": "tests/integration/workflows/communications.test.js",
     "runner": "Provider certification",
     "reason": "Sends a message through the provider sandbox",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/workflows/outbound-3pl.test.js",
     "runner": "Provider certification",
     "reason": "Creates a shipment through the provider sandbox",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/geocoding/providers-here.test.js",
     "runner": "Live-provider certification",
     "reason": "Exercises a live geocoding provider",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/workflows/geocoding.test.js",
     "runner": "Live-provider certification",
     "reason": "Exercises a live geocoding provider",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/providers/importer-explicit.test.js",
     "runner": "Live-provider certification",
     "reason": "Exercises a live carrier integration",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/providers/importer-auto-gen.test.js",
     "runner": "Live-provider certification",
     "reason": "Exercises a live carrier integration",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/workflow-logestechs.test.js",
     "runner": "Live-provider certification",
     "reason": "Exercises a live carrier integration",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/pitch/pitch-demo-live.test.js",
     "runner": "Live-provider certification",
     "reason": "Exercises live providers in the pitch scenario",
-    "issue": "#134"
+    "issue": "#134",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/workflows/communications-reply-intent.test.js",
     "runner": "Live-provider certification",
     "reason": "Sends a live communications sandbox message",
     "issue": "#134",
-    "maxSkipped": 1
+    "maxSkipped": 1,
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/label/shipments-print-cloud-benchmark.test.js",
     "runner": "Shipment print benchmark",
     "reason": "Requires the dedicated benchmark opt-in",
-    "issue": "#577"
+    "issue": "#577",
+    "reviewBy": "2027-03-31"
   },
   {
     "file": "tests/integration/edge/api-caller-e2e.test.js",
     "runner": "Deploy DEV (deploy.yml) / api-caller-proof",
     "reason": "DEV checks queue denial after deploy. The controlled public probe also requires a guarded proxy deployment.",
     "issue": "#211",
-    "maxSkipped": 2
+    "maxSkipped": 2,
+    "reviewBy": "2027-03-31"
   }
 ]

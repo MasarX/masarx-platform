@@ -6,6 +6,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { isUnknownAccountError } from '@masarx/ui/auth-errors';
 import { readConsoleLocale, translateAdapterMessage, type Locale } from './i18n-catalog';
+import { clearAllExternalIntakeSourceTokens } from './external-intake-token-handoff';
 import { getSupabaseClient, rpc } from './supabase';
 import {
   assertValidUserAccessScope,
@@ -481,4 +482,5 @@ export async function signOutConsole(): Promise<void> {
   const { error } = await client.auth.signOut();
   if (error) throw error;
   clearConsoleAuthRedirect();
+  clearAllExternalIntakeSourceTokens();
 }

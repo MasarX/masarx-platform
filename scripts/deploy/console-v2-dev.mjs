@@ -20,7 +20,8 @@ import {
 } from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
-const deploymentLabel = env.DEPLOY_ENV === 'stg' ? 'staging' : 'DEV';
+const originVariables = { dev: 'CONSOLE_V2_DEV_ORIGIN', stg: 'CONSOLE_V2_STG_ORIGIN', prod: 'CONSOLE_V2_PROD_ORIGIN' };
+const deploymentLabel = { stg: 'staging', prod: 'production' }[env.DEPLOY_ENV] ?? 'DEV';
 const assets = resolve('apps/console-v2/dist');
 const worker = resolve('tooling/apps/console-v2-worker/index.mjs');
 const wrangler = resolve('tooling/apps/deploy/node_modules/.bin/wrangler');
@@ -96,7 +97,8 @@ export async function checkDispatcherStage(stage, check, readStatus, code) {
 }
 
 export function targetOrigin(environment = env) {
-  const variable = environment.DEPLOY_ENV === 'stg' ? 'CONSOLE_V2_STG_ORIGIN' : 'CONSOLE_V2_DEV_ORIGIN';
+  const variable = originVariables[environment.DEPLOY_ENV ?? 'dev'];
+  requireValue(variable, 'DEPLOY_ENV must be dev, stg or prod.');
   const configured = environment[variable];
   const origin = normalizeTrustedOrigin(configured);
   requireValue(origin?.startsWith('https://') && origin === configured

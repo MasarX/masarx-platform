@@ -25,11 +25,13 @@ const DEFAULT_SENSITIVE_KEY_PATTERNS = [
   /connection[_-]?string/i,
   /service[_-]?role[_-]?key/i,
   /anon[_-]?key/i,
+  /(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-])/i,
 ];
 const JWT_LIKE_RE = /\beyJ[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{8,}\b/g;
 const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi;
 const BASIC_AUTH_RE = /\bBasic\s+[A-Za-z0-9+/=]+/gi;
 const CREDENTIAL_URL_RE = /((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?):\/\/[^:\s\/]+:)([^@\s\/]+)(@)/gi;
+const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 
 function nowIso() {
   return new Date().toISOString();
@@ -132,12 +134,14 @@ function redactSensitiveString(value, replacement) {
     .replace(BEARER_TOKEN_RE, `Bearer ${replacement}`)
     .replace(BASIC_AUTH_RE, `Basic ${replacement}`)
     .replace(JWT_LIKE_RE, replacement)
-    .replace(CREDENTIAL_URL_RE, `$1${replacement}$3`);
+    .replace(CREDENTIAL_URL_RE, `$1${replacement}$3`)
+    .replace(EMAIL_RE, replacement);
 }
 
 function isSensitiveKey(key, sensitiveKeyPatterns) {
   const raw = String(key || '').trim();
   if (!raw) return false;
+  if (/^has[_-]/i.test(raw)) return false;
   return sensitiveKeyPatterns.some((pattern) => pattern.test(raw));
 }
 
@@ -165,7 +169,6 @@ function sanitizeValue(value, state, key) {
     return {
       name: value.name,
       message: redactSensitiveString(value.message, replacement),
-      stack: redactSensitiveString(value.stack || '', replacement),
     };
   }
 

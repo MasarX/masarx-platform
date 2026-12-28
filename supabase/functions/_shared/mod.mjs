@@ -33,6 +33,12 @@ export const readEnv = (primary, fallbacks = []) => {
   return "";
 };
 
+// The smoke shortcut answers before authentication, so staging and production ignore a flag left on by mistake.
+export const isEdgeSmokeRequest = (req) =>
+  !["stg", "prod"].includes(readEnv("EDGE_ENVIRONMENT")) &&
+  readEnv("EDGE_SMOKE_ALLOW") === "1" &&
+  req.headers.get("x-smoke-test") === "edge-allow";
+
 // The inbound gateway and the worker's configured gateway can be on different networks.
 export const resolveSupabaseUrl = (configuredUrl) => {
   try {
@@ -544,10 +550,30 @@ const extractEnvelopeErrorCode = (envelope) => {
     : "unclassified";
 };
 
+const ENTITY_ID_KEY_PATTERN = /^[a-z][a-z0-9_]{1,47}_id$/;
+
+const extractLoggableEntityIds = (entityIds) => {
+  if (!entityIds || typeof entityIds !== "object" || Array.isArray(entityIds)) {
+    return {};
+  }
+  const safe = {};
+  for (const [key, value] of Object.entries(entityIds)) {
+    if (!ENTITY_ID_KEY_PATTERN.test(key)) continue;
+    if (key === "correlation_id" || key === "trace_id") continue;
+    const uuid = normalizeUuid(value);
+    if (uuid) {
+      safe[key] = uuid;
+    }
+  }
+  return safe;
+};
+
 export const recordFailureDiagnostic = async ({
   write,
   recordKind,
   correlationId = null,
+  traceId = null,
+  entityIds = null,
   service = "",
   level = "warn",
   logger = logStructured,
@@ -557,10 +583,14 @@ export const recordFailureDiagnostic = async ({
   const safeRecordKind = normalizeErrorCode(recordKind, "failure_diagnostic");
   const resolvedCorrelationId = normalizeUuid(correlationId) ||
     resolveCorrelationId(undefined);
+  const resolvedTraceId = uuidToTraceId(traceIdToUuid(traceId));
+  const safeEntityIds = extractLoggableEntityIds(entityIds);
 
   const emitFailure = (dbErrorCode) => {
     const context = {
+      ...safeEntityIds,
       correlation_id: resolvedCorrelationId,
+      ...(resolvedTraceId ? { trace_id: resolvedTraceId } : {}),
       record_kind: safeRecordKind,
       db_error_code: dbErrorCode,
     };
