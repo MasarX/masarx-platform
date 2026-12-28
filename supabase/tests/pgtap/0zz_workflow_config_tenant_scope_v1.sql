@@ -114,6 +114,44 @@ SELECT pg_temp.act('ops_b');
 SET LOCAL ROLE authenticated;
 SELECT is(pg_temp.listed(), concat_ws(' ', 'active', 'secret of B', pg_temp.i('tpl_b'), 5), 'tenant B keeps its stage and values');
 RESET ROLE;
+-- Copying and resetting an override follow the same scope rule as registering one.
+CREATE FUNCTION pg_temp.override(p_action text, p_scope text, p_id uuid) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_result jsonb;
+BEGIN
+  EXECUTE format('SELECT api.ui_workflow_binding_%s_override_v1(%L, %L, %L, %L)', p_action, 'wcs.binding', 'one', p_scope, p_id)
+    INTO v_result;
+  RETURN v_result->>'ok';
+END;
+$$;
+CREATE FUNCTION pg_temp.versions(text) RETURNS integer LANGUAGE sql AS $$
+  SELECT count(*)::int FROM settings_versions WHERE category = 'workflow_binding_policy' AND scope_id = pg_temp.i($1);
+$$;
+CREATE TEMP TABLE wcs_versions AS SELECT pg_temp.versions('org_a') AS org_a;
+SELECT pg_temp.act('admin_a');
+SELECT ok(user_has_capability_v1('workflow_runs.write', 'tenant', pg_temp.i('org_a')), 'a client admin holds the permission that both calls ask for');
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', %L)', a, pg_temp.i('org_a')), '42501',
+  format('ui_workflow_binding_%s_override_v1 scope_id outside caller scope', a), format('a client admin cannot %s the organization''s binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', NULL)', a), '42501', NULL, format('leaving the organization out does not help to %s it', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''client'', %L)', a, pg_temp.i('client_a2')), '42501', NULL, format('a client admin cannot %s a sibling''s binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+SELECT is(pg_temp.override(a, 'client', pg_temp.i('client_a')), 'true', format('a client admin can %s its own binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+RESET ROLE;
+SELECT is(pg_temp.versions('org_a'), (SELECT org_a FROM wcs_versions), 'the organization''s binding did not change');
+SELECT pg_temp.act('ops_a');
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.override(a, 'tenant', pg_temp.i('org_a')), 'true', format('an operator can %s the organization''s binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', %L)', a, pg_temp.i('org_b')), '42501', NULL, format('an operator cannot %s another tenant''s binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+RESET ROLE;
+SELECT pg_temp.act('platform');
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.override('reset', 'tenant', pg_temp.i('org_a')), 'true', 'a platform account can reset an organization''s binding');
+RESET ROLE;
 SELECT pg_temp.act('platform');
 SET LOCAL ROLE authenticated;
 SELECT is(pg_temp.bind('global', NULL, NULL, false, 'platform'), 'true', 'a platform account changes the shared binding');
