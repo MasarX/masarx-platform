@@ -550,11 +550,6 @@ DECLARE
   v_pack uuid;
   v_foreign_run public.workflow_runs;
   v_count integer;
-<<<<<<< HEAD
-  v_dispatch_template uuid := 'ffffffff-0000-0000-0000-000000000115';
-  v_dispatch uuid := gen_random_uuid();
-=======
->>>>>>> a5698c903 (test: keep workflow fixture template immutable)
   v_provider uuid;
   v_route uuid;
   v_request uuid := gen_random_uuid();
@@ -584,17 +579,10 @@ BEGIN
   INSERT INTO public.api_route_packs(name,description) VALUES('f823-'||v_request,'F823 owned route pack') RETURNING id INTO v_pack;
   INSERT INTO public.api_routes(pack_id,route_name,enabled,method,path_template,policy)
     VALUES(v_pack,'f823-'||v_request,true,'POST','/pgtap/f823/'||v_request,'{"workflow":{"intent":"shipment.create"}}') RETURNING id INTO v_route;
-<<<<<<< HEAD
   PERFORM set_config('app.workflow_run_id',v_run.id::text,true);
-  INSERT INTO public.workflow_run_steps(id,workflow_run_id,workflow_template_step_id,sequence_order,step_status,operation_name,handler_key,handler_version,max_retries,metadata,enqueued_at,created_at,updated_at)
-    VALUES(v_dispatch,v_run.id,v_dispatch_template,2,'completed','dispatch_create','api_gateway_dispatch_outbound','v1',3,'{}',now(),now(),now());
-  -- This matrix supplies immutable input composites; only the separate engine case proves persistence.
-  PERFORM set_config('app.workflow_run_step_id',v_dispatch::text,true);
-=======
   -- Keep the immutable wait template unchanged. This matrix supplies immutable input
   -- composites; only the separate engine case proves persisted dispatch sequencing.
   PERFORM set_config('app.workflow_run_step_id',v_step.id::text,true);
->>>>>>> a5698c903 (test: keep workflow fixture template immutable)
   INSERT INTO public.outbound_calls
     (id,call_type,target_type,target_id,method,url,status,workflow_run_step_id,
      response_status_code,response_body,error_message)
