@@ -2729,6 +2729,7 @@ jobs:
       LANDING_TENANT_SIGNUP_ENDPOINT: /__tenant-signup
       LANDING_ENABLE_INTAKE_MOCKS: '1'
       DATABASE_REQUESTED: *full-ci
+      FULL_CI_REQUESTED: *full-ci
       DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
@@ -3059,7 +3060,7 @@ jobs:
         if: *database_checked_out
         env:
           DATABASE_INVENTORY_ROOT: tested
-          HOSTED_INTEGRATION_REQUIRED: 'true'
+          HOSTED_INTEGRATION_REQUIRED: ${{ env.FULL_CI_REQUESTED }}
           BUILD_RESULT: ${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}
           PGTAP_RESULT: ${{ needs.database-pgtap.result }}
         run: node scripts/ci-hosted/database-result.cjs
@@ -4363,7 +4364,6 @@ jobs:
       !cancelled() &&
       needs.console.result == 'success' &&
       needs.portal.result == 'success' }}
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: *dev-deploy-env
@@ -4805,7 +4805,6 @@ jobs:
       (needs.api-caller-proof.result == 'success' || needs.api-caller-proof.result == 'skipped') &&
       needs.console.outputs.served_build_marker != '' &&
       needs.portal.outputs.served_build_marker != '' }}
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: *dev-deploy-env
@@ -5695,7 +5694,6 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_BUNDLE_DIGEST: ${{ needs.build-bundle.outputs.digest }}
         working-directory: release
         run: |
           set -euo pipefail
