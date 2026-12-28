@@ -3,10 +3,10 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(15);
+SELECT plan(30);
 
 CREATE TEMP TABLE wfs(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
-INSERT INTO wfs(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'staff', 'tpl_a', 'set', 'use', 'tpl_b', 'tpl_child', 'tpl_open', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'review_a', 'review_b', 'missing', 'batch_a', 'batch_b', 'version_a', 'version_b', 'reviewer', 'tpl_s', 's1', 's2', 's3', 's4']);
+INSERT INTO wfs(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'staff', 'tpl_a', 'set', 'use', 'tpl_b', 'tpl_child', 'tpl_open', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'review_a', 'review_b', 'missing', 'batch_c', 'batch_d', 'session_a', 'session_b', 'review_old', 'staff_1', 'staff_2', 'batch_a', 'batch_b', 'version_a', 'version_b', 'reviewer', 'tpl_s', 's1', 's2', 's3', 's4']);
 GRANT SELECT ON wfs TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM wfs WHERE key = $1 $$;
 CREATE FUNCTION pg_temp.act(p_key text) RETURNS void LANGUAGE sql AS $$
@@ -91,6 +91,20 @@ SELECT is(pg_temp.books('a') LIKE '2 %locked%', true, 'two lines are in the own 
 SELECT is(pg_temp.use('finance_transfer', '{"amount_task_context_key":"count","currency":"SAR","from_account_type":"driver","to_account_type":"company","event_type":"cod_handover"}', jsonb_build_object('count', jsonb_build_object('task_id', pg_temp.i('task_b')))),
   pg_temp.use('finance_transfer', '{"amount_task_context_key":"count","currency":"SAR","from_account_type":"driver","to_account_type":"company","event_type":"cod_handover"}', jsonb_build_object('count', jsonb_build_object('task_id', pg_temp.i('missing')))), 'an amount is not taken from a task of another organization');
 
+INSERT INTO settlement_batches(id, organization_id, kind, scope_type, subject_type, subject_id, status, idempotency_key)
+SELECT pg_temp.i(b), pg_temp.i('org_a'), 'cod', 'tenant', 'driver', pg_temp.i('ops_a'), 'open', 'wfs-' || b FROM unnest(ARRAY['batch_c', 'batch_d']) b;
+INSERT INTO ops_sessions(id, organization_id, session_type, status, actor_user_id) SELECT pg_temp.i('session_' || o), pg_temp.i('org_' || o), 'driver_shift', 'open', pg_temp.i('ops_' || o) FROM unnest(ARRAY['a', 'b']) o;
+CREATE FUNCTION pg_temp.close(p_batch text, p_field text, p_key text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT pg_temp.use('settlement_batch', '{"action":"transition","to_status":"locked","payload_path":"$.context"}', jsonb_build_object('settlement_batch_id', pg_temp.i(p_batch), p_field, pg_temp.i(p_key)));
+$$;
+SELECT is(pg_temp.close('batch_c', field, 'session_b'), pg_temp.close('batch_c', field, 'missing'), 'a cash session of another organization is a missing one: ' || field) FROM unnest(ARRAY['ops_session_id', 'session_id']) field;
+SELECT is(pg_temp.close('batch_c', 'ops_session_id', 'session_a')->>'step', 'completed', 'an own session closes the batch');
+SELECT is(pg_temp.close('batch_d', 'actor_user_id', 'ops_b')->>'step', 'completed', 'a batch closes when the step names a person of another organization');
+SELECT is((SELECT count(*)::int FROM settlement_events WHERE actor_user_id = pg_temp.i('ops_b')), 0, 'but the history does not name that person');
+SELECT is(pg_temp.use(handler, metadata, jsonb_build_object('settlement_batch_id', pg_temp.i('batch_a'), 'count', jsonb_build_object('task_id', pg_temp.i('task_b')))),
+  pg_temp.use(handler, metadata, jsonb_build_object('settlement_batch_id', pg_temp.i('batch_a'), 'count', jsonb_build_object('task_id', pg_temp.i('missing')))), handler || ': a task of another organization is a missing one')
+  FROM (VALUES ('variance_gate', '{"expected_task_context_key":"count","actual_task_context_key":"count"}'::jsonb), ('bank_statement_match', '{"expected_task_context_key":"count"}')) v(handler, metadata);
+
 -- 2. Settings changes -----------------------------------------------------------------------------------------------------
 INSERT INTO users(id, organization_id, email, full_name, user_type, status, access_scope_type) VALUES (pg_temp.i('reviewer'), pg_temp.i('org_a'), 'reviewer-' || pg_temp.i('reviewer') || '@example.test', 'Reviewer', 'ops_admin', 'active', 'tenant');
 INSERT INTO rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id) SELECT organization_id, pg_temp.i('reviewer'), id, pg_temp.i('ops_a') FROM rbac_roles WHERE organization_id = pg_temp.i('org_a') AND key = 'ops_admin';
@@ -138,6 +152,64 @@ SELECT is(pg_temp.change(requester, reviewer, moment), result, what) FROM (VALUE
   ('ops_a', 'ops_a', 's3', 'not in use: settings_apply: manual review is not about a settings version', 'also not with a review about something else'),
   ('ops_a', 'reviewer', 's3', 'not in use: settings_apply: manual review is not about a settings version', 'a second person does not approve it that way either'),
   ('ops_b', 'ops_a', 's1', 'not in use: settings_apply: settings_versions row not found for id=id', 'a change of another organization is a missing one')) v(requester, reviewer, moment, result, what);
+
+-- The usual way: a request starts its own approval run.
+CREATE FUNCTION pg_temp.ask(p_who text, p_type text, p_scope text, p_count int) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_version uuid;
+BEGIN
+  PERFORM pg_temp.act(p_who);
+  SET LOCAL ROLE authenticated;
+  SELECT x.settings_version_id INTO v_version FROM api.request_settings_change_v1('basket_policy', p_type, pg_temp.i(p_scope), jsonb_build_object('capacity_count', p_count), 'x') x;
+  RESET ROLE;
+  RETURN v_version;
+END;
+$$;
+CREATE FUNCTION pg_temp.answer(p_version uuid, p_who text, p_before boolean DEFAULT false) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_review public.manual_review_tasks; v_run uuid; v_result text;
+BEGIN
+  SELECT * INTO v_review FROM public.manual_review_tasks WHERE resource_id = p_version ORDER BY created_at, id LIMIT 1;
+  v_run := (v_review.metadata->>'workflow_run_id')::uuid;
+  PERFORM pg_temp.act(p_who);
+  IF p_before THEN
+    -- Approved in time, but the run stood still until now.
+    SET LOCAL session_replication_role = replica;
+    UPDATE public.manual_review_tasks SET status = 'resolved', resolution_outcome = 'approved', resolved_by = pg_temp.i(p_who), resolved_at = now() WHERE id = v_review.id;
+    SET LOCAL session_replication_role = origin;
+  ELSIF p_who IS NULL THEN
+    PERFORM public.transition_task_system_v1((SELECT id FROM public.tasks WHERE metadata->>'manual_review_task_id' = v_review.id::text), 'completed', 'system', '{}', 'system', gen_random_uuid()::text);
+  ELSE
+    SET LOCAL ROLE authenticated;
+    PERFORM api.resolve_manual_review_task_v1(v_review.id, 'approved', 'ok');
+    RESET ROLE;
+  END IF;
+  PERFORM pg_temp.act(NULL);
+  PERFORM public.progress_workflow_run(v_run, jsonb_build_object('manual_review_task_id', v_review.id, 'resolution_outcome', 'approved')) FROM generate_series(1, 2);
+  SELECT failure_reason INTO v_result FROM public.workflow_runs WHERE id = v_run;
+  RETURN concat(CASE WHEN EXISTS (SELECT 1 FROM public.settings WHERE settings_version_id = p_version) THEN 'in use' ELSE 'not in use: ' END, regexp_replace(v_result, '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'id', 'g'));
+END;
+$$;
+CREATE TEMP TABLE wfs_change(key text PRIMARY KEY, version uuid);
+INSERT INTO wfs_change VALUES ('older', pg_temp.ask('ops_a', 'tenant', 'org_a', 11));
+INSERT INTO wfs_change VALUES ('newer', pg_temp.ask('ops_a', 'tenant', 'org_a', 12));
+SELECT is(pg_temp.answer((SELECT version FROM wfs_change WHERE key = k), 'reviewer', k = 'older'), result, what) FROM (VALUES
+  ('newer', 'in use', 'the newer of two requests is applied'), ('older', 'not in use: settings_apply: settings_change_superseded', 'the older one does not undo it, although it was approved too')) v(k, result, what);
+SELECT is(pg_temp.answer(pg_temp.ask('ops_a', 'tenant', 'org_a', 13), NULL), 'not in use: settings_apply: a settings change needs the approval of a second person', 'the end of a task by the system is no approval');
+
+-- An approved review about something else, from before reviews recorded their run.
+INSERT INTO manual_review_tasks(id, organization_id, client_id, address_id, task_type, reason, status, queue_assignment, resolution_outcome, resolved_by, resolved_at)
+VALUES (pg_temp.i('review_old'), pg_temp.i('org_a'), pg_temp.i('client_a'), pg_temp.i('address_a'), 'geocoding', 'check', 'resolved', 'address_ops', 'approved', pg_temp.i('reviewer'), now());
+INSERT INTO wfs_change VALUES ('alone', pg_temp.ask('ops_a', 'tenant', 'org_a', 14));
+SELECT is(pg_temp.use('settings_apply', '{}', jsonb_build_object('manual_review_task_id', pg_temp.i('review_old'), 'resource_type', 'settings_version', 'resource_id', (SELECT version FROM wfs_change WHERE key = 'alone')))->>'answer',
+  'settings_apply: manual review is not about a settings version', 'an approval of something else does not count');
+UPDATE manual_review_tasks SET resource_type = 'settings_version', resource_id = (SELECT version FROM wfs_change WHERE key = 'alone') WHERE id = pg_temp.i('review_old');
+SELECT is(pg_temp.use('settings_apply', '{}', jsonb_build_object('manual_review_task_id', pg_temp.i('review_old')))->>'answer', 'settings_apply: manual review is not about a settings version', 'also not when it names the change but is not a settings approval');
+SELECT is((SELECT count(*)::int FROM settings WHERE settings_version_id = (SELECT version FROM wfs_change WHERE key = 'alone')), 0, 'and that change is not in use');
+
+-- Platform defaults belong to no organization. The staff here belongs to tenant B, whose administrator can answer reviews.
+INSERT INTO users(id, organization_id, email, full_name, user_type, status, access_scope_type)
+SELECT pg_temp.i(s), pg_temp.i('org_b'), s || pg_temp.i(s) || '@example.test', 'Staff', 'super_admin', 'active', 'platform' FROM unnest(ARRAY['staff_1', 'staff_2']) s;
+SELECT is(pg_temp.answer(pg_temp.ask('staff_1', 'global', NULL, 15), 'ops_b'), 'not in use: settings_apply: settings_versions row not found for id=id', 'a tenant administrator does not approve a platform default');
+SELECT is(pg_temp.answer(pg_temp.ask('staff_1', 'global', NULL, 16), 'staff_2'), 'in use', 'a second person of the platform does');
 
 SELECT * FROM finish();
 ROLLBACK;
