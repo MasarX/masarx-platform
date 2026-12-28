@@ -5,6 +5,7 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import type { NextConfig } from "next";
 import loadCustomRoutes, { type Header } from "next/dist/lib/load-custom-routes";
 import { proxy } from "../../../apps/console/proxy";
+import { proxy as portalProxy } from "../../../apps/portal/proxy";
 
 // Exercise the build configuration without publishing assets into the Console checkout.
 jest.mock("../../../scripts/frontend/prepare-map-worker", () => ({ prepareMapWorker: jest.fn() }));
@@ -215,10 +216,56 @@ test.each([
   expect(response.headers.get("Content-Security-Policy")).toContain("strict-dynamic");
   expect(response.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
   expect(response.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
 });
 
 test("non-DEV/default proxy preserves Console security even on the unused FieldOps path", async () => {
   await consoleConfig(false);
   const response = proxy(new NextRequest("https://console.example/fieldops/"));
   expect(response.headers.get("Content-Security-Policy")).toContain("strict-dynamic");
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
 });
+
+test("Portal config omits only the global referrer policy on /delivery-signing", async () => {
+  let loadPortalConfig!: (phase: string, context: object) => Promise<NextConfig & { headers(): Promise<Header[]> }>;
+  jest.isolateModules(() => { loadPortalConfig = require("../../../apps/portal/next.config.js"); });
+  const config = await loadPortalConfig(PHASE_PRODUCTION_BUILD, {});
+  const { buildCustomRoute } = require("next/dist/lib/build-custom-route");
+  const { buildStaticSecurityHeaders } = require("../../../apps/shared/security-headers");
+  const { headers } = await loadCustomRoutes({ ...config, basePath: "", assetPrefix: "", trailingSlash: false, experimental: {} });
+  const headersFor = (pathname: string) => Object.fromEntries(headers.flatMap((rule) =>
+    new RegExp(buildCustomRoute("header", rule).regex).test(pathname)
+      ? rule.headers.map(({ key, value }) => [key, value])
+      : []
+  ));
+  const defaultHeaders: Header["headers"] = buildStaticSecurityHeaders();
+  const defaults = Object.fromEntries(defaultHeaders.map(({ key, value }) => [key, value]));
+  const { "Referrer-Policy": referrerPolicy, ...signingHeaders } = defaults;
+  expect(referrerPolicy).toBe("strict-origin-when-cross-origin");
+
+  expect(headersFor("/delivery-signing")).toEqual(signingHeaders);
+  expect(headersFor("/delivery-signing/")).toEqual(signingHeaders);
+  for (const pathname of ["/", "/shipments", "/delivery-signing-other", "/delivery-signing/subpath"]) {
+    expect(headersFor(pathname)).toEqual(defaults);
+  }
+});
+
+test.each(["/delivery-signing", "/delivery-signing/", "/delivery-signing?token=1"])(
+  "Portal proxy leaves delivery-signing headers to its route handler for %s",
+  (pathname) => {
+    const response = portalProxy(new NextRequest(`https://portal.example${pathname}`));
+    expect(response.headers.has("Content-Security-Policy")).toBe(false);
+    expect(response.headers.has("Referrer-Policy")).toBe(false);
+    expect(response.headers.has("x-nonce")).toBe(false);
+  },
+);
+
+test.each(["/", "/shipments", "/labels", "/delivery-signing-other"])(
+  "Portal proxy enforces CSP, referrer policy, and no-store caching for %s",
+  (pathname) => {
+    const response = portalProxy(new NextRequest(`https://portal.example${pathname}`));
+    expect(response.headers.get("Content-Security-Policy")).toContain("strict-dynamic");
+    expect(response.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  },
+);

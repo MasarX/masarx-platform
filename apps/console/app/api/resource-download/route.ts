@@ -11,6 +11,11 @@ import {
   MAX_RESOURCE_DOWNLOAD_BATCH,
 } from "../../../../shared/resource-download";
 
+const DOWNLOAD_RESPONSE_HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+} as const;
+
 export async function GET(request: NextRequest) {
   const requestId = getRequestIdFromHeaders(request);
   const resource = request.nextUrl.searchParams.get("resource");
@@ -28,7 +33,8 @@ export async function GET(request: NextRequest) {
     return jsonResponseWithRequestId(
       { error: "Missing resource or id." },
       400,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
 
@@ -36,7 +42,8 @@ export async function GET(request: NextRequest) {
     return jsonResponseWithRequestId(
       { error: `Select at most ${MAX_RESOURCE_DOWNLOAD_BATCH} resources per download.` },
       400,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
 
@@ -45,7 +52,8 @@ export async function GET(request: NextRequest) {
     return jsonResponseWithRequestId(
       { error: trustedRequest.message, code: trustedRequest.code },
       trustedRequest.status,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
 
@@ -55,7 +63,8 @@ export async function GET(request: NextRequest) {
     return jsonResponseWithRequestId(
       { error: "Unauthorized." },
       401,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
 
@@ -73,7 +82,9 @@ export async function GET(request: NextRequest) {
       requestResourceDownload: requestUiResourceDownload,
     });
 
-    return jsonResponseWithRequestId(payload, payload.status, requestId);
+    return jsonResponseWithRequestId(payload, payload.status, requestId, {
+      headers: DOWNLOAD_RESPONSE_HEADERS,
+    });
   }
 
   const [firstId] = resolvedIds;
@@ -81,7 +92,8 @@ export async function GET(request: NextRequest) {
     return jsonResponseWithRequestId(
       { error: "Missing id." },
       400,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
   let result;
@@ -100,14 +112,16 @@ export async function GET(request: NextRequest) {
           error instanceof Error ? error.message : "Download request failed.",
       },
       500,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
   if (!result.ok) {
     return jsonResponseWithRequestId(
       { error: result.error },
       result.status,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
   if (!result.url) {
@@ -116,9 +130,10 @@ export async function GET(request: NextRequest) {
         error: "Download request returned no url.",
       },
       500,
-      requestId
+      requestId,
+      { headers: DOWNLOAD_RESPONSE_HEADERS }
     );
   }
 
-  return redirectWithRequestId(result.url, requestId, 302);
+  return redirectWithRequestId(result.url, requestId, 302, DOWNLOAD_RESPONSE_HEADERS);
 }

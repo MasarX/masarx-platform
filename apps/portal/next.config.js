@@ -73,8 +73,13 @@ const nextConfig = {
       }] : []),
       {
         source: "/:path*",
-        headers: securityHeaders
-      }
+        headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
+      },
+      {
+        // The delivery signing handler sets Referrer-Policy: no-referrer on each response.
+        source: "/:path((?!delivery-signing/?$).*)",
+        headers: securityHeaders.filter(({ key }) => key === "Referrer-Policy"),
+      },
     ];
   }
 };

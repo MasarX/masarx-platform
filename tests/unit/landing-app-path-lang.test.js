@@ -1426,4 +1426,44 @@ describe('landing app language routing', () => {
       window.ResizeObserver = originalObserver;
     }
   });
+
+  test.each([
+    ['en', 'http://localhost/drivers/status/SECRET-DRIVER-TOKEN-123', '/drivers/status/'],
+    ['ar', 'http://localhost/ar/drivers/status/SECRET-DRIVER-TOKEN-456', '/ar/drivers/status/'],
+    ['en', 'http://localhost/drivers/status/?token=SECRET-QUERY-TOKEN&keep=1', '/drivers/status/?keep=1'],
+  ])('scrubs driver status token from URL and stores it only in sessionStorage (%s, %s)', async (lang, url, expectedPath) => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    try {
+      window.sessionStorage.clear();
+      loadLandingApp({
+        url,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        beforeLoad: () => {
+          window.localStorage.setItem('masarx_driver_status_token_v1', 'STALE-LOCAL-TOKEN');
+        },
+        extraHtml: [
+          '<section id="drivers">',
+          '<form data-driver-status-form><input name="status_token"><button type="submit">Check</button></form>',
+          '<p data-driver-status-lookup></p>',
+          '</section>',
+        ].join(''),
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(`${window.location.pathname}${window.location.search}`).toBe(expectedPath);
+      expect(window.location.href).not.toContain('SECRET-');
+      expect(window.localStorage.getItem('masarx_driver_status_token_v1')).toBeNull();
+      expect(window.sessionStorage.getItem('masarx_driver_status_token_v1')).toMatch(/^SECRET-/);
+    } finally {
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      window.sessionStorage.clear();
+    }
+  });
 });

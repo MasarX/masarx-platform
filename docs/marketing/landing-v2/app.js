@@ -1106,7 +1106,8 @@
     const normalized = String(token || '').trim();
     if (!normalized) return;
     try {
-      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, normalized);
+      writeStorageValue('sessionStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, normalized);
+      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
     } catch {
       // ignore
     }
@@ -1129,10 +1130,35 @@
 
   function hydrateDriverStatusToken() {
     try {
-      const saved = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
+      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
+      const saved = readStorageValue('sessionStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
       if (!saved || !driverStatusForm) return;
       const input = driverStatusForm.querySelector('input[name="status_token"]');
       if (input && !input.value) input.value = saved;
+    } catch {
+      // ignore
+    }
+  }
+
+  function scrubDriverStatusTokenFromUrl() {
+    try {
+      const nextUrl = new URL(window.location.href);
+      const relativePath = resolveLocalizedContentPath(nextUrl.pathname || '/', pathLang);
+      let changed = false;
+
+      if (relativePath.startsWith('/drivers/status/')) {
+        nextUrl.pathname = `${buildLangPath(pathLang)}drivers/status/`;
+        changed = true;
+      }
+      if (nextUrl.searchParams.has('token')) {
+        nextUrl.searchParams.delete('token');
+        changed = true;
+      }
+      if (changed && window.history && typeof window.history.replaceState === 'function') {
+        const search = nextUrl.searchParams.toString();
+        const cleanUrl = `${nextUrl.pathname}${search ? `?${search}` : ''}${nextUrl.hash}`;
+        window.history.replaceState(window.history.state, '', cleanUrl);
+      }
     } catch {
       // ignore
     }
@@ -1187,6 +1213,7 @@
     const token = String(driverRoute.token || '').trim();
     if (!input || !token) return;
 
+    scrubDriverStatusTokenFromUrl();
     input.value = token;
     persistDriverStatusToken(token);
     await submitDriverStatusLookup();

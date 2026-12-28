@@ -256,6 +256,10 @@ test('rejects an invalid Worker deployment ID before calling the provider', asyn
 test('rejects requests from a different origin before fetching assets', async () => {
   const response = await worker.fetch(new Request('https://other.example.test/'), env);
   expect(response.status).toBe(404);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  for (const { key, value } of buildStaticSecurityHeaders()) {
+    expect(response.headers.get(key)).toBe(value);
+  }
   expect(env.ASSETS.fetch).not.toHaveBeenCalled();
 });
 
@@ -263,6 +267,10 @@ test('advertises the allowed methods without fetching assets for other methods',
   const response = await worker.fetch(new Request(origin, { method: 'POST' }), env);
   expect(response.status).toBe(405);
   expect(response.headers.get('Allow')).toBe('GET, HEAD');
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  for (const { key, value } of buildStaticSecurityHeaders()) {
+    expect(response.headers.get(key)).toBe(value);
+  }
   expect(env.ASSETS.fetch).not.toHaveBeenCalled();
 });
 

@@ -55,7 +55,16 @@ for (const env of ["dev", "stg", "prod"]) {
       const expected = env === "dev";
       const headers = read("_headers");
       assert.equal(headers.includes("  X-Robots-Tag: noindex, nofollow\n"), expected);
-      assert.match(headers, /Content-Security-Policy:/);
+      assert.match(headers, /Content-Security-Policy:[^\n]*form-action 'self'/);
+      for (const route of ["/track", "/track/*", "/ar/track", "/ar/track/*"]) {
+        assert.match(headers, new RegExp(`^${route.replaceAll("*", "\\*")}\\n  Referrer-Policy: no-referrer$`, "m"));
+      }
+      for (const route of ["/drivers/status/*", "/ar/drivers/status/*"]) {
+        assert.match(
+          headers,
+          new RegExp(`^${route.replaceAll("*", "\\*")}\\n  Referrer-Policy: no-referrer\\n  Cache-Control: no-store$`, "m"),
+        );
+      }
       for (const [prefix, notice] of [
         ["", "Test environment: do not enter real personal data."],
         ["ar/", "بيئة اختبار: لا تُدخل بيانات شخصية حقيقية."],

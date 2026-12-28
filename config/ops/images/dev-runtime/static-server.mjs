@@ -36,13 +36,19 @@ function assetPath(root, pathname) {
   return statSync(target, { throwIfNoEntry: false })?.isDirectory() ? resolve(target, 'index.html') : target;
 }
 
+function matchesHeaderPattern(pattern, pathname) {
+  if (pattern === '/*') return true;
+  if (pattern.startsWith('/*.')) return pathname.endsWith(pattern.slice(2));
+  if (pattern.endsWith('/*')) return pathname.startsWith(pattern.slice(0, -1));
+  return pattern === pathname;
+}
+
 function landingHeaders(root, pathname) {
   const policies = readFileSync(resolve(root, '_headers'), 'utf8').trim().split(/\r?\n\r?\n/);
   const headers = new Headers();
   for (const policy of policies) {
     const [pattern, ...entries] = policy.split(/\r?\n/);
-    if (pattern === '/*' || (pattern === '/brand/*' && pathname.startsWith('/brand/'))
-      || (['/*.js', '/*.css'].includes(pattern) && pathname.endsWith(pattern.slice(2)))) {
+    if (matchesHeaderPattern(pattern, pathname)) {
       for (const entry of entries) {
         const colon = entry.indexOf(':');
         headers.set(entry.slice(0, colon).trim(), entry.slice(colon + 1).trim());

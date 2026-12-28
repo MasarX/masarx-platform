@@ -33,6 +33,7 @@ export function createSecurityMiddleware(supabaseUrl?: string) {
     headers.forEach(({ key, value }) => {
       response.headers.set(key, value);
     });
+    response.headers.set("Cache-Control", "no-store");
     response.headers.set("x-nonce", nonce);
     return response;
   };
