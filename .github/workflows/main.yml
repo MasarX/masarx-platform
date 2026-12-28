@@ -5708,7 +5708,6 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_BUNDLE_DIGEST: ${{ needs.build-bundle.outputs.digest }}
         working-directory: release
         run: |
           set -euo pipefail
@@ -6122,7 +6121,7 @@ jobs:
         run: node scripts/ci-hosted/stg-journeys.mjs
 
   stg-summary:
-    needs: [admit, stg-admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys]
+    needs: [admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys]
     if: >-
       ${{ always() && needs.admit.outputs.lane == 'train' &&
       needs.stg-database.result != 'skipped' }}

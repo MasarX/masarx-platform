@@ -9,7 +9,7 @@ const { parse } = require('yaml');
 const repo = resolve(__dirname, '../../..');
 const imageDir = join(repo, 'config/ops/images/dev-runtime');
 const commit = 'a'.repeat(40);
-const mainRef = 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main';
+const nightlyRef = 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main';
 const next = 'b'.repeat(40);
 const sha256 = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
 const image = name => readFileSync(join(imageDir, name), 'utf8');
@@ -33,38 +33,53 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-test('only the protected main train can publish and reruns must repeat the gate', () => {
-  const workflow = parse(readFileSync(join(repo, '.github/workflows/main.yml'), 'utf8'));
-  const { 'dev-image-gate': gate, 'build-container-image': buildImage, 'publish-dev-images': publish } = workflow.jobs;
-  for (const text of ["needs.admit.outputs.lane == 'train'", "needs.main-gate.result == 'success'",
-    "github.repository == 'MasarX/masarx-platform'", "github.ref == 'refs/heads/main' && github.ref_protected"]) {
-    expect(gate.if).toContain(text);
-  }
-  expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
-  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh');
-  expect(buildImage).toMatchObject({
-    name: 'Build and archive immutable container images',
-    needs: ['admit', 'main-gate', 'dev-image-gate'],
-    environment: 'dev-container-images',
-    permissions: { contents: 'read', packages: 'write' },
+test('only protected main Nightly or main delivery train can publish and reruns must repeat the gate', () => {
+  const workflow = parse(readFileSync(join(repo, '.github/workflows/dev-container-images.yml'), 'utf8'));
+  expect(workflow.on).toEqual({
+    workflow_call: {
+      inputs: {
+        expected_sha: {
+          description: 'Optional first-parent main commit SHA selected by main.yml',
+          type: 'string',
+          required: false,
+        },
+      },
+      outputs: {
+        manifest_artifact_id: {
+          description: 'Artifact ID for the signed image manifest',
+          value: '${{ jobs.publish.outputs.manifest_artifact_id }}',
+        },
+        manifest_sha256: {
+          description: 'SHA-256 for the signed image manifest',
+          value: '${{ jobs.publish.outputs.manifest_sha256 }}',
+        },
+      },
+    },
+    workflow_dispatch: null,
   });
-  expect(buildImage.if).toContain("needs.main-gate.result == 'success'");
-  expect(buildImage.if).toContain("needs.dev-image-gate.result == 'success'");
-  const build = buildImage.steps.find(step => step.run?.includes('config/ops/images/dev-runtime/publish.sh'));
+  expect(workflow.permissions).toEqual({});
+  const { 'ci-gate': gate, publish } = workflow.jobs;
+  expect(gate.if).toContain("github.repository == 'MasarX/masarx-platform'");
+  expect(gate.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
+  expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
+  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$EXPECTED_SHA" gh');
+  expect(publish).toMatchObject({
+    name: 'publish / Image digest manifest',
+    needs: 'ci-gate',
+    environment: 'dev-container-images',
+    permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
+  });
+  expect(publish.if.trim()).toBe(
+    "${{ (github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) || "
+    + "github.workflow_ref == format('{0}/.github/workflows/main.yml@refs/heads/main', github.repository)) && "
+    + "needs.ci-gate.outputs.attempt == github.run_attempt }}",
+  );
+  const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
   expect(build.env.MASARX_ENABLE_GHCR_BUILDCACHE).toBe("${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}");
   for (const name of ['DEV_RUNTIME_BROWSER_PROFILE', 'DEV_RUNTIME_TURNSTILE_SITE_KEY']) {
     expect(build.env[name]).toBe('${{ secrets.' + name + ' }}');
     expect(image('publish.sh')).toContain('process.env.' + name);
   }
-  expect(publish).toMatchObject({
-    name: 'publish / Image digest manifest',
-    needs: ['admit', 'dev-image-gate', 'build-bundle', 'verify-dev-bundle'],
-    environment: 'dev-container-images',
-    permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
-  });
-  expect(publish.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.dev-image-gate.result == 'success' && "
-    + "needs.build-bundle.result == 'success' && needs.verify-dev-bundle.result == 'success' && "
-    + 'needs.dev-image-gate.outputs.attempt == github.run_attempt }}');
   const actions = [gate, publish].flatMap(job => job.steps).filter(step => step.uses);
   for (const { uses } of actions) expect(uses).toMatch(/@[0-9a-f]{40}$/);
   expect(actions.filter(step => step.uses.startsWith('actions/attest-build-provenance@')).map(step => step.with))
@@ -349,8 +364,8 @@ test('manifest contains exactly the release identity, seven digest references an
     kong: 'gateway.example.test', landing: 'landing.example.test', portal: 'portal.example.test' };
   const profile = JSON.stringify({ hosts: Object.fromEntries(Object.entries(hosts).reverse()), anon_key: key });
   const env = { GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-    GITHUB_REF_PROTECTED: 'true', GITHUB_WORKFLOW_REF: mainRef,
-    GITHUB_EVENT_NAME: 'push', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
+    GITHUB_REF_PROTECTED: 'true', GITHUB_WORKFLOW_REF: nightlyRef,
+    GITHUB_EVENT_NAME: 'schedule', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
   const digest = sha256('synthetic image');
   const digests = Object.fromEntries(products.map(name => [name, digest]));
   const args = { env, digests, profile, edgeInventory: inventoryBytes };
@@ -387,8 +402,8 @@ test('manifest contains exactly the release identity, seven digest references an
   };
   expect(makeManifest({ ...args, env: mainTrainDispatch })).toEqual(manifest);
   for (const overrides of [
-    { GITHUB_EVENT_NAME: 'schedule' }, { GITHUB_REF_PROTECTED: 'false' },
-    { GITHUB_WORKFLOW_REF: mainRef.replace('main.yml', 'scheduled-security-health.yml') },
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REF_PROTECTED: 'false' },
+    { GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') },
     { GITHUB_REF: 'refs/heads/MAIN' }, { GITHUB_REPOSITORY: 'fork/masarx-platform' },
   ]) expect(() => makeManifest({ ...args, env: { ...manual, ...overrides } })).toThrow(/identity/);
   expect(() => makeManifest({ ...args, env: { ...env, GITHUB_RUN_ATTEMPT: '01' } })).toThrow(/identity/);
@@ -453,26 +468,26 @@ const consoleCacheTo = ['--cache-to', 'type=registry,ref=ghcr.io/masarx/masarx-p
 
 const unsetCache = {
   GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-  GITHUB_WORKFLOW_REF: mainRef,
-  GITHUB_EVENT_NAME: 'push',
+  GITHUB_WORKFLOW_REF: nightlyRef,
+  GITHUB_EVENT_NAME: 'schedule',
   GITHUB_REF: 'refs/heads/main',
   GITHUB_REF_PROTECTED: 'true',
 };
-const mainCache = { ...unsetCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'true' };
+const nightlyCache = { ...unsetCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'true' };
 
 test.each([
   ['unset cache flag', unsetCache, []],
-  ['disabled cache', { ...mainCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'false' }, []],
-  ['non-boolean cache flag', { ...mainCache, MASARX_ENABLE_GHCR_BUILDCACHE: '1' }, []],
-  ['main push', mainCache, [...consoleCacheFrom, ...consoleCacheTo]],
-  ['manual main deploy', { ...mainCache, GITHUB_EVENT_NAME: 'workflow_dispatch' }, [...consoleCacheFrom, ...consoleCacheTo]],
-  ['another workflow', { ...mainCache, GITHUB_EVENT_NAME: 'workflow_dispatch',
-    GITHUB_WORKFLOW_REF: mainRef.replace('main.yml', 'scheduled-security-health.yml') }, consoleCacheFrom],
-  ['schedule', { ...mainCache, GITHUB_EVENT_NAME: 'schedule' }, consoleCacheFrom],
-  ['pull request', { ...mainCache, GITHUB_EVENT_NAME: 'pull_request' }, consoleCacheFrom],
-  ['unprotected main', { ...mainCache, GITHUB_REF_PROTECTED: 'false' }, consoleCacheFrom],
-  ['feature branch', { ...mainCache, GITHUB_REF: 'refs/heads/feat/test' }, consoleCacheFrom],
-  ['fork', { ...mainCache, GITHUB_REPOSITORY: 'fork/masarx-platform' }, consoleCacheFrom],
+  ['disabled cache', { ...nightlyCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'false' }, []],
+  ['non-boolean cache flag', { ...nightlyCache, MASARX_ENABLE_GHCR_BUILDCACHE: '1' }, []],
+  ['scheduled main', nightlyCache, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['manual Nightly', { ...nightlyCache, GITHUB_EVENT_NAME: 'workflow_dispatch' }, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['direct dispatch', { ...nightlyCache, GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') }, consoleCacheFrom],
+  ['push', { ...nightlyCache, GITHUB_EVENT_NAME: 'push' }, consoleCacheFrom],
+  ['pull request', { ...nightlyCache, GITHUB_EVENT_NAME: 'pull_request' }, consoleCacheFrom],
+  ['unprotected main', { ...nightlyCache, GITHUB_REF_PROTECTED: 'false' }, consoleCacheFrom],
+  ['feature branch', { ...nightlyCache, GITHUB_REF: 'refs/heads/feat/test' }, consoleCacheFrom],
+  ['fork', { ...nightlyCache, GITHUB_REPOSITORY: 'fork/masarx-platform' }, consoleCacheFrom],
 ])('publish.sh BuildKit registry cache args for %s', (_label, envOverrides, expectedArgs) => {
   const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
   const env = { ...process.env, BASH_ENV: '', ...envOverrides };

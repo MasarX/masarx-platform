@@ -73,7 +73,7 @@ test('self-gate fails closed when base selector crashes or git history is unavai
   }
 });
 
-test('self-gate enables all checks on non-PR events except the selective main push', () => {
+test('self-gate enables all checks on non-PR events (merge_group, schedule)', () => {
   for (const event of ['merge_group', 'schedule', 'workflow_dispatch']) {
     const res = evaluateSelfGate({ event });
     assert.equal(res.unit, 'true', event);
@@ -81,58 +81,6 @@ test('self-gate enables all checks on non-PR events except the selective main pu
     assert.equal(res.typecheck, 'true', event);
     assert.equal(res.console_v2_vitest, 'true', event);
     assert.equal(res.tia_mode, 'full', event);
-  }
-});
-
-test('main push skips pure unit execution for workflow and CI configuration changes', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-push-ci-'));
-  try {
-    const git = setupRepo(tmp);
-    fs.mkdirSync(path.join(tmp, '.github/workflows'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'config/ci'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, '.github/workflows/main.yml'), 'name: main\n');
-    fs.writeFileSync(path.join(tmp, 'config/ci/example.json'), '{}\n');
-    git(['add', '-A']);
-    git(['commit', '-q', '-m', 'workflow-only change']);
-
-    const res = evaluateSelfGate({ cwd: tmp, event: 'push', runnerTemp: tmp, withTia: true });
-    assert.equal(res.source, 'trusted_current_selector_ci_only');
-    assert.equal(res.unit, 'false');
-    assert.equal(res.ui, 'true');
-    assert.equal(res.console_v2_vitest, 'true');
-    assert.equal(res.tia_mode, 'full');
-    assert.equal(res.affected_unit_tests, '');
-    assert.equal(res.ui, 'true');
-    assert.equal(res.console_v2_vitest, 'true');
-    assert.equal(res.typecheck, 'true');
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
-
-test('main push selects affected unit tests for source changes', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-push-source-'));
-  try {
-    const git = setupRepo(tmp);
-    fs.mkdirSync(path.join(tmp, 'scripts/utils'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'tests/unit'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'scripts/utils/calc.js'), 'module.exports = 1;\n');
-    fs.writeFileSync(path.join(tmp, 'tests/unit/calc.test.js'), "require('../../scripts/utils/calc.js');\n");
-    git(['add', '-A']);
-    git(['commit', '-q', '-m', 'source base']);
-    fs.writeFileSync(path.join(tmp, 'scripts/utils/calc.js'), 'module.exports = 2;\n');
-    git(['add', '-A']);
-    git(['commit', '-q', '-m', 'source change']);
-
-    const res = evaluateSelfGate({ cwd: tmp, event: 'push', runnerTemp: tmp, withTia: true });
-    assert.equal(res.source, 'trusted_current_selector');
-    assert.equal(res.unit, 'true');
-    assert.equal(res.ui, 'true');
-    assert.equal(res.console_v2_vitest, 'true');
-    assert.equal(res.tia_mode, 'tia');
-    assert.equal(res.affected_unit_tests, 'tests/unit/calc.test.js');
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

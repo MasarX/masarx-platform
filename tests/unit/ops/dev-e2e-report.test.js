@@ -12,7 +12,7 @@ const { specs: journeySpecs, describeCase } = require('../../../scripts/ci-hoste
 
 const root = resolve(__dirname, '../../..');
 const workflowsDir = '.github/workflows';
-const workflowPath = `${workflowsDir}/main.yml`;
+const workflowPath = `${workflowsDir}/deploy.yml`;
 const read = file => readFileSync(join(root, file), 'utf8');
 const source = read(workflowPath);
 const workflow = parse(source);
@@ -51,12 +51,12 @@ test.each([
   }
 });
 
-test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
-  expect(job.needs).toEqual(['admit', 'console', 'portal']);
-  expect(job['continue-on-error']).toBe(true);
-  expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.console.result == 'success' && needs.portal.result == 'success' }}");
+test('DEV browser report fails closed and depends on both deploy jobs on main', () => {
+  expect(job.needs).toEqual(['console', 'portal']);
+  expect(job['continue-on-error']).toBeUndefined();
+  expect(job.if).toBe("success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
   expect(job.steps[0].with).toMatchObject({
-    ref: '${{ github.sha }}',
+    ref: '${{ inputs.expected_sha || github.sha }}',
     'persist-credentials': false,
   });
   expect(workflow.jobs.summary.needs).not.toContain('e2e-report');
@@ -95,7 +95,7 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
   expect(credentialSteps.map(step => step.name)).toEqual([
     'Require scoped DEV preview access', 'Verify and open the two DEV preview sessions',
   ]);
-  for (const name of job.needs.filter(need => need !== 'admit')) {
+  for (const name of job.needs) {
     expect(workflow.jobs[name].outputs.served_build_marker).toBe('${{ steps.deploy.outputs.served_build_marker }}');
     expect(workflow.jobs[name].outputs.preview_origin).toBe('${{ steps.deploy.outputs.preview_origin }}');
     const deploy = workflow.jobs[name].steps.find(step => step.id === 'deploy');
@@ -513,7 +513,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+});
 
 test('normalizes fixed categories without exposing unknown error text', () => {
   const { describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
