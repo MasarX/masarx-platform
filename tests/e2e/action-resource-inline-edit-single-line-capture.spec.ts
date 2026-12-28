@@ -55,7 +55,6 @@ test.describe("inline edit single-line controls", () => {
 
   for (const config of appConfigs) {
     test(`${config.label} uses single-line inline edit controls`, async ({ page }) => {
-      test.setTimeout(300_000);
 
       const user = demoContext.users.find(
         (entry) => entry.scope_type === config.preferredScopeType

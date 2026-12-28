@@ -7,12 +7,15 @@ import { draftStatusName } from '@masarx/ui/label-designer/utils';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
+import { UpgradeNotice } from '@/components/UpgradeNotice';
 import { pushToast } from '@/components/toastStore';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
 import { fillNodes, resolveIntlLocale, useFmtList, useI18n } from '@/lib/i18n';
 import {
+  useArchiveLabelDesignDraft,
   useCreateLabelDesignDraft,
   useDeleteLabelDesignerAsset,
+  useLabelDesignDrafts,
   useLabelDesignerAssets,
   useLabelDesignerEffectiveConfig,
   useLabelDesignerFieldCatalog,
@@ -252,6 +255,8 @@ export function LabelDesignComposer({
   const fmtList = useFmtList();
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
+  const archiveDraft = useArchiveLabelDesignDraft();
+  const draftsQuery = useLabelDesignDrafts(scopeType, scopeId);
   const validateDraft = useValidateLabelDesignDraft();
   const publishDraft = usePublishLabelDesignDraft();
   const fieldCatalogQuery = useLabelDesignerFieldCatalog(scopeType, scopeId);
@@ -319,7 +324,11 @@ export function LabelDesignComposer({
       : undefined,
     { enabled: Boolean(selectedPreviewShipmentId) },
   );
-  const isBusy = createDraft.isPending || updateDraft.isPending || validateDraft.isPending || publishDraft.isPending || uploadAsset.isPending || deleteAsset.isPending || samplePayload.isPending || previewDraft.isPending;
+  // The list says so, not the opened copy: another design can go live while this one is open.
+  const outOfDate = Boolean(
+    canWrite && draftsQuery.data?.drafts.some((row) => row.id === currentDraft?.id && nonEmptyString(row.superseded_at)),
+  );
+  const isBusy = createDraft.isPending || updateDraft.isPending || archiveDraft.isPending || validateDraft.isPending || publishDraft.isPending || uploadAsset.isPending || deleteAsset.isPending || samplePayload.isPending || previewDraft.isPending;
   const hasLabelTypes = availableLabelTypes.length > 0;
   const canMutateDesign = canWrite && hasLabelTypes;
   const writeDeniedMessage = t('writeDenied');
@@ -495,7 +504,7 @@ export function LabelDesignComposer({
     }
   };
 
-  const saveDraft = async (): Promise<LabelDesignDraft | null> => {
+  const saveDraft = async ({ startNew = false } = {}): Promise<LabelDesignDraft | null> => {
     setError(null);
     if (!canWrite) {
       setError(writeDeniedMessage);
@@ -513,7 +522,7 @@ export function LabelDesignComposer({
       return null;
     }
 
-    const result = currentDraft?.status === 'draft'
+    const result = currentDraft?.status === 'draft' && !startNew
       ? await updateDraft.mutateAsync({
         draft_id: currentDraft.id,
         label_type: labelType,
@@ -541,6 +550,24 @@ export function LabelDesignComposer({
     setPublishedReadback(null);
     pushToast(t('draftSaved', { id: result.draft.id }), 'good');
     return result.draft;
+  };
+
+  /** A new draft counts as started now, so it may replace the design in use. The old draft goes only once it exists. */
+  const continueInNewDraft = async () => {
+    const old = currentDraft;
+    if (!old) return;
+    try {
+      const saved = await saveDraft({ startNew: true });
+      if (!saved) return;
+      const archived = await archiveDraft.mutateAsync({ draft_id: old.id, scopeType, scopeId });
+      if (!archived.ok) {
+        setError(describeDraftError(appT, archived.error));
+        return;
+      }
+      pushToast(appT('upgradeNotice.labelDrafts.continued'), 'good');
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   const submit = async () => {
@@ -748,6 +775,20 @@ export function LabelDesignComposer({
           ) : null}
         </div>
       ) : null}
+      <UpgradeNotice
+        affected={outOfDate ? 1 : 0}
+        title={appT('upgradeNotice.labelDrafts.open')}
+        why={appT('upgradeNotice.labelDrafts.why')}
+        testId="label-design-out-of-date"
+        action={
+          <Button
+            label={appT('upgradeNotice.labelDrafts.continue')}
+            size="sm"
+            disabled={isBusy || !canMutateDesign}
+            onClick={() => { void continueInNewDraft(); }}
+          />
+        }
+      />
       {!hasLabelTypes ? (
         <StateView
           kind="error"

@@ -41,7 +41,6 @@ async function openWorkflowConsole(
 
 test.describe("console workflow studio screenshots", () => {
   test("captures workflow templates and studio pages", async ({ page }) => {
-    test.setTimeout(300_000);
     const evidenceGroup = "ui-workflow-studio";
     const evidencePath = (...segments: string[]) =>
       resolveEvidencePath(evidenceGroup, ...segments);
@@ -234,7 +233,6 @@ test.describe("console workflow studio screenshots", () => {
   });
 
   test("captures workflow flow and builder controls", async ({ page }) => {
-    test.setTimeout(300_000);
     const evidencePath = (...segments: string[]) =>
       resolveEvidencePath("ui-workflow-studio", ...segments);
     const basePath = getConsoleBasePath();
