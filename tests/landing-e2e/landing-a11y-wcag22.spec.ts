@@ -20,6 +20,62 @@ const VARIANTS = [
 const WCAG22_AA_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const EVIDENCE_DIR = process.env.A11Y_EVIDENCE_DIR || join("test-results", "a11y-evidence");
 
+async function assertDevFormNoticeContrast(page: import("@playwright/test").Page) {
+  // Hosted Landing builds omit DEV-only notices. The assertion is active whenever
+  // the DEV markup exists, which keeps this matrix reusable against both builds.
+  if (!(await page.locator(".dev-form-notice").count())) return [];
+  return page.locator(".dev-form-notice").evaluateAll((elements) => {
+    const parseColor = (value: string) => {
+      const match = value.match(/^rgba?\(([^)]+)\)$/);
+      if (!match) return null;
+      const channels = match[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+      return [channels[0], channels[1], channels[2], channels[3] ?? 1] as const;
+    };
+    const composite = (foreground: readonly number[], background: readonly number[]) => {
+      const alpha = foreground[3] ?? 1;
+      return [0, 1, 2].map((index) => foreground[index] * alpha + background[index] * (1 - alpha));
+    };
+    const luminance = (rgb: readonly number[]) => {
+      const linear = rgb.map((channel) => {
+        const normalized = channel / 255;
+        return normalized <= 0.04045
+          ? normalized / 12.92
+          : ((normalized + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    };
+    const ratio = (foreground: readonly number[], background: readonly number[]) => {
+      const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+      return (values[0] + 0.05) / (values[1] + 0.05);
+    };
+
+    return elements.map((element) => {
+      const style = getComputedStyle(element);
+      const foreground = parseColor(style.color);
+      if (!foreground) throw new Error(`Unable to parse notice text color: ${style.color}`);
+      const backgrounds: number[][] = [];
+      let current: Element | null = element;
+      while (current) {
+        const background = parseColor(getComputedStyle(current).backgroundColor);
+        if (background && background[3] > 0) backgrounds.push(background);
+        current = current.parentElement;
+      }
+      let surface = [255, 255, 255];
+      for (let index = backgrounds.length - 1; index >= 0; index -= 1) {
+        surface = composite(backgrounds[index], surface);
+      }
+      return { id: element.id, ratio: ratio(foreground, surface) };
+    });
+  }).then((notices) => {
+    for (const notice of notices) {
+      if (notice.ratio < 4.5) {
+        throw new Error(`${notice.id || ".dev-form-notice"} on ${route} has ${notice.ratio.toFixed(2)}:1 contrast`);
+      }
+    }
+    return notices;
+  });
+}
+
 for (const variant of VARIANTS) {
   for (const target of PAGES) {
     test(`a11y wcag22 ${variant.id}: ${target.id}`, async ({ page }) => {
@@ -29,6 +85,13 @@ for (const variant of VARIANTS) {
       await expect(page.locator("html")).toHaveAttribute("lang", target.lang);
 
       const results = await new AxeBuilder({ page }).withTags(WCAG22_AA_TAGS).analyze();
+
+      await assertDevFormNoticeContrast(page);
+      const noticeContrastViolations = results.violations.filter(
+        (violation) => violation.id === "color-contrast"
+          && violation.nodes.some((node) => node.target.some((targetSelector) => targetSelector.includes("dev-form-notice"))),
+      );
+      expect(noticeContrastViolations, `dev form notice contrast violations on ${target.id} (${variant.id})`).toEqual([]);
 
       mkdirSync(EVIDENCE_DIR, { recursive: true });
       writeFileSync(
