@@ -1,29 +1,9 @@
--- Activate the authenticator requirement after the shared Console, Portal and
--- Console V2 enrollment flow landed. The flag remains an audited emergency
--- rollback control, but privileged sessions are fail-closed by default.
+-- Install the fail-closed predicate before activating the authenticator
+-- requirement. The activation check runs in a second transaction so a missing
+-- or duplicated flag cannot roll back this guard to the predecessor predicate.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
-DO $activate$
-DECLARE
-  changed integer;
-BEGIN
-  UPDATE public.feature_flags
-     SET enabled = true,
-         updated_at = now()
-   WHERE name = 'privileged_session_assurance'
-     AND scope_type = 'global'
-     AND scope_id IS NULL;
-  GET DIAGNOSTICS changed = ROW_COUNT;
-  IF changed <> 1 THEN
-    RAISE EXCEPTION 'privileged_session_assurance global flag is missing or duplicated';
-  END IF;
-END;
-$activate$;
-
--- A missing assurance flag is a configuration failure. It must not silently
--- restore privileged access. The explicit disabled row remains the audited
--- emergency rollback path.
 CREATE OR REPLACE FUNCTION request_guard.privileged_session_allowed_v1()
 RETURNS boolean
 LANGUAGE sql
@@ -58,5 +38,29 @@ AS $$
   END
   FROM request CROSS JOIN flag CROSS JOIN privileged;
 $$;
+
+COMMIT;
+
+-- Activate only after the fail-closed predicate is durable. The explicit
+-- disabled row remains the audited emergency rollback path.
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+
+DO $activate$
+DECLARE
+  changed integer;
+BEGIN
+  UPDATE public.feature_flags
+     SET enabled = true,
+         updated_at = now()
+   WHERE name = 'privileged_session_assurance'
+     AND scope_type = 'global'
+     AND scope_id IS NULL;
+  GET DIAGNOSTICS changed = ROW_COUNT;
+  IF changed <> 1 THEN
+    RAISE EXCEPTION 'privileged_session_assurance global flag is missing or duplicated';
+  END IF;
+END;
+$activate$;
 
 COMMIT;
