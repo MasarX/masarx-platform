@@ -1,7 +1,7 @@
 -- pgTAP: canonical Auth audit ingestion and redacted tenant/actor context.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(17);
+SELECT plan(16);
 
 CREATE TEMP TABLE auth_audit_fx AS
 SELECT gen_random_uuid() AS organization_id, gen_random_uuid() AS user_id;
@@ -13,9 +13,6 @@ FROM auth_audit_fx;
 
 SELECT ok(to_regprocedure('public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)') IS NOT NULL,
   'canonical Auth audit function exists');
-SELECT ok(to_regclass('auth.audit_log_entries') IS NULL OR EXISTS (
-  SELECT 1 FROM pg_trigger WHERE tgrelid = 'auth.audit_log_entries'::regclass AND tgname = 'audit_auth_log_entry_capture'
-), 'Auth audit log trigger is installed when the Auth table exists');
 SELECT ok(NOT has_function_privilege('anon', 'public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)', 'EXECUTE'),
   'anonymous callers cannot emit Auth audit events');
 SELECT ok(NOT has_function_privilege('authenticated', 'public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)', 'EXECUTE'),

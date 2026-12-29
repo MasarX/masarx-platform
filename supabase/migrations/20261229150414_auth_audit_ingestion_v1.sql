@@ -194,6 +194,10 @@ REVOKE ALL ON FUNCTION api.record_auth_audit_event_v1(JSONB, UUID, UUID, TIMESTA
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION api.record_auth_audit_event_v1(JSONB, UUID, UUID, TIMESTAMPTZ, INET) TO service_role;
 
+-- Supabase Auth owns auth.audit_log_entries. Auth webhooks and Edge callers submit
+-- those records through the service-only boundary above instead of installing a
+-- trigger on the managed relation. The application-owned users projection keeps
+-- its transition capture here.
 CREATE OR REPLACE FUNCTION public.audit_auth_user_transition_capture_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -213,43 +217,9 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.audit_auth_user_transition_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
-DROP TRIGGER IF EXISTS audit_auth_user_transition_capture ON public.users;
 CREATE TRIGGER audit_auth_user_transition_capture
   AFTER UPDATE OF status, last_login_at ON public.users
   FOR EACH ROW EXECUTE FUNCTION public.audit_auth_user_transition_capture_v1();
-
-CREATE OR REPLACE FUNCTION public.audit_auth_log_entry_capture_v1()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
-DECLARE
-  v_row JSONB := to_jsonb(NEW);
-  v_payload JSONB := COALESCE(v_row->'payload', v_row->'msg', v_row);
-BEGIN
-  PERFORM public.record_auth_audit_event_v1(
-    v_payload,
-    NULL,
-    NULL,
-    NULLIF(v_row->>'created_at', '')::timestamptz,
-    NULLIF(v_row->>'ip_address', '')::inet
-  );
-  RETURN NEW;
-END;
-$function$;
-REVOKE ALL ON FUNCTION public.audit_auth_log_entry_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
-
-DO $do$
-BEGIN
-  IF to_regclass('auth.audit_log_entries') IS NOT NULL THEN
-    DROP TRIGGER IF EXISTS audit_auth_log_entry_capture ON auth.audit_log_entries;
-    CREATE TRIGGER audit_auth_log_entry_capture
-      AFTER INSERT ON auth.audit_log_entries
-      FOR EACH ROW EXECUTE FUNCTION public.audit_auth_log_entry_capture_v1();
-  END IF;
-END;
-$do$;
 
 SELECT pg_advisory_unlock(hashtext('20261229150414_auth_audit_ingestion_v1'));
 COMMIT;
