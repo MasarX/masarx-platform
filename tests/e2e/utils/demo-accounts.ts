@@ -180,8 +180,8 @@ function waitForRetryDelay(ms: number, signal?: AbortSignal) {
     };
     timeoutSignal.addEventListener("abort", onTimeout, { once: true });
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (timeoutSignal.aborted) onTimeout();
     if (signal?.aborted) onAbort();
+    else if (timeoutSignal.aborted) onTimeout();
   });
 }
 
