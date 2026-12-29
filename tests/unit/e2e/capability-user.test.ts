@@ -135,6 +135,45 @@ describe("resolveUserByCapability", () => {
     pending.get(users[2]!.email)!.resolve({ me: { capabilities: [] } });
   });
 
+  test("returns a later capability denial without waiting for earlier probes", async () => {
+    const users: FixtureUser[] = [
+      { email: "slow-admin@example.invalid" },
+      { email: "slow-operator@example.invalid" },
+      { email: "reader@example.invalid" },
+    ];
+    const pending = new Map<
+      string,
+      { resolve: (value: { me: { capabilities: string[] } }) => void }
+    >();
+    const signals = new Map<string, AbortSignal>();
+
+    const resultPromise = resolveUserByCapability({
+      users,
+      capability: "settings.request",
+      wantsCapability: false,
+      maxConcurrent: 3,
+      fetchContext: (user, signal) => {
+        signals.set(user.email, signal);
+        return new Promise((resolve) => {
+          pending.set(user.email, { resolve });
+        });
+      },
+    });
+    await Promise.resolve();
+
+    pending.get(users[2]!.email)!.resolve({ me: { capabilities: [] } });
+
+    await expect(resultPromise).resolves.toMatchObject({ user: users[2] });
+    expect(signals.get(users[0]!.email)?.aborted).toBe(true);
+    expect(signals.get(users[1]!.email)?.aborted).toBe(true);
+    pending.get(users[0]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+    pending.get(users[1]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+  });
+
   test("times out a hung earlier fixture before selecting a later match", async () => {
     jest.useFakeTimers();
     try {

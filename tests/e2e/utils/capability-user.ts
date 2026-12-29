@@ -21,6 +21,16 @@ type CapabilityLookupHandle<TContext> = {
   cancel: () => void;
 };
 
+function hasRequestedCapability<TContext extends CapabilityContext>(
+  context: TContext,
+  capability: string,
+) {
+  const capabilities = Array.isArray(context?.me?.capabilities)
+    ? context.me.capabilities
+    : [];
+  return hasCapability(resolveCapabilitySet(capabilities), capability);
+}
+
 function resolveLookupTimeoutMs(value: number | undefined) {
   if (Number.isFinite(value) && value !== undefined && value > 0) return value;
   const configured = Number.parseInt(
@@ -95,9 +105,10 @@ function fetchContextWithTimeout<TUser, TContext>(
 /**
  * Resolves the first user with the requested capability without serially probing every fixture.
  *
- * Lookups run in a small bounded pool, but fixture order remains authoritative. Once every earlier
- * lookup has settled, a matching user can be returned without waiting for later roles. This keeps
- * disposable Supabase auth from being saturated by every fixture role at once.
+ * Lookups run in a small bounded pool. Positive-capability lookups preserve fixture order so the
+ * first eligible role remains authoritative. Negative-capability lookups return the first confirmed
+ * denial because any user without the capability satisfies that contract. Both paths cancel
+ * unused probes so disposable Supabase auth is not saturated by every fixture role at once.
  */
 export async function resolveUserByCapability<
   TUser,
@@ -144,11 +155,8 @@ export async function resolveUserByCapability<
             }
             continue;
           }
-          const capabilities = Array.isArray(result.context?.me?.capabilities)
-            ? result.context.me.capabilities
-            : [];
-          const capabilityAllowed = hasCapability(
-            resolveCapabilitySet(capabilities),
+          const capabilityAllowed = hasRequestedCapability(
+            result.context,
             params.capability,
           );
           if (capabilityAllowed === params.wantsCapability) {
@@ -187,7 +195,22 @@ export async function resolveUserByCapability<
             (context) => {
               pendingLookups.delete(lookup.cancel);
               active -= 1;
-              results[index] = { user, ok: true, context };
+              const result = { user, ok: true as const, context };
+              results[index] = result;
+              // A negative-capability lookup only needs one confirmed denial. Waiting for
+              // earlier ordered probes defeats the purpose of the bounded pool when those
+              // probes are slow or unavailable, and keeps the caller from reaching its UI
+              // assertion before the test budget expires.
+              if (
+                !settled &&
+                !params.wantsCapability &&
+                !hasRequestedCapability(context, params.capability)
+              ) {
+                settled = true;
+                cancelPendingLookups();
+                resolve({ user, context });
+                return;
+              }
               inspect();
               startAvailableLookups();
             },
