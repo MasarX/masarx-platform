@@ -445,11 +445,32 @@ export function createUiClientFromSupabase(
         { p_list_key: listKey },
         requestOptions,
       ),
-    saveView: (listKey: string, change: UiSavedViewChange) =>
-      rpc<UiSavedView>("ui_save_view_v1", { p_args: { list_key: listKey, ...change } }),
-    deleteView: (viewId: string) => rpc<{ deleted: boolean }>("ui_delete_view_v1", { p_view_id: viewId }),
-    setDefaultView: (listKey: string, viewId: string | null) =>
-      rpc<{ ok: boolean }>("ui_set_default_view_v1", { p_list_key: listKey, p_view_id: viewId }),
+    saveView: (
+      listKey: string,
+      change: UiSavedViewChange,
+      requestOptions?: UiRequestOptions,
+    ) =>
+      rpc<UiSavedView>(
+        "ui_save_view_v1",
+        { p_args: { list_key: listKey, ...change } },
+        requestOptions,
+      ),
+    deleteView: (viewId: string, requestOptions?: UiRequestOptions) =>
+      rpc<{ deleted: boolean }>(
+        "ui_delete_view_v1",
+        { p_view_id: viewId },
+        requestOptions,
+      ),
+    setDefaultView: (
+      listKey: string,
+      viewId: string | null,
+      requestOptions?: UiRequestOptions,
+    ) =>
+      rpc<{ ok: boolean }>(
+        "ui_set_default_view_v1",
+        { p_list_key: listKey, p_view_id: viewId },
+        requestOptions,
+      ),
     listResource: (
       resource: string,
       filters?: Record<string, unknown>,

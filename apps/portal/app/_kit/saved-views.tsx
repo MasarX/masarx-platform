@@ -126,10 +126,23 @@ export function useSavedViews(id: string) {
     canShare: query.data?.can_share === true,
     problem,
     save: (change: UiSavedViewChange) =>
-      run(() => createUiClient().saveView(listKey, change)),
-    remove: (viewId: string) => run(() => createUiClient().deleteView(viewId)),
+      run(() =>
+        createUiClient().saveView(listKey, change, {
+          timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+        }),
+      ),
+    remove: (viewId: string) =>
+      run(() =>
+        createUiClient().deleteView(viewId, {
+          timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+        }),
+      ),
     setDefault: (viewId: string | null) =>
-      run(() => createUiClient().setDefaultView(listKey, viewId)),
+      run(() =>
+        createUiClient().setDefaultView(listKey, viewId, {
+          timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+        }),
+      ),
   };
 }
 

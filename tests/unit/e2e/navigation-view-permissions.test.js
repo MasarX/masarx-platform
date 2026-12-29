@@ -11,8 +11,9 @@ const roleMatrixSource = fs.readFileSync(
 );
 
 test("view permission probes use the shared abortable capability scheduler", () => {
-  expect(source).toContain('resolveCapabilityCandidates');
-  expect(source).toContain('resolveUserByCapability');
+  expect(source).toContain(
+    'import { resolveUserByCapability } from "./utils/capability-user";',
+  );
   expect(source).not.toContain("async function resolveUserByCapability");
   expect(source.match(/fetchContext:\s*\(user, signal\)/g)).toHaveLength(2);
   expect(source).toMatch(/signal,\s*\n\s*\}\),/);
