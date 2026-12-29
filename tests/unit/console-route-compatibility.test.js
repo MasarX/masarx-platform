@@ -5,12 +5,22 @@ const repoRoot = path.resolve(__dirname, '../..');
 describe('legacy Console compatibility routes', () => {
   const root = path.resolve(__dirname, '../..');
 
-  test('keeps the shared reporting menu route on the legacy reporting page', () => {
+  test('keeps reporting aliases tenant-prefixed through the shared safe href contract', () => {
     const source = fs.readFileSync(
       path.join(root, 'apps/console/app/insights/reporting/page.tsx'),
       'utf8',
     );
-    expect(source).toContain('redirect("/reporting")');
+    expect(source).toContain('withConsoleConfig');
+    expect(source).toContain('resolveSafeHref(appBasePath, "/reporting")');
+    expect(source).toContain('redirect(href)');
+
+    const historicalSource = fs.readFileSync(
+      path.join(root, 'apps/console/app/reporting/page.tsx'),
+      'utf8',
+    );
+    expect(historicalSource).toContain('withConsoleConfig');
+    expect(historicalSource).toContain('resolveSafeHref(appBasePath, "/#shipment-reporting")');
+    expect(historicalSource).toContain('redirect(href)');
   });
 
   test('has an explicit page for the registry-declared workflow run steps resource', () => {
