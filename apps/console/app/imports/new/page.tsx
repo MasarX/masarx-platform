@@ -1,11 +1,6 @@
-import dynamic from "next/dynamic";
-import { LoadingState } from "@masarx/ui/client";
 import { withConsoleConfig } from "../../app-context";
 
-const ResourceImportPage = dynamic(
-  () => import("@masarx/ui/client").then((mod) => ({ default: mod.ResourceImportPage })),
-  { loading: () => <LoadingState variant="page" /> }
-);
+import { ResourceImportPage } from "./import-page";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;

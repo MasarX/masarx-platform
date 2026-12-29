@@ -32,7 +32,7 @@ import {
 } from "./dashboard-utils";
 import { resolveShipmentReporting } from "./dashboard-shipment-reporting";
 import { ContextNotice } from "./context-notice";
-import { createUiTranslator, localizeNavigation, resolveUiLocale } from "./i18n";
+import { createUiTranslator, localizeNavigation, resolveRowDisplayText, resolveUiLocale } from "./i18n";
 import { getCachedNumberFormatter } from "./intl-cache";
 import type { AbstractIntlMessages } from "next-intl";
 import { buildTestId } from "./test-ids";
@@ -255,6 +255,8 @@ function buildActionCards(
   appKey: string,
   capabilities: Set<string>,
   readRegistry: UiReadRegistry | null,
+  locale?: string,
+  commandLabel?: (key: string, fallback: string) => string,
 ): ActionCard[] {
   return commands
     .map((command) => {
@@ -265,7 +267,7 @@ function buildActionCards(
         commandResourceReadAllowed(command, readRegistry, capabilities);
       return {
         key: command.key,
-        label: command.label ?? command.key,
+        label: commandLabel?.(command.key, resolveRowDisplayText(command.label ?? command.key, command.label_ar, locale)) ?? resolveRowDisplayText(command.label ?? command.key, command.label_ar, locale),
         description: command.description ?? null,
         href,
         allowed,
@@ -332,6 +334,7 @@ export async function DashboardPage({
   onboarding,
 }: DashboardPageProps) {
   const t = createUiTranslator("ui.dashboard", { locale, messages });
+  const commandLabelT = createUiTranslator("ui.dashboard.commandLabels", { locale, messages });
   // The configured app name is English; the catalog names each app in the page's language (#2600).
   const title = t("title", {
     appLabel: t.has(`appLabels.${appKey}`) ? t(`appLabels.${appKey}`) : appLabel,
@@ -447,6 +450,8 @@ export async function DashboardPage({
     appKey,
     capabilities,
     readRegistry,
+    locale,
+    (key, fallback) => commandLabelT.has(key) ? commandLabelT(key) : fallback,
   ).slice(0, dashboardConfig.maxActions);
   const registryCount = Array.isArray(readRegistry?.resources)
     ? readRegistry!.resources.length

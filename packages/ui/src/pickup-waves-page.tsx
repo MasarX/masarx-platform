@@ -390,7 +390,7 @@ export async function PickupWavesPage({
                           return (
                             <div
                               key={shipmentId}
-                              className="rounded-xl border border-ui-border bg-ui-surface/50 p-3 text-sm text-ui-muted"
+                              className="rounded-xl border border-ui-border bg-ui-surface/50 p-3 text-sm text-ui-ink"
                             >
                               <div data-evidence-mask="record-id" className="font-medium text-ui-ink">
                                 {stringValue(shipmentRecord?.tracking_number) ?? shipmentId}
@@ -404,7 +404,7 @@ export async function PickupWavesPage({
                     {pickupAssignment ? (
                       <pre
                         data-evidence-mask="record-id"
-                        {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupAssignment"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}
+                        {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupAssignment"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-ink", rowLabel)}
                       >
                         {JSON.stringify(pickupAssignment, null, 2)}
                       </pre>

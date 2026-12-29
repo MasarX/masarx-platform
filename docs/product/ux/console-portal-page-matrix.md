@@ -69,6 +69,8 @@ Sources:
 | Service catalog | `/catalog/service-offerings` | loading, empty, error, denied, submitted | Canonical service-level and offering catalog bound to active lookup values and active branches. |
 | Shipment create command | `/commands/shipments.create` | loading, error, denied, submitted | Authenticated shipment-create command surface. |
 | Label designer | `/platform/labels` | loading, empty, error, denied | Canonical Console V2 Label Designer & templates workbench. `/labels/designer` redirects here as a compatibility alias. |
+| Organization settings alias | `/platform/organization-settings` | redirect | Compatibility alias redirecting to `/settings/request`. |
+| Subscription settings alias | `/platform/subscription` | redirect | Compatibility alias redirecting to `/resources/settings_category_registry`. |
 | Organization requests | `/organizations/requests` | loading, empty, error, denied, submitted | Tenant signup/request review surface. |
 | Onboarding readiness | `/onboarding/readiness` | loading, empty, error, denied, stale | Tenant onboarding defaults health, blocking drift, pending credentials, and last reconcile visibility for operator go-live review. |
 | Marketplace reviews | `/marketplace/reviews` | loading, empty, error, denied, stale | Console approval queue for freelancer-driver and provider-tenant onboarding. |
@@ -122,6 +124,7 @@ Sources:
 | Invite user | `/resources/users/invite` | loading, error, denied, submitted | Tenant-authorized invite form using the same-origin invite endpoint and current server-validated role/scope options. |
 | Shipments list | `/resources/shipments` | loading, empty, error, denied, stale | Shipment inventory and list workspace; the shipment wrapper adds one identifier search entrypoint for shipment ID, tracking/order references, phone, and capability-gated correlation IDs, while bulk/detail print still uses the shared `shipments.print_labels` command, shipment cohort delete/reschedule flow through `ui_execute_shipment_batch_operation_v1`, and the guarded `shipments.update_geocode` action keeps Console and Portal on one canonical manual-fix path. |
 | Shipment create resource | `/resources/shipments/new` | loading, error, denied, submitted | Authenticated shipment-create resource surface. |
+| Shipment detail | `/resources/shipments/:id` | loading, empty, error, denied, stale | Path-based shipment detail route rendering `ShipmentResourcePage` with `id` preselected and detail view open (`detail_open=1`). |
 | Warehouse transfers list | `/resources/warehouse_transfers` | loading, empty, error, denied, stale | Authenticated warehouse transfer manifest inventory and transfer execution workspace. Detail and bulk actions now include `warehouse_transfers.dispatch`, which starts the canonical transfer workflow through `ui_execute_warehouse_transfer_dispatch_v1`, plus `warehouse_transfers.scan_departure` and `warehouse_transfers.scan_arrival`, which record the load/unload checkpoint scans and complete the active dispatch/receive task through `ui_execute_warehouse_transfer_checkpoint_v1`. |
 | Warehouse transfer create resource | `/resources/warehouse_transfers/new` | loading, error, denied, submitted | Authenticated warehouse transfer manifest-create surface. |
 | Auth callback | `/auth/callback` | loading, error | Redirect target from identity provider callback. |

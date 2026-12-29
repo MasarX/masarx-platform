@@ -378,7 +378,7 @@ export async function PickupRequestsPage({
                   </div>
                   {pickupRequest ? (
                     <div data-evidence-mask="record-id" className="mt-3">
-                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-ink", rowLabel)}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     </div>

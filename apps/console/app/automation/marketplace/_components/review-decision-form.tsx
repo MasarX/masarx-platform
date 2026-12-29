@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@masarx/ui";
+import { Button } from "@masarx/ui/client";
 import { Choice, Field, MarketplaceCancel, MarketplaceFeedback, marketplaceHref, readBack, requireResult, text, useMarketplaceAction, type MarketplaceFormProps } from "./marketplace-form";
 
 export function AutomationMarketplaceReviewDecisionForm(props: MarketplaceFormProps & { defaultReviewId?: string | null }) {
