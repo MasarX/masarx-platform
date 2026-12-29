@@ -215,8 +215,9 @@ export async function fetchUserContext(params: {
   app: "console" | "portal";
   email: string;
   password: string;
+  signal?: AbortSignal;
 }) {
-  const { app, email, password } = params;
+  const { app, email, password, signal } = params;
   const cacheKey = `${app}:${email}`;
   const cached = contextCache.get(cacheKey);
   if (cached) return cached;
@@ -225,6 +226,7 @@ export async function fetchUserContext(params: {
     email,
     password,
     label: `role-matrix:${app}:${email}`,
+    signal,
   });
 
   const { data: me, error: meError } = await rpcWithRetry<UiMe>(supabase, "ui_me_v1", null, {
