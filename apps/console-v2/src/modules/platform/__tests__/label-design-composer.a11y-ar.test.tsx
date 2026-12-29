@@ -21,9 +21,7 @@ const SAMPLE_DRAFT: api.LabelDesignDraft = {
         template_key: 'shipping',
         label_type: 'shipping',
         page: { width_inch: 4, height_inch: 6, dpi: 203, margin_inch: 0.12 },
-        blocks: [
-          { type: 'text', x: 12, y: 12, width: 140, height: 22, value_path: 'tracking_number' },
-        ],
+        blocks: [{ type: 'text', x: 12, y: 12, width: 140, height: 22, value_path: 'tracking_number' }],
         assets: [],
       },
     },
@@ -34,10 +32,25 @@ const SAMPLE_DRAFT: api.LabelDesignDraft = {
 };
 
 const SAMPLE_FIELDS = [
-  { key: 'tracking_number', value_path: 'tracking_number', label_en: 'Tracking Number', label_ar: 'رقم التتبع' },
+  {
+    key: 'tracking_number',
+    value_path: 'tracking_number',
+    label_en: 'Tracking Number',
+    label_ar: 'رقم التتبع',
+  },
   { key: 'service_type', value_path: 'service_type', label_en: 'Service Type', label_ar: 'نوع الخدمة' },
-  { key: 'service_level_label', value_path: 'service_level_label', label_en: 'Service Level', label_ar: 'مستوى الخدمة' },
-  { key: 'payment_term_label', value_path: 'payment_term_label', label_en: 'Payment Term', label_ar: 'طريقة الدفع' },
+  {
+    key: 'service_level_label',
+    value_path: 'service_level_label',
+    label_en: 'Service Level',
+    label_ar: 'مستوى الخدمة',
+  },
+  {
+    key: 'payment_term_label',
+    value_path: 'payment_term_label',
+    label_en: 'Payment Term',
+    label_ar: 'طريقة الدفع',
+  },
 ];
 
 function stubComposerApis() {
@@ -82,9 +95,15 @@ describe('LabelDesignComposer Arabic RTL & WCAG 2.2 AA regressions', () => {
     });
 
     expect(within(visualEditor).getByText('سير عمل المسودات')).toBeInTheDocument();
-    expect(within(visualEditor).getByTestId('label-design-shared-create-draft')).toHaveTextContent('إنشاء مسودة');
-    expect(within(visualEditor).getByTestId('label-design-shared-save-draft')).toHaveTextContent('حفظ المسودة');
-    expect(within(visualEditor).getByTestId('label-design-shared-validate-draft')).toHaveTextContent('التحقق');
+    expect(within(visualEditor).getByTestId('label-design-shared-create-draft')).toHaveTextContent(
+      'إنشاء مسودة',
+    );
+    expect(within(visualEditor).getByTestId('label-design-shared-save-draft')).toHaveTextContent(
+      'حفظ المسودة',
+    );
+    expect(within(visualEditor).getByTestId('label-design-shared-validate-draft')).toHaveTextContent(
+      'التحقق',
+    );
     expect(within(visualEditor).getByTestId('label-design-shared-publish-draft')).toHaveTextContent('نشر');
 
     const text = visualEditor.textContent ?? '';
@@ -117,30 +136,33 @@ describe('LabelDesignComposer Arabic RTL & WCAG 2.2 AA regressions', () => {
   it.each([
     { locale: 'en' as const, visibleLabel: 'Drop image asset' },
     { locale: 'ar' as const, visibleLabel: 'أسقط ملف الصورة' },
-  ])('matches WCAG 2.5.3 Label in Name on the asset dropzone in $locale', async ({ locale, visibleLabel }) => {
-    stubComposerApis();
+  ])(
+    'matches WCAG 2.5.3 Label in Name on the asset dropzone in $locale',
+    async ({ locale, visibleLabel }) => {
+      stubComposerApis();
 
-    renderWithProviders(
-      <LabelDesignComposer
-        scopeType="tenant"
-        scopeId={TENANT_ID}
-        scopeLabel="Sample tenant"
-        initialDraft={SAMPLE_DRAFT}
-        labelTypes={[{ value: 'shipping', label: 'Shipping' }]}
-        canWrite
-        onClose={() => {}}
-      />,
-      { locale },
-    );
+      renderWithProviders(
+        <LabelDesignComposer
+          scopeType="tenant"
+          scopeId={TENANT_ID}
+          scopeLabel="Sample tenant"
+          initialDraft={SAMPLE_DRAFT}
+          labelTypes={[{ value: 'shipping', label: 'Shipping' }]}
+          canWrite
+          onClose={() => {}}
+        />,
+        { locale },
+      );
 
-    const dropzone = screen.getByTestId('label-designer-asset-dropzone');
-    expect(dropzone).toHaveAttribute('role', 'button');
-    // Must not override accessible name with mismatched text that omits the visible label.
-    expect(dropzone).not.toHaveAttribute('aria-label');
-    expect(dropzone).toHaveTextContent(visibleLabel);
-    expect(dropzone).toHaveTextContent('PNG / JPEG / WebP');
-    expect(screen.getByRole('button', { name: new RegExp(visibleLabel) })).toBe(dropzone);
-  });
+      const dropzone = screen.getByTestId('label-designer-asset-dropzone');
+      expect(dropzone).toHaveAttribute('role', 'button');
+      // Must not override accessible name with mismatched text that omits the visible label.
+      expect(dropzone).not.toHaveAttribute('aria-label');
+      expect(dropzone).toHaveTextContent(visibleLabel);
+      expect(dropzone).toHaveTextContent('PNG / JPEG / WebP');
+      expect(screen.getByRole('button', { name: new RegExp(visibleLabel) })).toBe(dropzone);
+    },
+  );
 
   it('keeps RTL-safe select chevron clearance and >=24px target height rules in label-designer-shared.css', () => {
     const cssPath = path.resolve(__dirname, '../../../styles/label-designer-shared.css');
