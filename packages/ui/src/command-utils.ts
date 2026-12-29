@@ -49,11 +49,19 @@ export function createCommandLabelResolver(
     if (
       commandLabelT &&
       normalizedKey &&
-      SAFE_INTL_COMMAND_KEY_RE.test(normalizedKey) &&
-      commandLabelT.has(normalizedKey)
+      SAFE_INTL_COMMAND_KEY_RE.test(normalizedKey)
     ) {
-      const translated = commandLabelT(normalizedKey);
-      if (localeKey === "ar" || !rawLabel) {
+      let translated: unknown;
+      try {
+        const has = (commandLabelT as unknown as { has?: unknown }).has;
+        if (typeof has === "function" && !has.call(commandLabelT, normalizedKey)) {
+          return fallback;
+        }
+        translated = commandLabelT(normalizedKey);
+      } catch {
+        translated = null;
+      }
+      if (typeof translated === "string" && translated.trim() && (localeKey === "ar" || !rawLabel)) {
         return translated;
       }
     }
