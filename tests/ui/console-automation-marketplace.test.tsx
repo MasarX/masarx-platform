@@ -20,6 +20,13 @@ jest.mock("@masarx/ui", () => ({
   ...jest.requireActual("../../packages/ui/src/capabilities"),
   useToast: () => ({ toast: mockToast }),
 }));
+jest.mock("@masarx/ui/client", () => ({
+  Button: jest.requireActual("../../packages/ui/src/button").Button,
+  Checkbox: jest.requireActual("../../packages/ui/src/checkbox").Checkbox,
+  Input: jest.requireActual("../../packages/ui/src/input").Input,
+  Textarea: jest.requireActual("../../packages/ui/src/textarea").Textarea,
+  useToast: () => ({ toast: mockToast }),
+}));
 import { createUiClient } from "@masarx/api";
 import { AutomationMarketplacePublishForm } from "../../apps/console/app/automation/marketplace/_components/publish-form";
 import { AutomationMarketplaceInstallForm } from "../../apps/console/app/automation/marketplace/_components/install-form";
