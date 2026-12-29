@@ -6,7 +6,6 @@ const { Pool } = require("pg");
 const { createClient } = require("@supabase/supabase-js");
 const { loadEnv } = require("../../../scripts/utils/load-env");
 const { createAuthenticatedAal2FixtureToken } = require("../helpers/authenticated-aal2-fixture");
-
 loadEnv();
 
 const edgeE2eEnabled = process.env.RUN_EDGE_E2E === "true";
