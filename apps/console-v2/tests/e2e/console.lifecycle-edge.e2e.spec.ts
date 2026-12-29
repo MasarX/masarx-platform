@@ -162,5 +162,5 @@ test('Lifecycle edge @live-readiness - API Gateway shipment tester seeds payload
   const form = page.locator('[data-testid="api-gateway-shipment-test-form"]');
   await expect(form).toBeVisible();
   await expect(form.getByLabel('Request payload')).toHaveValue(/API Gateway Recipient/);
-  await expect(form.getByLabel('Request payload')).toHaveValue(/Riyadh/);
+  await expect(form.getByLabel('Request payload')).toHaveValue(/Sample City/);
 });
