@@ -158,7 +158,7 @@ export function ShipmentDetail({
       label: t("phone"),
       value: phone ? (
         <a
-          className="-my-3 inline-flex min-h-[44px] items-center text-ui-accent underline-offset-4 hover:underline md:my-0 md:min-h-0"
+          className="-my-3 inline-flex min-h-[44px] min-w-[24px] items-center rounded text-ui-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent md:my-0 md:min-h-[24px]"
           href={`tel:${phone}`}
           dir="ltr"
         >

@@ -723,7 +723,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   };
 
   const firstCell = (row: R, content: React.ReactNode) => {
-    const linkClass = "min-h-[28px] rounded text-start font-medium text-ui-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent";
+    const linkClass = "inline-flex min-h-[28px] min-w-[24px] items-center rounded text-start font-medium text-ui-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent";
     if (panel) {
       return (
         <button type="button" aria-expanded={state.open === rowId(row)} onClick={() => openRow(row)} className={linkClass}>
@@ -779,16 +779,18 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         )}
       >
         {selectable ? (
-          <td className={cn("ps-4", edge)}>
-            <input
-              type="checkbox"
-              aria-label={t("selectRow", { name: title(row) })}
-              checked={selected.includes(key)}
-              onChange={() =>
-                setSelected(selected.includes(key) ? selected.filter((entry) => entry !== key) : [...selected, key])
-              }
-              className="block h-4 w-4 accent-[rgb(var(--ui-accent))]"
-            />
+          <td className={cn("ps-2", edge)}>
+            <label className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center rounded-md has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ui-accent has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ui-paper">
+              <input
+                type="checkbox"
+                aria-label={t("selectRow", { name: title(row) })}
+                checked={selected.includes(key)}
+                onChange={() =>
+                  setSelected(selected.includes(key) ? selected.filter((entry) => entry !== key) : [...selected, key])
+                }
+                className="block h-4 w-4 cursor-pointer accent-[rgb(var(--ui-accent))] focus:outline-none"
+              />
+            </label>
           </td>
         ) : null}
         {visible.map((column, index) => {
@@ -825,14 +827,16 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         <thead className="sticky top-0 z-10 bg-ui-surface">
           <tr className="border-b border-ui-border bg-ui-highlight/60 text-xs text-ui-subtle">
             {selectable ? (
-              <th scope="col" className="w-10 ps-4 text-start">
-                <input
-                  type="checkbox"
-                  aria-label={t("selectAll")}
-                  checked={allPicked}
-                  onChange={() => setSelected(allPicked ? [] : rows.map(rowId))}
-                  className="block h-4 w-4 accent-[rgb(var(--ui-accent))]"
-                />
+              <th scope="col" className="w-10 ps-2 text-start">
+                <label className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center rounded-md has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ui-accent has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ui-paper">
+                  <input
+                    type="checkbox"
+                    aria-label={t("selectAll")}
+                    checked={allPicked}
+                    onChange={() => setSelected(allPicked ? [] : rows.map(rowId))}
+                    className="block h-4 w-4 cursor-pointer accent-[rgb(var(--ui-accent))] focus:outline-none"
+                  />
+                </label>
               </th>
             ) : null}
             {visible.map((column) => {
@@ -848,7 +852,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                   {column.sortable ? (
                     <button
                       type="button"
-                      className="inline-flex min-h-[24px] items-center gap-1 rounded hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
+                      className="inline-flex min-h-[24px] min-w-[24px] items-center gap-1 rounded hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
                       onClick={() =>
                         sortByColumn(
                           sorted === "desc" ? null : { key: column.key, direction: sorted ? "desc" : "asc" }

@@ -3,9 +3,10 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import type { createUiClient } from "@masarx/api";
-import { formatUiError } from "@masarx/ui/client";
+import { cn, formatUiError } from "@masarx/ui/client";
+import { focusRingClasses } from "../../../../../../packages/ui/src/form-classes";
 import { safeDownloadUrls } from "../../../../../../packages/ui/src/url-guard";
-import { ActionButton, Field, fieldClasses } from "../../../_kit";
+import { ActionButton, buttonClasses, Field, Icon } from "../../../_kit";
 import { usePortal } from "../../../_kit/client";
 
 type Ui = ReturnType<typeof createUiClient>;
@@ -40,6 +41,87 @@ export function useFileError() {
   };
 }
 
+function FilePickerControl({
+  id,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
+  inputRef,
+  file,
+  disabled,
+  accept,
+  onChange,
+  onClear,
+}: {
+  id?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  file: File | null;
+  disabled?: boolean;
+  accept: string;
+  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onClear: () => void;
+}) {
+  const t = useTranslations("portal.requests.files");
+  return (
+    <div
+      className={cn(
+        "flex min-h-[44px] flex-wrap items-center gap-2 rounded-[var(--ui-radius-control)] border bg-ui-surface p-1.5 text-sm text-ui-ink",
+        ariaInvalid ? "border-ui-danger" : "border-ui-border-field",
+        disabled && "opacity-60",
+      )}
+    >
+      <input
+        ref={inputRef}
+        id={id}
+        type="file"
+        accept={accept}
+        disabled={disabled}
+        tabIndex={-1}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
+        onChange={onChange}
+        className="sr-only"
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        aria-describedby={ariaDescribedBy}
+        onClick={() => inputRef.current?.click()}
+        className={cn(
+          buttonClasses("line"),
+          "min-h-[44px] shrink-0 px-3 md:min-h-[44px]",
+          focusRingClasses,
+        )}
+      >
+        <Icon name="upload" size={16} />
+        {t("choose")}
+      </button>
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate px-1 text-sm",
+          file ? "font-medium text-ui-ink" : "text-ui-subtle",
+        )}
+      >
+        {file ? <bdi>{file.name}</bdi> : t("empty")}
+      </span>
+      {file ? (
+        <ActionButton
+          kind="quiet"
+          size="sm"
+          icon="x"
+          disabled={disabled}
+          aria-label={t("remove")}
+          onClick={onClear}
+          className={cn("min-h-[44px] shrink-0 md:min-h-[44px]", focusRingClasses)}
+        >
+          {t("remove")}
+        </ActionButton>
+      ) : null}
+    </div>
+  );
+}
+
 /** One file from the device, checked for type and size before it is sent. */
 export function FileField({
   id,
@@ -72,6 +154,11 @@ export function FileField({
     if (refusal) event.target.value = "";
     onPick(refusal ? null : next);
   };
+  const clear = () => {
+    if (input.current) input.current.value = "";
+    setError(null);
+    onPick(null);
+  };
   return (
     <Field
       htmlFor={id}
@@ -80,13 +167,13 @@ export function FileField({
       hint={t("hint")}
       error={error ?? undefined}
     >
-      <input
-        ref={input}
-        type="file"
-        accept={TYPES.join(",")}
+      <FilePickerControl
+        inputRef={input}
+        file={file}
         disabled={disabled}
+        accept={TYPES.join(",")}
         onChange={pick}
-        className={`${fieldClasses} py-2`}
+        onClear={clear}
       />
     </Field>
   );

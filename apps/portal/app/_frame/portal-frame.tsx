@@ -1,5 +1,6 @@
 import type { AppFrame } from "../../../shared/app-layout";
 import { SkipLink } from "@masarx/ui";
+import { resolvePortalAppName } from "./app-name";
 import { Frame } from "./frame";
 import { BrandMark } from "./brand";
 import { LanguageSwitch } from "./language-switch";
@@ -8,7 +9,12 @@ import { ThemeMenu } from "./theme-menu";
 const signedLink = (href: string | null, requestId: string | null) => (href ? { href, requestId } : null);
 
 export const PortalFrame: AppFrame = ({ context, children }) => {
-  const { me, config, locale, messages } = context;
+  const { me, config, locale, messages, t } = context;
+  const appName = resolvePortalAppName({
+    locale,
+    configuredName: config.appName,
+    localizedTitle: t("app.title"),
+  });
   const skipLink = <SkipLink locale={locale} messages={messages} />;
 
   if (!context.hasSession) {
@@ -18,7 +24,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
         <header className="ui-chrome-surface flex h-14 shrink-0 items-center justify-between gap-3 border-b border-ui-border px-4 lg:h-[52px]">
           <span className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
             <BrandMark />
-            <bdi className="truncate">{config.appName}</bdi>
+            <bdi className="truncate">{appName}</bdi>
           </span>
           <span className="flex shrink-0 items-center gap-1">
             <LanguageSwitch />
@@ -45,7 +51,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
 
   return (
     <Frame
-      appName={config.appName}
+      appName={appName}
       basePath={context.safeBasePath ?? ""}
       sections={context.navigation.sections}
       capabilities={capabilities}
