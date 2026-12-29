@@ -85,6 +85,17 @@ export function useUpload<Plan>(rules: UploadRules<Plan>) {
   const [error, setError] = React.useState<unknown>(null);
   const turn = React.useRef(0);
   const reading = React.useRef<AbortController | null>(null);
+  const requestAbort = React.useRef<AbortController | null>(null);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    requestAbort.current = controller;
+    return () => {
+      controller.abort();
+      requestAbort.current?.abort();
+      requestAbort.current = null;
+    };
+  }, []);
 
   // React may run an effect again on a page that stays, so leaving is remembered instead of cancelling the work.
   const here = React.useRef(true);
@@ -115,7 +126,9 @@ export function useUpload<Plan>(rules: UploadRules<Plan>) {
       form.set("rules", JSON.stringify(request.rules));
       form.set("row_overrides", JSON.stringify(request.row_overrides));
       form.set("scope_context", JSON.stringify(request.scope_context));
-      const answer = await ui.resourceImports.prepare(form);
+      const answer = await ui.resourceImports.prepare(form, {
+        signal: requestAbort.current?.signal,
+      });
       if (mine !== turn.current || !here.current) return null;
       if (!answer.dry_run?.run_id)
         throw new Error("import check not confirmed");
@@ -142,6 +155,8 @@ export function useUpload<Plan>(rules: UploadRules<Plan>) {
   const clear = () => {
     turn.current += 1;
     reading.current?.abort();
+    requestAbort.current?.abort();
+    requestAbort.current = new AbortController();
     run.forget();
     setSheet(null);
     setChecked(null);

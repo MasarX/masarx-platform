@@ -69,6 +69,54 @@ import type {
 } from "./index";
 import { getPublicConfig } from "@masarx/config";
 
+export type UiRequestOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
+
+export const RESOURCE_IMPORT_REQUEST_TIMEOUT_MS = 120_000;
+
+type RequestSignal = { signal?: AbortSignal; cleanup: () => void };
+
+function createRequestSignal(
+  options: UiRequestOptions | undefined,
+  defaultTimeoutMs?: number,
+): RequestSignal {
+  const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
+  if (!options?.signal && timeoutMs == null) return { cleanup: () => {} };
+
+  // Some server-side test and embedded runtimes omit the DOM AbortController.
+  // Forward an existing caller signal there, while retaining timeout composition
+  // whenever the runtime supports creating a controller.
+  const AbortControllerCtor =
+    typeof AbortController === "function" ? AbortController : undefined;
+  if (!AbortControllerCtor) {
+    return { signal: options?.signal, cleanup: () => {} };
+  }
+
+  const controller = new AbortControllerCtor();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abort = () => controller.abort(options?.signal?.reason);
+  if (options?.signal) {
+    if (options.signal.aborted) abort();
+    else options.signal.addEventListener("abort", abort, { once: true });
+  }
+  if (timeoutMs != null) {
+    timer = setTimeout(() => {
+      const error = new Error("Request timed out");
+      error.name = "TimeoutError";
+      controller.abort(error);
+    }, timeoutMs);
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      options?.signal?.removeEventListener("abort", abort);
+    },
+  };
+}
+
 const normalizeRequiredRouteScanoutText = (value: string, field: string) => {
   const normalized = value.trim();
   if (!normalized) {
@@ -95,6 +143,7 @@ export function createUiClientFromSupabase(
     payload?: Record<string, unknown>;
     body?: BodyInit;
     headers?: Record<string, string>;
+    requestOptions?: UiRequestOptions;
   }) => {
     const { data: sessionData, error: sessionError } = await client.auth.getSession();
     if (sessionError || !sessionData?.session?.access_token) {
@@ -104,31 +153,34 @@ export function createUiClientFromSupabase(
     const functionsBaseUrl =
       supabaseFunctionsUrl?.trim() ||
       `${supabaseUrl.replace(/\/+$/g, "")}/functions/v1`;
-    const response = await fetch(
-      `${functionsBaseUrl.replace(/\/+$/g, "")}/${params.functionName}`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${sessionData.session.access_token}`,
-          apikey: supabaseAnonKey,
-          ...(params.body instanceof FormData
-            ? {}
-            : { "content-type": "application/json" }),
-          ...(params.headers ?? {}),
-        },
-        body:
-          params.body ??
-          JSON.stringify({
-            ...(params.payload ?? {}),
-            action: params.action,
-          }),
-      }
-    );
-    const data: unknown = await response.json().catch(() => null);
-    const record =
-      data && typeof data === "object" && !Array.isArray(data)
-        ? (data as Record<string, unknown>)
-        : null;
+    const requestSignal = createRequestSignal(params.requestOptions);
+    try {
+      const response = await fetch(
+        `${functionsBaseUrl.replace(/\/+$/g, "")}/${params.functionName}`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${sessionData.session.access_token}`,
+            apikey: supabaseAnonKey,
+            ...(params.body instanceof FormData
+              ? {}
+              : { "content-type": "application/json" }),
+            ...(params.headers ?? {}),
+          },
+          body:
+            params.body ??
+            JSON.stringify({
+              ...(params.payload ?? {}),
+              action: params.action,
+            }),
+          ...(requestSignal.signal ? { signal: requestSignal.signal } : {}),
+        }
+      );
+      const data: unknown = await response.json().catch(() => null);
+      const record =
+        data && typeof data === "object" && !Array.isArray(data)
+          ? (data as Record<string, unknown>)
+          : null;
     // Blocked mapping saves include a review/report that the studio displays.
     // Transport failures and standard error envelopes must reject the request.
     const blockedSave =
@@ -159,7 +211,10 @@ export function createUiClientFromSupabase(
     if (!record) {
       throw new Error(`${params.functionName} ${params.action} returned an invalid JSON response.`);
     }
-    return record as T;
+      return record as T;
+    } finally {
+      requestSignal.cleanup();
+    }
   };
   const invokeMappingStudio = async (
     action: "parse" | "infer" | "preview" | "save",
@@ -174,34 +229,45 @@ export function createUiClientFromSupabase(
     action: string;
     payload?: Record<string, unknown>;
     body?: BodyInit;
+    requestOptions?: UiRequestOptions;
   }) => {
-    const response = await fetch("/api/resource-import", {
-      method: "POST",
-      headers:
-        params.body instanceof FormData
-          ? undefined
-          : { "content-type": "application/json" },
-      body:
-        params.body ??
-        JSON.stringify({
-          ...(params.payload ?? {}),
-          action: params.action,
-        }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const message =
-        data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string"
-          ? (data as { error: string }).error
-          : `resource import ${params.action} failed with status ${response.status}`;
-      throw new Error(message);
+    const requestSignal = createRequestSignal(
+      params.requestOptions,
+      RESOURCE_IMPORT_REQUEST_TIMEOUT_MS,
+    );
+    try {
+      const response = await fetch("/api/resource-import", {
+        method: "POST",
+        headers:
+          params.body instanceof FormData
+            ? undefined
+            : { "content-type": "application/json" },
+        body:
+          params.body ??
+          JSON.stringify({
+            ...(params.payload ?? {}),
+            action: params.action,
+          }),
+        ...(requestSignal.signal ? { signal: requestSignal.signal } : {}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message =
+          data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string"
+            ? (data as { error: string }).error
+            : `resource import ${params.action} failed with status ${response.status}`;
+        throw new Error(message);
+      }
+      return (data ?? {}) as T;
+    } finally {
+      requestSignal.cleanup();
     }
-    return (data ?? {}) as T;
   };
   const invokeResourceImport = async <T = Record<string, unknown>>(params: {
     action: string;
     payload?: Record<string, unknown>;
     body?: BodyInit;
+    requestOptions?: UiRequestOptions;
   }) => {
     if (typeof window !== "undefined") {
       return invokeBrowserResourceImport<T>(params);
@@ -211,6 +277,11 @@ export function createUiClientFromSupabase(
       action: params.action,
       payload: params.payload,
       body: params.body,
+      requestOptions: {
+        ...params.requestOptions,
+        timeoutMs:
+          params.requestOptions?.timeoutMs ?? RESOURCE_IMPORT_REQUEST_TIMEOUT_MS,
+      },
     });
   };
 
@@ -250,7 +321,7 @@ export function createUiClientFromSupabase(
       }),
     },
     resourceImports: {
-      prepare: (payload: Record<string, unknown> | FormData) =>
+      prepare: (payload: Record<string, unknown> | FormData, requestOptions?: UiRequestOptions) =>
         invokeResourceImport<ResourceImportPrepareResponse>({
           action: "prepare",
           ...(payload instanceof FormData
@@ -261,26 +332,30 @@ export function createUiClientFromSupabase(
                 })(),
               }
             : { payload }),
+          requestOptions,
         }),
-      start: (payload: Record<string, unknown>) =>
+      start: (payload: Record<string, unknown>, requestOptions?: UiRequestOptions) =>
         invokeResourceImport<ResourceImportStartResponse>({
           action: "start",
           payload,
+          requestOptions,
         }),
-      getRun: (payload: { runId: string }) =>
+      getRun: (payload: { runId: string }, requestOptions?: UiRequestOptions) =>
         invokeResourceImport<ResourceImportRun>({
           action: "get_run",
           payload: {
             run_id: payload.runId,
           },
+          requestOptions,
         }),
-      cancel: (payload: { runId: string; reason: string }) =>
+      cancel: (payload: { runId: string; reason: string }, requestOptions?: UiRequestOptions) =>
         invokeResourceImport<ResourceImportCancelResponse>({
           action: "cancel",
           payload: {
             run_id: payload.runId,
             reason: payload.reason.trim(),
           },
+          requestOptions,
         }),
     },
     me: () => rpc<UiMe>("ui_me_v1"),
