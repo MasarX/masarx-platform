@@ -20,4 +20,18 @@ describe('legacy Console compatibility routes', () => {
     expect(source).toContain('resourceKey="workflow_run_steps"');
     expect(source).toContain('withConsoleConfig');
   });
+
+  test('guards Console pages against signed-out server execution and shares cached view context with RootLayout', () => {
+    const appContextSource = fs.readFileSync(
+      path.join(root, 'apps/console/app/app-context.ts'),
+      'utf8',
+    );
+    const layoutSource = fs.readFileSync(
+      path.join(root, 'apps/console/app/layout.tsx'),
+      'utf8',
+    );
+    expect(appContextSource).toContain('createAppViewContext');
+    expect(appContextSource).toContain('authMode: options?.authMode ?? "required"');
+    expect(layoutSource).toContain('loadViewContext: getConsoleAppContext');
+  });
 });
