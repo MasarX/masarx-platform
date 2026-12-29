@@ -42,6 +42,12 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       const proof = '@disposable-backend @proof';
       return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
     }).map(({ name }) => name)).toEqual(['desktop-light']);
+    const smoke = read('tests/fieldops-e2e/fieldops-driver-smoke.spec.ts');
+    expect(smoke).toContain('let loaderPolicyRow: Awaited<ReturnType<typeof responseRow>>;');
+    expect(smoke).toContain('if (matches) loaderPolicyRow = row;');
+    expect(smoke).toContain('expect(loaderPolicyRow).toMatchObject({');
+    expect(smoke).not.toContain('expect(await responseRow(loaderPolicy)).toMatchObject({');
+
     expect(config.projects.filter(({ grep, grepInvert }) => {
       const loader = '@disposable-backend @loader-session';
       return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
