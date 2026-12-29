@@ -129,7 +129,7 @@ test('host V8 heap overrides isolate valid CSV and XLSX parsing in a bounded chi
   }
 });
 
-test('isolated child mode fails closed before reading input if V8 heap limit still exceeds 288 MB', () => {
+test('host V8 heap overrides fail closed before parsing a valid workbook', () => {
   const { execFileSync } = require('node:child_process');
   const parse = loadWorker(FakeWorker);
   const pending = parse(new ArrayBuffer(1), 'csv');
