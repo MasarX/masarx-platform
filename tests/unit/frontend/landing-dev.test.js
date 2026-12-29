@@ -108,6 +108,7 @@ for (const env of ["dev", "stg", "prod"]) {
           const css = read(stylesheet[1]);
           if (expected) {
             assert.match(css, /\.dev-form-wrap:has\(\s*>\s*form\[hidden\]\s*\)\s*\{\s*display:\s*none\s*;?\s*\}/);
+            assert.match(css, /\.dev-form-notice\s*\{[^}]*color:\s*inherit\s*;/);
           } else {
             assert.doesNotMatch(css, /\.dev-form-wrap\b/);
           }

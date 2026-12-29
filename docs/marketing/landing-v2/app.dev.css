@@ -1,5 +1,5 @@
 .dev-form-notice {
-  color: var(--text);
+  color: inherit;
   font-weight: 700;
   margin: 0 0 0.75rem;
 }
