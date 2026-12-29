@@ -149,7 +149,10 @@ export const resolveResourceBulkActions = ({
     });
   }
 
-  const sortLocale = resolveUiLocale(locale);
+  const sortLocale =
+    typeof resolveUiLocale === "function"
+      ? resolveUiLocale(locale)
+      : (locale || "en");
   const resolveLabel = createCommandLabelResolver({ locale: sortLocale });
   const commandActions: Array<
     BulkActionDefinition & { __sort: { priority: number; label: string } }

@@ -118,7 +118,8 @@ export function NavigationNext({
       });
       return acc;
     }, []);
-    const sortLocale = resolveUiLocale();
+    const sortLocale =
+      typeof resolveUiLocale === "function" ? resolveUiLocale() : "en";
     items.sort((a, b) => a.label.localeCompare(b.label, sortLocale) || a.id.localeCompare(b.id, "en"));
     if (items.length === 0) return [];
     return [

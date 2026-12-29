@@ -19,16 +19,21 @@ export function normalizeCommandLabelKey(key: string | null | undefined): string
 export function createCommandLabelResolver(
   options: { locale?: string | null; messages?: AbstractIntlMessages } = {},
 ) {
-  const resolvedLocale = resolveUiLocale(options.locale);
+  const resolvedLocale =
+    typeof resolveUiLocale === "function"
+      ? resolveUiLocale(options.locale)
+      : (options.locale || "en");
   const localeKey = resolvedLocale.toLowerCase().split("-")[0] ?? "en";
   let commandLabelT: ReturnType<typeof createUiTranslator> | null = null;
-  try {
-    commandLabelT = createUiTranslator("ui.dashboard.commandLabels", {
-      locale: resolvedLocale,
-      messages: options.messages,
-    });
-  } catch {
-    commandLabelT = null;
+  if (typeof createUiTranslator === "function") {
+    try {
+      commandLabelT = createUiTranslator("ui.dashboard.commandLabels", {
+        locale: resolvedLocale,
+        messages: options.messages,
+      });
+    } catch {
+      commandLabelT = null;
+    }
   }
 
   return (command: Pick<UiCommandDefinition, "key" | "label" | "label_ar">): string => {
