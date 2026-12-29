@@ -158,80 +158,87 @@ function indexTableName(value) {
 function buildMigrationSecurityIndex(migrationFiles) {
   const activeRls = new Map();
   const activePolicy = new Map();
+  const retired = new Map();
   const parents = new Map();
+  const setPolicy = (table, name, file) => {
+    if (!table || !name) return;
+    if (!activePolicy.has(table)) activePolicy.set(table, new Map());
+    activePolicy.get(table).set(name, file);
+  };
+  const dropPolicy = (table, name) => {
+    activePolicy.get(table)?.delete(name);
+    if (activePolicy.get(table)?.size === 0) activePolicy.delete(table);
+  };
   for (const file of migrationFiles) {
     const content = stripSqlComments(readSafe(path.join(root, file)));
-    const statements = content.split(';');
-    for (const statement of statements) {
+    for (const statement of content.split(';')) {
       const createPartition = statement.match(new RegExp(
-        `\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${qualifiedSqlIdentifierSource})\\s+PARTITION\\s+OF\\s+(${qualifiedSqlIdentifierSource})`,
-        'i'
+        `\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${qualifiedSqlIdentifierSource})\\s+PARTITION\\s+OF\\s+(${qualifiedSqlIdentifierSource})`, 'i'
       ));
       if (createPartition) {
-        const child = qualifiedTableName(createPartition[1]);
-        const parent = qualifiedTableName(createPartition[2]);
-        if (child && parent) parents.set(indexTableName(child), indexTableName(parent));
+        const child = indexTableName(qualifiedTableName(createPartition[1]));
+        const parent = indexTableName(qualifiedTableName(createPartition[2]));
+        if (child && parent) parents.set(child, parent);
       }
-
       const tableAfter = (keyword) => {
         const match = statement.match(new RegExp(
-          `\\b${keyword}\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`,
-          'i'
+          `\\b${keyword}\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
         ));
         return match ? indexTableName(qualifiedTableName(match[1])) : '';
       };
       const rlsTable = statement.match(new RegExp(
-        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
-        'i'
+        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`, 'i'
       ));
-      if (rlsTable) activeRls.set(indexTableName(qualifiedTableName(rlsTable[1])), file);
-
+      if (rlsTable) {
+        const table = indexTableName(qualifiedTableName(rlsTable[1]));
+        activeRls.set(table, file);
+        retired.delete(table);
+      }
       const disableTable = statement.match(new RegExp(
-        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+DISABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
-        'i'
+        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+DISABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`, 'i'
       ));
       if (disableTable) activeRls.delete(indexTableName(qualifiedTableName(disableTable[1])));
-
-      const policyTable = statement.match(new RegExp(
-        `\\bCREATE\\s+POLICY\\s+${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`,
-        'i'
+      const policy = statement.match(new RegExp(
+        `\\bCREATE\\s+POLICY\\s+(${sqlIdentifier})\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
       ));
-      if (policyTable) activePolicy.set(indexTableName(qualifiedTableName(policyTable[1])), file);
-
-      const dropPolicyTable = statement.match(new RegExp(
-        `\\bDROP\\s+POLICY\\s+(?:IF\\s+EXISTS\\s+)?${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`,
-        'i'
+      if (policy) {
+        const table = indexTableName(qualifiedTableName(policy[2]));
+        setPolicy(table, normalizeSqlIdentifier(policy[1]), file);
+        retired.delete(table);
+      }
+      const droppedPolicy = statement.match(new RegExp(
+        `\\bDROP\\s+POLICY\\s+(?:IF\\s+EXISTS\\s+)?(${sqlIdentifier})\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
       ));
-      if (dropPolicyTable) activePolicy.delete(indexTableName(qualifiedTableName(dropPolicyTable[1])));
-
+      if (droppedPolicy) dropPolicy(indexTableName(qualifiedTableName(droppedPolicy[2])), normalizeSqlIdentifier(droppedPolicy[1]));
       const dropTable = tableAfter('DROP\\s+TABLE');
       if (dropTable) {
         activeRls.delete(dropTable);
         activePolicy.delete(dropTable);
         parents.delete(dropTable);
+        retired.set(dropTable, file);
       }
       const renameTable = statement.match(new RegExp(
-        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+RENAME\\s+TO\\s+${sqlIdentifier}`,
-        'i'
+        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+RENAME\\s+TO\\s+(${sqlIdentifier})`, 'i'
       ));
       if (renameTable) {
         const oldTable = indexTableName(qualifiedTableName(renameTable[1]));
         activeRls.delete(oldTable);
         activePolicy.delete(oldTable);
         parents.delete(oldTable);
+        retired.set(oldTable, file);
       }
+      const createTable = statement.match(new RegExp(
+        `\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
+      ));
+      if (createTable) retired.delete(indexTableName(qualifiedTableName(createTable[1])));
     }
   }
-  return {
-    rls: activeRls,
-    policy: activePolicy,
-    parents,
-    partitionSecurityHardeningFile: '202512271000_partition_security_hardening.sql',
-  };
+  return { rls: activeRls, policy: activePolicy, retired, parents,
+    partitionSecurityHardeningFile: 'supabase/migrations/202512271000_partition_security_hardening.sql' };
 }
 
 function hasHistoricalProtection(table, kind, securityIndex, findingFile) {
-  let candidate = String(table || '').replace(/^public\./i, '').toLowerCase();
+  let candidate = indexTableName(table);
   const seen = new Set();
   const isPartition = securityIndex.parents.has(candidate);
   const mayInheritParent = isPartition
@@ -239,8 +246,11 @@ function hasHistoricalProtection(table, kind, securityIndex, findingFile) {
     && findingFile.localeCompare(securityIndex.partitionSecurityHardeningFile) < 0;
   while (candidate && !seen.has(candidate)) {
     seen.add(candidate);
-    const protectionFile = securityIndex[kind].get(candidate);
+    const protection = securityIndex[kind].get(candidate);
+    const protectionFile = protection instanceof Map ? Array.from(protection.values()).sort().at(-1) : protection;
+    const retiredFile = securityIndex.retired.get(candidate);
     if (protectionFile && protectionFile.localeCompare(findingFile) > 0) return true;
+    if (retiredFile && retiredFile.localeCompare(findingFile) > 0) return true;
     if (!mayInheritParent) break;
     candidate = securityIndex.parents.get(candidate);
   }
@@ -386,7 +396,7 @@ for (const rel of files) {
   // The canonical helper enables RLS and creates its service_role policy together.
   const serviceOnlyTables = new Set([...stripSqlComments(content)
     .matchAll(/^\s*(?:SELECT|PERFORM)\s+public\.enforce_service_only_rls_v1\s*\(\s*'("?[A-Za-z0-9_]+"?\."?[A-Za-z0-9_]+"?)'\s*::\s*regclass\s*\)\s*;/gmi)]
-    .map((match) => match[1].replace(/"/g, '').toLowerCase()));
+    .map((match) => indexTableName(match[1].replace(/"/g, '').toLowerCase())));
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
@@ -416,7 +426,7 @@ for (const rel of files) {
       if (mCreate) {
         const schema = (mCreate[1] || '').replace(/"/g, '').toLowerCase();
         const table = (mCreate[2] || '').replace(/"/g, '').toLowerCase();
-        if (table) createdTables.push({ schema, table });
+        if (table) createdTables.push({ name: `${schema ? `${schema}.` : ''}${table}` });
       }
       // Track RLS enablement for created tables
       const mRls = line.match(/\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:"?([A-Za-z0-9_]+)"?\.)?"?([A-Za-z0-9_]+)"?(?=\s|\(|$)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b/i);
@@ -424,27 +434,17 @@ for (const rel of files) {
         const schema = (mRls[1] || '').replace(/"/g, '').toLowerCase();
         const table = (mRls[2] || '').replace(/"/g, '').toLowerCase();
         if (table) {
-          const name = (schema ? `${schema}.` : '') + table;
+          const name = indexTableName(`${schema ? `${schema}.` : ''}${table}`);
           rlsEnabledTables.add(name);
-          rlsEnabledTables.add(table);
         }
       }
       const mDisableRls = line.match(/\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:"?([A-Za-z0-9_]+)"?\.)?"?([A-Za-z0-9_]+)"?(?=\s|\(|$)\s+DISABLE\s+ROW\s+LEVEL\s+SECURITY\b/i);
       if (mDisableRls) {
         const schema = (mDisableRls[1] || '').replace(/"/g, '').toLowerCase();
         const table = (mDisableRls[2] || '').replace(/"/g, '').toLowerCase();
-        const name = (schema ? `${schema}.` : '') + table;
+        const name = indexTableName(`${schema ? `${schema}.` : ''}${table}`);
         rlsEnabledTables.delete(name);
-        rlsEnabledTables.delete(table);
       }
-      const policyMatch = line.match(new RegExp(
-        `\\bCREATE\\s+POLICY\\s+${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
-      ));
-      if (policyMatch) policyTables.add(qualifiedTableName(policyMatch[1]));
-      const dropPolicyMatch = line.match(new RegExp(
-        `\\bDROP\\s+POLICY\\s+(?:IF\\s+EXISTS\\s+)?${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
-      ));
-      if (dropPolicyMatch) policyTables.delete(qualifiedTableName(dropPolicyMatch[1]));
       // Tenant/Org/Client/Sender id hard-coded literals (heuristic, SQL)
       // Require the field name itself (not just a substring on variables like v_client_id)
       // to reduce false positives while still catching inline literals. Allow scope_id-style
@@ -462,13 +462,34 @@ for (const rel of files) {
       }
     }
   }
+  if (isSql) {
+    const activePolicies = new Map();
+    const addPolicy = (table, policy) => {
+      const key = indexTableName(table);
+      if (!activePolicies.has(key)) activePolicies.set(key, new Set());
+      activePolicies.get(key).add(normalizeSqlIdentifier(policy));
+    };
+    const removePolicy = (table, policy) => activePolicies.get(indexTableName(table))?.delete(normalizeSqlIdentifier(policy));
+    for (const statement of stripSqlComments(content).split(';')) {
+      const createPolicy = statement.match(new RegExp(
+        `\\bCREATE\\s+POLICY\\s+(${sqlIdentifier})\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
+      ));
+      if (createPolicy) addPolicy(qualifiedTableName(createPolicy[2]), createPolicy[1]);
+      const dropPolicy = statement.match(new RegExp(
+        `\\bDROP\\s+POLICY\\s+(?:IF\\s+EXISTS\\s+)?(${sqlIdentifier})\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
+      ));
+      if (dropPolicy) removePolicy(qualifiedTableName(dropPolicy[2]), dropPolicy[1]);
+    }
+    for (const [table, policies] of activePolicies) if (policies.size) policyTables.add(table);
+  }
   // Post-file SQL enforcement for ENABLE RLS on created tables
   if (/\.(sql)$/i.test(rel) && createdTables.length) {
     for (const t of createdTables) {
-      const tName = (t.schema ? `${t.schema}.` : '') + t.table;
-      const serviceOnly = serviceOnlyTables.has(tName);
+      const tName = t.name;
+      const normalizedTable = indexTableName(tName);
+      const serviceOnly = serviceOnlyTables.has(normalizedTable);
       const suppressed = /objectives:allow\s+RLS_MISSING\b/i.test(content);
-      if (!suppressed && !serviceOnly && !rlsEnabledTables.has(tName) && !rlsEnabledTables.has(t.table)) {
+      if (!suppressed && !serviceOnly && !rlsEnabledTables.has(normalizedTable)) {
         rlsMissing.push({
           file: relPosix,
           line: 1,
@@ -480,7 +501,7 @@ for (const rel of files) {
       }
       // Policy presence (non-fatal by default; suppress with objectives:allow POLICY_MISSING)
       const supPol = /objectives:allow\s+POLICY_MISSING\b/i.test(content);
-      if (!serviceOnly && !policyTables.has(tName) && !supPol) {
+      if (!serviceOnly && !policyTables.has(normalizedTable) && !supPol) {
           policyMissing.push({
             file: relPosix,
             line: 1,

@@ -28,6 +28,7 @@ function runLint(includePath, extraEnv = {}) {
     cwd: repoRoot,
     encoding: 'utf8',
     env: buildChildEnv({
+      OBJECTIVES_LINT_NOW: '2026-12-29',
       OBJECTIVES_LINT_INCLUDE: `^${escapeForRegex(includePath)}`,
       ...extraEnv,
     })
@@ -156,6 +157,106 @@ describe('objectives-lint POLICY_MISSING', () => {
       tmp.cleanup();
     }
   });
+
+  test.each([
+    ['multiline', 'public.demo', 'public.demo', 'CREATE POLICY "demo access"\n  /* scope */ ON public.demo USING (true);'],
+    ['qualified create', 'public.demo', 'demo', 'CREATE POLICY read_demo ON demo USING (true);'],
+    ['unqualified create', 'demo', 'public.demo', 'CREATE POLICY read_demo ON public.demo USING (true);'],
+    ['partial drop', 'demo', 'demo', `CREATE POLICY keep ON demo USING (true);
+      CREATE POLICY discard ON demo USING (false);
+      DROP POLICY IF EXISTS discard ON demo;`],
+  ])('accepts protected tables with %s', (label, table, rlsTable, policies) => {
+    const tmp = writeTmpSql(label, `CREATE TABLE ${table} (id int);
+      ALTER TABLE ${rlsTable} ENABLE ROW LEVEL SECURITY;
+      ${policies}`);
+    try {
+      const result = runLint(tmp.includePath, {
+        OBJECTIVES_ENFORCE_RLS_MISSING: '1',
+        OBJECTIVES_ENFORCE_POLICY_MISSING: '1',
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('no objective violations');
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  test('multiline drop removes the last policy even when table qualification differs', () => {
+    const tmp = writeTmpSql('drop-last', `CREATE TABLE public.demo (id int);
+      ALTER TABLE demo ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY read_demo ON public.demo USING (true); DROP POLICY read_demo
+        ON demo;
+      /* CREATE POLICY fake ON demo USING (true); */`);
+    try {
+      const result = runLint(tmp.includePath);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Policy Missing summary: baseline=0 net_new=1');
+      expect(result.stderr).toContain('(public.demo)');
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  function scanHistory(migrations, selected) {
+    const files = Object.keys(migrations).map((name) => `supabase/migrations/${name}.sql`);
+    try {
+      files.forEach((file, i) => fs.writeFileSync(path.join(repoRoot, file), Object.values(migrations)[i]));
+      return runLint(`supabase/migrations/${selected}.sql`);
+    } finally {
+      for (const file of files) fs.rmSync(path.join(repoRoot, file), { force: true });
+    }
+  }
+
+  test.each([
+    ['202512261000_child', 0],
+    ['202512281000_child', 1],
+  ])('only partitions predating security hardening inherit parent protection (%s)', (child, expected) => {
+    const result = scanHistory({
+      [child]: 'CREATE TABLE public.child PARTITION OF parent DEFAULT;',
+      '202601011000_secure': `ALTER TABLE public.parent ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY guard ON parent USING (true);`,
+    }, child);
+    expect(result.status).toBe(expected);
+    expect(result.stderr).toContain(`RLS Missing summary: baseline=0 net_new=${expected}`);
+    expect(result.stderr).toContain(`Policy Missing summary: baseline=0 net_new=${expected}`);
+  });
+
+  test('history retains a policy until the last named policy is dropped', () => {
+    const migrations = {
+      '202601011000_demo': 'CREATE TABLE demo (id int);',
+      '202601021000_secure': `ALTER TABLE public.demo ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY keep ON public.demo USING (true);
+        CREATE POLICY discard ON demo USING (false);`,
+      '202601031000_partial': 'DROP POLICY IF EXISTS discard ON public.demo;',
+    };
+    const partial = scanHistory(migrations, '202601011000_demo');
+    expect(partial.status).toBe(0);
+    expect(partial.stderr).toContain('Policy Missing summary: baseline=0 net_new=0');
+    migrations['202601041000_last'] = 'DROP POLICY keep ON demo;';
+    const last = scanHistory(migrations, '202601011000_demo');
+    expect(last.status).toBe(1);
+    expect(last.stderr).toContain('Policy Missing summary: baseline=0 net_new=1');
+  });
+
+  test.each(['DROP TABLE IF EXISTS demo;', 'ALTER TABLE public.demo RENAME TO old_demo;'])(
+    'retirement only covers older findings until recreation (%s)', (retire) => {
+      const migrations = {
+        '202601011000_create': 'CREATE TABLE public.demo (id int);',
+        '202601021000_retire': retire,
+      };
+      const retired = scanHistory(migrations, '202601011000_create');
+      expect(retired.status).toBe(0);
+      expect(retired.stderr).toContain('RLS Missing summary: baseline=0 net_new=0');
+      expect(retired.stderr).toContain('Policy Missing summary: baseline=0 net_new=0');
+      migrations['202601031000_recreate'] = 'CREATE TABLE demo (id int);';
+      for (const selected of ['202601011000_create', '202601031000_recreate']) {
+        const recreated = scanHistory(migrations, selected);
+        expect(recreated.status).toBe(1);
+        expect(recreated.stderr).toContain('RLS Missing summary: baseline=0 net_new=1');
+        expect(recreated.stderr).toContain('Policy Missing summary: baseline=0 net_new=1');
+      }
+    },
+  );
 
   test('historical private reassignment table stays deny-only', () => {
     const creationRel = 'supabase/migrations/202609060200_fieldops_reassignment_request_workflow_v1.sql';

@@ -33,14 +33,34 @@
       "reason": "Internal table pending append-only RLS hardening"
     },
     {
+      "key": "supabase/migrations/202510180903_settings_versions_scope_nullable.sql|public.settings_versions_new",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/202510180903_settings_versions_scope_nullable.sql|public.settings_versions_new_p0",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/202510200001_label_generation_core.sql|label_jobs_p0",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/202510200001_label_generation_core.sql|label_template_specs_p0",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
       "key": "supabase/migrations/202510261220_request_contexts_create_if_missing.sql|public.request_contexts",
       "expires_at": "2027-03-29",
       "reason": "Internal table pending append-only RLS hardening"
     },
     {
-      "key": "supabase/migrations/202511031615_create_next_partitions_idempotent.sql|PARTITION",
+      "key": "supabase/migrations/202511130011_geocoding_attempts_table.sql|geocoding_attempts",
       "expires_at": "2027-03-29",
-      "reason": "Partition template scanner artifact pending rule"
+      "reason": "Existing migration pending append-only security hardening"
     }
   ],
   "policy_missing": [
@@ -95,14 +115,39 @@
       "reason": "Internal table pending append-only RLS hardening"
     },
     {
+      "key": "supabase/migrations/202510180903_settings_versions_scope_nullable.sql|public.settings_versions_new",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/202510180903_settings_versions_scope_nullable.sql|public.settings_versions_new_p0",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/202510200001_label_generation_core.sql|label_jobs_p0",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/202510200001_label_generation_core.sql|label_template_specs_p0",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
       "key": "supabase/migrations/202510261220_request_contexts_create_if_missing.sql|public.request_contexts",
       "expires_at": "2027-03-29",
       "reason": "Internal table pending append-only RLS hardening"
     },
     {
-      "key": "supabase/migrations/202511031615_create_next_partitions_idempotent.sql|PARTITION",
+      "key": "supabase/migrations/202511130011_geocoding_attempts_table.sql|geocoding_attempts",
       "expires_at": "2027-03-29",
-      "reason": "Partition template scanner artifact pending rule"
+      "reason": "Existing migration pending append-only security hardening"
+    },
+    {
+      "key": "supabase/migrations/20261226155000_session_revocation_takes_effect_v1.sql|request_guard.revoked_sessions",
+      "expires_at": "2027-03-29",
+      "reason": "Existing migration pending append-only security hardening"
     }
   ]
 }
