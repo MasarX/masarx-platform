@@ -127,13 +127,14 @@ async function withFence(db, push, report, prepare = null, waitIdle = waitForCro
       }
     }
     controller.signal.throwIfAborted();
+    if (beforePush) await beforePush();
+    controller.signal.throwIfAborted();
     if (prepare) {
       stage = 'repair';
       await prepare();
       controller.signal.throwIfAborted();
     }
     stage = 'push';
-    if (beforePush) await beforePush();
     report('Migration push starting.');
     const status = await observe(db, push, report, controller);
     report(`Migration push exited with status ${status}.`);

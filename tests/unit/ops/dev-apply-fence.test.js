@@ -109,7 +109,7 @@ test.each([
   expect(result.stderr).toContain(message);
 });
 
-test('attempt recording happens before the migration-start log and push callback', async () => {
+test('attempt recording happens before repair preparation and the migration push', async () => {
   const db = dbFor(sql => {
     if (sql.startsWith('SET ') || sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
     if (sql.includes('pg_try_advisory_lock')) return { rows: [{ acquired: true, cron: false, workers: false }] };
@@ -117,6 +117,21 @@ test('attempt recording happens before the migration-start log and push callback
     throw new Error(`unexpected SQL: ${sql}`);
   });
   const events = [];
-  await withFence(db, () => { events.push('push'); return Promise.resolve(0); }, line => events.push(line), null, async () => {}, () => events.push('attempt'));
-  expect(events).toEqual(['Paused 0 scheduled jobs. Outbound wake unchanged.', 'attempt', 'Migration push starting.', 'push', 'Migration push exited with status 0.', 'Fence cleanup verified.']);
+  await withFence(
+    db,
+    () => { events.push('push'); return Promise.resolve(0); },
+    line => events.push(line),
+    async () => { events.push('prepare'); },
+    async () => {},
+    () => events.push('attempt'),
+  );
+  expect(events).toEqual([
+    'Paused 0 scheduled jobs. Outbound wake unchanged.',
+    'attempt',
+    'prepare',
+    'Migration push starting.',
+    'push',
+    'Migration push exited with status 0.',
+    'Fence cleanup verified.',
+  ]);
 });

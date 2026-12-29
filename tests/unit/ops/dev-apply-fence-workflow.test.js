@@ -29,12 +29,13 @@ test('the fence script is syntax checked and only accepts DEV', () => {
 });
 
 
-test('staging records its attempt only after the read-only pre-screen passes', () => {
+test('staging records its attempt before any pre-apply helper can write', () => {
   const { run } = parse(source).jobs.database.steps.find(step => step.id === 'deploy');
   const helper = readFileSync(join(root, 'scripts/deploy/prepare-executor-plan.sh'), 'utf8');
   const stagingAttempt = "printf 'attempted=true\\n' >> \"$GITHUB_OUTPUT\"";
   expect(helper).not.toContain('attempted=true');
-  expect(run.indexOf('bash scripts/deploy/prepare-executor-plan.sh')).toBeLessThan(run.indexOf(stagingAttempt));
+  expect(run.indexOf(stagingAttempt)).toBeGreaterThan(-1);
+  expect(run.indexOf(stagingAttempt)).toBeLessThan(run.indexOf('bash scripts/deploy/prepare-executor-plan.sh'));
   expect(run.indexOf(stagingAttempt)).toBeLessThan(run.indexOf('\"$cli\" db push --linked --yes'));
   expect(run).toContain('[[ -n "${GITHUB_OUTPUT:-}" ]]');
 
@@ -49,5 +50,5 @@ test('repair is invoked only after the fence checks and uses its own client', ()
   const fence = readFileSync(join(root, 'scripts/deploy/dev-apply-fence.cjs'), 'utf8');
   expect(fence).toContain(".repair()");
   expect(fence).not.toContain("repairWithClient(db)");
-  expect(fence.indexOf("if (prepare)")).toBeGreaterThan(fence.indexOf("active lease"));
+  expect(fence.indexOf("if (beforePush)")).toBeLessThan(fence.indexOf("if (prepare)"));
 });
