@@ -914,6 +914,18 @@ test('Story 11 - Users invite - tenant operator is created through backend-backe
   }
 });
 
+test('ACC-07 - Users drawer exposes the accessible revoke-all session control', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Users/, '/platform/users');
+  await expect(page.getByRole('heading', { name: /Users management/i })).toBeVisible();
+  const firstUserRow = page.getByRole('row').nth(1);
+  await expect(firstUserRow).toBeVisible();
+  await firstUserRow.click();
+  const drawer = page.getByTestId('users-drawer');
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole('tab', { name: /Sessions/i }).click();
+  await expect(drawer.getByRole('button', { name: /Revoke all sessions for this user/i })).toBeVisible();
+});
+
 // Type-only re-exports keep TS-strict happy if any of the helpers above are
 // ever imported into a sibling spec without explicit re-paths.
 export type { Page };
