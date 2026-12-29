@@ -341,14 +341,22 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     expect(ledgerText).toContain(formatMobileV2CurrencyCompact(ledger.stops[0]!.amount, ledger.currency));
   });
 
-  // The recovery text names the next step until #1064 removes the block.
+  // #1279: mixed-currency routes hand over each recorded currency separately.
   test.each([
-    ["English", EN_STRINGS, "supervisor"],
-    ["Arabic", AR_STRINGS, "مشرفك"],
-  ] as const)("a mixed-currency route submits nothing and its %s warning tells the driver to hand the cash over with their supervisor", (_locale, strings, supervisor) => {
+    ["English", EN_STRINGS, "separately"],
+    ["Arabic", AR_STRINGS, "على حدة"],
+  ] as const)("a mixed-currency route resolves each recorded currency individually and its %s notice guides per-currency handover", (_locale, strings, phrase) => {
     const totals = loadLedger().projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR");
     expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" })).toBeNull();
-    expect(strings.liveReads.codMixedCurrencyHandover).toContain(supervisor);
+    expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" }, "AED")).toEqual({
+      amount: 100,
+      currency: "AED",
+    });
+    expect(resolveMobileV2CodHandover(totals, { amount: 220, currency: "SAR" }, "SAR")).toEqual({
+      amount: 120,
+      currency: "SAR",
+    });
+    expect(strings.liveReads.codMixedCurrencyHandover).toContain(phrase);
   });
 
   test("the Arabic mixed-currency warning is translated, not the English text", () => {

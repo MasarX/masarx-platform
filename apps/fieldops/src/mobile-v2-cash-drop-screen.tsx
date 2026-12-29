@@ -25,7 +25,7 @@ import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text"
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkRow, AkSegments, akText } from "./mobile-v2-account-kit";
+import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkPills, AkRow, AkSegments, akText } from "./mobile-v2-account-kit";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatFieldOpsSubmittedTime, formatFieldOpsTemplate, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
@@ -48,6 +48,7 @@ import {
   resolveMobileV2CurrencySymbol,
   resolveSavedCashDropLines,
   shortFieldOpsId,
+  type MobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
@@ -86,9 +87,13 @@ export interface MobileV2CashDropScreenProps {
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
   /** Live mode passes the signing currency or null when signing is blocked. */
   readonly currency?: string | null;
+  /** Recorded currency buckets on a mixed-currency route (one selectable handover per currency). */
+  readonly currencyOptions?: ReadonlyArray<MobileV2CodHandover>;
+  readonly onSelectCurrency?: (currency: string) => void;
   readonly mixedCurrencies?: boolean;
   readonly hasUnrecordedCash?: boolean;
   readonly unrecordedAmount?: number;
+  readonly submitting?: boolean;
   /** When true, an envelope photo has been captured (variance approval). */
   readonly photoCaptured?: boolean;
   readonly photoArtifactId?: string | null;
@@ -167,20 +172,26 @@ export function MobileV2CashDropScreen(
   const [isCountedFocused, setIsCountedFocused] = React.useState(false);
   const lastEmittedCountedRef = React.useRef<number | null>(countedSar);
   const lastLocaleRef = React.useRef<string>(displayLocale);
-
-  React.useEffect(() => {
-    const localeChanged = lastLocaleRef.current !== displayLocale;
-    lastLocaleRef.current = displayLocale;
-    const externalCountedChanged = countedSar !== lastEmittedCountedRef.current;
-    if (!isCountedFocused || localeChanged || externalCountedChanged) {
-      lastEmittedCountedRef.current = countedSar;
-      setCountedDraft(formattedCounted);
-    }
-  }, [countedSar, displayLocale, formattedCounted, isCountedFocused]);
+  const lastCurrencyRef = React.useRef<string | null>(currency);
 
   const notes = CASH_NOTES[currency ?? ""];
   const [entryMode, setEntryMode] = React.useState<"notes" | "total">("notes");
   const [noteCounts, setNoteCounts] = React.useState(NO_NOTES);
+
+  React.useEffect(() => {
+    const localeChanged = lastLocaleRef.current !== displayLocale;
+    lastLocaleRef.current = displayLocale;
+    const currencyChanged = lastCurrencyRef.current !== currency;
+    lastCurrencyRef.current = currency;
+    if (currencyChanged) {
+      setNoteCounts(NO_NOTES);
+    }
+    const externalCountedChanged = countedSar !== lastEmittedCountedRef.current;
+    if (!isCountedFocused || localeChanged || currencyChanged || externalCountedChanged) {
+      lastEmittedCountedRef.current = countedSar;
+      setCountedDraft(formattedCounted);
+    }
+  }, [countedSar, currency, displayLocale, formattedCounted, isCountedFocused]);
 
   const handleCountedTextChange = React.useCallback(
     (raw: string): void => {
@@ -242,6 +253,20 @@ export function MobileV2CashDropScreen(
   const text = akText(theme, direction);
   const submitBlocked = hasVariance &&
     (props.supervisorName.trim().length === 0 || props.photoCaptured !== true);
+  const currencyOptions = props.currencyOptions ?? [];
+  const showCurrencySelector = currency !== null && currencyOptions.length > 1;
+  const currencySegments = showCurrencySelector
+    ? currencyOptions.map((entry) => ({
+        key: entry.currency,
+        testID: `mobile-v2-cash-drop-currency-${entry.currency}`,
+        label: isolateFieldOpsValue(
+          `${entry.currency} · ${formatMobileV2Amount(entry.amount, displayLocale)}`,
+        ),
+        accessibilityLabel: copy.selectCurrency
+          .replace("{currency}", () => isolateFieldOpsValue(entry.currency))
+          .replace("{amount}", () => currencyAmount(entry.amount, entry.currency)),
+      }))
+    : [];
   const showNotes = notes !== undefined && entryMode === "notes";
   const captureLabel = captureBusy ? copy.registeringEnvelopePhoto : copy.captureEnvelopePhoto;
   const captureError = props.photoCaptureError ?? cameraError;
@@ -328,6 +353,26 @@ export function MobileV2CashDropScreen(
           </FxCard>
         ) : (
           <>
+            {showCurrencySelector ? (
+              <FxCol gap={MOBILE_V2_SPACING.sm}>
+                <AkLabel theme={theme} dir={direction}>{copy.currencySelectorLabel}</AkLabel>
+                {currencySegments.length <= 3 ? (
+                  <AkSegments
+                    theme={theme}
+                    activeKey={currency}
+                    onSelect={(next) => props.onSelectCurrency?.(next)}
+                    segments={currencySegments}
+                  />
+                ) : (
+                  <AkPills
+                    theme={theme}
+                    activeKey={currency}
+                    onSelect={(next) => props.onSelectCurrency?.(next)}
+                    pills={currencySegments}
+                  />
+                )}
+              </FxCol>
+            ) : null}
             <AkGroup theme={theme} accent>
               <View style={{ padding: 14, rowGap: 10 }}>
                 <AkLabel theme={theme} dir={direction}>{copy.counted}</AkLabel>
@@ -641,7 +686,7 @@ export function MobileV2CashDropScreen(
             size="lg"
             icon="check"
             // A difference needs the supervisor's name and the envelope photo first.
-            disabled={submitBlocked || notCounted}
+            disabled={submitBlocked || notCounted || props.submitting === true}
             onPress={props.onSubmit}
             accessibilityLabel={submitLabel}
           >

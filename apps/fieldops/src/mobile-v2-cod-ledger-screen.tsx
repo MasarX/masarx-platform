@@ -49,9 +49,11 @@ import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
 import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
+  isolateFieldOpsValue,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
   resolveSavedCashDropLines,
   totalMobileV2CodByCurrency,
+  type MobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
@@ -144,10 +146,15 @@ export interface MobileV2CodLedgerScreenProps {
   readonly codTotals?: ReadonlyArray<MobileV2CodLedgerCurrencyTotals>;
   readonly stops: ReadonlyArray<MobileV2CodLedgerStop>;
   readonly lastHandoff?: MobileV2CashDropLastDrop | null;
+  /** Independent saved handoff readbacks per currency on mixed routes. */
+  readonly lastHandoffs?: ReadonlyArray<MobileV2CashDropLastDrop>;
+  /** Server-backed per-currency handover entries (one button per recorded currency on mixed routes). */
+  readonly handoverOptions?: ReadonlyArray<MobileV2CodHandover>;
   /** Recorded ISO currency code for the single-currency summary. */
   readonly currency?: string | null;
   readonly hasUnrecordedCash?: boolean;
-  readonly onHandOver?: () => void;
+  readonly submitting?: boolean;
+  readonly onHandOver?: (currency?: string) => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -156,8 +163,12 @@ export function MobileV2CodLedgerScreen(
 ): React.ReactElement {
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
-  const lastHandoffCurrency =
-    lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const savedHandoffs: ReadonlyArray<MobileV2CashDropLastDrop> =
+    props.lastHandoffs !== undefined
+      ? props.lastHandoffs
+      : lastHandoff !== null
+        ? [lastHandoff]
+        : [];
   const currency = props.currency ?? null;
   const unrecorded = stops.filter(
     (stop) =>
@@ -192,18 +203,19 @@ export function MobileV2CodLedgerScreen(
       ? amount(value, { signDisplay: "exceptZero" })
       : money(value, code, false, "exceptZero");
   const copy = strings.codLedgerCard;
-  const savedHandoff =
-    lastHandoff === null
-      ? null
-      : resolveSavedCashDropLines(
-          lastHandoff,
-          formatFieldOpsSubmittedTime(
-            lastHandoff.submittedAt,
-            displayLocale,
-            props.timeZone,
-          ),
-          displayLocale,
-        );
+  const savedHandoffEntries = savedHandoffs.map((drop) => ({
+    drop,
+    currency: drop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+    lines: resolveSavedCashDropLines(
+      drop,
+      formatFieldOpsSubmittedTime(
+        drop.submittedAt,
+        displayLocale,
+        props.timeZone,
+      ),
+      displayLocale,
+    ),
+  }));
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
@@ -213,6 +225,21 @@ export function MobileV2CodLedgerScreen(
   const variance = collected - armedExpected;
   // #600: mixed currencies get one hero line per currency, never a sum.
   const mixed = (props.codTotals?.length ?? 0) > 1;
+  const handoverOptions: ReadonlyArray<MobileV2CodHandover> =
+    unrecordedPaid
+      ? []
+      : props.handoverOptions !== undefined
+        ? props.handoverOptions
+        : mixed
+          ? (props.codTotals ?? []).map((t) => ({
+              currency: t.currency,
+              amount: Math.max(0, Math.round(t.collected > 0 ? t.collected : t.expected)),
+            }))
+          : [];
+  const showPerCurrencyHandover =
+    !unrecordedPaid && (mixed || handoverOptions.length > 1) && handoverOptions.length > 1;
+  const noHandoverAvailable =
+    props.handoverOptions !== undefined && handoverOptions.length === 0;
   const heroLines = mixed
     ? (props.codTotals ?? []).map((t) => {
         const v = t.collected - t.armedExpected;
@@ -396,54 +423,54 @@ export function MobileV2CodLedgerScreen(
               </View>
             </AkGroup>
 
-            {/* Latest backend handoff readback */}
-            {lastHandoff !== null && savedHandoff !== null ? (
+            {/* Latest backend handoff readback(s) */}
+            {savedHandoffEntries.length > 0 ? (
               <AkGroup theme={theme}>
-                <AkRow
-                  theme={theme}
-                  dir={direction}
-                  icon="check"
-                  tone="success"
-                  title={copy.handoffSaved}
-                  sub={savedHandoff.state}
-                  right={
-                    <FxLtrText style={{ ...text.value, fontSize: 16 }}>
-                      {money(lastHandoff.actualSar, lastHandoffCurrency, true)}
-                    </FxLtrText>
-                  }
-                  below={
-                    <>
-                      <Text style={text.sub}>
-                        {strings.codLedger.expected}{" "}
-                        <FxLtrText>
-                          {money(
-                            lastHandoff.expectedSar,
-                            lastHandoffCurrency,
-                            true,
-                          )}
-                        </FxLtrText>
-                      </Text>
-                      <Text
-                        style={{
-                          ...text.sub,
-                          color:
-                            lastHandoff.varianceSar === 0
-                              ? theme.success
-                              : theme.warning,
-                        }}
-                      >
-                        {strings.codLedger.variance}{" "}
-                        {amount(lastHandoff.varianceSar, {
-                          exact: true,
-                          signDisplay: "exceptZero",
-                        })}
-                      </Text>
-                      <Text style={{ ...text.sub, fontSize: 12 }}>
-                        {savedHandoff.decision}
-                      </Text>
-                    </>
-                  }
-                />
+                {savedHandoffEntries.map(({ drop, currency: dropCurrency, lines }) => (
+                  <AkRow
+                    key={`${dropCurrency}-${drop.decisionLogId}`}
+                    testID={`mobile-v2-cod-ledger-handoff-${dropCurrency}`}
+                    theme={theme}
+                    dir={direction}
+                    icon="check"
+                    tone="success"
+                    title={copy.handoffSaved}
+                    sub={lines.state}
+                    right={
+                      <FxLtrText dir="ltr" style={{ ...text.value, fontSize: 16 }}>
+                        {money(drop.actualSar, dropCurrency, true)}
+                      </FxLtrText>
+                    }
+                    below={
+                      <>
+                        <Text style={text.sub}>
+                          {strings.codLedger.expected}{" "}
+                          <FxLtrText dir="ltr">
+                            {money(drop.expectedSar, dropCurrency, true)}
+                          </FxLtrText>
+                        </Text>
+                        <Text
+                          style={{
+                            ...text.sub,
+                            color:
+                              drop.varianceSar === 0
+                                ? theme.success
+                                : theme.warning,
+                          }}
+                        >
+                          {strings.codLedger.variance}{" "}
+                          {amount(drop.varianceSar, {
+                            exact: true,
+                            signDisplay: "exceptZero",
+                          })}
+                        </Text>
+                        <Text style={{ ...text.sub, fontSize: 12 }}>
+                          {lines.decision}
+                        </Text>
+                      </>
+                    }
+                  />
+                ))}
               </AkGroup>
             ) : null}
 
@@ -464,7 +491,7 @@ export function MobileV2CodLedgerScreen(
               : strings.stop.collectionCurrencyRecovery}
           </AkNote>
         ) : null}
-        {mixed ? (
+        {mixed && !unrecordedPaid ? (
           <FxCard
             theme={theme}
             padding={MOBILE_V2_SPACING.xl}
@@ -495,18 +522,42 @@ export function MobileV2CodLedgerScreen(
             </FxRow>
           </FxCard>
         ) : null}
-        <FxButton
-          theme={theme}
-          variant="primary"
-          full
-          size="lg"
-          icon="cash"
-          onPress={props.onHandOver}
-          disabled={unrecordedPaid || (currency === null && !mixed)}
-          accessibilityLabel={copy.handOverLabel}
-        >
-          {copy.handOver}
-        </FxButton>
+        {showPerCurrencyHandover ? (
+          handoverOptions.map((entry) => {
+            const formatted = isolateFieldOpsValue(money(entry.amount, entry.currency));
+            const buttonText = copy.handOverCurrency.replace("{amount}", () => formatted);
+            const buttonLabel = copy.handOverCurrencyLabel.replace("{amount}", () => formatted);
+            return (
+              <FxButton
+                key={entry.currency}
+                testID={`mobile-v2-cod-ledger-handover-${entry.currency}`}
+                theme={theme}
+                variant="primary"
+                full
+                size="lg"
+                icon="cash"
+                onPress={() => props.onHandOver?.(entry.currency)}
+                disabled={props.submitting === true}
+                accessibilityLabel={buttonLabel}
+              >
+                {buttonText}
+              </FxButton>
+            );
+          })
+        ) : (
+          <FxButton
+            theme={theme}
+            variant="primary"
+            full
+            size="lg"
+            icon="cash"
+            onPress={() => props.onHandOver?.()}
+            disabled={unrecordedPaid || noHandoverAvailable || (currency === null && !mixed) || props.submitting === true}
+            accessibilityLabel={copy.handOverLabel}
+          >
+            {copy.handOver}
+          </FxButton>
+        )}
       </AkFooter>
     </View>
   );

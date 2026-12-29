@@ -112,7 +112,7 @@ export const EN_STRINGS = {
     stopNotSelectedHint: "Choose a stop from your route to see its details.",
     openRoute: "Open route",
     stopRefreshFailed: "Couldn't refresh this stop. Showing the last loaded details.",
-    codMixedCurrencyHandover: "This route has COD in more than one currency, so the app cannot record this handover yet. Hand the cash over with your supervisor at the cash desk.",
+    codMixedCurrencyHandover: "This route has COD in more than one currency. Hand over each currency separately.",
   },
   listState: {
     loading: "Loading…",
@@ -2614,6 +2614,8 @@ export const EN_STRINGS = {
     typeTotal: "Type total",
     addNote: "Add one {note} note",
     removeNote: "Remove one {note} note",
+    currencySelectorLabel: "Currency",
+    selectCurrency: "Select {currency}, expected {amount}",
   },
   codLedger: {
     collected: "Collected",
@@ -2632,6 +2634,8 @@ export const EN_STRINGS = {
     stopRef: "Stop {seq}",
     handOver: "Hand over to cashier",
     handOverLabel: "Hand over collected cash to cashier",
+    handOverCurrency: "Hand over {amount}",
+    handOverCurrencyLabel: "Hand over {amount} to cashier",
     stopCollected: "Collected",
     stopToCollect: "To collect",
   },

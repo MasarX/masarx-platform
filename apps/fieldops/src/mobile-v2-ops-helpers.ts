@@ -322,16 +322,158 @@ export const MOBILE_V2_LEGACY_CASH_DROP_CURRENCY = "SAR";
  */
 export const MOBILE_V2_LEGACY_WALLET_CURRENCY = "SAR";
 
-interface MobileV2CodHandover {
+export interface MobileV2CodHandover {
   readonly amount: number;
   readonly currency: string;
 }
 
-/** Resolve the amount for a handover, which can record only one currency. */
+export interface MobileV2RouteCashTotal {
+  readonly currency: string | null;
+  readonly collectedAmount: number;
+}
+
+export interface ResolveMobileV2CodHandoversInput {
+  readonly routeCashTotals?: ReadonlyArray<MobileV2RouteCashTotal>;
+  readonly ledgerTotals?: ReadonlyArray<{
+    readonly currency: string;
+    readonly collected?: number;
+    readonly expected: number;
+  }>;
+  readonly hasUnrecordedCash?: boolean;
+  readonly fallback?: MobileV2CodHandover | null;
+}
+
+const ISO_CURRENCY_CODE_RE = /^[A-Z]{3}$/;
+
+function normalizeIsoCurrencyCode(currency: string | null | undefined): string | null {
+  if (typeof currency !== "string") return null;
+  const code = currency.trim().toUpperCase();
+  return ISO_CURRENCY_CODE_RE.test(code) ? code : null;
+}
+
+/**
+ * Resolve one handover entry per recorded route currency, preferring matching
+ * server totals (`route_cash_totals` from `resolve_fieldops_cash_drop_v1`).
+ * Refuses handover (returns `[]`) whenever any collection has an unrecorded
+ * (`null`) or invalid currency, matching the server's `cash_drop_currency_not_recorded`.
+ */
+export function resolveMobileV2CodHandovers(
+  options: ResolveMobileV2CodHandoversInput,
+): ReadonlyArray<MobileV2CodHandover> {
+  if (options.hasUnrecordedCash === true) return Object.freeze([]);
+  const serverTotals = options.routeCashTotals;
+
+  const serverByCurrency = new Map<string, number>();
+  for (const total of serverTotals ?? []) {
+    const code = normalizeIsoCurrencyCode(total.currency);
+    if (code === null) return Object.freeze([]);
+    if (!Number.isFinite(total.collectedAmount)) continue;
+    serverByCurrency.set(code, (serverByCurrency.get(code) ?? 0) + total.collectedAmount);
+  }
+
+  const byCurrency = new Map<string, number>();
+  for (const [currency, collectedAmount] of serverByCurrency) {
+    byCurrency.set(currency, Math.max(0, Math.round(collectedAmount)));
+  }
+
+  const hasServerContract = serverTotals !== undefined;
+  const fallbackCode = normalizeIsoCurrencyCode(options.fallback?.currency);
+  const fallbackAmount =
+    options.fallback != null && Number.isFinite(options.fallback.amount)
+      ? Math.max(0, Math.round(options.fallback.amount))
+      : 0;
+
+  for (const total of options.ledgerTotals ?? []) {
+    const code = normalizeIsoCurrencyCode(total.currency);
+    if (code === null || byCurrency.has(code)) continue;
+    const rawAmount = hasServerContract
+      ? 0
+      : (total.collected !== undefined && total.collected > 0 ? total.collected : total.expected);
+    byCurrency.set(code, Math.max(0, Math.round(Number.isFinite(rawAmount) ? rawAmount : 0)));
+  }
+
+  if (byCurrency.size === 1 && serverByCurrency.size === 0 && fallbackCode !== null && byCurrency.has(fallbackCode)) {
+    byCurrency.set(fallbackCode, fallbackAmount);
+  }
+
+  if (byCurrency.size > 0) {
+    const sortedCurrencies = Array.from(byCurrency.keys()).sort();
+    return Object.freeze(
+      sortedCurrencies.map((currency) =>
+        Object.freeze({ currency, amount: byCurrency.get(currency) ?? 0 }),
+      ),
+    );
+  }
+
+  if (fallbackCode !== null) {
+    return Object.freeze([Object.freeze({ currency: fallbackCode, amount: fallbackAmount })]);
+  }
+  return Object.freeze([]);
+}
+
+/**
+ * Merge verified per-currency cash-drop readbacks with the latest server
+ * readback so each currency keeps its own independent readback record.
+ */
+export function resolveMobileV2CashDropReadbacksByCurrency<
+  TDrop extends { readonly currency?: string },
+>(options: {
+  readonly lastDrop?: TDrop | null;
+  readonly savedDropsByCurrency?: Readonly<Record<string, TDrop>>;
+}): Readonly<Record<string, TDrop>> {
+  const merged: Record<string, TDrop> = {};
+  for (const [rawCode, drop] of Object.entries(options.savedDropsByCurrency ?? {})) {
+    const code = normalizeIsoCurrencyCode(drop.currency ?? rawCode);
+    if (code !== null) merged[code] = drop;
+  }
+  if (options.lastDrop != null) {
+    const code = normalizeIsoCurrencyCode(
+      options.lastDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+    );
+    if (code !== null) merged[code] = options.lastDrop;
+  }
+  return Object.freeze(merged);
+}
+
+/** Sorted list of independent per-currency cash-drop readbacks. */
+export function resolveMobileV2CashDropReadbacks<
+  TDrop extends { readonly currency?: string },
+>(options: {
+  readonly lastDrop?: TDrop | null;
+  readonly savedDropsByCurrency?: Readonly<Record<string, TDrop>>;
+}): ReadonlyArray<TDrop> {
+  const byCurrency = resolveMobileV2CashDropReadbacksByCurrency(options);
+  return Object.freeze(
+    Object.keys(byCurrency)
+      .sort()
+      .map((currency) => byCurrency[currency]!),
+  );
+}
+
+/** Resolve the amount for a single-currency handover, or a specific currency on a mixed route. */
 export function resolveMobileV2CodHandover(
   totals: ReadonlyArray<{ readonly currency: string; readonly expected: number }>,
   fallback: MobileV2CodHandover,
+  currency?: string | null,
 ): MobileV2CodHandover | null {
+  const requested = normalizeIsoCurrencyCode(currency);
+  if (requested !== null) {
+    const match = totals.find((entry) => normalizeIsoCurrencyCode(entry.currency) === requested);
+    if (match !== undefined) {
+      return {
+        amount: Math.max(0, Math.floor(match.expected)),
+        currency: requested,
+      };
+    }
+    if (totals.length === 0 && normalizeIsoCurrencyCode(fallback.currency) === requested) {
+      return {
+        amount: Math.max(0, Math.floor(fallback.amount)),
+        currency: requested,
+      };
+    }
+    return null;
+  }
+
   if (totals.length > 1) return null;
 
   const total = totals[0];
