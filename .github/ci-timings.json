@@ -261,10 +261,15 @@
       "pull_request_p95_minutes": 0.55
     },
     "unit": {
-      "measured_at": "2026-12-14",
+      "measured_at": "2026-12-29",
       "runs": 25,
       "status": "sampled",
       "p95_minutes": 7.766667,
+      "cold_cache_sample": {
+        "run_id": 52435068088,
+        "workload_seconds": 313.7,
+        "basis": "Measured cold npm/workspace cache miss on Main full suite and deploy train; Unit Jest shard 2/2 reached the five-minute step cap 13.7 seconds before completion."
+      },
       "max_minutes": 7.85,
       "pull_request_p95_minutes": 5.533333,
       "reason": "Sampled across 25 first-attempt merge-group single-shard (1/1) runs with Lint and 16 non-draft PR two-shard runs.",
@@ -303,18 +308,29 @@
       }
     },
     "ui": {
-      "measured_at": "2026-12-14",
+      "measured_at": "2026-12-29",
       "runs": 25,
       "status": "sampled",
-      "p95_minutes": 10.283333,
+      "p95_minutes": 13.636667,
+      "cold_cache_sample": {
+        "run_id": 52435068088,
+        "workload_seconds": 818.2,
+        "files_completed": 834,
+        "basis": "Measured cold npm/workspace cache miss on Main full suite and deploy train; Ui Jest shard 2/2 reached the four-minute step cap before writing its shard report."
+      },
       "max_minutes": 10.4,
       "pull_request_p95_minutes": 10.2,
       "reason": "Sampled slowest matrix leg per run across 25 first-attempt merge-group runs and 13 non-draft PR runs."
     },
     "build-console": {
-      "measured_at": "2026-12-14",
+      "measured_at": "2026-12-29",
       "runs": 25,
-      "p95_minutes": 4.0,
+      "p95_minutes": 4.2,
+      "cold_cache_sample": {
+        "run_id": 52435068088,
+        "workload_seconds": 249.5,
+        "basis": "Measured cold npm/workspace cache miss on Main full suite and deploy train; the Console Next.js build was otherwise successful before its two-minute step cap."
+      },
       "max_minutes": 4.15
     },
     "build-portal-landing": {
@@ -617,7 +633,7 @@
           "elapsed_p95_seconds": 265
         },
         "step_p95_seconds": {
-          "Run subject": 226
+          "Run subject": 313.7
         }
       },
       "ui": {
@@ -632,7 +648,7 @@
           "elapsed_p95_seconds": 1026
         },
         "step_p95_seconds": {
-          "Run subject": 153,
+          "Run subject": 818.2,
           "Run Console v2 Vitest": 378,
           "Run Next.js Console and Portal signed-in journeys": 129
         }
@@ -649,7 +665,7 @@
           "elapsed_p95_seconds": 253
         },
         "step_p95_seconds": {
-          "Build and measure Console V2": 91,
+          "Build and measure Console V2": 249.5,
           "Build present console": 43,
           "Build Console V2 in live mode": 74
         }
