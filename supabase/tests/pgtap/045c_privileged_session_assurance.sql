@@ -45,6 +45,7 @@ DECLARE
   v_platform uuid := gen_random_uuid();
   v_bank uuid := gen_random_uuid();
   v_claims jsonb;
+  v_bank_count integer;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Session Assurance Test', 'session-assurance-' || v_org);
@@ -127,13 +128,21 @@ BEGIN
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'aal1 platform session is denied after activation');
   SET LOCAL ROLE ui_rpc_executor;
-  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
+  SELECT count(*)::integer INTO v_bank_count
+  FROM public.bank_accounts
+  WHERE id = v_bank;
+  RESET ROLE;
+  RETURN NEXT is(v_bank_count, 0,
     'the UI executor cannot read the bank account for an aal1 platform session');
   PERFORM set_config('request.jwt.claims',
     jsonb_build_object('sub', v_platform, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 1,
-    'the UI executor reads the bank account after platform authenticator verification');
+  SET LOCAL ROLE ui_rpc_executor;
+  SELECT count(*)::integer INTO v_bank_count
+  FROM public.bank_accounts
+  WHERE id = v_bank;
   RESET ROLE;
+  RETURN NEXT is(v_bank_count, 1,
+    'the UI executor reads the bank account after platform authenticator verification');
   SET LOCAL ROLE authenticated;
 
   PERFORM set_config('request.jwt.claim.sub', v_viewer::text, true);
