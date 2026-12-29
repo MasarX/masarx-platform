@@ -1385,11 +1385,11 @@
         "portal": "البوابة"
       },
       "commandLabels": {
-        "route_runs.assign": "إسناد التشغيل",
-        "route_runs.confirm_departure": "تأكيد المغادرة",
-        "warehouse_transfers.dispatch": "ترحيل التحويل",
-        "shipments.edit": "تعديل الشحنة",
-        "workflow.bindings": "الارتباطات والمشغلات"
+        "route_runs_assign": "إسناد التشغيل",
+        "route_runs_confirm_departure": "تأكيد المغادرة",
+        "warehouse_transfers_dispatch": "ترحيل التحويل",
+        "shipments_edit": "تعديل الشحنة",
+        "workflow_bindings": "الارتباطات والمشغلات"
       },
       "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {

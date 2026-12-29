@@ -451,7 +451,12 @@ export async function DashboardPage({
     capabilities,
     readRegistry,
     locale,
-    (key, fallback) => commandLabelT.has(key) ? commandLabelT(key) : fallback,
+    (key, fallback) => {
+      const normalizedKey = key.replace(/\./g, "_");
+      return normalizedKey && commandLabelT.has(normalizedKey)
+        ? commandLabelT(normalizedKey)
+        : fallback;
+    },
   ).slice(0, dashboardConfig.maxActions);
   const registryCount = Array.isArray(readRegistry?.resources)
     ? readRegistry!.resources.length

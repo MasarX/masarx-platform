@@ -167,6 +167,39 @@ const EXPECTED_SETTLEMENTS_LABEL: Record<Locale, string> = {
   ar: "التسويات",
 };
 
+const DOTTED_COMMANDS = [
+  {
+    key: "route_runs.assign",
+    label: "Assign run",
+    ar: "إسناد التشغيل",
+    en: "Assign run",
+  },
+  {
+    key: "route_runs.confirm_departure",
+    label: "Confirm departure",
+    ar: "تأكيد المغادرة",
+    en: "Confirm departure",
+  },
+  {
+    key: "warehouse_transfers.dispatch",
+    label: "Dispatch transfer",
+    ar: "ترحيل التحويل",
+    en: "Dispatch transfer",
+  },
+  {
+    key: "shipments.edit",
+    label: "Edit shipment",
+    ar: "تعديل الشحنة",
+    en: "Edit shipment",
+  },
+  {
+    key: "workflow.bindings",
+    label: "Bindings & triggers",
+    ar: "الارتباطات والمشغلات",
+    en: "Bindings & triggers",
+  },
+] as const;
+
 describe.each([
   ["console", "en"],
   ["console", "ar"],
@@ -175,6 +208,48 @@ describe.each([
 ] as const)("%s dashboard in %s (#2600)", (appKey, locale) => {
   beforeEach(() => {
     jest.resetAllMocks();
+  });
+
+  it("localizes dotted command keys without next-intl INVALID_KEY errors", async () => {
+    mockedGetVerifiedUser.mockResolvedValue({
+      user: { id: "user-1", email: "operator@example.invalid" },
+    });
+    const uiClient = createUiClientMock(appKey, { canWrite: true });
+    uiClient.dashboardConfig.mockResolvedValue({
+      max_sections: 4,
+      max_items_per_section: 6,
+      max_actions: 10,
+      max_metrics: 6,
+    });
+    uiClient.commandRegistry.mockResolvedValue({
+      commands: DOTTED_COMMANDS.map((command) => ({
+        key: command.key,
+        label: command.label,
+        capability: WRITE_CAPABILITY,
+        schema_category: "resource:shipments",
+        execution: { type: "workflow_binding" },
+        route_targets: {
+          [appKey]: { path: `/commands?action=${encodeURIComponent(command.key)}` },
+        },
+      })),
+    });
+    mockedCreateUiServerClient.mockReturnValue(uiClient);
+
+    const result = await DashboardPage({
+      appLabel: APP_LABELS[appKey],
+      appKey,
+      appBasePath: `/${appKey}`,
+      testIdPrefix: `${appKey}-dashboard`,
+      locale,
+      messages: CATALOGS[locale],
+    });
+    const { container } = render(result as ReactElement);
+    const text = container.textContent ?? "";
+
+    for (const command of DOTTED_COMMANDS) {
+      expect(text).toContain(locale === "ar" ? command.ar : command.en);
+      expect(text).not.toContain(command.key);
+    }
   });
 
   it("underlines the inline work-view link, not only on hover", async () => {
