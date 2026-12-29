@@ -317,6 +317,40 @@
             </form>
           </div>
         </section>
+
+        <section class="section tenant-activation" id="tenant-activation" data-tenant-activation hidden aria-labelledby="tenant-activation-title">
+          <div class="container">
+            <div class="section-heading">
+              <p class="eyebrow" data-i18n="tenant_activation_eyebrow">Tenant onboarding</p>
+              <h2 class="section-title" id="tenant-activation-title" data-i18n="tenant_activation_title">Follow your onboarding</h2>
+              <p class="lead" data-i18n="tenant_activation_subtitle">Your request and next steps stay connected to the live server status.</p>
+            </div>
+            <div class="card card-pad tenant-activation-card">
+              <div class="tenant-status-row">
+                <span class="chip" data-tenant-status-badge role="status" aria-live="polite"></span>
+                <button class="btn btn-secondary" type="button" data-tenant-status-refresh data-i18n="tenant_activation_refresh">Refresh status</button>
+              </div>
+              <p class="form-status" data-tenant-status-message role="status" aria-live="polite"></p>
+              <ol class="tenant-funnel" data-tenant-funnel aria-label="Tenant onboarding progress" data-i18n-aria="tenant_activation_progress_aria">
+                <li data-tenant-step="signup"><span class="tenant-step-marker" aria-hidden="true">1</span><span data-i18n="tenant_step_signup">Signup received</span></li>
+                <li data-tenant-step="approval"><span class="tenant-step-marker" aria-hidden="true">2</span><span data-i18n="tenant_step_approval">Approval</span></li>
+                <li data-tenant-step="team"><span class="tenant-step-marker" aria-hidden="true">3</span><span data-i18n="tenant_step_team">Invite your team</span></li>
+                <li data-tenant-step="integration"><span class="tenant-step-marker" aria-hidden="true">4</span><span data-i18n="tenant_step_integration">API key and webhook</span></li>
+                <li data-tenant-step="shipment"><span class="tenant-step-marker" aria-hidden="true">5</span><span data-i18n="tenant_step_shipment">First shipment</span></li>
+                <li data-tenant-step="readiness"><span class="tenant-step-marker" aria-hidden="true">6</span><span data-i18n="tenant_step_readiness">Ready to operate</span></li>
+              </ol>
+              <div class="tenant-activation-actions" data-tenant-activation-actions hidden>
+                <p class="tenant-activation-actions-title" data-i18n="tenant_activation_actions_title">Continue setup</p>
+                <div class="tenant-activation-links">
+                  <a class="btn btn-primary" data-tenant-link="team" href="#" data-i18n="tenant_activation_team_link" hidden>Invite your team</a>
+                  <a class="btn btn-secondary" data-tenant-link="integration" href="#" data-i18n="tenant_activation_integration_link" hidden>Connect API and webhook</a>
+                  <a class="btn btn-secondary" data-tenant-link="shipment" href="#" data-i18n="tenant_activation_shipment_link" hidden>Create first shipment</a>
+                  <a class="btn btn-secondary" data-tenant-link="readiness" href="#" data-i18n="tenant_activation_readiness_link" hidden>Check readiness</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
 
       <section class="section drivers" id="drivers">
