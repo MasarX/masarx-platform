@@ -6,6 +6,7 @@ const {
   migrationFile,
   migrationName,
   migrationVersion,
+  createRepairClient,
 } = require("../../../scripts/deploy/repair-dev-failed-migration.cjs");
 
 const root = join(__dirname, "../../..");
@@ -86,4 +87,26 @@ test("hosted deploy runs the repair before the DEV migration push on re-arm only
       "utf8",
     ),
   ).toContain('process.env.DEPLOY_ENV === "dev"');
+});
+
+
+test('re-armed repair creates a dedicated client without fence-session query timeouts', () => {
+  const old = { ...process.env };
+  process.env.DEPLOY_ENV = 'dev';
+  process.env.DEV_MIGRATION_REPAIR = '1';
+  process.env.SUPABASE_PROJECT_REF = 'a'.repeat(20);
+  process.env.SUPABASE_DB_PASSWORD = 'synthetic-password';
+  jest.resetModules();
+  jest.doMock('pg', () => ({ Client: jest.fn(config => ({ config })) }));
+  const { createRepairClient: create } = require('../../../scripts/deploy/repair-dev-failed-migration.cjs');
+  const client = create('aws-0-fixture.pooler.supabase.com');
+  expect(client.config.connectionTimeoutMillis).toBe(15_000);
+  expect(client.config).not.toHaveProperty('query_timeout');
+  expect(client.config).not.toHaveProperty('statement_timeout');
+  jest.dontMock('pg');
+  jest.resetModules();
+  for (const key of Object.keys(process.env)) {
+    if (!(key in old)) delete process.env[key];
+  }
+  Object.assign(process.env, old);
 });

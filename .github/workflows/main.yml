@@ -4027,15 +4027,26 @@ jobs:
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
-          apply_status=1
           export NO_COLOR=1
           if [[ "$DEPLOY_ENV" == dev ]]; then
+            # Keep pre-fence refusals out of apply history. The fence records the
+            # attempt only immediately before it starts the migration push.
+            set +e
             node scripts/deploy/dev-apply-fence.cjs "$cli" 2>&1 | tee -a "$deploy_temp/db-push.log"
+            fence_status=${PIPESTATUS[0]}
+            set -e
+            if grep -q '^DEV apply: Migration push starting\.$' "$deploy_temp/db-push.log"; then
+              apply_status=$fence_status
+            else
+              apply_status=preapply-failed
+            fi
+            (( fence_status == 0 )) || exit "$fence_status"
           else
+            apply_status=1
             "$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log" ||
               bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
+            apply_status=0
           fi
-          apply_status=0
           apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
           printf 'apply_completed=true\n' >> "$GITHUB_OUTPUT"

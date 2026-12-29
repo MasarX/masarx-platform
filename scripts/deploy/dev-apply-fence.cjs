@@ -133,6 +133,7 @@ async function withFence(db, push, report, prepare = null, waitIdle = waitForCro
       controller.signal.throwIfAborted();
     }
     stage = 'push';
+    report('Migration push starting.');
     const status = await observe(db, push, report, controller);
     report(`Migration push exited with status ${status}.`);
     return status;
@@ -173,6 +174,10 @@ function pushOnce(cli, url, password, signal, spawnProcess = spawn) {
   });
 }
 
+function recordAttempt() {
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'attempted=true\n');
+}
+
 async function main() {
   const { DEPLOY_ENV, SUPABASE_PROJECT_REF: ref, SUPABASE_DB_PASSWORD: password, GITHUB_STEP_SUMMARY } = process.env;
   if (DEPLOY_ENV !== 'dev' || !password || !GITHUB_STEP_SUMMARY) throw new Error('invalid target');
@@ -190,9 +195,12 @@ async function main() {
     throw error;
   }
   const prepare = process.env.DEV_MIGRATION_REPAIR === '1'
-    ? async () => require('./repair-dev-failed-migration.cjs').repairWithClient(db)
+    ? async () => require('./repair-dev-failed-migration.cjs').repair()
     : null;
-  return withFence(db, signal => pushOnce(process.argv[2], url, password, signal), report, prepare);
+  return withFence(db, signal => {
+    recordAttempt();
+    return pushOnce(process.argv[2], url, password, signal);
+  }, report, prepare);
 }
 
 if (require.main === module) {

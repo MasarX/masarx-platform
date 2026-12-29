@@ -218,17 +218,24 @@ async function repairWithClient(client) {
   }
 }
 
-async function repair() {
+function createRepairClient(pooler) {
   assertRepairEnvironment();
   const { Client } = require("pg");
-  const client = new Client({
+  const poolerHost = pooler || linkedPooler();
+  return new Client({
     connectionString: sessionPoolerUrl(
-      linkedPooler(),
+      poolerHost,
       process.env.SUPABASE_PROJECT_REF,
       process.env.SUPABASE_DB_PASSWORD,
     ),
+    // This client runs only inside the active fence window. Keep it independent
+    // from the fence session's query_timeout and statement_timeout settings.
     connectionTimeoutMillis: 15_000,
   });
+}
+
+async function repair() {
+  const client = createRepairClient();
   await client.connect();
   try {
     return await repairWithClient(client);
@@ -254,4 +261,6 @@ module.exports = {
   assertRepairHistory,
   statementContainsTrustedPolicy,
   repairWithClient,
+  repair,
+  createRepairClient,
 };

@@ -13,7 +13,7 @@ test('DEV database deployment uses one advisory-lock fence for the migration pus
   expect(fence).toBeGreaterThan(-1);
   expect(staging).toBeGreaterThan(fence);
   expect(deploy).toContain('if [[ "$DEPLOY_ENV" == dev ]]; then');
-  expect(deploy).toMatch(/else\s+"\$cli" db push --linked --yes/);
+  expect(deploy).toMatch(/else[\s\S]+apply_status=1[\s\S]+\"\$cli\" db push --linked --yes/);
   expect(deploy).not.toContain('cron_paused');
   expect(deploy).not.toContain('bash scripts/deploy/pause-dev-cron.sh');
   expect(deploy).not.toContain('bash scripts/deploy/drain-pg-net.sh');
@@ -25,4 +25,24 @@ test('the fence script is syntax checked and only accepts DEV', () => {
   expect(fence).toContain('pg_try_advisory_lock');
   expect(fence).toContain('lock_timeout');
   expect(fence).toContain('Fence cleanup verified.');
+});
+
+
+test('DEV pre-fence refusal records neither an attempt nor a generic apply failure', () => {
+  const { run } = parse(source).jobs.database.steps.find(step => step.id === 'deploy');
+  const helper = readFileSync(join(root, 'scripts/deploy/prepare-executor-plan.sh'), 'utf8');
+  expect(helper).not.toContain("attempted=true");
+  expect(run).toContain("apply_status=preapply-failed");
+  expect(run).toContain("fence_status=${PIPESTATUS[0]}");
+  expect(run).toContain("grep -q '^DEV apply: Migration push starting\\.$'");
+  expect(run).toContain("apply_status=preapply-failed");
+  expect(run).toContain('(( fence_status == 0 )) || exit \"$fence_status\"');
+  expect(run.indexOf("recordAttempt" )).toBe(-1);
+});
+
+test('repair is invoked only after the fence checks and uses its own client', () => {
+  const fence = readFileSync(join(root, 'scripts/deploy/dev-apply-fence.cjs'), 'utf8');
+  expect(fence).toContain(".repair()");
+  expect(fence).not.toContain("repairWithClient(db)");
+  expect(fence.indexOf("if (prepare)")).toBeGreaterThan(fence.indexOf("active lease"));
 });
