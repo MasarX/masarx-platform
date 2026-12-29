@@ -2559,7 +2559,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     parcels: "الطرود",
     mismatchUnitZero: "/{count} غير مطابقات",
     mismatchUnitOne: "/{count} غير مطابقة",
-    mismatchUnitTwo: "/{count} غير مطابقتان",
+    mismatchUnitTwo: "/{count} غير مطابقتين",
     mismatchUnitFew: "/{count} غير مطابقات",
     mismatchUnitMany: "/{count} غير مطابقة",
     mismatchUnitOther: "/{count} غير مطابقة",

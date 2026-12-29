@@ -3694,13 +3694,13 @@ function RequestTab({ row }: { row: ApiCallRow }) {
 // ─── Tab: Response ────────────────────────────────────────────────────────
 
 function ResponseTab({ row }: { row: ApiCallRow }) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.responseTab');
   const kvRows: KvRow[] = [
     { key: 'status_code', label: tl('status'), value: row.status_code, mono: true },
     { key: 'error_code', label: tl('requestOutcome'), value: row.error_code ? tl('needsReview') : '—' },
     { key: 'duration_ms', label: tl('duration'), value: formatOptionalDurationMs(row.duration_ms, t) },
-    { key: 'response_size_bytes', label: tl('responseSize'), value: fill(t('insightsApiGateway.units.bytes'), { count: row.response_size_bytes.toLocaleString() }), mono: true },
+    { key: 'response_size_bytes', label: tl('responseSize'), value: fill(t('insightsApiGateway.units.bytes'), { count: fmtNumber(row.response_size_bytes) }), mono: true },
   ];
   return (
     <div data-testid="api-gateway-drawer-response-tab">

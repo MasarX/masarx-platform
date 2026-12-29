@@ -1,10 +1,24 @@
 import type { ReactNode } from 'react';
+import {
+  getConsoleCatalog,
+  readConsoleLocale,
+  translateCatalog,
+  type Locale,
+} from '../lib/i18n-catalog';
 
 export const GENERIC_ACTION_ERROR =
   'The action could not be completed. Please try again or contact an administrator.';
 
 export const GENERIC_VIEW_ERROR =
   'This section could not load. Please try again or contact an administrator.';
+
+export function getGenericActionError(locale: Locale = readConsoleLocale()): string {
+  return translateCatalog(getConsoleCatalog(locale), 'states.genericActionError', GENERIC_ACTION_ERROR);
+}
+
+export function getGenericViewError(locale: Locale = readConsoleLocale()): string {
+  return translateCatalog(getConsoleCatalog(locale), 'states.deferredLoadErrorHint', GENERIC_VIEW_ERROR);
+}
 
 const TECHNICAL_MESSAGE_PATTERNS: RegExp[] = [
   /\bbackend\b/i,
@@ -35,16 +49,17 @@ export function isTechnicalOperatorMessage(message: string): boolean {
 
 export function sanitizeOperatorMessage(
   message: string,
-  fallback = GENERIC_ACTION_ERROR,
+  fallback?: string,
 ): string {
+  const resolvedFallback = fallback ?? getGenericActionError();
   const trimmed = message.trim();
-  if (!trimmed) return fallback;
-  return isTechnicalOperatorMessage(trimmed) ? fallback : trimmed;
+  if (!trimmed) return resolvedFallback;
+  return isTechnicalOperatorMessage(trimmed) ? resolvedFallback : trimmed;
 }
 
 export function sanitizeOperatorNode(
   node: ReactNode,
-  fallback = GENERIC_ACTION_ERROR,
+  fallback?: string,
 ): ReactNode {
   return typeof node === 'string' ? sanitizeOperatorMessage(node, fallback) : node;
 }

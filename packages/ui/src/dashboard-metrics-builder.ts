@@ -8,6 +8,8 @@
  */
 
 import { normalizeUiScope } from "@masarx/api";
+import { resolveUiLocale } from "./i18n";
+import { getCachedNumberFormatter } from "./intl-cache";
 import { resolveStatusToneColor } from "./status-colors";
 import {
   DEFAULT_KPI_KEYS,
@@ -185,13 +187,16 @@ export const safeCount = (counts: Map<string, number | null>, key: string): numb
 export function buildKpiCards(
   counts: Map<string, number | null>,
   t: (key: string, values?: Record<string, string>) => string,
-  config?: DashboardMetricsConfig
+  config?: DashboardMetricsConfig,
+  locale?: string,
 ): KpiItem[] {
   const keys =
     config?.kpiKeys && config.kpiKeys.length > 0
       ? config.kpiKeys
       : DEFAULT_KPI_KEYS;
   const get = (key: string) => safeCount(counts, key);
+  const formatNumber = (value: number) =>
+    getCachedNumberFormatter(resolveUiLocale(locale)).format(value);
 
   const shipments = get(keys[0] ?? "shipments");
   const inTransit = get(keys[1] ?? STATUS_IN_TRANSIT);
@@ -206,17 +211,17 @@ export function buildKpiCards(
   return [
     {
       title: t("metricsTotalShipments"),
-      value: shipments.toLocaleString(),
+      value: formatNumber(shipments),
       tone: "neutral" as const,
     },
     {
       title: t("metricsActiveDeliveries"),
-      value: activeDeliveries.toLocaleString(),
+      value: formatNumber(activeDeliveries),
       tone: "success" as const,
     },
     {
       title: t("metricsPendingExceptions"),
-      value: exceptions.toLocaleString(),
+      value: formatNumber(exceptions),
       tone: exceptions > 0 ? ("warning" as const) : ("neutral" as const),
     },
     {

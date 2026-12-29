@@ -3,7 +3,8 @@
 import * as React from "react";
 import { Badge } from "../badge";
 import type { BadgeTone } from "../badge";
-import { createUiTranslator } from "../i18n";
+import { createUiTranslator, resolveUiLocale } from "../i18n";
+import { getCachedDateTimeFormatter } from "../intl-cache";
 import { resolveStatusIcon } from "../status-icon";
 import type { StatusToneMap } from "../status-icon";
 import { cn } from "../utils";
@@ -28,6 +29,7 @@ export type PodData = {
 type PodViewerProps = {
   pod: PodData;
   className?: string;
+  locale?: string;
   /** Pre-resolved status-to-tone map from resolveStatusConfig. Enables config-driven badge tones. */
   statusToneMap?: StatusToneMap;
 };
@@ -42,8 +44,21 @@ function resolveCompletionTone(kind: string, toneMap?: StatusToneMap): BadgeTone
   return result?.tone ?? "warning";
 }
 
-export function PodViewer({ pod, className, statusToneMap }: PodViewerProps) {
-  const t = createUiTranslator("ui.podViewer");
+function formatCapturedAt(value: string, locale: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return getCachedDateTimeFormatter(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function PodViewer({ pod, className, locale, statusToneMap }: PodViewerProps) {
+  const resolvedLocale = resolveUiLocale(locale);
+  const t = createUiTranslator("ui.podViewer", { locale: resolvedLocale });
   const [selectedPhoto, setSelectedPhoto] = React.useState<string | null>(null);
   const photos = (pod.photos ?? []).flatMap((photo) => {
     const url = resolveTrustedExternalDataUrl(photo.url);
@@ -57,7 +72,9 @@ export function PodViewer({ pod, className, statusToneMap }: PodViewerProps) {
         {pod.capturedAt ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
             <p className="text-xs tracking-wide text-ui-muted">{t("capturedAt")}</p>
-            <p className="mt-0.5 text-sm font-medium text-ui-ink">{new Date(pod.capturedAt).toLocaleString()}</p>
+            <p className="mt-0.5 text-sm font-medium text-ui-ink">
+              <bdi>{formatCapturedAt(pod.capturedAt, resolvedLocale)}</bdi>
+            </p>
           </div>
         ) : null}
         {pod.recipientName ? (
@@ -82,7 +99,9 @@ export function PodViewer({ pod, className, statusToneMap }: PodViewerProps) {
         {pod.latitude != null && pod.longitude != null ? (
           <div className="rounded-lg border border-ui-border/40 bg-ui-surface p-3">
             <p className="text-xs tracking-wide text-ui-muted">{t("gpsLocation")}</p>
-            <p className="mt-0.5 font-mono text-xs text-ui-ink">{pod.latitude.toFixed(6)}, {pod.longitude.toFixed(6)}</p>
+            <p className="mt-0.5 font-mono text-xs text-ui-ink">
+              <bdi>{pod.latitude.toFixed(6)}, {pod.longitude.toFixed(6)}</bdi>
+            </p>
             {pod.accuracyM != null ? (<p className="text-xs text-ui-muted">{t("accuracy", { meters: pod.accuracyM.toFixed(0) })}</p>) : null}
           </div>
         ) : null}

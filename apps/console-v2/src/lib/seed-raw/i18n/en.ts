@@ -204,6 +204,7 @@ export const en = {
       hint: 'The request did not complete. Try again or share the request details below.',
     },
     deferredLoadErrorHint: 'This section could not load. Try again or reload the page.',
+    genericActionError: 'The action could not be completed. Please try again or contact an administrator.',
   },
   route: {
     redirectTitle: 'Opening Console V2 workbench',

@@ -97,6 +97,30 @@ function titleCaseToken(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
 
+const ENV_LABEL_ALIASES: Record<string, string> = {
+  development: 'dev',
+  dev: 'dev',
+  test: 'dev',
+  staging: 'stg',
+  stage: 'stg',
+  stg: 'stg',
+  production: 'prod',
+  prod: 'prod',
+  ci: 'ci',
+};
+
+export function resolveConsoleEnvironmentLabel(
+  env: {
+    VITE_APP_ENV?: string;
+    VITE_ENVIRONMENT?: string;
+    MODE?: string;
+  } = import.meta.env,
+): string {
+  const raw = (env.VITE_APP_ENV || env.VITE_ENVIRONMENT || env.MODE || '').trim().toLowerCase();
+  if (!raw) return 'dev';
+  return ENV_LABEL_ALIASES[raw] ?? raw;
+}
+
 function lookupLifecycle(category: string, value: string | null | undefined): string | null {
   if (!value) return null;
   const row = api.getLookups(category).find((entry) => entry.value === value);
@@ -370,7 +394,9 @@ export function Statusbar({
           onClick={onOpenScopePalette}
         >
           <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
-          <span className="status-seg__label mono" dir="ltr">dev</span>{/* i18n-literal-ok environment code */}
+          <span className="status-seg__label mono" dir="ltr">
+            <bdi>{resolveConsoleEnvironmentLabel()}</bdi>
+          </span>
           <span className="status-seg__sep">·</span>
           <span className="status-seg__value">{tenantShort}</span>
         </button>

@@ -41,7 +41,8 @@
 
 /* Numerics, IDs, monospace stay LTR even in RTL — handled via .mono containers.
    Mixed-direction containers (.run-row__meta, .scope-pill) hold localized Arabic
-   text and isolate individual LTR tokens with <bdi>. */
+   text and isolate individual LTR tokens with <bdi>. Keyboard hints (.kbd) isolate
+   themselves with plain <bdi> (DESIGN.md §9, #1890) rather than forcing direction: ltr. */
 [dir="rtl"] .mono,
 [dir="rtl"] .tnum,
 [dir="rtl"] .cell-id,
@@ -50,8 +51,7 @@
 [dir="rtl"] .kanban__card-meta,
 [dir="rtl"] .ladder__id,
 [dir="rtl"] .scope-pill__sub,
-[dir="rtl"] .timeline__time,
-[dir="rtl"] .kbd {
+[dir="rtl"] .timeline__time {
   direction: ltr;
   unicode-bidi: isolate;
 }
