@@ -57,8 +57,10 @@ function PlanEditor({
   const canWrite = useCapability(CAP.SAAS_PLANS_WRITE);
   const version = plan?.draft ?? plan?.published ?? null;
   const tenantCurrencyResolution = useResolveSettings('tenant_currency', undefined);
-  const tenantCurrencyValue = (tenantCurrencyResolution.data?.value as { iso_code?: unknown } | undefined)?.iso_code;
-  const tenantCurrency = typeof tenantCurrencyValue === 'string' ? tenantCurrencyValue.trim().toUpperCase() : '';
+  const tenantCurrencyValue = (tenantCurrencyResolution.data?.value as { iso_code?: unknown } | undefined)
+    ?.iso_code;
+  const tenantCurrency =
+    typeof tenantCurrencyValue === 'string' ? tenantCurrencyValue.trim().toUpperCase() : '';
   const [form, setForm] = useState({
     plan_key: plan?.plan_key ?? '',
     name_en: plan?.name_en ?? '',
