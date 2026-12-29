@@ -201,7 +201,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
           <Pressable
             testID="fieldops-signin-language"
             accessibilityRole="button"
-            accessibilityLabel={strings.login.otherLanguageA11y}
+            accessibilityLabel={`${strings.login.otherLanguage} — ${strings.login.otherLanguageA11y}`}
             onPress={switchLocale}
             style={{ minHeight: MIN_TOUCH_TARGET_PX, flexDirection: "row", alignItems: "center", columnGap: 6, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: theme.borderStrong, backgroundColor: theme.surface }}
           >
@@ -400,7 +400,8 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
             {driverSignupUrl ? strings.auth.signupPending : strings.auth.signupUnavailable}
           </Text>
           <FxLtrText style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO, fontSize: 12, textAlign: "center", marginTop: 8 }}>
-            {[appName, Constants.expoConfig?.version].filter(Boolean).join(" ")}
+            {/* i18n-literal-ok: brand casing normalization */}
+            {[appName.replace(/\bFieldops\b/g, "FieldOps"), Constants.expoConfig?.version].filter(Boolean).join(" ")}
           </FxLtrText>
         </View>
       </ScrollView>

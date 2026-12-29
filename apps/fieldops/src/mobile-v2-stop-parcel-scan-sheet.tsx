@@ -253,7 +253,7 @@ export function MobileV2StopParcelScanSheet(
                   theme={theme}
                   variant="soft"
                   onPress={() => { void Linking.openSettings(); }}
-                  accessibilityLabel={strings.actionAccessibility.settingsCamera}
+                  accessibilityLabel={`${strings.scan.openSettings} — ${strings.actionAccessibility.settingsCamera}`}
                 >
                   {strings.scan.openSettings}
                 </FxButton>
@@ -262,7 +262,7 @@ export function MobileV2StopParcelScanSheet(
                   theme={theme}
                   variant="soft"
                   onPress={() => { void requestPermission(); }}
-                  accessibilityLabel={strings.actionAccessibility.grantCamera}
+                  accessibilityLabel={`${strings.scan.grantPermission} — ${strings.actionAccessibility.grantCamera}`}
                 >
                   {strings.scan.grantPermission}
                 </FxButton>
@@ -349,6 +349,7 @@ export function MobileV2StopParcelScanSheet(
                         accessibilityRole="radio"
                         accessibilityLabel={reason.label}
                         accessibilityState={{ checked: active }}
+                        aria-checked={active}
                         testID={`mobile-v2-stop-scan-reason-${reason.code}`}
                         style={{
                           minHeight: MIN_TOUCH_TARGET_PX,

@@ -4,8 +4,10 @@
 
 import * as React from "react";
 import {
+  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text as NativeText,
   View,
   type StyleProp,
@@ -312,29 +314,25 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
         >
           {upcoming.map((s) => {
             const isActive = active !== null && s.id === active.id;
-            return (
-              <Pressable
-                key={s.id}
-                onPress={() => props.onSelectStop?.(s.id)}
-                accessibilityRole="button"
-                accessibilityLabel={s.seq > 0
-                  ? formatFieldOpsTemplate(
-                      a11y.stopCustomer,
-                      { seq: formatMobileV2Number(s.seq, props.locale), name: s.customer },
-                      props.locale,
-                    )
-                  : s.customer}
-                style={{
-                  minWidth: 132,
-                  backgroundColor: theme.surface,
-                  borderColor: isActive ? theme.accent : theme.borderStrong,
-                  borderWidth: 1,
-                  borderRadius: 12,
-                  paddingHorizontal: 10,
-                  paddingVertical: 10,
-                  rowGap: 2,
-                }}
-              >
+            const stopA11y = s.seq > 0
+              ? formatFieldOpsTemplate(
+                  a11y.stopCustomer,
+                  { seq: formatMobileV2Number(s.seq, props.locale), name: s.customer },
+                  props.locale,
+                )
+              : s.customer;
+            const cardStyle: ViewStyle = {
+              minWidth: 132,
+              backgroundColor: theme.surface,
+              borderColor: isActive ? theme.accent : theme.borderStrong,
+              borderWidth: 1,
+              borderRadius: 12,
+              paddingHorizontal: 10,
+              paddingVertical: 10,
+              rowGap: 2,
+            };
+            const cardContent = (
+              <>
                 <Text
                   style={{
                     fontSize: 11,
@@ -366,6 +364,30 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 >
                   {joinKnown([formatEta(s.etaMin), formatDistance(s.distanceKm)]) || (s.seq > 0 ? s.sla : "")}
                 </Text>
+              </>
+            );
+            if (typeof Platform !== "undefined" && Platform?.OS === "web") {
+              return (
+                <View key={s.id} style={[cardStyle, { position: "relative" }]}>
+                  <View pointerEvents="none" style={{ rowGap: 2 }}>{cardContent}</View>
+                  <Pressable
+                    onPress={() => props.onSelectStop?.(s.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={stopA11y}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                </View>
+              );
+            }
+            return (
+              <Pressable
+                key={s.id}
+                onPress={() => props.onSelectStop?.(s.id)}
+                accessibilityRole="button"
+                accessibilityLabel={stopA11y}
+                style={cardStyle}
+              >
+                {cardContent}
               </Pressable>
             );
           })}
@@ -531,7 +553,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   icon="pin"
                   onPress={props.onRecordLocation}
                   disabled={location?.status === "saving"}
-                  accessibilityLabel={a11y.saveCurrentLocation}
+                  accessibilityLabel={
+                    location?.status === "saving"
+                      ? strings.composer.saving
+                      : `${strings.routeMap.saveLocation} — ${a11y.saveCurrentLocation}`
+                  }
                 >
                   {location?.status === "saving" ? strings.composer.saving : strings.routeMap.saveLocation}
                 </FxButton>

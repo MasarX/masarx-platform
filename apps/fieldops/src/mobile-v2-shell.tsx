@@ -51,9 +51,10 @@ import {
   resolveToastDuration,
   type ToastKind,
 } from "./mobile-v2-shell-helpers";
-import type {
-  MobileV2NavigationItem,
-  MobileV2NavigationSection,
+import {
+  resolveMobileV2NavigationIcon,
+  type MobileV2NavigationItem,
+  type MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
 import { useMobileV2Theme } from "./mobile-v2-theme-context";
 import { FIELDOPS_WEB_MODAL_OVERLAY_STYLE, useWebModalFocus } from "./mobile-web-modal-focus";
@@ -221,6 +222,9 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
             >
               {props.titleEmoji !== undefined ? (
                 <Text
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  {...(typeof Platform !== "undefined" && Platform?.OS === "web" ? ({ "aria-hidden": true } as object) : {})}
                   style={{
                     fontSize: MOBILE_V2_TYPE_SIZES.appBarTitle,
                     fontFamily: MOBILE_V2_FONT_SANS,
@@ -246,6 +250,9 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
               >
                 {props.title}
               </Text>
+              {typeof Platform !== "undefined" && Platform?.OS === "web" && props.sub !== undefined && props.sub !== ""
+                ? React.createElement("br", { "aria-hidden": true, style: { display: "none" } })
+                : null}
               {props.titleDropdown === true ? (
                 <FxIcon name="chevron-down" size={16} color={fg} />
               ) : null}
@@ -420,6 +427,12 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
         const active = tab.id === props.activeItemId;
         const fg = active ? theme.accent : theme.muted;
         const badgeCount = props.badges?.[tab.id] ?? 0;
+        // Keep long role-home labels like "Supervisor Home" concise on 390px
+        // mobile while preserving the full accessible name (and Label in Name).
+        const visibleTabLabel =
+          tab.id === "mobile-supervisor-today"
+            ? tab.label.replace(/^Supervisor\s+/i, "")
+            : tab.label;
         return (
           <Pressable
             key={tab.id}
@@ -441,11 +454,12 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             }}
           >
             <View style={{ position: "relative" }}>
-              {tab.icon !== null ? (
-                <FxIcon name={tab.icon} size={21} color={fg} />
-              ) : null}
+              <FxIcon name={resolveMobileV2NavigationIcon(tab)} size={21} color={fg} />
               {badgeCount > 0 ? (
                 <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  {...(typeof Platform !== "undefined" && Platform?.OS === "web" ? ({ "aria-hidden": true } as object) : {})}
                   style={{
                     position: "absolute",
                     top: -7,
@@ -483,7 +497,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
               }}
               numberOfLines={1}
             >
-              {tab.label}
+              {visibleTabLabel}
             </Text>
           </Pressable>
         );
@@ -672,11 +686,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                       minHeight: MIN_TOUCH_TARGET_PX,
                     }}
                   >
-                    {item.icon !== null ? (
-                      <FxIcon name={item.icon} size={20} color={theme.ink} />
-                    ) : (
-                      <View style={{ width: 20, height: 20 }} />
-                    )}
+                    <FxIcon name={resolveMobileV2NavigationIcon(item)} size={20} color={theme.ink} />
                     <Text
                       style={{
                         flex: 1,
@@ -724,6 +734,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
         <Pressable
           style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)" }}
           onPress={handleClose}
+          accessibilityRole="button"
           accessibilityLabel={strings.shell.closeMenu}
         />
       </View>
@@ -766,6 +777,8 @@ export interface ToastHostProps {
   readonly theme?: MobileV2Theme;
   readonly toast: ToastDescriptor | null;
   readonly onDismiss: () => void;
+  /** Offset from the top of the content container (e.g. clear a child screen's own AppBar). */
+  readonly topOffset?: number;
 }
 
 export function ToastHost(props: ToastHostProps): React.ReactElement | null {
@@ -806,8 +819,9 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
       style={{
         position: "absolute",
         // Top of the content area: sticky actions sit at the bottom, and a
-        // toast there covered "Start delivery" and "Can't deliver".
-        top: MOBILE_V2_SPACING.lg,
+        // toast there covered "Start delivery" and "Can't deliver". When a
+        // child renders its own header (hideAppBar), topOffset clears it.
+        top: props.topOffset ?? MOBILE_V2_SPACING.lg,
         insetInlineStart: MOBILE_V2_SPACING["4xl"],
         insetInlineEnd: MOBILE_V2_SPACING["4xl"],
         // The soft tones are see-through in the dark themes.
@@ -980,7 +994,12 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
           {props.children}
         </MobileErrorBoundary>
         {props.toast !== undefined && props.onDismissToast !== undefined ? (
-          <ToastHost theme={ctx.theme} toast={props.toast} onDismiss={props.onDismissToast} />
+          <ToastHost
+            theme={ctx.theme}
+            toast={props.toast}
+            onDismiss={props.onDismissToast}
+            topOffset={props.hideAppBar === true ? 64 + MOBILE_V2_SPACING.lg : MOBILE_V2_SPACING.lg}
+          />
         ) : null}
       </View>
       {props.tabs !== undefined && props.hideTabs !== true ? (

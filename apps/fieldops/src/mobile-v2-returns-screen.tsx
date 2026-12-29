@@ -235,16 +235,21 @@ export function MobileV2ReturnsScreen(
           </FxCol>
         ) : null}
 
-        <FxButton
-          theme={theme}
-          variant="ghost"
-          full
-          icon="cash"
-          onPress={props.onCashDropPress}
-          accessibilityLabel={copy.openCashDropA11y}
-        >
-          {formatFieldOpsTemplate(copy.cashDropCta, { amount: codAmountLabel }, displayLocale)}
-        </FxButton>
+        {(() => {
+          const cashDropText = formatFieldOpsTemplate(copy.cashDropCta, { amount: codAmountLabel }, displayLocale);
+          return (
+            <FxButton
+              theme={theme}
+              variant="ghost"
+              full
+              icon="cash"
+              onPress={props.onCashDropPress}
+              accessibilityLabel={`${cashDropText} — ${copy.openCashDropA11y}`}
+            >
+              {cashDropText}
+            </FxButton>
+          );
+        })()}
       </ScrollView>
       <AkFooter theme={theme}>
         <FxButton
@@ -254,7 +259,7 @@ export function MobileV2ReturnsScreen(
           full
           icon="scan"
           onPress={props.onScanPress}
-          accessibilityLabel={copy.scanParcelA11y}
+          accessibilityLabel={`${copy.scan} — ${copy.scanParcelA11y}`}
         >
           {copy.scan}
         </FxButton>

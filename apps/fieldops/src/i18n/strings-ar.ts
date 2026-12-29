@@ -1069,7 +1069,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     toggleConnectivityA11y: "تبديل حالة الاتصال — الحالة الحالية {status}",
     connectivityStatusA11y: "الاتصال: {status}",
     flushNow: "المحاولة الآن",
-    flushNowA11y: "إرسال التغييرات المحفوظة الآن",
+    flushNowA11y: "المحاولة الآن — إرسال التغييرات المحفوظة",
     empty: "لا شيء بانتظار الإرسال.",
     emptyTitle: "أُرسل كل شيء",
     emptyDescription: "تظهر هنا الإجراءات التي تنفذها دون اتصال حتى تتم مزامنتها.",

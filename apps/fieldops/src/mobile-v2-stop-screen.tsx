@@ -9,7 +9,7 @@
 // the renderer; it's a pure function of theme + stop.
 
 import * as React from "react";
-import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
@@ -649,11 +649,29 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
         </FxChip>
       ),
     };
-    return readOnly ? (
-      <View key={c.key} accessibilityLabel={proofA11y}>
-        <FxListRow {...row} />
-      </View>
-    ) : (
+    if (readOnly) {
+      return (
+        <View key={c.key} accessibilityLabel={proofA11y}>
+          <FxListRow {...row} />
+        </View>
+      );
+    }
+    if (typeof Platform !== "undefined" && Platform?.OS === "web") {
+      return (
+        <View key={c.key} style={{ position: "relative" }}>
+          <View pointerEvents="none">
+            <FxListRow {...row} />
+          </View>
+          <Pressable
+            onPress={() => onProofPress?.(c.key)}
+            accessibilityRole="button"
+            accessibilityLabel={proofA11y}
+            style={StyleSheet.absoluteFillObject}
+          />
+        </View>
+      );
+    }
+    return (
       <FxListRow
         key={c.key}
         {...row}
@@ -839,7 +857,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           </FxCard>
         ) : null}
 
-        <FxRow gap={MOBILE_V2_SPACING.lg}>
+        <FxRow gap={MOBILE_V2_SPACING.lg} align="stretch">
           <StopStat
             theme={theme}
             label={strings.stop.eta}
@@ -853,7 +871,12 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             value={strings.stop.distanceKm.replace("{km}", () => formatMobileV2Number(stop.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}
             icon="route"
           />
-          <StopStat theme={theme} label={strings.stop.window} value={formatMobileV2ClockTimes(stop.window, props.locale)} icon="calendar" />
+          <StopStat
+            theme={theme}
+            label={strings.stop.window}
+            value={formatMobileV2ClockTimes(stop.window, props.locale).trim() || "—"}
+            icon="calendar"
+          />
         </FxRow>
 
         <FxCard theme={theme} padding={0} style={{ overflow: "hidden" } as never}>
@@ -1080,6 +1103,21 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 return (
                   <View key={p.id} accessibilityLabel={parcelA11y}>
                     <FxListRow {...row} />
+                  </View>
+                );
+              }
+              if (typeof Platform !== "undefined" && Platform?.OS === "web") {
+                return (
+                  <View key={p.id} style={{ position: "relative" }}>
+                    <View pointerEvents="none">
+                      <FxListRow {...row} selected={selected} />
+                    </View>
+                    <Pressable
+                      onPress={() => onParcelPress?.(p.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={parcelA11y}
+                      style={StyleSheet.absoluteFillObject}
+                    />
                   </View>
                 );
               }

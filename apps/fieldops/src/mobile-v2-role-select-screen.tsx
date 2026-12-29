@@ -106,7 +106,8 @@ export function MobileV2RoleSelectScreen(
               key={r.id}
               onPress={() => props.onSelect(r.id)}
               accessibilityRole="radio"
-              accessibilityState={{ selected: on }}
+              accessibilityState={{ checked: on }}
+              aria-checked={on}
               accessibilityLabel={formatFieldOpsTemplate(
                 copy.roleOptionA11y,
                 { title: r.title, sub: r.sub },
@@ -143,7 +144,7 @@ export function MobileV2RoleSelectScreen(
           iconRight="chevron-right"
           disabled={!valid}
           onPress={() => valid && props.onStart()}
-          accessibilityLabel={startCtaText}
+          accessibilityLabel={props.busy === true ? copy.saving : startCtaText}
         >
           {props.busy === true ? copy.saving : startCtaText}
         </FxButton>

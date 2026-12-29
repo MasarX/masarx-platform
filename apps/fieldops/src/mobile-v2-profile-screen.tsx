@@ -5,8 +5,10 @@
 import * as React from "react";
 import { AK_SCREEN, AkGroup, AkLabel, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
 import {
+  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text as NativeText,
   View,
   type StyleProp,
@@ -239,6 +241,31 @@ function detailRow(props: {
   readonly accessibilityLabel: string;
 }): React.ReactNode {
   if (props.value === undefined) return null;
+  const subText = props.sub === undefined ? props.label : `${props.label}, ${props.sub}`;
+  const label = `${props.accessibilityLabel}: ${props.value}`;
+  if (typeof Platform !== "undefined" && Platform?.OS === "web" && props.onPress !== undefined) {
+    return (
+      <View key={props.label} style={{ position: "relative" }}>
+        <View pointerEvents="none">
+          <AkRow
+            theme={props.theme}
+            dir={props.dir}
+            leading={<AkTile theme={props.theme} size={36} icon={props.icon} />}
+            title={props.value || "—"}
+            titleLines={1}
+            sub={subText}
+            chevron
+          />
+        </View>
+        <Pressable
+          onPress={props.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          style={StyleSheet.absoluteFillObject}
+        />
+      </View>
+    );
+  }
   return (
     <AkRow
       key={props.label}
@@ -247,9 +274,9 @@ function detailRow(props: {
       leading={<AkTile theme={props.theme} size={36} icon={props.icon} />}
       title={props.value || "—"}
       titleLines={1}
-      sub={props.sub === undefined ? props.label : `${props.label}, ${props.sub}`}
+      sub={subText}
       onPress={props.onPress}
-      accessibilityLabel={`${props.accessibilityLabel}: ${props.value}`}
+      accessibilityLabel={label}
     />
   );
 }
@@ -358,12 +385,12 @@ export function MobileV2ProfileScreen(
             {props.onEditProfile !== undefined || props.onOpenQr !== undefined ? (
               <FxRow gap={8}>
                 {props.onEditProfile !== undefined ? (
-                  <FxButton theme={theme} variant="soft" size="md" icon="user" onPress={props.onEditProfile} accessibilityLabel={copy.editProfileA11y} style={{ flex: 1 }}>
+                  <FxButton theme={theme} variant="soft" size="md" icon="user" onPress={props.onEditProfile} accessibilityLabel={`${copy.editProfile} — ${copy.editProfileA11y}`} style={{ flex: 1 }}>
                     {copy.editProfile}
                   </FxButton>
                 ) : null}
                 {props.onOpenQr !== undefined ? (
-                  <FxButton theme={theme} variant="ghost" size="md" icon="id" onPress={props.onOpenQr} accessibilityLabel={copy.showMyQrA11y} style={{ flex: 1 }}>
+                  <FxButton theme={theme} variant="ghost" size="md" icon="id" onPress={props.onOpenQr} accessibilityLabel={`${copy.myId} — ${copy.showMyQrA11y}`} style={{ flex: 1 }}>
                     {copy.myId}
                   </FxButton>
                 ) : null}
@@ -380,7 +407,7 @@ export function MobileV2ProfileScreen(
               <Pressable
                 onPress={props.onOpenShift}
                 accessibilityRole="button"
-                accessibilityLabel={props.openShiftA11y ?? copy.openShiftA11y}
+                accessibilityLabel={`${props.openShiftLabel ?? copy.openShift} — ${props.openShiftA11y ?? copy.openShiftA11y}`}
                 style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
               >
                 <Text style={{ ...text.sub, color: theme.accent, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
@@ -431,22 +458,41 @@ export function MobileV2ProfileScreen(
             {documents.map((d) => {
               const statusLabel = copy.docStatus[d.status];
               const expiry = resolveExpiryChip(d.expiryIso, displayLocale, copy);
+              const docA11y = formatFieldOpsTemplate(
+                copy.documentRowA11y,
+                { label: d.label, status: statusLabel },
+                displayLocale,
+              );
+              const rowProps = {
+                theme,
+                dir: writingDirection,
+                leading: <AkTile theme={theme} size={36} icon={d.icon} />,
+                title: d.label,
+                sub: expiry?.label ?? d.sub,
+                right: <FxChip theme={theme} tone={DOC_STATUS_TONE[d.status]}>{statusLabel}</FxChip>,
+                chevron: true,
+              };
+              if (typeof Platform !== "undefined" && Platform?.OS === "web") {
+                return (
+                  <View key={d.id} style={{ position: "relative" }}>
+                    <View pointerEvents="none">
+                      <AkRow {...rowProps} />
+                    </View>
+                    <Pressable
+                      onPress={() => props.onSelectDocument?.(d.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={docA11y}
+                      style={StyleSheet.absoluteFillObject}
+                    />
+                  </View>
+                );
+              }
               return (
                 <AkRow
                   key={d.id}
-                  theme={theme}
-                  dir={writingDirection}
-                  leading={<AkTile theme={theme} size={36} icon={d.icon} />}
-                  title={d.label}
-                  sub={expiry?.label ?? d.sub}
-                  right={<FxChip theme={theme} tone={DOC_STATUS_TONE[d.status]}>{statusLabel}</FxChip>}
-                  chevron
+                  {...rowProps}
                   onPress={() => props.onSelectDocument?.(d.id)}
-                  accessibilityLabel={formatFieldOpsTemplate(
-                    copy.documentRowA11y,
-                    { label: d.label, status: statusLabel },
-                    displayLocale,
-                  )}
+                  accessibilityLabel={docA11y}
                 />
               );
             })}
@@ -478,30 +524,76 @@ export function MobileV2ProfileScreen(
         {props.onOpenHelp !== undefined || props.onOpenAbout !== undefined ? (
           <AkGroup theme={theme}>
             {props.onOpenHelp !== undefined ? (
-              <AkRow
-                theme={theme}
-                dir={writingDirection}
-                leading={<AkTile theme={theme} size={36} icon="message" />}
-                title={copy.helpSupportTitle}
-                sub={copy.helpSupportSub}
-                onPress={props.onOpenHelp}
-                accessibilityLabel={copy.openHelpA11y}
-              />
+              typeof Platform !== "undefined" && Platform?.OS === "web" ? (
+                <View style={{ position: "relative" }}>
+                  <View pointerEvents="none">
+                    <AkRow
+                      theme={theme}
+                      dir={writingDirection}
+                      leading={<AkTile theme={theme} size={36} icon="message" />}
+                      title={copy.helpSupportTitle}
+                      sub={copy.helpSupportSub}
+                      chevron
+                    />
+                  </View>
+                  <Pressable
+                    onPress={props.onOpenHelp}
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.openHelpA11y}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                </View>
+              ) : (
+                <AkRow
+                  theme={theme}
+                  dir={writingDirection}
+                  leading={<AkTile theme={theme} size={36} icon="message" />}
+                  title={copy.helpSupportTitle}
+                  sub={copy.helpSupportSub}
+                  onPress={props.onOpenHelp}
+                  accessibilityLabel={copy.openHelpA11y}
+                />
+              )
             ) : null}
             {props.onOpenAbout !== undefined ? (
-              <AkRow
-                theme={theme}
-                dir={writingDirection}
-                leading={<AkTile theme={theme} size={36} icon="info" />}
-                title={copy.aboutTitle}
-                sub={formatFieldOpsTemplate(
-                  copy.aboutMeta,
-                  { version: props.appVersion ?? "", accountId: props.accountId ?? "" },
-                  displayLocale,
-                )}
-                onPress={props.onOpenAbout}
-                accessibilityLabel={copy.aboutA11y}
-              />
+              typeof Platform !== "undefined" && Platform?.OS === "web" ? (
+                <View style={{ position: "relative" }}>
+                  <View pointerEvents="none">
+                    <AkRow
+                      theme={theme}
+                      dir={writingDirection}
+                      leading={<AkTile theme={theme} size={36} icon="info" />}
+                      title={copy.aboutTitle}
+                      sub={formatFieldOpsTemplate(
+                        copy.aboutMeta,
+                        { version: props.appVersion ?? "", accountId: props.accountId ?? "" },
+                        displayLocale,
+                      )}
+                      chevron
+                    />
+                  </View>
+                  <Pressable
+                    onPress={props.onOpenAbout}
+                    accessibilityRole="button"
+                    accessibilityLabel={copy.aboutA11y}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                </View>
+              ) : (
+                <AkRow
+                  theme={theme}
+                  dir={writingDirection}
+                  leading={<AkTile theme={theme} size={36} icon="info" />}
+                  title={copy.aboutTitle}
+                  sub={formatFieldOpsTemplate(
+                    copy.aboutMeta,
+                    { version: props.appVersion ?? "", accountId: props.accountId ?? "" },
+                    displayLocale,
+                  )}
+                  onPress={props.onOpenAbout}
+                  accessibilityLabel={copy.aboutA11y}
+                />
+              )
             ) : null}
           </AkGroup>
         ) : null}
