@@ -3,7 +3,7 @@ const path = require('path');
 
 const migrationPath = path.resolve(
   __dirname,
-  '../../supabase/migrations/20261229090606_saas_hierarchy_primitives_v1.sql',
+  '../../supabase/migrations/20261229140606_saas_hierarchy_primitives_v1.sql',
 );
 const migration = fs.readFileSync(migrationPath, 'utf8');
 
