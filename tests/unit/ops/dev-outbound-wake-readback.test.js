@@ -15,9 +15,16 @@ test('runs the DEV-only diagnostic in a bounded read-only transaction and valida
   const mode = workflow.on.workflow_dispatch.inputs.diagnostic_mode;
   expect(mode.options).toContain('outbound-wake-readback');
   expect(mode.default).toBe('executor-plan');
-  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-diagnostic'");
+  expect(job.needs).toEqual(['admit', 'recovery-scope']);
+  expect(job.if).toBe([
+    "needs.admit.outputs.lane == 'dev-diagnostic' && !cancelled() &&",
+    "((inputs.diagnostic_mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||",
+    "(inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1' &&",
+    "needs.recovery-scope.result == 'success' &&",
+    "needs.recovery-scope.outputs.proof == format('absent:{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)))",
+  ].join(' '));
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
-  expect(job.concurrency.group).toBe('dev-release');
+  expect(workflow.concurrency.group).toBe('scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}');
   expect(step.run).toContain([
     '    -c "BEGIN READ ONLY; SET LOCAL statement_timeout = \'8s\'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE \'UTC\';" \\',
     '    -f ' + sqlPath + ' \\',

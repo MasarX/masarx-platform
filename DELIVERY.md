@@ -57,6 +57,7 @@ The deep security check writes its audit artifacts to the runner temporary direc
 ## Deploys
 
 - **DEV**: [`main.yml`](.github/workflows/main.yml) validates the commit, builds and attests one release bundle, then deploys DEV after checking its digest. A newer push replaces one that is still waiting. DEV deploys and DEV diagnostics share the `dev-release` lock.
+- **DEV recovery report**: select `diagnostic_mode=recovery-report` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml). The read-only report uses [`dev-recovery-report.cjs`](scripts/deploy/dev-recovery-report.cjs), [`dev-recovery-report.sql`](scripts/deploy/dev-recovery-report.sql), and the `DEV_RECOVERY_BINDING` secret.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
 - **Staging**: a successful `main` train promotes the exact bundle from its DEV deployment into staging without rebuilding. The job verifies the digest and attestation, deploys, attests the Landing archive, rehearses backup and restore, then wipes the staging database.
 - **Releases**: a `vX.Y.Z` tag publishes a post-live snapshot of the same verified bundle. It never deploys.
