@@ -16,6 +16,11 @@ class CapabilityLookupTimeoutError extends Error {
   }
 }
 
+type CapabilityLookupHandle<TContext> = {
+  promise: Promise<TContext>;
+  cancel: () => void;
+};
+
 function resolveLookupTimeoutMs(value: number | undefined) {
   if (Number.isFinite(value) && value !== undefined && value > 0) return value;
   const configured = Number.parseInt(
@@ -47,27 +52,42 @@ function fetchContextWithTimeout<TUser, TContext>(
   user: TUser,
   fetchContext: (user: TUser, signal: AbortSignal) => Promise<TContext>,
   timeoutMs: number,
-) {
-  return new Promise<TContext>((resolve, reject) => {
+): CapabilityLookupHandle<TContext> {
+  let cancel = () => {};
+  const promise = new Promise<TContext>((resolve, reject) => {
     const controller = new AbortController();
-    // eslint-disable-next-line no-restricted-syntax -- Bound each external fixture lookup.
+    let finished = false;
     const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
       controller.abort();
       reject(new CapabilityLookupTimeoutError(timeoutMs));
     }, timeoutMs);
+    cancel = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      controller.abort();
+      reject(new Error("Capability fixture lookup cancelled after a match."));
+    };
     Promise.resolve()
       .then(() => fetchContext(user, controller.signal))
       .then(
         (context) => {
+          if (finished) return;
+          finished = true;
           clearTimeout(timer);
           resolve(context);
         },
         (error: unknown) => {
+          if (finished) return;
+          finished = true;
           clearTimeout(timer);
           reject(error);
         },
       );
   });
+  return { promise, cancel };
 }
 
 /**
@@ -107,6 +127,11 @@ export async function resolveUserByCapability<
       let settled = false;
       let nextToStart = 0;
       let active = 0;
+      const pendingLookups = new Set<() => void>();
+      const cancelPendingLookups = () => {
+        for (const cancel of pendingLookups) cancel();
+        pendingLookups.clear();
+      };
       const inspect = () => {
         while (!settled && results[nextIndex]) {
           const result = results[nextIndex]!;
@@ -126,12 +151,14 @@ export async function resolveUserByCapability<
           );
           if (capabilityAllowed === params.wantsCapability) {
             settled = true;
+            cancelPendingLookups();
             resolve({ user: result.user, context: result.context });
             return;
           }
         }
         if (nextIndex !== params.users.length) return;
         settled = true;
+        cancelPendingLookups();
         if (firstError !== undefined) {
           reject(firstError);
           return;
@@ -148,18 +175,22 @@ export async function resolveUserByCapability<
           const index = nextToStart++;
           const user = params.users[index]!;
           active += 1;
-          fetchContextWithTimeout(
+          const lookup = fetchContextWithTimeout(
             user,
             params.fetchContext,
             lookupTimeoutMs,
-          ).then(
+          );
+          pendingLookups.add(lookup.cancel);
+          lookup.promise.then(
             (context) => {
+              pendingLookups.delete(lookup.cancel);
               active -= 1;
               results[index] = { user, ok: true, context };
               inspect();
               startAvailableLookups();
             },
             (error: unknown) => {
+              pendingLookups.delete(lookup.cancel);
               active -= 1;
               results[index] = { user, ok: false, error };
               inspect();
