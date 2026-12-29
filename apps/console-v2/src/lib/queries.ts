@@ -128,10 +128,10 @@ export function useUserSecurityActions(userId: string | undefined, limit = 10) {
   });
 }
 
-export function useUserSessions(userId: string | undefined | null, limit = 50, enabled = true) {
+export function useUserSessions(userId: string | undefined | null, limit = 50, enabled = true, cursor?: string | null) {
   return useQuery<ListResult<api.UserSessionRow>>({
-    queryKey: qk.userSessions(userId, limit),
-    queryFn: () => api.ui_list_user_sessions_v1(userId ?? null, limit),
+    queryKey: [...qk.userSessions(userId, limit), cursor ?? null],
+    queryFn: () => api.ui_list_user_sessions_v1(userId ?? null, limit, cursor),
     enabled,
   });
 }
@@ -3823,6 +3823,18 @@ export function useRevokeSession() {
   return useMutation({
     mutationFn: (args: api.RevokeSessionArgs) => api.revoke_session_v1(args),
     onSettled: refreshAfterSessionRevoke,
+  });
+}
+
+export function useRevokeAllSessions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: api.RevokeAllSessionsArgs) => api.revoke_all_sessions_v1(args),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: ['user_sessions'], refetchType: 'active' });
+      await qc.refetchQueries({ queryKey: ['user_sessions'], type: 'active' });
+      await qc.invalidateQueries({ queryKey: ['user_security_actions'], refetchType: 'active' });
+    },
   });
 }
 

@@ -10183,6 +10183,37 @@ describe('data-source live backend substrate', () => {
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
   });
 
+  it('passes the session cursor through the live RPC and preserves cursor metadata', async () => {
+    mocks.rpc.mockResolvedValueOnce({
+      data: {
+        rows: [{ id: 'session-2', user_id: 'user-1' }],
+        total: 2,
+        limit: 1,
+        page: 0,
+        page_size: 1,
+        has_more: true,
+        next_cursor: 'next-session-cursor',
+      },
+      error: null,
+    });
+    const ds = await import('../data-source');
+    const result = await ds.ui_list_user_sessions_v1('user-1', 1, 'cursor-session-1');
+    expect(result).toMatchObject({ total: 2, page_size: 1, has_more: true, next_cursor: 'next-session-cursor' });
+    expect(mocks.rpc).toHaveBeenCalledWith('ui_list_user_sessions_v1', {
+      p_target_user_id: 'user-1',
+      p_limit: 1,
+      p_cursor: 'cursor-session-1',
+    });
+  });
+
+  it('requires a completed backend response for explicit revoke-all', async () => {
+    const args = { target_user_id: '00000000-0000-0000-0000-000000000280', reason: 'Security rotation' };
+    mocks.rpc.mockResolvedValueOnce({ data: { status: 'completed', sessions_ended: 2 }, error: null });
+    const ds = await import('../data-source');
+    await expect(ds.revoke_all_sessions_v1(args)).resolves.toMatchObject({ status: 'completed', sessions_ended: 2 });
+    expect(mocks.rpc).toHaveBeenCalledWith('revoke_all_sessions_v1', { p_args: args });
+  });
+
   it('fails closed when live session revoke is missing an operator reason', async () => {
     const ds = await import('../data-source');
 

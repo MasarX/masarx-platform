@@ -170,6 +170,30 @@ describe('components/SessionsList — revoke flow', () => {
     });
   });
 
+  it('shows the admin revoke-all control and calls the explicit API with an audit reason', async () => {
+    const user = userEvent.setup();
+    mockSessionList([
+      { ...DEFAULT_SESSION_ROWS[0], user_id: OTHER_USER_ID },
+    ]);
+    const revokeAllSpy = vi.spyOn(apiMod, 'revoke_all_sessions_v1').mockResolvedValue({
+      ok: true,
+      target_user_id: OTHER_USER_ID,
+      status: 'completed',
+      sessions_ended: 2,
+    });
+    renderWithProviders(<SessionsList userId={OTHER_USER_ID} />, {
+      capabilities: ['users.read', 'users.manage'],
+    });
+    await screen.findByTestId(`sessions-list-item-${DEFAULT_SESSION_ROWS[0].id}`);
+    await user.click(screen.getByRole('button', { name: 'Revoke all sessions for this user' }));
+    await user.type(screen.getByLabelText(/Revocation reason/i), 'Security rotation');
+    await user.click(screen.getByRole('button', { name: 'Confirm revoke all' }));
+    await waitFor(() => expect(revokeAllSpy).toHaveBeenCalledWith({
+      target_user_id: OTHER_USER_ID,
+      reason: 'Security rotation',
+    }));
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     clearToasts();

@@ -52,8 +52,9 @@ export type UserSessionRow = import('./data-source').UserSessionRow;
 export const ui_list_user_sessions_v1 = (
   targetUserId?: string | null,
   limit?: number,
+  cursor?: string | null,
 ): Promise<ListResult<UserSessionRow>> =>
-  ds.ui_list_user_sessions_v1(targetUserId, limit);
+  ds.ui_list_user_sessions_v1(targetUserId, limit, cursor);
 
 // ---------- Driver HOS (canonical accessor) ----------
 // W34c — typed facade for the driver HOS map. Modules import this instead
@@ -985,6 +986,13 @@ export interface RevokeSessionResult extends Record<string, unknown> {
 }
 export const revoke_session_v1 = (args: RevokeSessionArgs): Promise<RevokeSessionResult> =>
   ds.revoke_session_v1(args) as Promise<RevokeSessionResult>;
+
+export interface RevokeAllSessionsArgs extends Record<string, unknown> {
+  target_user_id: string;
+  reason: string;
+}
+export const revoke_all_sessions_v1 = (args: RevokeAllSessionsArgs): Promise<RevokeSessionResult> =>
+  ds.revoke_all_sessions_v1(args) as Promise<RevokeSessionResult>;
 
 // ---------- Identity / user lifecycle (W37) ----------
 //
@@ -3324,7 +3332,7 @@ export const api = {
   request_label_reprint, ui_request_label_generation_target_v1, resolve_resource_download_url_v1, complete_label_job,
   ui_execute_user_device_revoke_v1,
   // Identity / sessions (Phase E2)
-  ui_list_user_sessions_v1, revoke_session_v1,
+  ui_list_user_sessions_v1, revoke_session_v1, revoke_all_sessions_v1,
   start_workflow_run, progress_workflow_run, progress_workflow_run_until_wait_v1, progress_workflow_run_base,
   close_workflow_run, ui_get_workflow_run_steps_v1, ui_list_operation_templates_v1,
   ui_get_trace_v1, runPluginTest,

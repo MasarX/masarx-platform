@@ -29,7 +29,7 @@
 //   • No tenant- or scope-specific branches inside this file; all gating runs
 //     through `useCapability(capability)`.
 import { useState, type ReactNode } from 'react';
-import { useRevokeSession, useUserSessions } from '@/lib/queries';
+import { useRevokeAllSessions, useRevokeSession, useUserSessions } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { lookupRow } from '@/lib/api';
 import { Button } from './Button';
@@ -139,9 +139,11 @@ export function SessionsList({
   const list = useUserSessions(userId ?? null, 50, canQuery);
 
   const revoke = useRevokeSession();
+  const revokeAll = useRevokeAllSessions();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [revokeFormId, setRevokeFormId] = useState<string | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
+  const [revokeAllFormOpen, setRevokeAllFormOpen] = useState(false);
   const revokeReasonValid = revokeReason.trim().length > 0;
 
   const classes = ['sessions-list', className].filter(Boolean).join(' ');
@@ -211,9 +213,55 @@ export function SessionsList({
     }
   };
 
+  const handleRevokeAll = async () => {
+    if (!userId || !canManage) return;
+    const trimmedReason = revokeReason.trim();
+    if (!trimmedReason) {
+      pushToast(t('shell.sessions.reasonRequiredToast'), 'warn');
+      return;
+    }
+    try {
+      await revokeAll.mutateAsync({ target_user_id: userId, reason: trimmedReason });
+      pushToast(t('shell.sessions.revokeAllDone'), 'good');
+      setRevokeAllFormOpen(false);
+      setRevokeReason('');
+    } catch (e) {
+      pushToast(fill(t('shell.sessions.revokeAllFailed'), { reason: (e as Error)?.message ?? t('shell.unknown') }), 'danger');
+    }
+  };
+
   return (
     <section className={classes} data-testid="sessions-list">
       {hideTitle ? null : <div className="section-eyebrow">{title}</div>}
+
+      {userId && canManage ? (
+        <div style={{ display: 'grid', gap: 8, marginBottom: 10, justifyItems: 'start' }}>
+          <Button
+            label={t('shell.sessions.revokeAll')}
+            kind="danger"
+            size="sm"
+            onClick={() => { setRevokeAllFormOpen(true); setRevokeReason(''); }}
+            disabled={revoke.isPending || revokeAll.isPending}
+            ariaLabel={t('shell.sessions.revokeAllLabel')}
+          />
+          {revokeAllFormOpen ? (
+            <div data-testid="sessions-list-revoke-all-form" style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+              <label className="field__label" htmlFor="sessions-revoke-all-reason">{t('shell.revokeReason')}</label>
+              <input
+                id="sessions-revoke-all-reason"
+                value={revokeReason}
+                onChange={(event) => setRevokeReason(event.target.value)}
+                placeholder={t('shell.sessions.reasonPlaceholder')}
+              />
+              {!revokeReasonValid ? <div className="state__hint" data-testid="sessions-list-revoke-all-reason-required">{t('shell.sessions.reasonRequired')}</div> : null}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button label={t('common.cancel')} kind="ghost" size="sm" onClick={() => { setRevokeAllFormOpen(false); setRevokeReason(''); }} />
+                <Button label={revokeAll.isPending ? t('shell.revoking') : t('shell.sessions.revokeAllConfirm')} kind="danger" size="sm" disabled={revokeAll.isPending || !revokeReasonValid} onClick={handleRevokeAll} />
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {rows.length === 0 ? (
         <StateView kind="empty" />

@@ -10,6 +10,7 @@ import {
   type DataSourceOrganizationProfileUpdateArgs,
   type DataSourceReactivateUserArgs,
   type DataSourceRevokeSessionArgs,
+  type DataSourceRevokeAllSessionsArgs,
   type DataSourceRevokeUserRoleArgs,
   type DataSourceSuspendUserArgs,
   type DataSourceTenantSignupConsoleRequestArgs,
@@ -966,11 +967,13 @@ export async function ui_execute_user_device_revoke_v1(
 export async function ui_list_user_sessions_v1(
   targetUserId?: string | null,
   limit = 50,
+  cursor?: string | null,
 ): Promise<ListResult<UserSessionRow>> {
   const pageSize = Math.max(1, Math.min(limit, 100));
   const live = await liveRpc<Record<string, unknown>>('ui_list_user_sessions_v1', {
     p_target_user_id: targetUserId ?? null,
     p_limit: pageSize,
+    p_cursor: cursor ?? null,
   });
   if (live) return normalizeLiveListResult<UserSessionRow>(live.data, 0, pageSize);
 
@@ -1872,6 +1875,32 @@ export async function revoke_session_v1(
     ...result,
     status: 'completed',
   };
+}
+
+export async function revoke_all_sessions_v1(
+  args: DataSourceRevokeAllSessionsArgs,
+): Promise<Record<string, unknown>> {
+  const reason = asNonEmptyString(args.reason);
+  if (!reason) throw new Error('revoke_all_sessions_v1 requires reason');
+  const result = await phaseC6Rpc('revoke_all_sessions_v1', { ...args, reason }, 'revocation_audit');
+  if (liveRpcTarget() && asNonEmptyString(result.status) !== 'completed') {
+    throw new Error('revoke_all_sessions_v1 did not complete');
+  }
+  if (!getSupabaseClient()) {
+    const sessions = (seed as { user_sessions?: Array<Record<string, unknown>> }).user_sessions;
+    if (Array.isArray(sessions)) {
+      const now = new Date().toISOString();
+      sessions.forEach((row) => {
+        if (row.user_id === args.target_user_id) {
+          row.revocation_status = 'completed';
+          row.revocation_reason = reason;
+          row.revocation_requested_at = now;
+          row.revocation_processed_at = now;
+        }
+      });
+    }
+  }
+  return { ok: true, target_user_id: args.target_user_id, status: 'completed', ...result };
 }
 
 export async function grant_user_role_v1(

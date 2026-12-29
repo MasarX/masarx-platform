@@ -212,6 +212,11 @@ const messages = {
       reasonPlaceholder: 'Lost laptop, user left, or security review',
       reasonRequired: 'Revocation reason is required before this session can be revoked.',
       revokeLabel: 'Revoke session {id}',
+      revokeAll: 'Revoke all sessions',
+      revokeAllLabel: 'Revoke all sessions for this user',
+      revokeAllConfirm: 'Confirm revoke all',
+      revokeAllDone: 'All sessions ended. The user is signed out everywhere.',
+      revokeAllFailed: 'Revoke all failed - {reason}',
     },
     devices: {
       unknownPlatform: 'Unknown platform',

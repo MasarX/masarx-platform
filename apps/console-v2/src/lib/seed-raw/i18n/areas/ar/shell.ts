@@ -211,6 +211,11 @@ const messages: CatalogShape<typeof English> = {
       reasonPlaceholder: 'فقدان الحاسوب، أو مغادرة المستخدم، أو مراجعة أمنية',
       reasonRequired: 'يجب إدخال سبب الإلغاء قبل إلغاء هذه الجلسة.',
       revokeLabel: 'إلغاء الجلسة {id}',
+      revokeAll: 'إلغاء جميع الجلسات',
+      revokeAllLabel: 'إلغاء جميع جلسات هذا المستخدم',
+      revokeAllConfirm: 'تأكيد إلغاء الكل',
+      revokeAllDone: 'انتهت جميع الجلسات، وسُجّل خروج المستخدم من كل الأجهزة.',
+      revokeAllFailed: 'تعذّر إلغاء الكل - {reason}',
     },
     devices: {
       unknownPlatform: 'منصة غير معروفة',
