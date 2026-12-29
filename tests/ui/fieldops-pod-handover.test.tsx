@@ -53,8 +53,8 @@ test.each([
   const onCommit = jest.fn();
   render(pod(onCommit, locale, [photo]));
   fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
-  expect(screen.getByRole("radio", { name: modes[0].label })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: modes[1].label })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: modes[0].label })).toHaveAttribute("aria-label", modes[0].label);
+  expect(screen.getByRole("radio", { name: modes[1].label })).toHaveAttribute("aria-label", modes[1].label);
   expect(screen.getByText(strings.handoverRequires.replace("{list}", strings.methodPhoto))).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: strings.handoverUse }));
 
