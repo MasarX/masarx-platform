@@ -3644,6 +3644,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     returnsRpc,
     routeRpc,
     stopDetailRpc,
+    strings.delivered.waitingToSend,
     strings.stop,
     tasksRpc,
   ]);
@@ -3919,6 +3920,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     liveStop.closeout,
     stopDetailRpc,
     strings.damageHold,
+    strings.delivered.waitingToSend,
     submitDamageHoldMutation,
   ]);
 
