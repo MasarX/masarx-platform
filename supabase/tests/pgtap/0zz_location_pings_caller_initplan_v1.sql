@@ -55,6 +55,14 @@ SELECT matches(pg_get_expr(polqual, polrelid), 'actor_user_id = \( SELECT auth\.
   'the actor comparison resolves the caller through an init plan')
 FROM pg_policy WHERE polrelid = 'public.location_pings'::regclass AND polname = 'location_pings_select';
 
+SELECT ok(
+  NOT has_table_privilege('authenticated', 'public.location_pings', 'select'),
+  'location_pings keeps its service-only table privilege posture'
+);
+-- The production contract revokes this grant. Add it only inside this rollback-scoped
+-- fixture so the policy can be exercised as authenticated without changing that contract.
+GRANT SELECT ON public.location_pings TO authenticated;
+
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.act_as(driver) FROM ids;
 SELECT unalike(pg_temp.plan_of('SELECT * FROM public.location_pings'), '%request.jwt%',
@@ -84,6 +92,11 @@ SELECT throws_ok($$UPDATE public.location_pings SET accuracy_m = 1$$, '42501', N
   'authenticated still cannot update pings');
 
 RESET ROLE;
+REVOKE SELECT ON public.location_pings FROM authenticated;
+SELECT ok(
+  NOT has_table_privilege('authenticated', 'public.location_pings', 'select'),
+  'the policy fixture does not leave a direct authenticated grant behind'
+);
 SET LOCAL ROLE anon;
 SELECT throws_ok($$SELECT 1 FROM public.location_pings$$, '42501', NULL, 'anon cannot read pings');
 
