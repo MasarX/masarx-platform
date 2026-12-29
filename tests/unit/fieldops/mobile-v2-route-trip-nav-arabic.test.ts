@@ -131,17 +131,19 @@ function routeProps(overrides: Partial<MobileV2RouteScreenProps>): MobileV2Route
 
 describe("FieldOps V2 route and trip navigation screens in Arabic (#302)", () => {
   test.each([
-    ["en-US", EN_STRINGS.route.confirmDepartureA11y],
-    [LOCALE, AR_STRINGS.route.confirmDepartureA11y],
-  ] as const)("keeps the departure control discoverable while scan-out is required (%s)", (locale, accessibleName) => {
+    ["en-US", EN_STRINGS.route],
+    [LOCALE, AR_STRINGS.route],
+  ] as const)("keeps the departure control discoverable while scan-out is required (%s)", (locale, strings) => {
     renderLocale(locale, React.createElement(MobileV2RouteScreen, routeProps({
       locale,
       manifestSummary: manifest({ readyForDeparture: false }),
     })));
 
-    const departure = screen.getByRole("button", { name: accessibleName, exact: true });
+    const departure = screen.getByTestId("mobile-v2-route-confirm-departure");
     expect(departure.getAttribute("aria-disabled")).toBe("true");
-    expect(departure.textContent).toContain(locale === LOCALE ? AR_STRINGS.route.scanOutRequired : EN_STRINGS.route.scanOutRequired);
+    expect(departure.textContent).toContain(strings.scanOutRequired);
+    expect(departure.getAttribute("aria-label")).toContain(strings.confirmDepartureA11y);
+    expect(departure.getAttribute("aria-label")).toContain(strings.scanOutRequired);
   });
 
   test.each([

@@ -945,6 +945,7 @@ export const EN_STRINGS = {
     attempt: "Try {count}",
     manifestA11y: "Route manifest {route}, {assignment}, {scanOut}, {departure}",
     confirmDepartureA11y: "Confirm route departure",
+    confirmDepartureStatusA11y: "{action}, {status}",
     confirmDeparture: "Confirm departure",
     confirmingDeparture: "Confirming departure...",
     scanOutRequired: "Scan-out required",

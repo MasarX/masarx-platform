@@ -47,7 +47,7 @@ export async function deliverShipment(page: Page, { baseURL, language, driver, t
   await expect(assignedStop).toBeVisible();
 
   // The route cannot leave until every parcel on it has a load scan.
-  const depart = button(strings.route.confirmDepartureA11y);
+  const depart = page.getByTestId('mobile-v2-route-confirm-departure');
   await expect(depart).toBeDisabled();
   await button(strings.detail.scanParcel).click();
   await page.getByRole('radio', { name: loaderScan.actions.load, exact: true }).click();
