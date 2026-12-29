@@ -1154,7 +1154,7 @@ jobs:
       inputs.suites != 'pgtap' &&
       !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -1226,7 +1226,7 @@ jobs:
           done
           exit "$result"
       - name: Run subject
-        timeout-minutes: 4
+        timeout-minutes: 21
         if: steps.jest.outputs.present == 'true'
         id: jest_gate
         env:

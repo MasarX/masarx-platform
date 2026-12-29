@@ -308,13 +308,13 @@
       }
     },
     "ui": {
-      "measured_at": "2026-12-14",
+      "measured_at": "2026-12-29",
       "runs": 25,
       "status": "sampled",
-      "p95_minutes": 10.283333,
-      "max_minutes": 10.4,
+      "p95_minutes": 16.133333,
+      "max_minutes": 16.133333,
       "pull_request_p95_minutes": 10.2,
-      "reason": "Sampled slowest matrix leg per run across 25 first-attempt merge-group runs and 13 non-draft PR runs."
+      "reason": "Latest Ui Jest shard 2 observations measured about 15m09s warm and 16m08s+ on cold-cache runs. Treat the cold-cache result as a right-censored lower bound and apply the repository r57 cap of ceil(p95 * 1.5) to set the 25-minute job deadline."
     },
     "build-console": {
       "measured_at": "2026-12-29",
