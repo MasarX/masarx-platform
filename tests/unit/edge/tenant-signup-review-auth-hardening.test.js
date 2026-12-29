@@ -43,10 +43,14 @@ describe('tenant-signup-review auth hardening', () => {
     expect(helperSource).toContain('type EdgeRpcClient = SupabaseClient<any, any, any, any, any>;');
   });
 
-  test('is browser-safe for Console V2 function invocation', () => {
+  test('is browser-safe for Console V2 function invocation without unrestricted origin reflection', () => {
+    expect(source).toContain('import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";');
+    expect(source).toContain('hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS")');
+    expect(source).toContain('localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS")');
+    expect(source).toContain('allowedMethods: ["POST", "OPTIONS"]');
+    expect(source).toContain('allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS');
+    expect(source).toContain('if (cors.isCorsRequest && !cors.allowed)');
     expect(source).toContain('if (req.method === "OPTIONS")');
-    expect(source).toContain('"access-control-allow-origin"');
-    expect(source).toContain('"access-control-allow-methods": "POST, OPTIONS"');
-    expect(source).toContain('"access-control-allow-headers": "authorization, content-type, apikey, x-client-info"');
+    expect(source).not.toContain('req.headers.get("origin")');
   });
 });

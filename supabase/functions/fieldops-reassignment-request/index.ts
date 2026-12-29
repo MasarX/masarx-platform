@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
 const anonKey = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
@@ -12,17 +13,24 @@ const text = (value: unknown) => typeof value === "string" ? value : "";
 
 Deno.serve(async (req: Request): Promise<Response> => {
   // Bearer-only API, matching existing authenticated browser Edge transports.
-  // CORS is not an authorization decision; cookies are never accepted.
+  // Browser requests must match the configured origin allowlist; cookies are never accepted.
+  const cors = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: ["POST", "OPTIONS"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
   const headers = {
     "content-type": "application/json",
-    "access-control-allow-origin": req.headers.get("origin") || "*",
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, apikey, content-type, x-client-info, x-correlation-id, traceparent",
-    "vary": "Origin",
+    ...cors.headers,
   };
   const fail = (status: number, code: string) =>
     new Response(JSON.stringify({ ok: false, error: { code } }), { status, headers });
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (cors.isCorsRequest && !cors.allowed) {
+    if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") return fail(405, "method_not_allowed");
+    return fail(403, "origin_not_allowed");
+  }
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
   if (req.method !== "POST") return fail(405, "method_not_allowed");
   const token = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
   if (!token) return fail(401, "missing_authorization");

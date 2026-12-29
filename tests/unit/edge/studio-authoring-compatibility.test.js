@@ -16,10 +16,12 @@ const policy = { domain_allowlist: ['*.provider.test'], domain_denylist: ['block
 const contract = { source_type: 'manual', plugin_kind: 'api', route: { method: 'POST', path_template: '/events' } };
 let egress;
 let sharedHelpers;
+let corsHelpers;
 let responseProjection;
 beforeAll(async () => {
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
   sharedHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
+  corsHelpers = await import('../../../supabase/functions/_shared/cors.mjs');
   responseProjection = await import('../../../supabase/functions/integration-plugin-studio/studio-response.mjs');
 });
 
@@ -57,6 +59,7 @@ function fixture({ value = policy, settingsError = null, me = { org: { id: tenan
     require: (name) => {
       if (name.startsWith('npm:@supabase/')) return { createClient: () => ({ rpc }) };
       if (name === './_shared/mod.mjs') return shared;
+      if (name === './_shared/cors.mjs') return corsHelpers;
       if (name === '../api-caller/egress.mjs') return egress;
       if (name === './studio-response.mjs') return responseProjection;
       // The carrier's separate runtime-preview/test helpers are not invoked by these authoring cases.

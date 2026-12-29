@@ -200,6 +200,7 @@ function harness(kind: string) {
     },
   };
   const load = tsLoader({ Deno: { serve: (handler: RequestHandler) => { edgeHandler = handler; } }, process: { env } }, dependencies);
+  dependencies['./_shared/cors.mjs'] = load('supabase/functions/_shared/cors.mjs');
   dependencies['@masarx/api'] = load('packages/api/src/tabular-import.ts');
   let handler: RequestHandler;
   if (kind === 'edge') {

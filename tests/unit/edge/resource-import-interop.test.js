@@ -82,6 +82,9 @@ test('resource import executes XLSX prepare with the pinned vendored Workbook', 
   const sharedModule = new vm.SourceTextModule(fs.readFileSync(
     path.resolve(__dirname, '../../../supabase/functions/_shared/mod.mjs'), 'utf8',
   ), { context });
+  const corsModule = new vm.SourceTextModule(fs.readFileSync(
+    path.resolve(__dirname, '../../../supabase/functions/_shared/cors.mjs'), 'utf8',
+  ), { context });
   const preparationPath = path.join(path.dirname(entry), 'preparation.ts');
   const preparation = await transform(fs.readFileSync(preparationPath, 'utf8'), {
     loader: 'ts', format: 'esm', target: 'es2022',
@@ -98,6 +101,7 @@ test('resource import executes XLSX prepare with the pinned vendored Workbook', 
     if (specifier === './upload-limits.ts') return limitsModule;
     if (specifier === 'npm:@supabase/supabase-js@2.119.0') return sdkModule;
     if (specifier === './_shared/mod.mjs') return sharedModule;
+    if (specifier === './_shared/cors.mjs') return corsModule;
     if (specifier === './preparation.ts') return preparationModule;
     throw new Error(`Unexpected import: ${specifier}`);
   });

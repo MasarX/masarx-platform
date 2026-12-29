@@ -25,6 +25,7 @@ function loadHandler(name, { env = {}, createResult = {}, approvalResult = {}, p
     EDGE_SUPABASE_ANON_KEY: 'fixture.anon.jwt',
     EDGE_SUPABASE_SECRET_KEY: 'sb_secret_fixture',
     MARKETING_CORS_ALLOW_ORIGINS: HOSTED,
+    API_GATEWAY_CORS_ALLOW_ORIGINS: HOSTED,
     MARKETING_IP_HASH_SALT: 'fixture-salt',
     ...env,
   };

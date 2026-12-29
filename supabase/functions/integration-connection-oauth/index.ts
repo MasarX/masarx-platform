@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, readEnv } from "./_shared/mod.mjs";
-import { resolveCorsPolicy } from "./_shared/cors.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { executeBoundedEgress } from "../api-caller/egress.mjs";
 import { createGuardedProxyFetch, resolveGuardedProxyConfiguration } from "../api-caller/proxy.mjs";
 
@@ -134,14 +134,18 @@ async function rpc(client: RpcClient, name: string, args: RecordValue) {
 Deno.serve(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
     allowedMethods: ["POST", "OPTIONS"],
-    allowedHeaders: ["accept", "authorization", "apikey", "content-type", "x-client-info"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
   });
   const reply = (status: number, body: RecordValue) => new Response(JSON.stringify(body), {
     status, headers: { ...cors.headers, "content-type": "application/json", "cache-control": "no-store", "referrer-policy": "no-referrer" },
   });
   const fail = (status: number, code: string) => reply(status, { ok: false, error: { code } });
-  if (cors.isCorsRequest && !cors.allowed) return fail(403, "origin_not_allowed");
+  if (cors.isCorsRequest && !cors.allowed) {
+    if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") return fail(405, "method_not_allowed");
+    return fail(403, "origin_not_allowed");
+  }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
   if (req.method !== "POST") return fail(405, "method_not_allowed");
   if (!cors.isCorsRequest) return fail(403, "origin_mismatch");

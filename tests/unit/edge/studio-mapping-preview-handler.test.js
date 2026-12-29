@@ -5,12 +5,14 @@ const vm = require('node:vm');
 const ts = require('typescript');
 let previewRuntimeMapping, submitStudioTest, responseProjection, egress;
 let sharedHelpers;
+let corsHelpers;
 beforeAll(async () => ({ submitStudioTest } = await import('../../../supabase/functions/integration-plugin-studio/studio-test-submit.mjs')));
 beforeAll(async () => ({ previewRuntimeMapping } = await import('../../../supabase/functions/integration-plugin-studio/studio-mapping-preview.mjs')));
 beforeAll(async () => {
   responseProjection = await import('../../../supabase/functions/integration-plugin-studio/studio-response.mjs');
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
   sharedHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
+  corsHelpers = await import('../../../supabase/functions/_shared/cors.mjs');
 });
 const source = fs.readFileSync(path.resolve(__dirname, '../../../supabase/functions/integration-plugin-studio/index.ts'), 'utf8');
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -76,6 +78,7 @@ function fixture({ allowed = ['mappings.read', 'mappings.write'], output = {}, r
     require: name => {
       if (name.startsWith('npm:@supabase/')) return { createClient };
       if (name === './_shared/mod.mjs') return shared;
+      if (name === './_shared/cors.mjs') return corsHelpers;
       if (name === './studio-mapping-preview.mjs') return { previewRuntimeMapping };
       if (name === './studio-test-submit.mjs') return { submitStudioTest: input => submitStudioTest({ ...input, fetchImpl: async (url, options) => {
         calls.push({ lane: 'fetch', url: String(url), options });

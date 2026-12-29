@@ -27,8 +27,15 @@ const { createEdgeDbJwt, isJwtSignedWithSecret } = require('../ops/workspace/edg
 const downloadSigner = 'ui-resource-download';
 const labelRenderer = 'label-renderer';
 const publicTracking = 'public-shipment-tracking';
-// The delivery journey serves the landing site here. See tests/journey-e2e/apps.ts.
+// The delivery journey serves each app on these loopback origins. See tests/journey-e2e/apps.ts.
 const journeyLandingOrigin = 'http://127.0.0.1:3333';
+const journeyIngressOrigins = [
+  'http://127.0.0.1:3001',
+  'http://127.0.0.1:3002',
+  'http://127.0.0.1:5175',
+  'http://127.0.0.1:8081',
+  journeyLandingOrigin,
+].join(',');
 const DETERMINISTIC_LOOPBACK_AUTH_SEED = 'masarx-fieldops-disposable-loopback-fixture-v1:127.0.0.1:54321';
 
 function deterministicLoopbackJwtSecret() {
@@ -274,6 +281,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions, { determin
     const edgeEnv = withEdgeRuntime ? {
       EDGE_SUPABASE_URL: 'http://kong:8000',
       EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+      PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS: journeyIngressOrigins,
       ...(withLabelRenderer ? {
         ...rendererInvocationEnvironment(jwtSecret),
         LABEL_RENDERER_DB_JWT: createEdgeDbJwt({

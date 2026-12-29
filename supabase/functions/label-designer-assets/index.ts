@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { DOMParser } from "npm:@xmldom/xmldom@0.9.12";
 import { isPngContainer, isJpegContainer } from "./_shared/raster-images.mjs";
 import { canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -419,16 +420,17 @@ type RequestBody =
 Deno.serve(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
-  const origin = req.headers.get("origin") ?? "*";
+  const cors = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: ["POST", "OPTIONS"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
   const corsHeaders: Record<string, string> = {
-    "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-correlation-id, traceparent, tracestate",
-    "Access-Control-Expose-Headers": "x-correlation-id, traceparent",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    ...cors.headers,
     "x-correlation-id": correlationId,
     ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
     ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
-    Vary: "Origin",
   };
   const rejectWithLog = (status: number, code: string, message: string, error: unknown) => {
     logStructured("error", "label_designer_assets.request_failed", {
@@ -442,6 +444,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json(status, { ok: false, error: { code, message }, correlation_id: correlationId }, corsHeaders);
   };
 
+  if (cors.isCorsRequest && !cors.allowed) {
+    if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") {
+      return json(405, { ok: false, error: { code: "method_not_allowed" }, correlation_id: correlationId }, corsHeaders);
+    }
+    return json(403, { ok: false, error: { code: "origin_not_allowed" }, correlation_id: correlationId }, corsHeaders);
+  }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "POST") return json(405, { ok: false, error: { code: "method_not_allowed" } }, corsHeaders);
 

@@ -16,6 +16,7 @@ import {
   resolveSupabaseUrl,
   resolveTraceContext,
 } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
 type StudioHttpError = Error & {
@@ -75,8 +76,6 @@ const SERVICE_NAME = "integration-plugin-studio";
 const SUPABASE_URL = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
 const SUPABASE_ANON_KEY = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
 
-const DEFAULT_ALLOWED_HEADERS =
-  "authorization,content-type,traceparent,tracestate,x-correlation-id";
 const DEFAULT_ALLOWED_METHODS = "POST,OPTIONS";
 
 const HTTP_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
@@ -180,15 +179,13 @@ const parseBoolean = (value: unknown, fallback = false): boolean => {
 };
 
 const corsHeaders = (
-  origin: string | null,
+  policyHeaders: Record<string, string>,
   correlationId: string,
   trace: { traceparent?: string; tracestate?: string | null },
 ): Headers => {
   const headers = new Headers({
+    ...policyHeaders,
     "content-type": "application/json",
-    "access-control-allow-origin": origin?.trim() || "*",
-    "access-control-allow-methods": DEFAULT_ALLOWED_METHODS,
-    "access-control-allow-headers": DEFAULT_ALLOWED_HEADERS,
     "x-correlation-id": correlationId,
   });
 
@@ -201,13 +198,13 @@ const corsHeaders = (
 const jsonResponse = (
   status: number,
   body: Record<string, unknown>,
-  origin: string | null,
+  policyHeaders: Record<string, string>,
   correlationId: string,
   trace: { traceparent?: string; tracestate?: string | null },
 ): Response => {
   return new Response(JSON.stringify(body), {
     status,
-    headers: corsHeaders(origin, correlationId, trace),
+    headers: corsHeaders(policyHeaders, correlationId, trace),
   });
 };
 
@@ -215,7 +212,7 @@ const errorResponse = (
   status: number,
   code: string,
   message: string,
-  origin: string | null,
+  policyHeaders: Record<string, string>,
   correlationId: string,
   trace: { traceparent?: string; tracestate?: string | null; trace_id?: string | null },
   details?: Record<string, unknown>,
@@ -230,7 +227,7 @@ const errorResponse = (
       traceId: trace.trace_id ?? null,
       details,
     }),
-    origin,
+    policyHeaders,
     correlationId,
     trace,
   );
@@ -1660,14 +1657,34 @@ const buildOperationReportPayload = (params: {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const origin = req.headers.get("origin");
+  const corsPolicy = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: DEFAULT_ALLOWED_METHODS,
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
+  const policyHeaders = corsPolicy.headers;
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
+
+  if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
+    if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
+      return errorResponse(405, "edge.request.method_not_allowed", "Method not allowed", policyHeaders, correlationId, trace, { method: req.method });
+    }
+    return errorResponse(
+      403,
+      "edge.cors.origin_not_allowed",
+      "Origin not allowed",
+      policyHeaders,
+      correlationId,
+      trace,
+    );
+  }
 
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
-      headers: corsHeaders(origin, correlationId, trace),
+      headers: corsHeaders(policyHeaders, correlationId, trace),
     });
   }
 
@@ -1676,8 +1693,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       500,
       "edge.config.missing_env",
       "Missing Supabase edge configuration",
-      origin,
-      correlationId,
+      policyHeaders, correlationId,
       trace,
       { service: SERVICE_NAME },
     );
@@ -1688,8 +1704,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       405,
       "edge.request.method_not_allowed",
       "Method not allowed",
-      origin,
-      correlationId,
+      policyHeaders, correlationId,
       trace,
       { method: req.method },
     );
@@ -1706,8 +1721,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       401,
       "edge.auth.missing_token",
       "Missing Authorization bearer token",
-      origin,
-      correlationId,
+      policyHeaders, correlationId,
       trace,
     );
   }
@@ -1720,14 +1734,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     body = record ?? {};
   } catch (error) {
     if ((error as { status?: number })?.status === 413) {
-      return errorResponse(413, "edge.request.payload_too_large", "Request body too large", origin, correlationId, trace);
+      return errorResponse(413, "edge.request.payload_too_large", "Request body too large", policyHeaders, correlationId, trace);
     }
     return errorResponse(
       400,
       "edge.request.invalid_json",
       "Invalid JSON payload",
-      origin,
-      correlationId,
+      policyHeaders, correlationId,
       trace,
     );
   }
@@ -1738,8 +1751,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       404,
       "edge.request.invalid_endpoint",
       "Endpoint must be parse, infer, preview, save, test_request, or test_status",
-      origin,
-      correlationId,
+      policyHeaders, correlationId,
       trace,
     );
   }
@@ -1747,14 +1759,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const supabaseUrl = resolveSupabaseUrl(SUPABASE_URL);
   const userClient = createUserClient(supabaseUrl, token);
   const studioResponse = async (
-    status: number, rawPayload: JsonRecord, responseOrigin: string | null,
+    status: number, rawPayload: JsonRecord, responseCorsHeaders: Record<string, string>,
     responseCorrelationId: string, responseTrace: { traceparent?: string; tracestate?: string | null },
     extra?: JsonRecord,
   ): Promise<Response> => {
     const payload = extra ? { ...rawPayload, ...extra } : rawPayload;
     try {
       const projected = await projectStudioPayload(userClient, payload);
-      return jsonResponse(status, projected, responseOrigin, responseCorrelationId, responseTrace);
+      return jsonResponse(status, projected, responseCorsHeaders, responseCorrelationId, responseTrace);
     } catch (error) {
       logStructured("error", "edge.integration_plugin_studio.redaction_failed", {
         service: SERVICE_NAME,
@@ -1766,10 +1778,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
       if (denied) {
         const deniedCode = asString(denied.code);
         return errorResponse(403, /^[a-z0-9_.-]+$/i.test(deniedCode) ? deniedCode : "edge.integration_plugin_studio.capability_denied",
-          "Capability denied", responseOrigin, responseCorrelationId, responseTrace);
+          "Capability denied", responseCorsHeaders, responseCorrelationId, responseTrace);
       }
       return errorResponse(500, "edge.integration_plugin_studio.redaction_failed",
-        "Studio response projection failed", responseOrigin, responseCorrelationId, responseTrace);
+        "Studio response projection failed", responseCorsHeaders, responseCorrelationId, responseTrace);
     }
   };
 
@@ -1780,7 +1792,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     if (endpoint === "test_status") {
       const result = await readStudioTest({ body, userClient });
-      return studioResponse(200, { ok: true, endpoint, ...result, correlation_id: correlationId }, origin, correlationId, trace);
+      return studioResponse(200, { ok: true, endpoint, ...result, correlation_id: correlationId }, policyHeaders, correlationId, trace);
     }
     if (endpoint === "test_request") {
       const key = readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SECRET_KEY"]) ||
@@ -1797,7 +1809,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const result = await submitStudioTest({ body, bearer: token, userClient,
         serviceClient: privateClient, functionsBaseUrl });
       return studioResponse(result.pending ? 202 : 400, { ok: result.pending, endpoint,
-        ...result, correlation_id: correlationId }, origin, correlationId, trace);
+        ...result, correlation_id: correlationId }, policyHeaders, correlationId, trace);
     }
     if (endpoint === "parse") {
       await assertAnyCapability(
@@ -1820,8 +1832,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           draft: draftResult,
           correlation_id: correlationId,
         },
-        origin,
-        correlationId,
+        policyHeaders, correlationId,
         trace,
       );
     }
@@ -1851,8 +1862,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           draft: draftResult,
           correlation_id: correlationId,
         },
-        origin,
-        correlationId,
+        policyHeaders, correlationId,
         trace,
       );
     }
@@ -1933,8 +1943,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             },
             correlation_id: correlationId,
           },
-          origin,
-          correlationId,
+          policyHeaders, correlationId,
           trace,
         );
       }
@@ -1973,8 +1982,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             },
             correlation_id: correlationId,
           },
-          origin,
-          correlationId,
+          policyHeaders, correlationId,
           trace,
         );
       }
@@ -2013,8 +2021,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             },
             correlation_id: correlationId,
           },
-          origin,
-          correlationId,
+          policyHeaders, correlationId,
           trace,
         );
       }
@@ -2055,8 +2062,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             },
             correlation_id: correlationId,
           },
-          origin,
-          correlationId,
+          policyHeaders, correlationId,
           trace,
         );
       }
@@ -2121,8 +2127,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           report,
           correlation_id: correlationId,
         },
-        origin,
-        correlationId,
+        policyHeaders, correlationId,
         trace,
       );
     }
@@ -2174,8 +2179,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         draft: draftResult,
         correlation_id: correlationId,
       },
-      origin,
-      correlationId,
+      policyHeaders, correlationId,
       trace,
     );
   } catch (error) {
@@ -2184,7 +2188,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const code = getHttpErrorCode(error);
     const artifact = normalizeArtifact(body.artifact);
     if (code === "edge.auth.invalid_token") {
-      return errorResponse(status, code, "Invalid authentication token", origin, correlationId, trace);
+      return errorResponse(status, code, "Invalid authentication token", policyHeaders, correlationId, trace);
     }
     logStructured("warn", "edge.integration_plugin_studio.failed", {
       service: SERVICE_NAME,
@@ -2221,7 +2225,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return studioResponse(status, buildErrorEnvelope({ status, code, message,
       correlationId, traceId: trace.trace_id ?? null,
       details: getHttpErrorDetails(error, { endpoint }),
-    }), origin, correlationId, trace,
+    }), policyHeaders, correlationId, trace,
       reportPersisted === null ? undefined : { report_persisted: reportPersisted });
   }
 });

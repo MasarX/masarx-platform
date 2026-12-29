@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, readEnv } from "./_shared/mod.mjs";
-import { resolveCorsPolicy } from "./_shared/cors.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { MAX_LOGO_BYTES, validatedLogoContentType } from "./_shared/raster-images.mjs";
 
 type RecordValue = Record<string, unknown>;
@@ -41,8 +41,9 @@ async function readBody(req: Request) {
 Deno.serve(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
     allowedMethods: ["POST", "OPTIONS"],
-    allowedHeaders: ["accept", "authorization", "apikey", "content-type", "x-client-info"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
   });
   const reply = (status: number, body: RecordValue) => new Response(JSON.stringify(body), {
     status, headers: { ...cors.headers, "content-type": "application/json", "cache-control": "no-store" },
@@ -50,7 +51,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const fail = (status: number, code: string, compensation?: unknown) => reply(status, {
     ok: false, error: { code }, ...(compensation ? { compensation } : {}),
   });
-  if (cors.isCorsRequest && !cors.allowed) return fail(403, "origin_not_allowed");
+  if (cors.isCorsRequest && !cors.allowed) {
+    if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") return fail(405, "method_not_allowed");
+    return fail(403, "origin_not_allowed");
+  }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
   if (req.method !== "POST") return fail(405, "method_not_allowed");
   const token = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });

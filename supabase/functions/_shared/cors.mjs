@@ -1,3 +1,13 @@
+export const AUTHENTICATED_BROWSER_CORS_HEADERS = [
+  "accept",
+  "authorization",
+  "apikey",
+  "content-type",
+  "x-client-info",
+  "x-correlation-id",
+  "traceparent",
+  "tracestate",
+];
 const DEFAULT_ALLOWED_HEADERS = [
   "authorization",
   "x-client-info",
@@ -13,35 +23,12 @@ const DEFAULT_EXPOSED_HEADERS = [
 const ACCESS_CONTROL_HEADER_PREFIX = "access-control-";
 const CORS_VARY = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
 
-const normalizeOrigin = (value) => {
-  if (typeof value !== "string") return "*";
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : "*";
-};
-
 const normalizeRequestedHeaders = (value) => {
   if (typeof value !== "string") return [];
   return value
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);
-};
-
-export const buildCorsHeaders = (req) => {
-  const origin = normalizeOrigin(req?.headers?.get?.("origin"));
-  const requestedHeaders = normalizeRequestedHeaders(
-    req?.headers?.get?.("access-control-request-headers"),
-  );
-  const allowedHeaders = Array.from(
-    new Set([...DEFAULT_ALLOWED_HEADERS, ...requestedHeaders]),
-  ).join(", ");
-  return {
-    "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Headers": allowedHeaders,
-    "Access-Control-Allow-Methods": DEFAULT_ALLOWED_METHODS,
-    "Access-Control-Max-Age": "86400",
-    Vary: CORS_VARY,
-  };
 };
 
 const normalizeList = (value, fallback = []) => {
