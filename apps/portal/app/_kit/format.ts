@@ -20,6 +20,15 @@ export function timeZoneName(timeZone: string, locale: string) {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * Node and browser ICU builds emit different thin/narrow spaces around AM/PM and range dashes
+ * (for example U+2009 around "–" or U+202F before AM/PM). Normalize them to ASCII spaces so SSR
+ * and client hydration always match while keeping Intl.DateTimeFormat and bidi characters intact.
+ */
+export function normalizeIntlSpaces(value: string): string {
+  return value.replace(/[\u2009\u202f]/g, " ");
+}
+
 const TimeZoneContext = React.createContext<string>("UTC");
 export const TimeZoneProvider = TimeZoneContext.Provider;
 /** The person's own zone, when it is not the organization's. */
@@ -40,7 +49,9 @@ export function useFormat() {
       const dateOnly = typeof value === "string" && DATE_ONLY.test(value);
       const date = new Date(value as string);
       if (Number.isNaN(date.getTime())) return "";
-      return new Intl.DateTimeFormat(locale, { ...options, timeZone: dateOnly ? "UTC" : options.hour ? displayTimeZone : timeZone }).format(date);
+      return normalizeIntlSpaces(
+        new Intl.DateTimeFormat(locale, { ...options, timeZone: dateOnly ? "UTC" : options.hour ? displayTimeZone : timeZone }).format(date),
+      );
     };
     return {
       date: (value: unknown) => format(value, { day: "numeric", month: "short", year: "numeric" }),
@@ -52,7 +63,9 @@ export function useFormat() {
         const from = new Date(start ? String(start) : NaN);
         const to = new Date(end ? String(end) : NaN);
         if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return "";
-        return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: displayTimeZone }).formatRange(from, to);
+        return normalizeIntlSpaces(
+          new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: displayTimeZone }).formatRange(from, to),
+        );
       },
       number: (value: unknown) => {
         const amount = Number(value);

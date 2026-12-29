@@ -9,6 +9,7 @@ import {
 } from "../../shared/app-layout";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
+import { resolvePortalAppName } from "./_frame/app-name";
 import { PortalFrame } from "./_frame/portal-frame";
 import { PortalGate } from "./_frame/gate";
 import { PortalMessages } from "./_frame/messages";
@@ -22,7 +23,7 @@ const app = { appKey: "portal", appBasePath: resolveAppBasePath(appDir), loadMes
 
 /** Every page gets the title its menu item has. A page with a better one (a tracking number) exports its own. */
 export async function generateMetadata(): Promise<Metadata> {
-  const [metadata, { t, appName }, requestHeaders, cookieStore] = await Promise.all([
+  const [metadata, { t, appName, locale }, requestHeaders, cookieStore] = await Promise.all([
     createAppMetadata(app),
     createAppContext(app),
     headers(),
@@ -30,7 +31,12 @@ export async function generateMetadata(): Promise<Metadata> {
   ]);
   const signedIn = cookieStore.getAll().some(({ name }) => /^sb-.+-auth-token/.test(name));
   const title = t(`portal.frame.titles.${titleKey(requestHeaders.get(PATH_HEADER) ?? "", signedIn)}`);
-  return { ...metadata, title: { default: `${title} · ${appName}`, template: `%s · ${appName}` } };
+  const brand = resolvePortalAppName({
+    locale,
+    configuredName: appName,
+    localizedTitle: t("app.title"),
+  });
+  return { ...metadata, title: { default: `${title} · ${brand}`, template: `%s · ${brand}` } };
 }
 
 const RootLayout = createRootLayout({

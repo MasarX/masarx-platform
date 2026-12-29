@@ -206,7 +206,7 @@ export function NetworkList() {
                   label: t("network.email"),
                   value: str(row.contact_email) ? (
                     <a
-                      className="break-all underline"
+                      className="inline-flex min-h-[24px] min-w-[24px] items-center break-all rounded underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
                       href={`mailto:${str(row.contact_email)}`}
                     >
                       {str(row.contact_email)}
@@ -219,7 +219,7 @@ export function NetworkList() {
                   label: t("network.phone"),
                   value: str(row.contact_phone) ? (
                     <a
-                      className="underline"
+                      className="inline-flex min-h-[24px] min-w-[24px] items-center rounded underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
                       href={`tel:${str(row.contact_phone)}`}
                     >
                       {str(row.contact_phone)}
