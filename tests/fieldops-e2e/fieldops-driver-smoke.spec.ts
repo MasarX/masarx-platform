@@ -675,7 +675,7 @@ test.describe('warehouse parcel load confirmation', () => {
         if (matches) loaderPolicyRow = row;
         return matches;
       });
-      const [navigation, auth, loaderPolicy] = await Promise.all([
+      const [navigation, loaderPolicy, auth] = await Promise.all([
         page.waitForResponse(rpc('ui_navigation_v1')),
         loaderPolicyResponse,
         submitFixturePassword(page, loader),
@@ -684,6 +684,8 @@ test.describe('warehouse parcel load confirmation', () => {
       const sections = parseMobileV2NavigationPayload(await navigation.json());
       expect(findMobileV2ItemById(sections, 'mobile-loader-today')).toMatchObject({ disabledReason: null });
       const { access_token: loaderToken } = await auth.json();
+      expect(loaderToken, 'loader auth response must include a non-empty access token')
+        .toEqual(expect.stringMatching(/\S+/));
       expect(loaderPolicy.status(), 'loader policy read succeeded').toBe(200);
       expect(loaderPolicyRow).toMatchObject({
         scope_type: 'tenant', scope_id: organizationId,
