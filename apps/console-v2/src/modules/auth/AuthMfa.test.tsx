@@ -28,6 +28,26 @@ function renderMfa(hasFactor: boolean) {
   return { enroll, challengeAndVerify, onVerified };
 }
 
+function renderRecoveryMfa() {
+  const listFactors = vi.fn().mockResolvedValue({ data: { totp: [{ id: factorId }], all: [] }, error: null });
+  const challengeAndVerify = vi.fn().mockResolvedValue({ data: {}, error: null });
+  const verifyRecovery = vi.fn().mockResolvedValue(true);
+  const verifyPasskey = vi.fn().mockResolvedValue(undefined);
+  const mfa = { listFactors, challengeAndVerify } as unknown as ComponentProps<typeof AuthMfa>['mfa'];
+  render(
+    <NextIntlClientProvider locale="en">
+      <AuthMfa
+        mfa={mfa}
+        onVerified={vi.fn()}
+        onSignOut={vi.fn()}
+        recoveryCode={{ verify: verifyRecovery }}
+        passkey={{ verify: verifyPasskey }}
+      />
+    </NextIntlClientProvider>,
+  );
+  return { verifyRecovery, verifyPasskey };
+}
+
 describe('authenticator verification', () => {
   it('enrolls a new factor and verifies its first code', async () => {
     const user = userEvent.setup();
@@ -58,5 +78,19 @@ describe('authenticator verification', () => {
     expect(challengeAndVerify).toHaveBeenCalledWith({ factorId, code });
     expect(await screen.findByRole('alert')).toHaveTextContent('Verification failed');
     expect(onVerified).not.toHaveBeenCalled();
+  });
+
+  it('supports a single-use recovery code and a phishing-resistant passkey step-up', async () => {
+    const user = userEvent.setup();
+    const { verifyRecovery, verifyPasskey } = renderRecoveryMfa();
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'Recovery code' }));
+    await user.type(screen.getByLabelText('Single-use recovery code'), 'ABCD1234');
+    await user.click(screen.getByRole('button', { name: 'Use recovery code' }));
+    expect(verifyRecovery).toHaveBeenCalledWith('ABCD1234');
+
+    await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
+    expect(verifyPasskey).toHaveBeenCalledOnce();
   });
 });
