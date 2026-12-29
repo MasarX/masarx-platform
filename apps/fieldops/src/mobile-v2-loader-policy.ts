@@ -184,12 +184,20 @@ export function parseMobileV2LoaderPolicy(value: unknown): MobileV2LoaderPolicy 
       ? Math.floor(versionRaw)
       : MOBILE_V2_LOADER_DEFAULT_POLICY.version;
   const scanModes = asModeArray(r.scan_modes ?? r.scanModes);
-  const defaultMode = asMode(
+  const configuredDefaultMode = asMode(
     r.default_mode ?? r.defaultMode,
     MOBILE_V2_LOADER_DEFAULT_POLICY.defaultMode,
   );
+  const defaultMode = scanModes.includes(configuredDefaultMode)
+    ? configuredDefaultMode
+    : scanModes[0] ?? MOBILE_V2_LOADER_DEFAULT_POLICY.defaultMode;
   const actions = asActionArray(r.actions);
-  const enabledRaw = asKeyArray(r.enabled_actions ?? r.enabledActions);
+  const hasEnabledActions =
+    Object.prototype.hasOwnProperty.call(r, "enabled_actions") ||
+    Object.prototype.hasOwnProperty.call(r, "enabledActions");
+  const enabledActionsValue =
+    Object.prototype.hasOwnProperty.call(r, "enabled_actions") ? r.enabled_actions : r.enabledActions;
+  const enabledRaw = asKeyArray(enabledActionsValue);
   // enabledActions must be a subset of action keys; drop anything that
   // doesn't match a known action.
   const actionKeys = new Set(actions.map((a) => a.key));
@@ -197,7 +205,9 @@ export function parseMobileV2LoaderPolicy(value: unknown): MobileV2LoaderPolicy 
   const enabledActions =
     enabledFiltered.length > 0
       ? Object.freeze(enabledFiltered)
-      : MOBILE_V2_LOADER_DEFAULT_POLICY.enabledActions.filter((k) => actionKeys.has(k));
+      : hasEnabledActions && Array.isArray(enabledActionsValue) && enabledActionsValue.length === 0
+        ? Object.freeze([])
+        : MOBILE_V2_LOADER_DEFAULT_POLICY.enabledActions.filter((k) => actionKeys.has(k));
   const defaultActionRaw = asString(r.default_action ?? r.defaultAction);
   const defaultAction =
     defaultActionRaw !== null && actionKeys.has(defaultActionRaw) && enabledActions.includes(defaultActionRaw)
@@ -297,7 +307,8 @@ export function isLoaderActionEnabled(
 /**
  * Resolve the effective action key for a screen state. If the requested key
  * is missing or disabled, fall back to the policy default; if even that is
- * missing, fall back to the first enabled action.
+ * missing, fall back to the first enabled action. An empty enabled set stays
+ * empty so a policy cannot accidentally re-enable a loader action.
  */
 export function resolveEffectiveLoaderAction(
   policy: MobileV2LoaderPolicy,
@@ -309,7 +320,7 @@ export function resolveEffectiveLoaderAction(
   if (isLoaderActionEnabled(policy, policy.defaultAction)) {
     return policy.defaultAction;
   }
-  return policy.enabledActions[0] ?? "load";
+  return policy.enabledActions[0] ?? "";
 }
 
 /**
