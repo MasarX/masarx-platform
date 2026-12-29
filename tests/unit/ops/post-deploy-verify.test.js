@@ -655,6 +655,49 @@ describe('verifyAndRollback', () => {
     expect(state.version).toBe(previousId);
   });
 
+  test('rollback-only mode does not report an unhealthy unchanged previous worker as successful', async () => {
+    const log = { log: jest.fn(), error: jest.fn() };
+    const request = jest.fn(async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname.endsWith('/deployments')) {
+        return Response.json({
+          success: true,
+          result: { deployments: [{ versions: [{ version_id: previousId, percentage: 100 }] }] },
+        });
+      }
+      if (parsed.pathname === '/healthz') return new Response('down', { status: 503 });
+      return new Response('unexpected', { status: 404 });
+    });
+    const plan = {
+      envName: 'prod',
+      surfaces: [{
+        surface: 'console-v2',
+        origin: 'https://console-v2.masarx.example',
+        rollback: {
+          kind: 'worker',
+          name: 'console-v2-prod',
+          accountId: account,
+          token: 'cf-token',
+          previous: previousId,
+          candidate: candidateId,
+        },
+      }],
+    };
+
+    const result = await rollbackPlan(plan, {
+      request,
+      wait: jest.fn(),
+      prodRollbackApproved: true,
+      log,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(Object.fromEntries(result.rollbackOutcomes)).toEqual({ 'console-v2': 'unchanged-unhealthy' });
+    expect(request.mock.calls.some(([url, init]) =>
+      String(url) === 'https://console-v2.masarx.example/healthz' &&
+      init?.cache === 'no-store' && init?.redirect === 'manual')).toBe(true);
+  });
+
   test.each(['dev', 'stg'])('fails closed on Pages rollback in %s with zero POST mutations', async (envName) => {
     const log = { log: jest.fn(), error: jest.fn() };
     const request = jest.fn(async (url) => {

@@ -278,13 +278,13 @@ async function executeRollback(target, { envName = 'dev', prodRollbackApproved =
     return 'unavailable';
   }
 
-  if (outcome !== 'restored') return outcome;
-  if (!origin) return 'restored-unverified';
+  if (!['restored', 'unchanged'].includes(outcome)) return outcome;
+  if (!origin) return `${outcome}-unverified`;
 
   const healthPath = target.healthPath ?? defaultHealthPath(surface);
   try {
     await checkHealth({ origin, path: healthPath, apiKey, protectionBypass }, request, wait);
-    return 'restored';
+    return outcome;
   } catch (error) {
     // Allow rollback to a previous web release that predates /healthz.
     if (WEB_SURFACES.has(surface) && healthPath === '/healthz' && error instanceof HealthCheckFailure && error.message === 'http-404') {
@@ -294,12 +294,12 @@ async function executeRollback(target, { envName = 'dev', prodRollbackApproved =
         } else {
           await checkHealth({ origin, path: '/', apiKey, protectionBypass }, request, wait);
         }
-        return 'restored';
+        return outcome;
       } catch {
-        return 'restored-unhealthy';
+        return `${outcome}-unhealthy`;
       }
     }
-    return 'restored-unhealthy';
+    return `${outcome}-unhealthy`;
   }
 }
 
