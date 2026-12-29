@@ -23,7 +23,7 @@ BEGIN
     PERFORM public.upsert_settings_value_v1(
       'maintenance_cleanup_policy', v_row.scope_type, v_row.scope_id,
       jsonb_set(v_row.value, '{public_tracking_access_events_retention_days}', '2'),
-      'migration:20261228114200_tracking_visit_retention_floor_v1.sql', v_row.schema_version,
+      'migration:20261228234004_tracking_visit_retention_floor_v1.sql', v_row.schema_version,
       'Keep tracking visits at least 2 days, because the tracking limits count them');
   END LOOP;
 END;
