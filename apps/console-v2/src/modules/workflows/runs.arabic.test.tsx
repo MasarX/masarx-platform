@@ -20,13 +20,67 @@ describe('RunsModule in Arabic', () => {
     window.history.pushState(null, '', '/workflows/runs');
   });
 
-  it('renders the run history tabs in Arabic', async () => {
+  it('renders the run history tabs in Arabic with WCAG 2.5.3 matching accessible names', async () => {
     renderWithProviders(<RunsModule />, { locale: 'ar', capabilities: ['all'] });
 
     const tablist = await screen.findByRole('tablist', { name: ar.workflowRuns.runsModule.workflowRunsTabs });
-    expect(screen.getByRole('tab', { name: ar.workflowRuns.tabs.runs.aria })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: ar.workflowRuns.tabs.schedules.aria })).toBeInTheDocument();
+    const runsTab = screen.getByTestId('wf-runs-tab-runs');
+    const triggersTab = screen.getByTestId('wf-runs-tab-triggers');
+    const schedulesTab = screen.getByTestId('wf-runs-tab-schedules');
+    for (const [tab, expectedLabel] of [
+      [runsTab, ar.workflowRuns.tabs.runs.label],
+      [triggersTab, ar.workflowRuns.tabs.triggers.label],
+      [schedulesTab, ar.workflowRuns.tabs.schedules.label],
+    ] as const) {
+      expect(tab).not.toHaveAttribute('aria-label');
+      expect(tab).toHaveTextContent(expectedLabel);
+    }
+    expect(screen.getByRole('tab', { name: new RegExp(ar.workflowRuns.tabs.runs.label) })).toBe(runsTab);
+    expect(screen.getByRole('tab', { name: new RegExp(ar.workflowRuns.tabs.schedules.label) })).toBe(
+      schedulesTab,
+    );
     expect(findUntranslated(tablist, ['cron'])).toEqual([]);
+  });
+
+  it('localizes workflow trigger sources (legacy_bridge, domain_event, import) in Arabic', async () => {
+    const list = apiMod.ui_list_resource_v1;
+    const spy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      const page = await list(resource, opts);
+      if (resource !== 'workflow_runs' && resource !== 'workflow_run_directory') return page;
+      const base = (page.rows[0] ?? {}) as Record<string, unknown>;
+      return {
+        ...page,
+        rows: [
+          {
+            ...base,
+            id: 'run_lb',
+            run_id: 'WFR-LB',
+            triggered_by: 'legacy_bridge',
+            entry_point: 'legacy_bridge',
+          },
+          {
+            ...base,
+            id: 'run_de',
+            run_id: 'WFR-DE',
+            triggered_by: 'domain_event',
+            entry_point: 'domain_event',
+          },
+          { ...base, id: 'run_im', run_id: 'WFR-IM', triggered_by: 'import', entry_point: 'import' },
+        ],
+        total: 3,
+      } as never;
+    });
+    try {
+      renderWithProviders(<RunsModule />, { locale: 'ar', capabilities: ['all'] });
+      expect(await screen.findByText('جسر التوافق')).toBeInTheDocument();
+      expect(screen.getByText('حدث نطاق')).toBeInTheDocument();
+      expect(screen.getByText('استيراد')).toBeInTheDocument();
+      expect(screen.queryByText('Legacy Bridge')).not.toBeInTheDocument();
+      expect(screen.queryByText('Domain Event')).not.toBeInTheDocument();
+      expect(screen.queryByText('Import')).not.toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('says a weekly schedule and the run statuses in Arabic', async () => {
@@ -41,7 +95,7 @@ describe('RunsModule in Arabic', () => {
     const user = userEvent.setup();
     renderWithProviders(<RunsModule />, { locale: 'ar', capabilities: ['all'] });
     expect(await screen.findByText('فشلت')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: ar.workflowRuns.tabs.schedules.aria }));
+    await user.click(screen.getByRole('tab', { name: new RegExp(ar.workflowRuns.tabs.schedules.label) }));
     expect(await screen.findByText(/^كل .*الساعة 04:00 Asia\/Riyadh$/)).not.toHaveTextContent(/[13]\D|—/);
     spy.mockRestore();
   });

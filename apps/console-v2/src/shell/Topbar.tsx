@@ -215,6 +215,7 @@ export function Topbar({
           </svg>
         </button>
         <button
+          id="notifs-trigger"
           className="icon-btn"
           type="button"
           aria-label={t('shell.notifications')}

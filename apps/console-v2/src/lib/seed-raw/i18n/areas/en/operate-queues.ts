@@ -607,10 +607,14 @@ const messages = {
       updated: 'Updated',
     },
     services: {
+      delivery: 'Delivery',
       standard: 'Standard',
       express: 'Express',
       same_day: 'Same Day',
       pickup: 'Pickup',
+      swap: 'Swap',
+      return: 'Return',
+      return_to_origin: 'Return to origin',
       rto: 'Return',
     },
     reasons: {

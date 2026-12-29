@@ -279,6 +279,8 @@ const messages: CatalogShape<typeof English> = {
       },
       system: 'يُنفَّذ في مسار إكس',
       workflow: 'يبدأ إجراءً',
+      print: 'طباعة',
+      navigate: 'فتح الصفحة',
       default: 'يفتح قائمة الأوامر',
       openPalette: 'ابحث عن {name} في قائمة الأوامر',
       paletteUnavailable: 'قائمة الأوامر غير متاحة هنا',

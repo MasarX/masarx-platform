@@ -7,6 +7,7 @@ import { findUntranslated } from '@/test/helpers/untranslated';
 import * as api from '@/lib/api';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance-screens';
 import { SettlementsModule } from '../settlements';
+import { formatSettlementBatchRef } from '../settlements-overview';
 import { ownViewKey } from '@/test/helpers/saved-view';
 
 const realCompleteList = api.ui_list_resource_complete;
@@ -206,5 +207,23 @@ describe('Settlements totals, list and bulk approval', () => {
     const parts = [...document.querySelectorAll('.kpi-strip, .kanban, .page-header__actions')];
     expect(parts).toHaveLength(3);
     expect(parts.flatMap((element) => findUntranslated(element))).toEqual([]);
+  });
+
+  it('formats raw 36-char UUID settlement batch ids as compact references on cards and tables (P2-3)', async () => {
+    const rawUuid = '30b08c0e-251a-493f-847e-bac92c4e30be';
+    expect(formatSettlementBatchRef({ id: rawUuid })).toBe('#30B08C0E');
+    expect(formatSettlementBatchRef({ id: rawUuid, batch_number: 'SB-2026-001' })).toBe('SB-2026-001');
+    expect(formatSettlementBatchRef({ id: 'sb_open' })).toBe('sb_open');
+
+    const uuidRows = [batch(rawUuid, 'open', 1200, 1200)];
+    vi.mocked(api.ui_list_resource_complete).mockImplementation(async (resource, opts) =>
+      resource === 'settlement_batches' || resource === 'settlement_batch_summary'
+        ? { rows: uuidRows, total: 1 }
+        : realCompleteList(resource, opts),
+    );
+    renderWithProviders(<SettlementsModule />, { capabilities: writer });
+    const cardRef = await screen.findByText('#30B08C0E');
+    expect(cardRef.tagName).toBe('BDI');
+    expect(document.body.textContent).not.toContain(rawUuid);
   });
 });

@@ -609,10 +609,14 @@ const messages: CatalogShape<typeof English> = {
       updated: 'آخر تحديث',
     },
     services: {
+      delivery: 'توصيل',
       standard: 'عادي',
       express: 'سريع',
       same_day: 'في اليوم نفسه',
       pickup: 'استلام من المرسل',
+      swap: 'استبدال',
+      return: 'إرجاع',
+      return_to_origin: 'إرجاع إلى المصدر',
       rto: 'إرجاع',
     },
     reasons: {

@@ -2,6 +2,7 @@
 // CSS handles layout when [data-pinned="true"] is set on the .app-shell.
 // AppShell owns open/pinned/closed state and persists the pin to localStorage.
 
+import { useEffect, useRef } from 'react';
 import { Icon } from '@/components/Icon';
 import { useT } from '@/lib/i18n';
 import { useRouter } from '@tanstack/react-router';
@@ -27,9 +28,52 @@ export function NotifsPanel({
   const router = useRouter();
   const t = useT();
   const mounted = open || pinned;
+  const panelRef = useRef<HTMLElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open || pinned) return;
+    const active = document.activeElement;
+    triggerRef.current =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      !panelRef.current?.contains(active)
+        ? active
+        : document.getElementById('notifs-trigger');
+
+    const restoreTriggerFocus = () => {
+      const target =
+        triggerRef.current && triggerRef.current.isConnected
+          ? triggerRef.current
+          : document.getElementById('notifs-trigger');
+      target?.focus();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      onClose();
+      restoreTriggerFocus();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, pinned, onClose]);
+
+  const handleClose = () => {
+    onClose();
+    if (!pinned) {
+      const target =
+        triggerRef.current && triggerRef.current.isConnected
+          ? triggerRef.current
+          : document.getElementById('notifs-trigger');
+      target?.focus();
+    }
+  };
 
   return (
     <aside
+      ref={panelRef}
       className="notifs-panel"
       aria-label={t('shell.notifications')}
       data-pinned={pinned ? 'true' : 'false'}
@@ -53,7 +97,7 @@ export function NotifsPanel({
           className="icon-btn"
           type="button"
           aria-label={t('shell.close')}
-          onClick={onClose}
+          onClick={handleClose}
         >
           x
         </button>

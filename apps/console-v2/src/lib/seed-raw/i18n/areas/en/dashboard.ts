@@ -279,6 +279,8 @@ const messages = {
       },
       system: 'Runs in MasarX',
       workflow: 'Starts a process',
+      print: 'Print',
+      navigate: 'Open page',
       default: 'Opens the command list',
       openPalette: 'Find {name} in the command list',
       paletteUnavailable: 'The command list is not available here',

@@ -33,6 +33,7 @@ const messages: CatalogShape<typeof English> = {
       draft: 'مسودة',
       active: 'نشط',
       inactive: 'غير نشط',
+      archived: 'مؤرشف',
       retired: 'متقاعد',
     },
     workflow_binding_status: {
@@ -89,6 +90,8 @@ const messages: CatalogShape<typeof English> = {
     workflow_status_action: {
       active: 'تفعيل',
       inactive: 'إلغاء التفعيل',
+      archived: 'أرشفة',
+      retired: 'إيقاف دائم',
     },
     workflow_binding_status_action: {
       active: 'تفعيل',
@@ -119,10 +122,21 @@ const messages: CatalogShape<typeof English> = {
       other: 'أخرى',
     },
     request_entry_point: {
+      test: 'اختبار',
       webhook: 'ويب هوك',
       api: 'واجهة API',
       worker: 'مهمة خلفية',
+      domain_event: 'حدث نطاق',
       manual: 'يدوي',
+      schedule: 'جدولة',
+      import: 'استيراد',
+      schedule_manual: 'تشغيل جدولة يدوي',
+      workflow_run_trigger: 'مُشغّل سلسلة سير عمل',
+      task: 'مهمة',
+      label_job_wrapper: 'مهمة ملصقات',
+      enqueue_outbound_call: 'اتصال خارجي',
+      legacy_bridge: 'جسر التوافق',
+      pgtap: 'فحص آلي',
     },
     workflow_binding_event: {
       webhook_shipment_created: 'ويب هوك: إنشاء شحنة',

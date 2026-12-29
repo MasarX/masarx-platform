@@ -18,7 +18,7 @@ import { en } from '@/lib/seed-raw/i18n/en';
 import arDashboard from '@/lib/seed-raw/i18n/areas/ar/dashboard';
 import arShell from '@/lib/seed-raw/i18n/areas/ar/shell';
 import { PageHeader } from '@/components/PageHeader';
-import { DashboardModule } from '@/modules/dashboard';
+import { DashboardModule, formatCommandExecution } from '@/modules/dashboard';
 import { AppGuard } from '@/shell/AppGuard';
 import { Statusbar } from '@/shell/Statusbar';
 
@@ -79,14 +79,36 @@ describe('Arabic typography in rtl.css', () => {
     }
   });
 
-  it.each(['.dt__table thead th', '.chip', '.cap-lock', '.scope-pill', '.section-eyebrow', '.statusbar'])(
-    'clears letter tracking and case transforms on %s',
-    (selector) => {
-      const body = rulesFor(rtl, `[dir="rtl"] ${selector}`).join(';');
-      expect(body).toMatch(/letter-spacing:\s*0;/);
-      expect(body).toMatch(/text-transform:\s*none;/);
-    },
-  );
+  it.each([
+    '.topbar__brand',
+    '.brand-name',
+    '.brand-app',
+    '.brand-role',
+    '.dt__table thead th',
+    '.chip',
+    '.cap-lock',
+    '.scope-pill',
+    '.section-eyebrow',
+    '.statusbar',
+    '.kpi__label',
+    '.dash-grid .kpi__label',
+    '.figure-strip .kpi__label',
+    '.external-intake-toolbar__group-label',
+    '.wf-node__kind',
+    '.wf-topbar__eyebrow',
+    '.wf-insp__step-kind',
+    '.wf-insp__section-eyebrow',
+  ])('clears letter tracking and case transforms on %s', (selector) => {
+    const body = rulesFor(rtl, `[dir="rtl"] ${selector}`).join(';');
+    expect(body).toMatch(/letter-spacing:\s*0;/);
+    expect(body).toMatch(/text-transform:\s*none;/);
+  });
+
+  it('uses higher-specificity html[dir="rtl"] .kpi__label so lazy module CSS cannot re-add tracking', () => {
+    const body = rulesFor(rtl, 'html[dir="rtl"] .kpi__label').join(';');
+    expect(body).toMatch(/letter-spacing:\s*0;/);
+    expect(body).toMatch(/text-transform:\s*none;/);
+  });
 
   it('sets dashboard widget headers and tracking rail titles in the Arabic sans', () => {
     for (const selector of ['.eyebrow', '.pane__title', '.status-seg__label']) {
@@ -146,6 +168,17 @@ describe('Arabic home and exceptions copy', () => {
     const title = screen.getByRole('heading', { level: 1 });
     expect(title).toHaveTextContent(/^الاستثناءات$/);
     expect(title.textContent).not.toMatch(/[A-Za-z]/);
+  });
+
+  it('localizes Dashboard print and navigate command execution labels in Arabic', () => {
+    const arT = (path: string) => {
+      if (path === 'dashboard.command.print') return arDashboard.dashboard.command.print;
+      if (path === 'dashboard.command.navigate') return arDashboard.dashboard.command.navigate;
+      return path;
+    };
+    expect(formatCommandExecution({ type: 'print' }, undefined, arT)).toBe('طباعة');
+    expect(formatCommandExecution('print', undefined, arT)).toBe('طباعة');
+    expect(formatCommandExecution({ type: 'navigate' }, undefined, arT)).toBe('فتح الصفحة');
   });
 });
 

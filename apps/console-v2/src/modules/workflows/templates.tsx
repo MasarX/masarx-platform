@@ -641,9 +641,7 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
   const style: CSSProperties = { left: `${x}px`, top: `${y}px` };
   const kindLabel = kindTone(step.kind, word).label ?? t('config.stepTypeMissing');
   const statusLabel = runStatus ? word('workflow_step_status', runStatus) ?? t('test.stepStatusMissing') : null;
-  const aria = statusLabel
-    ? fill(t('node.ariaLastRun'), { kind: kindLabel, label: step.label, status: statusLabel })
-    : fill(t('node.aria'), { kind: kindLabel, label: step.label });
+  const subLabel = step.sub && step.sub !== step.op ? step.sub : operationLabel(step.op, word);
   return (
     <button
       type="button"
@@ -651,11 +649,10 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
       style={style}
       onClick={onClick}
       data-step-id={step.id}
-      aria-label={aria}
       aria-pressed={isActive}
     >
       <span className="wf-node__head">
-        <span className="wf-node__icon">
+        <span className="wf-node__icon" aria-hidden="true">
           <Icon name={step.icon || 'package'} size={14} />
         </span>
         <span className="wf-node__kind mono">{kindLabel}</span>
@@ -666,10 +663,15 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
           />
         ) : null}
       </span>
-      <span className="wf-node__title">{step.label}</span>
-      <span className="wf-node__sub mono">
-        {step.sub && step.sub !== step.op ? step.sub : operationLabel(step.op, word)}
+      <span className="wf-node__title">
+        <bdi dir="auto">{step.label}</bdi>
       </span>
+      <span className="wf-node__sub mono">
+        <bdi dir="auto">{subLabel}</bdi>
+      </span>
+      {statusLabel ? (
+        <span className="sr-only">{`, ${fill(t('node.lastRun'), { status: statusLabel })}`}</span>
+      ) : null}
     </button>
   );
 }
@@ -999,7 +1001,7 @@ function Inspector({
   return (
     <aside className="wf-inspector">
       <header className="wf-insp__head">
-        <div>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <div className="wf-insp__step-kind">
             {kindTone(step.kind, word).label ?? t('config.stepTypeMissing')}
             {' · '}
@@ -1008,12 +1010,13 @@ function Inspector({
               total: fmtNumber(template.steps?.length ?? 0),
             })}
           </div>
-          <h2 className="wf-insp__step-title">{step.label}</h2>
+          <h2 className="wf-insp__step-title">
+            <bdi dir="auto">{step.label}</bdi>
+          </h2>
           <div className="wf-insp__step-id" title={step.op}>
-            {operationLabel(step.op, word)}
+            <bdi dir="auto">{operationLabel(step.op, word)}</bdi>
           </div>
         </div>
-        <div style={{ flex: 1 }} />
         <button
           type="button"
           className="wf-insp__more"
@@ -1128,7 +1131,9 @@ function EditableText({
     return (
       <input
         autoFocus
+        dir="auto"
         className="dt-inline-input"
+        style={{ minWidth: 0, width: '100%' }}
         aria-label={label}
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -1151,11 +1156,17 @@ function EditableText({
   return (
     <button
       type="button"
-      style={PLAIN_BUTTON}
+      style={{
+        ...PLAIN_BUTTON,
+        minWidth: 0,
+        maxWidth: '100%',
+        overflowWrap: 'anywhere',
+        textAlign: 'start',
+      }}
       aria-label={`${fill(t('config.change'), { field: label })}: ${value || '—'}`}
       onClick={() => setEditing(true)}
     >
-      {value || '—'}
+      <bdi dir="auto">{value || '—'}</bdi>
     </button>
   );
 }

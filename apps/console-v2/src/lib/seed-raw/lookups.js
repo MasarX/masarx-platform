@@ -98,12 +98,15 @@ export const lookups = {
 
   // Route run status
   route_run_status: [
+    { value: 'planned', label: 'Planned', tone: 'info' },
     { value: 'pending', label: 'Pending', tone: 'info' },
+    { value: 'pending_review', label: 'Pending review', tone: 'warn' },
     { value: 'awaiting', label: 'Awaiting', tone: 'info' },
     { value: 'in_progress', label: 'In progress', tone: 'info' },
     { value: 'at_risk', label: 'At risk', tone: 'warn' },
     { value: 'completed', label: 'Completed', tone: 'good' },
     { value: 'cancelled', label: 'Cancelled', tone: 'neutral' },
+    { value: 'canceled', label: 'Canceled', tone: 'neutral' },
   ],
 
   // Route plan lifecycle (AGENTS.md lines 45-48)

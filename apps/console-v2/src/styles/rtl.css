@@ -75,12 +75,20 @@
 [dir="rtl"] .insight-card__label,
 [dir="rtl"] .field__label,
 [dir="rtl"] .kpi__label,
+html[dir="rtl"] .kpi__label,
+[dir="rtl"] .dash-grid .kpi__label,
+[dir="rtl"] .figure-strip .kpi__label,
 [dir="rtl"] .kpi__delta,
 [dir="rtl"] .status-seg__label,
 [dir="rtl"] .dispatch-tab__label,
 [dir="rtl"] .stop-card__eyebrow,
 [dir="rtl"] .dispatch-kpi-disclosure > summary,
-[dir="rtl"] .dispatch-disclosure > summary {
+[dir="rtl"] .dispatch-disclosure > summary,
+[dir="rtl"] .wf-node__kind,
+[dir="rtl"] .wf-topbar__eyebrow,
+[dir="rtl"] .wf-insp__step-kind,
+[dir="rtl"] .wf-insp__section-eyebrow,
+[dir="rtl"] .external-intake-toolbar__group-label {
   font-family: 'IBM Plex Sans Arabic', var(--font-ui);
   letter-spacing: 0;
   text-transform: none;
@@ -88,6 +96,10 @@
 
 /* Mono-styled labels that hold Arabic words: no letter tracking or case transform, and enough line
    height that Arabic dots and descenders stay inside pills (#2599). */
+[dir="rtl"] .topbar__brand,
+[dir="rtl"] .brand-name,
+[dir="rtl"] .brand-app,
+[dir="rtl"] .brand-role,
 [dir="rtl"] .dt__table thead th,
 [dir="rtl"] .chip,
 [dir="rtl"] .cap-lock,
