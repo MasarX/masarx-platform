@@ -1402,6 +1402,7 @@
           "^scripts/ops/runtime-leases/",
           "^scripts/ops/workspace/(?:docker-runtime|local-start|phase-runtime-bootstrap)\\.js$",
           "^AGENTS\\.md$",
+          "^[^/]+\\.[mM][dD]$",
           "^test-results/",
           "^scripts/ops/branch-converge(?:-(?:cleanup(?:-adapters|-cli)?|decisions-generate|ignored-paths|inventory-coordinator|provider-(?:cleanup-adapters|snapshot(?:-coordinator)?)|runtime-(?:inventory|schema)|supplemental-inventory))?\\.js$",
           "^config/ops/branch-convergence-(?:cleanup-policy|policy)\\.json$",

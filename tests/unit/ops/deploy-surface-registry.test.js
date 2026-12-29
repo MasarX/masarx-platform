@@ -1,7 +1,20 @@
 const {
   loadDeploySurfaceRegistry,
+  compileRegistry,
+  resolveImpactSelectionForPaths,
   validateBrowserCaseTitles,
 } = require('../../../scripts/ops/ci/deploy-surface-registry');
+
+test('routes every root Markdown filename to the CI unit suite', () => {
+  const { registry } = loadDeploySurfaceRegistry();
+  const compiled = compileRegistry(registry);
+
+  for (const file of ['GEMINI.md', 'DELIVERY.md', 'README.MD']) {
+    const selection = resolveImpactSelectionForPaths(compiled, [file]);
+    expect(selection.unmatchedFiles).toEqual([]);
+    expect(selection.requiredSuites).toContain('test_unit');
+  }
+});
 
 test('every registered browser case matches its project, spec and full title', () => {
   const { registry } = loadDeploySurfaceRegistry();
