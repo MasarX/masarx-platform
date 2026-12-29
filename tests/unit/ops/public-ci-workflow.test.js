@@ -1140,8 +1140,8 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test.each([
-    ['full', '', 0, '--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js'],
-    ['selected', 'package.json\n', 0, '--maxWorkers=2 --runTestsByPath package.json'],
+    ['full', '', 0, '--maxWorkers=4 --testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js'],
+    ['selected', 'package.json\n', 0, '--maxWorkers=4 --runTestsByPath package.json'],
     ['selected', '', 1, 'The plan selected no unit tests.'],
     ['selected', 'tests/unit/missing.test.js\n', 1, 'Selected unit test is missing: tests/unit/missing.test.js'],
     ['', '', 1, 'Unknown unit test plan'],
