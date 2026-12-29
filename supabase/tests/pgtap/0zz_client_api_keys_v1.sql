@@ -61,6 +61,7 @@ DECLARE
   v_member UUID := gen_random_uuid(); v_staff UUID := gen_random_uuid(); v_far_staff UUID := gen_random_uuid(); v_reader UUID := gen_random_uuid();
   v_all JSONB := '["shipments.create","shipments.read"]';
   v_result JSONB; v_key TEXT; v_id UUID; v_bound TEXT; v_bound_id UUID; v_read_only TEXT; v_new TEXT; v_new_id UUID; v_third TEXT; v_peer_key TEXT;
+  v_idem_first JSONB; v_idem_retry JSONB; v_idem_conflict JSONB;
   v_case RECORD; v_ship public.shipments; v_count INT; v_policy JSONB; v_before TEXT;
 BEGIN
   INSERT INTO public.organizations (id, name, slug) SELECT id, 'Keys fixture', 'client-keys-' || id FROM unnest(ARRAY[v_org, v_far_org]) o(id);
@@ -145,6 +146,14 @@ BEGIN
   RETURN NEXT ok(v_ship.organization_id = v_org AND v_ship.sender_id IS NULL AND v_ship.cod_amount = 25.5 AND v_ship.recipient_id IS NOT NULL, 'in its own client, with the recipient and the cash');
   RETURN NEXT ok(EXISTS (SELECT 1 FROM public.decision_log WHERE decision_category = 'client_api_keys' AND resource_id = v_ship.id AND decision_inputs->>'client_api_key_id' = v_id::text), 'and the record names the key');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('key-1'))), '200 KEY-1', 'the same reference answers with the first shipment');
+  v_idem_first := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-correlation-id', gen_random_uuid()));
+  v_idem_retry := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-correlation-id', gen_random_uuid()));
+  RETURN NEXT is(v_idem_retry, v_idem_first, 'a matching retry replays the exact status, headers and body');
+  v_idem_conflict := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-DIFFERENT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'));
+  RETURN NEXT is(v_idem_conflict->>'status', '409', 'a different body under one key is rejected');
+  RETURN NEXT is(v_idem_conflict->'headers'->>'content-type', 'application/problem+json', 'the mismatch uses RFC 9457 media type');
+  RETURN NEXT is(v_idem_conflict#>>'{body,code}', 'idempotency_key_mismatch', 'the mismatch code is deterministic');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'))), '201 IDEMP-EXACT', 'the same key is isolated across API keys');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('KEY-S', jsonb_build_object('sender_id', v_sender_b)), '{}', 'service_role')), '201 KEY-S',
     'the older service sign-in of the gateway works the same');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('KEY-S', jsonb_build_object('sender_id', v_sender)), '{}', 'service_role')), '409 client_reference_in_use',

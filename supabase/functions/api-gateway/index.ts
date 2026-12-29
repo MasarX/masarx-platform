@@ -769,7 +769,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         intakeWakeReserved: hasReservedInlineOutboundWake(rpcResult.response),
       });
     }
-    const normalizedBody = action === "error"
+    const problemJson = responseHeaders.get("content-type")?.toLowerCase().startsWith("application/problem+json") ?? false;
+    const normalizedBody = action === "error" && !problemJson
       ? toErrorBody(
         status,
         typeof bodyValue === "object" && bodyValue !== null
@@ -778,7 +779,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         "edge.response.error",
       )
       : bodyValue;
-    const responseBodyValue = normalizedBody && typeof normalizedBody === "object" && !Array.isArray(normalizedBody)
+    const responseBodyValue = problemJson
+      ? normalizedBody
+      : normalizedBody && typeof normalizedBody === "object" && !Array.isArray(normalizedBody)
       ? { ...(normalizedBody as JsonRecord), correlation_id: intakeCorrelationId }
       : normalizedBody;
     const responseBody = stringifyBody(responseBodyValue);

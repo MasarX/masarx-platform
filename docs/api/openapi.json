@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-ef8f38ccda47",
+    "version": "contract-bc9621a474eb",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -307,7 +307,7 @@
         ],
         "operationId": "client_api_create_shipment",
         "summary": "Create a shipment",
-        "description": "Creates a shipment for the client of the key. The key needs the right to create shipments. A field that is not listed is refused.",
+        "description": "Creates a shipment for the client of the key. The key needs the right to create shipments. A field that is not listed is refused. When supplied, Idempotency-Key makes retries replay the exact response. Reusing a key with a different request returns an RFC 9457 application/problem+json 409.",
         "security": [
           {
             "ClientApiKey": []
@@ -316,6 +316,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CorrelationIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
           }
         ],
         "requestBody": {
@@ -482,6 +485,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdempotencyKeyConflict"
                 }
               }
             }
@@ -1274,6 +1282,39 @@
           }
         ]
       },
+      "IdempotencyKeyConflict": {
+        "type": "object",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "example": "https://masarx.dev/problems/idempotency-key-reused"
+          },
+          "title": {
+            "type": "string",
+            "example": "Idempotency key reused with a different request"
+          },
+          "status": {
+            "type": "integer",
+            "const": 409
+          },
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "const": "idempotency_key_mismatch"
+          }
+        },
+        "additionalProperties": false
+      },
       "ErrorResponse": {
         "type": "object",
         "required": [
@@ -1373,6 +1414,17 @@
       }
     },
     "parameters": {
+      "IdempotencyKeyHeader": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "description": "Stable key for retrying this mutation. A matching retry replays the original status, headers, and body. A different request with the same key is rejected with HTTP 409."
+      },
       "CorrelationIdHeader": {
         "name": "x-correlation-id",
         "in": "header",
