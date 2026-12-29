@@ -1,12 +1,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { webcrypto } = require('node:crypto');
+const { createHash, randomBytes, webcrypto } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { transformSync } = require('esbuild');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const functionsRoot = path.join(repoRoot, 'supabase/functions');
 const dispatcherPath = path.join(repoRoot, 'config/ops/images/dev-runtime/edge-dispatcher.mjs');
+const registryPath = path.join(repoRoot, 'config/edge/functions.json');
 
 const HOSTED_ORIGIN = 'https://console-v2.example.test';
 const EVIL_ORIGIN = 'https://evil.example.test';
@@ -134,12 +136,60 @@ describe('authenticated Edge function CORS boundary', () => {
     }
   });
 
-  test('DEV edge dispatcher forwards API_GATEWAY_CORS_ALLOW_ORIGINS to every authenticated browser function', () => {
-    const dispatcherSource = fs.readFileSync(dispatcherPath, 'utf8');
-    for (const { name } of AUTHENTICATED_BROWSER_FUNCTIONS) {
-      const line = dispatcherSource.split('\n').find((entry) => entry.includes(`'${name}':`));
-      expect(line).toBeDefined();
-      expect(line).toContain('API_GATEWAY_CORS_ALLOW_ORIGINS');
+  test('DEV edge dispatcher forwards hosted and local CORS allowlists so real workers allow loopback preflights', async () => {
+    const { createDispatcher } = await import(pathToFileURL(dispatcherPath).href);
+    global.crypto ??= webcrypto;
+    const rawRegistry = fs.readFileSync(registryPath);
+    const inventory = 'sha256:' + createHash('sha256').update(rawRegistry).digest('hex');
+    const commit = 'a'.repeat(40);
+    const handlers = new Map();
+    const dispatch = await createDispatcher({
+      rawRegistry,
+      release: { commit, inventory },
+      env: {
+        JWT_SECRET: randomBytes(32).toString('hex'),
+        MASARX_RELEASE_SHA: commit,
+        MASARX_EDGE_FUNCTIONS_SHA256: inventory,
+        EDGE_ENVIRONMENT: 'dev',
+        EDGE_REQUIRE_DB_JWT: '1',
+        EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0',
+        EDGE_SUPABASE_URL: 'https://db.example.test',
+        SUPABASE_ANON_KEY: 'synthetic-anon',
+        SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service',
+        API_GATEWAY_CORS_ALLOW_ORIGINS: HOSTED_ORIGIN,
+        PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS: LOCAL_ORIGIN,
+      },
+      start: (name, pairs, req) => {
+        const scopedEnv = Object.fromEntries(pairs);
+        let entry = handlers.get(name);
+        if (!entry) {
+          const envRef = { current: scopedEnv };
+          entry = { ...loadEdgeHandler(name, envRef), envRef };
+          handlers.set(name, entry);
+        }
+        entry.envRef.current = scopedEnv;
+        return entry.handler(req);
+      },
+    });
+
+    for (const { name, method } of AUTHENTICATED_BROWSER_FUNCTIONS) {
+      const loopbackPreflight = await dispatch(
+        new Request(`http://127.0.0.1:54321/functions/v1/${name}`, {
+          method: 'OPTIONS',
+          headers: { origin: LOCAL_ORIGIN, 'access-control-request-method': method },
+        }),
+      );
+      expect(loopbackPreflight.status).toBe(204);
+      expect(loopbackPreflight.headers.get('access-control-allow-origin')).toBe(LOCAL_ORIGIN);
+
+      const hostedSpoof = await dispatch(
+        new Request(`https://edge.example.test/functions/v1/${name}`, {
+          method: 'OPTIONS',
+          headers: { origin: LOCAL_ORIGIN, 'access-control-request-method': method },
+        }),
+      );
+      expect(hostedSpoof.status).toBe(403);
+      expect(hostedSpoof.headers.get('access-control-allow-origin')).toBeNull();
     }
   });
 
