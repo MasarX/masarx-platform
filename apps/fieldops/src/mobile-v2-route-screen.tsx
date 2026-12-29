@@ -479,6 +479,7 @@ function RouteManifestStrip(props: {
           size="sm"
           icon={summary.departed ? "check" : "navigate"}
           full
+          accessibilityLabel={s.confirmDepartureA11y}
           disabled={
             props.isConfirmingDeparture === true ||
             summary.departed ||

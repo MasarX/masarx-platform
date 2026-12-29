@@ -5,10 +5,10 @@
 // and placeholder, and the provider root must carry dir="rtl". The synthetic
 // data is Arabic or digits, so any Latin word left is untranslated UI text.
 import * as React from "react";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-import { AR_STRINGS } from "../../../apps/fieldops/src/i18n";
+import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
 import { MOBILE_V2_DEFAULT_DISPLAY_PREFS, localeDirectionDefault } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import {
   MobileV2RouteScreen,
@@ -90,6 +90,16 @@ const manifest = (state: Partial<MobileV2RouteManifestSummary>): MobileV2RouteMa
   ...state,
 });
 
+function renderLocale(locale: string, child: React.ReactElement) {
+  return render(
+    React.createElement(MobileV2ThemeProvider, {
+      storage,
+      initialPrefs: { ...MOBILE_V2_DEFAULT_DISPLAY_PREFS, locale, direction: localeDirectionDefault(locale) },
+      children: child,
+    }),
+  );
+}
+
 function routeProps(overrides: Partial<MobileV2RouteScreenProps>): MobileV2RouteScreenProps {
   const view = { id: "mine", name: AR_STRINGS.taskViews.routeViewMine, emoji: "🛣", builtin: true };
   return {
@@ -120,6 +130,20 @@ function routeProps(overrides: Partial<MobileV2RouteScreenProps>): MobileV2Route
 }
 
 describe("FieldOps V2 route and trip navigation screens in Arabic (#302)", () => {
+  test.each([
+    ["en-US", EN_STRINGS.route.confirmDepartureA11y],
+    [LOCALE, AR_STRINGS.route.confirmDepartureA11y],
+  ] as const)("keeps the departure control discoverable while scan-out is required (%s)", (locale, accessibleName) => {
+    renderLocale(locale, React.createElement(MobileV2RouteScreen, routeProps({
+      locale,
+      manifestSummary: manifest({ readyForDeparture: false }),
+    })));
+
+    const departure = screen.getByRole("button", { name: accessibleName, exact: true });
+    expect(departure.getAttribute("aria-disabled")).toBe("true");
+    expect(departure.textContent).toContain(locale === LOCALE ? AR_STRINGS.route.scanOutRequired : EN_STRINGS.route.scanOutRequired);
+  });
+
   test.each([
     ["ready to depart", { manifestSummary: manifest({}) }],
     ["departing", { manifestSummary: manifest({}), isConfirmingDeparture: true }],
