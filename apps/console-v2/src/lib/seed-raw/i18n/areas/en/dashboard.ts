@@ -27,6 +27,15 @@ const messages = {
         shipment: 'Create a shipment',
       },
     },
+    activation: {
+      title: 'Activate your organization',
+      progress: '{done} of {total} done',
+      hide: 'Hide',
+      done: '(done)',
+      details: 'Activation details',
+      unavailable: 'Readiness is unavailable. Try again later.',
+      steps: { settings: 'Review organization settings', workflows: 'Complete workflow bindings', connections: 'Fix required connections', labels: 'Prepare label design' },
+    },
     views: {
       my_day: 'My day',
       ops_focus: 'Operations',
