@@ -451,6 +451,23 @@ export interface MobileV2RpcContext {
   readonly supabase: MobileV2SupabaseClient | null;
   /** Active role for role-aware aggregators. */
   readonly activeRole: MobileV2Role;
+  /**
+   * True once the live shell's active role has settled from the server
+   * (`auth_get_active_role_v1`). Defaults to true when omitted so standalone
+   * hooks and unit tests remain unaffected; `MobileV2NativeShell` sets it to
+   * false until `auth_get_active_role_v1` settles so driver-only RPCs never
+   * fire prematurely for a supervisor session.
+   */
+  readonly activeRoleResolved?: boolean;
+  /**
+   * Optional live reader for callers whose query closure outlives a render
+   * (e.g. fixed-key inbox queries refetched right after auth_get_active_role_v1
+   * settles).
+   */
+  readonly readActiveRoleState?: () => {
+    readonly activeRole: MobileV2Role;
+    readonly activeRoleResolved: boolean;
+  };
   /** Optional policy resolver context (passed verbatim to each RPC). */
   readonly policyContext?: Record<string, unknown>;
   /**
@@ -848,19 +865,36 @@ export function isMobileV2WriteQueued(error: unknown): boolean {
   return typeof error === "object" && error !== null && queuedOfflineErrors.has(error);
 }
 
+function isDriverRoleSettledForRpc(
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "activeRoleResolved" | "readActiveRoleState">,
+): boolean {
+  if (isPreviewMode(ctx.supabase)) return true;
+  const live = ctx.readActiveRoleState?.();
+  const resolved = live !== undefined ? live.activeRoleResolved : ctx.activeRoleResolved !== false;
+  const role = live !== undefined ? live.activeRole : ctx.activeRole;
+  return resolved && role !== "supervisor";
+}
+
 export async function callRpcOrEnqueue(
   ctx: MobileV2RpcContext,
   rpcName: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
-  // Inbox reads are driver-facing. Supervisors have their own queue resolver
-  // and must never reach the driver inbox RPC, which otherwise responds with
-  // a noisy 42501 on every shell mount.
+  // Inbox reads are driver-facing. Supervisors (and unsettled live shells
+  // waiting for auth_get_active_role_v1) must never reach the driver inbox
+  // RPC, which otherwise responds with a noisy 42501 on every shell mount.
   if (
-    ctx.activeRole === "supervisor" &&
+    !isDriverRoleSettledForRpc(ctx) &&
     (rpcName === "read_fieldops_inbox_v1" || rpcName === "mark_fieldops_inbox_read_v1")
   ) {
-    throw Object.assign(new Error(`mobile_v2_rpc:${rpcName} disabled for role supervisor`), { code: "ROLE_DISABLED" });
+    throw Object.assign(
+      new Error(
+        ctx.activeRoleResolved === false
+          ? `mobile_v2_rpc:${rpcName} waiting for active role resolution`
+          : `mobile_v2_rpc:${rpcName} disabled for role supervisor`,
+      ),
+      { code: "ROLE_DISABLED" },
+    );
   }
   const outbox = ctx.outbox;
   try {
@@ -2117,7 +2151,7 @@ export function useFieldopsLookupValues(
     : undefined;
   return useQuery<ReadonlyArray<MobileV2LookupValue>, Error>({
     queryKey: ["mobile-v2", "lookup-values", category, cacheKey],
-    enabled: options.enabled,
+    enabled: options.enabled && isDriverRoleSettledForRpc(ctx),
     // #1030: run the read offline too, so it can fall back to the device copy.
     networkMode: "always",
     ...fieldopsSurfaceQuery<ReadonlyArray<MobileV2LookupValue>>(
@@ -5778,12 +5812,15 @@ export function useFieldopsPolicy<T>(
 ): UseQueryResult<T, Error> {
   const ctx = useMobileV2Rpc();
   const roleRestrictedForSupervisor =
-    ctx.activeRole === "supervisor" &&
-    (options.category === "mobile_support_policy" || options.category === "communication_policy");
+    !isDriverRoleSettledForRpc(ctx) &&
+    (options.category === "mobile_support_policy" ||
+      options.category === "communication_policy" ||
+      options.category === "driver_safety_policy");
+  const callerEnabled = options.enabled ?? options.query?.enabled ?? true;
   return useQuery<T, Error>({
     ...(options.query ?? {}),
     queryKey: ["mobile-v2", "policy", options.category, ...fieldopsPolicyScope(ctx)],
-    enabled: options.enabled ?? options.query?.enabled ?? !roleRestrictedForSupervisor,
+    enabled: callerEnabled && !roleRestrictedForSupervisor,
     queryFn: async () =>
       resolveFieldopsPolicyValue({
         ctx,

@@ -913,6 +913,7 @@ interface PreviewBodyProps {
    */
   readonly activeRole?: MobileV2Role;
   readonly onActiveRoleChange?: (role: MobileV2Role) => void;
+  readonly onActiveRoleResolved?: (resolved: boolean) => void;
   /** The driver has just allowed notifications, so this phone can register for them. */
   readonly onNotificationsAllowed?: () => void;
   /**
@@ -969,6 +970,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const setActiveRoleMutation = useFieldopsSetActiveRoleMutation();
   const activeRoleEnvelope = activeRoleQuery.data;
   const handleExternalActiveRoleChange = props.onActiveRoleChange;
+  const handleExternalActiveRoleResolved = props.onActiveRoleResolved;
+  const activeRoleQuerySettled =
+    isShowcase ||
+    activeRoleQuery.isPlaceholderData === false ||
+    activeRoleQuery.isError ||
+    activeRoleQuery.fetchStatus === "paused";
   React.useEffect(() => {
     const nextRole = isShowcase
       ? props.activeRole ?? mobileRpc.activeRole
@@ -977,9 +984,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     if (props.activeRole !== nextRole) {
       handleExternalActiveRoleChange?.(nextRole);
     }
+    if (activeRoleQuerySettled) {
+      handleExternalActiveRoleResolved?.(true);
+    }
   }, [
     activeRoleEnvelope?.activeRole,
+    activeRoleQuerySettled,
     handleExternalActiveRoleChange,
+    handleExternalActiveRoleResolved,
     isShowcase,
     mobileRpc.activeRole,
     props.activeRole,
@@ -1012,10 +1024,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     () => (isShowcase ? SAMPLE_CAPS : collectMobileV2Capabilities(visibleSections)),
     [isShowcase, visibleSections],
   );
-  const roleIsDriver = activeRole === "driver";
-  const roleIsLoader = activeRole === "loader";
-  const roleIsRider = activeRole === "rider";
-  const roleIsSupervisor = activeRole === "supervisor";
+  const activeRoleSettled = isShowcase || mobileRpc.activeRoleResolved !== false;
+  const roleIsDriver = activeRoleSettled && activeRole === "driver";
+  const roleIsLoader = activeRoleSettled && activeRole === "loader";
+  const roleIsRider = activeRoleSettled && activeRole === "rider";
+  const roleIsSupervisor = activeRoleSettled && activeRole === "supervisor";
   const canRequestReassignment = isShowcase || (
     roleIsDriver && (
       hasMobileV2Capability(visibleCapabilities, "route_stops.request_reassignment")
@@ -1559,7 +1572,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const lookupRpc = useFieldopsLookupRpc({
     query: lookupQuery,
     fallback: { records: SAMPLE_LOOKUP_RECORDS, recent: SAMPLE_LOOKUP_RECENT },
-    enabled: isShowcase || !roleIsSupervisor,
+    enabled: isShowcase || (activeRoleSettled && !roleIsSupervisor),
   });
   const liveLookup = lookupRpc.data ?? EMPTY_MOBILE_V2_LOOKUP;
   const walletRpc = useFieldopsWalletRpc({
@@ -9531,6 +9544,7 @@ function MobileV2NativeShellBody(props: {
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
   readonly onActiveRoleChange: (role: MobileV2Role) => void;
+  readonly onActiveRoleResolved: (resolved: boolean) => void;
   readonly localStores: MobileV2LocalStores;
   readonly incidentCacheStore: KeyValueStore | null;
 }): React.ReactElement {
@@ -9612,12 +9626,16 @@ function MobileV2NativeShellBody(props: {
 
   // Live outbox depth — polled on a low-frequency tick so the shell
   // badge reflects queued writes as the drainer flushes them.
+  // Reads only the local device outbox, so networkMode must stay "always"
+  // or TanStack Query pauses refreshes while navigator.onLine is false.
   const queueCountQuery = useQuery<number>({
     queryKey: ["mobile-v2", "native-shell", "outbox-count"],
     queryFn: async () => (outbox !== undefined ? outbox.countPending() : 0),
     enabled: outbox !== undefined,
+    networkMode: "always",
     refetchInterval: 15_000,
     initialData: 0,
+    initialDataUpdatedAt: 0,
   });
 
   // Live outbox rows for the More panel and full Sync Queue screen.
@@ -9639,8 +9657,10 @@ function MobileV2NativeShellBody(props: {
       );
     },
     enabled: outbox?.list !== undefined,
+    networkMode: "always",
     refetchInterval: 15_000,
     initialData: [] as ReadonlyArray<MobileV2RawOutboxSyncEntry>,
+    initialDataUpdatedAt: 0,
   });
 
   const [syncing, setSyncing] = React.useState(false);
@@ -9662,8 +9682,10 @@ function MobileV2NativeShellBody(props: {
       return (await outbox.list({ status: ["dead"], limit: 1 })).length > 0;
     },
     enabled: outbox?.list !== undefined,
+    networkMode: "always",
     refetchInterval: 15_000,
     initialData: false,
+    initialDataUpdatedAt: 0,
   });
 
   const connectivity = React.useMemo<MobileV2Connectivity>(
@@ -10131,6 +10153,7 @@ function MobileV2NativeShellBody(props: {
       timeZone={props.timeZone}
       activeRole={props.activeRole}
       onActiveRoleChange={props.onActiveRoleChange}
+      onActiveRoleResolved={props.onActiveRoleResolved}
       connectivity={connectivity}
       outboxEntries={outboxEntries}
       syncQueueEntries={syncQueueEntries}
@@ -10158,9 +10181,25 @@ export function MobileV2NativeShell(
   const [activeRole, setActiveRole] = React.useState<MobileV2Role>(
     (props.activeRole ?? "driver") as MobileV2Role,
   );
+  const [activeRoleResolved, setActiveRoleResolved] = React.useState<boolean>(false);
+  const activeRoleStateRef = React.useRef<{
+    readonly activeRole: MobileV2Role;
+    readonly activeRoleResolved: boolean;
+  }>({ activeRole, activeRoleResolved });
+  activeRoleStateRef.current = { activeRole, activeRoleResolved };
+  const readActiveRoleState = React.useCallback(() => activeRoleStateRef.current, []);
   React.useEffect(() => {
     setActiveRole((props.activeRole ?? "driver") as MobileV2Role);
   }, [props.activeRole]);
+  React.useEffect(() => {
+    setActiveRoleResolved(false);
+  }, [props.supabase]);
+  React.useEffect(() => {
+    if (!activeRoleResolved || activeRole === "supervisor") return;
+    void queryClient
+      .cancelQueries({ queryKey: ["mobile-v2", "inbox"] })
+      .then(() => queryClient.refetchQueries({ queryKey: ["mobile-v2", "inbox"] }));
+  }, [activeRole, activeRoleResolved, queryClient]);
   const observableOutbox = React.useMemo<MobileV2OutboxDrainBundle | undefined>(() => {
     if (props.outbox === undefined) return undefined;
     const source = props.outbox;
@@ -10228,6 +10267,8 @@ export function MobileV2NativeShell(
     () => ({
       supabase: props.supabase,
       activeRole,
+      activeRoleResolved,
+      readActiveRoleState,
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
@@ -10239,12 +10280,13 @@ export function MobileV2NativeShell(
     [
       props.supabase,
       activeRole,
+      activeRoleResolved,
+      readActiveRoleState,
       props.policyContext,
       observableOutbox,
       attestRpc,
       readSyncPolicy,
       incidentOutboxObserver,
-      props.lookupCache,
       props.lookupCache,
     ],
   );
@@ -10260,6 +10302,7 @@ export function MobileV2NativeShell(
               activeRole={activeRole}
               deviceId={props.deviceId}
               onActiveRoleChange={setActiveRole}
+              onActiveRoleResolved={setActiveRoleResolved}
               localStores={props.localStores}
               incidentCacheStore={incidentCacheStore}
             />
