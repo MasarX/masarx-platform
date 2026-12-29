@@ -39,7 +39,7 @@ structure_count=$(awk '
   capture && /^            apply_status=0$/ { print count; exit }
   capture { count++ }
 ' "$root/.github/workflows/main.yml")
-[[ "$structure_count" == 22 ]]
+[[ "$structure_count" == 18 ]]
 grep -Fq 'node scripts/deploy/dev-apply-fence.cjs "$cli"' "$root/.github/workflows/main.yml"
 grep -Fq 'attempted=true' "$root/.github/workflows/main.yml"
 grep -Fq 'GITHUB_OUTPUT' "$root/.github/workflows/main.yml"
