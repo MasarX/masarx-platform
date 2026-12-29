@@ -85,7 +85,16 @@ function createRequestSignal(
   const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
   if (!options?.signal && timeoutMs == null) return { cleanup: () => {} };
 
-  const controller = new AbortController();
+  // Some server-side test and embedded runtimes omit the DOM AbortController.
+  // Forward an existing caller signal there, while retaining timeout composition
+  // whenever the runtime supports creating a controller.
+  const AbortControllerCtor =
+    typeof AbortController === "function" ? AbortController : undefined;
+  if (!AbortControllerCtor) {
+    return { signal: options?.signal, cleanup: () => {} };
+  }
+
+  const controller = new AbortControllerCtor();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const abort = () => controller.abort(options?.signal?.reason);
   if (options?.signal) {
