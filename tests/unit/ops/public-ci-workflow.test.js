@@ -1049,6 +1049,19 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
   });
 
+  test('runs independent frontend typechecks concurrently', () => {
+    const steps = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps;
+    expect(steps.filter(step => step.name === 'Typecheck frontend applications')).toHaveLength(1);
+    expect(steps.some(step => step.name === 'Run source and frontend lint')).toBe(true);
+    const parallel = steps.find(step => step.name === 'Typecheck frontend applications');
+    expect(parallel.shell).toBe('bash');
+    expect(parallel.run).toContain('npm --prefix apps/console run typecheck >"$log_dir/console.log" 2>&1 & console_pid=$!');
+    expect(parallel.run).toContain('npm --prefix apps/portal run typecheck >"$log_dir/portal.log" 2>&1 & portal_pid=$!');
+    expect(parallel.run).toContain('for name_pid in "console:$console_pid" "portal:$portal_pid"; do');
+    expect(parallel.run).toContain('if ! wait "$pid"; then');
+    expect(parallel.run).toContain('exit "$status"');
+  });
+
   function runPlan(files, { baseHasPlan = true } = {}) {
     const step = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps.find(({ id }) => id === 'plan');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-plan-'));
