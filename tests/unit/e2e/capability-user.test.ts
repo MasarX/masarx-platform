@@ -3,7 +3,7 @@ import { resolveUserByCapability } from "../../e2e/utils/capability-user";
 type FixtureUser = { email: string };
 
 describe("resolveUserByCapability", () => {
-  test("starts every candidate lookup before waiting for the first match", async () => {
+  test("starts the bounded candidate pool before waiting for the first match", async () => {
     const users: FixtureUser[] = [
       { email: "first@example.invalid" },
       { email: "reader@example.invalid" },
@@ -26,6 +26,7 @@ describe("resolveUserByCapability", () => {
       users,
       capability: "settings.request",
       wantsCapability: false,
+      maxConcurrent: 3,
       fetchContext: lookup,
     });
     await Promise.resolve();
@@ -60,6 +61,45 @@ describe("resolveUserByCapability", () => {
     ).resolves.toMatchObject({ user: users[0] });
   });
 
+  test("bounds concurrent fixture lookups", async () => {
+    const users: FixtureUser[] = [
+      { email: "first@example.invalid" },
+      { email: "second@example.invalid" },
+      { email: "third@example.invalid" },
+    ];
+    const started: string[] = [];
+    const pending = new Map<
+      string,
+      { resolve: (value: { me: { capabilities: string[] } }) => void }
+    >();
+
+    const resultPromise = resolveUserByCapability({
+      users,
+      capability: "settings.request",
+      wantsCapability: false,
+      maxConcurrent: 2,
+      fetchContext: (user) => {
+        started.push(user.email);
+        return new Promise((resolve) => pending.set(user.email, { resolve }));
+      },
+    });
+    await Promise.resolve();
+    expect(started).toEqual([users[0]!.email, users[1]!.email]);
+
+    pending
+      .get(users[0]!.email)!
+      .resolve({ me: { capabilities: ["settings.request"] } });
+    await Promise.resolve();
+    await Promise.resolve();
+    pending
+      .get(users[1]!.email)!
+      .resolve({ me: { capabilities: ["settings.request"] } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(started).toEqual(users.map((user) => user.email));
+    pending.get(users[2]!.email)!.resolve({ me: { capabilities: [] } });
+    await expect(resultPromise).resolves.toMatchObject({ user: users[2] });
+  });
+
   test("returns an earlier match without waiting for later fixtures", async () => {
     const users: FixtureUser[] = [
       { email: "first@example.invalid" },
@@ -88,5 +128,45 @@ describe("resolveUserByCapability", () => {
     });
 
     await expect(resultPromise).resolves.toMatchObject({ user: users[1] });
+    pending.get(users[2]!.email)!.resolve({ me: { capabilities: [] } });
+  });
+
+  test("times out a hung earlier fixture before selecting a later match", async () => {
+    jest.useFakeTimers();
+    try {
+      const users: FixtureUser[] = [
+        { email: "hung@example.invalid" },
+        { email: "reader@example.invalid" },
+      ];
+      const pending = new Map<
+        string,
+        { resolve: (value: { me: { capabilities: string[] } }) => void }
+      >();
+
+      const resultPromise = resolveUserByCapability({
+        users,
+        capability: "settings.request",
+        wantsCapability: false,
+        lookupTimeoutMs: 25,
+        fetchContext: (user) =>
+          new Promise((resolve) => {
+            pending.set(user.email, { resolve });
+          }),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      pending.get(users[1]!.email)!.resolve({ me: { capabilities: [] } });
+      await Promise.resolve();
+      await Promise.resolve();
+      jest.advanceTimersByTime(25);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await expect(resultPromise).resolves.toMatchObject({ user: users[1] });
+      pending.get(users[0]!.email)!.resolve({ me: { capabilities: [] } });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
