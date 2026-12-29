@@ -179,4 +179,23 @@ describe("e2e demo account password resolution", () => {
     })).rejects.toMatchObject({ name: "AbortError" });
     expect(mockCreateClient).not.toHaveBeenCalled();
   });
+
+  test("cancels a retry backoff when the capability lookup is aborted", async () => {
+    configureManifest();
+    const controller = new AbortController();
+    const abortSignal = AbortSignal.timeout(10);
+    abortSignal.addEventListener("abort", () => controller.abort(), { once: true });
+    mockSignInWithPassword.mockResolvedValue({
+      data: { session: null },
+      error: { message: "fetch failed", code: "ECONNRESET", status: 503 },
+    });
+    const { resolveUsableDemoPassword } = await loadDemoAccountsModule();
+
+    await expect(resolveUsableDemoPassword({
+      email: "synthetic-user@demo.local",
+      password: "EXAMPLE_PASSWORD",
+      signal: controller.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockSignInWithPassword).toHaveBeenCalledTimes(1);
+  });
 });

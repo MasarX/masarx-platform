@@ -156,20 +156,32 @@ function throwIfAborted(signal?: AbortSignal) {
 function waitForRetryDelay(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     throwIfAborted(signal);
-    const timer = setTimeout(() => {
+    const timeoutSignal = AbortSignal.timeout(ms);
+    let settled = false;
+    const cleanup = () => {
+      timeoutSignal.removeEventListener("abort", onTimeout);
       signal?.removeEventListener("abort", onAbort);
+    };
+    const onTimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve();
-    }, ms);
+    };
     const onAbort = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      if (settled) return;
+      settled = true;
+      cleanup();
       try {
         throwIfAborted(signal);
       } catch (error) {
         reject(error);
       }
     };
+    timeoutSignal.addEventListener("abort", onTimeout, { once: true });
     signal?.addEventListener("abort", onAbort, { once: true });
+    if (timeoutSignal.aborted) onTimeout();
+    if (signal?.aborted) onAbort();
   });
 }
 
