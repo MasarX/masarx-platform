@@ -19,6 +19,13 @@ case "$mode:${DEPLOY_ENV:-}" in
   *) refuse ;;
 esac
 [[ ${#planner_fix[@]} == 1 && -n "${SUPABASE_DB_PASSWORD:-}" ]] || refuse
+# Staging shares the deploy step with DEV, but it does not use the DEV fence.
+# Record its database push attempt before the renderer pre-apply or push can
+# write to the staging database. DEV records this only after its fence passes.
+if [[ ${DEPLOY_ENV:-} == stg ]]; then
+  [[ -n "${GITHUB_OUTPUT:-}" ]] || refuse
+  printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
+fi
 managed_schemas=''
 if [[ $screen_pending == true ]]; then
   psql_version="$(LC_ALL=C psql --version 2>/dev/null)" || psql_version=''

@@ -1,5 +1,7 @@
-const { readFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const { join, resolve } = require('node:path');
+const { tmpdir } = require('node:os');
 const { parse } = require('yaml');
 
 const root = resolve(__dirname, '../../..');
@@ -28,16 +30,41 @@ test('the fence script is syntax checked and only accepts DEV', () => {
 });
 
 
-test('DEV pre-fence refusal records neither an attempt nor a generic apply failure', () => {
+test('staging records its attempt before pre-apply while DEV waits for the fence', () => {
   const { run } = parse(source).jobs.database.steps.find(step => step.id === 'deploy');
   const helper = readFileSync(join(root, 'scripts/deploy/prepare-executor-plan.sh'), 'utf8');
-  expect(helper).not.toContain("attempted=true");
+  const stagingAttempt = "printf 'attempted=true\\n' >> \"$GITHUB_OUTPUT\"";
+  const stagingGate = [
+    'if [[ ${DEPLOY_ENV:-} == stg ]]; then',
+    '  [[ -n "${GITHUB_OUTPUT:-}" ]] || refuse',
+    `  ${stagingAttempt}`,
+    'fi',
+  ].join('\n');
+  expect(helper).toContain(stagingGate);
+  expect(helper).toContain(stagingAttempt);
+  expect(helper.indexOf(stagingAttempt)).toBeLessThan(helper.indexOf('PGHOST='));
+  expect(run).not.toContain(stagingAttempt);
   expect(run).toContain("apply_status=preapply-failed");
   expect(run).toContain("fence_status=${PIPESTATUS[0]}");
   expect(run).toContain("grep -q '^DEV apply: Migration push starting\\.$'");
-  expect(run).toContain("apply_status=preapply-failed");
   expect(run).toContain('(( fence_status == 0 )) || exit \"$fence_status\"');
   expect(run.indexOf("recordAttempt" )).toBe(-1);
+
+  const directory = mkdtempSync(join(tmpdir(), 'dev-apply-fence-workflow-'));
+  try {
+    for (const [environment, output] of [['stg', 'attempted=true\n'], ['dev', '']]) {
+      const githubOutput = join(directory, `${environment}.out`);
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-euo', 'pipefail', '-c', stagingGate], {
+        env: { PATH: process.env.PATH, DEPLOY_ENV: environment, GITHUB_OUTPUT: githubOutput },
+        encoding: 'utf8',
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(existsSync(githubOutput) ? readFileSync(githubOutput, 'utf8') : '').toBe(output);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('repair is invoked only after the fence checks and uses its own client', () => {

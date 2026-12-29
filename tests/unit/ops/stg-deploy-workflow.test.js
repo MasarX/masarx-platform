@@ -387,7 +387,9 @@ test.each([
 });
 
 test('dev screens pending migrations without running an executor or renderer pre-apply', () => {
-  const [dispatch] = deploy.run.match(/^preapply_mode=executor\n[\s\S]+?(?=^apply_status=1$)/m);
+  const match = deploy.run.match(/^preapply_mode=executor\n[\s\S]*?^bash scripts\/deploy\/prepare-executor-plan\.sh "\$preapply_mode"\n/m);
+  expect(match).not.toBeNull();
+  const [dispatch] = match;
   const result = spawnSync('bash', ['--noprofile', '--norc', '-eu', '-c', `bash() { printf '%s\\n' "$*"; }\n${dispatch}`], {
     env: { ...process.env, DEPLOY_ENV: 'dev' },
     encoding: 'utf8',
