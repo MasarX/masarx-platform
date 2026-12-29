@@ -30,6 +30,28 @@ export interface TenantRow extends Record<string, unknown> {
   support_session_active: boolean;
 }
 
+export interface TenantDirectoryCursor {
+  sort_key: 'name';
+  sort_direction: 'asc';
+  sort_value: string;
+  id: string;
+}
+
+export interface TenantDirectoryQuery {
+  search?: string;
+  lifecycle_status?: TenantStatus;
+  billing_status?: string;
+  cursor?: TenantDirectoryCursor | null;
+  limit?: number;
+}
+
+export interface TenantDirectoryResult {
+  generated_at: string;
+  tenants: TenantRow[];
+  has_more: boolean;
+  next_cursor: TenantDirectoryCursor | null;
+}
+
 export interface SupportSession extends Record<string, unknown> {
   id: string;
   organization_id: string;
@@ -277,16 +299,47 @@ function seedDataset(key: string): Array<Record<string, unknown>> {
 
 // ---------- RPCs ----------
 
-export function ui_platform_tenants_v1(): Promise<{ generated_at: string; tenants: TenantRow[] }> {
-  return callOrSeed('ui_platform_tenants_v1', undefined, () => {
+export function ui_platform_tenants_v1(options: TenantDirectoryQuery = {}): Promise<TenantDirectoryResult> {
+  const search = options.search?.trim() || null;
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  return callOrSeed('ui_platform_tenants_v1', {
+    p_search: search,
+    p_status: options.lifecycle_status ?? null,
+    p_billing_status: options.billing_status ?? null,
+    p_cursor: options.cursor ?? null,
+    p_limit: limit,
+  }, () => {
     const active = new Set(
       seedSessions()
         .filter((row) => row.status === 'active')
         .map((row) => row.organization_id),
     );
+    const needle = search?.toLowerCase() ?? '';
+    const sorted = demo().tenants
+      .filter((row) => !options.lifecycle_status || row.lifecycle_status === options.lifecycle_status)
+      .filter((row) => !options.billing_status || row.billing_status === options.billing_status)
+      .filter((row) => !needle || `${row.name} ${row.slug ?? ''} ${row.id}`.toLowerCase().includes(needle))
+      .map((row) => ({ ...row, support_session_active: active.has(row.id) }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+    const after = options.cursor;
+    const afterIndex = after ? sorted.findIndex((row) =>
+      row.name.localeCompare(after.sort_value, undefined, { sensitivity: 'base' }) > 0 ||
+      (row.name.localeCompare(after.sort_value, undefined, { sensitivity: 'base' }) === 0 && row.id > after.id),
+    ) : 0;
+    const start = after && afterIndex < 0 ? sorted.length : afterIndex;
+    const page = sorted.slice(Math.max(start, 0), Math.max(start, 0) + limit + 1);
+    const hasMore = page.length > limit;
+    const tenants = page.slice(0, limit);
     return {
       generated_at: new Date().toISOString(),
-      tenants: demo().tenants.map((row) => ({ ...row, support_session_active: active.has(row.id) })),
+      tenants,
+      has_more: hasMore,
+      next_cursor: hasMore ? {
+        sort_key: 'name',
+        sort_direction: 'asc',
+        sort_value: tenants[tenants.length - 1]?.name ?? '',
+        id: tenants[tenants.length - 1]?.id ?? '',
+      } : null,
     };
   });
 }

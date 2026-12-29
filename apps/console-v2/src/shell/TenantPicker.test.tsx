@@ -7,7 +7,7 @@ import { screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/render';
 import { TenantPicker } from './TenantPicker';
-import * as api from '../lib/api';
+import * as tenants from '../lib/data-source/tenants';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -95,9 +95,10 @@ describe('shell/TenantPicker — interaction', () => {
       name: 'onboarding rehearsal 1780087431982',
       billing_status: 'active',
     });
-    const completeListSpy = vi.spyOn(api, 'ui_list_resource_complete').mockResolvedValue({
-      rows: orgs,
-      total: orgs.length,
+    const directorySpy = vi.spyOn(tenants, 'ui_platform_tenants_v1').mockImplementation(async (options = {}) => {
+      const needle = options.search?.toLowerCase() ?? '';
+      const rows = orgs.filter((org) => `${org.name} ${org.id}`.toLowerCase().includes(needle));
+      return { generated_at: new Date().toISOString(), tenants: rows as never, has_more: false, next_cursor: null };
     });
 
     renderWithProviders(<TenantPicker />, {
@@ -120,11 +121,7 @@ describe('shell/TenantPicker — interaction', () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByRole('option', { name: /bulk tenant 00/i })).not.toBeInTheDocument();
-    expect(completeListSpy).toHaveBeenCalledWith(
-      'organizations',
-      expect.objectContaining({ sort: { key: 'name', dir: 'asc' } }),
-    );
-    expect(completeListSpy.mock.calls[0]?.[1]).not.toHaveProperty('page_size');
+    expect(directorySpy).toHaveBeenCalledWith(expect.objectContaining({ search: '6b02b133', limit: 50 }));
   });
 
   it('selecting an organization closes the picker (switchScope dispatched)', async () => {

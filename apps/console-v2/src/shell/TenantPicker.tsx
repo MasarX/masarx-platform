@@ -6,12 +6,9 @@
 // `current_user_org_id()` is RLS-enforced server-side. Portal users
 // (client/sender) never reach the shell at all (see `AppGuard`).
 //
-// DATA: organizations come from the canonical reads contract via
-// `useResourceList<OrganizationRow>('organizations')` so the production swap
-// is `supabase.rpc('ui_list_resource_v1', { p_resource: 'organizations' })`
-// without touching this component. The seed file ships at least 2 orgs
-// (`org_rashed` Rashed Logistics + `org_swift` Swift Express KSA) so the
-// picker has meaningful entries in the demo.
+// DATA: tenants come from the platform tenant directory RPC. Search and
+// continuation cursors stay server-side so this control never downloads an
+// unbounded organization list.
 //
 // SELECTION: writes the chosen tenant into the legacy UI `Scope` ladder via
 // `switchScope({ tenant })`. The user's own `access_scope_type` stays
@@ -19,20 +16,10 @@
 // platform admin browsing one tenant's data still has cross-tenant RLS reach.
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useIdentity } from '@/lib/identity';
-import { useCompleteResourceList } from '@/lib/queries';
+import { usePlatformTenantPages } from '@/lib/tenant-queries';
+import type { TenantRow } from '@/lib/data-source/tenants';
 import { Icon } from '@/components/Icon';
 import { fill, useT } from '@/lib/i18n';
-
-/**
- * Mirrors `public.organizations` (id + display name suffices for the picker).
- * Phase G1 schema-drift fix: renamed `status` → `billing_status` to match the
- * canonical column. See __audit__/SCHEMA-DRIFT/IDENTITY.md §1.
- */
-export interface OrganizationRow extends Record<string, unknown> {
-  id: string;
-  name: string;
-  billing_status?: string;
-}
 
 export interface TenantPickerProps {
   /** Optional className to compose with parent topbar layout. */
@@ -81,15 +68,11 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
   // Always call hooks unconditionally to satisfy rules-of-hooks; bail-out
   // happens AFTER the hooks are wired so React never sees a hook order swap.
   const platform = isPlatformUser();
-  const orgsQuery = useCompleteResourceList<OrganizationRow>(
-    'organizations',
-    { sort: { key: 'name', dir: 'asc' } },
-    { enabled: platform },
-  );
   const [search, setSearch] = useState('');
+  const orgsQuery = usePlatformTenantPages(search, platform && open);
 
   const handlePick = useCallback(
-    (org: OrganizationRow) => {
+    (org: Pick<TenantRow, 'id' | 'name'>) => {
       // Mirror the existing scope ladder shape (rank 2 = tenant in the
       // existing demo Scope; the access_scope_type tier on the user is
       // independent and stays 'platform' for cross-tenant reach).
@@ -103,14 +86,10 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
   const activeId = scope?.tenant?.id ?? null;
   const activeLabel = scope?.tenant?.label ?? '—';
   const reach = subLabel ?? t('shell.tenantPicker.platform');
-  const orgs = useMemo(() => orgsQuery.data?.rows ?? [], [orgsQuery.data?.rows]);
-  const filteredOrgs = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return orgs;
-    return orgs.filter((org) =>
-      `${org.name} ${org.id}`.toLowerCase().includes(needle),
-    );
-  }, [orgs, search]);
+  const orgs = useMemo(
+    () => (orgsQuery.data?.pages.flatMap((page) => page.tenants) ?? []) as TenantRow[],
+    [orgsQuery.data?.pages],
+  );
   const wrapperClass = ['tenant-picker', className].filter(Boolean).join(' ');
 
   if (!platform) return null;
@@ -163,11 +142,11 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
             {orgsQuery.isLoading ? (
               <li className="tenant-picker__empty">{t('shell.tenantPicker.loading')}</li>
             ) : orgs.length === 0 ? (
-              <li className="tenant-picker__empty">{t('shell.tenantPicker.none')}</li>
-            ) : filteredOrgs.length === 0 ? (
-              <li className="tenant-picker__empty">{t('shell.tenantPicker.noMatch')}</li>
+              <li className="tenant-picker__empty">
+                {search.trim() ? t('shell.tenantPicker.noMatch') : t('shell.tenantPicker.none')}
+              </li>
             ) : (
-              filteredOrgs.map((org) => {
+              orgs.map((org) => {
                 const isActive = org.id === activeId;
                 return (
                   <li key={org.id}>
@@ -190,6 +169,16 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
               })
             )}
           </ul>
+          {orgsQuery.hasNextPage ? (
+            <button
+              type="button"
+              className="tenant-picker__load-more"
+              onClick={() => void orgsQuery.fetchNextPage()}
+              disabled={orgsQuery.isFetchingNextPage}
+            >
+              {orgsQuery.isFetchingNextPage ? t('shell.tenantPicker.loading') : t('shell.tenantPicker.loadMore')}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

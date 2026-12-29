@@ -1,5 +1,5 @@
 // tenant-queries.ts: query hooks for the Tenants and Account pages.
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as tenants from './data-source/tenants';
 
 const KEY = 'tenant_admin';
@@ -11,8 +11,27 @@ async function refreshTenants(client: QueryClient): Promise<void> {
   ]);
 }
 
-export function usePlatformTenants(enabled: boolean) {
-  return useQuery({ queryKey: [KEY, 'list'], queryFn: tenants.ui_platform_tenants_v1, enabled });
+export function usePlatformTenants(
+  optionsOrEnabled: tenants.TenantDirectoryQuery | boolean = {},
+  enabled = true,
+) {
+  const options = typeof optionsOrEnabled === 'boolean' ? {} : optionsOrEnabled;
+  const queryEnabled = typeof optionsOrEnabled === 'boolean' ? optionsOrEnabled : enabled;
+  return useQuery({
+    queryKey: [KEY, 'list', options],
+    queryFn: () => tenants.ui_platform_tenants_v1(options),
+    enabled: queryEnabled,
+  });
+}
+
+export function usePlatformTenantPages(search: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: [KEY, 'directory', search],
+    queryFn: ({ pageParam }) => tenants.ui_platform_tenants_v1({ search, cursor: pageParam, limit: 50 }),
+    initialPageParam: null as tenants.TenantDirectoryCursor | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled,
+  });
 }
 
 export function usePlatformTenantDetail(organizationId: string) {

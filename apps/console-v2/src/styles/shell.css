@@ -818,6 +818,8 @@
   font-size: 12px;
 }
 .tenant-picker__list { display: flex; flex-direction: column; gap: 1px; max-height: 240px; overflow-y: auto; }
+.tenant-picker__load-more { width: 100%; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--accent-ink); padding: 7px 6px; font-size: 11px; cursor: pointer; }
+.tenant-picker__load-more:disabled { opacity: 0.6; cursor: wait; }
 .tenant-picker__empty { padding: 8px 6px; color: var(--ink-3); font-size: 12px; }
 .tenant-picker__item {
   display: flex;

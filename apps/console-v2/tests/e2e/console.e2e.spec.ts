@@ -86,6 +86,17 @@ test('Story 01B @live-readiness - Tenant readiness proves onboarding defaults be
   await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Integration plugins', exact: true })).toBeVisible();
 });
 
+test('Story 01C · Tenant picker searches through the bounded directory RPC', async ({ page }) => {
+  await gotoSurface(page, '/');
+  const trigger = page.getByRole('button', { name: /active tenant/i });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const search = page.getByRole('searchbox', { name: /search tenants/i });
+  await search.fill('swift');
+  await expect(page.getByRole('option', { name: /swift express ksa/i })).toBeVisible();
+  await expect(page.getByRole('option', { name: /rashed logistics/i })).toHaveCount(0);
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 // Story 02 — Create-shipment composer → submit dry-run → submit real
 // ───────────────────────────────────────────────────────────────────────────
