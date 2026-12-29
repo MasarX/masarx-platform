@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { screen, within } from "@testing-library/react";
 import type { UiReadRegistry } from "@masarx/api";
-import { getVerifiedUser } from "@masarx/auth";
+import { getVerifiedAccessToken, getVerifiedUser } from "@masarx/auth";
 import { createUiServerClient } from "@masarx/api/server";
 import { DashboardPage } from "../../packages/ui/src/dashboard-page";
 import { resolveShipmentReporting } from "../../packages/ui/src/dashboard-shipment-reporting";
@@ -11,7 +11,10 @@ import { redirect } from "next/navigation";
 import messages from "../../packages/config/messages/en.json";
 
 jest.mock("next/navigation", () => ({ ...jest.requireActual("next/navigation"), redirect: jest.fn() }));
-jest.mock("@masarx/auth", () => ({ getVerifiedUser: jest.fn() }));
+jest.mock("@masarx/auth", () => ({
+  getVerifiedAccessToken: jest.fn(),
+  getVerifiedUser: jest.fn(),
+}));
 jest.mock("@masarx/api/server", () => ({ createUiServerClient: jest.fn() }));
 
 const config = {
@@ -225,8 +228,13 @@ describe("configured shipment reporting", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("preserves the Console reporting deep link through the root authenticated dashboard", () => {
-    ConsoleReportingAliasPage();
+  it("preserves the Console reporting deep link through the root authenticated dashboard", async () => {
+    (getVerifiedAccessToken as jest.Mock).mockResolvedValue({
+      user: { id: "synthetic-user" },
+      accessToken: "synthetic-session",
+      error: null,
+    });
+    await ConsoleReportingAliasPage({});
     expect(redirect).toHaveBeenCalledWith("/#shipment-reporting");
   });
 
