@@ -7,6 +7,7 @@ const sourceRoot = path.resolve(__dirname, '..', '..');
 const lintScript = path.join(sourceRoot, 'scripts', 'ops', 'objectives-lint.js');
 let repoRoot;
 let tmpRoot;
+let baselineOriginal;
 
 function escapeForRegex(input) {
   return String(input || '').replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -48,6 +49,12 @@ function createTmpFile(label, body) {
   };
 }
 
+function updateBaseline(update) {
+  const baselineFile = path.join(repoRoot, 'config/ci/objectives-lint-baseline.json');
+  const baseline = JSON.parse(fs.readFileSync(baselineFile, 'utf8'));
+  fs.writeFileSync(baselineFile, `${JSON.stringify({ ...baseline, ...update }, null, 2)}\n`, 'utf8');
+}
+
 describe('objectives-lint', () => {
   beforeAll(() => {
     // Other suites discover live repository writers; keep all transient fixtures outside that tree.
@@ -59,7 +66,12 @@ describe('objectives-lint', () => {
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(path.join(sourceRoot, file), destination);
     }
+    baselineOriginal = fs.readFileSync(path.join(repoRoot, 'config/ci/objectives-lint-baseline.json'), 'utf8');
     expect(spawnSync('git', ['init', '--quiet'], { cwd: repoRoot }).status).toBe(0);
+  });
+
+  afterEach(() => {
+    fs.writeFileSync(path.join(repoRoot, 'config/ci/objectives-lint-baseline.json'), baselineOriginal, 'utf8');
   });
 
   afterAll(() => {
@@ -199,6 +211,57 @@ describe('objectives-lint', () => {
       expect(`${res.stderr || ''}\n${res.stdout || ''}`).toMatch(
         /Coverage verified: selected=1 scanned=1/,
       );
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  test('fails closed for an expired baseline entry', () => {
+    updateBaseline({ rls_missing: [{ key: 'fixture|expired', expires_at: '2026-12-28', reason: 'temporary fixture' }] });
+    const tmp = createTmpFile('expired-baseline', 'const ok = true;\n');
+    try {
+      const result = runLint(tmp.includePath, { OBJECTIVES_LINT_NOW: '2026-12-29' });
+      expect(result.status).not.toBe(0);
+      expect(`${result.stderr}\n${result.stdout}`).toMatch(/expired/);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  test('fails closed when a baseline entry has no expires_at', () => {
+    updateBaseline({ policy_missing: [{ key: 'fixture|missing-expiry', reason: 'temporary fixture' }] });
+    const tmp = createTmpFile('missing-expiry-baseline', 'const ok = true;\n');
+    try {
+      const result = runLint(tmp.includePath, { OBJECTIVES_LINT_NOW: '2026-12-29' });
+      expect(result.status).not.toBe(0);
+      expect(`${result.stderr}\n${result.stdout}`).toMatch(/missing expires_at/);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  test.each([
+    ['invalid calendar date', '2026-02-30', /invalid expires_at/],
+    ['expiry more than 90 days after now', '2027-04-01', /more than 90 days after now/],
+  ])('fails closed for a baseline with %s', (_label, expiresAt, expected) => {
+    updateBaseline({ policy_missing: [{ key: 'fixture|invalid-date', expires_at: expiresAt, reason: 'temporary fixture' }] });
+    const tmp = createTmpFile(`invalid-baseline-${_label.replace(/\s+/g, '-')}`, 'const ok = true;\n');
+    try {
+      const result = runLint(tmp.includePath, { OBJECTIVES_LINT_NOW: '2026-12-29' });
+      expect(result.status).not.toBe(0);
+      expect(`${result.stderr}\n${result.stdout}`).toMatch(expected);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  test('accepts a valid unexpired baseline entry', () => {
+    updateBaseline({ rls_missing: [{ key: 'fixture|valid', expires_at: '2027-03-29', reason: 'temporary fixture' }] });
+    const tmp = createTmpFile('valid-baseline', 'const ok = true;\n');
+    try {
+      const result = runLint(tmp.includePath, { OBJECTIVES_LINT_NOW: '2026-12-29' });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toMatch(/no objective violations/i);
     } finally {
       tmp.cleanup();
     }
