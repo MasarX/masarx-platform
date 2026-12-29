@@ -10,12 +10,24 @@
  * and ignores tests, docs, and environment templates.
  */
 
-/* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
 const root = process.cwd();
+
+function parseIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : parsed;
+}
+
+function lintNowDate() {
+  const raw = String(process.env.OBJECTIVES_LINT_NOW || new Date().toISOString());
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) throw new Error(`Invalid OBJECTIVES_LINT_NOW: ${raw}`);
+  return parsed.toISOString().slice(0, 10);
+}
 
 function shouldSkipDir(relPosix) {
   const parts = relPosix.split('/').filter(Boolean);
@@ -54,6 +66,95 @@ function walk(dir, acc = []) {
 
 function readSafe(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
+}
+
+function readBaselineFile(filePath, nowDate = lintNowDate()) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const errors = [];
+    const entries = { rls_missing: [], policy_missing: [] };
+    const seen = new Set();
+    const maxExpiry = new Date(`${nowDate}T00:00:00.000Z`);
+    maxExpiry.setUTCDate(maxExpiry.getUTCDate() + 90);
+    for (const category of Object.keys(entries)) {
+      if (!Array.isArray(parsed[category])) {
+        errors.push(`${category} must be an array`);
+        continue;
+      }
+      for (const [index, entry] of parsed[category].entries()) {
+        const key = typeof entry === 'string' ? entry.trim() : String(entry?.key || '').trim();
+        const expiresAt = typeof entry === 'object' && entry ? entry.expires_at : undefined;
+        const reason = typeof entry === 'object' && entry ? String(entry.reason || '').trim() : '';
+        if (!key) errors.push(`${category}[${index}] is missing key`);
+        if (typeof entry !== 'object' || !entry || !Object.prototype.hasOwnProperty.call(entry, 'expires_at')) {
+          errors.push(`${category}[${index}] (${key || '<unknown>'}) is missing expires_at`);
+        } else if (!parseIsoDate(expiresAt)) {
+          errors.push(`${category}[${index}] (${key}) has invalid expires_at`);
+        } else {
+          if (expiresAt < nowDate) errors.push(`${category}[${index}] (${key}) is expired (${expiresAt})`);
+          if (parseIsoDate(expiresAt) > maxExpiry) {
+            errors.push(`${category}[${index}] (${key}) expires more than 90 days after generated_at`);
+          }
+        }
+        if (!reason || reason.length > 90) {
+          errors.push(`${category}[${index}] (${key || '<unknown>'}) requires a short reason`);
+        }
+        if (key && seen.has(`${category}|${key}`)) errors.push(`${category}[${index}] duplicates ${key}`);
+        if (key) seen.add(`${category}|${key}`);
+        entries[category].push({ key, expires_at: expiresAt, reason });
+      }
+    }
+    return {
+      exists: true,
+      errors,
+      rls: new Set(entries.rls_missing.map((entry) => entry.key).filter(Boolean)),
+      policy: new Set(entries.policy_missing.map((entry) => entry.key).filter(Boolean)),
+      entries,
+    };
+  } catch (error) {
+    return {
+      exists: false,
+      errors: [error.message],
+      rls: new Set(),
+      policy: new Set(),
+      entries: { rls_missing: [], policy_missing: [] },
+    };
+  }
+}
+
+function buildMigrationSecurityIndex(migrationFiles) {
+  const index = { rls: new Set(), policy: new Set(), retired: new Set(), parents: new Map() };
+  for (const file of migrationFiles) {
+    const content = readSafe(path.join(root, file));
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const window = lines.slice(i, i + 8).join('\n');
+      const tableRef = '(?:public\\.)?["`]?([A-Za-z0-9_]+)["`]?' ;
+      const rlsMatch = window.match(new RegExp(`\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${tableRef}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`, 'i'));
+      if (rlsMatch) index.rls.add(rlsMatch[1].toLowerCase());
+      const policyMatch = window.match(new RegExp(`\\bCREATE\\s+POLICY\\b[\\s\\S]*?\\bON\\s+(?:ONLY\\s+)?${tableRef}`, 'i'));
+      if (policyMatch) index.policy.add(policyMatch[1].toLowerCase());
+      const dropMatch = lines[i].match(new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${tableRef}`, 'i'));
+      const renameMatch = lines[i].match(new RegExp(`\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${tableRef}\\s+RENAME\\s+TO`, 'i'));
+      if (dropMatch) index.retired.add(dropMatch[1].toLowerCase());
+      if (renameMatch) index.retired.add(renameMatch[1].toLowerCase());
+    }
+    for (const match of content.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?["`]?([A-Za-z0-9_]+)["`]?\s+PARTITION\s+OF\s+(?:public\.)?["`]?([A-Za-z0-9_]+)["`]?/gi)) {
+      index.parents.set(match[1].toLowerCase(), match[2].toLowerCase());
+    }
+  }
+  return index;
+}
+
+function hasHistoricalProtection(table, kind, securityIndex) {
+  let candidate = String(table || '').replace(/^public\./i, '').toLowerCase();
+  const seen = new Set();
+  while (candidate && !seen.has(candidate)) {
+    seen.add(candidate);
+    if (securityIndex[kind].has(candidate) || securityIndex.retired.has(candidate)) return true;
+    candidate = securityIndex.parents.get(candidate);
+  }
+  return false;
 }
 
 function isGeneratedSharedMirror(rel) {
@@ -112,26 +213,21 @@ const baselineFile = path.resolve(
 );
 const writeBaseline = String(process.env.OBJECTIVES_LINT_WRITE_BASELINE || '0') === '1';
 const allowMissingBaseline = String(process.env.OBJECTIVES_LINT_ALLOW_MISSING_BASELINE || '0') === '1';
-
-function readBaselineFile(filePath) {
-  try {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw);
-    const rls = Array.isArray(parsed.rls_missing) ? parsed.rls_missing : [];
-    const policy = Array.isArray(parsed.policy_missing) ? parsed.policy_missing : [];
-    return {
-      exists: true,
-      rls: new Set(rls.map((x) => String(x || '').trim()).filter(Boolean)),
-      policy: new Set(policy.map((x) => String(x || '').trim()).filter(Boolean)),
-    };
-  } catch {
-    return {
-      exists: false,
-      rls: new Set(),
-      policy: new Set(),
-    };
-  }
+let nowDate;
+let baseline;
+try {
+  nowDate = lintNowDate();
+  baseline = readBaselineFile(baselineFile, nowDate);
+  if (!baseline.exists && allowMissingBaseline) baseline.errors = [];
+} catch (error) {
+  console.error(`[objectives-lint] ${error.message}`);
+  process.exit(1);
 }
+
+const migrationFiles = walk(root)
+  .filter((file) => /^supabase\/migrations\/[^/]+\.sql$/i.test(file))
+  .sort((a, b) => a.localeCompare(b));
+const migrationSecurityIndex = buildMigrationSecurityIndex(migrationFiles);
 
 function classifyFindings(findings, baselineSet) {
   const baseline = [];
@@ -295,6 +391,25 @@ for (const rel of files) {
   }
 }
 
+// Historical migration files can repeat an idempotent CREATE or define a partition child.
+// Once the live table is protected, keep the scanner focused on the current security state.
+const activeRlsMissing = rlsMissing.filter((finding) => (
+  !hasHistoricalProtection(finding.table, 'rls', migrationSecurityIndex)
+));
+const activePolicyMissing = policyMissing.filter((finding) => (
+  !hasHistoricalProtection(finding.table, 'policy', migrationSecurityIndex)
+));
+rlsMissing.length = 0;
+rlsMissing.push(...activeRlsMissing);
+policyMissing.length = 0;
+policyMissing.push(...activePolicyMissing);
+
+if (baseline.exists && baseline.errors.length) {
+  console.error('[objectives-lint] Invalid objectives baseline:');
+  for (const error of baseline.errors) console.error(` - ${error}`);
+  process.exit(1);
+}
+
 if (violations.length) {
   console.error('[objectives-lint] Violations found:');
   for (const v of violations) {
@@ -305,18 +420,19 @@ if (violations.length) {
 }
 
 if (writeBaseline) {
+  const expiresAt = process.env.OBJECTIVES_LINT_DEFAULT_EXPIRES_AT || '2027-03-29';
+  const reason = process.env.OBJECTIVES_LINT_DEFAULT_REASON || 'Pending security review';
   const baselinePayload = {
-    version: 1,
-    generated_at: new Date().toISOString(),
-    rls_missing: uniqSorted(rlsMissing.map((item) => item.key)),
-    policy_missing: uniqSorted(policyMissing.map((item) => item.key)),
+    version: 2,
+    generated_at: `${nowDate}T00:00:00.000Z`,
+    rls_missing: uniqSorted(rlsMissing.map((item) => item.key)).map((key) => ({ key, expires_at: expiresAt, reason })),
+    policy_missing: uniqSorted(policyMissing.map((item) => item.key)).map((key) => ({ key, expires_at: expiresAt, reason })),
   };
   fs.mkdirSync(path.dirname(baselineFile), { recursive: true });
   fs.writeFileSync(baselineFile, `${JSON.stringify(baselinePayload, null, 2)}\n`, 'utf8');
   console.log(`[objectives-lint] Baseline updated at ${path.relative(root, baselineFile)}`);
 }
 
-const baseline = readBaselineFile(baselineFile);
 let hasErrors = false;
 
 if (!enforceRlsMissingLegacy || !enforcePolicyMissingLegacy) {
@@ -331,6 +447,7 @@ if (!enforceRlsMissingLegacy || !enforcePolicyMissingLegacy) {
     console.error('[objectives-lint] Baseline file missing; treating all findings as net-new (override enabled).');
   }
 }
+if (!baseline.exists && !allowMissingBaseline) process.exit(1);
 
 if (enforceRlsMissingLegacy) {
   if (rlsMissing.length) {

@@ -113,7 +113,7 @@ describe('objectives-lint POLICY_MISSING', () => {
     const creation = fs.readFileSync(path.join(repoRoot, creationRel), 'utf8');
     const completion = fs.readFileSync(path.join(repoRoot, completionRel), 'utf8');
     expect(creationRel < completionRel).toBe(true);
-    expect(baseline.policy_missing.filter((entry) => entry === key)).toEqual([key]);
+    expect(baseline.policy_missing.filter((entry) => entry.key === key)).toHaveLength(0);
     expect(creation).toMatch(/CREATE TABLE public\.fieldops_reassignment_requests\s*\(/i);
     expect(creation).toMatch(/ALTER TABLE public\.fieldops_reassignment_requests ENABLE ROW LEVEL SECURITY/i);
     expect(creation).toMatch(/REVOKE ALL ON public\.fieldops_reassignment_requests FROM PUBLIC, anon, authenticated, service_role/i);
@@ -123,6 +123,6 @@ describe('objectives-lint POLICY_MISSING', () => {
       OBJECTIVES_LINT_NET_NEW_MODE: 'error',
     });
     expect(result.status).toBe(0);
-    expect(result.stderr).toMatch(/Policy Missing summary: baseline=1 net_new=0/);
+    expect(result.stderr).toMatch(/Policy Missing summary: baseline=0 net_new=0/);
   });
 });
