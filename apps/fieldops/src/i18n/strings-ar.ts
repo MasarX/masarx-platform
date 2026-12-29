@@ -970,6 +970,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     attempt: "المحاولة {count}",
     manifestA11y: "بيان المسار {route}، {assignment}، {scanOut}، {departure}",
     confirmDepartureA11y: "تأكيد مغادرة المسار",
+    confirmDepartureStatusA11y: "{action}، {status}",
     confirmDeparture: "تأكيد المغادرة",
     confirmingDeparture: "جارٍ تأكيد المغادرة...",
     scanOutRequired: "مسح الخروج مطلوب",

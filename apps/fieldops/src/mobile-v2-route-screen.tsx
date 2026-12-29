@@ -407,10 +407,11 @@ function RouteManifestStrip(props: {
   readonly theme: MobileV2Theme;
   readonly summary: MobileV2RouteManifestSummary;
   readonly strings: FieldOpsStrings;
+  readonly locale: string;
   readonly onConfirmDeparture?: () => void;
   readonly isConfirmingDeparture?: boolean;
 }): React.ReactElement {
-  const { theme, summary } = props;
+  const { theme, summary, locale } = props;
   const s = props.strings.route;
   const scanTone: FxChipTone = summary.readyForDeparture
     ? "success"
@@ -420,6 +421,18 @@ function RouteManifestStrip(props: {
     : summary.readyForDeparture
       ? "accent"
       : "neutral";
+  const departureLabel = summary.departed
+    ? s.departureConfirmed
+    : props.isConfirmingDeparture === true
+      ? s.confirmingDeparture
+      : summary.readyForDeparture
+        ? s.confirmDeparture
+        : s.scanOutRequired;
+  const departureAccessibilityLabel = formatFieldOpsTemplate(
+    s.confirmDepartureStatusA11y,
+    { action: s.confirmDepartureA11y, status: departureLabel },
+    locale,
+  );
   return (
     <View
       accessibilityLabel={s.manifestA11y
@@ -479,6 +492,7 @@ function RouteManifestStrip(props: {
           size="sm"
           icon={summary.departed ? "check" : "navigate"}
           full
+          accessibilityLabel={departureAccessibilityLabel}
           disabled={
             props.isConfirmingDeparture === true ||
             summary.departed ||
@@ -487,13 +501,7 @@ function RouteManifestStrip(props: {
           onPress={props.onConfirmDeparture}
           testID="mobile-v2-route-confirm-departure"
         >
-          {summary.departed
-            ? s.departureConfirmed
-            : props.isConfirmingDeparture === true
-              ? s.confirmingDeparture
-              : summary.readyForDeparture
-                ? s.confirmDeparture
-                : s.scanOutRequired}
+          {departureLabel}
         </FxButton>
       ) : null}
     </View>
@@ -526,6 +534,7 @@ export function MobileV2RouteScreen(
           theme={theme}
           summary={props.manifestSummary}
           strings={strings}
+          locale={locale}
           onConfirmDeparture={props.onConfirmDeparture}
           isConfirmingDeparture={props.isConfirmingDeparture}
         />
