@@ -8,9 +8,7 @@ import { cn, formatUiError } from "@masarx/ui/client";
 import { resolveShipmentOperatorHandoffHref, type TrackingOperatorHandoff } from "../../../../../packages/ui/src/tracking-config";
 import { ActionButton, ActionLink, Blank, Card, Chip, Field, fieldClasses, Notice, PageHead, Screen, shipmentTone } from "../../_kit";
 import { useFormat, usePortal, useShipmentStatus } from "../../_kit/client";
-import { inTypedOrder, latestUpdate, MAX_NUMBERS, readNumbers, stepOf, unmatched, type FoundRow } from "./lookup";
-
-type Lookup = { resource: string; filterKey: string };
+import { find, latestUpdate, MAX_NUMBERS, readNumbers, stepOf, type FoundRow, type Lookup } from "./lookup";
 
 const testId = "portal-tracking";
 /** The last event needs one read per shipment, so a long paste shows status and day only. */
@@ -19,24 +17,6 @@ const LATEST_FOR = 10;
 const SHOWN = 3;
 const STEPS = ["created", "picked", "moving", "delivered"] as const;
 const ENDED = new Set(["delivered", "cancelled", "returned", "return_to_origin"]);
-
-async function find({ resource, filterKey }: Lookup, numbers: string[]) {
-  const ui = createUiClient();
-  const read = (value: string[]) =>
-    ui.listResource(resource, { type: "group", op: "and", rules: [{ type: "rule", key: filterKey, op: "eq", value: value.length === 1 ? value[0] : value }] }, 100);
-  const answer = await read(numbers);
-  const rows = (answer.items ?? []) as FoundRow[];
-  let missing = unmatched(numbers, rows);
-  // A shipment can also be known by another reference that the list does not show; ask one by one for those only.
-  const unexplained = rows.length > numbers.length - missing.length;
-  if (missing.length && unexplained && numbers.length > 1) {
-    const found = await Promise.all(missing.map(async (number) => ((await read([number])).items ?? []).length > 0));
-    missing = missing.filter((_, index) => !found[index]);
-  } else if (missing.length && unexplained) {
-    missing = [];
-  }
-  return { rows: inTypedOrder(numbers, rows), missing, more: Math.max(0, (answer.total ?? rows.length) - rows.length) };
-}
 
 export function TrackShipments({ lookup, initial, signedIn, handoff, consoleUrl }: { lookup: Lookup | null; initial: string; signedIn: boolean; handoff: TrackingOperatorHandoff | null; consoleUrl?: string }) {
   const t = useTranslations("portal.track");
