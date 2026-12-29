@@ -811,14 +811,16 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('uses ci-gate as the sole pull request trigger', () => {
+  test('uses ci-gate for the pull request and merge queue triggers', () => {
     const draftGuards = { 'ci-gate.yml': ['ci-gate'] };
     const pullRequestWorkflows = fs.readdirSync(workflowDir)
       .filter(file => /\.ya?ml$/.test(file) && workflowEvents(readWorkflow(file).on).includes('pull_request'));
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
+      expect(workflowEvents(definition.on)).toEqual(['pull_request', 'merge_group']);
       expect(definition.on.pull_request.types).toEqual(readyTypes);
+      expect(definition.on.merge_group.types).toEqual(['checks_requested']);
       for (const id of guards) expect(definition.jobs[id]).toBeDefined();
     }
   });
