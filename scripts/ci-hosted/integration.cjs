@@ -52,6 +52,7 @@ function integrationEdgeEnvironment(apiPort) {
     TENANT_SIGNUP_IP_HASH_SALT: salt,
     DRIVER_SIGNUP_IP_HASH_SALT: salt,
     PUBLIC_TRACKING_IP_HASH_SALT: salt,
+    INTEGRATION_TEST_JWT_SECRET: jwtSecret,
     MARKETING_TURNSTILE_SECRET_KEY: require('../../supabase/functions/_shared/turnstile-local-test.mjs').LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
     EDGE_REQUIRE_DB_JWT: '1',
     EDGE_INTERNAL_CALLER_ROLES: 'edge_api_gateway_role,edge_webhook_role,edge_api_caller_role,service_role',

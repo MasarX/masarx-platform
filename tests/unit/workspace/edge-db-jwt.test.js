@@ -40,6 +40,25 @@ describe('edge-db-jwt', () => {
     });
   });
 
+  test('createEdgeDbJwt supports signed subject and assurance claims for local fixtures', () => {
+    const token = createEdgeDbJwt({
+      secret: 'test-secret',
+      role: 'authenticated',
+      subject: '11111111-1111-4111-8111-111111111111',
+      claims: { aal: 'aal2', email: 'fixture@example.test' },
+      nowSec: 1700000000,
+      ttlSec: 3600,
+    });
+    const payload = JSON.parse(decodeBase64Url(token.split('.')[1]));
+    expect(payload).toMatchObject({
+      role: 'authenticated',
+      sub: '11111111-1111-4111-8111-111111111111',
+      aal: 'aal2',
+      email: 'fixture@example.test',
+    });
+    expect(isJwtSignedWithSecret(token, 'test-secret')).toBe(true);
+  });
+
   test('buildEdgeDbJwtBundle returns per-function tokens', () => {
     const bundle = buildEdgeDbJwtBundle({ secret: 'bundle-secret', nowSec: 1, ttlSec: 2 });
     expect(bundle).toEqual(
