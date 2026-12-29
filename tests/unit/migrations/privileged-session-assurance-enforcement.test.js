@@ -66,3 +66,15 @@ test('rollout gate disables the global default without changing the fail-closed 
   expect(proof).toContain('service requests can run without user MFA');
   expect(proof).toContain('missing assurance configuration fails closed for a privileged session');
 });
+
+test('pgTAP resets role before every feature flag mutation', () => {
+  const proof = read('supabase/tests/pgtap/045c_privileged_session_assurance.sql');
+  const mutations = [...proof.matchAll(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\.feature_flags\b/g)];
+
+  expect(mutations).toHaveLength(3);
+  for (const mutation of mutations) {
+    const beforeMutation = proof.slice(0, mutation.index);
+    const roleTransitions = [...beforeMutation.matchAll(/\b(?:RESET ROLE|SET LOCAL ROLE\s+\w+)\s*;/g)];
+    expect(roleTransitions.at(-1)?.[0]).toBe('RESET ROLE;');
+  }
+});

@@ -86,11 +86,13 @@ BEGIN
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
   RETURN NEXT ok(request_guard.privileged_session_allowed_v1(),
     'aal1 privileged access is allowed while assurance is explicitly disabled');
+  RESET ROLE;
   UPDATE public.feature_flags
      SET enabled = true
    WHERE name = 'privileged_session_assurance'
      AND scope_type = 'global'
      AND scope_id IS NULL;
+  SET LOCAL ROLE authenticated;
   RETURN NEXT ok(public.user_has_permission_v1('finance.read'), 'fixture has the finance role');
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'finance session is denied before authenticator verification');
