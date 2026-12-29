@@ -37,7 +37,7 @@ test.each([
         await base.step('Wait for the fixture', () => new Promise(() => {}));
       });
     `,
-    globalTimeoutDivisor: 150,
+    globalTimeoutDivisor: 100,
     title: 'stalls with a step open › Wait for the fixture',
   },
 ])('reports a real Playwright deadline as $reason', ({ reason, spec, globalTimeoutDivisor, title }) => {
