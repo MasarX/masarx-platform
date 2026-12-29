@@ -1793,6 +1793,17 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
 test.describe('rider pickup', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
+  const openPickups = async (page: Page, menu: string, label: string) => {
+    await page.getByRole('button', { name: menu, exact: true }).click();
+    await page.getByRole('link', { name: label, exact: true }).click();
+  };
+  const pickupButton = (page: Page, displayRef: string, strings: FieldOpsStrings = EN_STRINGS) => {
+    const prefix = strings.pickupsScreen.openPickupA11y.split('{id}', 1)[0] ?? '';
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedRef = displayRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return page.getByRole('button', { name: new RegExp(`^${escaped}${escapedRef}(?:\\s|$)`) });
+  };
+
   test('confirm the assigned pickup as a rider', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
     const { drivers, riderPickup: rider, otherPickup, organizationId } = fixture();
     const evidence: CaseEvidence = { drivers, rpcs: [] };
@@ -1819,20 +1830,10 @@ test.describe('rider pickup', () => {
       expect(initialRows.map((item: { meta: { route_stop_id: string } }) => item.meta.route_stop_id))
         .toEqual([rider.routeStopId]);
 
-      const openPickups = async (menu: string, label: string) => {
-        await page.getByRole('button', { name: menu, exact: true }).click();
-        await page.getByRole('link', { name: label, exact: true }).click();
-      };
-      const pickupButton = (displayRef: string, strings: FieldOpsStrings = EN_STRINGS) => {
-        const prefix = strings.pickupsScreen.openPickupA11y.split('{id}', 1)[0] ?? '';
-        const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const escapedRef = displayRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return page.getByRole('button', { name: new RegExp(`^${escaped}${escapedRef}(?:\\s|$)`) });
-      };
-      await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
-      await expect(pickupButton(rider.trackingNumber)).toBeVisible();
-      await expect(pickupButton(otherPickup.trackingNumber)).toHaveCount(0);
-      await pickupButton(rider.trackingNumber).click();
+      await openPickups(page, EN_STRINGS.shell.openMenu, 'Pickups');
+      await expect(pickupButton(page, rider.trackingNumber)).toBeVisible();
+      await expect(pickupButton(page, otherPickup.trackingNumber)).toHaveCount(0);
+      await pickupButton(page, rider.trackingNumber).click();
       await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
 
       await page.getByRole('button', { name: EN_STRINGS.pickupDetail.continueScanningOne, exact: true }).click();
@@ -1881,40 +1882,53 @@ test.describe('rider pickup', () => {
         actor_user_id: rider.id, barcode: rider.parcels[0].barcode, mode: 'scanner',
       })]);
 
-      mkdirSync(artifactDir(), { recursive: true });
-      const desktop = page.viewportSize()!;
-      for (const [language, strings, label] of [
-        ['en', EN_STRINGS, 'Pickups'], ['ar', AR_STRINGS, 'الاستلامات'],
-      ] as const) {
-        for (const theme of ['light', 'dark'] as const) {
-          await page.evaluate(({ keys, locale, theme }) => {
-            window.localStorage.setItem(keys.locale, locale);
-            window.localStorage.setItem(keys.theme, theme);
-          }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
-          await page.reload();
-          await openPickups(strings.shell.openMenu, label);
-          await page.getByRole('button', { name: strings.pickupsScreen.tabDoneA11y, exact: true }).click();
-          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-            tabBarColor(theme));
-          await expect(
-            page.getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
-          ).toBeVisible();
-          await pickupButton(rider.trackingNumber, strings).click();
-          const quantity = language === 'ar' ? '١/١' : '1/1';
-          for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
-            await page.setViewportSize(dimensions);
-            const complete = page.getByText(quantity, { exact: true });
-            await complete.scrollIntoViewIfNeeded();
-            await expect(complete).toBeInViewport();
-            await page.screenshot({
-              path: join(artifactDir(), `rider-pickup-${size}-${theme}-${language}.png`),
-              animations: 'disabled',
-            });
-          }
-        }
-      }
     }, evidence, 'rider');
   });
+  test('captures the completed pickup detail in every supported locale and theme',
+    { tag: [hosted, '@scan'] }, async ({ page }, info) => {
+      const { drivers, riderPickup: rider } = fixture();
+      const evidence: CaseEvidence = { drivers, rpcs: [] };
+      observeRpcs(page, evidence, 'rider');
+      await phase(info, 'rider-pickup-captures', async () => {
+        await page.goto('/');
+        await signInWithSeveralRoles(page, rider);
+        await openPickups(page, EN_STRINGS.shell.openMenu, 'Pickups');
+        await page.getByRole('button', { name: EN_STRINGS.pickupsScreen.tabDoneA11y, exact: true }).click();
+        await expect(page.getByText(EN_STRINGS.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
+        await pickupButton(page, rider.trackingNumber).click();
+
+        mkdirSync(artifactDir(), { recursive: true });
+        const desktop = page.viewportSize()!;
+        for (const [language, strings, label] of [
+          ['en', EN_STRINGS, 'Pickups'], ['ar', AR_STRINGS, 'الاستلامات'],
+        ] as const) {
+          for (const theme of ['light', 'dark'] as const) {
+            await page.evaluate(({ keys, locale, theme }) => {
+              window.localStorage.setItem(keys.locale, locale);
+              window.localStorage.setItem(keys.theme, theme);
+            }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
+            await page.reload();
+            await openPickups(page, strings.shell.openMenu, label);
+            await page.getByRole('button', { name: strings.pickupsScreen.tabDoneA11y, exact: true }).click();
+            await expect(page.getByRole('tablist')).toHaveCSS('background-color', tabBarColor(theme));
+            await expect(page.getByText(strings.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
+            await pickupButton(page, rider.trackingNumber, strings).click();
+            const quantity = language === 'ar' ? '١/١' : '1/1';
+            for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
+              await page.setViewportSize(dimensions);
+              const complete = page.getByText(quantity, { exact: true });
+              await complete.scrollIntoViewIfNeeded();
+              await expect(complete).toBeInViewport();
+              await page.screenshot({
+                path: join(artifactDir(), `rider-pickup-${size}-${theme}-${language}.png`),
+                animations: 'disabled',
+              });
+            }
+          }
+        }
+      }, evidence, 'rider');
+    });
+
 });
 
 test.describe('rider delivery proof', () => {

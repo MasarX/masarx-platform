@@ -142,7 +142,50 @@ export function loadDemoContext(): DemoContext {
   };
 }
 
-async function canSignInWithPassword(email: string, password: string) {
+function throwIfAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return;
+  if (typeof signal.throwIfAborted === "function") {
+    signal.throwIfAborted();
+    return;
+  }
+  const error = new Error("The demo account lookup was aborted.");
+  error.name = "AbortError";
+  throw error;
+}
+
+function waitForRetryDelay(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    throwIfAborted(signal);
+    const timeoutSignal = AbortSignal.timeout(ms);
+    let settled = false;
+    const cleanup = () => {
+      timeoutSignal.removeEventListener("abort", onTimeout);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onTimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        throwIfAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    timeoutSignal.addEventListener("abort", onTimeout, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    else if (timeoutSignal.aborted) onTimeout();
+  });
+}
+
+async function canSignInWithPassword(email: string, password: string, signal?: AbortSignal) {
   const trimmedEmail = String(email || "").trim();
   const trimmedPassword = String(password || "").trim();
   if (!trimmedEmail || !trimmedPassword) {
@@ -158,9 +201,15 @@ async function canSignInWithPassword(email: string, password: string) {
   const baseDelayMs = 250;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    throwIfAborted(signal);
+    const requestFetch = signal
+      ? (input: RequestInfo | URL, init?: RequestInit) =>
+          fetch(input, { ...init, signal })
+      : undefined;
     const client = createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
       auth: { persistSession: false, autoRefreshToken: false },
       db: { schema: getSupabaseDbSchema() },
+      ...(requestFetch ? { global: { fetch: requestFetch } } : {}),
     });
 
     try {
@@ -228,8 +277,8 @@ async function canSignInWithPassword(email: string, password: string) {
         } satisfies DemoPasswordCheckResult;
       }
 
-      // eslint-disable-next-line no-restricted-syntax -- Space bounded demo account retry attempts.
-      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+      throwIfAborted(signal);
+      await waitForRetryDelay(baseDelayMs * attempt, signal);
     } finally {
       try {
         await client.auth.signOut({ scope: "local" });
@@ -249,6 +298,7 @@ async function canSignInWithPassword(email: string, password: string) {
 export async function resolveUsableDemoPassword(params: {
   email: string;
   password?: string;
+  signal?: AbortSignal;
 }) {
   const email = String(params.email || "").trim().toLowerCase();
   const password = String(params.password || "").trim();
@@ -265,7 +315,8 @@ export async function resolveUsableDemoPassword(params: {
   const failures: DemoPasswordCheckResult[] = [];
 
   for (const candidate of candidates) {
-    const result = await canSignInWithPassword(email, candidate);
+    throwIfAborted(params.signal);
+    const result = await canSignInWithPassword(email, candidate, params.signal);
     if (result.ok) {
       verifiedDemoPasswords.set(email, candidate);
       verifiedDemoPasswords.set("*", candidate);

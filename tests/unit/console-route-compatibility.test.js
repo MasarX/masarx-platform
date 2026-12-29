@@ -43,6 +43,9 @@ describe('legacy Console compatibility routes', () => {
     );
     expect(appContextSource).toContain('createAppViewContext');
     expect(appContextSource).toContain('authMode: options?.authMode ?? "required"');
+    expect(appContextSource).toContain('path.basename(process.cwd()) === "console"');
+    expect(appContextSource).toContain('path.resolve(process.cwd(), "apps", "console")');
+    expect(appContextSource).not.toContain('import.meta');
     expect(layoutSource).toContain('loadViewContext: getConsoleAppContext');
   });
 });
