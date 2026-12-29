@@ -11,6 +11,7 @@ import { useDrawer } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { fill } from '@/lib/i18n';
 import { useCapability, useIdentity } from '@/lib/identity';
+import { useResolveSettings } from '@/lib/queries';
 import * as billing from '@/lib/data-source/saas-billing';
 import type {
   AdminPlan,
@@ -55,13 +56,18 @@ function PlanEditor({
   const { t, named } = useBillingText();
   const canWrite = useCapability(CAP.SAAS_PLANS_WRITE);
   const version = plan?.draft ?? plan?.published ?? null;
+  const tenantCurrencyResolution = useResolveSettings('tenant_currency', undefined);
+  const tenantCurrencyValue = (tenantCurrencyResolution.data?.value as { iso_code?: unknown } | undefined)
+    ?.iso_code;
+  const tenantCurrency =
+    typeof tenantCurrencyValue === 'string' ? tenantCurrencyValue.trim().toUpperCase() : '';
   const [form, setForm] = useState({
     plan_key: plan?.plan_key ?? '',
     name_en: plan?.name_en ?? '',
     name_ar: plan?.name_ar ?? '',
     description_en: plan?.description_en ?? '',
     description_ar: plan?.description_ar ?? '',
-    currency: version?.currency ?? '',
+    currency: version?.currency?.trim().toUpperCase() || tenantCurrency,
     price_month: textOf(version?.price_month),
     price_year: textOf(version?.price_year),
     trial_days: String(version?.trial_days ?? 0),
@@ -69,11 +75,13 @@ function PlanEditor({
     is_default: plan?.is_default ?? false,
   });
   const [limits, setLimits] = useState<Entitlements>(version?.entitlements ?? {});
+  const effectiveCurrency = (form.currency.trim() || tenantCurrency).toUpperCase();
   const set = (key: keyof typeof form) => (value: string | boolean) =>
     setForm((old) => ({ ...old, [key]: value }));
   const save = useBillingAction(async (publish: boolean) => {
     const saved = await billing.saas_save_plan_v1({
       ...form,
+      currency: effectiveCurrency,
       id: plan?.id ?? null,
       price_month: numberOrNull(form.price_month),
       price_year: numberOrNull(form.price_year),
@@ -144,7 +152,7 @@ function PlanEditor({
         <TextField
           label={t('admin.currency')}
           dir="ltr"
-          value={form.currency}
+          value={form.currency || tenantCurrency}
           onChange={set('currency')}
           required
         />
@@ -199,7 +207,7 @@ function PlanEditor({
             type="submit"
             label={t(samePrice ? 'admin.save' : 'admin.saveDraft')}
             kind={samePrice ? 'primary' : undefined}
-            disabled={save.isPending}
+            disabled={save.isPending || !effectiveCurrency}
           />
           {samePrice || plan?.status === 'archived' ? null : (
             <Button

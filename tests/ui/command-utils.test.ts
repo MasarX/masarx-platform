@@ -1,5 +1,12 @@
-import type { UiCommandDefinition } from "@masarx/api";
+import type { UiCommandDefinition, UiReadRegistry } from "@masarx/api";
+
+jest.mock("../../packages/ui/src/i18n", () => ({
+  ...jest.requireActual("../../packages/ui/src/i18n"),
+  createUiTranslator: () => (key: string) => `translated:${key}`,
+}));
+
 import {
+  createCommandLabelResolver,
   formatCommandBackendReference,
   resolveCommandReadState,
   resolveCommandHref,
@@ -9,6 +16,12 @@ import {
 type CommandWithHref = UiCommandDefinition & { href?: unknown };
 
 const asCommand = (href?: unknown): CommandWithHref => ({ href });
+
+test("command label resolver tolerates translators without a callable has method", () => {
+  const resolve = createCommandLabelResolver({ locale: "en" });
+  expect(resolve({ key: "dispatch.ready", label: "", label_ar: null })).toBe("translated:dispatch_ready");
+  expect(resolve({ key: "dispatch.ready", label: "Ready", label_ar: null })).toBe("Ready");
+});
 
 test("resolveCommandHref prefixes relative hrefs with the app base path", () => {
   expect(resolveCommandHref(asCommand("/settings/request"), "/portal"))
@@ -111,9 +124,9 @@ test("legacy target absence is compatible, but malformed explicit targets fail c
 });
 
 test("read authority distinguishes resource, unknown and legitimate non-resource commands", () => {
-  const registry = { resources: [{ key: "shipments", relation: "api.shipments", capability_read: "shipments.read" }] } as any;
+  const registry: UiReadRegistry = { resources: [{ key: "shipments", relation: "api.shipments", capability_read: "shipments.read" }] };
   const caps = new Set(["shipments.read"]);
-  const state = (schema_category: string | undefined, value: any = registry, capabilities = caps) =>
+  const state = (schema_category: string | undefined, value: UiReadRegistry | null = registry, capabilities = caps) =>
     resolveCommandReadState({ schema_category } as UiCommandDefinition, value, capabilities);
   expect(state(undefined, null)).toBe("allowed");
   expect(state("access_control_policy")).toBe("allowed");
