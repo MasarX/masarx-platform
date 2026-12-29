@@ -45,6 +45,7 @@ DECLARE
   v_platform uuid := gen_random_uuid();
   v_bank uuid := gen_random_uuid();
   v_claims jsonb;
+  v_bank_count integer;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Session Assurance Test', 'session-assurance-' || v_org);
@@ -96,7 +97,7 @@ BEGIN
   RETURN NEXT ok(public.user_has_permission_v1('finance.read'), 'fixture has the finance role');
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'finance session is denied before authenticator verification');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
     'finance access to the bank account is hidden before authenticator verification');
   RESET ROLE;
   SET LOCAL ROLE authenticated;
@@ -104,7 +105,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'aal1 finance session is denied before an RPC');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
     'restrictive policy hides the bank account from an aal1 finance session');
   RETURN NEXT ok(has_function_privilege('ui_rpc_executor',
     'request_guard.privileged_session_allowed_v1()', 'EXECUTE'),
@@ -118,7 +119,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal2"}')::text, true);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'aal2 finance session can reach an RPC');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 1::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 1,
     'aal2 preserves finance access to the bank account');
 
   PERFORM set_config('request.jwt.claim.sub', v_platform::text, true);
@@ -127,20 +128,28 @@ BEGIN
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'aal1 platform session is denied after activation');
   SET LOCAL ROLE ui_rpc_executor;
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,
+  SELECT count(*)::integer INTO v_bank_count
+  FROM public.bank_accounts
+  WHERE id = v_bank;
+  RESET ROLE;
+  RETURN NEXT is(v_bank_count, 0,
     'the UI executor cannot read the bank account for an aal1 platform session');
   PERFORM set_config('request.jwt.claims',
     jsonb_build_object('sub', v_platform, 'role', 'authenticated', 'aal', 'aal2')::text, true);
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 1::bigint,
-    'the UI executor reads the bank account after platform authenticator verification');
+  SET LOCAL ROLE ui_rpc_executor;
+  SELECT count(*)::integer INTO v_bank_count
+  FROM public.bank_accounts
+  WHERE id = v_bank;
   RESET ROLE;
+  RETURN NEXT is(v_bank_count, 1,
+    'the UI executor reads the bank account after platform authenticator verification');
   SET LOCAL ROLE authenticated;
 
   PERFORM set_config('request.jwt.claim.sub', v_viewer::text, true);
   PERFORM set_config('request.jwt.claims',
     jsonb_build_object('sub', v_viewer, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'unprivileged aal1 session can reach an RPC');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
     'ordinary row policies still hide the bank account from an unprivileged user');
 
   SET LOCAL ROLE service_role;
@@ -156,7 +165,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_finance::text, true);
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'turning enforcement off restores previous-release access');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 1::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 1,
     'rollback restores finance row visibility without DDL');
   RESET ROLE;
   DELETE FROM public.feature_flags WHERE name = 'privileged_session_assurance';

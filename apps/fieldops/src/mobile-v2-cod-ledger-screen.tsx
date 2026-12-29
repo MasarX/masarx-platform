@@ -344,7 +344,6 @@ export function MobileV2CodLedgerScreen(
         data={stops}
         renderItem={renderStop}
         keyExtractor={(item) => item.id}
-        getItemLayout={(_, index) => ({ length: 56, offset: 56 * index, index })}
         initialNumToRender={12}
         maxToRenderPerBatch={12}
         windowSize={9}

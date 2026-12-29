@@ -3316,6 +3316,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     fallback: MOBILE_V2_LOADER_DEFAULT_POLICY,
     enabled: isShowcase || roleIsLoader,
   });
+  const appliedLoaderPolicyRef =
+    React.useRef<typeof loaderPolicyQuery.data>(undefined);
+  React.useEffect(() => {
+    const resolvedPolicy = loaderPolicyQuery.data;
+    if (
+      resolvedPolicy === undefined ||
+      appliedLoaderPolicyRef.current === resolvedPolicy
+    )
+      return;
+    appliedLoaderPolicyRef.current = resolvedPolicy;
+    setLoaderMode(resolvedPolicy.defaultMode);
+  }, [loaderPolicyQuery.data]);
   const damageHoldPolicyQuery = useFieldopsPolicy({
     category: "mobile_damage_severity_policy",
     parse: parseMobileV2DamageHoldPolicy,

@@ -50,12 +50,26 @@ export function useImportRun() {
   const turn = React.useRef(0);
   const lock = React.useRef(false);
   const opened = React.useRef(false);
+  const requestAbort = React.useRef<AbortController | null>(null);
   const id = run?.id ?? null;
   const status = runStatus(run);
 
+  React.useEffect(() => {
+    const controller = new AbortController();
+    requestAbort.current = controller;
+    return () => {
+      controller.abort();
+      turn.current += 1;
+      if (requestAbort.current === controller) requestAbort.current = null;
+    };
+  }, []);
+
   const read = React.useCallback(
     async (runId: string) => {
-      const next = await ui.resourceImports.getRun({ runId });
+      const next = await ui.resourceImports.getRun(
+        { runId },
+        { signal: requestAbort.current?.signal },
+      );
       if (next?.id !== runId || !next.status)
         throw new Error("import run not confirmed");
       return next;
@@ -115,10 +129,13 @@ export function useImportRun() {
   const start = (runId: string, saveProfile?: Record<string, unknown>) =>
     act("start", async () => {
       try {
-        const answer = await ui.resourceImports.start({
-          run_id: runId,
-          ...(saveProfile ? { save_profile: saveProfile } : {}),
-        });
+        const answer = await ui.resourceImports.start(
+          {
+            run_id: runId,
+            ...(saveProfile ? { save_profile: saveProfile } : {}),
+          },
+          { signal: requestAbort.current?.signal },
+        );
         if (answer.run?.id !== runId || !answer.run.status)
           throw new Error("import run not confirmed");
         return {
@@ -135,10 +152,13 @@ export function useImportRun() {
 
   const cancel = (reason: string) =>
     act("cancel", async () => {
-      const answer = await ui.resourceImports.cancel({
-        runId: id as string,
-        reason,
-      });
+      const answer = await ui.resourceImports.cancel(
+        {
+          runId: id as string,
+          reason,
+        },
+        { signal: requestAbort.current?.signal },
+      );
       if (answer.run?.id !== id || !answer.run?.status)
         throw new Error("import run not confirmed");
       return answer.run;

@@ -105,6 +105,32 @@ describe("ShipmentUpload", () => {
     });
   });
 
+  test("aborts a pending preparation when the upload unmounts", async () => {
+    prepare.mockImplementation(() => new Promise(() => {}));
+    const view = await renderPortal(<ShipmentUpload />, {
+      scopeType: "sender",
+    });
+    pick();
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    const signal = (prepare.mock.calls[0][1] as { signal: AbortSignal }).signal;
+    expect(signal.aborted).toBe(false);
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  test("aborts a pending run read when the import screen unmounts", async () => {
+    window.history.replaceState(null, "", `/portal/imports/new?run=${RUN_1}`);
+    getRun.mockImplementation(() => new Promise(() => {}));
+    const view = await renderPortal(<ShipmentUpload />, {
+      scopeType: "sender",
+    });
+    await waitFor(() => expect(getRun).toHaveBeenCalledTimes(1));
+    const signal = (getRun.mock.calls[0][1] as { signal: AbortSignal }).signal;
+    expect(signal.aborted).toBe(false);
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
   test("a correction is checked again and only then can everything be created", async () => {
     prepare
       .mockResolvedValueOnce(oneBad)
@@ -138,7 +164,12 @@ describe("ShipmentUpload", () => {
     });
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
-    await waitFor(() => expect(start).toHaveBeenCalledWith({ run_id: RUN_2 }));
+    await waitFor(() =>
+      expect(start).toHaveBeenCalledWith(
+        { run_id: RUN_2 },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
     expect(
       await screen.findByText("Creating your shipments", { selector: "h2" }),
     ).toBeInTheDocument();
@@ -158,7 +189,12 @@ describe("ShipmentUpload", () => {
       await screen.findByRole("button", { name: "Create 2 shipments" }),
     );
 
-    await waitFor(() => expect(start).toHaveBeenCalledWith({ run_id: RUN_2 }));
+    await waitFor(() =>
+      expect(start).toHaveBeenCalledWith(
+        { run_id: RUN_2 },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
     expect((form(1).get("file") as File).size).toBeGreaterThan(0);
     expect(await screen.findByText("1 row was left out")).toBeInTheDocument();
   });
@@ -248,10 +284,13 @@ describe("ShipmentUpload", () => {
     fireEvent.change(reason, { target: { value: "wrong file" } });
     fireEvent.submit(reason.closest("form")!);
     await waitFor(() =>
-      expect(cancel).toHaveBeenCalledWith({
-        runId: RUN_1,
-        reason: "wrong file",
-      }),
+      expect(cancel).toHaveBeenCalledWith(
+        {
+          runId: RUN_1,
+          reason: "wrong file",
+        },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     );
     expect(
       await screen.findByText("The upload was stopped", { selector: "h2" }),

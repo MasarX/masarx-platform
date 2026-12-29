@@ -435,7 +435,9 @@
       "unknown": "The response was lost. Keep this request ID and check this same request again; do not start another invitation.",
       "failed": "The request was refused or could not be completed. No membership success is claimed. Check the same request or contact your administrator with its ID.",
       "emailDomainNotAllowed": "Your organization does not allow this email domain. An administrator can change that in Organization settings.",
+      "authRequired": "Sign in with an active tenant account to continue.",
       "forbidden": "An active tenant session with user-management permission is required.",
+      "unexpectedError": "Invitation options are temporarily unavailable. Try again later or contact your administrator.",
       "noOptions": "No invitation choices are available. Ask your tenant administrator to configure user types and roles, then return to users.",
       "noScopeOptions": "No clients or senders are available for this user type. Choose another user type or ask your tenant administrator to configure the required client or sender.",
       "requestId": "Request: {id}"

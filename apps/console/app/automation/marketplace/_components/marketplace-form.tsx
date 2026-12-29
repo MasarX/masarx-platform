@@ -4,7 +4,9 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { createUiClient } from "@masarx/api";
 import { Button, Input, Textarea, useToast } from "@masarx/ui/client";
-import { createUiTranslator, hasCapability, resolveCapabilitySet, resolveSafeHref } from "@masarx/ui";
+import { hasCapability, resolveCapabilitySet } from "../../../../../../packages/ui/src/capabilities";
+import { createUiTranslator } from "../../../../../../packages/ui/src/i18n";
+import { resolveSafeHref } from "../../../../../../packages/ui/src/url-guard";
 
 export type MarketplaceAccess = { userId: string; capabilities: string[]; scopeKey?: string };
 export type MarketplaceFormProps = { appBasePath: string; access: MarketplaceAccess };
