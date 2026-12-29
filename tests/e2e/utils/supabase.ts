@@ -52,6 +52,16 @@ function isTransientNetworkError(error: unknown, depth = 0): boolean {
   return !!cause && depth < 3 && isTransientNetworkError(cause, depth + 1);
 }
 
+function isTransientJwtClockSkewError(error: unknown, depth = 0): boolean {
+  const record = error && typeof error === "object"
+    ? (error as { cause?: unknown; message?: unknown })
+    : undefined;
+  const message = typeof record?.message === "string" ? record.message.trim() : "";
+  const code = getErrorCode(error);
+  if (message === "JWT issued at future" && (!code || code === "PGRST303")) return true;
+  return !!record?.cause && depth < 3 && isTransientJwtClockSkewError(record.cause, depth + 1);
+}
+
 function sleep(ms: number) {
   // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded authentication retries.
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -62,6 +72,7 @@ type RetryConfig = {
   baseDelayMs: number;
   maxDelayMs: number;
   label: string;
+  shouldRetry?: (error: unknown) => boolean;
 };
 
 type BrowserCookieOptions = {
@@ -87,7 +98,8 @@ async function withRetry<T>(fn: () => Promise<T>, config: RetryConfig): Promise<
       return await fn();
     } catch (error) {
       lastError = error;
-      const shouldRetry = attempt < config.attempts && isTransientNetworkError(error);
+      const shouldRetry = attempt < config.attempts &&
+        (config.shouldRetry?.(error) ?? isTransientNetworkError(error));
       if (!shouldRetry) throw error;
       const exponent = Math.min(attempt - 1, 6);
       const delayMs = Math.min(config.maxDelayMs, config.baseDelayMs * Math.pow(2, exponent));
@@ -232,14 +244,21 @@ export async function rpcWithRetry<T>(
   return withRetry(
     async () => {
       const result = await supabase.rpc<T>(fnName, args ?? undefined);
-      if (result.error && isTransientNetworkError(result.error)) {
+      if (result.error &&
+        (isTransientNetworkError(result.error) || isTransientJwtClockSkewError(result.error))) {
         const wrapped = new Error(`${label}: ${getErrorMessage(result.error)}`);
         (wrapped as any).cause = result.error;
         throw wrapped;
       }
       return { data: (result.data ?? null) as T | null, error: result.error ?? null };
     },
-    { attempts, baseDelayMs, maxDelayMs, label }
+    {
+      attempts,
+      baseDelayMs,
+      maxDelayMs,
+      label,
+      shouldRetry: error => isTransientNetworkError(error) || isTransientJwtClockSkewError(error),
+    }
   );
 }
 

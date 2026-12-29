@@ -80,8 +80,15 @@ function prepareStack(workdir) {
   for (let i = 0; i < functionConfig.length; i += 2) {
     if (!configuredSections.has(functionConfig[i])) sections.push(functionConfig[i], functionConfig[i + 1]);
   }
+  const ingressCorsSecret = 'PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS';
+  const edgeConfig = config.includes(`${ingressCorsSecret} =`)
+    ? config
+    : config.replace(
+      /^(\[edge_runtime\.secrets\]\r?\n)/m,
+      `$1${ingressCorsSecret} = "env(${ingressCorsSecret})"\n`
+    );
   fs.mkdirSync(target);
-  fs.writeFileSync(path.join(target, 'config.toml'), config
+  fs.writeFileSync(path.join(target, 'config.toml'), edgeConfig
     .replace(/^project_id\s*=.*$/m, 'project_id = "' + project + '"')
     .replace(/^(\[(?:studio|inbucket)\]\r?\n)enabled = true/mg, '$1enabled = false')
     .replace(/^(\[edge_runtime\]\r?\n)enabled = false/m, '$1enabled = true')
