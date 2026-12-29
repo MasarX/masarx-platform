@@ -49,6 +49,7 @@ function fetchContextWithTimeout<TUser, TContext>(
   timeoutMs: number,
 ) {
   return new Promise<TContext>((resolve, reject) => {
+    // eslint-disable-next-line no-restricted-syntax -- Bound each external fixture lookup.
     const timer = setTimeout(
       () => reject(new CapabilityLookupTimeoutError(timeoutMs)),
       timeoutMs,
