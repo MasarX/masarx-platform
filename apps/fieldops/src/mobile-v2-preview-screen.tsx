@@ -2187,6 +2187,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     fallback: {},
     requireResolved: true,
     enabled: isShowcase || roleIsDriver || roleIsLoader || roleIsRider,
+    // The active-role transition changes the policy query key even though
+    // scan_policy is tenant-scoped. Keep the last resolved policy visible
+    // while the rider-keyed read starts so the pickup action does not become
+    // transiently disabled between the role write and its policy readback.
+    query: { placeholderData: (previous) => previous },
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
   const scanPolicyScope = hashKey(fieldopsPolicyScope(mobileRpc));
