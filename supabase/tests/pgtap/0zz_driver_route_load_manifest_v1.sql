@@ -88,8 +88,8 @@ BEGIN
 
   v_result := api.ui_route_run_execution_manifest_v1(v_route);
   v_before := v_result->'scan_out';
-  RETURN NEXT ok(public.route_run_scan_out_reconciliation_v1(v_route) IS NOT NULL,
-    'assigned driver can call the guarded canonical route reconciliation function');
+  RETURN NEXT ok(api.route_run_scan_out_reconciliation_v1(v_route) IS NOT NULL,
+    'assigned driver can call the guarded route reconciliation API wrapper');
   RETURN NEXT is(jsonb_array_length(v_result#>'{load_manifest,parcels}'), 3, 'canonical route readback contains three real parcels');
   RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_result#>'{load_manifest,parcels}') p WHERE p->>'status' <> 'pending'), 'unscanned parcels default to pending, not driver-declared missing');
   RETURN NEXT is(v_result#>>'{scan_out,missing_stop_count}', '3', 'legacy unscanned stop aggregate is preserved');
@@ -138,13 +138,13 @@ BEGIN
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_other, 'role', 'authenticated')::text, true);
   RETURN NEXT throws_ok(format('SELECT api.ui_record_route_load_action_v1(%L::jsonb)', v_input || jsonb_build_object('actor_user_id', v_other)), '42501', format('route_run %s is not visible to the current actor', v_route), 'another driver cannot change the route');
   RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', NULL, 'an unassigned driver with an active membership at the warehouse cannot read its manifest');
-  RETURN NEXT throws_ok(format('SELECT public.route_run_scan_out_reconciliation_v1(%L::uuid)', v_route), '42501', NULL,
-    'an unassigned same-tenant driver cannot call the guarded canonical route reconciliation function');
+  RETURN NEXT throws_ok(format('SELECT api.route_run_scan_out_reconciliation_v1(%L::uuid)', v_route), '42501', NULL,
+    'an unassigned same-tenant driver cannot call the guarded route reconciliation API wrapper');
   PERFORM set_config('request.jwt.claim.sub', v_outside::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_outside, 'role', 'authenticated')::text, true);
   RETURN NEXT throws_ok(format('SELECT api.ui_route_run_execution_manifest_v1(%L::uuid)', v_route), '42501', format('route_run %s is outside the current organization', v_route), 'foreign organization cannot read parcel data');
-  RETURN NEXT throws_ok(format('SELECT public.route_run_scan_out_reconciliation_v1(%L::uuid)', v_route), '42501', NULL,
-    'a cross-tenant caller cannot call the guarded canonical route reconciliation function');
+  RETURN NEXT throws_ok(format('SELECT api.route_run_scan_out_reconciliation_v1(%L::uuid)', v_route), '42501', NULL,
+    'a cross-tenant caller cannot call the guarded route reconciliation API wrapper');
   RETURN NEXT throws_ok(format('SELECT api.ui_record_route_load_action_v1(%L::jsonb)', v_input || jsonb_build_object('actor_user_id', v_outside, 'organization_id', v_other_org)), '42501', format('route_run %s is outside the current organization', v_route), 'foreign organization cannot append loading actions');
   EXECUTE 'SET LOCAL ROLE postgres';
   PERFORM set_config('request.jwt.claim.sub', '', true);
@@ -153,8 +153,8 @@ BEGIN
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader, 'role', 'authenticated', 'organization_id', v_org)::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT ok(public.user_has_permission_v1('route_execution_manifest.read', v_org), 'loader provisioned from the warehouse template has the manifest permission');
-  RETURN NEXT ok(public.route_run_scan_out_reconciliation_v1(v_route) IS NOT NULL,
-    'warehouse operator with manifest read permission can call the guarded canonical route reconciliation function');
+  RETURN NEXT ok((api.ui_route_run_execution_manifest_v1(v_route)->'scan_out') IS NOT NULL,
+    'warehouse operator with manifest read permission retains route reconciliation readback through the manifest API');
   RETURN NEXT is(api.ui_route_run_execution_manifest_v1(v_route)->>'manifest_hash', v_result->>'manifest_hash', 'loader can read the canonical manifest at their warehouse');
   RETURN NEXT is(
     (SELECT p->>'status' FROM jsonb_array_elements(api.ui_route_run_execution_manifest_v1(v_route)#>'{load_manifest,parcels}') p
@@ -311,8 +311,8 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', v_dispatch::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_dispatch, 'role', 'authenticated')::text, true);
-  RETURN NEXT ok(public.route_run_scan_out_reconciliation_v1(v_route) IS NOT NULL,
-    'tenant operator with route visibility can call the guarded canonical route reconciliation function');
+  RETURN NEXT ok(api.route_run_scan_out_reconciliation_v1(v_route) IS NOT NULL,
+    'tenant operator with route visibility can call the guarded route reconciliation API wrapper');
   RETURN NEXT is(api.ui_route_run_execution_manifest_v1(v_route)->>'route_run_id', v_route::text, 'dispatch operator reads the manifest RPC in a read-only transaction');
   RETURN NEXT is((SELECT route_execution_manifest->>'route_run_id' FROM api.route_runs WHERE id = v_route), v_route::text, 'dispatch operator reads the route view manifest in a read-only transaction');
 
