@@ -19,9 +19,16 @@ export const disputeHref = (id: string) => `/finance/disputes?focus=${encodeURIC
 export function useMarketplaceTenantCurrency(): string {
   const { scope, currentTenantId, isPlatformUser } = useIdentity();
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
-  const resolution = useResolveSettings('tenant_currency', tenantId ? { tenant: { id: tenantId, rank: 2 }, organization_id: tenantId } : undefined, { enabled: !isPlatformUser() && Boolean(tenantId) });
+  const resolution = useResolveSettings(
+    'tenant_currency',
+    tenantId ? { tenant: { id: tenantId, rank: 2 }, organization_id: tenantId } : undefined,
+    { enabled: !isPlatformUser() && Boolean(tenantId) },
+  );
   const value = resolution.data?.value;
-  const code = value && typeof value === 'object' && !Array.isArray(value) ? (value as { iso_code?: unknown }).iso_code : null;
+  const code =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as { iso_code?: unknown }).iso_code
+      : null;
   return typeof code === 'string' && /^[A-Z]{3}$/i.test(code.trim()) ? code.trim().toUpperCase() : '';
 }
 

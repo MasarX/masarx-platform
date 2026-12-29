@@ -16,7 +16,14 @@ import {
 import { ActionDialog, bar, Field } from '../_marketplace/parts';
 import { parseNumber } from '../_marketplace/records';
 import { agreedPrice, isolate, isOpenDispute, record, records, text } from './model';
-import { Hint, LoadState, Section, useContractNames, useMarketplaceTenantCurrency, useRefusalText } from './parts';
+import {
+  Hint,
+  LoadState,
+  Section,
+  useContractNames,
+  useMarketplaceTenantCurrency,
+  useRefusalText,
+} from './parts';
 
 /** The contract runs and none of its work is finished yet. */
 const isRunning = (room: Json): boolean =>

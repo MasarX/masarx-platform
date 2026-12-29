@@ -31,7 +31,9 @@ export function agreedPrice(room: Json, fallbackCurrency = ''): Price | null {
   if (!Number.isFinite(amount)) return null;
   return {
     amount,
-    currency: String(first(pricing.currency, award.currency, terms.currency, details.currency) ?? fallbackCurrency),
+    currency: String(
+      first(pricing.currency, award.currency, terms.currency, details.currency) ?? fallbackCurrency,
+    ),
     basis: text(pricing.rate_basis),
   };
 }
@@ -62,7 +64,11 @@ export function paymentState(work: Json, contract: Json, disputes: Json[]): Paym
 }
 
 /** The amount already recorded for this work, or the agreed one while nothing is recorded. */
-export function workAmount(work: Json, room: Json, fallbackCurrency = ''): { amount: number; currency: string } | null {
+export function workAmount(
+  work: Json,
+  room: Json,
+  fallbackCurrency = '',
+): { amount: number; currency: string } | null {
   const settled = settlementOf(work);
   const amount = Number(settled.amount ?? NaN);
   return Number.isFinite(amount) && text(settled.currency)
