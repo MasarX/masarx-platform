@@ -702,14 +702,18 @@ test.describe('warehouse parcel load confirmation', () => {
       const api = (token: string, rpcName: string, data: object) => page.request.post(
         `${apiOrigin()}/rest/v1/rpc/${rpcName}`, {
           data,
-          headers: { apikey: apiKey, Authorization: `Bearer ${token}`, 'Content-Profile': 'api' },
+          headers: {
+            apikey: apiKey, Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json', 'Accept-Profile': 'api', 'Content-Profile': 'api',
+          },
           maxRedirects: 0,
         },
       );
       const manifest = async () => {
         const response = await api(loaderToken, 'ui_route_run_execution_manifest_v1', { p_route_run_id: driver.routeRunId });
-        expect(response.ok(), 'warehouse manifest read succeeded').toBe(true);
-        return response.json();
+        const body = await response.text();
+        expect(response.ok(), `warehouse manifest read failed (${response.status()}): ${body}`).toBe(true);
+        return JSON.parse(body);
       };
       const scan = (barcode: string) => ({
         organization_id: organizationId, branch_id: branchId, route_run_id: driver.routeRunId,
