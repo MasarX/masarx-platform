@@ -2842,7 +2842,7 @@ export function ReviewQueueModule() {
                           >
                             {a.shortcut ? (
                               <kbd className="kbd" style={{ marginInlineStart: 0 }}>
-                                {a.shortcut}
+                                <bdi>{a.shortcut}</bdi>
                               </kbd>
                             ) : null}
                             <span>{a.label}</span>

@@ -204,6 +204,7 @@ export const ar: CatalogShape<typeof en> = {
     },
     error: { title: 'حدث خطأ', hint: 'لم يكتمل الطلب. حاول مرة أخرى أو راجع رقم التتبّع.' },
     deferredLoadErrorHint: 'تعذّر تحميل هذا القسم. أعد المحاولة أو حدّث الصفحة.',
+    genericActionError: 'تعذّر إكمال الإجراء. حاول مرة أخرى أو تواصل مع المسؤول.',
   },
   route: {
     redirectTitle: 'جارٍ فتح مساحة عمل Console V2',

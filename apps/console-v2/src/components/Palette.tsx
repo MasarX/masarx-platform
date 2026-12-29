@@ -23,6 +23,7 @@ import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from
 import * as Dialog from '@radix-ui/react-dialog';
 import { Command, useCommandState } from 'cmdk';
 import { Icon } from './Icon';
+import { Kbd } from './Kbd';
 import { useI18n } from '../lib/i18n';
 
 export interface PaletteItem {
@@ -163,7 +164,7 @@ export function Palette<T extends PaletteItem = PaletteItem>({
                   value={query}
                   onValueChange={setQuery}
                 />
-                {showChrome ? <span className="kbd">esc</span> : null}{/* i18n-literal-ok key cap */}
+                {showChrome ? <Kbd>esc</Kbd> : null}{/* i18n-literal-ok key cap */}
               </div>
               <Command.List className="palette__list">
                 <Command.Empty

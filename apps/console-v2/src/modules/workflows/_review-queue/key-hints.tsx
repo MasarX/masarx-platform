@@ -32,10 +32,10 @@ export function KeyHints() {
     >
       {HINTS.map((hint) => (
         <span key={hint.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <bdi dir="ltr" style={{ display: 'inline-flex', gap: 3 }}>
+          <bdi style={{ display: 'inline-flex', gap: 3 }}>
             {hint.keys.map((key) => (
               <kbd key={key} className="kbd">
-                {key}
+                <bdi>{key}</bdi>
               </kbd>
             ))}
           </bdi>

@@ -222,6 +222,13 @@
         "shortfall": "تحصيل مسجل — نقص",
         "overcollection": "تحصيل مسجل — زيادة"
       },
+      "entryStatuses": {
+        "pending": "قيد الانتظار",
+        "matched": "مطابق",
+        "short": "نقص",
+        "excess": "زيادة",
+        "missing": "مفقود"
+      },
       "filters": {
         "id": "معرّف الشحنة",
         "client_id": "معرّف العميل",

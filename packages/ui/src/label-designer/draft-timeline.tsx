@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { getCachedDateTimeFormatter } from "../intl-cache";
 import { useLabelDesignerLocale, useLabelDesignerTranslator } from "./i18n";
 import type { DraftRow } from "./types";
 import { draftStatusName } from "./utils";
@@ -12,16 +13,17 @@ type DraftTimelineProps = {
   testIdPrefix?: string;
 };
 
-function formatDate(value: string | null): string {
+function formatDate(value: string | null, locale: string): string {
   if (!value) return "";
   try {
     const date = new Date(value);
-    return date.toLocaleString(undefined, {
+    if (Number.isNaN(date.getTime())) return value;
+    return getCachedDateTimeFormatter(locale, {
       month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
-    });
+    }).format(date);
   } catch {
     return value;
   }
@@ -68,7 +70,7 @@ export function DraftTimeline({
           <button
             key={draft.id}
             type="button"
-            className={`group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+            className={`group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-start transition-colors ${
               isSelected ? "bg-ui-accent-soft" : "hover:bg-ui-highlight"
             }`}
             onClick={() => onSelect(draft.id)}
@@ -93,7 +95,7 @@ export function DraftTimeline({
                 </span>
               </div>
               {date ? (
-                <p className="text-xs text-ui-muted">{formatDate(date)}</p>
+                <p className="text-xs text-ui-muted">{formatDate(date, locale)}</p>
               ) : null}
             </div>
           </button>
