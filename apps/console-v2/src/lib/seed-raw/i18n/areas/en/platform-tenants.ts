@@ -115,6 +115,9 @@ const messages = {
     label: 'Support access',
     text: 'Support access to {name} until {time}',
     end: 'End',
+    tenantText: 'MasarX support is currently accessing {name}. You can end this access immediately.',
+    supportTeam: 'the support team',
+    revoke: 'End support access',
   },
   organizationGuard: {
     suspendedTitle: 'Your organization is suspended',

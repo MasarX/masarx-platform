@@ -38,12 +38,21 @@ export interface SupportSession extends Record<string, unknown> {
   reason: string;
   /** False for a visit that may only look. */
   allow_changes: boolean;
+  requested_resource_scopes?: string[];
   started_at: string;
   expires_at: string;
   ended_at: string | null;
   ended_by_name: string | null;
   status: 'active' | 'ended' | 'expired';
   can_end: boolean;
+}
+
+export interface TenantSupportAlert {
+  active: boolean;
+  session_id?: string;
+  staff_name?: string;
+  reason?: string;
+  expires_at?: string;
 }
 
 export interface TenantHistoryEntry {
@@ -289,6 +298,14 @@ export function ui_platform_tenants_v1(): Promise<{ generated_at: string; tenant
       tenants: demo().tenants.map((row) => ({ ...row, support_session_active: active.has(row.id) })),
     };
   });
+}
+
+export function ui_tenant_support_alert_v1(): Promise<TenantSupportAlert> {
+  return callOrSeed('ui_tenant_support_alert_v1', undefined, () => ({ active: false }));
+}
+
+export function support_access_revoke_v1(organizationId: string): Promise<{ ok: boolean; sessions_ended: number }> {
+  return callOrSeed('support_access_revoke_v1', { p_organization_id: organizationId }, () => ({ ok: true, sessions_ended: 0 }));
 }
 
 export function ui_platform_tenant_detail_v1(organizationId: string): Promise<TenantDetail> {

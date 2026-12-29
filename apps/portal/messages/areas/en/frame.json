@@ -153,5 +153,11 @@
   },
   "language": {
     "other": "العربية"
+  },
+  "supportAccess": {
+    "text": "Support access is active for {staff}. Reason: {reason}.",
+    "supportTeam": "the support team",
+    "reason": "support request",
+    "revoke": "End support access"
   }
 }
