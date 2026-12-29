@@ -61,7 +61,7 @@ function PlanEditor({
     name_ar: plan?.name_ar ?? '',
     description_en: plan?.description_en ?? '',
     description_ar: plan?.description_ar ?? '',
-    currency: version?.currency ?? 'SAR',
+    currency: version?.currency ?? '',
     price_month: textOf(version?.price_month),
     price_year: textOf(version?.price_year),
     trial_days: String(version?.trial_days ?? 0),
@@ -629,7 +629,7 @@ export function PlansModule() {
       label: t('unpaid'),
       type: 'number',
       align: 'right',
-      render: (_raw, row) => (row.unpaid > 0 ? fmtCurrency(row.unpaid, row.currency ?? 'SAR') : '—'),
+      render: (_raw, row) => (row.unpaid > 0 ? fmtCurrency(row.unpaid, row.currency ?? undefined) : '—'),
     },
   ];
   const planColumns: Array<DataTableColumn<AdminPlan>> = [

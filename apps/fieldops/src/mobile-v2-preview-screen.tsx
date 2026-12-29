@@ -529,6 +529,7 @@ import {
   useFieldopsRouteRpc,
   useFieldopsSettlementsRpc,
   useFieldopsTenantCurrency,
+  useFieldopsTenantTimeZone,
   useFieldopsSignCashDropMutation,
   useFieldopsSortationRpc,
   useFieldopsStopDetailRpc,
@@ -2079,6 +2080,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     enabled: activeTabId === "mobile-hub-pickup" || activeTabId === "mobile-settlements" ||
       activeTabId === "mobile-rider-today",
   });
+  const tenantTimeZone = useFieldopsTenantTimeZone({
+    enabled: !isShowcase && (activeTabId === "mobile-route" || activeTabId === "mobile-pod"),
+  });
   const riderTodayRpc = useFieldopsRiderTodayRpc({ fallback: MOBILE_V2_PREVIEW_RIDER_TODAY, enabled: isShowcase || roleIsRider });
   const liveRiderToday = riderTodayRpc.data ?? EMPTY_MOBILE_V2_RIDER_TODAY;
   const supervisorQueueRpc = useFieldopsSupervisorQueueRpc({
@@ -3343,15 +3347,21 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const damageHoldPolicy = damageHoldPolicyQuery.data ?? MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY;
   const mapPolicy = mapPolicyQuery.data ?? (isShowcase ? DEFAULT_MOBILE_MAP_POLICY : null);
   const reschedulePolicy = reschedulePolicyQuery.data ?? MOBILE_V2_RESCHEDULE_DEFAULT_POLICY;
+  const effectiveReschedulePolicy = React.useMemo(
+    () => reschedulePolicy.timeZone
+      ? reschedulePolicy
+      : Object.freeze({ ...reschedulePolicy, timeZone: tenantTimeZone ?? "" }),
+    [reschedulePolicy, tenantTimeZone],
+  );
   const rescheduleWindows = React.useMemo(
     () =>
       isShowcase
         ? MOBILE_V2_PREVIEW_RESCHEDULE_WINDOWS
         : buildMobileV2RescheduleWindows({
-            policy: reschedulePolicy,
+            policy: effectiveReschedulePolicy,
             currentWindow: liveStop.window,
           }),
-    [isShowcase, liveStop.window, reschedulePolicy],
+    [effectiveReschedulePolicy, isShowcase, liveStop.window],
   );
   const loaderSessionContext = loaderPolicy.sessionContext;
   const handleStartLoaderSession = React.useCallback((): void => {
@@ -3847,7 +3857,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         const readback = buildMobileV2RescheduleReadback({
           write,
           window: selectedWindow,
-          timeZone: reschedulePolicy.timeZone,
+          timeZone: effectiveReschedulePolicy.timeZone,
           note: note.length > 0 ? note : null,
           submittedAt,
         });
@@ -3860,7 +3870,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             routeRpc.refetch(),
             tasksRpc.refetch(),
           ]);
-          if (!mobileV2StopDetailMatchesRescheduleWindow(stopReadback.data ?? null, selectedWindow, reschedulePolicy.timeZone)) {
+          if (!mobileV2StopDetailMatchesRescheduleWindow(stopReadback.data ?? null, selectedWindow, effectiveReschedulePolicy.timeZone)) {
             throw new Error("Reschedule saved, but confirmation did not match yet.");
           }
         }

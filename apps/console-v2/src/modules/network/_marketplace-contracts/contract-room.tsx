@@ -28,6 +28,7 @@ import {
   Row,
   Section,
   settlementHref,
+  useMarketplaceTenantCurrency,
   useContractNames,
 } from './parts';
 import { ContractActions, PendingChange } from './contract-actions';
@@ -55,11 +56,12 @@ function useTermWord() {
 
 function Terms({ room }: { room: Json }) {
   const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const names = useContractNames(room);
   const word = useTermWord();
   const contract = record(room.contract);
   const terms: Json = { ...record(record(room.offer).terms), ...record(contract.terms) };
-  const price = agreedPrice(room);
+  const price = agreedPrice(room, tenantCurrency);
   const amount = price ? fmtCurrency(price.amount, price.currency) : t('marketplaceContracts.noAmount');
   const serviceDay = text(record(record(room.request).request_details).service_date);
   const ended = text(contract.status) === 'terminated';
@@ -133,6 +135,7 @@ function Milestones({ room }: { room: Json }) {
 
 function RoomBody({ room }: { room: Json }) {
   const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const go = useConsoleNavigator();
   const names = useContractNames(room);
   const contract = record(room.contract);
@@ -155,7 +158,7 @@ function RoomBody({ room }: { room: Json }) {
         {packages.length === 0 ? <Hint>{t('marketplaceContracts.packages.empty')}</Hint> : null}
         {packages.map((work) => {
           const state = paymentState(work, contract, disputes);
-          const price = workAmount(work, room);
+          const price = workAmount(work, room, tenantCurrency);
           return (
             <Row
               key={text(work.id)}

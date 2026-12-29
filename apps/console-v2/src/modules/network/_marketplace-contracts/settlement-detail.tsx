@@ -26,6 +26,7 @@ import {
   Row,
   Section,
   useContractNames,
+  useMarketplaceTenantCurrency,
 } from './parts';
 import { SettleAction } from './settle-action';
 
@@ -51,13 +52,14 @@ export function SettlementDetail({
 
 function DetailBody({ room, workspace }: { room: Json; workspace: Json }) {
   const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const go = useConsoleNavigator();
   const names = useContractNames(room);
   const contract = record(workspace.contract);
   const work = record(workspace.work_package);
   const disputes = records(room.disputes);
   const state = paymentState(work, contract, disputes);
-  const price = workAmount(work, room);
+  const price = workAmount(work, room, tenantCurrency);
   const reason = text(reversalOf(work).reason);
   const blocking = state === 'disputed' ? disputes.find(isOpenDispute) : undefined;
   const entries = ownEntries(workspace, names.ownOrgId, names.seesBoth, text(work.id));

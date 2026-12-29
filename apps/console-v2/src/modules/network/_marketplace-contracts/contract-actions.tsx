@@ -16,7 +16,7 @@ import {
 import { ActionDialog, bar, Field } from '../_marketplace/parts';
 import { parseNumber } from '../_marketplace/records';
 import { agreedPrice, isolate, isOpenDispute, record, records, text } from './model';
-import { Hint, LoadState, Section, useContractNames, useRefusalText } from './parts';
+import { Hint, LoadState, Section, useContractNames, useMarketplaceTenantCurrency, useRefusalText } from './parts';
 
 /** The contract runs and none of its work is finished yet. */
 const isRunning = (room: Json): boolean =>
@@ -123,9 +123,10 @@ export function EndContractDialog({ contractId, onClose }: { contractId: string;
 
 function ChangeForm({ room, onClose }: { room: Json; onClose: () => void }) {
   const { t, fmtNumber } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const refusalText = useRefusalText();
   const propose = useProposeContractChange();
-  const price = agreedPrice(room);
+  const price = agreedPrice(room, tenantCurrency);
   const before = text(record(record(room.contract).terms).notes);
   const [amount, setAmount] = useState(price ? String(price.amount) : '');
   const [notes, setNotes] = useState(before);
@@ -267,6 +268,7 @@ export function ContractActions({ room }: { room: Json }) {
 /** A change that waits for an answer: the other company agrees or declines, the one that asked takes it back. */
 export function PendingChange({ room }: { room: Json }) {
   const { t, fmtCurrency } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const refusalText = useRefusalText();
   const names = useContractNames(room);
   const respond = useRespondContractChange();
@@ -275,7 +277,7 @@ export function PendingChange({ room }: { room: Json }) {
   if (!text(change.id) || !isRunning(room)) return null;
 
   const mine = change.proposed_by_organization_id === names.ownOrgId;
-  const price = agreedPrice(room);
+  const price = agreedPrice(room, tenantCurrency);
   const asker =
     change.proposed_by_organization_id === contract.supplier_organization_id ? names.partner : names.customer;
   const answer = (decision: 'approve' | 'reject' | 'withdraw') =>
@@ -304,7 +306,7 @@ export function PendingChange({ room }: { room: Json }) {
           <span>
             {fill(t(`marketplaceContracts.change.${price ? 'price' : 'priceNew'}`), {
               from: price ? isolate(fmtCurrency(price.amount, price.currency)) : '',
-              to: isolate(fmtCurrency(Number(change.amount), price?.currency ?? 'SAR')),
+              to: isolate(fmtCurrency(Number(change.amount), price?.currency || tenantCurrency)),
             })}
           </span>
         )}

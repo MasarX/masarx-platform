@@ -69,9 +69,9 @@ function sampleValueForMapping(mappingKey: string, referenceSeed: string): unkno
   if (key.includes('short_code')) return 'RRRA1234';
   if (key.includes('postal')) return '12212';
   if (key.includes('country')) return 'SA';
-  if (key.includes('province') || key.includes('region')) return 'Riyadh';
-  if (key.includes('district')) return key.includes('origin') ? 'Al Malaz' : 'Al Olaya';
-  if (key.includes('city')) return 'Riyadh';
+  if (key.includes('province') || key.includes('region')) return 'Sample Province';
+  if (key.includes('district')) return key.includes('origin') ? 'Sample Origin District' : 'Sample Destination District';
+  if (key.includes('city')) return 'Sample City';
   if (key.includes('line2')) return key.includes('origin') ? 'Dock 2' : 'Unit 12';
   if (key.includes('line1') || key.includes('raw')) {
     return key.includes('origin') ? 'API Gateway Origin Warehouse' : 'API Gateway Destination Tower';

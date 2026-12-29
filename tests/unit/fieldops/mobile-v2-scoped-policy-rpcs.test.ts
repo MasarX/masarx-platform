@@ -9,6 +9,7 @@ import {
   useFieldopsIncidentTypesRpc,
   useFieldopsPolicy,
   useFieldopsTenantCurrency,
+  useFieldopsTenantTimeZone,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 
 const policyContext = { organization_id: "fixture-tenant" };
@@ -49,6 +50,22 @@ test.each([
   await waitFor(() => expect(result.current.data).toEqual(value));
   expect(schema).toHaveBeenCalledWith("api");
   expect(rpc.mock.calls).toEqual([[resolver, { p_context: policyContext }]]);
+});
+
+describe("the organization's configured timezone", () => {
+  test.each([
+    [{ iana: "Europe/London" }, "Europe/London"],
+    [{ iana: " America/New_York " }, "America/New_York"],
+    [{ iana: "Not/AZone" }, null],
+    [{}, null],
+  ])("%j reads as %s", async (value, expected) => {
+    const { rpc, schema, wrapper } = policyClient(value);
+    const { result } = renderHook(() => useFieldopsTenantTimeZone({ enabled: true }), { wrapper });
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+    await waitFor(() => expect(result.current).toBe(expected));
+    expect(schema).toHaveBeenCalledWith("api");
+    expect(rpc.mock.calls).toEqual([["resolve_console_settings_v1", { p_category: "tenant_default_timezone", p_context: {} }]]);
+  });
 });
 
 test("incident types read and parse the scoped incident policy", async () => {
