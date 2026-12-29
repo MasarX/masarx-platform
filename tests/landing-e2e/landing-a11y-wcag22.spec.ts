@@ -69,7 +69,7 @@ async function assertDevFormNoticeContrast(page: import("@playwright/test").Page
   }).then((notices) => {
     for (const notice of notices) {
       if (notice.ratio < 4.5) {
-        throw new Error(`${notice.id || ".dev-form-notice"} on ${route} has ${notice.ratio.toFixed(2)}:1 contrast`);
+        throw new Error(`${notice.id || ".dev-form-notice"} on ${page.url()} has ${notice.ratio.toFixed(2)}:1 contrast`);
       }
     }
     return notices;
