@@ -109,3 +109,12 @@ for (const [path, title, detail] of [
     await expect(page.getByRole('dialog', { name: detail })).toBeVisible();
   });
 }
+
+test('Audit Explorer keeps both support identities and authorization visible', async ({ page }) => {
+  await gotoSurface(page, '/insights/audit?range=all');
+  await page.getByText('Support visit', { exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Audit entry' });
+  await expect(drawer.getByText('Maha Al-Qahtani', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('Rashed Al-Otaibi', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('Support session', { exact: true })).toBeVisible();
+});

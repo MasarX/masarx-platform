@@ -30,6 +30,10 @@ export function AuditEntry({
   const facts: Array<[string, string | null]> = [
     ['when', fmtDateTime(event.created_at)],
     ['who', words.actor(event)],
+    ['onBehalfOf', event.on_behalf_of_name || event.on_behalf_of_user_id],
+    ['authorization', t(`insightsAudit.authorization.${event.authorization_mode ?? 'direct'}`)],
+    ['allowChanges', event.authorization_mode === 'support_session' ? (event.allow_changes ? text('allowed') : text('readOnly')) : null],
+    ['supportSession', event.support_session_id],
     ['app', words.app(event) || null],
     ['area', words.area(event.category)],
     ['organization', showOrganization ? event.organization_id : null],

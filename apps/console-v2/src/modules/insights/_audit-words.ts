@@ -116,6 +116,11 @@ export function auditCsv(rows: AuditEvent[]): string {
     'id',
     'seq',
     'hash',
+    'on_behalf_of_user_id',
+    'on_behalf_of_name',
+    'support_session_id',
+    'authorization_mode',
+    'allow_changes',
   ] as const;
   // The mark at the start makes Excel read Arabic correctly.
   return `\uFEFF${[columns.join(','), ...rows.map((row) => columns.map((key) => csvCell(row[key])).join(','))].join('\r\n')}`;
