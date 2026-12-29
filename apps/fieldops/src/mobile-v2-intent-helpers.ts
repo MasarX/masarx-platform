@@ -15,13 +15,24 @@
 // `tel:` / `wa.me` / maps URLs.
 
 /**
+ * Normalize a phone string while retaining a valid E.164 leading `+`.
+ * Returns null when the input has no usable digits or has an invalid `+`.
+ */
+function normalizeMobileV2Phone(phone: string | null | undefined): string | null {
+  if (typeof phone !== "string") return null;
+  const normalized = phone.replace(/[^0-9+]/g, "");
+  if (!/^\+?[0-9]+$/.test(normalized)) return null;
+  return normalized;
+}
+
+/**
  * Strip a phone string down to the `wa.me` digit form (E.164 without
  * the leading `+`). Returns null when no digits remain.
  */
 export function normalizeMobileV2PhoneDigits(phone: string | null | undefined): string | null {
-  if (typeof phone !== "string") return null;
-  const digits = phone.replace(/[^0-9+]/g, "").replace(/^\+/, "");
-  return digits.length > 0 ? digits : null;
+  const normalized = normalizeMobileV2Phone(phone);
+  if (normalized === null) return null;
+  return normalized.replace(/^\+/, "");
 }
 
 /**
@@ -30,8 +41,8 @@ export function normalizeMobileV2PhoneDigits(phone: string | null | undefined): 
  * launching a broken intent.
  */
 export function buildMobileV2TelUrl(phone: string | null | undefined): string | null {
-  const digits = normalizeMobileV2PhoneDigits(phone);
-  return digits === null ? null : `tel:${digits}`;
+  const normalized = normalizeMobileV2Phone(phone);
+  return normalized === null ? null : `tel:${normalized}`;
 }
 
 /**

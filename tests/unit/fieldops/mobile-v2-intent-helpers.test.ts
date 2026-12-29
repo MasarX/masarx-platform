@@ -32,7 +32,7 @@ describe("normalizeMobileV2PhoneDigits", () => {
 describe("buildMobileV2TelUrl", () => {
   test("builds a tel: URL from a formatted phone", () => {
     expect(buildMobileV2TelUrl("+966 55 ••• 0012".replace(/•/g, "0"))).toBe(
-      "tel:966550000012",
+      "tel:+966550000012",
     );
   });
 
