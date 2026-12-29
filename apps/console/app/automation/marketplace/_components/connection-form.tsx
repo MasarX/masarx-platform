@@ -3,7 +3,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
 import { Button, Checkbox, Input } from "@masarx/ui/client";
-import { resolveSafeHref } from "@masarx/ui";
+import { resolveSafeHref } from "../../../../../../packages/ui/src/url-guard";
 import { Choice, Field, MarketplaceCancel, MarketplaceFeedback, jsonObject, marketplaceHref, readBack, requireResult, text, useMarketplaceAction, type MarketplaceFormProps } from "./marketplace-form";
 
 type Props = MarketplaceFormProps & { defaultConnectionId?: string | null; defaultOwnerScopeType?: string | null; defaultOwnerScopeId?: string | null; defaultProviderId?: string | null; defaultProviderKey?: string | null; defaultName?: string | null; defaultAuthType?: string | null; defaultSecretStorageMode?: string | null; defaultStatus?: string | null; defaultRuntimeAuthConfigId?: string | null; defaultExpiresAt?: string | null; defaultLastTestedAt?: string | null; defaultLastRotatedAt?: string | null; defaultRevokedAt?: string | null; defaultOauthConfigured?: boolean };
