@@ -73,23 +73,35 @@ function throwIfAborted(signal?: AbortSignal) {
   throw error;
 }
 
-function sleep(ms: number, signal?: AbortSignal) {
+function waitForRetryDelay(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     throwIfAborted(signal);
-    const timeout = setTimeout(() => {
+    const timeoutSignal = AbortSignal.timeout(ms);
+    let settled = false;
+    const cleanup = () => {
+      timeoutSignal.removeEventListener("abort", onTimeout);
       signal?.removeEventListener("abort", onAbort);
+    };
+    const onTimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve();
-    }, ms);
+    };
     const onAbort = () => {
-      clearTimeout(timeout);
-      signal?.removeEventListener("abort", onAbort);
+      if (settled) return;
+      settled = true;
+      cleanup();
       try {
         throwIfAborted(signal);
       } catch (error) {
         reject(error);
       }
     };
+    timeoutSignal.addEventListener("abort", onTimeout, { once: true });
     signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    else if (timeoutSignal.aborted) onTimeout();
   });
 }
 
@@ -132,7 +144,7 @@ async function withRetry<T>(fn: () => Promise<T>, config: RetryConfig): Promise<
       const exponent = Math.min(attempt - 1, 6);
       const delayMs = Math.min(config.maxDelayMs, config.baseDelayMs * Math.pow(2, exponent));
       const jitterMs = Math.floor(Math.random() * 250);
-      await sleep(delayMs + jitterMs, config.signal);
+      await waitForRetryDelay(delayMs + jitterMs, config.signal);
     }
   }
 
