@@ -5320,6 +5320,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         onSuccess: (envelope) => {
           setActiveRole(envelope.activeRole);
           props.onActiveRoleChange?.(envelope.activeRole);
+          // A successful role write is an authoritative active-role readback.
+          // Mark the shared gate settled immediately so role-scoped queries
+          // can refetch in the same render cycle as the selected role.
+          props.onActiveRoleResolved?.(true);
           void activeRoleQuery.refetch();
           void navigationRpc.refetch();
           void tasksRpc.refetch();
