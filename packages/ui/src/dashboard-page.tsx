@@ -15,7 +15,7 @@ import { Badge } from "./badge";
 import { Button } from "./button";
 import { CopyFieldButton } from "./detail/copy-field-button";
 import { fetchCommandRegistry } from "./command-registry";
-import { resolveCommandHref } from "./command-utils";
+import { createCommandLabelResolver, resolveCommandHref } from "./command-utils";
 import { buildContextHealthChecks } from "./context-health";
 import {
   buildDashboardCommandCenterLanes,
@@ -32,7 +32,7 @@ import {
 } from "./dashboard-utils";
 import { resolveShipmentReporting } from "./dashboard-shipment-reporting";
 import { ContextNotice } from "./context-notice";
-import { createUiTranslator, localizeNavigation, resolveRowDisplayText, resolveUiLocale } from "./i18n";
+import { createUiTranslator, localizeNavigation, resolveUiLocale } from "./i18n";
 import { getCachedNumberFormatter } from "./intl-cache";
 import type { AbstractIntlMessages } from "next-intl";
 import { buildTestId } from "./test-ids";
@@ -256,8 +256,10 @@ function buildActionCards(
   capabilities: Set<string>,
   readRegistry: UiReadRegistry | null,
   locale?: string,
-  commandLabel?: (key: string, fallback: string) => string,
+  resolveCommandLabel?: (command: UiCommandDefinition) => string,
 ): ActionCard[] {
+  const sortLocale = resolveUiLocale(locale);
+  const labelOf = resolveCommandLabel ?? createCommandLabelResolver({ locale: sortLocale });
   return commands
     .map((command) => {
       const href = resolveDashboardCommandHref(command, appBasePath, appKey);
@@ -267,7 +269,7 @@ function buildActionCards(
         commandResourceReadAllowed(command, readRegistry, capabilities);
       return {
         key: command.key,
-        label: commandLabel?.(command.key, resolveRowDisplayText(command.label ?? command.key, command.label_ar, locale)) ?? resolveRowDisplayText(command.label ?? command.key, command.label_ar, locale),
+        label: labelOf(command),
         description: command.description ?? null,
         href,
         allowed,
@@ -277,7 +279,8 @@ function buildActionCards(
     .sort(
       (a, b) =>
         Number(b.allowed) - Number(a.allowed) ||
-        a.label.localeCompare(b.label),
+        a.label.localeCompare(b.label, sortLocale) ||
+        a.key.localeCompare(b.key, "en"),
     );
 }
 
@@ -334,7 +337,7 @@ export async function DashboardPage({
   onboarding,
 }: DashboardPageProps) {
   const t = createUiTranslator("ui.dashboard", { locale, messages });
-  const commandLabelT = createUiTranslator("ui.dashboard.commandLabels", { locale, messages });
+  const resolveCommandLabel = createCommandLabelResolver({ locale, messages });
   // The configured app name is English; the catalog names each app in the page's language (#2600).
   const title = t("title", {
     appLabel: t.has(`appLabels.${appKey}`) ? t(`appLabels.${appKey}`) : appLabel,
@@ -451,12 +454,7 @@ export async function DashboardPage({
     capabilities,
     readRegistry,
     locale,
-    (key, fallback) => {
-      const normalizedKey = key.replace(/\./g, "_");
-      return normalizedKey && commandLabelT.has(normalizedKey)
-        ? commandLabelT(normalizedKey)
-        : fallback;
-    },
+    resolveCommandLabel,
   ).slice(0, dashboardConfig.maxActions);
   const registryCount = Array.isArray(readRegistry?.resources)
     ? readRegistry!.resources.length

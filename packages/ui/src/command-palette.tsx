@@ -3,11 +3,15 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { UiCommandDefinition } from "@masarx/api";
-import { getPublicConfig } from "@masarx/config";
 import { Input } from "./input";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, resolveUiLocale } from "./i18n";
 import { Modal, ModalContent, ModalDescription, ModalHeader, ModalTitle } from "./modal";
-import { resolveCommandHrefForRouter, resolveCommandReadState, formatCommandBackendReference } from "./command-utils";
+import {
+  createCommandLabelResolver,
+  resolveCommandHrefForRouter,
+  resolveCommandReadState,
+  formatCommandBackendReference,
+} from "./command-utils";
 import { useCommandRegistry } from "./command-registry-client";
 import { useReadRegistry } from "./read-registry-client";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -93,9 +97,6 @@ const selectionRequiresContext = (command: UiCommandDefinition) => {
   return true;
 };
 
-const resolveCommandLabel = (command: UiCommandDefinition) =>
-  resolveRowDisplayText(command.label?.trim() || command.key, command.label_ar, getPublicConfig().locale);
-
 export function CommandPalette({
   organizationId,
   userId,
@@ -112,7 +113,15 @@ export function CommandPalette({
   capabilities,
   shortcut,
 }: CommandPaletteProps) {
-  const t = createUiTranslator("ui.commandPalette");
+  const resolvedLocale = resolveUiLocale();
+  const t = React.useMemo(
+    () => createUiTranslator("ui.commandPalette", { locale: resolvedLocale }),
+    [resolvedLocale],
+  );
+  const resolveCommandLabel = React.useMemo(
+    () => createCommandLabelResolver({ locale: resolvedLocale }),
+    [resolvedLocale],
+  );
   const router = useRouter();
   const safeBasePath = React.useMemo(
     () => resolveSafeAppBasePath(appBasePath ?? ""),
@@ -221,8 +230,12 @@ export function CommandPalette({
           disabledReason,
         } satisfies CommandPaletteItem;
       })
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }, [appBasePath, appKey, capabilitySet, commandRegistry, commandError, isLoading, readRegistry, readError, t]);
+      .sort(
+        (a, b) =>
+          a.label.localeCompare(b.label, resolvedLocale) ||
+          a.id.localeCompare(b.id, "en"),
+      );
+  }, [appBasePath, appKey, capabilitySet, commandRegistry, commandError, isLoading, readRegistry, readError, resolveCommandLabel, resolvedLocale, t]);
 
   const filterItems = React.useCallback(
     (items: CommandPaletteItem[]) => {

@@ -626,3 +626,53 @@ test("Arabic command palette localizes registry labels and capability reason", (
     else process.env.NEXT_PUBLIC_LOCALE = originalLocale;
   }
 });
+
+test("Arabic command palette resolves dotted command keys from shared commandLabels catalog", () => {
+  const originalLocale = process.env.NEXT_PUBLIC_LOCALE;
+  process.env.NEXT_PUBLIC_LOCALE = "ar";
+  try {
+    mockUseCommandRegistry.mockReturnValue({
+      data: [
+        { key: "route_runs.assign", label: "Assign run", route_targets: { console: { path: "/operate/dispatch" } } },
+        { key: "route_runs.confirm_departure", label: "Confirm departure", route_targets: { console: { path: "/operate/dispatch" } } },
+        { key: "warehouse_transfers.dispatch", label: "Dispatch transfer", route_targets: { console: { path: "/platform/warehouse" } } },
+        { key: "shipments.edit", label: "Edit shipment", route_targets: { console: { path: "/console/resources/shipments" } } },
+        { key: "route_plans.solve_sequence", label: "Optimize sequence", route_targets: { console: { path: "/operate/route-plans" } } },
+        { key: "route_plans.publish", label: "Publish execution pack", route_targets: { console: { path: "/operate/route-plans" } } },
+        { key: "route_stops.reassign", label: "Reassign stops", route_targets: { console: { path: "/operate/dispatch" } } },
+        { key: "route_plans.rebalance", label: "Rebalance route plan", route_targets: { console: { path: "/operate/route-plans" } } },
+      ],
+      error: null,
+      isLoading: false,
+    });
+    const view = render(
+      <CommandPalette
+        open
+        onOpenChange={jest.fn()}
+        appKey="console"
+        appBasePath="/console"
+        navigationSections={[]}
+        favorites={[]}
+        recents={[]}
+        onRecordRecent={jest.fn()}
+        capabilities={["*"]}
+      />
+    );
+    for (const label of [
+      "إسناد التشغيل",
+      "تأكيد المغادرة",
+      "ترحيل التحويل",
+      "تعديل الشحنة",
+      "تحسين تسلسل المسار",
+      "نشر حزمة التنفيذ",
+      "إعادة إسناد المحطات",
+      "إعادة موازنة خطة المسار",
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    view.unmount();
+  } finally {
+    if (originalLocale === undefined) delete process.env.NEXT_PUBLIC_LOCALE;
+    else process.env.NEXT_PUBLIC_LOCALE = originalLocale;
+  }
+});

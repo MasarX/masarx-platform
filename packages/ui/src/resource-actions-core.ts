@@ -5,11 +5,11 @@ import {
   type UiReadResource,
 } from "@masarx/api";
 import { getUiDefaults } from "@masarx/config";
-import { resolveCommandHref } from "./command-utils";
+import { createCommandLabelResolver, resolveCommandHref } from "./command-utils";
 import type { BulkActionDefinition } from "./bulk-actions";
 import type { TranslateFn } from "./table/types";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
-import { resolveRowDisplayText } from "./i18n";
+import { resolveUiLocale } from "./i18n";
 import { resolveSafeHref } from "./url-guard";
 import { formatCapabilityDenied } from "./utils";
 
@@ -63,9 +63,6 @@ const resolveCreateActionHref = (
 
 const resolveCreateCapability = (resource: UiReadResource | null | undefined) =>
   resource?.create?.capability?.trim() || null;
-
-const resolveLabel = (command: UiCommandDefinition, locale?: string) =>
-  resolveRowDisplayText(command.label?.trim() || command.key, command.label_ar, locale);
 
 const resolveExecutionType = (
   command: UiCommandDefinition,
@@ -152,6 +149,8 @@ export const resolveResourceBulkActions = ({
     });
   }
 
+  const sortLocale = resolveUiLocale(locale);
+  const resolveLabel = createCommandLabelResolver({ locale: sortLocale });
   const commandActions: Array<
     BulkActionDefinition & { __sort: { priority: number; label: string } }
   > = [];
@@ -182,7 +181,7 @@ export const resolveResourceBulkActions = ({
     const disabledReason = capabilityMissing
       ? formatCapabilityDenied(capability ?? null, t("disabled.missingPermission"), locale)
       : baseDisabledReason;
-    const label = resolveLabel(command, locale);
+    const label = resolveLabel(command);
     commandActions.push({
       key: command.key,
       label,
@@ -204,7 +203,10 @@ export const resolveResourceBulkActions = ({
     if (a.__sort.priority !== b.__sort.priority) {
       return a.__sort.priority - b.__sort.priority;
     }
-    return a.__sort.label.localeCompare(b.__sort.label);
+    return (
+      a.__sort.label.localeCompare(b.__sort.label, sortLocale) ||
+      a.key.localeCompare(b.key, "en")
+    );
   });
   const commandActionsResolved = commandActions.map(
     ({ __sort, ...action }) => action

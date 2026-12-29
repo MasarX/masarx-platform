@@ -319,7 +319,7 @@ export function Combobox({
                 e.stopPropagation();
                 clearAll();
               }}
-              className="inline-flex h-5 w-5 items-center justify-center rounded text-ui-muted hover:text-ui-ink"
+              className="inline-flex h-6 w-6 min-h-[24px] min-w-[24px] items-center justify-center rounded text-ui-muted hover:text-ui-ink"
               aria-label={text("clearAria")}
             >
               <svg

@@ -557,3 +557,47 @@ test.each([undefined, "access_control_policy"])("keeps legitimate non-resource c
   renderWithIntl(element as React.ReactElement);
   expect(screen.getByRole("link", { name: "Open request" })).toHaveAttribute("href", "/console/settings/request");
 });
+
+test("command catalog localizes dotted command keys in Arabic via shared commandLabels catalog", async () => {
+  fetchCommandRegistry.mockResolvedValue({
+    commands: [
+      { key: "route_runs.assign", label: "Assign run", route_targets: { console: { path: "/operate/dispatch" } } },
+      { key: "route_runs.confirm_departure", label: "Confirm departure", route_targets: { console: { path: "/operate/dispatch" } } },
+      { key: "warehouse_transfers.dispatch", label: "Dispatch transfer", route_targets: { console: { path: "/platform/warehouse" } } },
+      { key: "shipments.edit", label: "Edit shipment", route_targets: { console: { path: "/console/resources/shipments" } } },
+      { key: "route_plans.solve_sequence", label: "Optimize sequence", route_targets: { console: { path: "/operate/route-plans" } } },
+      { key: "route_plans.publish", label: "Publish execution pack", route_targets: { console: { path: "/operate/route-plans" } } },
+      { key: "route_stops.reassign", label: "Reassign stops", route_targets: { console: { path: "/operate/dispatch" } } },
+      { key: "route_plans.rebalance", label: "Rebalance route plan", route_targets: { console: { path: "/operate/route-plans" } } },
+    ],
+    error: null,
+  });
+  const { createUiServerClient } = jest.requireMock("@masarx/api/server");
+  createUiServerClient.mockReturnValue({
+    me: jest.fn().mockResolvedValue({ capabilities: ["*"] }),
+    readRegistry: jest.fn().mockResolvedValue({ resources: [] }),
+  });
+
+  const element = await CommandCatalogPage({
+    appKey: "console",
+    appLabel: "Console",
+    testIdPrefix: "console-commands",
+    appBasePath: "/console",
+    locale: "ar",
+  });
+
+  renderWithIntl(element as React.ReactElement, { locale: "ar" });
+
+  for (const label of [
+    "إسناد التشغيل",
+    "تأكيد المغادرة",
+    "ترحيل التحويل",
+    "تعديل الشحنة",
+    "تحسين تسلسل المسار",
+    "نشر حزمة التنفيذ",
+    "إعادة إسناد المحطات",
+    "إعادة موازنة خطة المسار",
+  ]) {
+    expect(screen.getByText(label)).toBeInTheDocument();
+  }
+});
