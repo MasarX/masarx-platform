@@ -17,11 +17,8 @@ import {
   parseMobileV2NavigationPayload,
   resolveMobileV2NavigationIcon,
 } from "../../../apps/fieldops/src/mobile-v2-navigation";
-import {
-  MobileV2PickupsScreen,
-  resolveMobileV2PickupDisplayRef,
-  type MobileV2Pickup,
-} from "../../../apps/fieldops/src/mobile-v2-pickups-screen";
+import { MobileV2PickupsScreen, resolveMobileV2PickupDisplayRef, type MobileV2Pickup } from "../../../apps/fieldops/src/mobile-v2-pickups-screen";
+import { MobileV2PodHandoverCard, MobileV2PodHandoverSheet } from "../../../apps/fieldops/src/mobile-v2-pod-handover-card";
 import { MobileV2ProfileScreen } from "../../../apps/fieldops/src/mobile-v2-profile-screen";
 import { MobileV2ReturnsScreen } from "../../../apps/fieldops/src/mobile-v2-returns-screen";
 import { MobileV2RoleSelectScreen } from "../../../apps/fieldops/src/mobile-v2-role-select-screen";
@@ -620,4 +617,65 @@ describe("P1-6 & P2-4: Label in Name, Sign-in branding casing, and Stop Detail D
     );
     assertLabelInNameOnLabeledControls(profileView.container);
   });
+});
+
+describe("Residual #2: POD handover card Label in Name and sheet radio ARIA semantics", () => {
+  const modes = [
+    { value: "recipient", label: "Handing to the recipient", description: "The customer takes it" },
+    { value: "reception", label: "Front desk", description: "Left with reception" },
+  ] as const;
+
+  test.each(["en-SA", "ar-SA"] as const)(
+    "MobileV2PodHandoverCard exposes natural accessible name including the visible right action label (%s)",
+    (locale) => {
+      const strings = locale === "ar-SA" ? AR_STRINGS : EN_STRINGS;
+      for (const selected of ["recipient", null] as const) {
+        cleanup();
+        const { container } = renderWithLocale(
+          locale,
+          React.createElement(MobileV2PodHandoverCard, {
+            theme,
+            strings,
+            modes,
+            selected,
+            loading: false,
+            offline: false,
+            onOpen: jest.fn(),
+          }),
+        );
+        const row = screen.getByTestId("mobile-v2-pod-handover");
+        const expectedAction = selected === null ? strings.pod.handoverChoose : strings.pod.handoverChange;
+        expect(row.getAttribute("aria-label")).toBeNull();
+        expect(screen.getByRole("button", { name: new RegExp(expectedAction) })).toBe(row);
+        assertLabelInNameOnLabeledControls(container);
+      }
+    },
+  );
+
+  test.each(["en-SA", "ar-SA"] as const)(
+    "MobileV2PodHandoverSheet radios emit aria-checked without aria-selected and satisfy Label in Name (%s)",
+    (locale) => {
+      const strings = locale === "ar-SA" ? AR_STRINGS : EN_STRINGS;
+      const { container } = renderWithLocale(
+        locale,
+        React.createElement(MobileV2PodHandoverSheet, {
+          theme,
+          strings,
+          visible: true,
+          modes,
+          selected: "recipient",
+          stepsFor: () => ["photo", "otp"],
+          methodName: (m) => m,
+          onSelect: jest.fn(),
+          onClose: jest.fn(),
+        }),
+      );
+      const radios = screen.getAllByRole("radio");
+      expect(radios).toHaveLength(2);
+      expect(radios[0]?.getAttribute("aria-checked")).toBe("true");
+      expect(radios[1]?.getAttribute("aria-checked")).toBe("false");
+      expect(container.querySelectorAll("[aria-selected]")).toHaveLength(0);
+      assertLabelInNameOnLabeledControls(container);
+    },
+  );
 });

@@ -64,28 +64,35 @@ export function MobileV2PodHandoverCard(props: {
       </FxCard>
     );
   }
+  const rowTitle = current?.label ?? pod.handoverTitle;
+  const rowSub = current?.description ?? (current === undefined ? pod.handoverGate : undefined);
+  const actionLabel = current === undefined ? pod.handoverChoose : pod.handoverChange;
   return (
     <FxListCard theme={t}>
-      <FxListRow
-        theme={t}
-        lead={<FxIconTile theme={t} icon={modeIcon(props.selected ?? "")} tone="accent" />}
-        title={current?.label ?? pod.handoverTitle}
-        sub={current?.description ?? (current === undefined ? pod.handoverGate : undefined)}
-        onPress={props.onOpen}
+      <Pressable
         testID="mobile-v2-pod-handover"
-        right={
-          <Text
-            style={{
-              color: t.accent,
-              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-            }}
-          >
-            {current === undefined ? pod.handoverChoose : pod.handoverChange}
-          </Text>
-        }
-      />
+        onPress={props.onOpen}
+        accessibilityRole="button"
+      >
+        <FxListRow
+          theme={t}
+          lead={<FxIconTile theme={t} icon={modeIcon(props.selected ?? "")} tone="accent" />}
+          title={rowTitle}
+          sub={rowSub}
+          right={
+            <Text
+              style={{
+                color: t.accent,
+                fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+              }}
+            >
+              {actionLabel}
+            </Text>
+          }
+        />
+      </Pressable>
     </FxListCard>
   );
 }
@@ -142,9 +149,7 @@ export function MobileV2PodHandoverSheet(props: {
                   key={mode.value}
                   onPress={() => setDraft(mode.value)}
                   accessibilityRole="radio"
-                  accessibilityLabel={mode.label}
-                  accessibilityHint={mode.description}
-                  accessibilityState={{ selected: on, checked: on }}
+                  accessibilityState={{ checked: on }}
                   aria-checked={on}
                 >
                   <FxListRow
