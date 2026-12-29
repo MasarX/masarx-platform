@@ -294,6 +294,18 @@ describe("pickup scan wiring", () => {
     expect(screen).toMatch(/const picked = "picked" in outcome && typeof outcome\.picked === "number" \? outcome\.picked : null;/);
     expect(screen).toMatch(/strings\.pickupDetail\.scanPicked\s*\.replace\("\{picked\}", \(\) => formatMobileV2Number\(picked, ctx\.locale\)\)/);
   });
+
+  test("role selection refreshes pickups when the selected role key is unchanged", () => {
+    const roleSwitchStart = screen.indexOf("setActiveRoleMutation.mutate(nextRole");
+    const roleSwitchEnd = screen.indexOf("  React.useEffect(() => {", roleSwitchStart);
+    expect(roleSwitchStart).toBeGreaterThanOrEqual(0);
+    expect(roleSwitchEnd).toBeGreaterThan(roleSwitchStart);
+    expect(screen.slice(roleSwitchStart, roleSwitchEnd)).toContain("void pickupsRpc.refetch();");
+  });
+
+  test("rider role resolves scan policy so pickup continuation can open the scanner", () => {
+    expect(screen).toContain("enabled: isShowcase || roleIsDriver || roleIsLoader || roleIsRider,");
+  });
 });
 
 describe("pickup scan copy", () => {
