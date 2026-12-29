@@ -174,6 +174,57 @@ describe("resolveUserByCapability", () => {
     });
   });
 
+  test("starts the next probe after a full-capability wave and returns its denial", async () => {
+    const users: FixtureUser[] = [
+      { email: "admin-one@example.invalid" },
+      { email: "admin-two@example.invalid" },
+      { email: "admin-three@example.invalid" },
+      { email: "admin-four@example.invalid" },
+      { email: "reader@example.invalid" },
+    ];
+    const pending = new Map<
+      string,
+      { resolve: (value: { me: { capabilities: string[] } }) => void }
+    >();
+    const started: string[] = [];
+
+    const resultPromise = resolveUserByCapability({
+      users,
+      capability: "settings.request",
+      wantsCapability: false,
+      maxConcurrent: 2,
+      fetchContext: (user) => {
+        started.push(user.email);
+        return new Promise((resolve) => {
+          pending.set(user.email, { resolve });
+        });
+      },
+    });
+    await Promise.resolve();
+    expect(started).toEqual([users[0]!.email, users[1]!.email]);
+
+    pending.get(users[0]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+    pending.get(users[1]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(started).toEqual(users.slice(0, 4).map((user) => user.email));
+
+    pending.get(users[2]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+    pending.get(users[3]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(started).toEqual(users.map((user) => user.email));
+    pending.get(users[4]!.email)!.resolve({ me: { capabilities: [] } });
+
+    await expect(resultPromise).resolves.toMatchObject({ user: users[4] });
+  });
+
   test("times out a hung earlier fixture before selecting a later match", async () => {
     jest.useFakeTimers();
     try {

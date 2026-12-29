@@ -62,9 +62,35 @@ function isTransientJwtClockSkewError(error: unknown, depth = 0): boolean {
   return !!record?.cause && depth < 3 && isTransientJwtClockSkewError(record.cause, depth + 1);
 }
 
-function sleep(ms: number) {
-  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded authentication retries.
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function throwIfAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return;
+  if (typeof signal.throwIfAborted === "function") {
+    signal.throwIfAborted();
+    return;
+  }
+  const error = new Error("The Supabase lookup was aborted.");
+  error.name = "AbortError";
+  throw error;
+}
+
+function sleep(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    throwIfAborted(signal);
+    const timeout = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", onAbort);
+      try {
+        throwIfAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 type RetryConfig = {
@@ -72,6 +98,7 @@ type RetryConfig = {
   baseDelayMs: number;
   maxDelayMs: number;
   label: string;
+  signal?: AbortSignal;
   shouldRetry?: (error: unknown) => boolean;
 };
 
@@ -94,6 +121,7 @@ async function withRetry<T>(fn: () => Promise<T>, config: RetryConfig): Promise<
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= config.attempts; attempt += 1) {
+    throwIfAborted(config.signal);
     try {
       return await fn();
     } catch (error) {
@@ -104,8 +132,7 @@ async function withRetry<T>(fn: () => Promise<T>, config: RetryConfig): Promise<
       const exponent = Math.min(attempt - 1, 6);
       const delayMs = Math.min(config.maxDelayMs, config.baseDelayMs * Math.pow(2, exponent));
       const jitterMs = Math.floor(Math.random() * 250);
-      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded authentication retries.
-      await sleep(delayMs + jitterMs);
+      await sleep(delayMs + jitterMs, config.signal);
     }
   }
 
@@ -159,6 +186,7 @@ export async function createAuthedSupabaseClient(params: {
       baseDelayMs,
       maxDelayMs,
       label: `signIn:${label}`,
+      signal: params.signal,
     }
   );
 }
@@ -241,7 +269,7 @@ export async function rpcWithRetry<T>(
   supabase: SupabaseClient,
   fnName: string,
   args?: Record<string, unknown> | null,
-  options?: { label?: string }
+  options?: { label?: string; signal?: AbortSignal }
 ): Promise<{ data: T | null; error: unknown }> {
   const attempts = parsePositiveInt(process.env.E2E_SUPABASE_RPC_ATTEMPTS, 3);
   const baseDelayMs = parsePositiveInt(process.env.E2E_SUPABASE_RPC_DELAY_MS, 500);
@@ -264,6 +292,7 @@ export async function rpcWithRetry<T>(
       baseDelayMs,
       maxDelayMs,
       label,
+      signal: options?.signal,
       shouldRetry: error => isTransientNetworkError(error) || isTransientJwtClockSkewError(error),
     }
   );
@@ -271,7 +300,7 @@ export async function rpcWithRetry<T>(
 
 export async function signOutSupabaseClient(
   supabase: SupabaseClient,
-  options?: { label?: string }
+  options?: { label?: string; signal?: AbortSignal }
 ) {
   const attempts = parsePositiveInt(process.env.E2E_SUPABASE_SIGNOUT_ATTEMPTS, 2);
   const baseDelayMs = parsePositiveInt(process.env.E2E_SUPABASE_SIGNOUT_DELAY_MS, 350);
@@ -288,7 +317,7 @@ export async function signOutSupabaseClient(
           throw wrapped;
         }
       },
-      { attempts, baseDelayMs, maxDelayMs, label }
+      { attempts, baseDelayMs, maxDelayMs, label, signal: options?.signal }
     );
   } catch {
     // Best-effort cleanup. Avoid flaking suites on sign-out connectivity.

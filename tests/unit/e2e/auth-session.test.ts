@@ -152,6 +152,22 @@ describe("Supabase E2E bounded transient retries", () => {
     expect(rpc).toHaveBeenCalledTimes(3);
   });
 
+  test("stops a transient retry backoff when the lookup is aborted", async () => {
+    const controller = new AbortController();
+    const error = new AuthRetryableFetchError("{}", 503);
+    const rpc = jest.fn().mockRejectedValue(error);
+    const result = rpcWithRetry(
+      { rpc } as unknown as Parameters<typeof rpcWithRetry>[0],
+      "unit_lookup",
+      null,
+      { signal: controller.signal },
+    );
+    await Promise.resolve();
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   test.each([400, 403])("does not retry credentials or permission failures (%s)", async (status) => {
     const error = new AuthApiError("Access denied", status, "invalid_credentials");
     const rpc = jest.fn().mockRejectedValue(error);
