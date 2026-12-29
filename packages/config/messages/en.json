@@ -1385,11 +1385,11 @@
         "portal": "Portal"
       },
       "commandLabels": {
-        "route_runs.assign": "Assign run",
-        "route_runs.confirm_departure": "Confirm departure",
-        "warehouse_transfers.dispatch": "Dispatch transfer",
-        "shipments.edit": "Edit shipment",
-        "workflow.bindings": "Bindings & triggers"
+        "route_runs_assign": "Assign run",
+        "route_runs_confirm_departure": "Confirm departure",
+        "warehouse_transfers_dispatch": "Dispatch transfer",
+        "shipments_edit": "Edit shipment",
+        "workflow_bindings": "Bindings & triggers"
       },
       "subtitle": "Overview of your operations and workspace activity.",
       "sections": {

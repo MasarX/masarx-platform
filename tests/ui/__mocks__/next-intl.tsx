@@ -13,6 +13,28 @@ type IntlContextValue = {
 };
 
 const IntlContext = React.createContext<IntlContextValue | null>(null);
+const validatedMessageCatalogs = new WeakSet<object>();
+
+function assertNoDottedMessageKeys(messages: Messages | undefined) {
+  if (!messages || typeof messages !== "object") return;
+  if (validatedMessageCatalogs.has(messages)) return;
+  const dotted: string[] = [];
+  const walk = (node: unknown, prefix: string) => {
+    if (!node || typeof node !== "object" || Array.isArray(node)) return;
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      const next = prefix ? `${prefix} > ${key}` : key;
+      if (key.includes(".")) dotted.push(next);
+      walk(value, next);
+    }
+  };
+  walk(messages, "");
+  if (dotted.length > 0) {
+    throw new Error(
+      `INVALID_KEY: Message keys can not contain a period: ${dotted.join(", ")}`
+    );
+  }
+  validatedMessageCatalogs.add(messages);
+}
 
 function resolveMessageValue(
   messages: Messages,
@@ -40,6 +62,7 @@ function createShimTranslator(
   locale: string,
   namespace?: string
 ) {
+  assertNoDottedMessageKeys(messages);
   const pathOf = (key: string) => (namespace ? `${namespace}.${key}` : key);
   const lookup = (key: string) =>
     messages ? resolveMessageValue(messages, pathOf(key)) : undefined;
@@ -60,6 +83,7 @@ export function NextIntlClientProvider({
   locale: string;
   messages: Messages;
 }) {
+  assertNoDottedMessageKeys(messages);
   return (
     <IntlContext.Provider value={{ locale, messages }}>
       {children}
