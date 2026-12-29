@@ -140,6 +140,34 @@ describe("shared Next page props boundary", () => {
     expect(render).not.toHaveBeenCalled();
   });
 
+  test("root layout reuses an explicit loadViewContext loader when provided", async () => {
+    const loadViewContext = jest.fn(async () => ({
+      ...(await loadContext()),
+      me: null,
+      navigation: { app: null, sections: [] },
+      contextError: null,
+      hasSession: false,
+      accessToken: null,
+      sessionUserId: null,
+      safeBasePath: null,
+      scopeRequestHref: null,
+      scopeRequestId: null,
+      signOutHref: null,
+      signOutRequestId: null,
+      uiDefaults: jest.requireActual("@masarx/config").getUiDefaults(),
+      landingHref: null,
+    }));
+    const Layout = createRootLayout({
+      frame: DefaultAppFrame,
+      appKey: "console",
+      appBasePath: "",
+      loadMessages: async () => ({}),
+      loadViewContext,
+    });
+    await Layout({ children: <main>Page content</main> });
+    expect(loadViewContext).toHaveBeenCalledTimes(1);
+  });
+
   test("keeps missing configuration and rejected route values fail-closed", async () => {
     const render = jest.fn(() => null);
     const Missing = createConfigGuardedPage({

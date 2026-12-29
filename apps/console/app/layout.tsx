@@ -8,6 +8,7 @@ import {
 import { DefaultAppFrame } from "../../shared/app-default-frame";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
+import { getConsoleAppContext } from "./app-context";
 import "@masarx/ui/fonts";
 import "./globals.css";
 
@@ -26,6 +27,7 @@ const RootLayout = createRootLayout({
   appKey: "console",
   appBasePath,
   loadMessages,
+  loadViewContext: getConsoleAppContext,
   testIdPrefix: "console",
   frame: DefaultAppFrame,
 });

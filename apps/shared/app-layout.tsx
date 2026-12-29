@@ -372,6 +372,7 @@ type RootLayoutParams = {
   appBasePath: string;
   loadMessages: LoadMessages;
   readLocale?: ReadLocale;
+  loadViewContext?: () => Promise<AppContext | AppViewContextWithConfig>;
   testIdPrefix?: string;
   authMode?: AppAuthMode;
   frame: AppFrame;
@@ -385,6 +386,7 @@ export function createRootLayout({
   appBasePath,
   loadMessages,
   readLocale,
+  loadViewContext,
   testIdPrefix = appKey,
   authMode = "required",
   frame: Frame,
@@ -398,12 +400,14 @@ export function createRootLayout({
   }: {
     children: React.ReactNode;
   }) {
-    const context = await createAppViewContext({
-      appKey,
-      appBasePath,
-      loadMessages,
-      readLocale,
-    });
+    const context = loadViewContext
+      ? await loadViewContext()
+      : await createAppViewContext({
+          appKey,
+          appBasePath,
+          loadMessages,
+          readLocale,
+        });
 
     if (!context.config) {
       const errorMessage =

@@ -86,6 +86,20 @@ describe("smoke-route-shards", () => {
       }),
     ).rejects.toThrow("route failed");
   });
+
+  test("balances large Console route and registry sweeps across shards with zero loss", () => {
+    const routes = Array.from({ length: 867 }, (_, index) => `/console/route-${index}`);
+    const routeShards = partitionRoutesIntoShards(routes, 12);
+    expect(routeShards).toHaveLength(12);
+    expect(Math.max(...routeShards.map((s) => s.length)) - Math.min(...routeShards.map((s) => s.length))).toBeLessThanOrEqual(1);
+    expect(new Set(routeShards.flat()).size).toBe(routes.length);
+
+    const resources = Array.from({ length: 244 }, (_, index) => `resource_${index}`);
+    const registryShards = partitionRoutesIntoShards(resources, 16);
+    expect(registryShards).toHaveLength(16);
+    expect(Math.max(...registryShards.map((s) => s.length)) - Math.min(...registryShards.map((s) => s.length))).toBeLessThanOrEqual(1);
+    expect(new Set(registryShards.flat()).size).toBe(resources.length);
+  });
 });
 
 describe("waitForWorkflowTestRunOutcome", () => {
