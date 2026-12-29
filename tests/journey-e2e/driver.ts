@@ -63,7 +63,8 @@ export async function deliverShipment(page: Page, { baseURL, language, driver, t
   await assignedStop.click();
   await button(stop.startDelivery).click();
   await page.getByTestId('mobile-v2-pod-handover').click();
-  await page.getByRole('radio', { name: pod.modeRecipient, exact: true }).click();
+  const recipientModeName = [pod.modeRecipient, pod.modeRecipientSub].filter(Boolean).join(', ');
+  await page.getByRole('radio', { name: recipientModeName, exact: true }).click();
   await button(pod.handoverUse).click();
   await button(pod.confirmAllParcels).click();
   await next(pod.methodPhoto).click();

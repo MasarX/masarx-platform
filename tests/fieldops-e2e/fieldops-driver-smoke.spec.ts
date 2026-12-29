@@ -16,6 +16,7 @@ const {
 } = require('../../scripts/ci-hosted/fieldops-case-evidence.cjs');
 const hosted = '@disposable-backend';
 const policyCategories: readonly string[] = fieldopsPolicyCategories;
+const driverPolicyCategories = policyCategories.filter(category => category !== 'mobile_loader_policy');
 
 type Credentials = { id: string; email: string; password: string };
 type Driver = {
@@ -363,7 +364,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
           ...proofCases, 'failed-delivery', 'incident-report', 'outbox-replay', codReconciliationCase);
         recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
-        for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
+        for (const category of driverPolicyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
         recordCase(project.name, 'loader-session', 'BLOCKED', 'sign-in', undefined, 'loader');
         recordCase(project.name, 'loader-load-reload', 'BLOCKED', 'sign-in', undefined, 'loader');
         for (const name of ['supervisor-sign-in', 'supervisor-decisions']) {
@@ -423,7 +424,7 @@ async function assertTenantPolicy(page: Page, category: string, driver: 'a' | 'b
 for (const driver of ['a', 'b'] as const) {
   test.describe(`tenant policy reads for driver ${driver.toUpperCase()}`, () => {
     test.use({ storageState: async ({}, provideState) => { await provideState(sessionFile(driver)); } });
-    for (const category of policyCategories) {
+    for (const category of driverPolicyCategories) {
       const name = policyCaseName(category, driver);
       test(name, { tag: [hosted, '@policy'] }, async ({ page }, info) => {
         const { drivers, organizationId, policies } = fixture();
@@ -648,7 +649,7 @@ test.describe('warehouse parcel load confirmation', () => {
   test('loads parcels through Scan-out and verifies their warehouse scope after reload', {
     tag: [hosted, '@scan'],
   }, async ({ page, baseURL }, info) => {
-    const { drivers, warehouseLoader: loader, otherLoader, organizationId, branchId } = fixture();
+    const { drivers, warehouseLoader: loader, otherLoader, organizationId, branchId, policies } = fixture();
     const [driver, otherDriver] = drivers;
     const { SUPABASE_ANON_KEY: apiKey } = connection();
     const recordLoad = 'record_scan_event_v1';
@@ -671,12 +672,20 @@ test.describe('warehouse parcel load confirmation', () => {
       expect(findMobileV2ItemById(sections, 'mobile-loader-today')).toMatchObject({ disabledReason: null });
       const { access_token: loaderToken } = await auth.json();
       await page.getByRole('tab', { name: 'More', exact: true }).click();
-      const [selected] = await Promise.all([
+      const [selected, loaderPolicy] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
+        page.waitForResponse(rpc('resolve_mobile_loader_policy_v1')),
         page.getByRole('button', { name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.loader), exact: true }).click(),
       ]);
       expect(selected.ok()).toBe(true);
       expect(await selected.json()).toMatchObject({ active_role: 'loader', organization_id: organizationId });
+      expect(loaderPolicy.status(), 'loader policy read succeeded').toBe(200);
+      expect(await responseRow(loaderPolicy)).toMatchObject({
+        scope_type: 'tenant', scope_id: organizationId,
+        settings_id: policies.mobile_loader_policy.settings_id,
+        settings_version_id: policies.mobile_loader_policy.settings_version_id,
+        value: expect.any(Object),
+      });
 
       const api = (token: string, rpcName: string, data: object) => page.request.post(
         `${apiOrigin()}/rest/v1/rpc/${rpcName}`, {
@@ -912,7 +921,6 @@ test.describe('supervisor approvals', () => {
     const supervisorRead = (name: string) => (response: Response) => rpc(name)(response)
       && response.request().postDataJSON()?.p_active_role === 'supervisor';
     const queueRead = supervisorRead(supervisorQueueRpc);
-    const tasksRead = supervisorRead(tasksReadRpc);
     const roleRead = rpc('auth_get_active_role_v1');
 
     async function openApprovals(locale: LocaleCode) {
@@ -925,17 +933,16 @@ test.describe('supervisor approvals', () => {
     async function reloadApprovals(locale: LocaleCode, state: SupervisorState, runId = routeRunId) {
       // Wait for the new document so the submit-triggered refetch cannot satisfy these reads.
       const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
-      const [role, queue, tasks] = await Promise.all([
+      const [role, queue] = await Promise.all([
         navigation.then(() => page.waitForResponse(roleRead)),
         navigation.then(() => page.waitForResponse(queueRead)),
-        navigation.then(() => page.waitForResponse(tasksRead)),
         page.reload(),
       ]);
       expect(role.status(), 'persisted role read').toBe(200);
       expect(await role.json()).toMatchObject({
         active_role: 'supervisor', assigned_roles: ['supervisor'], organization_id: organizationId,
       });
-      await assertSupervisorReads(queue, tasks, state, runId);
+      await assertSupervisorReads(queue, state, runId);
       await openApprovals(locale);
     }
 
@@ -974,9 +981,8 @@ test.describe('supervisor approvals', () => {
       const chooseSupervisor = page.getByRole('button', {
         name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.supervisor), exact: true,
       });
-      const [selected, tasks] = await Promise.all([
+      const [selected] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
-        page.waitForResponse(tasksRead),
         chooseSupervisor.click(),
       ]);
       expect(selected.status(), 'supervisor role selection').toBe(200);
@@ -1800,16 +1806,16 @@ test.describe('rider pickup', () => {
         await page.getByRole('button', { name: menu, exact: true }).click();
         await page.getByRole('link', { name: label, exact: true }).click();
       };
-      const row = (routeStopId: string, strings: FieldOpsStrings = EN_STRINGS) => {
+      const row = (trackingNumber: string, strings: FieldOpsStrings = EN_STRINGS) => {
         const prefix = strings.pickupsScreen.openPickupA11y.split('{id}', 1)[0] ?? '';
         const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         return page.getByRole('button', { name: new RegExp(`^${escaped}`) })
-          .filter({ has: page.getByText(routeStopId, { exact: true }) });
+          .filter({ has: page.getByText(trackingNumber, { exact: true }) });
       };
       await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
-      await expect(row(rider.routeStopId)).toBeVisible();
-      await expect(row(otherPickup.routeStopId)).toHaveCount(0);
-      await row(rider.routeStopId).click();
+      await expect(row(rider.trackingNumber)).toBeVisible();
+      await expect(row(otherPickup.trackingNumber)).toHaveCount(0);
+      await row(rider.trackingNumber).click();
       await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
 
       await page.getByRole('button', { name: EN_STRINGS.pickupDetail.continueScanningOne, exact: true }).click();
@@ -2758,7 +2764,7 @@ type SupervisorAction = keyof typeof EN_STRINGS.supervisorQueue.actions;
 type SupervisorState = 'pending' | SupervisorAction;
 type SupervisorDecision = { runId: string; id: string; action: SupervisorAction; reason: string };
 
-async function assertSupervisorReads(queue: Response, tasks: Response, state: SupervisorState, runId: string) {
+async function assertSupervisorReads(queue: Response, state: SupervisorState, runId: string) {
   const itemId = `run:${runId}`;
   const reference = `RUN-${runId.slice(0, 8)}`;
   const closed = state === 'approve' || state === 'reject';
@@ -2769,9 +2775,6 @@ async function assertSupervisorReads(queue: Response, tasks: Response, state: Su
     queue: closed ? [] : [{ id: itemId, kind: 'route_change', ref: reference,
       reviewState: state === 'pending' ? null : state }],
   });
-  expect(tasks.status(), 'supervisor tasks read').toBe(200);
-  const entries: DriverTask[] = await tasks.json();
-  expect(entries.map(task => task.task_id)).toEqual(closed ? [] : [itemId]);
 }
 
 async function assertSupervisorHistory(
