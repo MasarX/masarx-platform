@@ -57,7 +57,7 @@ Run [Production preflight](../../.github/workflows/main.yml) at the annotated ta
 
 A version tag publishes a snapshot of the attested source bundle from the [main workflow](../../.github/workflows/main.yml). It deploys nothing. [#285](https://github.com/MasarX/masarx-platform/issues/285) owns the main-build artifacts and deploy consumer. [#236](https://github.com/MasarX/masarx-platform/issues/236) owns the frozen Edge bundle and upload. Stop if any deployable lacks its attested main-build digest and matching staging evidence, or if the production deploy and rollback commands are unavailable. The tag-built Landing archive is release evidence for that archive.
 
-For each deployable, take `ARTIFACT`, `ARTIFACT_SHA256` and `MAIN_BUILD_WORKFLOW` from the approved release record. Choose the workflow that produced the attestation, identified in `OWNER/REPO/.github/workflows/FILE` form. Verify the staged artifact before using the release's operator deploy entry point.
+For each deployable, take `ARTIFACT`, `ARTIFACT_SHA256` and `MAIN_BUILD_WORKFLOW` from the approved release record. Choose the workflow that produced the attestation, identified in `OWNER/REPO/.github/workflows/FILE` form. Verify the staged artifact before using the release's operator deploy entry point. If recovery is required after promotion, use the rollback-only command in [DELIVERY.md](../../DELIVERY.md#operator-rollback-command) with the private plan captured for that release.
 
 ```bash
 [[ "$ARTIFACT_SHA256" =~ ^[a-f0-9]{64}$ ]]
