@@ -64,6 +64,7 @@ test.describe("portal role matrix navigation", () => {
         organizationId: context.me?.org?.id ?? null,
         hidesBlocked: true,
         ownPages: { [`${portalBasePath}/resources/labels`]: `${portalBasePath}/labels` },
+        homePath: user.user_type === "sender_user" ? `${portalBasePath}/overview` : undefined,
       });
     });
   }

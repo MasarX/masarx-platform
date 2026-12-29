@@ -29,6 +29,12 @@ test.describe("portal section preferences", () => {
         page, basePath, authTestId: "portal-auth-required", email: primaryUser.email,
         password: demoContext.password ?? "", scopeType: primaryUser.scope_type ?? null,
       });
+      // Role-based landing may start signed-in users on another page.
+      // Preferences are a dashboard contract, so open it explicitly.
+      await page.goto(`${basePath}/overview`, {
+        waitUntil: "domcontentloaded",
+        timeout: 20_000,
+      });
       await waitForDashboardHealthReady(page, "portal", primaryUser.email);
       await assertSingleAppShellSidebar(page, "portal");
     }, { timeout: 35_000 });
@@ -62,6 +68,10 @@ test.describe("portal section preferences", () => {
       await ensureSignedIn({
         page, basePath, authTestId: "portal-auth-required", email: secondaryUser.email,
         password: demoContext.password ?? "", scopeType: secondaryUser.scope_type ?? null,
+      });
+      await page.goto(`${basePath}/overview`, {
+        waitUntil: "domcontentloaded",
+        timeout: 20_000,
       });
       await waitForDashboardHealthReady(page, "portal", secondaryUser.email);
       await assertSingleAppShellSidebar(page, "portal");

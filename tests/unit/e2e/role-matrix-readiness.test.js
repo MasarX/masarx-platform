@@ -73,6 +73,13 @@ test.each([false, true])('Arabic item uses stable identity and preserves disable
   expect(h.calls).toEqual(['navigation-section-items-workflows', 'navigation-item-review']);
 });
 
+test('configured Portal landing keeps the Overview link on its dashboard route', async () => {
+  const h = harness({ href: '/overview' });
+  await h.assertNavigationMatches({ page: h.page, basePath: '', homePath: '/overview', sections: [
+    { id: 'home', items: [{ id: 'review', label: 'Overview', href: '/' }] },
+  ] });
+});
+
 test('enabled navigation rejects a wrong destination', async () => {
   const h = harness({ href: '/wrong' });
   await expect(h.assertNavigationMatches({ page: h.page, basePath: '', sections: [

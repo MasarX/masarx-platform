@@ -141,10 +141,13 @@ export async function assertNavigationMatches(params: {
   hidesBlocked?: boolean;
   /** Menu addresses the app opens at a page of their own. */
   ownPages?: Record<string, string>;
+  /** Portal roles with a configured landing page still expose Overview at /overview. */
+  homePath?: string;
 }) {
   const {
     hidesBlocked,
     ownPages = {},
+    homePath,
     page,
     basePath,
     sections,
@@ -195,7 +198,11 @@ export async function assertNavigationMatches(params: {
       }
 
       const plainHref = normalizeNavHref(href, basePath);
-      const expectedHref = ownPages[plainHref] ?? plainHref;
+      const expectedHref =
+        ownPages[plainHref] ??
+        (plainHref === basePath || plainHref === `${basePath}/`
+          ? homePath ?? plainHref
+          : plainHref);
       await expect(navigationItem).not.toHaveAttribute("aria-disabled", "true");
       const link = navigationItem.getByRole("link");
       await expect(link).toBeVisible();
