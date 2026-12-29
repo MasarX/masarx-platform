@@ -67,6 +67,12 @@ afterEach(() => {
 });
 
 describe("MobileV2BottomSheet keyboard and focus on web (#1364)", () => {
+  test("does not register Android BackHandler on web", async () => {
+    const listener = jest.spyOn(BackHandler, "addEventListener");
+    await openFromOpener(() => undefined);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   test("opening moves focus to the first control in the sheet", async () => {
     await openFromOpener(() => undefined);
     expect(document.activeElement).toBe(screen.getByLabelText(CLOSE_LABEL));

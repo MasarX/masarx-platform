@@ -1260,7 +1260,7 @@ export const EN_STRINGS = {
     usePassword: "Use password",
     useEmailCode: "Use email code",
     unknownError: "Unknown error",
-    invalidCredentials: "Invalid login credentials. Verify email/password and remove spaces from email (e.g. {example}).",
+    invalidCredentials: "Invalid login credentials. Verify email/password and remove spaces from email.",
     emailNotConfirmed: "Email not confirmed. Check your inbox for the confirmation email, then retry.",
     emailRateLimited: "Email rate limit exceeded. Wait before requesting another email.",
     tokenExpired: "Token has expired or is invalid. Request a new link or code, then retry.",

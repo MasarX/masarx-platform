@@ -27,6 +27,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   callRpcOrEnqueue,
+  buildMobileV2QueryClientOptions,
   isMobileV2WriteQueued,
   drainMobileV2Outbox,
   isMissingRpcError,
@@ -36,6 +37,11 @@ import {
   type MobileV2OutboxHandle,
   type MobileV2RpcContext,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+
+test("FieldOps writes always execute offline so callRpcOrEnqueue can persist them", () => {
+  const options = buildMobileV2QueryClientOptions();
+  expect(options.defaultOptions?.mutations?.networkMode).toBe("always");
+});
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

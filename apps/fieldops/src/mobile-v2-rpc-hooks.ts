@@ -853,6 +853,15 @@ export async function callRpcOrEnqueue(
   rpcName: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
+  // Inbox reads are driver-facing. Supervisors have their own queue resolver
+  // and must never reach the driver inbox RPC, which otherwise responds with
+  // a noisy 42501 on every shell mount.
+  if (
+    ctx.activeRole === "supervisor" &&
+    (rpcName === "read_fieldops_inbox_v1" || rpcName === "mark_fieldops_inbox_read_v1")
+  ) {
+    throw Object.assign(new Error(`mobile_v2_rpc:${rpcName} disabled for role supervisor`), { code: "ROLE_DISABLED" });
+  }
   const outbox = ctx.outbox;
   try {
     return await callRpc({
@@ -1307,6 +1316,7 @@ export interface UseFieldopsTasksOptions {
    * never substituted for a real driver's empty day (re-audit E8).
    */
   readonly fallback?: ReadonlyArray<MobileV2Task>;
+  readonly enabled?: boolean;
   /** Pass-through useQuery overrides. */
   readonly query?: Omit<UseQueryOptions<ReadonlyArray<MobileV2Task>, Error>, "queryKey" | "queryFn">;
 }
@@ -1334,6 +1344,7 @@ export function useFieldopsTasksRpc(
       // errors still throw → react-query isError surfaces the retry card.)
       return readFieldopsTaskList(raw, TASKS_RPC);
     }),
+    enabled: options.enabled ?? (ctx.activeRole === "driver" || ctx.activeRole === "rider"),
     ...options.query,
   });
 }
@@ -2124,6 +2135,7 @@ export interface UseFieldopsRouteOptions {
   readonly timeZone: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
+  readonly enabled?: boolean;
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
 }
 
@@ -2134,7 +2146,7 @@ export interface UseFieldopsRouteOptions {
  */
 export function fieldopsRouteQuery(
   ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext" | "batchCache">,
-  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone">,
+  options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone" | "enabled">,
 ) {
   const { locale = "en", timeZone } = options;
   return {
@@ -2220,6 +2232,7 @@ export function fieldopsRouteQuery(
       }
       return envelope;
     }),
+    enabled: options.enabled ?? (ctx.activeRole === "driver" || ctx.activeRole === "rider"),
   };
 }
 
@@ -2239,6 +2252,7 @@ export function useFieldopsRouteRpc(
 
 export interface UseFieldopsPickupsOptions {
   readonly fallback?: ReadonlyArray<MobileV2Pickup>;
+  readonly enabled?: boolean;
   readonly query?: Omit<UseQueryOptions<ReadonlyArray<MobileV2Pickup>, Error>, "queryKey" | "queryFn">;
 }
 
@@ -2401,6 +2415,7 @@ export function useFieldopsPickupsRpc(
       });
       return parsePickupList(raw);
     }),
+    enabled: options.enabled ?? (ctx.activeRole === "driver" || ctx.activeRole === "rider"),
     ...options.query,
   });
 }
@@ -2413,6 +2428,7 @@ export function useFieldopsPickupsRpc(
 
 export interface UseFieldopsTripsOptions {
   readonly fallback?: ReadonlyArray<MobileV2Trip>;
+  readonly enabled?: boolean;
   readonly query?: Omit<UseQueryOptions<ReadonlyArray<MobileV2Trip>, Error>, "queryKey" | "queryFn">;
 }
 
@@ -2488,6 +2504,7 @@ export function useFieldopsTripsRpc(
       });
       return parseTripList(raw);
     }),
+    enabled: options.enabled ?? (ctx.activeRole === "driver" || ctx.activeRole === "loader"),
     ...options.query,
   });
 }
@@ -2504,6 +2521,7 @@ export interface UseFieldopsSortationOptions {
     readonly throughputPerHour: number;
     readonly minutesElapsed: number;
   };
+  readonly enabled?: boolean;
 }
 
 export type MobileV2SortationEnvelope = UseFieldopsSortationOptions["fallback"];
@@ -2542,6 +2560,7 @@ export function useFieldopsSortationRpc(
         name: "resolve_fieldops_sortation_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       }))),
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -2555,6 +2574,7 @@ export interface UseFieldopsLookupOptions {
     readonly records: ReadonlyArray<MobileV2LookupRecord>;
     readonly recent: ReadonlyArray<MobileV2LookupRecent>;
   };
+  readonly enabled?: boolean;
 }
 
 export type MobileV2LookupEnvelope = UseFieldopsLookupOptions["fallback"];
@@ -2587,6 +2607,7 @@ export function useFieldopsLookupRpc(
           p_query: options.query,
         },
       }))),
+    enabled: options.enabled ?? ctx.activeRole !== "supervisor",
   });
 }
 
@@ -3280,6 +3301,7 @@ export function useFieldopsSettlementsRpc(
 export interface UseFieldopsEorOptions {
   readonly fallback: MobileV2EorEnvelope;
   readonly routeRunId?: string | null;
+  readonly enabled?: boolean;
 }
 
 function mapEorCashByCurrency(value: unknown): ReadonlyArray<MobileV2EorCash> | null {
@@ -3427,6 +3449,7 @@ export function useFieldopsEorRpc(
       });
       return mapFieldopsEorEnvelope(raw);
     }),
+    enabled: options.enabled ?? ctx.activeRole === "driver",
   });
 }
 
@@ -3474,6 +3497,7 @@ export function useFieldopsEorRpc(
 
 export interface UseFieldopsLoaderTodayOptions {
   readonly fallback: MobileV2LoaderTodayEnvelope;
+  readonly enabled?: boolean;
 }
 
 /**
@@ -3565,6 +3589,7 @@ export function useFieldopsLoaderTodayRpc(
       // wave/bay/route/cut-off degrade to "", never the fixture values.
       return mapFieldopsLoaderTodayEnvelope(raw, options.fallback);
     }),
+    enabled: options.enabled ?? ctx.activeRole === "loader",
   });
 }
 
@@ -3607,6 +3632,7 @@ export function useFieldopsLoaderTodayRpc(
 
 export interface UseFieldopsRiderTodayOptions {
   readonly fallback: MobileV2RiderTodayEnvelope;
+  readonly enabled?: boolean;
 }
 
 /**
@@ -3691,6 +3717,7 @@ export function useFieldopsRiderTodayRpc(
         name: "resolve_fieldops_rider_today_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       }))),
+    enabled: options.enabled ?? ctx.activeRole === "rider",
   });
 }
 
@@ -3712,6 +3739,7 @@ export function useFieldopsRiderTodayRpc(
 
 export interface UseFieldopsSupervisorQueueOptions {
   readonly fallback: MobileV2SupervisorQueueEnvelope;
+  readonly enabled?: boolean;
 }
 
 /**
@@ -3746,6 +3774,7 @@ export function useFieldopsSupervisorQueueRpc(
         name: "resolve_fieldops_supervisor_queue_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       }))),
+    enabled: options.enabled ?? ctx.activeRole === "supervisor",
   });
 }
 
@@ -5699,6 +5728,7 @@ export interface UseFieldopsPolicyOptions<T> {
   readonly fallback: T;
   /** When true, live backend mode fails closed instead of rendering fallback policy. */
   readonly requireResolved?: boolean;
+  readonly enabled?: boolean;
   /** Pass-through useQuery overrides. */
   readonly query?: Omit<UseQueryOptions<T, Error>, "queryKey" | "queryFn">;
 }
@@ -5747,9 +5777,13 @@ export function useFieldopsPolicy<T>(
   options: UseFieldopsPolicyOptions<T>,
 ): UseQueryResult<T, Error> {
   const ctx = useMobileV2Rpc();
+  const roleRestrictedForSupervisor =
+    ctx.activeRole === "supervisor" &&
+    (options.category === "mobile_support_policy" || options.category === "communication_policy");
   return useQuery<T, Error>({
     ...(options.query ?? {}),
     queryKey: ["mobile-v2", "policy", options.category, ...fieldopsPolicyScope(ctx)],
+    enabled: options.enabled ?? options.query?.enabled ?? !roleRestrictedForSupervisor,
     queryFn: async () =>
       resolveFieldopsPolicyValue({
         ctx,
@@ -5814,6 +5848,13 @@ export function buildMobileV2QueryClientOptions(): NonNullable<ConstructorParame
         // Off by default — RN screens manage their own focus refresh.
         refetchOnWindowFocus: false,
         retry: 1,
+      },
+      // Mutations must run their mutationFn while offline so
+      // callRpcOrEnqueue can durably persist writes in the device outbox.
+      // Leaving TanStack Query in its default "online" mode pauses the
+      // mutation in memory and loses it when the app reloads.
+      mutations: {
+        networkMode: "always",
       },
     },
   };

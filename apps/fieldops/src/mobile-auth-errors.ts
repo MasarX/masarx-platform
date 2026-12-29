@@ -1,9 +1,6 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
 import { EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
-// Sample address inside the credentials hint; data, not copy.
-const EXAMPLE_EMAIL = "sipkxyzyxvgvtksowrxwjgpn@example.invalid";
-
 export function formatAuthErrorMessage(error: unknown, strings: FieldOpsStrings = EN_STRINGS): string {
   const copy = strings.signIn;
   const message = String((error as { message?: unknown })?.message || error || copy.unknownError);
@@ -13,7 +10,7 @@ export function formatAuthErrorMessage(error: unknown, strings: FieldOpsStrings 
   }
 
   if (/invalid login credentials/i.test(message)) {
-    return copy.invalidCredentials.replace("{example}", EXAMPLE_EMAIL);
+    return copy.invalidCredentials;
   }
 
   if (/\bemail not confirmed\b/i.test(message)) {
