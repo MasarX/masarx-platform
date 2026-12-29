@@ -2186,7 +2186,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     parse: parseMobileV2ScanPolicy,
     fallback: {},
     requireResolved: true,
-    enabled: isShowcase || roleIsDriver || roleIsLoader,
+    enabled: isShowcase || roleIsDriver || roleIsLoader || roleIsRider,
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
   const scanPolicyScope = hashKey(fieldopsPolicyScope(mobileRpc));
@@ -5328,6 +5328,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           void navigationRpc.refetch();
           void tasksRpc.refetch();
           void routeRpc.refetch();
+          // A role write does not always change the query key. In particular,
+          // a rider can select rider again after boot already loaded the rider
+          // pickup list. Refresh the pickup read explicitly so the role-write
+          // contract always produces a settled role-scoped pickup read.
+          void pickupsRpc.refetch();
           setToast({
             id: `role-${Date.now()}`,
             message: formatFieldOpsRoleSwitched(envelope.activeRole, localeCode),
@@ -5351,6 +5356,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       navigationRpc,
       props,
       routeRpc,
+      pickupsRpc,
       setActiveRoleMutation,
       strings.more,
       tasksRpc,
