@@ -790,4 +790,125 @@ describe("MobileV2PreviewScreen wired mixed-currency handover flow (#1279)", () 
 
     view.unmount();
   });
+
+  test("uses the server tenant currency for an empty route in both handover flows", async () => {
+    const { MobileV2PreviewScreen } = require(
+      previewModule,
+    ) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+    const { mapFieldopsCashDropEnvelope, projectMobileV2TodaySummary } =
+      jest.requireActual(
+        rpcModule,
+      ) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+
+    let latestServerDrop: MobileV2CashDropLastDrop | null = null;
+    const signCalls: Array<Record<string, unknown>> = [];
+    const rpc = jest.fn(async (name: string, args: Record<string, unknown>) => {
+      if (name === "sign_fieldops_cash_drop_v2") {
+        signCalls.push(args);
+        latestServerDrop = {
+          decisionLogId: aedDecisionId,
+          state: "balanced",
+          expectedSar: Number(args.p_expected_amount),
+          actualSar: Number(args.p_actual_amount),
+          varianceSar: 0,
+          currency: String(args.p_currency),
+          submittedAt: "2026-12-28T10:30:00Z",
+        };
+        return {
+          data: {
+            ok: true,
+            decision_log_id: aedDecisionId,
+            state: "balanced",
+            currency: String(args.p_currency),
+            variance_amount: 0,
+          },
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    });
+
+    const baseCashDrop = mapFieldopsCashDropEnvelope({
+      expected_sar: 0,
+      expected_currency: "AED",
+      route_cash_totals: [],
+      safe_location: "Test safe",
+      latest_drop: null,
+    });
+
+    liveState = {
+      context: {
+        activeRole: "driver",
+        policyContext: {
+          organization_id: "30000000-0000-4000-8000-000000000001",
+        },
+        supabase: {
+          schema: () => ({ rpc }),
+        } as unknown as MobileV2RpcContext["supabase"],
+      },
+      route: {
+        rows: [],
+        totalStops: 0,
+        routeId: "EMPTY-ROUTE",
+        routeRunId,
+        manifestSummary: null,
+        today: projectMobileV2TodaySummary([]),
+      },
+      cashDrop: baseCashDrop,
+      refetchCashDrop: jest.fn(async () => {
+        if (liveState !== undefined) {
+          liveState.cashDrop = { ...baseCashDrop, lastDrop: latestServerDrop };
+        }
+        return { data: liveState?.cashDrop };
+      }),
+      refetchRoute: jest.fn(async () => ({ data: liveState?.route })),
+      refetchEor: jest.fn(async () => ({ data: undefined })),
+    };
+
+    const view = render(React.createElement(MobileV2PreviewScreen));
+
+    openTab("mobile-cod-ledger");
+    const ledger = findElementByName<MobileV2CodLedgerScreenProps>(
+      latestChildren(),
+      "MobileV2CodLedgerScreen",
+    );
+    expect(ledger?.handoverOptions).toEqual([{ currency: "AED", amount: 0 }]);
+    expect(ledger?.currency).toBe("AED");
+    act(() => ledger?.onHandOver?.("AED"));
+    await waitFor(() => expect(signCalls).toHaveLength(1));
+    expect(signCalls[0]).toMatchObject({
+      p_currency: "AED",
+      p_expected_amount: 0,
+      p_actual_amount: 0,
+      p_route_run_id: routeRunId,
+    });
+
+    openTab("mobile-cash-drop");
+    const cashDrop = findElementByName<MobileV2CashDropScreenProps>(
+      latestChildren(),
+      "MobileV2CashDropScreen",
+    );
+    expect(cashDrop).toMatchObject({
+      currency: "AED",
+      expectedSar: 0,
+      countedSar: null,
+      currencyOptions: undefined,
+    });
+    act(() => cashDrop?.onCountedChange(0));
+    act(() =>
+      findElementByName<MobileV2CashDropScreenProps>(
+        latestChildren(),
+        "MobileV2CashDropScreen",
+      )?.onSubmit?.(),
+    );
+    await waitFor(() => expect(signCalls).toHaveLength(2));
+    expect(signCalls[1]).toMatchObject({
+      p_currency: "AED",
+      p_expected_amount: 0,
+      p_actual_amount: 0,
+      p_route_run_id: routeRunId,
+    });
+
+    view.unmount();
+  });
 });
