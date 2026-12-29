@@ -321,6 +321,13 @@ test('every cache warmer job saves only from main', () => {
   }
 });
 
+test('runs independent cache warmers in parallel after the shared warmer', () => {
+  const { jobs } = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
+  expect(jobs['warm-pgtap-images'].needs).toEqual(['admit', 'warm-label-renderer']);
+  expect(jobs['warm-fieldops-gradle'].needs).toEqual(['admit', 'warm']);
+  expect(jobs['warm-k6-modules'].needs).toEqual(['admit', 'warm']);
+});
+
 test('restores the k6 Go modules before each k6 build and only the trusted warmer saves them', () => {
   const action = './.github/actions/k6-go-modules';
   const { jobs } = yaml.parse(read('.github/workflows/main.yml'));
@@ -338,7 +345,7 @@ test('restores the k6 Go modules before each k6 build and only the trusted warme
 
   const warmFile = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
   const warmer = warmFile.jobs['warm-k6-modules'];
-  expect(warmer.needs).toEqual(['admit', 'warm', 'warm-pgtap-images']);
+  expect(warmer.needs).toEqual(['admit', 'warm']);
   expect(warmer.if).toBe("${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}");
   expect(warmer.permissions).toEqual({ actions: 'read', contents: 'read' });
   const [populate, confirm, readback] = warmer.steps.slice(-3);

@@ -1331,8 +1331,8 @@ jobs:
           warm: 'true'
 
   warm-fieldops-gradle:
-    # Run after the two existing warming lanes.
-    needs: [admit, warm, warm-pgtap-images]
+    # This cache is independent of the pgTAP image archive and can warm beside it.
+    needs: [admit, warm]
     if: ${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -1382,8 +1382,8 @@ jobs:
           save-key: ${{ steps.gradle_cache.outputs.cache-key }}
 
   warm-k6-modules:
-    # Run after the two existing warming lanes, beside the Gradle warmer.
-    needs: [admit, warm, warm-pgtap-images]
+    # This cache is independent of the pgTAP image archive and can warm beside it.
+    needs: [admit, warm]
     if: ${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}
     runs-on: ubuntu-24.04
     # The whole k6 stage, cold download and build included, took 104 s in run 47838784795.
