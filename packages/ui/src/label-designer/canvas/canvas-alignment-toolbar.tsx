@@ -2,10 +2,8 @@
 
 import * as React from "react";
 import { Button } from "../../button";
-import { createUiTranslator } from "../../i18n";
+import { useLabelDesignerTranslator } from "../i18n";
 import type { TemplateBlock } from "./canvas-types";
-
-const t = createUiTranslator("ui.labelDesigner.canvas");
 
 type CanvasAlignmentToolbarProps = {
   blocks: TemplateBlock[];
@@ -22,6 +20,7 @@ export function CanvasAlignmentToolbar({
   pageHeight,
   onBlocksChange,
 }: CanvasAlignmentToolbarProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.canvas");
   if (selectedIndices.length === 0) return null;
 
   const align = (edge: "left" | "centerX" | "right" | "top" | "centerY" | "bottom") => {
@@ -113,7 +112,7 @@ export function CanvasAlignmentToolbar({
   };
 
   return (
-    <div className="flex items-center gap-0.5" data-testid="alignment-toolbar">
+    <div className="flex flex-wrap items-center gap-0.5" data-testid="alignment-toolbar">
       <Button type="button" size="sm" variant="ghost" onClick={() => align("left")} title={t("alignLeft")}>
         <AlignLeftIcon />
       </Button>

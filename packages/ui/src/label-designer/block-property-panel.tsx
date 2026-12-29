@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../i18n";
 import { Input } from "../input";
 import { Select } from "../select";
 import type { TemplateBlock } from "./canvas/canvas-types";
@@ -9,11 +8,13 @@ import { BARCODE_REGISTRY, normalizeBarcodeType, validateBarcodeData } from "./c
 import { assessBarcodeQuality } from "./canvas/barcode-quality";
 import { ColorPickerInput } from "./color-picker-input";
 import { FontSelector } from "./font-selector";
+import { LabelDesignerLocaleProvider, useLabelDesignerLocale, useLabelDesignerTranslator } from "./i18n";
 
 type BlockPropertyPanelProps = {
   block: TemplateBlock;
   blockIndex: number;
   testIdPrefix?: string;
+  locale?: string;
   dpi?: number;
   readOnly?: boolean;
   onUpdate: (index: number, updates: Partial<TemplateBlock>) => void;
@@ -68,7 +69,7 @@ function textField(
 }
 
 function QualityBadge({ quality }: { quality: "ok" | "at_risk" | "unscannable" }) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.blockProps");
   const colors = {
     ok: "bg-[rgb(var(--ui-success)/0.12)] text-ui-ink",
     at_risk: "bg-[rgb(var(--ui-warning)/0.12)] text-ui-ink",
@@ -87,7 +88,7 @@ function QualityBadge({ quality }: { quality: "ok" | "at_risk" | "unscannable" }
 }
 
 function ValidationBadge({ valid }: { valid: boolean }) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.blockProps");
   return (
     <span
       className={`inline-block rounded px-1 py-0.5 text-xs font-medium ${
@@ -103,11 +104,13 @@ export function BlockPropertyPanel({
   block,
   blockIndex,
   testIdPrefix,
+  locale: explicitLocale,
   dpi = 203,
   readOnly = false,
   onUpdate,
 }: BlockPropertyPanelProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
+  const locale = useLabelDesignerLocale(explicitLocale);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.blockProps", locale);
   const prefix = testIdPrefix || "block-props";
   const id = (name: string) => `${prefix}-${blockIndex}-${name}`;
   const [showAdvanced, setShowAdvanced] = React.useState(false);
@@ -123,6 +126,7 @@ export function BlockPropertyPanel({
   const quality = block.type === "barcode" ? assessBarcodeQuality(block.width || 80, barcodeType, dpi) : null;
 
   return (
+    <LabelDesignerLocaleProvider locale={locale}>
     <fieldset disabled={readOnly} className="min-w-0 space-y-3 rounded-lg border border-ui-border/50 bg-ui-paper/50 p-3" data-testid={`${prefix}-panel`}>
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-ui-ink capitalize">
@@ -334,5 +338,6 @@ export function BlockPropertyPanel({
         </div>
       ) : null}
     </fieldset>
+    </LabelDesignerLocaleProvider>
   );
 }

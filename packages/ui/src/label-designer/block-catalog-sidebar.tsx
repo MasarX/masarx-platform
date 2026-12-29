@@ -2,14 +2,15 @@
 
 import * as React from "react";
 import { Button } from "../button";
-import { createUiTranslator } from "../i18n";
 import { scrollRegionProps } from "../scroll-region";
 import type { BlockType, TemplateBlock } from "./canvas/canvas-types";
+import { useLabelDesignerTranslator } from "./i18n";
 
 type BlockCatalogSidebarProps = {
   fieldCatalog: FieldCatalogItem[];
   assets: { name: string; path: string }[];
   testIdPrefix?: string;
+  locale?: string;
   formatNumber?: (value: number) => string;
   readOnly?: boolean;
   onAddBlock: (block: TemplateBlock) => void;
@@ -80,11 +81,12 @@ export function BlockCatalogSidebar({
   fieldCatalog,
   assets,
   testIdPrefix,
+  locale,
   formatNumber = String,
   readOnly = false,
   onAddBlock,
 }: BlockCatalogSidebarProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.canvas", locale);
   const prefix = testIdPrefix || "block-catalog";
   const [search, setSearch] = React.useState("");
 
@@ -182,7 +184,7 @@ export function BlockCatalogSidebar({
           className="w-full rounded border border-ui-border/50 bg-ui-paper/50 px-2 py-1 text-xs text-ui-ink placeholder:text-ui-muted focus:outline-none focus:ring-1 focus:ring-ui-accent"
           data-testid={`${prefix}-search`}
         />
-        <div {...scrollRegionProps(t("fieldListLabel"), "max-h-48 space-y-0.5 overflow-y-auto")}>
+        <div {...scrollRegionProps(t("fieldListLabel"), "max-h-48 space-y-1 overflow-y-auto")}>
           {filteredFields.map((field) => {
             const fieldBlock: TemplateBlock = {
               type: "text",
@@ -198,15 +200,15 @@ export function BlockCatalogSidebar({
               <button
                 key={field.path}
                 type="button"
-                className="group flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs text-ui-ink hover:bg-ui-highlight cursor-grab active:cursor-grabbing"
+                className="group flex min-h-[28px] w-full items-center justify-between rounded px-2 py-1.5 text-start text-xs text-ui-ink hover:bg-ui-highlight cursor-grab active:cursor-grabbing"
                 draggable={!readOnly}
                 disabled={readOnly}
                 onDragStart={(e) => handleDragStart(e, fieldBlock)}
                 onClick={() => handleAddFieldAsText(field)}
-                title={field.label_ar ? `${field.label} / ${field.label_ar}` : field.label}
+                title={[field.label, field.label_ar].filter(Boolean).join(" / ") || undefined}
               >
                 <span className="min-w-0 truncate font-mono text-xs">
-                  {field.path}
+                  <bdi>{field.path}</bdi>
                 </span>
                 <span className="ms-1 hidden text-xs text-ui-muted group-hover:inline">
                   {t("addBlock")}
@@ -226,7 +228,7 @@ export function BlockCatalogSidebar({
           <p className="text-xs font-semibold tracking-wide text-ui-muted">
             {t("blockCatalog.assets", { count: formatNumber(assets.length) })}
           </p>
-          <div {...scrollRegionProps(t("assetListLabel"), "max-h-32 space-y-0.5 overflow-y-auto")}>
+          <div {...scrollRegionProps(t("assetListLabel"), "max-h-32 space-y-1 overflow-y-auto")}>
             {assets.map((asset) => {
               const assetBlock: TemplateBlock = {
                 type: "image",
@@ -240,7 +242,7 @@ export function BlockCatalogSidebar({
                 <button
                   key={asset.path}
                   type="button"
-                  className="group flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs text-ui-ink hover:bg-ui-highlight cursor-grab active:cursor-grabbing"
+                  className="group flex min-h-[28px] w-full items-center justify-between rounded px-2 py-1.5 text-start text-xs text-ui-ink hover:bg-ui-highlight cursor-grab active:cursor-grabbing"
                   draggable={!readOnly}
                   disabled={readOnly}
                   onDragStart={(e) => handleDragStart(e, assetBlock)}

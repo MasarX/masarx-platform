@@ -5,8 +5,8 @@ import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { Button } from "../button";
-import { createUiTranslator } from "../i18n";
 import { formatUiError } from "../utils";
+import { useLabelDesignerTranslator } from "./i18n";
 import workerUrl from "./pdf-worker-url.mjs";
 import type { PdfPreviewProps } from "./pdf-preview";
 import { scrollRegionProps } from "../scroll-region";
@@ -29,7 +29,7 @@ function PdfDocumentPreview({
   scale: number;
   setScale: React.Dispatch<React.SetStateAction<number>>;
 }) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.preview"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.preview");
   const prefix = testIdPrefix || "pdf-preview";
   const [numPages, setNumPages] = React.useState<number>(0);
   const [pageNumber, setPageNumber] = React.useState<number>(1);
@@ -91,7 +91,7 @@ function PdfDocumentPreview({
 
   return (
     <div className="space-y-2" data-testid={`${prefix}-container`}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <Button
             type="button"

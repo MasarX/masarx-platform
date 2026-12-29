@@ -1,11 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../../i18n";
+import { useLabelDesignerTranslator } from "../i18n";
 import type { TemplateBlock } from "./canvas-types";
 import { bringForward, sendBackward, bringToFront, sendToBack } from "./canvas-utils";
-
-const t = createUiTranslator("ui.labelDesigner.canvas");
 
 type CanvasContextMenuProps = {
   x: number;
@@ -36,6 +34,7 @@ export function CanvasContextMenu({
   onBlocksChange,
   onSelectIndex,
 }: CanvasContextMenuProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.canvas");
   const menuRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {

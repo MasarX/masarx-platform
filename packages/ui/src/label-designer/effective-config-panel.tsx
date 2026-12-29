@@ -1,11 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../i18n";
 import { Section } from "../section";
 import { Textarea } from "../textarea";
-
-const t = createUiTranslator("ui.labelDesigner.effectiveConfig");
+import { useLabelDesignerTranslator } from "./i18n";
 
 type EffectiveConfigPanelProps = {
   prefix: string;
@@ -24,6 +22,7 @@ export function EffectiveConfigPanel({
   fieldCatalogJson,
   mediaCatalogJson,
 }: EffectiveConfigPanelProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.effectiveConfig");
   return (
     <Section
       title={t("title")}

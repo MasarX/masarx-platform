@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../i18n";
+import { useLabelDesignerTranslator } from "./i18n";
 
 // Font family names are data; only the style word is a catalog key under ui.labelDesigner.blockProps.
 type FontOption = {
@@ -29,7 +29,7 @@ type FontSelectorProps = {
 };
 
 export function FontSelector({ value, onChange, id, label, disabled = false }: FontSelectorProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.blockProps");
   const fontLabel = (option: FontOption) => (option.styleKey ? `${option.name} ${t(option.styleKey)}` : option.name);
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);

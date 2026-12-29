@@ -1,14 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../../i18n";
 import { scrollRegionProps } from "../../scroll-region";
+import { useLabelDesignerTranslator } from "../i18n";
 import type { TemplateBlock } from "./canvas-types";
 
 type CanvasLayersPanelProps = {
   blocks: TemplateBlock[];
   selectedIndices: number[];
   readOnly?: boolean;
+  locale?: string;
   onSelect: (index: number) => void;
   onBlocksChange: (blocks: TemplateBlock[]) => void;
 };
@@ -21,11 +22,11 @@ export function CanvasLayersPanel({
   blocks,
   selectedIndices,
   readOnly = false,
+  locale,
   onSelect,
   onBlocksChange,
 }: CanvasLayersPanelProps) {
-  // Built in the component, like the block catalog's, so it reads the locale at mount, not at import.
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.canvas", locale);
   const toggleVisibility = React.useCallback(
     (index: number, e: React.MouseEvent) => {
       e.stopPropagation();
@@ -75,10 +76,11 @@ export function CanvasLayersPanel({
             >
               <button
                 type="button"
-                className="h-4 w-4 shrink-0 text-xs"
+                className="inline-flex h-6 w-6 min-h-[24px] min-w-[24px] shrink-0 items-center justify-center rounded text-xs hover:bg-ui-highlight/70"
                 onClick={(e) => toggleVisibility(index, e)}
                 disabled={readOnly}
                 title={isHidden ? t("hidden") : t("visible")}
+                aria-label={isHidden ? t("hidden") : t("visible")}
                 data-testid={`layer-${index}-visibility`}
               >
                 {isHidden ? (
@@ -89,10 +91,11 @@ export function CanvasLayersPanel({
               </button>
               <button
                 type="button"
-                className="h-4 w-4 shrink-0 text-xs"
+                className="inline-flex h-6 w-6 min-h-[24px] min-w-[24px] shrink-0 items-center justify-center rounded text-xs hover:bg-ui-highlight/70"
                 onClick={(e) => toggleLock(index, e)}
                 disabled={readOnly}
                 title={isLocked ? t("locked") : t("unlocked")}
+                aria-label={isLocked ? t("locked") : t("unlocked")}
                 data-testid={`layer-${index}-lock`}
               >
                 {isLocked ? (

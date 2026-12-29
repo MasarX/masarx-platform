@@ -83,8 +83,8 @@ export function parseShipmentOptions(value: unknown): ShipmentOption[] {
     .filter((item): item is ShipmentOption => Boolean(item));
 }
 
-export function parseShipmentBoxOptions(value: unknown): ShipmentBoxOption[] {
-  const t = createUiTranslator("ui.labelDesigner.preview");
+export function parseShipmentBoxOptions(value: unknown, locale?: string): ShipmentBoxOption[] {
+  const t = createUiTranslator("ui.labelDesigner.preview", locale ? { locale } : undefined);
   const items = Array.isArray(value) ? value : [];
   return items
     .map((item) => {
@@ -105,8 +105,9 @@ export function parseScopeOptions(params: {
   organizationId: string;
   clients: unknown;
   senders: unknown;
+  locale?: string;
 }): ScopeOption[] {
-  const t = createUiTranslator("ui.labelDesigner.scope");
+  const t = createUiTranslator("ui.labelDesigner.scope", params.locale ? { locale: params.locale } : undefined);
   const options: ScopeOption[] = [
     {
       key: `tenant:${params.organizationId}`,
@@ -147,8 +148,8 @@ export function parseScopeOptions(params: {
   return options;
 }
 
-export function readFileAsBase64(file: File): Promise<string> {
-  const t = createUiTranslator("ui.labelDesigner.assets");
+export function readFileAsBase64(file: File, locale?: string): Promise<string> {
+  const t = createUiTranslator("ui.labelDesigner.assets", locale ? { locale } : undefined);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => {

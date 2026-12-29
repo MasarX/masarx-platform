@@ -1,12 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { useLocale } from "next-intl";
-import { createUiTranslator } from "../i18n";
+import { useLabelDesignerLocale, useLabelDesignerTranslator } from "./i18n";
 import type { DraftRow } from "./types";
 import { draftStatusName } from "./utils";
-
-const t = createUiTranslator("ui.labelDesigner.timeline");
 
 type DraftTimelineProps = {
   drafts: DraftRow[];
@@ -43,7 +40,8 @@ export function DraftTimeline({
   testIdPrefix,
 }: DraftTimelineProps) {
   const prefix = testIdPrefix || "draft-timeline";
-  const locale = useLocale();
+  const locale = useLabelDesignerLocale();
+  const t = useLabelDesignerTranslator("ui.labelDesigner.timeline", locale);
 
   if (drafts.length === 0) {
     return (
