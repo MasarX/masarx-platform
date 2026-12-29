@@ -2070,7 +2070,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const liveRiderToday = riderTodayRpc.data ?? EMPTY_MOBILE_V2_RIDER_TODAY;
   const supervisorQueueRpc = useFieldopsSupervisorQueueRpc({
     fallback: { ...MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE, canDecide: false },
-    enabled: isShowcase || roleIsSupervisor,
+    enabled: isShowcase || roleIsSupervisor || activeTabId === "mobile-supervisor-today",
   });
   const supervisorDecision = useFieldopsSubmitSupervisorDecisionMutation();
   const liveSupervisorQueue = supervisorQueueRpc.data ?? EMPTY_MOBILE_V2_SUPERVISOR_QUEUE;

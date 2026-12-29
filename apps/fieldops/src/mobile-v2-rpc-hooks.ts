@@ -2560,7 +2560,7 @@ export function useFieldopsSortationRpc(
         name: "resolve_fieldops_sortation_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
       }))),
-    enabled: options.enabled ?? ctx.activeRole === "loader",
+    enabled: options.enabled ?? true,
   });
 }
 

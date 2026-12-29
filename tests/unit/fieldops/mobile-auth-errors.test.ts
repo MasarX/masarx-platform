@@ -5,11 +5,10 @@ import {
 
 describe("mobile auth error formatter", () => {
   const validationHint = "Verify email format (no spaces), then retry.";
-  const exampleEmail = "name@company.com";
 
   test.each([
     ["Failed to fetch", "Unable to reach the MasarX server. Check your connection and try again."],
-    ["Invalid login credentials", `Invalid login credentials. Verify email/password and remove spaces from email (e.g. ${exampleEmail}).`],
+    ["Invalid login credentials", "Invalid login credentials. Verify email/password and remove spaces from email."],
     ["HTTP 400", validationHint],
     ["Invalid email", validationHint],
     ["Invalid OTP", validationHint],
