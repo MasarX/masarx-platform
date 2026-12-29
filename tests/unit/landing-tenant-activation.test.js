@@ -18,7 +18,7 @@ const activationMarkup = () => '<section data-tenant-activation hidden aria-labe
     .map((key) => `<a data-tenant-link="${key}" href="#" hidden>${key}</a>`).join('')
   + '</div></section>';
 
-function loadLanding({ runtime, fetchImpl, htmlLang = 'en' }) {
+function loadLanding({ runtime, fetchImpl, htmlLang = 'en', url } = {}) {
   jest.resetModules();
   document.documentElement.lang = htmlLang;
   document.documentElement.dir = htmlLang === 'ar' ? 'rtl' : 'ltr';
@@ -31,7 +31,7 @@ function loadLanding({ runtime, fetchImpl, htmlLang = 'en' }) {
   window.MASARX_LANDING = undefined;
   window.fetch = fetchImpl;
   global.fetch = fetchImpl;
-  window.history.replaceState({}, '', htmlLang === 'ar' ? '/ar/' : '/');
+  window.history.replaceState({}, '', url || (htmlLang === 'ar' ? '/ar/' : '/'));
   require(path.resolve(__dirname, '../../docs/marketing/landing-v2/content.js'));
   require(path.resolve(__dirname, '../../docs/marketing/landing-v2/app.js'));
 }
@@ -77,6 +77,28 @@ describe('landing tenant activation funnel', () => {
     expect(document.querySelector('[data-tenant-step="integration"]').dataset.state).toBe('current');
     expect(document.querySelector('[data-tenant-link="team"]').href).toBe('https://portal.example.test/account/team');
     expect(document.querySelector('[data-tenant-link="integration"]').href).toBe('https://portal.example.test/integrations');
+  });
+
+  test('rejects activation links outside the configured Portal origin', async () => {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(response({ ok: true, request_id: 'tsr-links', status: 'approved', activation: {
+        links: { team: 'https://untrusted.example.test/account/team', integration: '/integrations' },
+      } }));
+    loadLanding({ runtime: { tenantSignupStatusEndpoint: '/tenant-status', portalUrl: 'https://portal.example.test' }, fetchImpl: fetchMock });
+    window.sessionStorage.setItem('masarx_tenant_signup_status_v1', JSON.stringify({ token: 'tsr-links', reference: 'tsr-links' }));
+    // Re-load after seeding storage so the activation hydration path runs.
+    loadLanding({ runtime: { tenantSignupStatusEndpoint: '/tenant-status', portalUrl: 'https://portal.example.test' }, fetchImpl: fetchMock });
+    await waitFor(() => expect(document.querySelector('[data-tenant-status-badge]').textContent).toMatch(/approved/i));
+    expect(document.querySelector('[data-tenant-link="team"]').hidden).toBe(true);
+    expect(document.querySelector('[data-tenant-link="integration"]').href).toBe('https://portal.example.test/integrations');
+  });
+
+  test('removes status credentials from the URL after persisting them', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(response({ ok: true, request_id: 'tsr-query', status: 'pending' }));
+    loadLanding({ url: '/?tenant_status_token=tsr-query&request_id=tsr-query&utm_source=test', runtime: { tenantSignupStatusEndpoint: '/tenant-status' }, fetchImpl: fetchMock });
+    await waitFor(() => expect(document.querySelector('[data-tenant-status-badge]').textContent).toMatch(/under review/i));
+    expect(window.location.search).toBe('?utm_source=test');
+    expect(JSON.parse(window.sessionStorage.getItem('masarx_tenant_signup_status_v1'))).toEqual({ token: 'tsr-query', reference: 'tsr-query' });
   });
 
   test('shows rejected status without exposing activation actions', async () => {

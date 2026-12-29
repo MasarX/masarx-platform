@@ -1016,16 +1016,32 @@
     const links = activation.links && typeof activation.links === 'object' ? activation.links : data?.links;
     const candidate = links && typeof links === 'object' ? links[key] : '';
     const raw = typeof candidate === 'string' ? candidate.trim() : '';
-    const base = typeof runtime.portalUrl === 'string' && runtime.portalUrl.trim()
+    const configuredBase = typeof runtime.portalUrl === 'string' && runtime.portalUrl.trim()
       ? runtime.portalUrl.trim() : (typeof runtime.appUrl === 'string' ? runtime.appUrl.trim() : '');
-    if (!raw && !base) return '';
+    if (!configuredBase) return '';
     try {
+      const base = new URL(configuredBase, window.location.href);
+      if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) return '';
       const href = raw || fallbackPath;
-      const parsed = new URL(href, base || window.location.href);
-      if (!['http:', 'https:'].includes(parsed.protocol)) return '';
+      const parsed = new URL(href, base);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return '';
+      if (parsed.origin !== base.origin) return '';
       return parsed.href;
     } catch {
       return '';
+    }
+  }
+
+  function scrubTenantStatusParamsFromUrl() {
+    const keys = ['tenant_status_token', 'status_token', 'tenant_signup', 'signup', 'request_id'];
+    if (!keys.some((key) => query.has(key))) return;
+    try {
+      const next = new URL(window.location.href);
+      keys.forEach((key) => next.searchParams.delete(key));
+      const search = next.searchParams.toString();
+      window.history?.replaceState?.(window.history.state, '', `${next.pathname}${search ? `?${search}` : ''}${next.hash}`);
+    } catch {
+      // Keep the in-memory session when the browser history API is unavailable.
     }
   }
 
@@ -1147,6 +1163,8 @@
     const saved = readTenantStatusSession();
     state.tenantStatusToken = saved.token;
     state.tenantStatusReference = saved.reference;
+    saveTenantStatusSession();
+    scrubTenantStatusParamsFromUrl();
     if (!state.tenantStatusToken && !state.tenantStatusReference) return;
     showTenantActivation();
     if (tenantStatusEndpoint()) submitTenantStatus();
