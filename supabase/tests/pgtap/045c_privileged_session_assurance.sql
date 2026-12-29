@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(25);
+SELECT plan(27);
 
 -- The hosted pgTAP runner connects as postgres. Grant the role only inside
 -- this rollback-scoped fixture so the executor-policy checks can exercise the
@@ -74,12 +74,23 @@ BEGIN
     3, 'sensitive table policies are restrictive and apply to authenticated sessions'
   );
 
-  RETURN NEXT ok((SELECT enabled FROM public.feature_flags WHERE name = 'privileged_session_assurance'
-    AND scope_type = 'global' AND scope_id IS NULL), 'privileged assurance is enabled by default');
+  RETURN NEXT is((SELECT count(*)::integer FROM public.feature_flags
+    WHERE name = 'privileged_session_assurance'
+      AND scope_type = 'global' AND scope_id IS NULL), 1,
+    'privileged assurance has one global default row');
+  RETURN NEXT ok(NOT (SELECT enabled FROM public.feature_flags WHERE name = 'privileged_session_assurance'
+    AND scope_type = 'global' AND scope_id IS NULL), 'privileged assurance is disabled by default');
   SET LOCAL ROLE authenticated;
   v_claims := jsonb_build_object('sub', v_finance, 'role', 'authenticated');
   PERFORM set_config('request.jwt.claim.sub', v_finance::text, true);
-  PERFORM set_config('request.jwt.claims', v_claims::text, true);
+  PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
+  RETURN NEXT ok(request_guard.privileged_session_allowed_v1(),
+    'aal1 privileged access is allowed while assurance is explicitly disabled');
+  UPDATE public.feature_flags
+     SET enabled = true
+   WHERE name = 'privileged_session_assurance'
+     AND scope_type = 'global'
+     AND scope_id IS NULL;
   RETURN NEXT ok(public.user_has_permission_v1('finance.read'), 'fixture has the finance role');
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'finance session is denied before authenticator verification');
