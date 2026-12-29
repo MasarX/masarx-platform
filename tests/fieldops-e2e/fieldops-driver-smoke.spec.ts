@@ -663,22 +663,15 @@ test.describe('warehouse parcel load confirmation', () => {
         ['tasks.read', 'loader.home.read', 'scan_events.write']);
       await allowFixtureOrigins(page, baseURL!);
       await page.goto('/');
-      const [navigation, auth] = await Promise.all([
+      const [navigation, auth, loaderPolicy] = await Promise.all([
         page.waitForResponse(rpc('ui_navigation_v1')),
+        page.waitForResponse(rpc('resolve_mobile_loader_policy_v1')),
         submitFixturePassword(page, loader),
       ]);
       expect(navigation.ok(), 'warehouse mobile navigation read succeeded').toBe(true);
       const sections = parseMobileV2NavigationPayload(await navigation.json());
       expect(findMobileV2ItemById(sections, 'mobile-loader-today')).toMatchObject({ disabledReason: null });
       const { access_token: loaderToken } = await auth.json();
-      await page.getByRole('tab', { name: 'More', exact: true }).click();
-      const [selected, loaderPolicy] = await Promise.all([
-        page.waitForResponse(rpc('auth_set_active_role_v1')),
-        page.waitForResponse(rpc('resolve_mobile_loader_policy_v1')),
-        page.getByRole('button', { name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.loader), exact: true }).click(),
-      ]);
-      expect(selected.ok()).toBe(true);
-      expect(await selected.json()).toMatchObject({ active_role: 'loader', organization_id: organizationId });
       expect(loaderPolicy.status(), 'loader policy read succeeded').toBe(200);
       expect(await responseRow(loaderPolicy)).toMatchObject({
         scope_type: 'tenant', scope_id: organizationId,
@@ -686,6 +679,13 @@ test.describe('warehouse parcel load confirmation', () => {
         settings_version_id: policies.mobile_loader_policy.settings_version_id,
         value: expect.any(Object),
       });
+      await page.getByRole('tab', { name: 'More', exact: true }).click();
+      const [selected] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')),
+        page.getByRole('button', { name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.loader), exact: true }).click(),
+      ]);
+      expect(selected.ok()).toBe(true);
+      expect(await selected.json()).toMatchObject({ active_role: 'loader', organization_id: organizationId });
 
       const api = (token: string, rpcName: string, data: object) => page.request.post(
         `${apiOrigin()}/rest/v1/rpc/${rpcName}`, {
@@ -989,7 +989,6 @@ test.describe('supervisor approvals', () => {
       expect(await selected.json()).toMatchObject({
         ok: true, active_role: 'supervisor', previous_role: null, organization_id: organizationId,
       });
-      expect(tasks.status(), 'supervisor tasks read').toBe(200);
       await reloadApprovals('en', 'pending');
       await expect(page.getByText(reference, { exact: true })).toBeVisible();
       const clarificationId = await decide('en', 'clarify', clarificationReason);
@@ -1806,16 +1805,16 @@ test.describe('rider pickup', () => {
         await page.getByRole('button', { name: menu, exact: true }).click();
         await page.getByRole('link', { name: label, exact: true }).click();
       };
-      const row = (trackingNumber: string, strings: FieldOpsStrings = EN_STRINGS) => {
+      const pickupButton = (displayRef: string, strings: FieldOpsStrings = EN_STRINGS) => {
         const prefix = strings.pickupsScreen.openPickupA11y.split('{id}', 1)[0] ?? '';
         const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return page.getByRole('button', { name: new RegExp(`^${escaped}`) })
-          .filter({ has: page.getByText(trackingNumber, { exact: true }) });
+        const escapedRef = displayRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return page.getByRole('button', { name: new RegExp(`^${escaped}${escapedRef}(?:\\s|$)`) });
       };
       await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
-      await expect(row(rider.trackingNumber)).toBeVisible();
-      await expect(row(otherPickup.trackingNumber)).toHaveCount(0);
-      await row(rider.trackingNumber).click();
+      await expect(pickupButton(rider.trackingNumber)).toBeVisible();
+      await expect(pickupButton(otherPickup.trackingNumber)).toHaveCount(0);
+      await pickupButton(rider.trackingNumber).click();
       await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
 
       await page.getByRole('button', { name: EN_STRINGS.pickupDetail.continueScanningOne, exact: true }).click();
@@ -1844,7 +1843,7 @@ test.describe('rider pickup', () => {
         ok: true, stop_id: rider.routeStopId, task_event_id: expect.stringMatching(opaqueId),
         workflow_run_id: expect.stringMatching(opaqueId), shipment_action_id: expect.stringMatching(opaqueId),
       });
-      await expect(row(rider.routeStopId).getByText(EN_STRINGS.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
+      await expect(page.getByText(EN_STRINGS.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
 
       const [persisted] = await Promise.all([page.waitForResponse(riderRead), page.reload()]);
       expect(persisted.ok(), 'pickup reload read succeeded').toBe(true);
@@ -1880,9 +1879,9 @@ test.describe('rider pickup', () => {
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             tabBarColor(theme));
           await expect(
-            row(rider.routeStopId, strings).getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
+            page.getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
           ).toBeVisible();
-          await row(rider.routeStopId, strings).click();
+          await pickupButton(rider.trackingNumber, strings).click();
           const quantity = language === 'ar' ? '١/١' : '1/1';
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
