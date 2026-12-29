@@ -3459,11 +3459,24 @@ jobs:
           [[ "$certificate" =~ ^[0-9a-f]{64}$ ]]
           test "$certificate" = "$(signer "$test_apk")"
           unzip -Z1 "$aab" | grep -Fxq 'base/assets/index.android.bundle'
-          jarsigner -verify -strict "$aab"
+          cert_file="$mobile_release/fieldops-ci-cert.pem"
+          test -s "$cert_file"
+          cert_hash="$(keytool -printcert -file "$cert_file" |
+            awk -F'SHA256:[[:space:]]*' '/SHA256:/ { gsub(/:/, "", $2); print tolower($2); exit }')"
+          test "$certificate" = "$cert_hash"
+          truststore="$RUNNER_TEMP/fieldops-ci-truststore.p12"
+          truststore_password="$(openssl rand -hex 16)"
+          rm -f -- "$truststore"
+          trap 'rm -f -- "$truststore"' EXIT
+          keytool -importcert -noprompt -alias fieldops-ci -file "$cert_file" \
+            -keystore "$truststore" -storetype PKCS12 -storepass "$truststore_password"
+          jarsigner -verify -strict -keystore "$truststore" -storetype PKCS12 \
+            -storepass "$truststore_password" "$aab"
           test "$(keytool -printcert -jarfile "$aab" | grep -c '^Signer #')" -eq 1
           aab_cert="$(keytool -printcert -jarfile "$aab" | awk -F'SHA256:[[:space:]]*' '/SHA256:/ { gsub(/:/, "", $2); print tolower($2); exit }')"
           test "$certificate" = "$aab_cert"
           jq -e --arg signer "$certificate" '.signer_cert_sha256 == $signer' "$receipt" > /dev/null
+          rm -f -- "$cert_file"
           cp "$aab" "$RUNNER_TEMP/release/builds/fieldops.aab"
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             -czf "$RUNNER_TEMP/release/builds/mobile.tar.gz" -C "$mobile_release" .
@@ -6811,6 +6824,9 @@ jobs:
           jarsigner -verify -strict -keystore "$keystore" -storetype PKCS12 \
             -storepass:env FIELDOPS_CI_KEYSTORE_PASSWORD \
             "$RUNNER_TEMP/signed-apks/fieldops.aab" fieldops-ci
+          keytool -exportcert -rfc -alias fieldops-ci -keystore "$keystore" \
+            -storetype PKCS12 -storepass:env FIELDOPS_CI_KEYSTORE_PASSWORD \
+            > "$RUNNER_TEMP/signed-apks/fieldops-ci-cert.pem"
       - name: Verify both signatures and write the receipt
         env:
           SOURCE_COMMIT: ${{ needs.android-build.outputs.commit }}
@@ -6826,7 +6842,17 @@ jobs:
           certificate=$(signer fieldops.apk)
           [[ "$certificate" =~ ^[0-9a-f]{64}$ ]]
           test "$certificate" = "$(signer fieldops-androidTest.apk)"
-          jarsigner -verify -strict fieldops.aab
+          cert_hash="$(keytool -printcert -file fieldops-ci-cert.pem |
+            awk -F'SHA256:[[:space:]]*' '/SHA256:/ { gsub(/:/, "", $2); print tolower($2); exit }')"
+          test "$certificate" = "$cert_hash"
+          truststore="$RUNNER_TEMP/fieldops-ci-truststore.p12"
+          truststore_password="$(openssl rand -hex 16)"
+          rm -f -- "$truststore"
+          trap 'rm -f -- "$truststore"' EXIT
+          keytool -importcert -noprompt -alias fieldops-ci -file fieldops-ci-cert.pem \
+            -keystore "$truststore" -storetype PKCS12 -storepass "$truststore_password"
+          jarsigner -verify -strict -keystore "$truststore" -storetype PKCS12 \
+            -storepass "$truststore_password" fieldops.aab
           test "$(keytool -printcert -jarfile fieldops.aab | grep -c '^Signer #')" -eq 1
           aab_cert="$(keytool -printcert -jarfile fieldops.aab | awk -F'SHA256:[[:space:]]*' '/SHA256:/ { gsub(/:/, "", $2); print tolower($2); exit }')"
           test "$certificate" = "$aab_cert"

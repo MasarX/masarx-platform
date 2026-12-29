@@ -33,8 +33,11 @@ test('refreshes the signed APK and AAB on main twice a week and on the promotion
   const signStep = sign.steps.find(step => step.name === 'Sign both APKs with the dedicated CI key');
   expect(signStep.run).toContain('jarsigner');
   expect(signStep.run).toContain('fieldops.aab');
+  expect(signStep.run).toContain('fieldops-ci-cert.pem');
   const receiptStep = sign.steps.find(step => step.name === 'Verify both signatures and write the receipt');
   expect(receiptStep.run).toContain('aab_sha256');
+  expect(receiptStep.run).toContain('jarsigner -verify -strict -keystore "$truststore"');
+  expect(receiptStep.run).toContain('test "$certificate" = "$cert_hash"');
   expect(sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
     .with['retention-days']).toBe(7);
   expect(build.steps.find(step => step.id === 'build').run).toContain(':app:bundleRelease');
