@@ -25,6 +25,7 @@ import { BrandMark } from "./brand";
 import { activeItemId, hasGroups, splitMenu, type MenuSection } from "./menu";
 import { barButton, ThemeMenu } from "./theme-menu";
 import { NotificationCenter, type Notification } from "../../../../packages/ui/src/notification-center";
+import { SupportAccessAlert } from "./support-access-alert";
 
 const loadSearch = () => import("./search").then((mod) => ({ default: mod.Search }));
 const Search = React.lazy(loadSearch);
@@ -246,6 +247,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
           </button>
         </aside>
         <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col focus:outline-none">
+          <SupportAccessAlert organizationId={organizationId} scopeType={scopeType} />
           <div ref={content} className="min-w-0 flex-1 overflow-x-clip px-4 pb-8 pt-4 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden lg:px-6 print:overflow-visible print:p-0" data-testid="portal-app-shell-content">
             {children}
           </div>

@@ -117,6 +117,9 @@ const messages: CatalogShape<typeof English> = {
     label: 'وصول الدعم',
     text: 'وصول الدعم إلى {name} حتى {time}',
     end: 'إنهاء',
+    tenantText: 'دعم مَسار إكس يدخل إلى منظّمتك حاليًا. يمكنك إنهاء هذا الوصول فورًا.',
+    supportTeam: 'فريق الدعم',
+    revoke: 'إنهاء وصول الدعم',
   },
   organizationGuard: {
     suspendedTitle: 'منظّمتك موقوفة',

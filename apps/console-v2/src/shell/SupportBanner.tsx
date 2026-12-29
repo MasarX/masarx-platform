@@ -1,20 +1,27 @@
 // SupportBanner.tsx: shows staff that they are inside one organization, until when, and lets them leave.
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { pushToast } from '@/components/toastStore';
 import { HOUR_MINUTE, fillNodes, useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { useSupportAccessEnd } from '@/lib/tenant-queries';
 import { useScopeRefresh } from '@/lib/useScopeRefresh';
+import * as tenants from '@/lib/data-source/tenants';
 
 const RETRY_MS = 30_000;
 
 export function SupportBanner() {
-  const { supportSession } = useIdentity();
+  const { supportSession, currentTenantId, isTenantUser } = useIdentity();
   const { t, fmtTime } = useI18n();
   const end = useSupportAccessEnd();
   const refreshScope = useScopeRefresh();
   const expiresAt = supportSession?.expires_at;
+  const [tenantAlert, setTenantAlert] = useState<tenants.TenantSupportAlert | null>(null);
+
+  useEffect(() => {
+    if (!isTenantUser()) return;
+    void tenants.ui_tenant_support_alert_v1().then(setTenantAlert).catch(() => setTenantAlert(null));
+  }, [isTenantUser]);
 
   useEffect(() => {
     if (!expiresAt) return undefined;
@@ -24,7 +31,21 @@ export function SupportBanner() {
     return () => window.clearTimeout(timer);
   }, [expiresAt, refreshScope]);
 
-  if (!supportSession) return null;
+  if (!supportSession && !tenantAlert?.active) return null;
+
+  if (!supportSession && tenantAlert?.active) {
+    const revoke = async () => {
+      await tenants.support_access_revoke_v1(currentTenantId());
+      await refreshScope();
+      setTenantAlert({ active: false });
+    };
+    return (
+      <div className="support-banner" role="alert" data-testid="support-access-tenant-alert">
+        <span className="support-banner__text">{t('supportBanner.tenantText', { name: tenantAlert.staff_name ?? t('supportBanner.supportTeam') })}</span>
+        <Button label={t('supportBanner.revoke')} size="sm" onClick={() => void revoke()} />
+      </div>
+    );
+  }
 
   const leave = async () => {
     try {
