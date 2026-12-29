@@ -1,6 +1,7 @@
 jest.mock("../../packages/ui/src/i18n", () => ({
   resolveRowDisplayText: (english: string, arabic: unknown, locale?: string) =>
     locale?.startsWith("ar") && typeof arabic === "string" && arabic.trim() ? arabic.trim() : english,
+  resolveUiLocale: (locale?: string | null) => locale || "en",
 }));
 
 import { resolveResourceBulkActions } from "../../packages/ui/src/resource-actions-core";

@@ -1396,7 +1396,17 @@
         "route_runs_confirm_departure": "تأكيد المغادرة",
         "warehouse_transfers_dispatch": "ترحيل التحويل",
         "shipments_edit": "تعديل الشحنة",
-        "workflow_bindings": "الارتباطات والمشغلات"
+        "workflow_bindings": "الارتباطات والمشغلات",
+        "route_plans_solve_sequence": "تحسين تسلسل المسار",
+        "route_plans_publish": "نشر حزمة التنفيذ",
+        "route_stops_reassign": "إعادة إسناد المحطات",
+        "route_plans_rebalance": "إعادة موازنة خطة المسار",
+        "warehouse_transfers_reconcile_destination": "مطابقة التحويل",
+        "user_devices_revoke": "إلغاء صلاحية الجهاز",
+        "warehouse_transfers_scan_arrival": "مسح الوصول",
+        "warehouse_transfers_scan_departure": "مسح المغادرة",
+        "tasks_transition": "نقل المهمة",
+        "shipments_reschedule": "إعادة جدولة الشحنات"
       },
       "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {

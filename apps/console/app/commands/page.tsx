@@ -5,12 +5,14 @@ type PageProps = {
   searchParams?: Record<string, string | string[] | undefined>;
 };
 
-export default withConsoleConfig<PageProps>(({ appName, appKey, appBasePath }, { searchParams }) => (
+export default withConsoleConfig<PageProps>(({ appName, appKey, appBasePath, locale, messages }, { searchParams }) => (
     <CommandCatalogPage
       appKey={appKey}
       appLabel={appName}
       testIdPrefix="console-commands"
       appBasePath={appBasePath}
+      locale={locale}
+      messages={messages}
       searchParams={searchParams}
     />
 ));

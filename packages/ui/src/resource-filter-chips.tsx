@@ -7,7 +7,7 @@ import {
   resolveFilterKeys,
   type SearchParams,
 } from "./resource-query";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiLocale } from "./i18n";
 import { resolveFieldLabel } from "./table/columns";
 import { buildHref } from "./url";
 
@@ -85,10 +85,14 @@ export function ResourceFilterChips({
 
   const filterKeys = resolveFilterKeys(filters);
   const filterMap = new Map((filters ?? []).map((filter) => [filter.key, filter]));
+  const sortLocale =
+    typeof resolveUiLocale === "function"
+      ? resolveUiLocale(locale)
+      : (locale || "en");
   const ordered = [...appliedFilters].sort((a, b) => {
     const labelA = resolveFilterLabel(filterMap.get(a.key), a.key, locale);
     const labelB = resolveFilterLabel(filterMap.get(b.key), b.key, locale);
-    return labelA.localeCompare(labelB);
+    return labelA.localeCompare(labelB, sortLocale) || a.key.localeCompare(b.key, "en");
   });
   const hasQueryFilters = ordered.some((filter) => filter.source === "query");
   const hasViewFilters = ordered.some((filter) => filter.source === "view");

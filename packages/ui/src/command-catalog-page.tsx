@@ -1,16 +1,21 @@
 import "server-only";
+import type { AbstractIntlMessages } from "next-intl";
 import { createUiServerClient } from "@masarx/api/server";
 import { UiCommandDefinition, UiMe, UiReadRegistry } from "@masarx/api";
-import { getPublicConfig } from "@masarx/config";
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { CommandCatalogFilters } from "./command-catalog-filters";
 import { fetchCommandRegistry } from "./command-registry";
-import { resolveCommandHref, resolveCommandReadState, formatCommandBackendReference } from "./command-utils";
+import {
+  createCommandLabelResolver,
+  resolveCommandHref,
+  resolveCommandReadState,
+  formatCommandBackendReference,
+} from "./command-utils";
 import { PageContainer } from "./page-container";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, resolveRowDisplayText, resolveUiLocale } from "./i18n";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildTestId } from "./test-ids";
 import { formatUiError } from "./utils";
@@ -20,19 +25,10 @@ type CommandCatalogPageProps = {
   appLabel: string;
   testIdPrefix: string;
   appBasePath: string;
+  locale?: string;
+  messages?: AbstractIntlMessages;
   searchParams?: Record<string, string | string[] | undefined>;
 };
-
-const t = createUiTranslator("ui.commandCatalog");
-
-const formatValue = (value: string | null | undefined) => {
-  if (!value) return t("unknown");
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : t("unknown");
-};
-
-const resolveLabel = (command: UiCommandDefinition) =>
-  formatValue(command.label ?? command.key);
 
 /**
  * Command catalog page with searchable workflow command registry.
@@ -42,8 +38,20 @@ export async function CommandCatalogPage({
   appLabel,
   testIdPrefix,
   appBasePath,
+  locale,
+  messages,
   searchParams,
 }: CommandCatalogPageProps) {
+  const resolvedLocale = resolveUiLocale(locale);
+  const t = createUiTranslator("ui.commandCatalog", { locale: resolvedLocale, messages });
+  const resolveCommandLabel = createCommandLabelResolver({ locale: resolvedLocale, messages });
+  const formatValue = (value: string | null | undefined) => {
+    if (!value) return t("unknown");
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : t("unknown");
+  };
+  const resolveLabel = (command: UiCommandDefinition) =>
+    formatValue(resolveCommandLabel(command));
   const ui = createUiServerClient();
   let commands: UiCommandDefinition[] = [];
   let me: UiMe | null = null;
@@ -111,6 +119,8 @@ export async function CommandCatalogPage({
     const label = resolveLabel(command);
     const searchFields = [
       label,
+      command.label ?? "",
+      command.label_ar ?? "",
       command.key,
       command.description ?? "",
       command.workflow_key ?? "",
@@ -145,7 +155,11 @@ export async function CommandCatalogPage({
     accessFilter === "allowed" ? allowed :
     accessFilter === "missing" ? !allowed :
     accessFilter === "none" ? !command.capability : true,
-  ).sort((a, b) => resolveLabel(a.command).localeCompare(resolveLabel(b.command)));
+  ).sort(
+    (a, b) =>
+      resolveLabel(a.command).localeCompare(resolveLabel(b.command), resolvedLocale) ||
+      a.command.key.localeCompare(b.command.key, "en"),
+  );
   const hasFilters = Boolean(normalizedQuery || categoryFilter || capabilityFilter || accessFilter);
   const blocked = {
     route: matchingRows.filter((row) => row.capabilityAllowed && row.readState === "allowed" && !row.href).length,
@@ -229,7 +243,7 @@ export async function CommandCatalogPage({
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <div className="text-sm font-semibold text-ui-ink">
-                          {resolveRowDisplayText(resolveLabel(command), command.label_ar, getPublicConfig().locale)}
+                          {resolveLabel(command)}
                         </div>
                         <div className="text-xs text-ui-muted">{command.key}</div>
                       </div>
@@ -238,7 +252,7 @@ export async function CommandCatalogPage({
                       </Badge>
                     </div>
                     {command.description ? (
-                      <p className="mt-3 text-sm text-ui-muted">{resolveRowDisplayText(command.description, command.description_ar, getPublicConfig().locale)}</p>
+                      <p className="mt-3 text-sm text-ui-muted">{resolveRowDisplayText(command.description, command.description_ar, resolvedLocale)}</p>
                     ) : null}
                     {commandHref && allowed ? (
                       <div className="mt-4">

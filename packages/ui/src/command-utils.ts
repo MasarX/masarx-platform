@@ -1,11 +1,73 @@
+import type { AbstractIntlMessages } from "next-intl";
 import { matchesResourceCategory, type UiCommandDefinition, type UiReadRegistry } from "@masarx/api";
 import { commandResourceReadAllowed } from "./dashboard-utils";
+import { createUiTranslator, resolveRowDisplayText, resolveUiLocale } from "./i18n";
 import {
   normalizeAppHref,
   normalizeBasePath,
   stripBasePath,
 } from "./navigation-paths";
 import { resolveBaseOrigin, resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
+
+const SAFE_INTL_COMMAND_KEY_RE = /^[a-zA-Z0-9_-]+$/;
+
+export function normalizeCommandLabelKey(key: string | null | undefined): string {
+  if (typeof key !== "string") return "";
+  return key.trim().replace(/\./g, "_");
+}
+
+export function createCommandLabelResolver(
+  options: { locale?: string | null; messages?: AbstractIntlMessages } = {},
+) {
+  const resolvedLocale =
+    typeof resolveUiLocale === "function"
+      ? resolveUiLocale(options.locale)
+      : (options.locale || "en");
+  const localeKey = resolvedLocale.toLowerCase().split("-")[0] ?? "en";
+  let commandLabelT: ReturnType<typeof createUiTranslator> | null = null;
+  if (typeof createUiTranslator === "function") {
+    try {
+      commandLabelT = createUiTranslator("ui.dashboard.commandLabels", {
+        locale: resolvedLocale,
+        messages: options.messages,
+      });
+    } catch {
+      commandLabelT = null;
+    }
+  }
+
+  return (command: Pick<UiCommandDefinition, "key" | "label" | "label_ar">): string => {
+    const rawLabel = typeof command.label === "string" ? command.label.trim() : "";
+    const rawKey = typeof command.key === "string" ? command.key.trim() : "";
+    const fallback = resolveRowDisplayText(rawLabel || rawKey, command.label_ar, resolvedLocale);
+
+    if (localeKey === "ar" && typeof command.label_ar === "string" && command.label_ar.trim()) {
+      return command.label_ar.trim();
+    }
+
+    const normalizedKey = normalizeCommandLabelKey(command.key);
+    if (
+      commandLabelT &&
+      normalizedKey &&
+      SAFE_INTL_COMMAND_KEY_RE.test(normalizedKey) &&
+      commandLabelT.has(normalizedKey)
+    ) {
+      const translated = commandLabelT(normalizedKey);
+      if (localeKey === "ar" || !rawLabel) {
+        return translated;
+      }
+    }
+
+    return fallback;
+  };
+}
+
+export function resolveCommandDisplayLabel(
+  command: Pick<UiCommandDefinition, "key" | "label" | "label_ar">,
+  options: { locale?: string | null; messages?: AbstractIntlMessages } = {},
+): string {
+  return createCommandLabelResolver(options)(command);
+}
 
 type CommandHrefLike = {
   href?: unknown;

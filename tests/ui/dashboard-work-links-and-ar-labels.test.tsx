@@ -198,6 +198,30 @@ const DOTTED_COMMANDS = [
     ar: "الارتباطات والمشغلات",
     en: "Bindings & triggers",
   },
+  {
+    key: "route_plans.solve_sequence",
+    label: "Optimize sequence",
+    ar: "تحسين تسلسل المسار",
+    en: "Optimize sequence",
+  },
+  {
+    key: "route_plans.publish",
+    label: "Publish execution pack",
+    ar: "نشر حزمة التنفيذ",
+    en: "Publish execution pack",
+  },
+  {
+    key: "route_stops.reassign",
+    label: "Reassign stops",
+    ar: "إعادة إسناد المحطات",
+    en: "Reassign stops",
+  },
+  {
+    key: "route_plans.rebalance",
+    label: "Rebalance route plan",
+    ar: "إعادة موازنة خطة المسار",
+    en: "Rebalance route plan",
+  },
 ] as const;
 
 describe.each([

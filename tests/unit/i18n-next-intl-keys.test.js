@@ -41,6 +41,16 @@ const EXPECTED_DASHBOARD_COMMAND_LABELS = [
   ["warehouse_transfers.dispatch", "Dispatch transfer", "ترحيل التحويل"],
   ["shipments.edit", "Edit shipment", "تعديل الشحنة"],
   ["workflow.bindings", "Bindings & triggers", "الارتباطات والمشغلات"],
+  ["route_plans.solve_sequence", "Optimize sequence", "تحسين تسلسل المسار"],
+  ["route_plans.publish", "Publish execution pack", "نشر حزمة التنفيذ"],
+  ["route_stops.reassign", "Reassign stops", "إعادة إسناد المحطات"],
+  ["route_plans.rebalance", "Rebalance route plan", "إعادة موازنة خطة المسار"],
+  ["warehouse_transfers.reconcile_destination", "Reconcile transfer", "مطابقة التحويل"],
+  ["user_devices.revoke", "Revoke device", "إلغاء صلاحية الجهاز"],
+  ["warehouse_transfers.scan_arrival", "Scan arrival", "مسح الوصول"],
+  ["warehouse_transfers.scan_departure", "Scan departure", "مسح المغادرة"],
+  ["tasks.transition", "Transition task", "نقل المهمة"],
+  ["shipments.reschedule", "Reschedule shipments", "إعادة جدولة الشحنات"],
 ];
 
 describe("next-intl catalog keys", () => {

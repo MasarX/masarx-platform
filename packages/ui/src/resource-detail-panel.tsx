@@ -8,13 +8,12 @@ import { resolveSafeAppBasePath } from "./url-guard";
 const DESKTOP_QUERY = "(min-width: 768px)";
 
 function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = React.useState(() => {
-    if (typeof window === "undefined") return true;
-    return window.matchMedia(DESKTOP_QUERY).matches;
-  });
+  // Initialize deterministically for SSR so mobile hydration never diverges from server HTML;
+  // useEffect reconciles immediately with window.matchMedia after mount.
+  const [isDesktop, setIsDesktop] = React.useState(true);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const media = window.matchMedia(DESKTOP_QUERY);
     const handleChange = () => setIsDesktop(media.matches);
     handleChange();

@@ -1396,7 +1396,17 @@
         "route_runs_confirm_departure": "Confirm departure",
         "warehouse_transfers_dispatch": "Dispatch transfer",
         "shipments_edit": "Edit shipment",
-        "workflow_bindings": "Bindings & triggers"
+        "workflow_bindings": "Bindings & triggers",
+        "route_plans_solve_sequence": "Optimize sequence",
+        "route_plans_publish": "Publish execution pack",
+        "route_stops_reassign": "Reassign stops",
+        "route_plans_rebalance": "Rebalance route plan",
+        "warehouse_transfers_reconcile_destination": "Reconcile transfer",
+        "user_devices_revoke": "Revoke device",
+        "warehouse_transfers_scan_arrival": "Scan arrival",
+        "warehouse_transfers_scan_departure": "Scan departure",
+        "tasks_transition": "Transition task",
+        "shipments_reschedule": "Reschedule shipments"
       },
       "subtitle": "Overview of your operations and workspace activity.",
       "sections": {

@@ -3517,3 +3517,47 @@ test("generic receipt preserves readback warning instead of queued success", asy
   expect(rpcMock).toHaveBeenCalledTimes(1);
   expect(onSuccess).toHaveBeenCalledTimes(1);
 });
+
+test("resolveResourceBulkActions orders mixed Arabic and English labels deterministically for locale across SSR and client", () => {
+  const t = createUiTranslator("ui.resourceActions", { locale: "ar" });
+  const commands: UiCommandDefinition[] = [
+    {
+      key: "shipments.english_only",
+      label: "Archive batch",
+      execution: { type: "rpc", rpc: "ui_execute_command_v1" },
+    },
+    {
+      key: "shipments.update_geocode",
+      label: "Requeue geocode",
+      label_ar: "إعادة جدولة الترميز الجغرافي",
+      execution: { type: "rpc", rpc: "ui_execute_command_v1" },
+    },
+    {
+      key: "shipments.reschedule",
+      label: "Reschedule shipments",
+      execution: { type: "rpc", rpc: "ui_execute_command_v1" },
+    },
+  ];
+
+  const arActions = resolveResourceBulkActions({
+    t,
+    resourceKey: "shipments",
+    commands,
+    appKey: "console",
+    appBasePath: "/console",
+    downloadBasePath: "/api/resource-download",
+    userCapabilities: ["*"],
+    locale: "ar",
+  });
+
+  // In Arabic locale, shipments.reschedule is localized and Arabic labels sort deterministically
+  // ahead of untranslated Latin labels regardless of the host runtime's default locale.
+  expect(arActions.find((a) => a.key === "shipments.reschedule")?.label).toBe("إعادة جدولة الشحنات");
+  const expectedOrder = [...arActions]
+    .sort((a, b) => a.label.localeCompare(b.label, "ar") || a.key.localeCompare(b.key, "en"))
+    .map((a) => a.key);
+  expect(arActions.map((a) => a.key)).toEqual(expectedOrder);
+  expect(arActions.map((a) => a.key).indexOf("shipments.update_geocode")).toBeLessThan(
+    arActions.map((a) => a.key).indexOf("shipments.english_only")
+  );
+});

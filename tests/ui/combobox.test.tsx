@@ -102,4 +102,21 @@ describe("Combobox", () => {
     expect(screen.getByRole("combobox")).toHaveTextContent("Example Client | EXAMPLE");
     expect(screen.getByRole("combobox")).not.toHaveTextContent("client-1");
   });
+
+  test("renders clear button with at least 24x24px WCAG 2.5.8 target size", () => {
+    render(
+      <Combobox
+        mode="single"
+        aria-label="Select driver"
+        options={[{ value: "drv-1", label: "Driver One" }]}
+        value="drv-1"
+        onChange={jest.fn()}
+      />
+    );
+
+    const clearBtn = screen.getByRole("button", { name: "Clear selection" });
+    expect(clearBtn).toHaveClass("h-6", "w-6", "min-h-[24px]", "min-w-[24px]");
+    expect(clearBtn).not.toHaveClass("h-5");
+    expect(clearBtn).not.toHaveClass("w-5");
+  });
 });

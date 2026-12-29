@@ -107,7 +107,7 @@ export function ActivityTimeline({
                   <span className="truncate">{entry.actor}</span>
                 ) : null}
                 {entry.traceId ? (
-                  <span className="font-mono text-ui-accent/60 truncate" title={entry.traceId}>
+                  <span className="font-mono text-ui-accent truncate" title={entry.traceId}>
                     {entry.traceId.slice(0, 8)}
                   </span>
                 ) : null}

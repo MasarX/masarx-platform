@@ -127,6 +127,7 @@ const SURFACES = [
       ['--ui-muted', ['--ui-paper'], TEXT, 'secondary text on page'],
       ['--ui-muted', ['--ui-highlight'], TEXT, 'secondary text on highlight'],
       ['--ui-accent', ['--ui-surface'], TEXT, 'links and ghost buttons'],
+      ['--ui-accent', ['--ui-paper'], TEXT, 'eyebrow and accent text on page'],
       ['--ui-action-ink', ['--ui-action'], TEXT, 'solid button'],
       ['--ui-action-ink', ['--ui-action-hover'], TEXT, 'solid button hover'],
       ['--ui-accent-ink', ['--ui-accent'], TEXT, 'selected option'],

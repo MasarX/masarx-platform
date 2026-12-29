@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getUiDefaults } from "@masarx/config";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiLocale } from "./i18n";
 import { resolveNavigationDisabledReason } from "./navigation-disabled-reason";
 const CommandPalette = React.lazy(() =>
   import("./command-palette").then((mod) => ({ default: mod.CommandPalette }))
@@ -118,7 +118,9 @@ export function NavigationNext({
       });
       return acc;
     }, []);
-    items.sort((a, b) => a.label.localeCompare(b.label));
+    const sortLocale =
+      typeof resolveUiLocale === "function" ? resolveUiLocale() : "en";
+    items.sort((a, b) => a.label.localeCompare(b.label, sortLocale) || a.id.localeCompare(b.id, "en"));
     if (items.length === 0) return [];
     return [
       {
