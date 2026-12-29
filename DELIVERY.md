@@ -86,6 +86,21 @@ Production objectives and uptime probes are in [service-slos.json](config/ops/se
 
 After a failed `dev-health` job, re-run all jobs. Re-running only the failed jobs reports `stale-publication`, because the other surfaces were already rolled back.
 
+#### Operator rollback command
+
+`post-deploy-verify.cjs` also has a rollback-only mode for an operator who must restore a recorded last-good release while the current release still answers health checks. Keep the rollback plan in the private operator release evidence. It must set `envName` and list each rollback-capable surface with its current `candidate`, recorded `previous` version, provider credentials, and public `origin`. Database and Edge Functions are roll-forward surfaces and must not be represented as restorable targets in this plan.
+
+After the owner approves the production rollback, run:
+
+```bash
+set -euo pipefail
+export PROD_ROLLBACK_APPROVED=true
+node scripts/deploy/post-deploy-verify.cjs \
+  --plan "$PROD_ROLLBACK_PLAN" --env prod --rollback
+```
+
+The command verifies each provider readback and the restored surface health before returning success. It refuses to mutate production unless `PROD_ROLLBACK_APPROVED=true`. The same `--rollback` entry point can be used with a staging plan for rollback-capable staging surfaces during the rehearsal. Staging Pages archives and the database remain on their documented archive or roll-forward procedures.
+
 ### Landing archive retention and rollback
 
 Download `landing.tar.gz` and `SHA256SUMS` from the last good staging run into a fresh directory. GitHub keeps them for seven days. After that, rebuild Landing from the release bundle below. Take `LANDING_DIGEST` and `RELEASE_REF` from that run's summary and verify before restoring:

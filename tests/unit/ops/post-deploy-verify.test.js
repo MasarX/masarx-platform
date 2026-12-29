@@ -13,6 +13,7 @@ const { buildHeaders } = require('../../../scripts/frontend/build-landing.js');
 const {
   restorePagesDeployment,
   restoreVercelAlias,
+  rollbackPlan,
   verifyAndRollback,
 } = require('../../../scripts/deploy/post-deploy-verify.cjs');
 
@@ -601,6 +602,57 @@ describe('verifyAndRollback', () => {
       consoleAlias: 'dpl_prev_console',
       landingDeployment: previousId,
     });
+  });
+
+  test('rollback-only mode restores a healthy production worker and remains owner-gated', async () => {
+    const log = { log: jest.fn(), error: jest.fn() };
+    const state = { version: candidateId };
+    const request = jest.fn(async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = (init.method || 'GET').toUpperCase();
+      if (parsed.pathname.endsWith('/deployments') && method === 'GET') {
+        return Response.json({ success: true, result: { deployments: [{ versions: [{ version_id: state.version, percentage: 100 }] }] } });
+      }
+      if (parsed.pathname.endsWith('/deployments') && method === 'POST') {
+        state.version = previousId;
+        return Response.json({ success: true, result: { id: rollbackId } });
+      }
+      if (parsed.pathname.endsWith(`/deployments/${rollbackId}`) && method === 'GET') {
+        return Response.json({ success: true, result: { id: rollbackId, versions: [{ version_id: previousId, percentage: 100 }] } });
+      }
+      if (parsed.pathname === '/healthz') return Response.json({ ok: true });
+      return new Response('unexpected', { status: 404 });
+    });
+    const plan = {
+      envName: 'prod',
+      surfaces: [{
+        surface: 'console-v2',
+        origin: 'https://console-v2.masarx.example',
+        rollback: {
+          kind: 'worker',
+          name: 'console-v2-prod',
+          accountId: account,
+          token: 'cf-token',
+          previous: previousId,
+          candidate: candidateId,
+        },
+      }],
+    };
+
+    const gated = await rollbackPlan(plan, { request, wait: jest.fn(), log });
+    expect(gated.ok).toBe(false);
+    expect(Object.fromEntries(gated.rollbackOutcomes)).toEqual({ 'console-v2': 'owner-approval-required' });
+    expect(request).not.toHaveBeenCalled();
+
+    const restored = await rollbackPlan(plan, {
+      request,
+      wait: jest.fn(),
+      prodRollbackApproved: true,
+      log,
+    });
+    expect(restored.ok).toBe(true);
+    expect(Object.fromEntries(restored.rollbackOutcomes)).toEqual({ 'console-v2': 'restored' });
+    expect(state.version).toBe(previousId);
   });
 
   test.each(['dev', 'stg'])('fails closed on Pages rollback in %s with zero POST mutations', async (envName) => {
