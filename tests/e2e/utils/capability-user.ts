@@ -56,17 +56,19 @@ function fetchContextWithTimeout<TUser, TContext>(
   let cancel = () => {};
   const promise = new Promise<TContext>((resolve, reject) => {
     const controller = new AbortController();
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
     let finished = false;
-    const timer = setTimeout(() => {
+    const handleTimeout = () => {
       if (finished) return;
       finished = true;
       controller.abort();
       reject(new CapabilityLookupTimeoutError(timeoutMs));
-    }, timeoutMs);
+    };
+    timeoutSignal.addEventListener("abort", handleTimeout, { once: true });
     cancel = () => {
       if (finished) return;
       finished = true;
-      clearTimeout(timer);
+      timeoutSignal.removeEventListener("abort", handleTimeout);
       controller.abort();
       reject(new Error("Capability fixture lookup cancelled after a match."));
     };
@@ -76,13 +78,13 @@ function fetchContextWithTimeout<TUser, TContext>(
         (context) => {
           if (finished) return;
           finished = true;
-          clearTimeout(timer);
+          timeoutSignal.removeEventListener("abort", handleTimeout);
           resolve(context);
         },
         (error: unknown) => {
           if (finished) return;
           finished = true;
-          clearTimeout(timer);
+          timeoutSignal.removeEventListener("abort", handleTimeout);
           reject(error);
         },
       );
