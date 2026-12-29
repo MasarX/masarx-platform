@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AUTH_PASSWORD_MAX_BYTES, AUTH_PASSWORD_MINIMUM_LENGTH } from '@masarx/config';
 import { classifySignInError } from '@masarx/ui/auth-errors';
 import { AuthMfa } from '@masarx/ui/auth-mfa';
 import { Button } from '@/components/Button';
@@ -7,8 +8,6 @@ import { CONSOLE_LOGIN_PATH, getConsoleAuthClient, signOutConsole } from '@/lib/
 import { fill, fillNodes, useI18n } from '@/lib/i18n';
 
 // The hosted Auth password length (supabase/config.toml) and the bcrypt byte limit.
-const MIN_LENGTH = 12;
-const MAX_BYTES = 72;
 const PORTAL_HREF = '/portal/';
 const RULE_ID = 'set-password-rule';
 const ERROR_ID = 'set-password-error';
@@ -62,8 +61,8 @@ export function SetPassword({ email }: { email: string }) {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!client || saving) return;
-    if (password.length < MIN_LENGTH) return setError('rule');
-    if (new TextEncoder().encode(password).length > MAX_BYTES) return setError('tooLong');
+    if (password.length < AUTH_PASSWORD_MINIMUM_LENGTH) return setError('rule');
+    if (new TextEncoder().encode(password).length > AUTH_PASSWORD_MAX_BYTES) return setError('tooLong');
     if (password !== confirm) return setError('mismatch');
     setSaving(true);
     setError(null);
@@ -178,11 +177,11 @@ export function SetPassword({ email }: { email: string }) {
               </label>
             ))}
             <p id={RULE_ID} className="state__hint" style={{ margin: '0 0 12px' }}>
-              {fill(text('rule'), { min: fmtNumber(MIN_LENGTH) })}
+              {fill(text('rule'), { min: fmtNumber(AUTH_PASSWORD_MINIMUM_LENGTH) })}
             </p>
             {error ? (
               <p id={ERROR_ID} role="alert" style={{ margin: '0 0 12px', color: 'var(--danger-ink)' }}>
-                {fill(text(error), { min: fmtNumber(MIN_LENGTH) })}
+                {fill(text(error), { min: fmtNumber(AUTH_PASSWORD_MINIMUM_LENGTH) })}
               </p>
             ) : null}
             <Button label={text(saving ? 'saving' : 'save')} kind="primary" type="submit" disabled={saving} />
