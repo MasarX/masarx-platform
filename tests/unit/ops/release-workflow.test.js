@@ -77,7 +77,8 @@ describe('release workflow contract', () => {
     const verifyMobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Verify the signed FieldOps mobile artifact for this commit');
     expect(verifyMobile.env.SIGNED_MOBILE_ARTIFACT).toBe('${{ needs.android-sign.outputs.artifact }}');
     expect(verifyMobile.run).toContain('apksigner');
-    expect(verifyMobile.run).toContain('jarsigner -verify -strict "$aab"');
+    expect(verifyMobile.run).toContain('fieldops-ci-cert.pem');
+    expect(verifyMobile.run).toContain('jarsigner -verify -strict -keystore "$truststore"');
     expect(verifyMobile.run).toContain('fieldops.aab');
     expect(verifyMobile.run).toContain('aab_sha256');
     expect(verifyMobile.run).toContain('receipt.json');
