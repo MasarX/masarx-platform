@@ -51,6 +51,15 @@ describe('TenantsModule', () => {
     expect(screen.getByText('Najd Couriers')).toBeInTheDocument();
   });
 
+  it('reveals configured health dimensions and reason codes in the tenant drawer', async () => {
+    renderWithProviders(<TenantsModule />, { identity: staff });
+    const { user, panel } = await openTenant('Najd Couriers');
+    expect(within(panel).getByText(/Health details/)).toBeInTheDocument();
+    await user.click(within(panel).getByText('Show dimensions'));
+    expect(within(panel).getByText('Access')).toBeInTheDocument();
+    expect(within(panel).getByText('tenant_access_blocked')).toBeInTheDocument();
+  });
+
   it('shows only the actions the server allows', async () => {
     renderWithProviders(<TenantsModule />, { identity: staff });
     const { panel } = await openTenant('Najd Couriers');

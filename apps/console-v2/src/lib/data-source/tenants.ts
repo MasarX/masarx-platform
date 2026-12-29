@@ -5,6 +5,13 @@ import { getSupabaseClient } from '../supabase';
 
 export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
 export type TenantHealth = 'good' | 'attention' | 'blocked';
+export interface TenantHealthDimension {
+  key: string;
+  score: number;
+  weight: number;
+  reason_code: string;
+  triggered: boolean;
+}
 export type TenantAction =
   'suspend' | 'reactivate' | 'schedule_closure' | 'cancel_closure' | 'close' | 'erase';
 
@@ -27,6 +34,10 @@ export interface TenantRow extends Record<string, unknown> {
   failed_webhooks_7d: number;
   failed_runs_7d: number;
   health: TenantHealth;
+  health_score: number;
+  health_reason_codes: string[];
+  health_dimensions: TenantHealthDimension[];
+  health_policy_scope: 'global' | 'tenant';
   support_session_active: boolean;
 }
 
@@ -120,6 +131,39 @@ async function callOrSeed<T>(
 const DAY = 86_400_000;
 const NOTICE_DAYS = 30;
 const SEED_USER = 'Demo Operator';
+interface HealthPolicy {
+  dimensions: {
+    access: { enabled?: boolean; weight: number; reason_code: string };
+    volume: { enabled?: boolean; weight: number; ratio_min?: number; reason_code: string };
+    failed_work: { enabled?: boolean; weight: number; count_limit?: number; reason_code: string };
+    exceptions: { enabled?: boolean; weight: number; count_limit?: number; reason_code: string };
+  };
+  thresholds: { good_min: number; attention_min: number };
+}
+function healthPolicy(): HealthPolicy {
+  const row = (seed.settings_versions as Array<Record<string, unknown>> | undefined)?.find(
+    (candidate) => candidate.category === 'tenant_health_score_policy' && candidate.scope_type === 'global',
+  );
+  if (!row || !row.value || typeof row.value !== 'object') throw new Error('tenant_health_score_policy_missing');
+  return row.value as HealthPolicy;
+}
+
+function scoreHealth(metrics: { lifecycle_status: TenantStatus; recent: number; previous: number; failed: number; exceptions: number }) {
+  const policy = healthPolicy();
+  const values: Record<string, number> = {
+    access: metrics.lifecycle_status === 'active' || metrics.lifecycle_status === 'closing' ? 100 : 0,
+    volume: metrics.previous === 0 || metrics.recent >= metrics.previous * (policy.dimensions.volume.ratio_min ?? 0.5) ? 100 : 0,
+    failed_work: Math.max(0, 100 - metrics.failed * 100 / Math.max(policy.dimensions.failed_work.count_limit ?? 10, 1)),
+    exceptions: Math.max(0, 100 - metrics.exceptions * 100 / Math.max(policy.dimensions.exceptions.count_limit ?? 10, 1)),
+  };
+  const dimensions = Object.entries(policy.dimensions).filter(([, config]) => (config as { enabled?: boolean }).enabled !== false).map(([key, config]) => ({
+    key, score: Math.round(values[key] ?? 100), weight: config.weight, reason_code: config.reason_code, triggered: (values[key] ?? 100) < 100,
+  }));
+  const totalWeight = dimensions.reduce((sum, dimension) => sum + dimension.weight, 0);
+  const score = totalWeight ? Math.round(dimensions.reduce((sum, dimension) => sum + dimension.score * dimension.weight, 0) / totalWeight) : 0;
+  const health: TenantHealth = score >= policy.thresholds.good_min ? 'good' : score >= policy.thresholds.attention_min ? 'attention' : 'blocked';
+  return { health, health_score: score, health_reason_codes: dimensions.filter((dimension) => dimension.triggered).map((dimension) => dimension.reason_code), health_dimensions: dimensions, health_policy_scope: 'global' as const };
+}
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
 
@@ -134,7 +178,7 @@ function buildSeed(): SeedState {
   const organizations = (seed.organizations ?? []) as Array<Record<string, unknown>>;
   const tenants = organizations.map((row, index): TenantRow => {
     const billing = String(row.billing_status ?? 'active');
-    const failed = index === 1 ? 7 : 0;
+    const failed = index === 1 ? 10 : 0;
     return {
       id: String(row.id),
       name: String(row.name),
@@ -153,7 +197,7 @@ function buildSeed(): SeedState {
       open_exceptions: index * 12,
       failed_webhooks_7d: failed,
       failed_runs_7d: index,
-      health: billing === 'suspended' ? 'blocked' : failed ? 'attention' : 'good',
+      ...scoreHealth({ lifecycle_status: 'active', recent: 4820 - index * 1900, previous: 4510 - index * 1200, failed: failed + index, exceptions: index * 12 }),
       support_session_active: false,
     };
   });
@@ -172,7 +216,7 @@ function buildSeed(): SeedState {
       last_activity_at: ago(3 * DAY),
       shipments_30d: 210,
       shipments_prev_30d: 640,
-      health: 'blocked',
+      ...scoreHealth({ lifecycle_status: 'suspended', recent: 210, previous: 640, failed: 0, exceptions: 0 }),
     });
   }
   const second = tenants[1];
@@ -312,8 +356,7 @@ export function tenant_lifecycle_change_v1(args: TenantLifecycleArgs): Promise<T
     tenant.lifecycle_reason = args.reason;
     tenant.lifecycle_changed_at = new Date().toISOString();
     tenant.closure_scheduled_for = args.action === 'schedule_closure' ? ahead(NOTICE_DAYS * DAY) : null;
-    tenant.health =
-      tenant.lifecycle_status === 'active' || tenant.lifecycle_status === 'closing' ? 'good' : 'blocked';
+    Object.assign(tenant, scoreHealth({ lifecycle_status: tenant.lifecycle_status, recent: tenant.shipments_30d, previous: tenant.shipments_prev_30d, failed: tenant.failed_webhooks_7d + tenant.failed_runs_7d, exceptions: tenant.open_exceptions }));
     const history = (demo().history[tenant.id] ??= []);
     history.unshift({
       id: `his_${history.length + 1}_${tenant.id}`,

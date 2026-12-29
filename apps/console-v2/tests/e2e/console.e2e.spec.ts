@@ -627,6 +627,17 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
 // Readiness handoff: approved drawer → /platform/onboarding-readiness?scope_type=tenant&scope_id=<approved_org>
 //      RPC: ui_get_onboarding_readiness_v1
 
+test('Story 07A · Tenant health — dimensions are progressively disclosed', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Tenants/i, '/platform/tenants');
+  const row = page.locator('.dt__table tbody tr').filter({ hasText: 'Najd Couriers' });
+  await expect(row).toBeVisible();
+  await row.click();
+  const panel = page.getByTestId('tenant-panel');
+  await expect(panel.getByText(/Health details/)).toBeVisible();
+  await panel.getByText('Show dimensions').click();
+  await expect(panel.getByText('Access')).toBeVisible();
+});
+
 test('Story 07 · Tenant signup — approve fires tenant-signup-review', async ({
   page,
 }) => {

@@ -91,13 +91,13 @@ function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
       render: (_raw, row) => <TenantStatusChip status={row.lifecycle_status} />,
     },
     {
-      key: 'health',
+      key: 'health_score',
       label: label('health'),
       sortable: true,
       filterable: true,
       searchText: (row) => t(`platformTenants.health.${row.health}`),
       render: (_raw, row) => (
-        <Chip size="xs" kind={HEALTH_KIND[row.health]} label={t(`platformTenants.health.${row.health}`)} />
+        <Chip size="xs" kind={HEALTH_KIND[row.health]} label={`${t(`platformTenants.health.${row.health}`)} · ${row.health_score}`} />
       ),
     },
     {
@@ -334,6 +334,26 @@ function TenantPanel({
             [panel('created'), date(tenant.created_at)],
           ]}
         />
+      </PanelSection>
+      <PanelSection title={panel('healthDetails')}>
+        <div className="tenant-health-summary" role="status">
+          <Chip size="xs" kind={HEALTH_KIND[tenant.health]} label={`${t(`platformTenants.health.${tenant.health}`)} · ${tenant.health_score}`} />
+          <span className="tenant-note">{panel('policyScope')}: {t(`platformTenants.policy.${tenant.health_policy_scope}`)}</span>
+        </div>
+        <details>
+          <summary>{panel('showDimensions')}</summary>
+          <ul className="tenant-list">
+            {tenant.health_dimensions.map((dimension) => (
+              <li key={dimension.key}>
+                <div className="tenant-list__text">
+                  <bdi>{t(`platformTenants.dimension.${dimension.key}`, dimension.key)}</bdi>
+                  {dimension.triggered ? <span className="tenant-note">{dimension.reason_code}</span> : null}
+                </div>
+                <span className="mono">{dimension.score} · {dimension.weight}%</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       </PanelSection>
       <PanelSection title={panel('attention')}>
         {problems.length ? (
