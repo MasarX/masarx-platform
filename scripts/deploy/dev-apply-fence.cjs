@@ -101,7 +101,7 @@ async function restore(db, fence) {
   await db.query(`SELECT pg_advisory_unlock(${fenceKey})`);
 }
 
-async function withFence(db, push, report, prepare = null, waitIdle = waitForCronJobsIdle) {
+async function withFence(db, push, report, prepare = null, waitIdle = waitForCronJobsIdle, beforePush = null) {
   let stage = 'pause';
   let fence;
   const controller = new AbortController();
@@ -133,6 +133,7 @@ async function withFence(db, push, report, prepare = null, waitIdle = waitForCro
       controller.signal.throwIfAborted();
     }
     stage = 'push';
+    if (beforePush) await beforePush();
     report('Migration push starting.');
     const status = await observe(db, push, report, controller);
     report(`Migration push exited with status ${status}.`);
@@ -175,12 +176,14 @@ function pushOnce(cli, url, password, signal, spawnProcess = spawn) {
 }
 
 function recordAttempt() {
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'attempted=true\n');
+  const output = process.env.GITHUB_OUTPUT;
+  if (!output) throw new Error('GITHUB_OUTPUT is required to record the database push attempt.');
+  appendFileSync(output, 'attempted=true\n');
 }
 
 async function main() {
   const { DEPLOY_ENV, SUPABASE_PROJECT_REF: ref, SUPABASE_DB_PASSWORD: password, GITHUB_STEP_SUMMARY } = process.env;
-  if (DEPLOY_ENV !== 'dev' || !password || !GITHUB_STEP_SUMMARY) throw new Error('invalid target');
+  if (DEPLOY_ENV !== 'dev' || !password || !GITHUB_STEP_SUMMARY || !process.env.GITHUB_OUTPUT) throw new Error('invalid target');
   const url = new URL(sessionPoolerUrl(readLinkedSessionPoolerHost(ref), ref, password));
   const { Client } = require('pg');
   const db = new Client({ connectionString: url.href, connectionTimeoutMillis: 8000, query_timeout: 20000 });
@@ -197,10 +200,7 @@ async function main() {
   const prepare = process.env.DEV_MIGRATION_REPAIR === '1'
     ? async () => require('./repair-dev-failed-migration.cjs').repair()
     : null;
-  return withFence(db, signal => {
-    recordAttempt();
-    return pushOnce(process.argv[2], url, password, signal);
-  }, report, prepare);
+  return withFence(db, signal => pushOnce(process.argv[2], url, password, signal), report, prepare, waitForCronJobsIdle, recordAttempt);
 }
 
 if (require.main === module) {
@@ -209,4 +209,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { withFence, acquireFence, pushOnce };
+module.exports = { withFence, acquireFence, pushOnce, recordAttempt };

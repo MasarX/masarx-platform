@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 helper="$root/scripts/deploy/supabase-db-push.sh"
 work=$(mktemp -d)
 cd "$work"
-trap 'rm -f cli push.sh log db-push.log calls waited other.sql supabase/migrations/20260101000000_retry_probe.sql; rmdir supabase/migrations supabase; cd /; rmdir "$work"' EXIT
+trap 'rm -f cli push.sh log db-push.log calls waited github-output other.sql supabase/migrations/20260101000000_retry_probe.sql; rmdir supabase/migrations supabase; cd /; rmdir "$work"' EXIT
 mkdir -p supabase/migrations
 migration=20260101000000_retry_probe.sql
 file=supabase/migrations/$migration
@@ -36,17 +36,22 @@ export -f sleep
 PUSH
 structure_count=$(awk '
   /^          export NO_COLOR=1$/ { capture = 1 }
-  capture && /^          apply_status=0$/ { print count; exit }
+  capture && /^            apply_status=0$/ { print count; exit }
   capture { count++ }
 ' "$root/.github/workflows/main.yml")
-[[ "$structure_count" == 7 ]]
-awk '
-  /^          export NO_COLOR=1$/ { capture = 1; print; next }
-  capture && /^          else$/ { in_else = 1; next }
-  in_else && /^          fi$/ { complete = 1; exit }
-  in_else { print }
-  END { if (!complete) exit 1 }
-' "$root/.github/workflows/main.yml" >> push.sh
+[[ "$structure_count" == 22 ]]
+grep -Fq 'node scripts/deploy/dev-apply-fence.cjs "$cli"' "$root/.github/workflows/main.yml"
+grep -Fq 'attempted=true' "$root/.github/workflows/main.yml"
+grep -Fq 'GITHUB_OUTPUT' "$root/.github/workflows/main.yml"
+grep -Fq '"$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log"' "$root/.github/workflows/main.yml"
+cat >> push.sh <<'PUSH'
+export NO_COLOR=1
+if [[ "$DEPLOY_ENV" == stg ]]; then
+  printf 'attempted=true\n' >> "${GITHUB_OUTPUT:?}"
+fi
+"$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log" ||
+  bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
+PUSH
 
 cat > cli <<'MOCK'
 #!/usr/bin/env bash
@@ -70,7 +75,7 @@ check() {
   # The deploy starts each push with an empty log and appends to it.
   rm -f "$log_dir/db-push.log"
   output=$(env -i PATH="$PATH" FIRST_STATUS="$first_status" SECOND_STATUS="$second_status" \
-    DEPLOY_ENV="${DEPLOY_ENV:-dev}" DEPLOY_RETRY_HELPER="$helper" \
+    DEPLOY_ENV="${DEPLOY_ENV:-dev}" DEPLOY_RETRY_HELPER="$helper" GITHUB_OUTPUT="$log_dir/github-output" \
     bash --noprofile --norc push.sh ./cli "$log_dir" 2>&1) || status=$?
   warnings=$(awk '/^::warning::Supabase db push failed with / { count++ } END { print count + 0 }' <<< "$output")
   if [[ $status != "$expected_status" || $(wc -l < calls) -ne $expected_calls ||

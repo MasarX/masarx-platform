@@ -1,7 +1,7 @@
 const { EventEmitter } = require('node:events');
 const { spawnSync } = require('node:child_process');
 const { URL } = require('node:url');
-const { acquireFence, pushOnce, withFence } = require('../../../scripts/deploy/dev-apply-fence.cjs');
+const { acquireFence, pushOnce, recordAttempt, withFence } = require('../../../scripts/deploy/dev-apply-fence.cjs');
 
 function dbFor(queries) {
   const db = {
@@ -92,4 +92,31 @@ test.each([
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('DEV database apply fence failed');
   expect(result.stdout + result.stderr).not.toContain(message);
+});
+
+
+test.each([
+  [undefined, 'GITHUB_OUTPUT is required'],
+  ['/tmp', 'EISDIR'],
+])('recordAttempt fails closed for missing or unwritable GITHUB_OUTPUT (%s)', (output, message) => {
+  const env = { ...process.env };
+  if (output === undefined) delete env.GITHUB_OUTPUT;
+  else env.GITHUB_OUTPUT = output;
+  const result = spawnSync(process.execPath, ['-e',
+    "require('./scripts/deploy/dev-apply-fence.cjs').recordAttempt()"],
+  { cwd: process.cwd(), env, encoding: 'utf8' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(message);
+});
+
+test('attempt recording happens before the migration-start log and push callback', async () => {
+  const db = dbFor(sql => {
+    if (sql.startsWith('SET ') || sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+    if (sql.includes('pg_try_advisory_lock')) return { rows: [{ acquired: true, cron: false, workers: false }] };
+    if (sql.includes('pg_advisory_unlock')) return { rows: [] };
+    throw new Error(`unexpected SQL: ${sql}`);
+  });
+  const events = [];
+  await withFence(db, () => { events.push('push'); return Promise.resolve(0); }, line => events.push(line), null, async () => {}, () => events.push('attempt'));
+  expect(events).toEqual(['Paused 0 scheduled jobs. Outbound wake unchanged.', 'attempt', 'Migration push starting.', 'push', 'Migration push exited with status 0.', 'Fence cleanup verified.']);
 });
