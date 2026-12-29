@@ -663,9 +663,18 @@ test.describe('warehouse parcel load confirmation', () => {
         ['tasks.read', 'loader.home.read', 'scan_events.write']);
       await allowFixtureOrigins(page, baseURL!);
       await page.goto('/');
+      const expectedLoaderPolicy = policies.mobile_loader_policy;
+      const loaderPolicyResponse = page.waitForResponse(async response => {
+        if (!rpc('resolve_mobile_loader_policy_v1')(response) || !response.ok()) return false;
+        const row = await responseRow(response);
+        return row?.scope_type === 'tenant'
+          && row?.scope_id === organizationId
+          && row?.settings_id === expectedLoaderPolicy.settings_id
+          && row?.settings_version_id === expectedLoaderPolicy.settings_version_id;
+      });
       const [navigation, auth, loaderPolicy] = await Promise.all([
         page.waitForResponse(rpc('ui_navigation_v1')),
-        page.waitForResponse(rpc('resolve_mobile_loader_policy_v1')),
+        loaderPolicyResponse,
         submitFixturePassword(page, loader),
       ]);
       expect(navigation.ok(), 'warehouse mobile navigation read succeeded').toBe(true);
@@ -675,8 +684,8 @@ test.describe('warehouse parcel load confirmation', () => {
       expect(loaderPolicy.status(), 'loader policy read succeeded').toBe(200);
       expect(await responseRow(loaderPolicy)).toMatchObject({
         scope_type: 'tenant', scope_id: organizationId,
-        settings_id: policies.mobile_loader_policy.settings_id,
-        settings_version_id: policies.mobile_loader_policy.settings_version_id,
+        settings_id: expectedLoaderPolicy.settings_id,
+        settings_version_id: expectedLoaderPolicy.settings_version_id,
         value: expect.any(Object),
       });
       await page.getByRole('tab', { name: 'More', exact: true }).click();
