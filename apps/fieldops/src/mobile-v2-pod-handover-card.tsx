@@ -149,7 +149,7 @@ export function MobileV2PodHandoverSheet(props: {
                   key={mode.value}
                   onPress={() => setDraft(mode.value)}
                   accessibilityRole="radio"
-                  accessibilityLabel={mode.label}
+                  accessibilityLabel={[mode.label, mode.description].filter(Boolean).join(", ")}
                   accessibilityState={{ checked: on }}
                   aria-checked={on}
                 >
