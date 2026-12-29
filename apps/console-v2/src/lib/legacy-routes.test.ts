@@ -341,7 +341,10 @@ describe('Next.js Console route inventory', () => {
     '/operate/amend-cancel',
     '/operate/exceptions',
     '/operate/tracking-map',
+    '/platform/labels',
+    '/platform/organization-settings',
     '/platform/records',
+    '/platform/subscription',
   ])('redirects the V2-only legacy Console alias %s to the V2 host', (path) => {
     expect(findHostRedirect(path)?.destination).toBe(`${legacyOrigin}${path}`);
   });
