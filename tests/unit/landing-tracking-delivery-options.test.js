@@ -48,6 +48,8 @@ function optionsBody(overrides = {}) {
   return {
     ok: true,
     delivery_options: {
+      contract_version: 2,
+      eligible: true,
       changes_open: true,
       choices: ['home_delivery', 'branch_pickup', 'safe_place'],
       branches: BRANCHES,
@@ -192,10 +194,14 @@ describe.each(['en', 'ar'])('delivery options card (%s)', (lang) => {
     expect(q('notice-title').textContent).toBe(t('track_option_no_branches_title'));
   });
 
-  test('changes closed: one neutral notice without a form', async () => {
-    const { q, t } = await loadTrackingPage({ lang, options: optionsBody({ changes_open: false, choices: [], branches: [], safe_place: null }) });
+  test('changes closed: eligible delivery shows one neutral notice without a form', async () => {
+    const { q, t } = await loadTrackingPage({
+      lang,
+      options: optionsBody({ eligible: true, changes_open: false, choices: [], branches: [], safe_place: null }),
+    });
     expect(q().hidden).toBe(false);
     expect(q('form').hidden).toBe(true);
+    expect(q('notice').hidden).toBe(false);
     expect(q('notice-title').textContent).toBe(t('track_option_closed_title'));
     expect(q('notice-text').textContent).toBe(t('track_option_closed_text'));
   });
@@ -204,9 +210,24 @@ describe.each(['en', 'ar'])('delivery options card (%s)', (lang) => {
     const { q } = await loadTrackingPage({
       lang,
       session: sessionBody({ actions: { reschedule: { enabled: true, available_dates: ['2026-11-26'] } } }),
-      options: optionsBody({ changes_open: false, choices: [], branches: [], safe_place: null }),
+      options: optionsBody({ eligible: true, changes_open: false, choices: [], branches: [], safe_place: null }),
     });
     expect(q().hidden).toBe(true);
+  });
+
+  test('legacy v1 contract without eligible: preserves closed notice when no choices are open', async () => {
+    const { q, t } = await loadTrackingPage({
+      lang,
+      options: {
+        ok: true,
+        delivery_options: { changes_open: false, choices: [], branches: [], safe_place: null },
+      },
+    });
+    expect(q().hidden).toBe(false);
+    expect(q('form').hidden).toBe(true);
+    expect(q('notice').hidden).toBe(false);
+    expect(q('notice-title').textContent).toBe(t('track_option_closed_title'));
+    expect(q('notice-text').textContent).toBe(t('track_option_closed_text'));
   });
 
   test('COD: safe place is not rendered', async () => {
@@ -342,18 +363,29 @@ describe.each(['en', 'ar'])('delivery options card (%s)', (lang) => {
     expect(radios('option').map((radio) => radio.value)).toEqual(['home_delivery', 'branch_pickup', 'safe_place']);
   });
 
-  test('not eligible: the server answer shows the closed notice, no form and no error', async () => {
-    // The server answers an ineligible shipment the same as closed changes (changes_open false).
-    const { q, t, calls } = await loadTrackingPage({
+  test('not eligible: delivered shipment with eligible false hides the card with no notice or error', async () => {
+    const { q, calls } = await loadTrackingPage({
       lang,
       session: sessionBody({ status: 'delivered' }),
-      options: optionsBody({ changes_open: false, choices: [], branches: [], safe_place: null }),
+      options: optionsBody({ eligible: false, changes_open: false, choices: [], branches: [], safe_place: null }),
     });
     expect(calls('options')).toHaveLength(1);
+    expect(q().hidden).toBe(true);
     expect(q('form').hidden).toBe(true);
-    expect(q('notice-title').textContent).toBe(t('track_option_closed_title'));
+    expect(q('notice').hidden).toBe(true);
     expect(q('status').textContent).toBe('');
     expect(q('status').getAttribute('role')).toBeNull();
+  });
+
+  test('not eligible: eligible false hides the card even if choices are present', async () => {
+    const { q } = await loadTrackingPage({
+      lang,
+      session: sessionBody({ status: 'delivered' }),
+      options: optionsBody({ eligible: false, changes_open: true }),
+    });
+    expect(q().hidden).toBe(true);
+    expect(q('form').hidden).toBe(true);
+    expect(q('notice').hidden).toBe(true);
   });
 
   test('no options call for a pickup service', async () => {

@@ -2893,12 +2893,18 @@
   }
 
   function applyOptions(options) {
+    if (options.eligible === false) {
+      state.options.data = null;
+      setOptionView('none');
+      return;
+    }
     const choices = (Array.isArray(options.choices) ? options.choices : []).filter((key) => OPTION_CHOICES.includes(key));
     const branches = (Array.isArray(options.branches) ? options.branches : [])
       .filter((branch) => branch && branch.id != null && typeof branch.name === 'string' && branch.name.trim());
     const places = (Array.isArray(options.safe_place?.places) ? options.safe_place.places : [])
       .filter((key) => OPTION_PLACES.includes(key));
     if (options.changes_open !== true || !choices.length) {
+      state.options.data = null;
       setOptionView(otherTrackingChangesOpen() ? 'none' : 'closed');
       return;
     }
