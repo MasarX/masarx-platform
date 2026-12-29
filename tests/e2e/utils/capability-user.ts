@@ -45,17 +45,18 @@ function resolveMaxConcurrentLookups(value: number | undefined, total: number) {
 
 function fetchContextWithTimeout<TUser, TContext>(
   user: TUser,
-  fetchContext: (user: TUser) => Promise<TContext>,
+  fetchContext: (user: TUser, signal: AbortSignal) => Promise<TContext>,
   timeoutMs: number,
 ) {
   return new Promise<TContext>((resolve, reject) => {
+    const controller = new AbortController();
     // eslint-disable-next-line no-restricted-syntax -- Bound each external fixture lookup.
-    const timer = setTimeout(
-      () => reject(new CapabilityLookupTimeoutError(timeoutMs)),
-      timeoutMs,
-    );
+    const timer = setTimeout(() => {
+      controller.abort();
+      reject(new CapabilityLookupTimeoutError(timeoutMs));
+    }, timeoutMs);
     Promise.resolve()
-      .then(() => fetchContext(user))
+      .then(() => fetchContext(user, controller.signal))
       .then(
         (context) => {
           clearTimeout(timer);
@@ -83,7 +84,7 @@ export async function resolveUserByCapability<
   users: TUser[];
   capability: string;
   wantsCapability: boolean;
-  fetchContext: (user: TUser) => Promise<TContext>;
+  fetchContext: (user: TUser, signal: AbortSignal) => Promise<TContext>;
   lookupTimeoutMs?: number;
   maxConcurrent?: number;
 }) {

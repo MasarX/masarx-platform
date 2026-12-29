@@ -153,11 +153,12 @@ for (const config of appConfigs) {
         users: candidateUsers,
         capability: "settings.request",
         wantsCapability: false,
-        fetchContext: (user) =>
+        fetchContext: (user, signal) =>
           fetchUserContext({
             app: config.app,
             email: user.email,
             password: demoContext.password ?? "",
+            signal,
           }),
       });
       if (!candidate) {
@@ -226,11 +227,12 @@ for (const config of appConfigs) {
         users: candidateUsers,
         capability: "settings.request",
         wantsCapability: true,
-        fetchContext: (user) =>
+        fetchContext: (user, signal) =>
           fetchUserContext({
             app: config.app,
             email: user.email,
             password: demoContext.password ?? "",
+            signal,
           }),
       });
       if (!candidate) {

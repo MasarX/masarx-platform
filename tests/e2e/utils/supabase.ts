@@ -116,6 +116,7 @@ export async function createAuthedSupabaseClient(params: {
   email: string;
   password: string;
   label?: string;
+  signal?: AbortSignal;
 }): Promise<SupabaseClient> {
   const { email } = params;
   const password = await resolveUsableDemoPassword({
@@ -130,11 +131,16 @@ export async function createAuthedSupabaseClient(params: {
   const supabaseUrl = getSupabaseUrl();
   const supabaseAnonKey = getSupabaseAnonKey();
   const schema = getSupabaseDbSchema();
+  const requestFetch = params.signal
+    ? (input: RequestInfo | URL, init?: RequestInit) =>
+        fetch(input, { ...init, signal: params.signal })
+    : undefined;
   return withRetry(
     async () => {
       const supabase = createClient(supabaseUrl, supabaseAnonKey, {
         auth: { persistSession: false, autoRefreshToken: false },
         db: { schema },
+        ...(requestFetch ? { global: { fetch: requestFetch } } : {}),
       });
 
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });

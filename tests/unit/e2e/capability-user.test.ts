@@ -169,4 +169,30 @@ describe("resolveUserByCapability", () => {
       jest.useRealTimers();
     }
   });
+
+  test("aborts the underlying fixture lookup when its deadline expires", async () => {
+    jest.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const resultPromise = resolveUserByCapability({
+        users: [{ email: "hung@example.invalid" }],
+        capability: "settings.request",
+        wantsCapability: false,
+        lookupTimeoutMs: 25,
+        fetchContext: (_user, receivedSignal) => {
+          signal = receivedSignal;
+          return new Promise(() => {});
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signal?.aborted).toBe(false);
+
+      jest.advanceTimersByTime(25);
+      await expect(resultPromise).resolves.toBeNull();
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
