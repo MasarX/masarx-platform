@@ -59,4 +59,34 @@ describe("resolveUserByCapability", () => {
       }),
     ).resolves.toMatchObject({ user: users[0] });
   });
+
+  test("returns an earlier match without waiting for later fixtures", async () => {
+    const users: FixtureUser[] = [
+      { email: "first@example.invalid" },
+      { email: "match@example.invalid" },
+      { email: "hung@example.invalid" },
+    ];
+    const pending = new Map<
+      string,
+      { resolve: (value: { me: { capabilities: string[] } }) => void }
+    >();
+
+    const resultPromise = resolveUserByCapability({
+      users,
+      capability: "settings.request",
+      wantsCapability: true,
+      fetchContext: (user) =>
+        new Promise((resolve) => {
+          pending.set(user.email, { resolve });
+        }),
+    });
+    await Promise.resolve();
+
+    pending.get(users[0]!.email)!.resolve({ me: { capabilities: [] } });
+    pending.get(users[1]!.email)!.resolve({
+      me: { capabilities: ["settings.request"] },
+    });
+
+    await expect(resultPromise).resolves.toMatchObject({ user: users[1] });
+  });
 });
