@@ -36,7 +36,9 @@ describe('RunsModule in Arabic', () => {
       expect(tab).toHaveTextContent(expectedLabel);
     }
     expect(screen.getByRole('tab', { name: new RegExp(ar.workflowRuns.tabs.runs.label) })).toBe(runsTab);
-    expect(screen.getByRole('tab', { name: new RegExp(ar.workflowRuns.tabs.schedules.label) })).toBe(schedulesTab);
+    expect(screen.getByRole('tab', { name: new RegExp(ar.workflowRuns.tabs.schedules.label) })).toBe(
+      schedulesTab,
+    );
     expect(findUntranslated(tablist, ['cron'])).toEqual([]);
   });
 
@@ -49,8 +51,20 @@ describe('RunsModule in Arabic', () => {
       return {
         ...page,
         rows: [
-          { ...base, id: 'run_lb', run_id: 'WFR-LB', triggered_by: 'legacy_bridge', entry_point: 'legacy_bridge' },
-          { ...base, id: 'run_de', run_id: 'WFR-DE', triggered_by: 'domain_event', entry_point: 'domain_event' },
+          {
+            ...base,
+            id: 'run_lb',
+            run_id: 'WFR-LB',
+            triggered_by: 'legacy_bridge',
+            entry_point: 'legacy_bridge',
+          },
+          {
+            ...base,
+            id: 'run_de',
+            run_id: 'WFR-DE',
+            triggered_by: 'domain_event',
+            entry_point: 'domain_event',
+          },
           { ...base, id: 'run_im', run_id: 'WFR-IM', triggered_by: 'import', entry_point: 'import' },
         ],
         total: 3,

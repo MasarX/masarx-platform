@@ -121,7 +121,9 @@ export function resolveLookupTone(
   if (direct && VALID_LOOKUP_TONES.has(direct as LookupTone)) {
     return direct as LookupTone;
   }
-  const normalized = String(value ?? '').trim().toLowerCase();
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
   const byCategory = CATEGORY_LOOKUP_TONES[category]?.[normalized];
   if (byCategory) return byCategory;
   if (row) {
@@ -140,7 +142,9 @@ export function resolveKnownLookupFallback(
   value: unknown,
   locale: string,
 ): { label: string; tone: LookupTone } | null {
-  const normalized = String(value ?? '').trim().toLowerCase();
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase();
   if (!normalized) return null;
   const tone = KNOWN_LOOKUP_FALLBACK_TONES[category]?.[normalized];
   if (!tone) return null;

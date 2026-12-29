@@ -161,11 +161,5 @@ export function LookupChip({ category, value }: { category: string; value: unkno
     );
   }
   const fallback = resolveKnownLookupFallback(category, raw, locale);
-  return (
-    <Chip
-      size="xs"
-      label={fallback?.label ?? raw}
-      kind={fallback?.tone ?? 'danger'}
-    />
-  );
+  return <Chip size="xs" label={fallback?.label ?? raw} kind={fallback?.tone ?? 'danger'} />;
 }

@@ -39,7 +39,9 @@ describe('route_run_status / pending_review lookup resolution (P1-3)', () => {
     });
 
     // Truly unknown values remain fail-closed so genuine configuration gaps stay visible.
-    expect(statusLabel('route_run_status', 'nonexistent_status')).toBe('route_run_status/nonexistent_status (missing)');
+    expect(statusLabel('route_run_status', 'nonexistent_status')).toBe(
+      'route_run_status/nonexistent_status (missing)',
+    );
     expect(statusTone('route_run_status', 'nonexistent_status')).toBe('danger');
   });
 });

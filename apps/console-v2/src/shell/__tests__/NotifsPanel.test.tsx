@@ -43,10 +43,9 @@ describe('NotifsPanel Escape dismissal & target sizes (P1-8)', () => {
 
   it('does not dismiss on Escape when pinned', () => {
     const onClose = vi.fn();
-    renderWithProviders(
-      <NotifsPanel open pinned onTogglePin={vi.fn()} onClose={onClose} />,
-      { locale: 'en' },
-    );
+    renderWithProviders(<NotifsPanel open pinned onTogglePin={vi.fn()} onClose={onClose} />, {
+      locale: 'en',
+    });
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
   });

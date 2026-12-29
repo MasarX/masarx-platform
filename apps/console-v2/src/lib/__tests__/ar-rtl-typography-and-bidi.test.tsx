@@ -98,14 +98,11 @@ describe('Arabic typography in rtl.css', () => {
     '.wf-topbar__eyebrow',
     '.wf-insp__step-kind',
     '.wf-insp__section-eyebrow',
-  ])(
-    'clears letter tracking and case transforms on %s',
-    (selector) => {
-      const body = rulesFor(rtl, `[dir="rtl"] ${selector}`).join(';');
-      expect(body).toMatch(/letter-spacing:\s*0;/);
-      expect(body).toMatch(/text-transform:\s*none;/);
-    },
-  );
+  ])('clears letter tracking and case transforms on %s', (selector) => {
+    const body = rulesFor(rtl, `[dir="rtl"] ${selector}`).join(';');
+    expect(body).toMatch(/letter-spacing:\s*0;/);
+    expect(body).toMatch(/text-transform:\s*none;/);
+  });
 
   it('uses higher-specificity html[dir="rtl"] .kpi__label so lazy module CSS cannot re-add tracking', () => {
     const body = rulesFor(rtl, 'html[dir="rtl"] .kpi__label').join(';');
