@@ -117,7 +117,7 @@ beforeAll(() => {
     ...timingCases.map(([, code]) => ['tests/fieldops-e2e/helpers/probe.ts', code]),
   ];
   const script = `
-    import { createTimingLinters, requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
+    import { createTimingLinters, requireTimingReasons, timingLintOptions } from './config/lint/eslint-test-timing.mjs';
     const { normal, strict } = createTimingLinters(process.cwd());
     const results = [];
     for (const [filePath, code] of ${JSON.stringify(inputs)}) {
@@ -188,6 +188,30 @@ test('requireTimingReasons matches strict results by filePath and fails closed w
     b: 1,
     missingError: 'Missing strict timing lint result for /c.ts',
   });
+});
+
+test('cached timing lint keeps normal and strict ESLint caches isolated', () => {
+  const script = `
+    import { timingLintOptions } from './config/lint/eslint-test-timing.mjs';
+    const normal = timingLintOptions(process.cwd(), { cache: true });
+    const strict = timingLintOptions(process.cwd(), { cache: true, strict: true });
+    console.log(JSON.stringify({
+      normalCache: normal.cacheLocation,
+      strictCache: strict.cacheLocation,
+      strictInlineConfig: strict.allowInlineConfig,
+    }));
+  `;
+  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: path.resolve(__dirname, '../../..'),
+    encoding: 'utf8',
+    timeout: 15000,
+  }));
+  expect(result).toEqual({
+    normalCache: expect.stringContaining('.cache/eslint-test-timing-normal'),
+    strictCache: expect.stringContaining('.cache/eslint-test-timing-strict'),
+    strictInlineConfig: false,
+  });
+  expect(result.normalCache).not.toBe(result.strictCache);
 });
 
 test.each([
