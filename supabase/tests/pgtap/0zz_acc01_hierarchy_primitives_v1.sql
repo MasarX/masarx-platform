@@ -1,0 +1,93 @@
+-- ACC-01 part 1: multi-organization membership and hierarchy security contract.
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SELECT plan(19);
+
+SELECT ok(to_regclass('public.organization_memberships') IS NOT NULL, 'organization memberships table exists');
+SELECT ok(to_regclass('public.hierarchy_nodes') IS NOT NULL, 'hierarchy nodes table exists');
+SELECT ok(to_regclass('public.hierarchy_edges') IS NOT NULL, 'hierarchy parent-edge table exists');
+SELECT ok(to_regclass('public.hierarchy_closure') IS NOT NULL, 'hierarchy closure table exists');
+SELECT ok(to_regprocedure('public.is_in_scope_v1(uuid,uuid)') IS NOT NULL, 'is_in_scope_v1 scope predicate exists');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.organization_memberships'::regclass), 'membership RLS is enabled');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.hierarchy_nodes'::regclass), 'node RLS is enabled');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.hierarchy_edges'::regclass), 'edge RLS is enabled');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.hierarchy_closure'::regclass), 'closure RLS is enabled');
+SELECT ok(NOT has_table_privilege('anon', 'public.organization_memberships', 'SELECT')
+          AND NOT has_table_privilege('anon', 'public.hierarchy_nodes', 'INSERT'),
+          'anonymous users have no hierarchy privileges');
+
+DO $fixture$
+DECLARE
+  a UUID := '8a7b1c0d-1111-4111-8111-111111111111';
+  b UUID := '8a7b1c0d-2222-4222-8222-222222222222';
+  ua UUID := '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  ub UUID := '8a7b1c0d-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+BEGIN
+  INSERT INTO public.organizations (id, name, slug) VALUES
+    (a, 'ACC01 Org A', 'acc01-org-a'), (b, 'ACC01 Org B', 'acc01-org-b')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+  VALUES
+    (ua, a, 'acc01-a@example.test', 'ACC01 A', 'ops_admin', 'active', 'tenant', NULL),
+    (ub, b, 'acc01-b@example.test', 'ACC01 B', 'ops_admin', 'active', 'tenant', NULL)
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.organization_memberships (organization_id, user_id, role_key, metadata)
+  VALUES (a, ua, 'owner', jsonb_build_object('source', 'pgtap')),
+         (b, ua, 'member', jsonb_build_object('source', 'pgtap')),
+         (b, ub, 'member', jsonb_build_object('source', 'pgtap'))
+  ON CONFLICT (organization_id, user_id) DO UPDATE SET role_key = EXCLUDED.role_key, is_active = TRUE;
+  INSERT INTO public.hierarchy_nodes (id, organization_id, node_type, node_key, label_en, label_ar, source_table, source_id, metadata)
+  -- Stable IDs keep the boundary assertions independent of RLS visibility.
+  VALUES
+    ('8a7b1c0d-3010-4310-8310-300000000010', a, 'org', 'acc01-org-a', 'Org A', 'المنظمة أ', 'organizations', a, '{}'),
+    ('8a7b1c0d-3011-4311-8311-300000000011', b, 'org', 'acc01-org-b', 'Org B', 'المنظمة ب', 'organizations', b, '{}'),
+    ('8a7b1c0d-3001-4301-8301-300000000001', a, 'region', 'acc01-region-a', 'Region A', 'المنطقة أ', NULL, NULL, '{}'),
+    ('8a7b1c0d-3002-4302-8302-300000000002', b, 'region', 'acc01-region-b', 'Region B', 'المنطقة ب', NULL, NULL, '{}'),
+    ('8a7b1c0d-3003-4303-8303-300000000003', a, 'branch', 'acc01-branch-a', 'Branch A', 'الفرع أ', NULL, NULL, '{}'),
+    ('8a7b1c0d-3004-4304-8304-300000000004', b, 'branch', 'acc01-branch-b', 'Branch B', 'الفرع ب', NULL, NULL, '{}'),
+    ('8a7b1c0d-3005-4305-8305-300000000005', a, 'user', ua::text, 'ACC01 A', 'ACC01 A', 'users', ua, '{}'),
+    ('8a7b1c0d-3006-4306-8306-300000000006', b, 'user', ub::text, 'ACC01 B', 'ACC01 B', 'users', ub, '{}'),
+    ('8a7b1c0d-3007-4307-8307-300000000007', b, 'user', ua::text, 'ACC01 A', 'ACC01 A', 'users', ua, '{}')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)
+  SELECT p.id, c.id FROM public.hierarchy_nodes p JOIN public.hierarchy_nodes c
+    ON (p.node_type, p.organization_id, c.node_type, c.organization_id, p.node_key, c.node_key) IN
+       (('org', a, 'region', a, 'acc01-org-a', 'acc01-region-a'),
+        ('org', b, 'region', b, 'acc01-org-b', 'acc01-region-b'),
+        ('region', a, 'branch', a, 'acc01-region-a', 'acc01-branch-a'),
+        ('region', b, 'branch', b, 'acc01-region-b', 'acc01-branch-b'),
+        ('branch', a, 'user', a, 'acc01-branch-a', ua::text),
+        ('branch', b, 'user', b, 'acc01-branch-b', ub::text),
+        ('org', b, 'user', b, 'acc01-org-b', ua::text))
+  ON CONFLICT DO NOTHING;
+END;
+$fixture$;
+
+SELECT ok((SELECT count(*) FROM public.hierarchy_closure c JOIN public.hierarchy_nodes p ON p.id = c.ancestor_node_id
+           JOIN public.hierarchy_nodes d ON d.id = c.descendant_node_id
+           WHERE p.node_key = 'acc01-region-a' AND d.node_key = '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa' AND c.depth = 2) = 1,
+          'closure stores transitive region-to-user reachability');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', jsonb_build_object('sub', '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'role', 'authenticated')::text, true);
+SELECT ok(public.is_in_scope_v1((SELECT id FROM public.hierarchy_nodes WHERE node_key = 'acc01-branch-a'), '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'user A is in branch A scope');
+SELECT ok(NOT public.is_in_scope_v1((SELECT id FROM public.hierarchy_nodes WHERE node_key = 'acc01-branch-b'), '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'user A is outside branch B scope');
+SELECT ok(public.is_in_scope_v1((SELECT id FROM public.hierarchy_nodes WHERE node_key = 'acc01-org-b'), '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'user A can be a member of a second organization');
+SELECT is((SELECT count(*)::integer FROM public.hierarchy_nodes WHERE node_key IN ('acc01-branch-a', 'acc01-branch-b')), 1, 'RLS hides the other tenant branch');
+SELECT is((SELECT count(*)::integer FROM public.organization_memberships), 2, 'RLS exposes only user A memberships across organizations');
+SELECT throws_ok(
+  $$INSERT INTO public.hierarchy_nodes (organization_id, node_type, node_key, label_en, label_ar)
+    VALUES ('8a7b1c0d-2222-4222-8222-222222222222', 'team', 'forged-team', 'Forged', 'مزور')$$,
+  '42501', NULL, 'tenant owner cannot create a node in another organization');
+SELECT throws_ok(
+  $$INSERT INTO public.organization_memberships (organization_id, user_id, role_key)
+    VALUES ('8a7b1c0d-2222-4222-8222-222222222222', '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'owner')$$,
+  '42501', NULL, 'tenant owner cannot grant a cross-organization membership');
+SELECT throws_ok(
+  $$INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)
+    VALUES ('8a7b1c0d-3003-4303-8303-300000000003', '8a7b1c0d-3006-4306-8306-300000000006')$$,
+  '42501', NULL, 'cross-tenant parent edge is rejected');
+
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;
