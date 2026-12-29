@@ -1,9 +1,10 @@
 // queue-ui.tsx: list pieces shared by the pickups, route plan, basket and fleet screens.
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Chip, type ChipKind } from '@/components/Chip';
+import { Chip } from '@/components/Chip';
 import type { KPITone } from '@/components/KPICard';
 import { lookupRow } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { localizedLookupLabel, resolveKnownLookupFallback, resolveLookupTone } from '@/lib/lookup-label';
 import './queue-ui.css';
 
 /** First-column content at phone width; queue-ui.css hides the other cells of the row. */
@@ -146,13 +147,25 @@ export function LoadBar({
 
 /** Same label and tone the table uses for a `lookup` column, for places that are not a table cell. */
 export function LookupChip({ category, value }: { category: string; value: unknown }) {
+  const { locale } = useI18n();
   if (value == null || value === '') return <>—</>;
-  const row = lookupRow(category, String(value));
+  const raw = String(value);
+  const row = lookupRow(category, raw);
+  if (row) {
+    return (
+      <Chip
+        size="xs"
+        label={localizedLookupLabel(category, { ...row, label: row.label ?? raw }, locale)}
+        kind={resolveLookupTone(category, raw, row)}
+      />
+    );
+  }
+  const fallback = resolveKnownLookupFallback(category, raw, locale);
   return (
     <Chip
       size="xs"
-      label={row?.label ?? String(value)}
-      kind={(row?.tone as ChipKind | undefined) ?? 'danger'}
+      label={fallback?.label ?? raw}
+      kind={fallback?.tone ?? 'danger'}
     />
   );
 }

@@ -2091,7 +2091,7 @@ describe('RunsModule (Workflow Run History)', () => {
       const filter = await screen.findByRole('option', { name: /Filter by template/ });
       await user.click(filter);
       await waitFor(() => expect(screen.getByText('Filtered by template')).toBeInTheDocument());
-      expect(screen.getByRole('tab', { name: /Workflow runs/ })).toHaveTextContent(/Runs\s+·\s+\d+\s+\/\s+\d+/);
+      expect(screen.getByRole('tab', { name: /^Runs\b/ })).toHaveTextContent(/Runs\s+·\s+\d+\s+\/\s+\d+/);
       expect(window.location.search).toContain('template=');
     });
   });

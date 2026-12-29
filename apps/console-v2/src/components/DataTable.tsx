@@ -56,7 +56,7 @@ import { buildDecisionTrailDrawerSpec, DecisionTrailDrawer } from '@/components/
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
 import { normalizeSafeSameOriginHref } from '@/lib/safe-url';
 import { formatCapabilityTitle } from '@/lib/capabilities';
-import { localizedLookupLabel } from '@/lib/lookup-label';
+import { localizedLookupLabel, resolveKnownLookupFallback, resolveLookupTone } from '@/lib/lookup-label';
 
 // ---------- Optional collaborator imports ----------
 // These collaborators are owned by sibling tasks. We import permissively so
@@ -426,6 +426,7 @@ interface LookupEntry {
   label: string;
   tone?: string;
   rank?: number;
+  metadata?: Record<string, unknown> | null;
 }
 
 function getLookupRow(category: string, value: unknown): LookupEntry | null {
@@ -499,6 +500,10 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
   if (value == null) return <span className="mono">—</span>;
   const row = getLookupRow(category, value);
   if (!row) {
+    const fallback = resolveKnownLookupFallback(category, value, locale);
+    if (fallback) {
+      return <Chip label={fallback.label} kind={fallback.tone} size="xs" />;
+    }
     // Loud-on-missing: render a danger-toned chip with an operator-friendly
     // humanized label, and put the canonical `<category>/<value>` in the
     // title attribute so engineers debugging the gap can still see the
@@ -512,14 +517,7 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
       />
     );
   }
-  const tone = (row.tone as
-    | 'good'
-    | 'warn'
-    | 'danger'
-    | 'info'
-    | 'neutral'
-    | 'ink'
-    | undefined) ?? 'neutral';
+  const tone = resolveLookupTone(category, value, row);
   return <Chip label={localizedLookupLabel(category, row, locale)} kind={tone} size="xs" />;
 }
 

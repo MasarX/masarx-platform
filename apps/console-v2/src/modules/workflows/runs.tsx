@@ -2379,7 +2379,6 @@ export function RunsModule() {
             type="button"
             role="tab"
             aria-selected={activeTab === entry.key}
-            aria-label={t(`tabs.${entry.key}.aria`)}
             data-testid={`wf-runs-tab-${entry.key}`}
             className={`tabs__tab ${activeTab === entry.key ? 'is-active' : ''}`}
             onClick={() => switchTab(entry.key)}

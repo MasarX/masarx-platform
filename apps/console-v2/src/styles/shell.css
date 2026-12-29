@@ -573,7 +573,10 @@
   background: var(--paper);
 }
 .notifs-panel__pin {
-  width: 22px; height: 22px;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--r-1);
   background: transparent;
   color: var(--ink-3);

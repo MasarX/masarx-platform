@@ -78,4 +78,22 @@ describe('Template studio canvas', () => {
     await user.click(within(panes).getByRole('button', { name: 'Templates' }));
     expect(document.querySelector('.wf-palette')).not.toBeNull();
   });
+
+  it('keeps wf-node accessible names aligned with visible text and localizes Archive in Arabic', async () => {
+    const arWords = (await import('@/lib/seed-raw/i18n/areas/ar/workflow-words')).default;
+    expect(arWords.workflowWords.workflow_status_action.archived).toBe('أرشفة');
+    expect(arWords.workflowWords.workflow_status.archived).toBe('مؤرشف');
+
+    await open('ar');
+    const firstNode = nodes()[0]!;
+    expect(firstNode).not.toHaveAttribute('aria-label');
+    const subText = firstNode.querySelector('.wf-node__sub')?.textContent?.trim();
+    expect(subText).toBeTruthy();
+    expect(firstNode.textContent).toContain(subText!);
+
+    const editable = document.querySelector<HTMLElement>('.wf-field__val button');
+    expect(editable?.style.minWidth).toMatch(/^0(px)?$/);
+    expect(editable?.style.overflowWrap).toBe('anywhere');
+    expect(editable?.querySelector('bdi')).toHaveAttribute('dir', 'auto');
+  });
 });

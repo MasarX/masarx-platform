@@ -1233,11 +1233,15 @@ interface CommandRegistryRow {
 }
 
 export function formatCommandExecution(execution: unknown, target?: unknown, t: Translate = englishT): string {
+  const formatType = (type: string): string => {
+    if (type === 'rpc') return t('dashboard.command.system');
+    if (type === 'workflow') return t('dashboard.command.workflow');
+    if (type === 'print') return t('dashboard.command.print');
+    if (type === 'navigate') return t('dashboard.command.navigate');
+    return type ? humanizeKey(type) : t('dashboard.command.default');
+  };
   if (typeof execution === 'string') {
-    const trimmed = execution.trim();
-    if (trimmed === 'rpc') return t('dashboard.command.system');
-    if (trimmed === 'workflow') return t('dashboard.command.workflow');
-    return trimmed ? humanizeKey(trimmed) : t('dashboard.command.default');
+    return formatType(execution.trim());
   }
   if (execution && typeof execution === 'object' && !Array.isArray(execution)) {
     const row = execution as Record<string, unknown>;
@@ -1248,9 +1252,7 @@ export function formatCommandExecution(execution: unknown, target?: unknown, t: 
         : typeof row.mode === 'string' && row.mode.trim()
           ? row.mode.trim()
           : 'command';
-    if (type === 'rpc') return t('dashboard.command.system');
-    if (type === 'workflow') return t('dashboard.command.workflow');
-    return type ? humanizeKey(type) : t('dashboard.command.default');
+    return formatType(type);
   }
   void target;
   return t('dashboard.command.default');

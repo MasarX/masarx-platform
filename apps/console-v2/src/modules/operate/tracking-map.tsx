@@ -220,13 +220,17 @@ export function TrackingMapModule() {
       });
     const placeName = (point: { x: number; y: number }, name: string) => layout.place(point, name.length * 9 + 10, 22);
     const namedHubs = visibleHubs.map((hub) => ({ ...hub, namePosition: placeName(hub, hub.label) }));
+    const seenDistricts = new Set<string>();
     const districts = (districtsData?.rows ?? []).flatMap((district) => {
       if (typeof district.centroid_lat !== 'number' || typeof district.centroid_lng !== 'number') return [];
       const centroid = project(district.centroid_lat, district.centroid_lng);
       if (centroid.x < 0 || centroid.y < 0 || centroid.x > W || centroid.y > H) return [];
       const localName = locale === 'ar' ? district.name_arabic ?? district.name_ar : null;
-      const name = localName ?? district.name_canonical ?? district.name;
+      const name = (localName ?? district.name_canonical ?? district.name)?.trim();
       if (!name) return [];
+      const dedupeKey = `${String(district.city_code ?? '').trim().toLowerCase()}|${name.toLowerCase()}`;
+      if (seenDistricts.has(dedupeKey)) return [];
+      seenDistricts.add(dedupeKey);
       const point = placeName(centroid, name);
       return point ? [{ ...point, id: district.id, name }] : [];
     });
@@ -499,17 +503,22 @@ export function TrackingMapModule() {
                     </g>
                   );
                 })}
-                {counts.map(({ cluster, count, radius, point }) => (
+                {counts.map(({ cluster, count, radius, point }) => {
+                  const baseAria = fill(
+                    t(cluster.samePlace ? 'trackingMap.openPlace' : 'trackingMap.openCluster'),
+                    { shipments: tCount('trackingMap.shipmentCount', cluster.members.length), status: t(`trackingMap.status.${cluster.group}`) },
+                  );
+                  // WCAG 2.5.3: when a cluster renders a visible numeral (e.g. "2" in Arabic where dual uses
+                  // "شحنتان" without digits), include that exact visible numeral in the accessible name.
+                  const clusterAria = point && !baseAria.includes(count) ? `${count} — ${baseAria}` : baseAria;
+                  return (
                   <g
                     key={cluster.key}
                     role="button"
                     tabIndex={0}
                     className="tracking-map-pin"
                     data-status-group={cluster.group}
-                    aria-label={fill(
-                      t(cluster.samePlace ? 'trackingMap.openPlace' : 'trackingMap.openCluster'),
-                      { shipments: tCount('trackingMap.shipmentCount', cluster.members.length), status: t(`trackingMap.status.${cluster.group}`) },
-                    )}
+                    aria-label={clusterAria}
                     onClick={() => openGroup(cluster)}
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -542,7 +551,8 @@ export function TrackingMapModule() {
                       <title>{count}</title>
                     )}
                   </g>
-                ))}
+                  );
+                })}
               </svg>
             </div>
           </div>

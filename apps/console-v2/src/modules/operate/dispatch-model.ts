@@ -3,6 +3,8 @@ import type { ChipKind } from '@/components/Chip';
 import type { RouteStopMapTileProvider } from '@/components/RouteStopMap';
 import { getLookups, lookupRow, type RouteRunAssignTarget, type RouteStopReassignTarget } from '@/lib/api';
 import { englishT, englishTCount, fill, type FmtList, type Translate, type useI18n } from '@/lib/i18n';
+import { readConsoleLocale } from '@/lib/i18n-catalog';
+import { resolveKnownLookupFallback, resolveLookupTone } from '@/lib/lookup-label';
 import { formatRunDisplayId } from '@/lib/run-display-id';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -747,15 +749,18 @@ export interface MapPolicyValue {
 // + §4 (SSOT) and aligns with the `lookupRow`-based pattern across
 // W54-A/B/D/E surfaces.
 export function statusLabel(category: string, value: unknown): string {
-  const r = lookupRow(category, String(value)) as { label?: string } | null;
-  return r?.label ?? `${category}/${String(value)} (missing)`;
+  const raw = String(value ?? '');
+  const r = lookupRow(category, raw) as { label?: string } | null;
+  if (r?.label) return r.label;
+  const fallback = resolveKnownLookupFallback(category, raw, readConsoleLocale());
+  return fallback?.label ?? `${category}/${raw} (missing)`;
 }
 export function statusTone(category: string, value: unknown): string {
-  const r = lookupRow(category, String(value)) as { tone?: string } | null;
-  // Missing canonical row → 'danger' so the consumer chip surfaces the
-  // gap loudly; downstream chip rendering also injects the (missing)
-  // marker via statusLabel.
-  return r?.tone ?? 'danger';
+  const raw = String(value ?? '');
+  const r = lookupRow(category, raw) as { tone?: string; metadata?: Record<string, unknown> } | null;
+  if (r) return resolveLookupTone(category, raw, r);
+  const fallback = resolveKnownLookupFallback(category, raw, readConsoleLocale());
+  return fallback?.tone ?? 'danger';
 }
 
 export function taskActionNextStatus(kind: string): string {

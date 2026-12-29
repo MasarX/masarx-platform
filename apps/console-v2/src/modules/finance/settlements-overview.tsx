@@ -14,10 +14,30 @@ import type { AgingTone, VarianceResult } from './_matcher';
 import { financeLabel } from './_labels';
 
 const POSTED_WINDOW_MS = 7 * 24 * 3_600_000;
+const RAW_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Formats a settlement batch identifier for cards/tables without dumping a raw 36-char UUID. */
+export function formatSettlementBatchRef(batch: {
+  id: string;
+  reference?: string | null;
+  batch_number?: string | null;
+  code?: string | null;
+}): string {
+  const named = [batch.reference, batch.batch_number, batch.code].find(
+    (value): value is string => typeof value === 'string' && value.trim().length > 0,
+  );
+  if (named) return named.trim();
+  const id = String(batch.id ?? '').trim();
+  if (RAW_UUID_PATTERN.test(id)) return `#${id.slice(0, 8).toUpperCase()}`;
+  return id;
+}
 
 /** One batch with its summary amounts, ready to show, sort and compare. */
 export interface BatchView extends Record<string, unknown> {
   id: string;
+  reference?: string | null;
+  batch_number?: string | null;
+  code?: string | null;
   organization_id?: string | null;
   kind: string;
   scope_type: string;
@@ -159,7 +179,7 @@ export function SettlementBoard({
                     onClick={() => onOpen(item.id)}
                   >
                     <span className="kanban__card-head">
-                      <bdi className="kanban__card-id mono">{item.id}</bdi>
+                      <bdi className="kanban__card-id mono">{formatSettlementBatchRef(item)}</bdi>
                     </span>
                     <span style={{ display: 'block' }}>
                       {`${financeLabel(t, 'settlementKind', item.kind)} · ${financeLabel(t, 'scopeType', item.scope_type)}`}
@@ -208,7 +228,14 @@ export function SettlementList({
   const label = (key: string) => t(`financeUi.settlements.columns.${key}`);
   const amount = (value: number, row: BatchView): ReactNode => <bdi>{fmtCurrency(value, row.currency)}</bdi>;
   const columns: Array<DataTableColumn<BatchView>> = [
-    { key: 'id', label: label('batch'), mono: true, sortable: true },
+    {
+      key: 'id',
+      label: label('batch'),
+      mono: true,
+      sortable: true,
+      render: (_raw, row) => <bdi className="mono">{formatSettlementBatchRef(row)}</bdi>,
+      searchText: (row) => `${formatSettlementBatchRef(row)} ${row.id}`,
+    },
     {
       key: 'kind',
       label: label('kind'),

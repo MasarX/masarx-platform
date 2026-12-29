@@ -30,6 +30,7 @@ const messages = {
       draft: 'Draft',
       active: 'Active',
       inactive: 'Inactive',
+      archived: 'Archived',
       retired: 'Retired',
     },
     workflow_binding_status: {
@@ -86,6 +87,8 @@ const messages = {
     workflow_status_action: {
       active: 'Activate',
       inactive: 'Deactivate',
+      archived: 'Archive',
+      retired: 'Retire',
     },
     workflow_binding_status_action: {
       active: 'Activate',
@@ -116,10 +119,21 @@ const messages = {
       other: 'Other',
     },
     request_entry_point: {
+      test: 'Test',
       webhook: 'Webhook',
       api: 'API',
       worker: 'Worker',
+      domain_event: 'Domain event',
       manual: 'Manual',
+      schedule: 'Schedule',
+      import: 'Import',
+      schedule_manual: 'Manual schedule run',
+      workflow_run_trigger: 'Workflow run trigger',
+      task: 'Task',
+      label_job_wrapper: 'Label job',
+      enqueue_outbound_call: 'Outbound call',
+      legacy_bridge: 'Legacy bridge',
+      pgtap: 'Automated check',
     },
     workflow_binding_event: {
       webhook_shipment_created: 'Webhook: Shipment created',
