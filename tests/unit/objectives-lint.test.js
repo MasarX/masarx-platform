@@ -240,6 +240,21 @@ describe('objectives-lint', () => {
     }
   });
 
+  test.each([
+    ['invalid calendar date', '2026-02-30', /invalid expires_at/],
+    ['expiry more than 90 days after now', '2027-04-01', /more than 90 days after now/],
+  ])('fails closed for a baseline with %s', (_label, expiresAt, expected) => {
+    updateBaseline({ policy_missing: [{ key: 'fixture|invalid-date', expires_at: expiresAt, reason: 'temporary fixture' }] });
+    const tmp = createTmpFile(`invalid-baseline-${_label.replace(/\s+/g, '-')}`, 'const ok = true;\n');
+    try {
+      const result = runLint(tmp.includePath, { OBJECTIVES_LINT_NOW: '2026-12-29' });
+      expect(result.status).not.toBe(0);
+      expect(`${result.stderr}\n${result.stdout}`).toMatch(expected);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
   test('accepts a valid unexpired baseline entry', () => {
     updateBaseline({ rls_missing: [{ key: 'fixture|valid', expires_at: '2027-03-29', reason: 'temporary fixture' }] });
     const tmp = createTmpFile('valid-baseline', 'const ok = true;\n');

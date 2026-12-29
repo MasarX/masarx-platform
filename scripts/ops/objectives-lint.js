@@ -93,7 +93,7 @@ function readBaselineFile(filePath, nowDate = lintNowDate()) {
         } else {
           if (expiresAt < nowDate) errors.push(`${category}[${index}] (${key}) is expired (${expiresAt})`);
           if (parseIsoDate(expiresAt) > maxExpiry) {
-            errors.push(`${category}[${index}] (${key}) expires more than 90 days after generated_at`);
+            errors.push(`${category}[${index}] (${key}) expires more than 90 days after now`);
           }
         }
         if (!reason || reason.length > 90) {
@@ -112,9 +112,10 @@ function readBaselineFile(filePath, nowDate = lintNowDate()) {
       entries,
     };
   } catch (error) {
+    const exists = error.code !== 'ENOENT';
     return {
-      exists: false,
-      errors: [error.message],
+      exists,
+      errors: exists ? [error.message] : [],
       rls: new Set(),
       policy: new Set(),
       entries: { rls_missing: [], policy_missing: [] },
@@ -122,36 +123,125 @@ function readBaselineFile(filePath, nowDate = lintNowDate()) {
   }
 }
 
-function buildMigrationSecurityIndex(migrationFiles) {
-  const index = { rls: new Set(), policy: new Set(), retired: new Set(), parents: new Map() };
-  for (const file of migrationFiles) {
-    const content = readSafe(path.join(root, file));
-    const lines = content.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const window = lines.slice(i, i + 8).join('\n');
-      const tableRef = '(?:public\\.)?["`]?([A-Za-z0-9_]+)["`]?' ;
-      const rlsMatch = window.match(new RegExp(`\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${tableRef}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`, 'i'));
-      if (rlsMatch) index.rls.add(rlsMatch[1].toLowerCase());
-      const policyMatch = window.match(new RegExp(`\\bCREATE\\s+POLICY\\b[\\s\\S]*?\\bON\\s+(?:ONLY\\s+)?${tableRef}`, 'i'));
-      if (policyMatch) index.policy.add(policyMatch[1].toLowerCase());
-      const dropMatch = lines[i].match(new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${tableRef}`, 'i'));
-      const renameMatch = lines[i].match(new RegExp(`\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${tableRef}\\s+RENAME\\s+TO`, 'i'));
-      if (dropMatch) index.retired.add(dropMatch[1].toLowerCase());
-      if (renameMatch) index.retired.add(renameMatch[1].toLowerCase());
-    }
-    for (const match of content.matchAll(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?["`]?([A-Za-z0-9_]+)["`]?\s+PARTITION\s+OF\s+(?:public\.)?["`]?([A-Za-z0-9_]+)["`]?/gi)) {
-      index.parents.set(match[1].toLowerCase(), match[2].toLowerCase());
-    }
-  }
-  return index;
+function stripSqlComments(content) {
+  return content
+    .replace(/--[^\r\n]*/g, (comment) => comment.replace(/[^\r\n]/g, ' '))
+    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\r\n]/g, ' '));
 }
 
-function hasHistoricalProtection(table, kind, securityIndex) {
+function normalizeSqlIdentifier(identifier) {
+  const value = String(identifier || '').trim();
+  if (!value) return '';
+  if (value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1).replace(/""/g, '"').toLowerCase();
+  return value.toLowerCase();
+}
+
+const sqlIdentifier = '(?:"(?:""|[^"])+"|[A-Za-z_][A-Za-z0-9_$]*)';
+const qualifiedSqlIdentifierSource = `(?:${sqlIdentifier}\\s*\\.\\s*)?${sqlIdentifier}`;
+
+function qualifiedTableName(match) {
+  const value = typeof match === 'string' ? match : match?.[0];
+  if (!value) return '';
+  const parts = value.trim().match(new RegExp(
+    `^(?:(${sqlIdentifier})\\s*\\.\\s*)?(${sqlIdentifier})$`, 'i'
+  ));
+  if (!parts) return '';
+  const schema = normalizeSqlIdentifier(parts[1]);
+  const table = normalizeSqlIdentifier(parts[2]);
+  return schema ? `${schema}.${table}` : table;
+}
+
+function indexTableName(value) {
+  return String(value || '').replace(/^public\./i, '').toLowerCase();
+}
+
+function buildMigrationSecurityIndex(migrationFiles) {
+  const activeRls = new Map();
+  const activePolicy = new Map();
+  const parents = new Map();
+  for (const file of migrationFiles) {
+    const content = stripSqlComments(readSafe(path.join(root, file)));
+    const statements = content.split(';');
+    for (const statement of statements) {
+      const createPartition = statement.match(new RegExp(
+        `\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${qualifiedSqlIdentifierSource})\\s+PARTITION\\s+OF\\s+(${qualifiedSqlIdentifierSource})`,
+        'i'
+      ));
+      if (createPartition) {
+        const child = qualifiedTableName(createPartition[1]);
+        const parent = qualifiedTableName(createPartition[2]);
+        if (child && parent) parents.set(indexTableName(child), indexTableName(parent));
+      }
+
+      const tableAfter = (keyword) => {
+        const match = statement.match(new RegExp(
+          `\\b${keyword}\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`,
+          'i'
+        ));
+        return match ? indexTableName(qualifiedTableName(match[1])) : '';
+      };
+      const rlsTable = statement.match(new RegExp(
+        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+        'i'
+      ));
+      if (rlsTable) activeRls.set(indexTableName(qualifiedTableName(rlsTable[1])), file);
+
+      const disableTable = statement.match(new RegExp(
+        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+DISABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+        'i'
+      ));
+      if (disableTable) activeRls.delete(indexTableName(qualifiedTableName(disableTable[1])));
+
+      const policyTable = statement.match(new RegExp(
+        `\\bCREATE\\s+POLICY\\s+${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`,
+        'i'
+      ));
+      if (policyTable) activePolicy.set(indexTableName(qualifiedTableName(policyTable[1])), file);
+
+      const dropPolicyTable = statement.match(new RegExp(
+        `\\bDROP\\s+POLICY\\s+(?:IF\\s+EXISTS\\s+)?${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`,
+        'i'
+      ));
+      if (dropPolicyTable) activePolicy.delete(indexTableName(qualifiedTableName(dropPolicyTable[1])));
+
+      const dropTable = tableAfter('DROP\\s+TABLE');
+      if (dropTable) {
+        activeRls.delete(dropTable);
+        activePolicy.delete(dropTable);
+        parents.delete(dropTable);
+      }
+      const renameTable = statement.match(new RegExp(
+        `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+RENAME\\s+TO\\s+${sqlIdentifier}`,
+        'i'
+      ));
+      if (renameTable) {
+        const oldTable = indexTableName(qualifiedTableName(renameTable[1]));
+        activeRls.delete(oldTable);
+        activePolicy.delete(oldTable);
+        parents.delete(oldTable);
+      }
+    }
+  }
+  return {
+    rls: activeRls,
+    policy: activePolicy,
+    parents,
+    partitionSecurityHardeningFile: '202512271000_partition_security_hardening.sql',
+  };
+}
+
+function hasHistoricalProtection(table, kind, securityIndex, findingFile) {
   let candidate = String(table || '').replace(/^public\./i, '').toLowerCase();
   const seen = new Set();
+  const isPartition = securityIndex.parents.has(candidate);
+  const mayInheritParent = isPartition
+    && /^supabase\/migrations\/[^/]+\.sql$/i.test(findingFile)
+    && findingFile.localeCompare(securityIndex.partitionSecurityHardeningFile) < 0;
   while (candidate && !seen.has(candidate)) {
     seen.add(candidate);
-    if (securityIndex[kind].has(candidate) || securityIndex.retired.has(candidate)) return true;
+    const protectionFile = securityIndex[kind].get(candidate);
+    if (protectionFile && protectionFile.localeCompare(findingFile) > 0) return true;
+    if (!mayInheritParent) break;
     candidate = securityIndex.parents.get(candidate);
   }
   return false;
@@ -287,69 +377,87 @@ for (const rel of files) {
   if (relPosix === 'scripts/ops/objectives-lint.js') continue;
   const full = path.join(root, rel);
   const content = readSafe(full);
-  const lines = content.split(/\r?\n/);
+  const isSql = /\.(sql)$/i.test(rel);
+  const sourceLines = content.split(/\r?\n/);
+  const lines = (isSql ? stripSqlComments(content) : content).split(/\r?\n/);
   const createdTables = [];
   const rlsEnabledTables = new Set();
+  const policyTables = new Set();
   // The canonical helper enables RLS and creates its service_role policy together.
-  const serviceOnlyTables = new Set([...content.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')
+  const serviceOnlyTables = new Set([...stripSqlComments(content)
     .matchAll(/^\s*(?:SELECT|PERFORM)\s+public\.enforce_service_only_rls_v1\s*\(\s*'("?[A-Za-z0-9_]+"?\."?[A-Za-z0-9_]+"?)'\s*::\s*regclass\s*\)\s*;/gmi)]
-    .map((match) => match[1].replace(/"/g, '')));
+    .map((match) => match[1].replace(/"/g, '').toLowerCase()));
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const isSql = /\.(sql)$/i.test(rel);
 
     // DSN URL
-    if (/postgres(ql)?:\/\/(?!\[redacted\](?=['"`]|$))/i.test(line) && !isSuppressed(lines, i, 'DSN_URL')) {
+    if (/postgres(ql)?:\/\/(?!\[redacted\](?=['"`]|$))/i.test(line) && !isSuppressed(sourceLines, i, 'DSN_URL')) {
       violations.push({ file: relPosix, line: i + 1, rule: 'DSN_URL', msg: RULES.DSN_URL.msg });
     }
     // Supabase URL
-    if (/https?:\/\/[a-z0-9-]+\.supabase\.co\b/i.test(line) && !isSuppressed(lines, i, 'SUPABASE_URL')) {
+    if (/https?:\/\/[a-z0-9-]+\.supabase\.co\b/i.test(line) && !isSuppressed(sourceLines, i, 'SUPABASE_URL')) {
       violations.push({ file: relPosix, line: i + 1, rule: 'SUPABASE_URL', msg: RULES.SUPABASE_URL.msg });
     }
     // Localhost literals (tests excluded by path filter)
-    if (/(127\.0\.0\.1|https?:\/\/localhost(?:\:\d{2,5})?|localhost:\d{2,5})/i.test(line) && !isSuppressed(lines, i, 'LOCALHOST')) {
+    if (/(127\.0\.0\.1|https?:\/\/localhost(?:\:\d{2,5})?|localhost:\d{2,5})/i.test(line) && !isSuppressed(sourceLines, i, 'LOCALHOST')) {
       violations.push({ file: relPosix, line: i + 1, rule: 'LOCALHOST', msg: RULES.LOCALHOST.msg });
     }
     if (isSql) {
       // RLS off (session-level)
-      if (/\bSET\s+row_security\s*=\s*off\b/i.test(line) && !isSuppressed(lines, i, 'RLS_OFF')) {
+      if (/\bSET\s+row_security\s*=\s*off\b/i.test(line) && !isSuppressed(sourceLines, i, 'RLS_OFF')) {
         violations.push({ file: relPosix, line: i + 1, rule: 'RLS_OFF', msg: RULES.RLS_OFF.msg });
       }
       // RLS disabled at table-level
-      if (/\bDISABLE\s+ROW\s+LEVEL\s+SECURITY\b/i.test(line) && !isSuppressed(lines, i, 'RLS_OFF')) {
+      if (/\bDISABLE\s+ROW\s+LEVEL\s+SECURITY\b/i.test(line) && !isSuppressed(sourceLines, i, 'RLS_OFF')) {
         violations.push({ file: relPosix, line: i + 1, rule: 'RLS_OFF', msg: RULES.RLS_OFF.msg });
       }
       // Track created tables (schema-qualified or plain)
       const mCreate = line.match(/\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"?([A-Za-z0-9_]+)"?\.)?"?([A-Za-z0-9_]+)"?(?=\s|\(|$)/i);
       if (mCreate) {
-        const schema = (mCreate[1] || '').replace(/"/g, '');
-        const table = (mCreate[2] || '').replace(/"/g, '');
+        const schema = (mCreate[1] || '').replace(/"/g, '').toLowerCase();
+        const table = (mCreate[2] || '').replace(/"/g, '').toLowerCase();
         if (table) createdTables.push({ schema, table });
       }
       // Track RLS enablement for created tables
       const mRls = line.match(/\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:"?([A-Za-z0-9_]+)"?\.)?"?([A-Za-z0-9_]+)"?(?=\s|\(|$)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b/i);
       if (mRls) {
-        const schema = (mRls[1] || '').replace(/"/g, '');
-        const table = (mRls[2] || '').replace(/"/g, '');
+        const schema = (mRls[1] || '').replace(/"/g, '').toLowerCase();
+        const table = (mRls[2] || '').replace(/"/g, '').toLowerCase();
         if (table) {
           const name = (schema ? `${schema}.` : '') + table;
           rlsEnabledTables.add(name);
           rlsEnabledTables.add(table);
         }
       }
+      const mDisableRls = line.match(/\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:"?([A-Za-z0-9_]+)"?\.)?"?([A-Za-z0-9_]+)"?(?=\s|\(|$)\s+DISABLE\s+ROW\s+LEVEL\s+SECURITY\b/i);
+      if (mDisableRls) {
+        const schema = (mDisableRls[1] || '').replace(/"/g, '').toLowerCase();
+        const table = (mDisableRls[2] || '').replace(/"/g, '').toLowerCase();
+        const name = (schema ? `${schema}.` : '') + table;
+        rlsEnabledTables.delete(name);
+        rlsEnabledTables.delete(table);
+      }
+      const policyMatch = line.match(new RegExp(
+        `\\bCREATE\\s+POLICY\\s+${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
+      ));
+      if (policyMatch) policyTables.add(qualifiedTableName(policyMatch[1]));
+      const dropPolicyMatch = line.match(new RegExp(
+        `\\bDROP\\s+POLICY\\s+(?:IF\\s+EXISTS\\s+)?${sqlIdentifier}\\s+ON\\s+(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
+      ));
+      if (dropPolicyMatch) policyTables.delete(qualifiedTableName(dropPolicyMatch[1]));
       // Tenant/Org/Client/Sender id hard-coded literals (heuristic, SQL)
       // Require the field name itself (not just a substring on variables like v_client_id)
       // to reduce false positives while still catching inline literals. Allow scope_id-style
       // fields when paired with an objectives:allow TENANT_LITERAL comment (handled via suppression).
       if (/\b(tenant_id|client_id|organization_id|sender_id)\b\s*(=|,|::)\s*('?[0-9a-fA-F-]{36}'?|\d+)/i.test(line)) {
-        if (!isSuppressed(lines, i, 'TENANT_LITERAL')) {
+        if (!isSuppressed(sourceLines, i, 'TENANT_LITERAL')) {
           violations.push({ file: relPosix, line: i + 1, rule: 'TENANT_LITERAL', msg: RULES.TENANT_LITERAL.msg });
         }
       }
     } else {
       // Tenant/Org/Client/Sender id hard-coded literals (heuristic, JS/TS)
       if (/\b(tenant_id|client_id|organization_id|sender_id)\b\s*[:=]\s*['"][0-9a-fA-F-]{10,}['"]/i.test(line)
-          && !isSuppressed(lines, i, 'TENANT_LITERAL')) {
+          && !isSuppressed(sourceLines, i, 'TENANT_LITERAL')) {
         violations.push({ file: relPosix, line: i + 1, rule: 'TENANT_LITERAL', msg: RULES.TENANT_LITERAL.msg });
       }
     }
@@ -372,11 +480,7 @@ for (const rel of files) {
       }
       // Policy presence (non-fatal by default; suppress with objectives:allow POLICY_MISSING)
       const supPol = /objectives:allow\s+POLICY_MISSING\b/i.test(content);
-      const esc = tName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const rePolicy = new RegExp(`CREATE\\s+POLICY[\\s\\S]*?\\bON\\s+(?:ONLY\\s+)?(?:"?${esc}"?)`, 'i');
-      if (!serviceOnly && !rePolicy.test(content) && !supPol) {
-        const rePolAlt = new RegExp(`CREATE\\s+POLICY[\\s\\S]*?\\bON\\s+[\\"\\w.]*${t.table}\\b`, 'i');
-        if (!rePolAlt.test(content)) {
+      if (!serviceOnly && !policyTables.has(tName) && !supPol) {
           policyMissing.push({
             file: relPosix,
             line: 1,
@@ -389,16 +493,19 @@ for (const rel of files) {
       }
     }
   }
-}
 
 // Historical migration files can repeat an idempotent CREATE or define a partition child.
 // Once the live table is protected, keep the scanner focused on the current security state.
-const activeRlsMissing = rlsMissing.filter((finding) => (
-  !hasHistoricalProtection(finding.table, 'rls', migrationSecurityIndex)
-));
-const activePolicyMissing = policyMissing.filter((finding) => (
-  !hasHistoricalProtection(finding.table, 'policy', migrationSecurityIndex)
-));
+const activeRlsMissing = enforceRlsMissingLegacy
+  ? rlsMissing.slice()
+  : rlsMissing.filter((finding) => (
+    !hasHistoricalProtection(finding.table, 'rls', migrationSecurityIndex, finding.file)
+  ));
+const activePolicyMissing = enforcePolicyMissingLegacy
+  ? policyMissing.slice()
+  : policyMissing.filter((finding) => (
+    !hasHistoricalProtection(finding.table, 'policy', migrationSecurityIndex, finding.file)
+  ));
 rlsMissing.length = 0;
 rlsMissing.push(...activeRlsMissing);
 policyMissing.length = 0;
@@ -447,8 +554,6 @@ if (!enforceRlsMissingLegacy || !enforcePolicyMissingLegacy) {
     console.error('[objectives-lint] Baseline file missing; treating all findings as net-new (override enabled).');
   }
 }
-if (!baseline.exists && !allowMissingBaseline) process.exit(1);
-
 if (enforceRlsMissingLegacy) {
   if (rlsMissing.length) {
     console.error('[objectives-lint] RLS Missing (enforced):');

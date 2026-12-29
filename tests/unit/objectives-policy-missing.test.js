@@ -7,6 +7,7 @@ const sourceRoot = path.resolve(__dirname, '..', '..');
 const lintScript = path.join(sourceRoot, 'scripts', 'ops', 'objectives-lint.js');
 let repoRoot;
 let tmpRoot;
+let baselineOriginal;
 
 function escapeForRegex(input) {
   return String(input || '').replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -62,6 +63,11 @@ describe('objectives-lint POLICY_MISSING', () => {
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(path.join(sourceRoot, file), destination);
     }
+    baselineOriginal = fs.readFileSync(path.join(repoRoot, 'config/ci/objectives-lint-baseline.json'), 'utf8');
+  });
+
+  afterEach(() => {
+    fs.writeFileSync(path.join(repoRoot, 'config/ci/objectives-lint-baseline.json'), baselineOriginal, 'utf8');
   });
 
   afterAll(() => {
@@ -99,6 +105,53 @@ describe('objectives-lint POLICY_MISSING', () => {
       const res = runLint(tmp.includePath, { OBJECTIVES_ENFORCE_POLICY_MISSING: '1' });
       expect(res.status).not.toBe(0);
       expect((res.stderr || res.stdout || '')).toMatch(/Policy Missing \(enforced\)/);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  test('a valid unexpired baselined SQL finding is suppressed while an unbaselined one fails', () => {
+    const baselined = writeTmpSql('policy-baselined', 'CREATE TABLE public.demo_baselined (id int);\nALTER TABLE public.demo_baselined ENABLE ROW LEVEL SECURITY;\n');
+    const unbaselined = writeTmpSql('policy-unbaselined', 'CREATE TABLE public.demo_unbaselined (id int);\nALTER TABLE public.demo_unbaselined ENABLE ROW LEVEL SECURITY;\n');
+    try {
+      const baseline = JSON.parse(baselineOriginal);
+      baseline.policy_missing = [{
+        key: `${baselined.includePath}|public.demo_baselined`,
+        expires_at: '2027-03-29',
+        reason: 'temporary fixture',
+      }];
+      fs.writeFileSync(
+        path.join(repoRoot, 'config/ci/objectives-lint-baseline.json'),
+        `${JSON.stringify(baseline, null, 2)}\n`,
+        'utf8',
+      );
+      const suppressed = runLint(baselined.includePath);
+      expect(suppressed.status).toBe(0);
+      expect(suppressed.stderr).toMatch(/Policy Missing summary: baseline=1 net_new=0/);
+
+      const failed = runLint(unbaselined.includePath);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toMatch(/Policy Missing summary: baseline=0 net_new=1/);
+    } finally {
+      baselined.cleanup();
+      unbaselined.cleanup();
+    }
+  });
+
+  test.each([
+    ['drop before create', 'DROP TABLE IF EXISTS public.demo_drop;\nCREATE TABLE public.demo_drop (id int);\n'],
+    ['commented security statements', '-- ALTER TABLE public.demo_comment ENABLE ROW LEVEL SECURITY;\n-- CREATE POLICY demo_comment_policy ON public.demo_comment;\nCREATE TABLE public.demo_comment (id int);\n'],
+    ['net-new partition child', 'CREATE TABLE public.shipments_p99 PARTITION OF public.shipments FOR VALUES FROM (1) TO (2);\n'],
+  ])('enforced checks fail for %s without explicit security', (_label, sql) => {
+    const tmp = writeTmpSql(`enforced-${_label.replace(/\s+/g, '-')}`, sql);
+    try {
+      const result = runLint(tmp.includePath, {
+        OBJECTIVES_ENFORCE_RLS_MISSING: '1',
+        OBJECTIVES_ENFORCE_POLICY_MISSING: '1',
+      });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toMatch(/RLS Missing \(enforced\)/);
+      expect(result.stderr).toMatch(/Policy Missing \(enforced\)/);
     } finally {
       tmp.cleanup();
     }
