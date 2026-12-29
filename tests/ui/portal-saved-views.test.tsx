@@ -13,6 +13,7 @@ jest.mock("@masarx/api", () => ({
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Workbench } from "../../apps/portal/app/_kit/workbench";
+import { SAVED_VIEWS_REQUEST_TIMEOUT_MS } from "../../apps/portal/app/_kit/saved-views";
 import { renderPortal } from "./portal-test-utils";
 
 const KEY = "portal:resource.parcels";
@@ -68,7 +69,15 @@ describe("saved views in Portal lists", () => {
     answer([]);
     window.history.replaceState(null, "", "/portal/parcels?f.city=Riyadh");
     await open();
-    await waitFor(() => expect(client.savedViews).toHaveBeenCalledWith(KEY));
+    await waitFor(() =>
+      expect(client.savedViews).toHaveBeenCalledWith(
+        KEY,
+        expect.objectContaining({
+          signal: expect.any(AbortSignal),
+          timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+        }),
+      ),
+    );
     await userEvent.click(
       await screen.findByRole("button", { name: "Save view" }),
     );
