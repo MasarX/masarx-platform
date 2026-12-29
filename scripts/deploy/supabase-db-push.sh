@@ -10,8 +10,12 @@ if (( log_status != 0 )); then
   exit "$log_status"
 fi
 
-if [[ ${DEPLOY_ENV:-} == stg ]]; then
-  echo '::error::Staging database apply failed. This candidate will be wiped.' >&2
+if [[ ${DEPLOY_ENV:-} != dev ]]; then
+  if [[ ${DEPLOY_ENV:-} == stg ]]; then
+    echo '::error::Staging database apply failed. This candidate will be wiped.' >&2
+  else
+    echo '::error::Database retry refused without an explicit DEV deployment environment.' >&2
+  fi
   exit "$push_status"
 fi
 

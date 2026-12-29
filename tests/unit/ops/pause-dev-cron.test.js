@@ -70,13 +70,8 @@ test.each([['other', 'dev'], ['pause', 'stg'], ['pause', 'prod']])('refuses mode
   expect(run(mode, { environment })).toMatchObject({ status: 1, trace: [] });
 });
 
-test('the DEV deploy pauses before it records an attempt and resumes on every exit', () => {
-  const order = ['bash scripts/deploy/drain-pg-net.sh check', 'bash scripts/deploy/pause-dev-cron.sh pause\n  cron_paused=1\nfi',
-    'bash scripts/deploy/prepare-executor-plan.sh', '"$cli" db push --linked --yes',
-    'bash scripts/deploy/pause-dev-cron.sh resume && cron_paused=', 'bash scripts/deploy/sync-outbound-wake-endpoint.sh']
-    .map(command => deploy.indexOf(command));
-  expect(order).not.toContain(-1);
-  expect(order).toEqual([...order].sort((a, b) => a - b));
-  const trap = deploy.lastIndexOf("trap 'rm -f \"$deploy_temp/edge.env\"", order[1]);
-  expect(deploy.slice(trap, order[0])).toContain('bash scripts/deploy/pause-dev-cron.sh resume ||');
+test('the DEV deploy delegates the migration lifecycle to the advisory-lock fence', () => {
+  expect(deploy).toContain('node scripts/deploy/dev-apply-fence.cjs "$cli"');
+  expect(deploy).not.toContain('bash scripts/deploy/pause-dev-cron.sh pause');
+  expect(deploy).not.toContain('bash scripts/deploy/pause-dev-cron.sh resume');
 });

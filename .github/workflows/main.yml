@@ -4015,44 +4015,43 @@ jobs:
           apply_status=preapply-failed
           : > "$deploy_temp/db-push.log"
           trap 'rm -f "$deploy_temp/edge.env"
-          if [[ -n "${cron_paused:-}" ]]; then
-            bash scripts/deploy/pause-dev-cron.sh resume || echo "::warning::DEV scheduled jobs resume by themselves later"
-          fi
           if [[ -f "$deploy_temp/db-push.log" ]]; then
             node scripts/deploy/apply-guard.cjs summarize "$deploy_temp/db-push.log" "$apply_status" "${apply_elapsed:-$SECONDS}" ||
               echo "::warning::Could not write database apply evidence"
           fi
           rm -f "$deploy_temp/db-push.log"; rmdir "$deploy_temp"' EXIT
-          if [[ "$DEPLOY_ENV" == dev ]]; then
-            bash scripts/deploy/drain-pg-net.sh check
-            bash scripts/deploy/pause-dev-cron.sh pause
-            cron_paused=1
-          fi
           preapply_mode=executor
           if [[ "$DEPLOY_ENV" == dev ]]; then
             preapply_mode=screen
           elif [[ "$DEPLOY_ENV" == stg ]]; then
             preapply_mode=renderer
           fi
+          if [[ "$DEPLOY_ENV" == stg ]]; then
+            [[ -n "${GITHUB_OUTPUT:-}" ]] || { echo '::error::GITHUB_OUTPUT is required to record the staging database push attempt.' >&2; exit 1; }
+            printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
+          fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
-          # A re-armed DEV apply may have rolled back the landed list-read migration. Re-run
-          # its non-policy statements and record the old version before db push can replay it.
-          if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true &&
-            "${DEV_MIGRATION_REPAIR:-0}" == 1 ]]; then
-            node scripts/deploy/repair-dev-failed-migration.cjs
-          fi
-          apply_status=1
-          if [[ "$DEPLOY_ENV" == dev ]]; then
-            bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"
-          fi
           export NO_COLOR=1
-          "$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log" ||
-            bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
-          apply_status=0
-          apply_elapsed=$SECONDS
-          if [[ -n "${cron_paused:-}" ]]; then
-            bash scripts/deploy/pause-dev-cron.sh resume && cron_paused=
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            # Keep pre-fence refusals out of apply history. The fence records the
+            # attempt only immediately before it starts the migration push.
+            set +e
+            node scripts/deploy/dev-apply-fence.cjs "$cli" 2>&1 | tee -a "$deploy_temp/db-push.log"
+            fence_status=${PIPESTATUS[0]}
+            set -e
+            if grep -q '^DEV apply: Migration push starting\.$' "$deploy_temp/db-push.log"; then
+              apply_status=$fence_status
+            else
+              apply_status=preapply-failed
+            fi
+            (( fence_status == 0 )) || exit "$fence_status"
+          else
+            apply_status=1
+            "$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log" ||
+              bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
+            apply_status=0
           fi
+          apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
           printf 'apply_completed=true\n' >> "$GITHUB_OUTPUT"
           node scripts/deploy/prove-ingress-redaction.cjs

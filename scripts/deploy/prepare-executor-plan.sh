@@ -97,11 +97,6 @@ ROLLBACK;
 \endif
 \endif
 \endif
-\! printf 'attempted=true\n' >> "$GITHUB_OUTPUT"
-\if :SHELL_ERROR
-\echo attempt_unrecorded
-\quit
-\endif
 \endif
 \if :screen_only
 \echo screened

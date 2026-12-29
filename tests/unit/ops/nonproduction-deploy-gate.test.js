@@ -570,8 +570,14 @@ test('holds only the DEV apply before recording an attempt when its receipt pref
   expect(required).toBeGreaterThan(preapply.indexOf('\\if :screen_only'));
   expect(diagnostic).toBeGreaterThan(required);
   expect(preapply.slice(required, diagnostic)).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
-  expect(preapply.slice(diagnostic, preapply.indexOf("printf 'attempted=true"))).toContain(
-    '\\if :executor_plan_ok\n\\else\n\\echo executor_plan_held\n\\quit');
+  const holdQuit = preapply.indexOf('\\if :executor_plan_ok\n\\else\n\\echo executor_plan_held\n\\quit', diagnostic);
+  expect(holdQuit).toBeGreaterThan(diagnostic);
+  expect(preapply).not.toContain('attempted=true');
+  expect(preapply).not.toContain('GITHUB_OUTPUT');
+  const prepareCall = run.indexOf('bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"');
+  const devFenceCall = run.indexOf('node scripts/deploy/dev-apply-fence.cjs "$cli"');
+  expect(prepareCall).toBeGreaterThan(-1);
+  expect(devFenceCall).toBeGreaterThan(prepareCall);
   expect(preapply).toMatch(/tee -a "\$GITHUB_STEP_SUMMARY"[\s\S]+executor_plan_held\)[\s\S]+#1351[\s\S]+exit 1/);
 });
 

@@ -106,13 +106,8 @@ test('drain gives up when receipts stay', () => {
   expect(result.stderr).toContain('The retirement migration was not started');
 });
 
-test('the DEV deploy checks before recording an attempt and drains before the full push', () => {
-  const order = ['bash scripts/deploy/drain-pg-net.sh check', 'bash scripts/deploy/prepare-executor-plan.sh',
-    'bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"',  '"$cli" db push --linked --yes']
-    .map(command => deploy.indexOf(command));
-  expect(order[0]).toBeGreaterThan(deploy.indexOf('"$cli" link'));
-  expect(order).toEqual([...order].sort((a, b) => a - b));
-  for (const mode of ['check', 'drain']) {
-    expect(deploy).toMatch(new RegExp(`if \\[\\[ "\\$DEPLOY_ENV" == dev \\]\\]; then\\n  bash scripts/deploy/drain-pg-net\\.sh ${mode}`));
-  }
+test('the DEV deploy uses the single fenced push instead of the retired transport drain', () => {
+  expect(deploy).toContain('node scripts/deploy/dev-apply-fence.cjs "$cli"');
+  expect(deploy).not.toContain('bash scripts/deploy/drain-pg-net.sh check');
+  expect(deploy).not.toContain('bash scripts/deploy/drain-pg-net.sh drain "$cli"');
 });

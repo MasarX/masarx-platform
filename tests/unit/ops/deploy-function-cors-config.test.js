@@ -55,7 +55,7 @@ test('binds each hosted function CORS and callback origin input from GitHub vari
     const lines = deploy.run.split('\n');
     const validation = lines.indexOf(`node ${script}`);
     expect(validation).toBeGreaterThan(-1);
-    expect(validation).toBeLessThan(lines.findIndex(line => line.startsWith('"$cli" db push ')));
+    expect(validation).toBeLessThan(lines.findIndex(line => line.trimStart().startsWith('"$cli" db push ')));
     expect(validation).toBeLessThan(lines.findIndex(line =>
       line.startsWith('"$cli" secrets set ') && line.endsWith('--env-file "$secret_file"'),
     ));

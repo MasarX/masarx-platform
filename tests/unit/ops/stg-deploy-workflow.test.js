@@ -377,6 +377,10 @@ test.each([
     'elif [[ "$DEPLOY_ENV" == stg ]]; then',
     '  preapply_mode=renderer',
     'fi',
+    'if [[ "$DEPLOY_ENV" == stg ]]; then',
+    '  [[ -n "${GITHUB_OUTPUT:-}" ]] || { echo \'::error::GITHUB_OUTPUT is required to record the staging database push attempt.\' >&2; exit 1; }',
+    '  printf \'attempted=true\\n\' >> "$GITHUB_OUTPUT"',
+    'fi',
     'bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"',
   ].join('\n'), '"$cli" db push --linked --yes'],
   ['production', readFileSync(resolve(root, 'docs/ops/production-release.md'), 'utf8'),
@@ -387,7 +391,9 @@ test.each([
 });
 
 test('dev screens pending migrations without running an executor or renderer pre-apply', () => {
-  const [dispatch] = deploy.run.match(/^preapply_mode=executor\n[\s\S]+?(?=^apply_status=1$)/m);
+  const match = deploy.run.match(/^preapply_mode=executor\n[\s\S]*?^bash scripts\/deploy\/prepare-executor-plan\.sh "\$preapply_mode"\n/m);
+  expect(match).not.toBeNull();
+  const [dispatch] = match;
   const result = spawnSync('bash', ['--noprofile', '--norc', '-eu', '-c', `bash() { printf '%s\\n' "$*"; }\n${dispatch}`], {
     env: { ...process.env, DEPLOY_ENV: 'dev' },
     encoding: 'utf8',
