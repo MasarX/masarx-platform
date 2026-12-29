@@ -231,6 +231,7 @@ export async function fetchUserContext(params: {
 
   const { data: me, error: meError } = await rpcWithRetry<UiMe>(supabase, "ui_me_v1", null, {
     label: `ui_me_v1:${email}`,
+    signal,
   });
   if (meError) {
     throw new Error(`Failed to read ui_me_v1 for ${email}: ${(meError as any)?.message || String(meError)}`);
@@ -245,13 +246,15 @@ export async function fetchUserContext(params: {
       supabase,
       "ui_navigation_v1",
       { p_app: app },
-      { label: `ui_navigation_v1:${app}:${email}` }
+      { label: `ui_navigation_v1:${app}:${email}`, signal }
     ),
     rpcWithRetry<ReadRegistry>(supabase, "ui_read_registry_v1", null, {
       label: `ui_read_registry_v1:${email}`,
+      signal,
     }),
     rpcWithRetry(supabase, "ui_command_registry_v1", null, {
       label: `ui_command_registry_v1:${email}`,
+      signal,
     }),
   ]);
 
@@ -271,7 +274,10 @@ export async function fetchUserContext(params: {
     );
   }
 
-  await signOutSupabaseClient(supabase, { label: `role-matrix:${app}:${email}` });
+  await signOutSupabaseClient(supabase, {
+    label: `role-matrix:${app}:${email}`,
+    signal,
+  });
 
   const context = {
     me: me ?? null,

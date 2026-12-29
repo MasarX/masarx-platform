@@ -34,12 +34,23 @@ jest.mock("../../e2e/utils/env", () => ({
 }));
 
 const originalEnv = process.env;
-let timeout: jest.SpyInstance;
+let retryTimeout: jest.SpyInstance;
+let retryDelayWaiters: Array<(controller: AbortController) => void>;
+
+function waitForRetryDelayStart() {
+  return new Promise<AbortController>((resolve) => {
+    retryDelayWaiters.push(resolve);
+  });
+}
 
 beforeEach(() => {
   jest.resetAllMocks();
-  jest.useFakeTimers();
-  timeout = jest.spyOn(global, "setTimeout");
+  retryDelayWaiters = [];
+  retryTimeout = jest.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const controller = new AbortController();
+    retryDelayWaiters.shift()?.(controller);
+    return controller.signal;
+  });
   jest.spyOn(Math, "random").mockReturnValue(0);
   process.env = {
     ...originalEnv,
@@ -63,7 +74,6 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
-  jest.useRealTimers();
   process.env = originalEnv;
 });
 
@@ -77,28 +87,30 @@ describe.each([
       error: new AuthRetryableFetchError("{}", 504),
     });
 
-    await Promise.all([
-      expect(signIn(credentials)).resolves.toEqual(expected),
-      jest.runAllTimersAsync(),
-    ]);
+    const retryDelayStarted = waitForRetryDelayStart();
+    const result = signIn(credentials);
+    (await retryDelayStarted).abort();
+    await expect(result).resolves.toEqual(expected);
 
     expect(resolveUsableDemoPassword).toHaveBeenCalledWith(credentials);
     expect(mockSignIn).toHaveBeenCalledTimes(2);
     expect(mockSignIn).toHaveBeenLastCalledWith({ ...credentials, password: "resolved-password" });
-    expect(timeout.mock.calls.map((call) => call[1])).toEqual([100]);
+    expect(retryTimeout.mock.calls.map((call) => call[0])).toEqual([100]);
   });
 
   test("preserves the configured attempt limit and capped delays on exhaustion", async () => {
     const error = new AuthRetryableFetchError("{}", 504);
     mockSignIn.mockResolvedValue({ data: { session: null }, error });
 
-    await Promise.all([
-      expect(signIn(credentials)).rejects.toMatchObject({ cause: error }),
-      jest.runAllTimersAsync(),
-    ]);
+    const firstRetryDelayStarted = waitForRetryDelayStart();
+    const secondRetryDelayStarted = waitForRetryDelayStart();
+    const result = signIn(credentials);
+    (await firstRetryDelayStarted).abort();
+    (await secondRetryDelayStarted).abort();
+    await expect(result).rejects.toMatchObject({ cause: error });
 
     expect(mockSignIn).toHaveBeenCalledTimes(3);
-    expect(timeout.mock.calls.map((call) => call[1])).toEqual([100, 150]);
+    expect(retryTimeout.mock.calls.map((call) => call[0])).toEqual([100, 150]);
   });
 
   test.each([
@@ -111,6 +123,6 @@ describe.each([
     await expect(signIn(credentials)).rejects.toMatchObject({ cause: error });
 
     expect(mockSignIn).toHaveBeenCalledTimes(1);
-    expect(timeout).not.toHaveBeenCalled();
+    expect(retryTimeout).not.toHaveBeenCalled();
   });
 });
