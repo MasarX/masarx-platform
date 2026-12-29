@@ -170,7 +170,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
         run: |
           set -euo pipefail
-          jest_args=(--maxWorkers=2)
+          jest_args=(--maxWorkers=4)
           case "$UNIT_MODE" in
             full) jest_args+=("--testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js") ;;
             selected)
