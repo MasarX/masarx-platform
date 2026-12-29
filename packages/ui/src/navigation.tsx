@@ -154,11 +154,11 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
     : resolveNavigationDisabledReason(item.disabled_reason, t) ??
       (!item.href ? t("disabled.noRoute") : undefined);
   const content = (
-    <div className="flex min-w-0 flex-1 flex-col gap-1">
-      {labelNode}
+    <div className="flex min-w-0 flex-1 items-center gap-2">
       {disabledReason ? (
-        <span className="text-xs text-ui-muted">{disabledReason}</span>
+        <SectionIcon name="lock" className="h-3.5 w-3.5 shrink-0" />
       ) : null}
+      {labelNode}
     </div>
   );
   const actions = (

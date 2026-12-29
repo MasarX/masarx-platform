@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const repoRoot = path.resolve(__dirname, '../..');
 
 describe('legacy Console compatibility routes', () => {
   const root = path.resolve(__dirname, '../..');
@@ -34,4 +35,34 @@ describe('legacy Console compatibility routes', () => {
     expect(appContextSource).toContain('authMode: options?.authMode ?? "required"');
     expect(layoutSource).toContain('loadViewContext: getConsoleAppContext');
   });
+});
+
+test('keeps Console client boundaries free of the server UI barrel', () => {
+  const inviteForm = fs.readFileSync(
+    path.join(repoRoot, 'apps/console/app/resources/users/invite-form.tsx'),
+    'utf8',
+  );
+  expect(inviteForm).toContain('from "@masarx/ui/client"');
+  expect(inviteForm).not.toContain('from "@masarx/ui"');
+  expect(inviteForm).not.toContain('server-only');
+});
+
+test('provides Console compatibility routes for every advertised platform destination', () => {
+  for (const route of ['labels', 'subscription', 'organization-settings']) {
+    const source = fs.readFileSync(
+      path.join(repoRoot, `apps/console/app/platform/${route}/page.tsx`),
+      'utf8',
+    );
+    expect(source).toContain('redirect(');
+  }
+});
+
+test('serves shipment detail URLs through the server resource page', () => {
+  const source = fs.readFileSync(
+    path.join(repoRoot, 'apps/console/app/resources/shipments/[id]/page.tsx'),
+    'utf8',
+  );
+  expect(source).toContain('params.id');
+  expect(source).toContain('detail_open: "1"');
+  expect(source).toContain('ShipmentResourcePage');
 });

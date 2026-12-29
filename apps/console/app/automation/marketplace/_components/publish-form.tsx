@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@masarx/ui";
+import { Button } from "@masarx/ui/client";
 import { Choice, Field, MarketplaceCancel, MarketplaceFeedback, jsonObject, marketplaceHref, readBack, requireResult, useMarketplaceAction, type MarketplaceFormProps } from "./marketplace-form";
 
 type Props = MarketplaceFormProps & { defaultListingId?: string | null; defaultAssetKind?: string | null; defaultSourceId?: string | null; defaultTitle?: string | null; defaultSummary?: string | null; defaultVisibility?: string | null };

@@ -93,7 +93,7 @@ function buildReturnPath(pathname: string, searchParams: URLSearchParams) {
   params.delete("error");
   params.delete("code");
   params.delete("next");
-  return buildHref(pathname, params);
+  return buildHref(pathname === "/signin" ? "/" : pathname, params);
 }
 
 /**
@@ -150,6 +150,19 @@ export function AuthSignIn({
     if (!searchParams) return resolvedPathname;
     return buildReturnPath(resolvedPathname, searchParams);
   }, [resolvedPathname, searchParams]);
+
+  React.useEffect(() => {
+    let active = true;
+    const getSession = (supabase.auth as { getSession?: () => Promise<{ data?: { session?: unknown } }> }).getSession;
+    if (typeof getSession !== "function") return () => { active = false; };
+    void getSession.call(supabase.auth).then(({ data }) => {
+      if (!active || !data?.session) return;
+      const basePrefix = normalizeBasePath(safeBasePath ?? "");
+      const nextHref = normalizeAppHref(`${basePrefix}${returnTo}`, safeBasePath || undefined);
+      router.replace(stripBasePath(nextHref || "/", safeBasePath ?? undefined) || "/");
+    });
+    return () => { active = false; };
+  }, [returnTo, router, safeBasePath, supabase]);
 
   const redirectTo = React.useMemo(() => {
     if (typeof window === "undefined") return callbackPath;
@@ -436,7 +449,7 @@ export function AuthSignIn({
             </p>
           ) : null}
           {message ? (
-            <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm">
+            <div role={status === "error" ? "alert" : "status"} aria-live="polite" className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm">
               {message}
             </div>
           ) : null}

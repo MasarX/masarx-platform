@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Button, Checkbox } from "@masarx/ui";
+import { Button, Checkbox } from "@masarx/ui/client";
 import { Choice, Field, MarketplaceCancel, MarketplaceFeedback, jsonObject, marketplaceHref, readBack, requireResult, useMarketplaceAction, type MarketplaceFormProps } from "./marketplace-form";
 
 type Props = MarketplaceFormProps & { defaultListingVersionId?: string | null; defaultTargetScopeType?: string | null; defaultTargetScopeId?: string | null };

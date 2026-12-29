@@ -608,6 +608,7 @@
         "ops-group-warehouse": "المستودع"
       },
       "items": {
+        "wf-bindings": "الارتباطات والمشغلات",
         "portal-home": "نظرة عامة",
         "portal-shipments": "الشحنات",
         "portal-tracking": "التتبع",
@@ -1382,6 +1383,13 @@
       "appLabels": {
         "console": "لوحة التحكم",
         "portal": "البوابة"
+      },
+      "commandLabels": {
+        "route_runs.assign": "إسناد التشغيل",
+        "route_runs.confirm_departure": "تأكيد المغادرة",
+        "warehouse_transfers.dispatch": "ترحيل التحويل",
+        "shipments.edit": "تعديل الشحنة",
+        "workflow.bindings": "الارتباطات والمشغلات"
       },
       "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {

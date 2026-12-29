@@ -158,7 +158,7 @@ export async function PickupFailuresPage({
                           return (
                             <div
                               key={taskId}
-                              className="rounded-xl border border-ui-border bg-ui-surface/50 p-3 text-sm text-ui-muted"
+                              className="rounded-xl border border-ui-border bg-ui-surface/50 p-3 text-sm text-ui-ink"
                             >
                               <div className="font-medium text-ui-ink">
                                 {stringValue(taskRecord?.task_type_key) ?? t("ledger.taskFallback")}
@@ -171,12 +171,12 @@ export async function PickupFailuresPage({
                       </div>
                     ) : null}
                     {failureActionData ? (
-                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.failureAction"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.failureAction"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-ink", rowLabel)}>
                         {JSON.stringify(failureActionData, null, 2)}
                       </pre>
                     ) : null}
                     {pickupRequest ? (
-                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-ink", rowLabel)}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     ) : null}

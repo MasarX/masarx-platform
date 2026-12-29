@@ -3,7 +3,8 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { createUiClient } from "@masarx/api";
-import { Button, Input, Textarea, createUiTranslator, hasCapability, resolveCapabilitySet, resolveSafeHref, useToast } from "@masarx/ui";
+import { Button, Input, Textarea, useToast } from "@masarx/ui/client";
+import { createUiTranslator, hasCapability, resolveCapabilitySet, resolveSafeHref } from "@masarx/ui";
 
 export type MarketplaceAccess = { userId: string; capabilities: string[]; scopeKey?: string };
 export type MarketplaceFormProps = { appBasePath: string; access: MarketplaceAccess };

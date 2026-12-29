@@ -1,3 +1,4 @@
+import fs from "node:fs";
 // #439: signed-out Console and Portal sign-in surfaces use plain English and Arabic copy
 // without diagnostic prefixes or internal "Workflow-first" jargon.
 import { screen } from "@testing-library/react";
@@ -166,4 +167,10 @@ describe("Console and Portal app subtitles and Portal help copy (#439)", () => {
       expect(arabic).not.toMatch(/\p{Bidi_Control}/u);
     }
   });
+});
+
+test("sign-in failures use an alert and the signin path returns home", () => {
+  const source = fs.readFileSync("packages/ui/src/auth-sign-in.tsx", "utf8");
+  expect(source).toContain('role={status === "error" ? "alert" : "status"}');
+  expect(source).toContain('pathname === "/signin" ? "/" : pathname');
 });

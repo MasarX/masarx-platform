@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { formatRoleName } from "@masarx/config";
-import { Button, Input, Select } from "@masarx/ui";
+import { Button, Input, Select } from "@masarx/ui/client";
 
 type Choice = { id: string; name: string };
 export type InviteOptions = {

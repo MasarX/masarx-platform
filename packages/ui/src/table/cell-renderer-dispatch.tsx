@@ -48,7 +48,7 @@ function CellDateDisplay({ value, timeZone }: { value: string; timeZone: string 
   if (isNaN(date.getTime())) return <span title={value}>{value}</span>;
   const formatted = formatRelativeDate(date.getTime(), resolveUiLocale(), isDateOnlyValue(value) ? "UTC" : timeZone);
   return (
-    <span className="whitespace-nowrap" title={dateCellTitle(value, timeZone)}>
+    <span className="whitespace-nowrap" title={dateCellTitle(value, timeZone)} suppressHydrationWarning>
       {formatted}
     </span>
   );
