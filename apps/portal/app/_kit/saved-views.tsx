@@ -32,6 +32,9 @@ export type StoredView = SavedView & {
 type Problem =
   "nameTaken" | "limit" | "tooLarge" | "shareDenied" | "gone" | "other";
 
+/** Saved views are optional. A stalled capability-gated read must fall back to browser views. */
+export const SAVED_VIEWS_REQUEST_TIMEOUT_MS = 10_000;
+
 const PROBLEMS: [string, Problem][] = [
   ["saved_view_name_taken", "nameTaken"],
   ["saved_view_limit", "limit"],
@@ -84,7 +87,11 @@ export function useSavedViews(id: string) {
   const [problem, setProblem] = React.useState<Problem | null>(null);
   const query = useQuery<UiSavedViews>({
     queryKey,
-    queryFn: () => createUiClient().savedViews(listKey),
+    queryFn: ({ signal }) =>
+      createUiClient().savedViews(listKey, {
+        signal,
+        timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+      }),
     staleTime: 5 * 60_000,
     retry: false,
   });

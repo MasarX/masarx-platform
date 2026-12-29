@@ -1,7 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
+import {
+  createRpc,
+  listUiLookupValues,
+  readUiSettingValue,
+  type RpcRequestOptions,
+} from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
-import { buildListResourceArgs, type UiListResourceOptions } from "./pagination";
+import {
+  buildListResourceArgs,
+  type UiListResourceOptions,
+} from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
   requestAccessPolicyChangeWithCompat,
@@ -69,10 +77,7 @@ import type {
 } from "./index";
 import { getPublicConfig } from "@masarx/config";
 
-export type UiRequestOptions = {
-  signal?: AbortSignal;
-  timeoutMs?: number;
-};
+export type UiRequestOptions = Pick<RpcRequestOptions, "signal" | "timeoutMs">;
 
 export const RESOURCE_IMPORT_REQUEST_TIMEOUT_MS = 120_000;
 
@@ -434,7 +439,12 @@ export function createUiClientFromSupabase(
         p_scope_type: normalizeUiScopeType(scopeType),
         p_scope_id: scopeId ?? null,
       }),
-    savedViews: (listKey: string) => rpc<UiSavedViews>("ui_saved_views_v1", { p_list_key: listKey }),
+    savedViews: (listKey: string, requestOptions?: UiRequestOptions) =>
+      rpc<UiSavedViews>(
+        "ui_saved_views_v1",
+        { p_list_key: listKey },
+        requestOptions,
+      ),
     saveView: (listKey: string, change: UiSavedViewChange) =>
       rpc<UiSavedView>("ui_save_view_v1", { p_args: { list_key: listKey, ...change } }),
     deleteView: (viewId: string) => rpc<{ deleted: boolean }>("ui_delete_view_v1", { p_view_id: viewId }),
