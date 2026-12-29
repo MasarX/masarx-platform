@@ -2,13 +2,11 @@
 
 import * as React from "react";
 import { Badge } from "../badge";
-import { createUiTranslator } from "../i18n";
 import { Section } from "../section";
 import { Select } from "../select";
+import { useLabelDesignerTranslator } from "./i18n";
 import type { ScopeOption } from "./types";
 import { shortId } from "./utils";
-
-const t = createUiTranslator("ui.labelDesigner.scope");
 
 type ScopeSelectorProps = {
   prefix: string;
@@ -29,6 +27,7 @@ export function ScopeSelector({
   scopesRefused = false,
   onScopeChange,
 }: ScopeSelectorProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.scope");
   return (
     <Section
       title={t("title")}

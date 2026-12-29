@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Button } from "../button";
-import { createUiTranslator } from "../i18n";
+import { useLabelDesignerTranslator } from "./i18n";
 import type { AssetItem } from "./types";
 import { AssetThumbnail } from "./asset-thumbnail";
 
@@ -21,7 +21,7 @@ export function AssetPickerModal({
   onSelect,
   onClose,
 }: AssetPickerModalProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.assets"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.assets");
   const prefix = testIdPrefix || "asset-picker";
   const [search, setSearch] = React.useState("");
 

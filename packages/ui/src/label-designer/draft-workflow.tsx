@@ -1,14 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { useLocale } from "next-intl";
 import { Button } from "../button";
 import { ErrorBoundary } from "../error-boundary";
-import { createUiTranslator } from "../i18n";
 import { Input } from "../input";
 import { Section } from "../section";
 import { Select } from "../select";
 import { Textarea } from "../textarea";
+import { LabelDesignerLocaleProvider, useLabelDesignerLocale, useLabelDesignerTranslator } from "./i18n";
 import type { AssetItem, DraftRow } from "./types";
 import type { TemplateBlock, PageConfig } from "./canvas/canvas-types";
 import { draftStatusName, isDraftStatus, shortId } from "./utils";
@@ -51,6 +50,7 @@ type DraftWorkflowProps = {
   draftEditorError: string | null;
   fieldCatalogJson?: string;
   assets?: AssetItem[];
+  locale?: string;
   formatNumber?: (value: number) => string;
 
   onDraftSelection: (draftId: string) => void;
@@ -159,6 +159,7 @@ export function DraftWorkflow({
   draftEditorError,
   fieldCatalogJson,
   assets,
+  locale: explicitLocale,
   formatNumber,
   onDraftSelection,
   onDraftNameChange,
@@ -169,8 +170,8 @@ export function DraftWorkflow({
   onValidateDraft,
   onPublishDraft,
 }: DraftWorkflowProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.draft"), []);
-  const locale = useLocale();
+  const locale = useLabelDesignerLocale(explicitLocale);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.draft", locale);
   const selectedDraft = drafts.find((d) => d.id === selectedDraftId) || null;
   const readOnly = !canWrite || isBusy;
   const [editorMode, setEditorMode] = React.useState<"visual" | "code">("visual");
@@ -215,11 +216,12 @@ export function DraftWorkflow({
   );
 
   return (
+    <LabelDesignerLocaleProvider locale={locale}>
     <Section
       title={t("title")}
       description={t("description")}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
@@ -345,7 +347,7 @@ export function DraftWorkflow({
           <div className="flex items-center gap-1 border-b border-ui-border/50">
             <button
               type="button"
-              className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`min-h-[28px] px-3 py-1.5 text-xs font-medium transition-colors ${
                 editorMode === "visual"
                   ? "border-b-2 border-ui-accent text-ui-accent"
                   : "text-ui-muted hover:text-ui-ink"
@@ -357,7 +359,7 @@ export function DraftWorkflow({
             </button>
             <button
               type="button"
-              className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`min-h-[28px] px-3 py-1.5 text-xs font-medium transition-colors ${
                 editorMode === "code"
                   ? "border-b-2 border-ui-accent text-ui-accent"
                   : "text-ui-muted hover:text-ui-ink"
@@ -462,5 +464,6 @@ export function DraftWorkflow({
         </div>
       </div>
     </Section>
+    </LabelDesignerLocaleProvider>
   );
 }

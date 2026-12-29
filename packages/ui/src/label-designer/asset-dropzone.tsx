@@ -1,9 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../i18n";
-
-const t = createUiTranslator("ui.labelDesigner.assets");
+import { useLabelDesignerTranslator } from "./i18n";
 
 type AssetDropzoneProps = {
   disabled?: boolean;
@@ -22,6 +20,7 @@ export function AssetDropzone({
   testIdPrefix,
   onFiles,
 }: AssetDropzoneProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.assets");
   const prefix = testIdPrefix || "asset-dropzone";
   const [isDragOver, setIsDragOver] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -40,7 +39,7 @@ export function AssetDropzone({
       }
       if (valid.length > 0) onFiles(valid);
     },
-    [maxSizeBytes, onFiles],
+    [maxSizeBytes, onFiles, t],
   );
 
   const handleDrop = React.useCallback(

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../i18n";
+import { useLabelDesignerTranslator } from "./i18n";
 
 type KeyboardShortcutsModalProps = {
   open: boolean;
@@ -36,7 +36,7 @@ const SHORTCUTS: Shortcut[] = [
 ];
 
 export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModalProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.canvas");
   // Close on Escape
   React.useEffect(() => {
     if (!open) return;

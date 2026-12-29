@@ -51,3 +51,4 @@ export type { PageConfig, TemplateBlock } from "./canvas/canvas-types";
 export { AssetDropzone } from "./asset-dropzone";
 export { AssetThumbnail } from "./asset-thumbnail";
 export { AssetPickerModal } from "./asset-picker-modal";
+export { LabelDesignerLocaleProvider, useLabelDesignerLocale, useLabelDesignerTranslator } from "./i18n";

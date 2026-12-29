@@ -44,6 +44,7 @@
 .label-designer-studio .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
 .label-designer-studio .py-3 { padding-top: 0.75rem; padding-bottom: 0.75rem; }
 .label-designer-studio .text-left { text-align: left; } /* physical: shim for the physical Tailwind text-left utility */
+.label-designer-studio .text-start { text-align: start; }
 .label-designer-studio .text-center { text-align: center; }
 .label-designer-studio .text-xs { font-size: 0.75rem; line-height: 1rem; }
 .label-designer-studio .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
@@ -85,6 +86,9 @@
 .label-designer-studio .w-4 { width: 1rem; }
 .label-designer-studio .h-8 { height: 2rem; }
 .label-designer-studio .w-8 { width: 2rem; }
+.label-designer-studio .min-h-\[24px\] { min-height: 24px; }
+.label-designer-studio .min-w-\[24px\] { min-width: 24px; }
+.label-designer-studio .min-h-\[28px\] { min-height: 28px; }
 .label-designer-studio .min-h-\[36px\] { min-height: 36px; }
 .label-designer-studio .min-w-\[3rem\] { min-width: 3rem; }
 .label-designer-studio .max-h-64 { max-height: 16rem; }
@@ -107,6 +111,12 @@
   background: rgb(var(--ui-surface));
   color: rgb(var(--ui-ink));
   padding: 0.5rem 0.625rem;
+}
+.label-designer-studio select,
+[data-testid="label-designer-workbench"] select,
+[data-testid="label-designer-workbench"] .field select {
+  padding-inline-end: 2rem;
+  text-overflow: ellipsis;
 }
 .label-designer-studio button {
   border: 0;

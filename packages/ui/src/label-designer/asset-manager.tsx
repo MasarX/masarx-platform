@@ -2,13 +2,11 @@
 
 import * as React from "react";
 import { Button } from "../button";
-import { createUiTranslator } from "../i18n";
 import { Section } from "../section";
+import { useLabelDesignerTranslator } from "./i18n";
 import type { AssetItem } from "./types";
 import { AssetDropzone } from "./asset-dropzone";
 import { AssetThumbnail } from "./asset-thumbnail";
-
-const t = createUiTranslator("ui.labelDesigner.assets");
 
 type AssetManagerProps = {
   prefix: string;
@@ -33,6 +31,7 @@ export function AssetManager({
   onOpen,
   onDelete,
 }: AssetManagerProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.assets");
   const handleDropzoneFiles = React.useCallback(
     (files: File[]) => {
       if (onUploadFiles) {

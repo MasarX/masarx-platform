@@ -1,10 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { createUiTranslator } from "../i18n";
 import { scrollRegionProps } from "../scroll-region";
-
-const t = createUiTranslator("ui.labelDesigner.diff");
+import { useLabelDesignerTranslator } from "./i18n";
 
 type DraftDiffProps = {
   leftJson: string;
@@ -95,6 +93,7 @@ export function DraftDiff({
   rightLabel = "After",
   testIdPrefix,
 }: DraftDiffProps) {
+  const t = useLabelDesignerTranslator("ui.labelDesigner.diff");
   const prefix = testIdPrefix || "draft-diff";
   const [showEqual, setShowEqual] = React.useState(false);
 

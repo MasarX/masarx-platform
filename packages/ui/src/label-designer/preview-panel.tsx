@@ -1,13 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { useLocale } from "next-intl";
 import { Button } from "../button";
 import { ErrorBoundary } from "../error-boundary";
-import { createUiTranslator } from "../i18n";
 import { Section } from "../section";
 import { Select } from "../select";
 import { Textarea } from "../textarea";
+import { LabelDesignerLocaleProvider, useLabelDesignerLocale, useLabelDesignerTranslator } from "./i18n";
 import type { ShipmentBoxOption, ShipmentOption } from "./types";
 
 const LazyPdfPreview = React.lazy(() =>
@@ -28,6 +27,7 @@ type PreviewPanelProps = {
 
   samplePayloadJson: string;
   previewResponseJson: string;
+  locale?: string;
 
   onShipmentChange: (id: string) => void;
   onShipmentBoxChange: (id: string) => void;
@@ -60,12 +60,14 @@ export function PreviewPanel({
   selectedDraftId,
   samplePayloadJson,
   previewResponseJson,
+  locale: explicitLocale,
   onShipmentChange,
   onShipmentBoxChange,
   onLoadSamplePayload,
   onPreviewDraft,
 }: PreviewPanelProps) {
-  const t = createUiTranslator("ui.labelDesigner.preview", { locale: useLocale() });
+  const locale = useLabelDesignerLocale(explicitLocale);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.preview", locale);
   const [showPreviewDetails, setShowPreviewDetails] = React.useState(false);
   const pdfBase64 = React.useMemo(
     () => extractPdfBase64(previewResponseJson),
@@ -73,11 +75,12 @@ export function PreviewPanel({
   );
 
   return (
+    <LabelDesignerLocaleProvider locale={locale}>
     <Section
       title={t("title")}
       description={t("description")}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
@@ -199,7 +202,7 @@ export function PreviewPanel({
         <div className="space-y-1">
           <button
             type="button"
-            className="min-h-6 text-xs font-medium text-ui-muted underline decoration-dotted hover:text-ui-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-accent"
+            className="min-h-[28px] text-xs font-medium text-ui-muted underline decoration-dotted hover:text-ui-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-accent"
             onClick={() => setShowPreviewDetails((value) => !value)}
             aria-expanded={showPreviewDetails}
             aria-controls={`${prefix}-preview-details`}
@@ -225,5 +228,6 @@ export function PreviewPanel({
         </div>
       </div>
     </Section>
+    </LabelDesignerLocaleProvider>
   );
 }

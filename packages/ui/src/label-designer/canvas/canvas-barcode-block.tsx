@@ -4,7 +4,7 @@ import * as React from "react";
 import type { TemplateBlock } from "./canvas-types";
 import { loadBarcodeRenderer, type BarcodeRenderOptions } from "./barcode-encoders";
 import { getBarcodeConfig, normalizeBarcodeType } from "./barcode-types";
-import { createUiTranslator } from "../../i18n";
+import { useLabelDesignerTranslator } from "../i18n";
 
 type CanvasBarcodeBlockProps = {
   block: TemplateBlock;
@@ -26,7 +26,7 @@ export function CanvasBarcodeBlock({
   height,
   scale,
 }: CanvasBarcodeBlockProps) {
-  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.blockProps"), []);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.blockProps");
   const [svgContent, setSvgContent] = React.useState<string | null>(null);
   const [error, setError] = React.useState(false);
 

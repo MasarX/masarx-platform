@@ -76,11 +76,14 @@ function labelDesignerShipmentSub(row: LabelDesignerShipmentRow): string {
   ].filter(Boolean).join(' - ');
 }
 
-function labelDesignerShipmentBoxLabel(row: LabelDesignerShipmentBoxRow): string {
+function labelDesignerShipmentBoxLabel(
+  row: LabelDesignerShipmentBoxRow,
+  formatBoxLabel: (number: string) => string,
+): string {
   const boxNumber = nonEmptyString(row.box_number);
   const barcode = nonEmptyString(row.barcode_value);
-  if (boxNumber && barcode) return `Box ${boxNumber} - ${barcode}`;
-  if (boxNumber) return `Box ${boxNumber}`;
+  if (boxNumber && barcode) return `${formatBoxLabel(boxNumber)} - ${barcode}`;
+  if (boxNumber) return formatBoxLabel(boxNumber);
   return barcode ?? row.id;
 }
 
@@ -251,7 +254,8 @@ export function LabelDesignComposer({
 }) {
   const fieldId = useId();
   const { locale, t: appT, fmtNumber } = useI18n();
-  const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
+  const intlLocale = resolveIntlLocale(locale);
+  const t = createUiTranslator('ui.labelDesigner.studio', { locale: intlLocale });
   const fmtList = useFmtList();
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
@@ -686,12 +690,13 @@ export function LabelDesignComposer({
       ].filter(Boolean).join(' - '),
     }))
   ), [shipmentQuery.data?.rows]);
-  const previewShipmentBoxOptions = useMemo<ShipmentBoxOption[]>(() => (
-    (boxQuery.data?.rows ?? []).map((box) => ({
+  const previewShipmentBoxOptions = useMemo<ShipmentBoxOption[]>(() => {
+    const previewT = createUiTranslator('ui.labelDesigner.preview', { locale: intlLocale });
+    return (boxQuery.data?.rows ?? []).map((box) => ({
       id: box.id,
-      label: labelDesignerShipmentBoxLabel(box),
-    }))
-  ), [boxQuery.data?.rows]);
+      label: labelDesignerShipmentBoxLabel(box, (number) => previewT('boxOption', { number })),
+    }));
+  }, [boxQuery.data?.rows, intlLocale]);
   const previewBusyAction = samplePayload.isPending
     ? 'sample-payload'
     : previewDraft.isPending
@@ -818,6 +823,7 @@ export function LabelDesignComposer({
         ) : null}
         <DraftWorkflow
           prefix="label-design-shared"
+          locale={intlLocale}
           canWrite={canMutateDesign}
           isBusy={isBusy}
           busyAction={designerBusyAction}
@@ -848,7 +854,6 @@ export function LabelDesignComposer({
           <div
             role="button"
             tabIndex={0}
-            aria-label={t('dropLabelAsset')}
             data-testid="label-designer-asset-dropzone"
             onDragEnter={(event) => {
               event.preventDefault();
@@ -1034,6 +1039,7 @@ export function LabelDesignComposer({
         ) : null}
         <PreviewPanel
           prefix="label-design-shared-preview"
+          locale={intlLocale}
           isBusy={isBusy}
           busyAction={previewBusyAction}
           shipments={previewShipmentOptions}

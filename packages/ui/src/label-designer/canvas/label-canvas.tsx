@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Button } from "../../button";
-import { createUiTranslator } from "../../i18n";
+import { LabelDesignerLocaleProvider, useLabelDesignerLocale, useLabelDesignerTranslator } from "../i18n";
 import type { DragState, PageConfig, ResizeHandle, ResizeState, TemplateBlock } from "./canvas-types";
 import { DEFAULT_PAGE, POINTS_PER_INCH, pageToPixels } from "./canvas-types";
 import { CanvasBlock } from "./canvas-block";
@@ -20,13 +20,12 @@ import { CanvasContextMenu } from "./canvas-context-menu";
 import { fitBlockToPage, prepareAddedBlock } from "./block-geometry";
 import { scrollRegionProps } from "../../scroll-region";
 
-const t = createUiTranslator("ui.labelDesigner.canvas");
-
 type LabelCanvasProps = {
   blocks: TemplateBlock[];
   page?: Partial<PageConfig>;
   readOnly?: boolean;
   testIdPrefix?: string;
+  locale?: string;
   formatNumber?: (value: number) => string;
   onBlocksChange?: (blocks: TemplateBlock[]) => void;
   onSelectBlock?: (index: number | null) => void;
@@ -54,6 +53,7 @@ export function LabelCanvas({
   page: pageOverrides,
   readOnly = false,
   testIdPrefix,
+  locale,
   formatNumber = String,
   onBlocksChange: onBlocksChangeProp,
   onSelectBlock,
@@ -63,6 +63,8 @@ export function LabelCanvas({
   onUndo,
   onRedo,
 }: LabelCanvasProps) {
+  const resolvedLocale = useLabelDesignerLocale(locale);
+  const t = useLabelDesignerTranslator("ui.labelDesigner.canvas", resolvedLocale);
   const prefix = testIdPrefix || "label-canvas";
 
   const page: PageConfig = React.useMemo(
@@ -639,10 +641,11 @@ export function LabelCanvas({
   );
 
   return (
+    <LabelDesignerLocaleProvider locale={resolvedLocale}>
     <div className="space-y-2" data-testid={`${prefix}-container`}>
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2" data-testid={`${prefix}-toolbar`}>
+        <div className="flex flex-wrap items-center gap-1" data-testid={`${prefix}-toolbar-controls`}>
           <Button
             type="button"
             size="sm"
@@ -712,7 +715,7 @@ export function LabelCanvas({
           ) : null}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Alignment toolbar */}
           {!readOnly && selectedIndices.length > 0 ? (
             <CanvasAlignmentToolbar
@@ -909,5 +912,6 @@ export function LabelCanvas({
         </React.Suspense>
       ) : null}
     </div>
+    </LabelDesignerLocaleProvider>
   );
 }
