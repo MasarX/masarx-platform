@@ -5375,6 +5375,16 @@ const buildSeedResourceMap = (): ResourceMap => ({
   // resource but RESOURCE_DATA had no projection, breaking ladder
   // resolution for `useResourceList<>('alert_trigger_summary')`).
   alert_trigger_summary: _projectAlertTriggerSummary(),
+  alert_silences: seed.alert_silences,
+  alert_maintenance_windows: seed.alert_maintenance_windows,
+  alert_escalation_policies: seed.alert_escalation_policies,
+  alert_escalation_steps: seed.alert_escalation_steps,
+  alert_delivery_slo: seed.alert_delivery_slo,
+  alert_delivery_dead_letter: seed.alert_delivery_dead_letter,
+  incident_aggregate: seed.incidents,
+  incident_timeline: seed.incident_timeline,
+  alert_incident_links: seed.alert_incident_links,
+  postmortems: seed.postmortems,
   label_template_directory: _projectLabelTemplateDirectory(),
   import_job_directory: _projectImportJobDirectory(),
   domain_events: seed.domain_events,

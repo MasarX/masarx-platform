@@ -430,3 +430,42 @@ export const ops_alerts = [
     message: 'Warehouse transfer wht_2026_apr_22_n stuck for 6h',
   },
 ];
+
+// Track 5 OBS-06/OBS-09 lifecycle snapshots. These rows mirror the SQL
+// projections and keep the demo seam useful without inventing UI-only state.
+export const alert_silences = [
+  { id: 'sil_001', organization_id: 'org_rashed', matcher: { service: 'route-solver' }, reason: 'Planned route solver upgrade', starts_at: '2026-04-26T11:30:00Z', ends_at: '2026-04-26T13:00:00Z', created_at: '2026-04-26T10:00:00Z' },
+];
+export const alert_maintenance_windows = [
+  { id: 'maint_001', organization_id: 'org_rashed', matcher: { service: 'webhook-ingest' }, reason: 'Webhook provider maintenance', starts_at: '2026-04-26T12:00:00Z', ends_at: '2026-04-26T14:00:00Z', created_at: '2026-04-25T09:00:00Z' },
+];
+export const alert_escalation_policies = [
+  { id: 'esc_001', organization_id: 'org_rashed', name: 'Critical platform response', severity: 'critical', enabled: true, repeat_after_seconds: 1800, created_at: '2026-04-01T08:00:00Z' },
+  { id: 'esc_002', organization_id: 'org_rashed', name: 'Warning operations response', severity: 'warn', enabled: true, repeat_after_seconds: 3600, created_at: '2026-04-01T08:00:00Z' },
+];
+export const alert_delivery_slo = [
+  { id: 'slo_slack', organization_id: 'org_rashed', channel: 'slack', delivery_count: 240, delivered_count: 238, failed_count: 2, dead_letter_count: 1, failure_rate_pct: 0.83, p95_latency_ms: 820 },
+  { id: 'slo_pagerduty', organization_id: 'org_rashed', channel: 'pagerduty', delivery_count: 84, delivered_count: 84, failed_count: 0, dead_letter_count: 0, failure_rate_pct: 0, p95_latency_ms: 410 },
+];
+export const alert_delivery_dead_letter = [
+  { id: 'dlq_001', organization_id: 'org_rashed', alert_trigger_id: 'altrg_001', channel: 'slack', status: 'dead_letter', attempt_count: 5, error_code: 'provider_timeout', error_message: 'Provider did not acknowledge within the delivery budget', queued_at: '2026-04-26T10:42:00Z', created_at: '2026-04-26T10:47:00Z' },
+];
+export const incidents = [
+  { id: 'inc_001', organization_id: 'org_rashed', incident_key: 'INC-2026-0426-01', title: 'API ingress error rate', severity: 'critical', status: 'investigating', started_at: '2026-04-26T11:52:00Z', created_at: '2026-04-26T11:52:00Z', updated_at: '2026-04-26T11:58:00Z', linked_alert_count: 2, timeline_event_count: 3, postmortem_status: 'draft', postmortem_due_at: '2026-04-29T12:00:00Z' },
+];
+export const incident_timeline = [
+  { id: 'inct_001', organization_id: 'org_rashed', incident_id: 'inc_001', event_type: 'detected', summary: 'Alert rule opened the incident', occurred_at: '2026-04-26T11:52:00Z' },
+  { id: 'inct_002', organization_id: 'org_rashed', incident_id: 'inc_001', event_type: 'acknowledged', summary: 'On-call acknowledged the alert', occurred_at: '2026-04-26T11:55:00Z' },
+  { id: 'inct_003', organization_id: 'org_rashed', incident_id: 'inc_001', event_type: 'investigating', summary: 'API ingress rollback started', occurred_at: '2026-04-26T11:58:00Z' },
+];
+export const alert_incident_links = [
+  { id: 'link_001', organization_id: 'org_rashed', incident_id: 'inc_001', ops_alert_id: 'opa_001', alert_trigger_id: 'altrg_001', linked_at: '2026-04-26T11:53:00Z' },
+  { id: 'link_002', organization_id: 'org_rashed', incident_id: 'inc_001', ops_alert_id: 'opa_002', alert_trigger_id: 'altrg_002', linked_at: '2026-04-26T11:54:00Z' },
+];
+export const postmortems = [
+  { id: 'pm_001', organization_id: 'org_rashed', incident_id: 'inc_001', status: 'draft', summary: 'Capture the API ingress failure timeline and follow-up actions.', root_cause: null, corrective_actions: [], due_at: '2026-04-29T12:00:00Z', created_at: '2026-04-26T12:00:00Z' },
+];
+export const alert_escalation_steps = [
+  { id: 'esc_step_001', organization_id: 'org_rashed', policy_id: 'esc_001', step_order: 1, after_seconds: 300, channel: 'pagerduty', recipient_config: { schedule: 'primary-oncall' } },
+  { id: 'esc_step_002', organization_id: 'org_rashed', policy_id: 'esc_001', step_order: 2, after_seconds: 900, channel: 'slack', recipient_config: { channel: 'ops-critical' } },
+];

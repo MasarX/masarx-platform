@@ -878,6 +878,16 @@ function observabilityList(resource: string, filters: Record<string, unknown> = 
     api_routes: (seedData.api_routes ?? []) as Array<Record<string, unknown>>,
     api_route_packs: (seedData.api_route_packs ?? []) as Array<Record<string, unknown>>,
     provider_health_logs: (seedData.provider_health_logs ?? []) as Array<Record<string, unknown>>,
+    alert_silences: (seedData.alert_silences ?? []) as Array<Record<string, unknown>>,
+    alert_maintenance_windows: (seedData.alert_maintenance_windows ?? []) as Array<Record<string, unknown>>,
+    alert_escalation_policies: (seedData.alert_escalation_policies ?? []) as Array<Record<string, unknown>>,
+    alert_escalation_steps: (seedData.alert_escalation_steps ?? []) as Array<Record<string, unknown>>,
+    alert_delivery_slo: (seedData.alert_delivery_slo ?? []) as Array<Record<string, unknown>>,
+    alert_delivery_dead_letter: (seedData.alert_delivery_dead_letter ?? []) as Array<Record<string, unknown>>,
+    incident_aggregate: (seedData.incidents ?? []) as Array<Record<string, unknown>>,
+    incident_timeline: (seedData.incident_timeline ?? []) as Array<Record<string, unknown>>,
+    alert_incident_links: (seedData.alert_incident_links ?? []) as Array<Record<string, unknown>>,
+    postmortems: (seedData.postmortems ?? []) as Array<Record<string, unknown>>,
   };
   const rows = rowsByResource[resource];
   if (!rows) return null;
