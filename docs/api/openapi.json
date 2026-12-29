@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-ef8f38ccda47",
+    "version": "contract-d14472d548af",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -246,7 +246,7 @@
           "400": {
             "description": "Validation failure (for example missing idempotency key or invalid signature).",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
@@ -268,7 +268,7 @@
           "401": {
             "description": "Unknown or disabled webhook token.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
@@ -287,10 +287,50 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limited by the webhook source hourly quota. Retry-After and RateLimit-Reset give seconds to wait.",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Configured requests per hourly window."
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Requests remaining in the current hourly window."
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds until the current hourly window resets."
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Server error.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -439,7 +479,7 @@
           "400": {
             "description": "The body is not valid JSON.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -449,7 +489,7 @@
           "401": {
             "description": "The key is missing, unknown, stopped, ended or turned off, or was sent in the address.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -459,7 +499,7 @@
           "403": {
             "description": "The key may not do this, or not for this sender.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -469,7 +509,7 @@
           "404": {
             "description": "There is no such address.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -479,7 +519,7 @@
           "409": {
             "description": "The reference belongs to a shipment of another sender.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -489,7 +529,7 @@
           "413": {
             "description": "The body is too large.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -499,7 +539,7 @@
           "422": {
             "description": "A field is missing, wrong or not supported.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -509,17 +549,47 @@
           "429": {
             "description": "Rate limited. Retry-After gives the seconds to wait.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Configured requests per hourly window."
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Requests remaining in the current hourly window."
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds until the current hourly window resets."
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
               }
             }
           },
           "500": {
             "description": "Server error.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -577,7 +647,7 @@
           "400": {
             "description": "The address is not valid.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -587,7 +657,7 @@
           "401": {
             "description": "The key is missing, unknown, stopped, ended or turned off, or was sent in the address.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -597,7 +667,7 @@
           "403": {
             "description": "The key may not read shipments.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -607,7 +677,7 @@
           "404": {
             "description": "The client has no such shipment.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -617,17 +687,47 @@
           "429": {
             "description": "Rate limited. Retry-After gives the seconds to wait.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Configured requests per hourly window."
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "Requests remaining in the current hourly window."
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds until the current hourly window resets."
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
               }
             }
           },
           "500": {
             "description": "Server error.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -1277,29 +1377,55 @@
       "ErrorResponse": {
         "type": "object",
         "required": [
-          "code",
-          "message",
+          "type",
+          "title",
           "status",
-          "correlation_id"
+          "detail",
+          "instance",
+          "correlation_id",
+          "trace_id",
+          "request_id"
         ],
         "properties": {
-          "code": {
+          "type": {
             "type": "string",
-            "description": "Stable machine-readable error code emitted by MasarX."
+            "format": "uri-reference",
+            "description": "Stable problem type identifier."
           },
-          "error": {
+          "title": {
             "type": "string",
-            "description": "Backward-compatible alias of `message` (deprecated; use `message`)."
-          },
-          "message": {
-            "type": "string",
-            "description": "Human-readable error summary suitable for logs and UI surfaces."
+            "description": "Short, human-readable problem summary in English."
           },
           "status": {
             "type": "integer",
             "minimum": 400,
             "maximum": 599,
             "description": "HTTP status associated with this response."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable problem detail in English."
+          },
+          "instance": {
+            "type": "string",
+            "format": "uri-reference",
+            "description": "Identifier for this occurrence of the problem."
+          },
+          "detail_ar": {
+            "type": "string",
+            "description": "Arabic problem detail for RTL user interfaces."
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable error code emitted by MasarX."
+          },
+          "error": {
+            "type": "string",
+            "description": "Backward-compatible alias of `detail` (deprecated; use `detail`)."
+          },
+          "message": {
+            "type": "string",
+            "description": "Backward-compatible alias of `detail` (deprecated; use `detail`)."
           },
           "correlation_id": {
             "type": "string",
@@ -1322,11 +1448,12 @@
           },
           "details": {
             "type": "object",
-            "description": "Optional structured diagnostics for machine parsing (non-breaking extension point).",
+            "description": "Optional structured diagnostics for machine parsing.",
             "additionalProperties": true
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "RFC 9457 problem detail returned for failed requests. The detail_ar extension provides Arabic copy for user-facing clients, including right-to-left interfaces."
       },
       "ClientShipment": {
         "type": "object",

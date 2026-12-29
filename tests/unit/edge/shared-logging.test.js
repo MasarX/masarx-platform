@@ -138,6 +138,10 @@ describe("edge shared logging helpers", () => {
     });
 
     expect(envelope).toMatchObject({
+      type: "https://masarx.dev/problems/edge.auth.missing_token",
+      title: "Unauthorized",
+      detail: "Missing Authorization bearer token",
+      instance: "urn:masarx:request:550e8400-e29b-41d4-a716-446655440000",
       code: "edge.auth.missing_token",
       message: "Missing Authorization bearer token",
       error: "Missing Authorization bearer token",
@@ -145,6 +149,7 @@ describe("edge shared logging helpers", () => {
       correlation_id: "550e8400-e29b-41d4-a716-446655440000",
       trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
       request_id: "req-123",
+      detail_ar: "تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى.",
       details: { source: "webhook" },
     });
   });
@@ -257,6 +262,10 @@ describe("edge shared logging helpers", () => {
     });
 
     expect(envelope.code).toBe("edge_request_invalid");
+    expect(envelope.type).toBe("https://masarx.dev/problems/edge_request_invalid");
+    expect(envelope.title).toBe("Internal Server Error");
+    expect(envelope.detail).toBe("Request failed");
+    expect(envelope.instance).toBe("urn:masarx:request:unknown");
     expect(envelope.message).toBe("Request failed");
     expect(envelope.error).toBe("Request failed");
     expect(envelope.status).toBe(500);

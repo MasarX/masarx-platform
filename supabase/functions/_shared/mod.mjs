@@ -737,16 +737,54 @@ export const buildErrorEnvelope = ({
   requestId,
   details,
   legacyError,
+  instance,
+  type,
+  title,
+  detailAr,
 } = {}) => {
   const httpStatus = Number.isFinite(Number(status)) ? Number(status) : 500;
   const errorMessage = trimToNull(message) || "Request failed";
+  const normalizedCode = normalizeErrorCode(code, `http_${httpStatus}`);
+  const titles = {
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    413: "Content Too Large",
+    415: "Unsupported Media Type",
+    429: "Too Many Requests",
+    500: "Internal Server Error",
+    502: "Bad Gateway",
+    503: "Service Unavailable",
+  };
+  const arabicDetails = {
+    400: "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى.",
+    401: "تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى.",
+    403: "لا تملك صلاحية لتنفيذ هذا الطلب.",
+    404: "لم يتم العثور على المورد المطلوب.",
+    405: "طريقة الطلب غير مدعومة.",
+    413: "حجم الطلب أكبر من الحد المسموح.",
+    415: "نوع المحتوى غير مدعوم.",
+    429: "طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.",
+    500: "تعذّر إكمال الطلب بسبب خطأ داخلي.",
+    502: "تعذّر الوصول إلى خدمة خارجية. حاول مرة أخرى.",
+    503: "الخدمة غير متاحة مؤقتًا. حاول مرة أخرى.",
+  };
   const envelope = {
-    code: normalizeErrorCode(code, `http_${httpStatus}`),
-    message: errorMessage,
+    type: trimToNull(type) || `https://masarx.dev/problems/${normalizedCode}`,
+    title: trimToNull(title) || titles[httpStatus] || "Request Failed",
     status: httpStatus,
+    detail: errorMessage,
+    instance: trimToNull(instance) || `urn:masarx:request:${normalizeUuid(correlationId) || trimToNull(requestId) || "unknown"}`,
     correlation_id: normalizeUuid(correlationId) || null,
     trace_id: trimToNull(traceId),
     request_id: trimToNull(requestId),
+    detail_ar: trimToNull(detailAr) || arabicDetails[httpStatus] || "تعذّر إكمال الطلب.",
+    // Compatibility fields remain during the contract migration. New clients
+    // should consume the RFC 9457 fields above.
+    code: normalizedCode,
+    message: errorMessage,
     error: trimToNull(legacyError) || errorMessage,
   };
 
