@@ -1,5 +1,4 @@
 import path from "path";
-import { fileURLToPath } from "url";
 import { cache, type ReactNode } from "react";
 import {
   createAppViewContext,
@@ -11,7 +10,10 @@ import {
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n";
 
-const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const appDir =
+  path.basename(process.cwd()) === "console"
+    ? process.cwd()
+    : path.resolve(process.cwd(), "apps", "console");
 const appBasePath = resolveAppBasePath(appDir);
 
 const loadConsoleAppContextCached = cache(() =>

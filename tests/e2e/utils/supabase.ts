@@ -122,6 +122,7 @@ export async function createAuthedSupabaseClient(params: {
   const password = await resolveUsableDemoPassword({
     email,
     password: params.password,
+    ...(params.signal ? { signal: params.signal } : {}),
   });
   const label = params.label ?? email;
   const attempts = parsePositiveInt(process.env.E2E_SUPABASE_SIGNIN_ATTEMPTS, 4);
