@@ -110,15 +110,18 @@ describe("resolveUserByCapability", () => {
       string,
       { resolve: (value: { me: { capabilities: string[] } }) => void }
     >();
+    const signals = new Map<string, AbortSignal>();
 
     const resultPromise = resolveUserByCapability({
       users,
       capability: "settings.request",
       wantsCapability: true,
-      fetchContext: (user) =>
-        new Promise((resolve) => {
+      fetchContext: (user, signal) => {
+        signals.set(user.email, signal);
+        return new Promise((resolve) => {
           pending.set(user.email, { resolve });
-        }),
+        });
+      },
     });
     await Promise.resolve();
 
@@ -128,6 +131,7 @@ describe("resolveUserByCapability", () => {
     });
 
     await expect(resultPromise).resolves.toMatchObject({ user: users[1] });
+    expect(signals.get(users[2]!.email)?.aborted).toBe(true);
     pending.get(users[2]!.email)!.resolve({ me: { capabilities: [] } });
   });
 
