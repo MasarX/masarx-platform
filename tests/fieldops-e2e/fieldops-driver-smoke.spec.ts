@@ -1906,7 +1906,7 @@ test.describe('rider pickup', () => {
         expect(selected.ok(), 'rider role selection succeeded').toBe(true);
         expect(initial.ok(), 'rider pickup read succeeded').toBe(true);
         await openPickups(page, EN_STRINGS.shell.openMenu, 'Pickups');
-        await page.getByRole('button', { name: EN_STRINGS.pickupsScreen.tabDoneA11y, exact: true }).click();
+        await page.getByRole('button', { name: EN_STRINGS.pickupsScreen.tabDoneA11y }).click();
         await expect(page.getByText(EN_STRINGS.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
         await pickupButton(page, rider.trackingNumber).click();
 
@@ -1922,7 +1922,7 @@ test.describe('rider pickup', () => {
             }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
             await page.reload();
             await openPickups(page, strings.shell.openMenu, label);
-            await page.getByRole('button', { name: strings.pickupsScreen.tabDoneA11y, exact: true }).click();
+            await page.getByRole('button', { name: strings.pickupsScreen.tabDoneA11y }).click();
             await expect(page.getByRole('tablist')).toHaveCSS('background-color', tabBarColor(theme));
             await expect(page.getByText(strings.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
             await pickupButton(page, rider.trackingNumber, strings).click();

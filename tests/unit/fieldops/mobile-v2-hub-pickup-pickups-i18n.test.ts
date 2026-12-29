@@ -542,7 +542,7 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
 
       cleanup();
 
-      renderIn(
+      const doneView = renderIn(
         locale,
         React.createElement(MobileV2PickupsScreen, {
           theme,
@@ -557,6 +557,14 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
       );
 
       const doneJoined = collectVisibleAndAccessibleText().join(" ");
+      const doneTab = Array.from(
+        doneView.container.querySelectorAll<HTMLElement>('[role="button"][aria-label]'),
+      ).find((element) => element.getAttribute("aria-label")?.includes(copy.tabDoneA11y));
+      expect(doneTab).toBeDefined();
+      expect(doneTab?.getAttribute("aria-label")).toContain(
+        formatFieldOpsTemplate(copy.tabDone, { count: formatMobileV2Number(2, locale) }, locale),
+      );
+      expect(doneTab?.getAttribute("aria-label")).toContain(copy.tabDoneA11y);
       expect(doneJoined).toContain(copy.statusPickedUp);
       expect(doneJoined).toContain(copy.statusFailed);
       if (assertNoLatin) {
