@@ -25,7 +25,7 @@ import {
   workAmount,
   type PaymentState,
 } from './model';
-import { PaymentChip, settlementHref } from './parts';
+import { PaymentChip, settlementHref, useMarketplaceTenantCurrency } from './parts';
 import { SettlementDetail } from './settlement-detail';
 
 interface SettlementRow extends Record<string, unknown> {
@@ -62,6 +62,7 @@ function AmountCell({ row }: { row: SettlementRow }) {
 
 export function SettlementsTab() {
   const { t, fmtDateTime } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const { scope, currentTenantId } = useIdentity();
   const canReadContracts = useCapability(CAP.MARKETPLACE_CONTRACTS_READ);
   const canReadWork = useCapability(CAP.MARKETPLACE_WORK_PACKAGES_READ);
@@ -112,7 +113,7 @@ export function SettlementsTab() {
           : text(entry.settlement_reversed_at) || recorded.some(isReversedBatch)
             ? 'reversed'
             : 'done';
-      const amount = loaded ? workAmount(loaded, room) : null;
+      const amount = loaded ? workAmount(loaded, room, tenantCurrency) : null;
       const latest = recorded
         .map((batch) => text(batch.created_at))
         .sort()
@@ -142,7 +143,7 @@ export function SettlementsTab() {
         at,
       };
     });
-  }, [batchQuery.data, fmtDateTime, names.data, ownOrgId, requestQuery.data, rooms, t, work]);
+  }, [batchQuery.data, fmtDateTime, names.data, ownOrgId, requestQuery.data, rooms, t, tenantCurrency, work]);
 
   const open = useCallback(
     (row: SettlementRow) => {

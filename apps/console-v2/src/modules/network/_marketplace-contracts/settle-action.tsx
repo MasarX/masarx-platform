@@ -8,7 +8,7 @@ import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { useFinalizeSettlement, useReverseSettlement, type Json } from '@/lib/marketplace-contracts-queries';
 import { isolate, paymentState, record, records, text, workAmount } from './model';
-import { useContractNames, useRefusalText } from './parts';
+import { useContractNames, useMarketplaceTenantCurrency, useRefusalText } from './parts';
 
 type Mode = 'settle' | 'reverse';
 
@@ -24,6 +24,7 @@ function ConfirmForm({
   onClose: () => void;
 }) {
   const { t, fmtCurrency } = useI18n();
+  const tenantCurrency = useMarketplaceTenantCurrency();
   const names = useContractNames(room);
   const refusalText = useRefusalText();
   const finalize = useFinalizeSettlement();
@@ -31,7 +32,7 @@ function ConfirmForm({
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const pending = finalize.isPending || reverse.isPending;
-  const price = workAmount(work, room);
+  const price = workAmount(work, room, tenantCurrency);
   const copy = `marketplaceContracts.${mode}`;
 
   async function submit(event: FormEvent) {

@@ -5,6 +5,7 @@ import { StateView } from '@/components/StateView';
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
+import { useResolveSettings } from '@/lib/queries';
 import { MarketplaceRefusal, type Json } from '@/lib/marketplace-contracts-queries';
 import { DATE_ONLY } from '../_network-labels';
 import { PAYMENT_TONES, record, text, type PaymentState } from './model';
@@ -14,6 +15,22 @@ export const contractHref = (id: string) =>
 export const settlementHref = (workPackageId: string) =>
   `/network/marketplace?tab=settlements&focus=${encodeURIComponent(workPackageId)}`;
 export const disputeHref = (id: string) => `/finance/disputes?focus=${encodeURIComponent(id)}`;
+
+export function useMarketplaceTenantCurrency(): string {
+  const { scope, currentTenantId, isPlatformUser } = useIdentity();
+  const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
+  const resolution = useResolveSettings(
+    'tenant_currency',
+    tenantId ? { tenant: { id: tenantId, rank: 2 }, organization_id: tenantId } : undefined,
+    { enabled: !isPlatformUser() && Boolean(tenantId) },
+  );
+  const value = resolution.data?.value;
+  const code =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as { iso_code?: unknown }).iso_code
+      : null;
+  return typeof code === 'string' && /^[A-Z]{3}$/i.test(code.trim()) ? code.trim().toUpperCase() : '';
+}
 
 /** The refusal the server gave, in words; anything else is an unconfirmed save. */
 export function useRefusalText() {

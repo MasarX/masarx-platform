@@ -40,6 +40,7 @@ import {
 import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { readTimeZone } from "./mobile-v2-reschedule-policy";
 
 import {
   emitMobileV2TraceEvent,
@@ -5838,6 +5839,11 @@ export function parseTenantCurrency(value: unknown): string | null {
   return /^[A-Z]{3}$/.test(code) ? code : null;
 }
 
+export function parseTenantTimeZone(value: unknown): string | null {
+  const zone = asNonEmpty(asRecord(value)?.iana)?.trim() ?? "";
+  return readTimeZone(zone);
+}
+
 /**
  * The signed-in organization's configured currency (`tenant_currency`: platform default with a
  * per-organization override), for amounts whose record names none. Null while loading, when the
@@ -5859,6 +5865,24 @@ export function useFieldopsTenantCurrency(options: { readonly enabled: boolean }
         params: { p_category: "tenant_currency", p_context: {} },
       })));
       return parseTenantCurrency(row?.value);
+    },
+  });
+  return query.data ?? null;
+}
+
+export function useFieldopsTenantTimeZone(options: { readonly enabled: boolean }): string | null {
+  const ctx = useMobileV2Rpc();
+  const query = useQuery<string | null, Error>({
+    queryKey: ["mobile-v2", "tenant-time-zone", ...fieldopsPolicyScope(ctx)],
+    enabled: options.enabled && !isPreviewMode(ctx.supabase),
+    queryFn: async () => {
+      const row = asRecord(firstFieldopsPolicyRow(await callRpc({
+        supabase: ctx.supabase,
+        schema: "api",
+        name: "resolve_console_settings_v1",
+        params: { p_category: "tenant_default_timezone", p_context: {} },
+      })));
+      return parseTenantTimeZone(row?.value);
     },
   });
   return query.data ?? null;

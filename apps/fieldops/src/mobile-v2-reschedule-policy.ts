@@ -17,17 +17,14 @@ export interface MobileV2RescheduleReadback {
   readonly submittedAt: string;
 }
 
-// Must match the server: `resolve_fieldops_stop_detail_v1` prints the stop `window` as a bare
-// HH:MM in this fixed zone, without naming it. The new window starts from that time and the
-// saved one is confirmed against it, so another zone here would book the wrong hour and reject
-// good saves. Use the organization's zone once the resolver does.
-const DEFAULT_TIME_ZONE = "Asia/Riyadh";
-
+// `resolve_fieldops_stop_detail_v1` prints the stop `window` as a bare HH:MM
+// without naming the zone. Live callers therefore supply the organization's
+// resolved IANA zone before building or confirming a window.
 export const MOBILE_V2_RESCHEDULE_DEFAULT_POLICY: MobileV2ReschedulePolicy = Object.freeze({
   version: 1,
   defaultRescheduleOffsets: Object.freeze(["P1D", "P2D", "P3D"]),
   warmWindowMinutes: 90,
-  timeZone: DEFAULT_TIME_ZONE,
+  timeZone: "",
 });
 
 function readPositiveInteger(value: unknown): number | null {
@@ -181,6 +178,7 @@ export function buildMobileV2RescheduleWindows(input: {
   readonly currentWindow: string;
   readonly now?: Date;
 }): ReadonlyArray<MobileV2RescheduleWindow> {
+  if (readTimeZone(input.policy.timeZone) === null) return Object.freeze([]);
   const parsedStart = parseCurrentWindowStart(input.currentWindow);
   if (parsedStart === null) return Object.freeze([]);
   const now = input.now ?? new Date();
@@ -214,18 +212,20 @@ export function buildMobileV2RescheduleWindows(input: {
 
 export function mobileV2RescheduleWindowLabelForReadback(
   window: Pick<MobileV2RescheduleWindow, "startIso">,
-  timeZone: string = DEFAULT_TIME_ZONE,
+  timeZone: string,
 ): string {
+  if (readTimeZone(timeZone) === null) return "";
   return formatZonedTime(new Date(window.startIso), timeZone);
 }
 
 export function mobileV2StopDetailMatchesRescheduleWindow(
   stop: MobileV2StopDetail | null | undefined,
   window: Pick<MobileV2RescheduleWindow, "startIso">,
-  timeZone: string = DEFAULT_TIME_ZONE,
+  timeZone: string,
 ): boolean {
   if (stop === null || stop === undefined) return false;
-  return stop.window.trim() === mobileV2RescheduleWindowLabelForReadback(window, timeZone);
+  const label = mobileV2RescheduleWindowLabelForReadback(window, timeZone);
+  return label !== "" && stop.window.trim() === label;
 }
 
 export function buildMobileV2RescheduleReadback(input: {
@@ -243,7 +243,7 @@ export function buildMobileV2RescheduleReadback(input: {
     state: typeof input.write.state === "string" && input.write.state.trim() !== ""
       ? input.write.state
       : "rescheduled",
-    windowLabel: mobileV2RescheduleWindowLabelForReadback(input.window, input.timeZone ?? DEFAULT_TIME_ZONE),
+    windowLabel: mobileV2RescheduleWindowLabelForReadback(input.window, input.timeZone ?? ""),
     note: input.note !== null && input.note.trim() !== "" ? input.note.trim() : null,
     submittedAt: input.submittedAt ?? new Date().toISOString(),
   });

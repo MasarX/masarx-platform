@@ -19,13 +19,12 @@ describe("Mobile V2 reschedule policy", () => {
       version: 3,
       defaultRescheduleOffsets: ["P1D", "P2D"],
       warmWindowMinutes: 120,
-      timeZone: "Asia/Riyadh",
+      timeZone: "",
     });
   });
 
-  // resolve_fieldops_stop_detail_v1 prints the stop window in this fixed zone.
-  test("reads a stop window in the zone the server prints it in", () => {
-    expect(MOBILE_V2_RESCHEDULE_DEFAULT_POLICY.timeZone).toBe("Asia/Riyadh");
+  test("does not choose a tenant timezone when the policy row is missing", () => {
+    expect(MOBILE_V2_RESCHEDULE_DEFAULT_POLICY.timeZone).toBe("");
   });
 
   test("uses backend-provided timezone when present", () => {
@@ -37,6 +36,11 @@ describe("Mobile V2 reschedule policy", () => {
     });
 
     expect(policy.timeZone).toBe("Europe/London");
+  });
+
+  test("keeps tenant-specific timezone from the resolved policy row", () => {
+    const policy = parseMobileV2ReschedulePolicy({ default_reschedule_offsets: ["P1D"], time_zone: "America/New_York" });
+    expect(policy.timeZone).toBe("America/New_York");
   });
 
   test("falls back only when policy shape is unusable", () => {
@@ -123,10 +127,10 @@ describe("Mobile V2 reschedule readback", () => {
 
     expect(window).toBeDefined();
     expect(
-      mobileV2StopDetailMatchesRescheduleWindow({ window: "15:30" } as MobileV2StopDetail, window!),
+      mobileV2StopDetailMatchesRescheduleWindow({ window: "15:30" } as MobileV2StopDetail, window!, "Asia/Riyadh"),
     ).toBe(true);
     expect(
-      mobileV2StopDetailMatchesRescheduleWindow({ window: "09:00" } as MobileV2StopDetail, window!),
+      mobileV2StopDetailMatchesRescheduleWindow({ window: "09:00" } as MobileV2StopDetail, window!, "Asia/Riyadh"),
     ).toBe(false);
   });
 
@@ -150,6 +154,7 @@ describe("Mobile V2 reschedule readback", () => {
           state: "rescheduled",
         },
         window: window!,
+        timeZone: "Asia/Riyadh",
         note: "Customer requested later delivery",
         submittedAt: "2026-05-29T12:00:00.000Z",
       }),

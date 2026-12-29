@@ -41,7 +41,7 @@ describe('api gateway route payload templates', () => {
         shipmentType: 'delivery',
       },
       destinationAddress: {
-        city: 'Riyadh',
+        city: 'Sample City',
         addressLine1: 'API Gateway Destination Tower',
         country: 'SA',
       },
