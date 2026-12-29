@@ -76,7 +76,7 @@ const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', tasksReadRpc, 'ui_route_run_execution_manifest_v1',
-  'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
+  'resolve_fieldops_stop_detail_v1', 'resolve_fieldops_pickups_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc, uiEventLogRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
   'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v2',
@@ -1892,6 +1892,19 @@ test.describe('rider pickup', () => {
       await phase(info, 'rider-pickup-captures', async () => {
         await page.goto('/');
         await signInWithSeveralRoles(page, rider);
+        await page.getByRole('tab', { name: 'More', exact: true }).click();
+        const chooseRider = page.getByRole('button', {
+          name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.rider), exact: true,
+        });
+        const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
+          && response.request().postDataJSON().p_active_role === 'rider';
+        const [selected, initial] = await Promise.all([
+          page.waitForResponse(rpc('auth_set_active_role_v1')),
+          page.waitForResponse(riderRead),
+          chooseRider.click(),
+        ]);
+        expect(selected.ok(), 'rider role selection succeeded').toBe(true);
+        expect(initial.ok(), 'rider pickup read succeeded').toBe(true);
         await openPickups(page, EN_STRINGS.shell.openMenu, 'Pickups');
         await page.getByRole('button', { name: EN_STRINGS.pickupsScreen.tabDoneA11y, exact: true }).click();
         await expect(page.getByText(EN_STRINGS.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
