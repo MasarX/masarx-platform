@@ -794,7 +794,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.route_run_assignments_normalize_response_state_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.route_run_execution_manifest_current_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.route_run_prepare_partner_handoff_v1(uuid,uuid[],text,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.route_run_scan_out_reconciliation_v1(uuid)', '{authenticated}', 'pre-existing; route execution manifest contract', 'postgres'),
   ('public.route_run_stop_totals_v1(uuid)', '{authenticated}', 'Route stop count and cash total; checks route read access itself', 'postgres'),
   ('public.route_runs_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.route_stop_load_scan_readback_v1(uuid,uuid,uuid,uuid,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

@@ -5,7 +5,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(55);
+SELECT plan(56);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_uc077_route_execution_manifest_surface_v1()
 RETURNS SETOF TEXT
@@ -81,7 +81,8 @@ BEGIN
   RETURN NEXT ok(has_table_privilege('authenticated', 'api.route_stops', 'SELECT'), 'authenticated can select api.route_stops');
   RETURN NEXT ok(has_function_privilege('authenticated', 'public.ui_route_run_assignment_projection_v1(uuid)', 'EXECUTE'), 'authenticated can execute ui_route_run_assignment_projection_v1');
   RETURN NEXT ok(has_function_privilege('authenticated', 'public.ui_route_run_execution_manifest_v1(uuid)', 'EXECUTE'), 'authenticated can execute ui_route_run_execution_manifest_v1');
-  RETURN NEXT ok(has_function_privilege('authenticated', 'public.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'), 'authenticated can execute route_run_scan_out_reconciliation_v1');
+  RETURN NEXT ok(NOT has_function_privilege('authenticated', 'public.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'), 'authenticated cannot execute the internal route_run_scan_out_reconciliation_v1 helper directly');
+  RETURN NEXT ok(has_function_privilege('authenticated', 'api.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'), 'authenticated can execute the guarded route scan reconciliation API wrapper');
   RETURN NEXT is(v_access#>>'{resource_map,route_stops,read}', 'routes.read', 'resource_map wires route_stops.read to routes.read');
   RETURN NEXT is(v_access#>>'{resource_map,route_stops,write}', 'routes.write', 'resource_map wires route_stops.write to routes.write');
   RETURN NEXT ok(
