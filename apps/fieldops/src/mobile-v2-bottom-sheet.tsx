@@ -138,7 +138,7 @@ export function MobileV2BottomSheet(
 
   // Android hardware-back support (replaces Modal.onRequestClose).
   React.useEffect(() => {
-    if (!props.visible) return undefined;
+    if (!props.visible || Platform.OS === "web") return undefined;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       props.onClose();
       return true;

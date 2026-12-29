@@ -1012,6 +1012,16 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     () => (isShowcase ? SAMPLE_CAPS : collectMobileV2Capabilities(visibleSections)),
     [isShowcase, visibleSections],
   );
+  const roleIsDriver = activeRole === "driver";
+  const roleIsLoader = activeRole === "loader";
+  const roleIsRider = activeRole === "rider";
+  const roleIsSupervisor = activeRole === "supervisor";
+  const canRequestReassignment = isShowcase || (
+    roleIsDriver && (
+      hasMobileV2Capability(visibleCapabilities, "route_stops.request_reassignment")
+      || hasMobileV2Capability(visibleCapabilities, "routes.write")
+    )
+  );
   const availableRoles = React.useMemo<ReadonlyArray<MobileV2Role>>(() => {
     if (isShowcase) return SAMPLE_ROLES;
     const assignedRoles = activeRoleEnvelope?.assignedRoles ?? [];
@@ -1113,6 +1123,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // is for preview sessions without a connected client.
   const tasksRpc = useFieldopsTasksRpc({
     fallback: SAMPLE_TASKS,
+    enabled: isShowcase || roleIsDriver || roleIsRider,
     query: { staleTime: MOBILE_V2_TAB_FLOW_REFETCH_STALE_MS },
   });
   // Memoized so the derived task-view memos below keep a stable
@@ -1179,6 +1190,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     timeZone: props.timeZone,
     fallback: routeFallback,
     preferredTaskId: isMobileV2PersistedUuid(activeStopId) ? activeStopTaskId : null,
+    enabled: isShowcase || roleIsDriver || roleIsRider,
     query: { staleTime: MOBILE_V2_TAB_FLOW_REFETCH_STALE_MS },
   });
   // #600: the route hook confines the fixture route to showcase mode; a
@@ -1529,11 +1541,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // Phase 7 extended bindings. Each hook returns fallback when the RPC
   // is unavailable (placeholder env) so the preview still renders. In
   // production these read resolve_fieldops_*_v1 over supabase-js.
-  const pickupsRpc = useFieldopsPickupsRpc({ fallback: SAMPLE_PICKUPS });
+  const pickupsRpc = useFieldopsPickupsRpc({ fallback: SAMPLE_PICKUPS, enabled: isShowcase || roleIsDriver || roleIsRider });
   const livePickups = pickupsRpc.data ?? EMPTY_MOBILE_V2_PICKUPS;
-  const tripsRpc = useFieldopsTripsRpc({ fallback: SAMPLE_TRIPS });
+  const tripsRpc = useFieldopsTripsRpc({ fallback: SAMPLE_TRIPS, enabled: isShowcase || roleIsDriver || roleIsLoader });
   const liveTrips = tripsRpc.data ?? EMPTY_MOBILE_V2_TRIPS;
   const sortationRpc = useFieldopsSortationRpc({
+    enabled: isShowcase || roleIsLoader,
     fallback: {
       bays: SAMPLE_SORTATION_BAYS,
       recent: SAMPLE_SORTATION_RECENT,
@@ -1546,6 +1559,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const lookupRpc = useFieldopsLookupRpc({
     query: lookupQuery,
     fallback: { records: SAMPLE_LOOKUP_RECORDS, recent: SAMPLE_LOOKUP_RECENT },
+    enabled: isShowcase || !roleIsSupervisor,
   });
   const liveLookup = lookupRpc.data ?? EMPTY_MOBILE_V2_LOOKUP;
   const walletRpc = useFieldopsWalletRpc({
@@ -2035,7 +2049,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     [livePreShiftBlockers],
   );
   const SAMPLE_EOR = MOBILE_V2_PREVIEW_EOR;
-  const eorRpc = useFieldopsEorRpc({ fallback: SAMPLE_EOR, routeRunId: activeRouteRunId });
+  const eorRpc = useFieldopsEorRpc({ fallback: SAMPLE_EOR, routeRunId: activeRouteRunId, enabled: isShowcase || roleIsDriver });
   const liveEor = eorRpc.data ?? EMPTY_MOBILE_V2_EOR;
   const [eorChecked, setEorChecked] = React.useState<ReadonlySet<string>>(
     () => new Set<string>(),
@@ -2045,17 +2059,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // screens now (previously fell through to a debug sandbox). Each is
   // resolver-backed with a fixture fallback, consistent with the driver
   // `mobile-today` / route wiring.
-  const loaderTodayRpc = useFieldopsLoaderTodayRpc({ fallback: MOBILE_V2_PREVIEW_LOADER_TODAY });
+  const loaderTodayRpc = useFieldopsLoaderTodayRpc({ fallback: MOBILE_V2_PREVIEW_LOADER_TODAY, enabled: isShowcase || roleIsLoader });
   const liveLoaderToday = loaderTodayRpc.data ?? buildNeutralFieldopsLoaderTodayEnvelope(MOBILE_V2_PREVIEW_LOADER_TODAY);
   // Amounts keep their own currency; these screens can hold one without.
   const tenantCurrency = useFieldopsTenantCurrency({
     enabled: activeTabId === "mobile-hub-pickup" || activeTabId === "mobile-settlements" ||
       activeTabId === "mobile-rider-today",
   });
-  const riderTodayRpc = useFieldopsRiderTodayRpc({ fallback: MOBILE_V2_PREVIEW_RIDER_TODAY });
+  const riderTodayRpc = useFieldopsRiderTodayRpc({ fallback: MOBILE_V2_PREVIEW_RIDER_TODAY, enabled: isShowcase || roleIsRider });
   const liveRiderToday = riderTodayRpc.data ?? EMPTY_MOBILE_V2_RIDER_TODAY;
   const supervisorQueueRpc = useFieldopsSupervisorQueueRpc({
     fallback: { ...MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE, canDecide: false },
+    enabled: isShowcase || roleIsSupervisor,
   });
   const supervisorDecision = useFieldopsSubmitSupervisorDecisionMutation();
   const liveSupervisorQueue = supervisorQueueRpc.data ?? EMPTY_MOBILE_V2_SUPERVISOR_QUEUE;
@@ -2154,6 +2169,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     parse: parseMobileV2ScanPolicy,
     fallback: {},
     requireResolved: true,
+    enabled: isShowcase || roleIsDriver || roleIsLoader,
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
   const scanPolicyScope = hashKey(fieldopsPolicyScope(mobileRpc));
@@ -2706,6 +2722,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     category: "pickup_policy",
     parse: parseMobileV2PickupFailureReasons,
     fallback: MOBILE_V2_PICKUP_DEFAULT_FAILURE_REASONS,
+    enabled: isShowcase || roleIsDriver || roleIsRider,
   });
   const pickupFailureReasons = React.useMemo(() => {
     const labels: Readonly<Record<string, string>> = strings.pickupDetail.failureReasons;
@@ -3274,27 +3291,32 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     category: "mobile_pod_policy",
     parse: parseMobileV2PodPolicy,
     fallback: MOBILE_V2_POD_DEFAULT_POLICY,
+    enabled: isShowcase || roleIsDriver || roleIsRider,
   });
   const loaderPolicyQuery = useFieldopsPolicy({
     category: "mobile_loader_policy",
     parse: parseMobileV2LoaderPolicy,
     fallback: MOBILE_V2_LOADER_DEFAULT_POLICY,
+    enabled: isShowcase || roleIsLoader,
   });
   const damageHoldPolicyQuery = useFieldopsPolicy({
     category: "mobile_damage_severity_policy",
     parse: parseMobileV2DamageHoldPolicy,
     fallback: MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY,
+    enabled: isShowcase || roleIsDriver || roleIsSupervisor,
   });
   const mapPolicyQuery = useFieldopsPolicy({
     category: "map_policy",
     parse: normalizeResolvedMobileMapPolicy,
     fallback: DEFAULT_MOBILE_MAP_POLICY,
     requireResolved: true,
+    enabled: isShowcase || roleIsDriver || roleIsRider,
   });
   const reschedulePolicyQuery = useFieldopsPolicy({
     category: "delivery_slot_policy",
     parse: parseMobileV2ReschedulePolicy,
     fallback: MOBILE_V2_RESCHEDULE_DEFAULT_POLICY,
+    enabled: isShowcase || roleIsDriver,
   });
   const podPolicy = podPolicyQuery.data ?? MOBILE_V2_POD_DEFAULT_POLICY;
   const loaderPolicy = React.useMemo(
@@ -3686,7 +3708,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
 
   const [reassignOpen, setReassignOpen] = React.useState(false);
   const reassignCandidates = useMobileV2ReassignCandidates(
-    activeTabId === "mobile-stop"
+    canRequestReassignment && activeTabId === "mobile-stop"
       && (isShowcase || isMobileV2PersistedUuid(activeStopId))
       && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))
       ? activeStopId
@@ -7932,6 +7954,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 code: parcel.code,
               }))
             }
+            initialScannedCodes={liveStop.parcels
+              .filter((parcel) => parcel.status === "scanned")
+              .map((parcel) => parcel.code)}
             initialArtifacts={activePodCapturedArtifacts}
             submitting={submitProofMutation.isPending || podReadbackPending}
             handoverModes={isShowcase ? MOBILE_V2_PREVIEW_HANDOVER_MODES : handoverModeRows.data}

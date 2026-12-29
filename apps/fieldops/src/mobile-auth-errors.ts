@@ -2,7 +2,7 @@ import { redactOutboxErrorText } from "@masarx/mobile-core";
 import { EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 // Sample address inside the credentials hint; data, not copy.
-const EXAMPLE_EMAIL = "sipkxyzyxvgvtksowrxwjgpn@example.invalid";
+const EXAMPLE_EMAIL = "name@company.com";
 
 export function formatAuthErrorMessage(error: unknown, strings: FieldOpsStrings = EN_STRINGS): string {
   const copy = strings.signIn;

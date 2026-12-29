@@ -11,6 +11,7 @@ import {
   Image,
   LayoutChangeEvent,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -166,6 +167,8 @@ export interface MobileV2PodScreenProps {
   readonly contextKey?: string;
   readonly scanExpectedCodes?: ReadonlyArray<string>;
   readonly scanExpectedParcels?: ReadonlyArray<MobileV2PodScanParcel>;
+  /** Parcel codes already confirmed by stop detail before opening POD. */
+  readonly initialScannedCodes?: ReadonlyArray<string>;
   readonly initialArtifacts?: ReadonlyArray<MobileV2PodCapturedArtifact>;
   /** Recipient name shown in the app-bar sub + sig/cod/id step bodies. */
   readonly customerName?: string;
@@ -246,6 +249,11 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     () => Object.freeze(scanParcels.map((parcel) => parcel.code)),
     [scanParcels],
   );
+  const initialScannedCodes = React.useMemo(
+    () => Object.freeze((props.initialScannedCodes ?? []).filter((code) => scanExpectedCodes.includes(code))),
+    [props.initialScannedCodes, scanExpectedCodes],
+  );
+  const initialScannedCodesKey = React.useMemo(() => initialScannedCodes.join("|"), [initialScannedCodes]);
   const wizardCtx: PodWizardContext = {
     customer,
     codAmount,
@@ -289,7 +297,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   );
 
   const [hasPhoto, setHasPhoto] = React.useState(false);
-  const [scannedCodes, setScannedCodes] = React.useState<ReadonlyArray<string>>([]);
+  const [scannedCodes, setScannedCodes] = React.useState<ReadonlyArray<string>>(() => initialScannedCodes);
   const [otpCode, setOtpCode] = React.useState("");
   const [codTenderedAmount, setCodTenderedAmount] = React.useState(codAmount);
   const initialArtifacts = props.initialArtifacts ?? EMPTY_MOBILE_V2_POD_ARTIFACTS;
@@ -322,14 +330,14 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     setArtifacts(initialArtifacts);
   }, [initialArtifacts, initialArtifactsKey]);
   React.useEffect(() => {
-    setScannedCodes([]);
+    setScannedCodes(initialScannedCodes);
     setOtpCode("");
     setCodTenderedAmount(codAmount);
     setHasPhoto(false);
     setPreviews({});
     setScanning(false);
     setPickedHandoverMode(null);
-  }, [props.contextKey, codAmount]);
+  }, [props.contextKey, codAmount, initialScannedCodesKey]);
 
   const replaceArtifact = React.useCallback((artifact: MobileV2PodCapturedArtifact): void => {
     setArtifacts((current) => {
@@ -753,6 +761,9 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
               full
               size="lg"
               icon={scanning ? "x" : "scan"}
+              accessibilityLabel={scanning
+                ? strings.pod.stopScanning
+                : scannedCodes.length === 0 ? strings.pod.scanMoreZero : count("scanMore", leftToScan)}
               onPress={() => {
                 if (scanning) setScanning(false);
                 else void allowCamera().then((allowed) => { if (allowed) setScanning(true); });
@@ -769,6 +780,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                 full
                 size="md"
                 disabled={props.submitting === true || handoverListBlocks || stepGateHint !== null}
+                accessibilityLabel={isFinalStep ? strings.pod.commitPartial : count("deliverOnly", scannedCodes.length)}
                 onPress={goNext}
               >
                 {isFinalStep ? strings.pod.commitPartial : count("deliverOnly", scannedCodes.length)}
@@ -1166,12 +1178,12 @@ function PodScanBody(props: {
       {expectedCount > 0 ? (
         <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
           {allScanned ? null : (
-            <FxButton theme={t} variant="ghost" size="sm" icon="check" onPress={props.onConfirmAllScans}>
+            <FxButton theme={t} variant="ghost" size="sm" icon="check" onPress={props.onConfirmAllScans} accessibilityLabel={pod.confirmAllParcels}>
               {pod.confirmAllParcels}
             </FxButton>
           )}
           {scannedCount > 0 ? (
-            <FxButton theme={t} variant="ghost" size="sm" icon="undo" onPress={props.onClearScans}>
+            <FxButton theme={t} variant="ghost" size="sm" icon="undo" onPress={props.onClearScans} accessibilityLabel={pod.clearPartialScan}>
               {pod.clearPartialScan}
             </FxButton>
           ) : null}
@@ -1547,7 +1559,7 @@ function PodOtpBody(props: {
           accessibilityHint={props.strings.podOtp.hint}
           keyboardType="number-pad"
           textContentType="oneTimeCode"
-          autoComplete="sms-otp"
+          autoComplete={Platform.OS === "web" ? "one-time-code" : "sms-otp"}
           maxLength={4}
           caretHidden
           // The keypad below types the code, so the phone's keyboard stays closed.

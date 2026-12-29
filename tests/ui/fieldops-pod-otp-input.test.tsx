@@ -48,7 +48,7 @@ test.each([
     accessibilityLabel: strings.label,
     accessibilityHint: strings.hint,
     textContentType: "oneTimeCode",
-    autoComplete: "sms-otp",
+    autoComplete: "one-time-code",
     keyboardType: "number-pad",
     maxLength: 4,
   });
@@ -68,6 +68,25 @@ test.each([
 
   act(() => input.blur());
   expect(screen.queryByTestId("pod-otp-focus-ring")).toBeNull();
+});
+
+test("POD scan step starts with parcels already scanned in stop detail", () => {
+  render(
+    <MobileV2PodScreen
+      theme={MOBILE_V2_THEMES.light}
+      policy={{ ...MOBILE_V2_POD_DEFAULT_POLICY, methods: ["scan"] }}
+      scanExpectedParcels={[{ id: "p1", code: "PKG-1" }, { id: "p2", code: "PKG-2" }]}
+      initialScannedCodes={["PKG-1"]}
+      failSheetOpen={false}
+      onCloseFailSheet={noop}
+      onExit={noop}
+      onCommit={noop}
+      onSubmitFail={noop}
+    />,
+  );
+  expect(screen.getByText("1 of 2 scanned")).toBeInTheDocument();
+  expect(screen.getByText(EN_STRINGS.pod.scanned)).toBeInTheDocument();
+  expect(screen.getByText(EN_STRINGS.pod.notScanned)).toBeInTheDocument();
 });
 
 const podScreen = (method: "otp" | "photo" | "id", props: Partial<React.ComponentProps<typeof MobileV2PodScreen>> = {}) => (
