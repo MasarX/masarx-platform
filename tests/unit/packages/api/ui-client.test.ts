@@ -99,6 +99,60 @@ describe("UI edge client response handling", () => {
     })).rejects.toThrow("Cancellation denied.");
   });
 
+  test("resource import forwards caller aborts to the browser request", async () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    const controller = new AbortController();
+    let requestSignal: AbortSignal | undefined;
+    const fetchMock = jest.spyOn(global, "fetch").mockImplementation((_input, init) => {
+      requestSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    });
+
+    try {
+      const pending = createClient().resourceImports.prepare(
+        { resource_key: "shipments" },
+        { signal: controller.signal },
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(requestSignal).toBeInstanceOf(AbortSignal);
+      expect(requestSignal?.aborted).toBe(false);
+      controller.abort();
+      expect(requestSignal?.aborted).toBe(true);
+      await expect(pending).rejects.toBeDefined();
+    } finally {
+      if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+      else delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  test("resource import requests have a finite timeout", async () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    jest.useFakeTimers();
+    const fetchMock = jest.spyOn(global, "fetch").mockImplementation((_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      }),
+    );
+
+    try {
+      const pending = createClient().resourceImports.prepare(
+        { resource_key: "shipments" },
+        { timeoutMs: 25 },
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(25);
+      await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+    } finally {
+      jest.useRealTimers();
+      if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+      else delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
   test("returns valid edge responses and sends the authenticated token", async () => {
     const body = { ok: true, normalized_contract: { version: 1 } };
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify(body)));
