@@ -4,148 +4,498 @@
     {
       "name": "api-caller",
       "auth_mode": "supabase_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "compatibility",
+      "route": {
+        "path": "/functions/v1/api-caller",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "supabase_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy."
+      }
     },
     {
       "name": "outbound-wake",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/outbound-wake",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Platform-internal route. It is excluded from the public API catalog and must not be called by tenants or partners."
+      }
     },
     {
       "name": "webhook-receiver",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/webhook-receiver",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "label-renderer",
       "auth_mode": "supabase_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/label-renderer",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "supabase_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Platform-internal route. It is excluded from the public API catalog and must not be called by tenants or partners."
+      }
     },
     {
       "name": "label-designer-assets",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/label-designer-assets",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "organization-profile",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/organization-profile",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "support-case-files",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/support-case-files",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "ui-resource-download",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/ui-resource-download",
+        "methods": [
+          "GET"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "metrics-echo-test",
       "auth_mode": "supabase_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/metrics-echo-test",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "supabase_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Platform-internal route. It is excluded from the public API catalog and must not be called by tenants or partners."
+      }
     },
     {
       "name": "outbound-probe-ack",
       "auth_mode": "public_no_jwt",
       "enabled": true,
-      "environments": ["dev"]
+      "environments": [
+        "dev"
+      ],
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/outbound-probe-ack",
+        "methods": [
+          "GET"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Platform-internal route. It is excluded from the public API catalog and must not be called by tenants or partners."
+      }
     },
     {
       "name": "api-gateway",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "compatibility",
+      "route": {
+        "path": "/functions/v1/api-gateway",
+        "methods": [
+          "GET"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy."
+      }
     },
     {
       "name": "marketing-lead-intake",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/marketing-lead-intake",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "driver-signup-intake",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/driver-signup-intake",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "driver-application-documents",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/driver-application-documents",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "driver-application-status",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/driver-application-status",
+        "methods": [
+          "GET"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "marketplace-participant-review",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/marketplace-participant-review",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "public-shipment-tracking",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/public-shipment-tracking/{action}",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "resource-import-studio",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/resource-import-studio",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "tenant-signup-intake",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "public",
+      "route": {
+        "path": "/functions/v1/tenant-signup-intake",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+      }
     },
     {
       "name": "tenant-signup-review",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/tenant-signup-review",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "fieldops-reassignment-request",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/fieldops-reassignment-request",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "fieldops-android-integrity-submit",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/fieldops-android-integrity-submit",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "fieldops-android-integrity-verify",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/fieldops-android-integrity-verify",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "contactless-pod-intake",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/contactless-pod-intake",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "tenant-signup-console-request",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/tenant-signup-console-request",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "tenant-user-invite",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/tenant-user-invite",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "user-password-reset",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/user-password-reset",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "public_no_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "integration-plugin-studio",
       "auth_mode": "supabase_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/integration-plugin-studio",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "supabase_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     },
     {
       "name": "integration-connection-oauth",
       "auth_mode": "supabase_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "browser-only",
+      "route": {
+        "path": "/functions/v1/integration-connection-oauth",
+        "methods": [
+          "POST"
+        ],
+        "version": "v1",
+        "auth": "supabase_jwt",
+        "deprecated": false,
+        "sunset": null,
+        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples."
+      }
     }
   ],
   "dev_smoke": {

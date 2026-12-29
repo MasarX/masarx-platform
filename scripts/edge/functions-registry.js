@@ -30,6 +30,12 @@ function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } =
       if (item.auth_mode !== 'supabase_jwt' && item.auth_mode !== 'public_no_jwt') {
         throw new Error(`[edge/functions-registry] Invalid auth_mode for ${item.name}`);
       }
+      if (!['public', 'compatibility', 'browser-only', 'internal'].includes(item.surface)) {
+        throw new Error(`[edge/functions-registry] Invalid surface for ${item.name}`);
+      }
+      if (!item.route || typeof item.route.path !== 'string' || !Array.isArray(item.route.methods)) {
+        throw new Error(`[edge/functions-registry] Missing route metadata for ${item.name}`);
+      }
       names.add(item.name);
     }
     const name = String(item.name || '').trim();
@@ -38,7 +44,14 @@ function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } =
     }
     const authMode = String(item.auth_mode || item.authMode || 'supabase_jwt').trim().toLowerCase();
     const enabled = item.enabled !== false;
-    return { name, authMode, enabled, ...('environments' in item && { environments: item.environments }) };
+    return {
+      name,
+      authMode,
+      enabled,
+      ...('environments' in item && { environments: item.environments }),
+      ...('surface' in item && { surface: item.surface }),
+      ...('route' in item && { route: item.route }),
+    };
   });
 }
 

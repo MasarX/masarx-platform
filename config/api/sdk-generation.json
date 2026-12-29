@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "openapi": "docs/api/openapi.json",
+  "manifest": "docs/api/operation-manifest.json",
+  "generator": {
+    "name": "openapi-typescript",
+    "version": "7",
+    "command": "npx --no-install openapi-typescript docs/api/openapi.json -o packages/api-sdk/src/generated/schema.d.ts"
+  },
+  "output": {
+    "language": "typescript",
+    "directory": "packages/api-sdk/src/generated",
+    "operations": "docs/api/operation-manifest.json",
+    "strict": true,
+    "disallowInternalOperations": true
+  },
+  "auth": {
+    "tenantBoundary": "server-enforced",
+    "credentialSource": "runtime configuration",
+    "neverCommitCredentials": true
+  }
+}

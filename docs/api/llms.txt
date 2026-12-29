@@ -1,0 +1,46 @@
+# MasarX Public API
+
+> Machine-readable API context for AI assistants and SDK tooling.
+
+## Canonical references
+- OpenAPI 3.1: [openapi.json](./openapi.json)
+- Operation manifest: [operation-manifest.json](./operation-manifest.json)
+- Versioning and sunset policy: [versioning.md](./versioning.md)
+- Surface classification: [public-surface.md](./public-surface.md)
+
+## Boundaries
+- Use the `/v1` contract for new integrations. Compatibility operations are provider adapters and can be sunset with the policy above.
+- Every tenant-scoped request is authorized on the server. Do not infer access from a client-provided tenant or organization identifier.
+- Browser-only operations require an allowed application origin and are not server-to-server SDK operations.
+- Arabic and English clients use the same JSON shapes. Set the preferred locale through the existing request or account settings contract.
+
+## Published operations
+- POST /functions/v1/api-caller — edge_api_caller_post (compatibility)
+- POST /functions/v1/webhook-receiver — edge_webhook_receiver_post (public)
+- POST /functions/v1/label-designer-assets — edge_label_designer_assets_post (browser-only)
+- POST /functions/v1/organization-profile — edge_organization_profile_post (browser-only)
+- POST /functions/v1/support-case-files — edge_support_case_files_post (browser-only)
+- GET /functions/v1/ui-resource-download — edge_ui_resource_download_get (browser-only)
+- GET /functions/v1/api-gateway — edge_api_gateway_get (compatibility)
+- POST /functions/v1/marketing-lead-intake — edge_marketing_lead_intake_post (public)
+- POST /functions/v1/driver-signup-intake — edge_driver_signup_intake_post (public)
+- POST /functions/v1/driver-application-documents — edge_driver_application_documents_post (public)
+- GET /functions/v1/driver-application-status — edge_driver_application_status_get (public)
+- POST /functions/v1/marketplace-participant-review — edge_marketplace_participant_review_post (browser-only)
+- POST /functions/v1/public-shipment-tracking/{action} — edge_public_shipment_tracking_post (public)
+- POST /functions/v1/resource-import-studio — edge_resource_import_studio_post (browser-only)
+- POST /functions/v1/tenant-signup-intake — edge_tenant_signup_intake_post (public)
+- POST /functions/v1/tenant-signup-review — edge_tenant_signup_review_post (browser-only)
+- POST /functions/v1/fieldops-reassignment-request — edge_fieldops_reassignment_request_post (browser-only)
+- POST /functions/v1/fieldops-android-integrity-submit — edge_fieldops_android_integrity_submit_post (browser-only)
+- POST /functions/v1/fieldops-android-integrity-verify — edge_fieldops_android_integrity_verify_post (browser-only)
+- POST /functions/v1/contactless-pod-intake — edge_contactless_pod_intake_post (browser-only)
+- POST /functions/v1/tenant-signup-console-request — edge_tenant_signup_console_request_post (browser-only)
+- POST /functions/v1/tenant-user-invite — edge_tenant_user_invite_post (browser-only)
+- POST /functions/v1/user-password-reset — edge_user_password_reset_post (browser-only)
+- POST /functions/v1/integration-plugin-studio — edge_integration_plugin_studio_post (browser-only)
+- POST /functions/v1/integration-connection-oauth — edge_integration_connection_oauth_post (browser-only)
+
+## العربية
+استخدم عقد `/v1` للتكاملات الجديدة. تحافظ المنصة على عزل المستأجر والصلاحيات على الخادم، وتدعم العربية والإنجليزية بنفس أشكال JSON.
+
