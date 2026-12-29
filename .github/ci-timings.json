@@ -261,10 +261,15 @@
       "pull_request_p95_minutes": 0.55
     },
     "unit": {
-      "measured_at": "2026-12-14",
+      "measured_at": "2026-12-29",
       "runs": 25,
       "status": "sampled",
       "p95_minutes": 7.766667,
+      "cold_cache_sample": {
+        "run_id": 52435068088,
+        "workload_seconds": 313.7,
+        "basis": "Measured cold npm/workspace cache miss on Main full suite and deploy train; Unit Jest shard 2/2 hit the five-minute (300s) step cap with 313.7s right-censored runtime (300s cap plus 13.7s signal/teardown overhead)."
+      },
       "max_minutes": 7.85,
       "pull_request_p95_minutes": 5.533333,
       "reason": "Sampled across 25 first-attempt merge-group single-shard (1/1) runs with Lint and 16 non-draft PR two-shard runs.",
@@ -312,9 +317,15 @@
       "reason": "Sampled slowest matrix leg per run across 25 first-attempt merge-group runs and 13 non-draft PR runs."
     },
     "build-console": {
-      "measured_at": "2026-12-14",
+      "measured_at": "2026-12-29",
       "runs": 25,
       "p95_minutes": 4.0,
+      "cold_cache_sample": {
+        "run_id": 52435068088,
+        "step": "Build and measure Console V2",
+        "step_seconds": 120,
+        "basis": "Measured cold npm/workspace cache miss on Main full suite and deploy train; Build and measure Console V2 (Vite build + Playwright speed check) was right-censored at its two-minute (120s) step cap."
+      },
       "max_minutes": 4.15
     },
     "build-portal-landing": {
@@ -617,7 +628,7 @@
           "elapsed_p95_seconds": 265
         },
         "step_p95_seconds": {
-          "Run subject": 226
+          "Run subject": 313.7
         }
       },
       "ui": {
@@ -649,7 +660,7 @@
           "elapsed_p95_seconds": 253
         },
         "step_p95_seconds": {
-          "Build and measure Console V2": 91,
+          "Build and measure Console V2": 120,
           "Build present console": 43,
           "Build Console V2 in live mode": 74
         }

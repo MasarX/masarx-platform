@@ -920,7 +920,7 @@ jobs:
       - *timing_work
       - name: Run subject
         id: jest_gate
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 5 }}
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 7 }}
         if: >-
           ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
           && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')
@@ -1439,7 +1439,7 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - name: Build and measure Console V2
-        timeout-minutes: 2
+        timeout-minutes: 3
         if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs console-v2-speed
       - name: Build present console
