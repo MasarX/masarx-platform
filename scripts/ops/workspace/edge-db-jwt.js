@@ -123,7 +123,7 @@ function deriveProjectJwtSecret({ seed, projectRef } = {}) {
     .digest('hex');
 }
 
-function createEdgeDbJwt({ secret, role, nowSec, ttlSec, issuer }) {
+function createEdgeDbJwt({ secret, role, nowSec, ttlSec, issuer, subject, claims } = {}) {
   if (!secret || !role) return '';
   const iss = issuer || 'supabase';
   const now = Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000);
@@ -131,10 +131,11 @@ function createEdgeDbJwt({ secret, role, nowSec, ttlSec, issuer }) {
   const payload = {
     role,
     iss,
-    sub: 'edge-function',
+    sub: subject || 'edge-function',
     aud: 'authenticated',
     iat: now,
     exp: now + ttl,
+    ...(claims && typeof claims === 'object' ? claims : {}),
   };
   return signJwt({
     header: { alg: 'HS256', typ: 'JWT' },

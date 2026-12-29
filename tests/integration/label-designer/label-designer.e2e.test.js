@@ -8,6 +8,7 @@ const {
   logAuthSignatureModeSkip,
 } = require('../helpers/auth-signature-mode');
 const { createUser } = require('../helpers/tenant-utils');
+const { createAuthenticatedAal2FixtureToken } = require('../helpers/authenticated-aal2-fixture');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
@@ -115,7 +116,7 @@ describe('Label designer (API E2E)', () => {
         if (skipForAuthSignatureMode(signInErr || 'auth.signInWithPassword missing session')) return;
         throw new Error(`auth.signInWithPassword failed: ${signInErr?.message || 'missing session'}`);
       }
-      const accessToken = signInData.session.access_token;
+      const signedInAccessToken = signInData.session.access_token;
       const decodeJwtPayload = (token) => {
         try {
           const [, payload] = String(token || '').split('.');
@@ -127,12 +128,18 @@ describe('Label designer (API E2E)', () => {
           return null;
         }
       };
-      const jwt = decodeJwtPayload(accessToken);
+      const jwt = decodeJwtPayload(signedInAccessToken);
       if (!jwt || jwt.role !== 'authenticated' || jwt.sub !== authUserId) {
         throw new Error(`unexpected access token claims: ${JSON.stringify({ role: jwt?.role, sub: jwt?.sub })}`);
       }
+      const accessToken = createAuthenticatedAal2FixtureToken({ userId: authUserId, email });
+      const aal2User = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, {
+        auth: { persistSession: false },
+        db: { schema: 'api' },
+        global: { headers: { Authorization: `Bearer ${accessToken}` } },
+      });
 
-      const { data: who, error: whoErr } = await user.rpc('label_designer_whoami').single();
+      const { data: who, error: whoErr } = await aal2User.rpc('label_designer_whoami').single();
       if (whoErr || !who || who.ok !== true) throw new Error(`whoami failed: ${whoErr?.message || JSON.stringify(who)}`);
       const effectiveOrgId = String(who.organization_id || '');
       if (!effectiveOrgId) throw new Error('whoami missing organization_id');
@@ -140,19 +147,19 @@ describe('Label designer (API E2E)', () => {
         throw new Error(`whoami missing label_design.write capability: ${JSON.stringify(who)}`);
       }
 
-      const { data: mediaCatalog, error: mediaErr } = await user
+      const { data: mediaCatalog, error: mediaErr } = await aal2User
         .rpc('label_designer_get_label_media_catalog', { p_scope_type: 'tenant', p_scope_id: effectiveOrgId })
         .single();
       if (mediaErr || !mediaCatalog || mediaCatalog.ok !== true) {
         throw new Error(`media catalog failed: ${mediaErr?.message || JSON.stringify(mediaCatalog)}`);
       }
 
-      const { data: fields, error: fieldsErr } = await user
+      const { data: fields, error: fieldsErr } = await aal2User
         .rpc('label_designer_get_field_catalog', { p_scope_type: 'tenant', p_scope_id: effectiveOrgId })
         .single();
       if (fieldsErr || !fields || fields.ok !== true) throw new Error(`field catalog failed: ${fieldsErr?.message}`);
 
-      const { data: samplePayload, error: sampleErr } = await user
+      const { data: samplePayload, error: sampleErr } = await aal2User
         .rpc('label_designer_get_sample_payload', { p_shipment_id: shipmentId, p_shipment_box_id: boxId })
         .single();
       if (sampleErr || !samplePayload || samplePayload.ok !== true) {
@@ -182,8 +189,8 @@ describe('Label designer (API E2E)', () => {
       if (!valuePath) throw new Error('sample payload missing a usable tracking value path');
 
       const [{ data: designResp, error: designErr }, { data: ppResp, error: ppErr }] = await Promise.all([
-        user.rpc('label_designer_get_effective_label_design', { p_scope_type: 'tenant', p_scope_id: orgId }).single(),
-        user.rpc('label_designer_get_effective_label_print_profile', { p_scope_type: 'tenant', p_scope_id: orgId }).single(),
+        aal2User.rpc('label_designer_get_effective_label_design', { p_scope_type: 'tenant', p_scope_id: orgId }).single(),
+        aal2User.rpc('label_designer_get_effective_label_print_profile', { p_scope_type: 'tenant', p_scope_id: orgId }).single(),
       ]);
       if (designErr || !designResp || designResp.ok !== true) {
         throw new Error(`effective label_design failed: ${designErr?.message || JSON.stringify(designResp)}`);

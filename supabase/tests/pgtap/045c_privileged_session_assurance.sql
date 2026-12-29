@@ -3,6 +3,11 @@ SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(25);
 
+-- The hosted pgTAP runner connects as postgres. Grant the role only inside
+-- this rollback-scoped fixture so the executor-policy checks can exercise the
+-- same SET ROLE boundary used by PostgREST.
+GRANT ui_rpc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
+
 SELECT ok(
   (SELECT 'pgrst.db_pre_request=request_guard.enforce_privileged_session_v1' = ANY(rolconfig)
    FROM pg_roles
