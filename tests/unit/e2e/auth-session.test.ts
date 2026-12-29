@@ -158,4 +158,28 @@ describe("Supabase E2E bounded transient retries", () => {
     await expect(rpcWithRetry({ rpc } as any, "unit_lookup")).rejects.toBe(error);
     expect(rpc).toHaveBeenCalledTimes(1);
   });
+
+  test("retries the exact JWT clock-skew response and preserves unrelated JWT failures", async () => {
+    const clockSkew = { code: "PGRST303", message: "JWT issued at future", details: null, hint: null };
+    const rpc = jest.fn()
+      .mockResolvedValueOnce({ data: null, error: clockSkew })
+      .mockResolvedValue({ data: { ok: true }, error: null });
+    const result = rpcWithRetry(
+      { rpc } as unknown as Parameters<typeof rpcWithRetry>[0],
+      "unit_lookup",
+    );
+    await jest.runAllTimersAsync();
+    await expect(result).resolves.toEqual({ data: { ok: true }, error: null });
+    expect(rpc).toHaveBeenCalledTimes(2);
+
+    const unrelated = { code: "PGRST303", message: "JWT has expired", details: null, hint: null };
+    const rejected = jest.fn().mockResolvedValue({ data: null, error: unrelated });
+    await expect(
+      rpcWithRetry(
+        { rpc: rejected } as unknown as Parameters<typeof rpcWithRetry>[0],
+        "unit_lookup",
+      ),
+    ).resolves.toEqual({ data: null, error: unrelated });
+    expect(rejected).toHaveBeenCalledTimes(1);
+  });
 });

@@ -549,6 +549,7 @@ test('nightly stack applies the registered public Edge function settings once', 
   const configured = config.match(/^\[functions\.[\w-]+\]\nverify_jwt = false$/gm);
   const expected = integrationFunctionConfig().join('\n').match(/^\[functions\.[\w-]+\]\nverify_jwt = false$/gm);
   expect(configured.sort()).toEqual(expected.sort());
+  expect(config).toContain('PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS = "env(PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS)"');
 });
 
 test('nightly reports fresh-checkout failure without publishing credentials or starting suites', () => {
