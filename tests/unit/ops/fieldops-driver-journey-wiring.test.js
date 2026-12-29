@@ -73,6 +73,21 @@ test('the loader journey settles its policy read before switching roles', () => 
   expect(source.slice(policyRead, roleSwitch)).not.toContain('auth_set_active_role_v1');
 });
 
+test('the loader journey keeps auth and policy responses aligned', () => {
+  const source = read('tests/fieldops-e2e/fieldops-driver-smoke.spec.ts');
+  const loaderCase = source.indexOf("const name = 'loader-load-reload'");
+  const roleSwitch = source.indexOf("page.waitForResponse(rpc('auth_set_active_role_v1'))", loaderCase);
+  const setup = source.slice(loaderCase, roleSwitch);
+  const tupleStart = setup.indexOf('const [navigation, loaderPolicy, auth] = await Promise.all([');
+  const tuple = setup.slice(tupleStart, setup.indexOf(']);', tupleStart));
+
+  expect(tupleStart).toBeGreaterThanOrEqual(0);
+  expect(tuple.indexOf("page.waitForResponse(rpc('ui_navigation_v1'))")).toBeLessThan(tuple.indexOf('loaderPolicyResponse'));
+  expect(tuple.indexOf('loaderPolicyResponse')).toBeLessThan(tuple.indexOf('submitFixturePassword(page, loader)'));
+  expect(setup).toContain('const { access_token: loaderToken } = await auth.json();');
+  expect(setup).toContain('expect.stringMatching(/\\S+/)');
+});
+
 test('the signed-in workflow selects both shipment specs and their evidence helpers', () => {
   const { jobs } = parse(read('.github/workflows/main.yml'));
   const shipment = jobs['signed-in-browser'].steps.find(step => step.id === 'shipments');
