@@ -343,7 +343,9 @@ async function finish() {
     const { collectTimingFiles } = require('../../config/lint/test-timing.cjs');
     const { lintTimingFiles } = await import('../../config/lint/eslint-test-timing.mjs');
     const { candidates, violations: sleeps } = collectTimingFiles(repoRoot);
-    const diagnostics = await lintTimingFiles(repoRoot, candidates);
+    const diagnostics = await lintTimingFiles(repoRoot, candidates, {
+      cache: !process.env.CI,
+    });
     if (diagnostics || sleeps.length) {
       console.error([...sleeps, diagnostics].filter(Boolean).join('\n'));
       process.exitCode = 1;

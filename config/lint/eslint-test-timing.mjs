@@ -1,4 +1,5 @@
 import { ESLint } from 'eslint';
+import path from 'node:path';
 import tseslint from 'typescript-eslint';
 import { helperName } from './test-timing.cjs';
 
@@ -155,17 +156,33 @@ export function requireTimingReasons(results, strictResults) {
   return results;
 }
 
-export function createTimingLinters(cwd) {
-  const options = { cwd, overrideConfigFile: 'config/lint/eslint-test-timing.mjs' };
+export function timingLintOptions(cwd, { cache = false, strict = false } = {}) {
+  const cacheRoot = path.join(cwd, '.cache');
   return {
-    normal: new ESLint(options),
-    strict: new ESLint({ ...options, allowInlineConfig: false }),
+    cwd,
+    overrideConfigFile: 'config/lint/eslint-test-timing.mjs',
+    ...(cache ? {
+      cache: true,
+      cacheLocation: path.join(
+        cacheRoot,
+        `eslint-test-timing-${strict ? 'strict' : 'normal'}`,
+      ),
+      cacheStrategy: 'content',
+    } : {}),
+    ...(strict ? { allowInlineConfig: false } : {}),
   };
 }
 
-export async function lintTimingFiles(cwd, files) {
+export function createTimingLinters(cwd, { cache = false } = {}) {
+  return {
+    normal: new ESLint(timingLintOptions(cwd, { cache })),
+    strict: new ESLint(timingLintOptions(cwd, { cache, strict: true })),
+  };
+}
+
+export async function lintTimingFiles(cwd, files, options = {}) {
   if (!files.length) return '';
-  const { normal, strict } = createTimingLinters(cwd);
+  const { normal, strict } = createTimingLinters(cwd, options);
   const [normalResults, strictResults] = await Promise.all([
     normal.lintFiles(files),
     strict.lintFiles(files),
