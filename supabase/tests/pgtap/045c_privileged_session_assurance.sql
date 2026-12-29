@@ -69,13 +69,13 @@ BEGIN
     3, 'sensitive table policies are restrictive and apply to authenticated sessions'
   );
 
+  RETURN NEXT ok((SELECT enabled FROM public.feature_flags WHERE name = 'privileged_session_assurance'
+    AND scope_type = 'global' AND scope_id IS NULL), 'privileged assurance is enabled by default');
   SET LOCAL ROLE authenticated;
   v_claims := jsonb_build_object('sub', v_finance, 'role', 'authenticated');
   PERFORM set_config('request.jwt.claim.sub', v_finance::text, true);
   PERFORM set_config('request.jwt.claims', v_claims::text, true);
   RETURN NEXT ok(public.user_has_permission_v1('finance.read'), 'fixture has the finance role');
-  RETURN NEXT ok((SELECT enabled FROM public.feature_flags WHERE name = 'privileged_session_assurance'
-    AND scope_type = 'global' AND scope_id IS NULL), 'privileged assurance is enabled by default');
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'finance session is denied before authenticator verification');
   RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,

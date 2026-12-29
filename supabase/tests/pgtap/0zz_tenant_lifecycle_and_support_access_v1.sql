@@ -195,6 +195,7 @@ BEGIN
   RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/resolve_tabular_import_policy_v1'), 'uploads no import file: that function asks this first');
   RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/does_not_exist'), 'and calls nothing unknown');
   PERFORM set_config('request.method', 'POST', true), set_config('request.path', '/rpc/ui_execute_command_v1', true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', staff, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'support_access_view_only', 'the request guard enforces it');
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'users without a session are not affected');

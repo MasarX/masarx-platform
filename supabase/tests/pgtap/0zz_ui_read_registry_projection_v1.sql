@@ -227,7 +227,7 @@ BEGIN
   END LOOP;
 
   PERFORM set_config('request.jwt.claim.sub',v_platform::TEXT,TRUE);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_platform,'role','authenticated')::TEXT,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_platform,'role','authenticated','aal','aal2')::TEXT,TRUE);
   FOR v_case IN SELECT * FROM (VALUES
     ('provider_auth_configs',v_config,ARRAY['credentials','credentials_vault_id']),
     ('provider_auth_configs',v_legacy,ARRAY['credentials','credentials_vault_id']),

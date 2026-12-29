@@ -206,7 +206,7 @@ BEGIN
   ON CONFLICT DO NOTHING;
 
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
-  PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_user::text, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
   RETURN NEXT is(
@@ -216,7 +216,7 @@ BEGIN
   );
 
   PERFORM set_config('request.jwt.claim.sub', v_user2::text, true);
-  PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_user2::text, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
   RETURN NEXT is(
