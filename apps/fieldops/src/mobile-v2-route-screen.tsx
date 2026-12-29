@@ -10,8 +10,10 @@
 import * as React from "react";
 import {
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text as NativeText,
   View,
   type StyleProp,
@@ -203,154 +205,174 @@ const StopRow = React.memo(function StopRow(props: {
   const isDone = stop.status === "done";
   const isLate = stop.status === "sla" || stop.status === "failed";
   const statusMeta = STATUS_META[stop.status];
+  const stopA11y = formatFieldOpsTemplate(
+    strings.route.stopA11y,
+    {
+      seq: formatMobileV2Number(stop.seq, props.locale),
+      customer: stop.customer,
+    },
+    props.locale,
+  );
+  const rowStyle: ViewStyle = {
+    minHeight: compact ? 48 : 56,
+    backgroundColor: isCurrent ? t.accentSoft : undefined,
+    paddingStart: 11,
+    paddingEnd: MOBILE_V2_SPACING["3xl"],
+    paddingVertical: compact
+      ? MOBILE_V2_SPACING.lg
+      : MOBILE_V2_SPACING["2xl"],
+    borderStartWidth: 3,
+    borderStartColor: isCurrent
+      ? t.accent
+      : isLate
+        ? t.danger
+        : "transparent",
+    justifyContent: "center",
+  };
+  const rowContent = (
+    <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
+      <Text
+        style={{
+          minWidth: 22,
+          textAlign: "center",
+          fontSize: compact ? 15 : 17,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+          fontFamily: MOBILE_V2_FONT_MONO,
+          color: isDone ? t.mutedSoft : t.ink,
+        }}
+      >
+        {formatMobileV2Number(stop.seq, props.locale, {
+          minimumIntegerDigits: 2,
+        })}
+      </Text>
+      <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
+        <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
+          <Text
+            style={{
+              fontSize: 15,
+              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+              color: t.ink,
+              fontFamily: MOBILE_V2_FONT_SANS,
+              flex: 1,
+              minWidth: 0,
+            }}
+            numberOfLines={1}
+          >
+            {stop.customer}
+          </Text>
+          <Text
+            style={{
+              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+              color: t.ink,
+              fontFamily: MOBILE_V2_FONT_MONO,
+            }}
+          >
+            {stop.sla}
+          </Text>
+        </FxRow>
+        {!compact ? (
+          <Text
+            style={{
+              fontSize: MOBILE_V2_TYPE_SIZES.body,
+              color: t.muted,
+              fontFamily: MOBILE_V2_FONT_SANS,
+            }}
+            numberOfLines={1}
+          >
+            {stop.address}
+          </Text>
+        ) : null}
+        {!compact ? (
+          <FxRow
+            gap={MOBILE_V2_SPACING.md}
+            wrap
+            style={{ marginTop: MOBILE_V2_SPACING.xs }}
+          >
+            {/* A stop still to do is the plain case, so it carries no status chip. */}
+            {stop.status !== "pending" ? (
+              <FxChip theme={t} tone={statusMeta.tone} icon={statusMeta.icon}>
+                {strings.taskViews[statusMeta.labelKey]}
+              </FxChip>
+            ) : null}
+            {stop.cod > 0 ? (
+              <FxChip
+                theme={t}
+                tone={
+                  isDone
+                    ? "neutral"
+                    : codCurrency === null
+                      ? "warning"
+                      : "accent"
+                }
+                icon="cash"
+                mono
+              >
+                {codCurrency === null
+                  ? formatMobileV2UnrecordedCod(stop.cod, props.locale)
+                  : formatMobileV2CurrencyCompact(stop.cod, codCurrency, {
+                      grouped: false,
+                      locale: props.locale,
+                      exact: true,
+                    })}
+              </FxChip>
+            ) : null}
+            {stop.fragile ? (
+              <FxChip theme={t} icon="package">
+                {strings.route.fragile}
+              </FxChip>
+            ) : null}
+            {stop.attempts > 1 ? (
+              <FxChip theme={t}>
+                {strings.route.attempt.replace(
+                  "{count}",
+                  formatMobileV2Number(stop.attempts, props.locale),
+                )}
+              </FxChip>
+            ) : null}
+          </FxRow>
+        ) : null}
+        {stop.cod > 0 && codCurrency === null ? (
+          <Text
+            style={{
+              color: t.ink,
+              fontSize: MOBILE_V2_TYPE_SIZES.body,
+              marginTop: MOBILE_V2_SPACING.sm,
+            }}
+          >
+            {compact
+              ? formatMobileV2UnrecordedCod(stop.cod, props.locale) + " · "
+              : null}
+            {strings.pod.currencyRecovery}
+          </Text>
+        ) : null}
+      </View>
+      <FxIcon name="chevron-right" size={16} color={t.muted} />
+    </FxRow>
+  );
+  if (typeof Platform !== "undefined" && Platform?.OS === "web") {
+    return (
+      <View style={[rowStyle, { position: "relative" }]}>
+        <View pointerEvents={props.onPress !== undefined ? "none" : "auto"}>{rowContent}</View>
+        {props.onPress !== undefined ? (
+          <Pressable
+            onPress={props.onPress}
+            accessibilityRole="button"
+            accessibilityLabel={stopA11y}
+            style={StyleSheet.absoluteFillObject}
+          />
+        ) : null}
+      </View>
+    );
+  }
   return (
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={formatFieldOpsTemplate(
-        strings.route.stopA11y,
-        {
-          seq: formatMobileV2Number(stop.seq, props.locale),
-          customer: stop.customer,
-        },
-        props.locale,
-      )}
-      style={{
-        minHeight: compact ? 48 : 56,
-        backgroundColor: isCurrent ? t.accentSoft : undefined,
-        paddingStart: 11,
-        paddingEnd: MOBILE_V2_SPACING["3xl"],
-        paddingVertical: compact
-          ? MOBILE_V2_SPACING.lg
-          : MOBILE_V2_SPACING["2xl"],
-        borderStartWidth: 3,
-        borderStartColor: isCurrent
-          ? t.accent
-          : isLate
-            ? t.danger
-            : "transparent",
-        justifyContent: "center",
-      }}
+      accessibilityLabel={stopA11y}
+      style={rowStyle}
     >
-      <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
-        <Text
-          style={{
-            minWidth: 22,
-            textAlign: "center",
-            fontSize: compact ? 15 : 17,
-            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-            fontFamily: MOBILE_V2_FONT_MONO,
-            color: isDone ? t.mutedSoft : t.ink,
-          }}
-        >
-          {formatMobileV2Number(stop.seq, props.locale, {
-            minimumIntegerDigits: 2,
-          })}
-        </Text>
-        <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
-          <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
-            <Text
-              style={{
-                fontSize: 15,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                color: t.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                flex: 1,
-                minWidth: 0,
-              }}
-              numberOfLines={1}
-            >
-              {stop.customer}
-            </Text>
-            <Text
-              style={{
-                fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                color: t.ink,
-                fontFamily: MOBILE_V2_FONT_MONO,
-              }}
-            >
-              {stop.sla}
-            </Text>
-          </FxRow>
-          {!compact ? (
-            <Text
-              style={{
-                fontSize: MOBILE_V2_TYPE_SIZES.body,
-                color: t.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-              numberOfLines={1}
-            >
-              {stop.address}
-            </Text>
-          ) : null}
-          {!compact ? (
-            <FxRow
-              gap={MOBILE_V2_SPACING.md}
-              wrap
-              style={{ marginTop: MOBILE_V2_SPACING.xs }}
-            >
-              {/* A stop still to do is the plain case, so it carries no status chip. */}
-              {stop.status !== "pending" ? (
-                <FxChip theme={t} tone={statusMeta.tone} icon={statusMeta.icon}>
-                  {strings.taskViews[statusMeta.labelKey]}
-                </FxChip>
-              ) : null}
-              {stop.cod > 0 ? (
-                <FxChip
-                  theme={t}
-                  tone={
-                    isDone
-                      ? "neutral"
-                      : codCurrency === null
-                        ? "warning"
-                        : "accent"
-                  }
-                  icon="cash"
-                  mono
-                >
-                  {codCurrency === null
-                    ? formatMobileV2UnrecordedCod(stop.cod, props.locale)
-                    : formatMobileV2CurrencyCompact(stop.cod, codCurrency, {
-                        grouped: false,
-                        locale: props.locale,
-                        exact: true,
-                      })}
-                </FxChip>
-              ) : null}
-              {stop.fragile ? (
-                <FxChip theme={t} icon="package">
-                  {strings.route.fragile}
-                </FxChip>
-              ) : null}
-              {stop.attempts > 1 ? (
-                <FxChip theme={t}>
-                  {strings.route.attempt.replace(
-                    "{count}",
-                    formatMobileV2Number(stop.attempts, props.locale),
-                  )}
-                </FxChip>
-              ) : null}
-            </FxRow>
-          ) : null}
-          {stop.cod > 0 && codCurrency === null ? (
-            <Text
-              style={{
-                color: t.ink,
-                fontSize: MOBILE_V2_TYPE_SIZES.body,
-                marginTop: MOBILE_V2_SPACING.sm,
-              }}
-            >
-              {compact
-                ? formatMobileV2UnrecordedCod(stop.cod, props.locale) + " · "
-                : null}
-              {strings.pod.currencyRecovery}
-            </Text>
-          ) : null}
-        </View>
-        <FxIcon name="chevron-right" size={16} color={t.muted} />
-      </FxRow>
+      {rowContent}
     </Pressable>
   );
 });
@@ -463,7 +485,6 @@ function RouteManifestStrip(props: {
             !summary.readyForDeparture
           }
           onPress={props.onConfirmDeparture}
-          accessibilityLabel={s.confirmDepartureA11y}
           testID="mobile-v2-route-confirm-departure"
         >
           {summary.departed
@@ -518,54 +539,60 @@ export function MobileV2RouteScreen(
         }}
         style={{ marginHorizontal: -MOBILE_V2_SPACING["4xl"], flexGrow: 0 }}
       >
-        <FxChipButton
-          theme={theme}
-          icon="sliders"
-          label={
+        {(() => {
+          const filterLabel =
             filterCount > 0
               ? s.filtersCount.replace(
                   "{count}",
                   formatMobileV2Number(filterCount, props.locale),
                 )
-              : strings.tasksScreen.filters
-          }
-          active={filterCount > 0}
-          onPress={props.onOpenFilters}
-          accessibilityLabel={s.openFilters}
-        />
-        <FxChipButton
-          theme={theme}
-          icon="layers"
-          label={props.groupLabel}
-          onPress={props.onOpenGroup}
-          accessibilityLabel={s.groupBy}
-        />
-        <FxChipButton
-          theme={theme}
-          icon="chevron-down"
-          label={props.sortLabel}
-          onPress={props.onOpenSort}
-          accessibilityLabel={s.sortBy}
-        />
-        <FxChipButton
-          theme={theme}
-          icon={compact ? "plus" : "minus"}
-          label={compact ? s.densityCompact : s.densityComfy}
-          onPress={props.onToggleDensity}
-          accessibilityLabel={
-            compact ? s.densityCurrentCompact : s.densityCurrentComfy
-          }
-        />
-        {dirty ? (
-          <FxChipButton
-            theme={theme}
-            icon="star"
-            label={s.saveView}
-            tone="accent"
-            onPress={props.onSaveView}
-            accessibilityLabel={s.saveViewA11y}
-          />
-        ) : null}
+              : strings.tasksScreen.filters;
+          return (
+            <>
+              <FxChipButton
+                theme={theme}
+                icon="sliders"
+                label={filterLabel}
+                active={filterCount > 0}
+                onPress={props.onOpenFilters}
+                accessibilityLabel={`${filterLabel} — ${s.openFilters}`}
+              />
+              <FxChipButton
+                theme={theme}
+                icon="layers"
+                label={props.groupLabel}
+                onPress={props.onOpenGroup}
+                accessibilityLabel={`${props.groupLabel} — ${s.groupBy}`}
+              />
+              <FxChipButton
+                theme={theme}
+                icon="chevron-down"
+                label={props.sortLabel}
+                onPress={props.onOpenSort}
+                accessibilityLabel={`${props.sortLabel} — ${s.sortBy}`}
+              />
+              <FxChipButton
+                theme={theme}
+                icon={compact ? "plus" : "minus"}
+                label={compact ? s.densityCompact : s.densityComfy}
+                onPress={props.onToggleDensity}
+                accessibilityLabel={
+                  compact ? s.densityCurrentCompact : s.densityCurrentComfy
+                }
+              />
+              {dirty ? (
+                <FxChipButton
+                  theme={theme}
+                  icon="star"
+                  label={s.saveView}
+                  tone="accent"
+                  onPress={props.onSaveView}
+                  accessibilityLabel={`${s.saveView} — ${s.saveViewA11y}`}
+                />
+              ) : null}
+            </>
+          );
+        })()}
       </ScrollView>
     </View>
   );

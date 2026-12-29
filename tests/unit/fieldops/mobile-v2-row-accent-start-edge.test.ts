@@ -86,9 +86,11 @@ function routeCurrentStop(locale: Locale): HTMLElement {
       groupLabel: "Group",
       filterCount: 0,
       dirty: false,
+      onSelectStop: () => undefined,
     }),
   );
-  return within(container).getByLabelText("Stop 1, Customer 101");
+  // The stretched-action button sits inside the stop row that owns the 3px start-edge accent.
+  return within(container).getByRole("button", { name: "Stop 1, Customer 101" }).parentElement!;
 }
 
 function urgentTaskRow(locale: Locale): HTMLElement {
@@ -134,9 +136,9 @@ function supervisorSelectedRow(locale: Locale): HTMLElement {
       forceLayout: "split",
     }),
   );
-  // The queue row comes before any detail content in document order.
-  const [row] = within(container).getAllByRole("button");
-  return row!;
+  // The active queue button uses aria-current="true" and wraps the HkRow carrying the 3px start-edge accent.
+  const button = within(container).getByRole("button", { current: true });
+  return button.firstElementChild as HTMLElement;
 }
 
 const ROWS = [

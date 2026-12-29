@@ -1044,7 +1044,7 @@ export const EN_STRINGS = {
     toggleConnectivityA11y: "Toggle connectivity — currently {status}",
     connectivityStatusA11y: "Connection: {status}",
     flushNow: "Try now",
-    flushNowA11y: "Send saved changes now",
+    flushNowA11y: "Try now — send saved changes",
     empty: "Nothing is waiting to send.",
     emptyTitle: "All sent",
     emptyDescription: "Actions you take offline appear here until synced.",

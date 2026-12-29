@@ -62,6 +62,133 @@ export interface MobileV2NavigationContext {
 
 const ICON_NAME_SET = new Set<string>(MOBILE_V2_ICON_NAMES as ReadonlyArray<string>);
 
+/** Known icon-name aliases supplied by older or external navigation payloads. */
+const ICON_NAME_ALIASES: Readonly<Record<string, MobileV2IconName>> = Object.freeze({
+  activity: "sliders",
+  barcode: "scan",
+  clipboard: "list",
+  compass: "navigate",
+  diagnostics: "wrench",
+  home: "list",
+  location: "pin",
+  "map-pin": "pin",
+  outbox: "cloud-up",
+  settlements: "cash",
+  tool: "wrench",
+  wallet: "cash",
+});
+
+/**
+ * Default icon fallback per canonical mobile navigation item id so legacy
+ * `ui_navigation.apps.mobile` items that omit `icon` (e.g. tools, marketplace,
+ * self-KYC) still render crisp, meaningful glyphs in the drawer and bottom bar.
+ */
+const DEFAULT_NAV_ICONS_BY_ID: Readonly<Record<string, MobileV2IconName>> = Object.freeze({
+  "mobile-tasks": "list",
+  "mobile-outbox": "cloud-up",
+  "mobile-scan": "scan",
+  "mobile-loader-scan": "scan",
+  "mobile-location": "pin",
+  "mobile-diagnostics": "wrench",
+  "mobile-more": "settings",
+  "mobile-route": "route",
+  "mobile-settlements": "cash",
+  "mobile-today": "calendar",
+  "mobile-loader-today": "package",
+  "mobile-rider-today": "bike",
+  "mobile-supervisor-today": "shield",
+  "mobile-pickups": "box",
+  "mobile-trips": "truck",
+  "mobile-sortation": "split",
+  "mobile-lookup": "search",
+  "mobile-returns": "package",
+  "mobile-hub-pickup": "user",
+  "mobile-hold": "alert",
+  "mobile-cash-drop": "cash",
+  "mobile-cod-ledger": "cash",
+  "mobile-wallet": "cash",
+  "mobile-eor": "flag",
+  "mobile-trip-nav": "navigate",
+  "mobile-kyc-id": "id",
+  "mobile-kyc-vehicle": "doc",
+  "mobile-kyc-vehicle-photos": "camera",
+  "mobile-cleaning": "check-double",
+  "mobile-pre-shift": "shield",
+  "mobile-self-kyc": "id",
+  "mobile-inbox": "bell",
+  "mobile-profile": "user",
+  "mobile-settings": "settings",
+  "mobile-marketplace-availability": "calendar",
+  "mobile-marketplace-available": "layers",
+  "mobile-marketplace-offers": "doc",
+  "mobile-marketplace-awards": "star",
+  "mobile-marketplace-contracts": "shield",
+  "mobile-marketplace-work-packages": "package",
+});
+
+const DEFAULT_NAV_ICONS_BY_HREF: Readonly<Record<string, MobileV2IconName>> = Object.freeze({
+  "/mobile/outbox": "cloud-up",
+  "/mobile/scan": "scan",
+  "/mobile/location": "pin",
+  "/mobile/diagnostics": "wrench",
+  "/mobile/more": "settings",
+  "/mobile/route": "route",
+  "/mobile/settlements": "cash",
+  "/mobile/tasks": "list",
+  "/mobile/today": "calendar",
+  "/mobile/loader-today": "package",
+  "/mobile/rider-today": "bike",
+  "/mobile/supervisor-today": "shield",
+  "/mobile/pickups": "box",
+  "/mobile/trips": "truck",
+  "/mobile/sortation": "split",
+  "/mobile/lookup": "search",
+  "/mobile/returns": "package",
+  "/mobile/hub-pickup": "user",
+  "/mobile/hold": "alert",
+  "/mobile/cash-drop": "cash",
+  "/mobile/cod-ledger": "cash",
+  "/mobile/wallet": "cash",
+  "/mobile/eor": "flag",
+  "/mobile/trip-nav": "navigate",
+  "/mobile/kyc-id": "id",
+  "/mobile/kyc-vehicle": "doc",
+  "/mobile/kyc-vehicle-photos": "camera",
+  "/mobile/cleaning": "check-double",
+  "/mobile/pre-shift": "shield",
+  "/resources/driver_self_kyc": "id",
+  "/mobile/resources/marketplace_availability_windows": "calendar",
+  "/mobile/resources/marketplace_requests": "layers",
+  "/mobile/resources/marketplace_offers": "doc",
+  "/mobile/resources/marketplace_awards": "star",
+  "/mobile/resources/marketplace_contracts": "shield",
+  "/mobile/resources/marketplace_work_packages": "package",
+});
+
+function resolveKnownDefaultIcon(id: string, href: string): MobileV2IconName | null {
+  const byId = Object.hasOwn(DEFAULT_NAV_ICONS_BY_ID, id) ? DEFAULT_NAV_ICONS_BY_ID[id] : undefined;
+  if (byId !== undefined) return byId;
+  const normalizedHref = href.split("?")[0]?.replace(/\/+$/, "") ?? "";
+  const byHref = Object.hasOwn(DEFAULT_NAV_ICONS_BY_HREF, normalizedHref)
+    ? DEFAULT_NAV_ICONS_BY_HREF[normalizedHref]
+    : undefined;
+  if (byHref !== undefined) return byHref;
+  if (id.startsWith("mobile-marketplace-") || normalizedHref.includes("/marketplace_")) {
+    return "layers";
+  }
+  return null;
+}
+
+/**
+ * Resolve a guaranteed icon for rendering any navigation item in the drawer or
+ * bottom tab bar, falling back through explicit icon -> known route map -> "layers".
+ */
+export function resolveMobileV2NavigationIcon(
+  item: Pick<MobileV2NavigationItem, "id" | "href" | "icon">,
+): MobileV2IconName {
+  return item.icon ?? resolveKnownDefaultIcon(item.id, item.href) ?? "layers";
+}
+
 function parseString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -81,7 +208,11 @@ function parseStringArray(value: unknown): ReadonlyArray<string> | null {
 
 function parseIcon(value: unknown): MobileV2IconName | null {
   if (typeof value !== "string") return null;
-  return ICON_NAME_SET.has(value) ? (value as MobileV2IconName) : null;
+  const trimmed = value.trim();
+  if (ICON_NAME_SET.has(trimmed)) return trimmed as MobileV2IconName;
+  const normalized = trimmed.toLowerCase();
+  if (ICON_NAME_SET.has(normalized)) return normalized as MobileV2IconName;
+  return Object.hasOwn(ICON_NAME_ALIASES, normalized) ? ICON_NAME_ALIASES[normalized]! : null;
 }
 
 function parseBool(value: unknown): boolean {
@@ -117,7 +248,7 @@ export function parseMobileV2NavigationItem(value: unknown): MobileV2NavigationI
     labelAr: parseString(record.label_ar),
     href,
     capability,
-    icon: parseIcon(record.icon),
+    icon: parseIcon(record.icon) ?? resolveKnownDefaultIcon(id, href),
     defaultHome: parseBool(record.default_home),
     roles: parseStringArray(record.roles),
     disabledReason: record.disabled_reason ?? null,

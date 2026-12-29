@@ -2,7 +2,7 @@
 // how many parcels are collected.
 
 import * as React from "react";
-import { Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import {
   formatFieldOpsTemplate,
@@ -23,6 +23,7 @@ import {
 } from "./mobile-v2-hub-kit";
 import { FxIcon } from "./mobile-v2-icon";
 import {
+  formatMobileV2HeaderCode,
   formatMobileV2ParcelCount,
   formatMobileV2WallClock,
 } from "./mobile-v2-ops-helpers";
@@ -96,6 +97,23 @@ export function formatMobileV2PickupWindow(
   );
 }
 
+/**
+ * Resolve the primary human-readable pickup reference for card display.
+ * Prefers a non-UUID pickup/tracking code (`wb`) whenever `id` is a raw
+ * 36-char route-stop UUID, falling back to a short `PU-XXXXXX` prefix if no
+ * human-readable code is present.
+ */
+export function resolveMobileV2PickupDisplayRef(
+  pickup: Pick<MobileV2Pickup, "id" | "wb">,
+): string {
+  const cleanedId = pickup.id.trim().replace(/^pickup:/i, "");
+  const nonUuidId = formatMobileV2HeaderCode(cleanedId);
+  if (nonUuidId !== "") return nonUuidId;
+  const nonUuidWb = formatMobileV2HeaderCode(pickup.wb);
+  if (nonUuidWb !== "") return nonUuidWb;
+  return formatMobileV2HeaderCode(cleanedId, "PU") || pickup.wb.trim() || cleanedId;
+}
+
 function countTone(p: MobileV2Pickup): FxChipTone {
   if (p.status === "completed") return "success";
   if (p.status === "failed") return "danger";
@@ -122,105 +140,123 @@ const PickupCard = React.memo(function PickupCard({
     pickup.expectedQty > 0
       ? Math.round((pickup.picked / pickup.expectedQty) * 100)
       : 0;
+  const displayRef = resolveMobileV2PickupDisplayRef(pickup);
+  const pickupA11y = fill(copy.openPickupA11y, {
+    id: displayRef,
+    merchant: pickup.merchant,
+  });
+  const card = (
+    <HkCard theme={theme} accent={first} padding={0} style={{ rowGap: 0 }}>
+      <View style={{ padding: 14, rowGap: 8 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            columnGap: 8,
+          }}
+        >
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              columnGap: 8,
+              rowGap: 4,
+            }}
+          >
+            <FxLtrText style={text.code}>{displayRef}</FxLtrText>
+            {pickup.priority === "high" ? (
+              <FxChip theme={theme} tone="warning" icon="flame" dense>
+                {copy.priorityBadge}
+              </FxChip>
+            ) : null}
+            {pickup.sealRequired ? (
+              <FxChip theme={theme} tone="neutral" icon="shield" dense>
+                {copy.sealBadge}
+              </FxChip>
+            ) : null}
+          </View>
+          <FxChip theme={theme} tone={countTone(pickup)} dense mono dir="ltr">
+            {`${num(pickup.picked)}/${num(pickup.expectedQty)}`}
+          </FxChip>
+        </View>
+        <View style={{ rowGap: 3, alignItems: "flex-start" }}>
+          <Text style={text.heading}>{pickup.merchant}</Text>
+          <Text style={text.sub}>
+            {pickup.address === "" ? pickup.area : pickup.address}
+          </Text>
+        </View>
+        {pickup.status === "pending" && pct > 0 ? (
+          <HkBar theme={theme} pct={pct} />
+        ) : null}
+      </View>
+      <View
+        style={{
+          paddingHorizontal: 14,
+          paddingVertical: 10,
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          columnGap: 12,
+          rowGap: 4,
+          backgroundColor: theme.surfaceAlt,
+          borderTopWidth: 1,
+          borderTopColor: theme.border,
+        }}
+      >
+        {pickup.window.trim() === "" ? null : (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              columnGap: 6,
+            }}
+          >
+            <FxIcon name="clock" size={14} color={theme.muted} />
+            <Text style={{ ...text.title, fontSize: 13 }}>
+              {formatMobileV2PickupWindow(pickup.window, locale)}
+            </Text>
+          </View>
+        )}
+        {pickup.status === "completed" ? (
+          <FxChip theme={theme} tone="success" icon="check" dense>
+            {copy.statusPickedUp}
+          </FxChip>
+        ) : pickup.status === "failed" ? (
+          <FxChip theme={theme} tone="danger" icon="alert" dense>
+            {copy.statusFailed}
+          </FxChip>
+        ) : pickup.instructions !== undefined ? (
+          <Text style={{ ...text.sub, flexShrink: 1 }}>
+            {pickup.instructions}
+          </Text>
+        ) : null}
+      </View>
+    </HkCard>
+  );
+  if (typeof Platform !== "undefined" && Platform?.OS === "web") {
+    return (
+      <View style={{ position: "relative" }}>
+        <View pointerEvents="none">{card}</View>
+        <Pressable
+          onPress={onOpen}
+          accessibilityRole="button"
+          accessibilityLabel={pickupA11y}
+          style={StyleSheet.absoluteFillObject}
+        />
+      </View>
+    );
+  }
   return (
     <Pressable
       onPress={onOpen}
       accessibilityRole="button"
-      accessibilityLabel={fill(copy.openPickupA11y, {
-        id: pickup.id,
-        merchant: pickup.merchant,
-      })}
+      accessibilityLabel={pickupA11y}
     >
-      <HkCard theme={theme} accent={first} padding={0} style={{ rowGap: 0 }}>
-        <View style={{ padding: 14, rowGap: 8 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "flex-start",
-              justifyContent: "space-between",
-              columnGap: 8,
-            }}
-          >
-            <View
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                flexWrap: "wrap",
-                alignItems: "center",
-                columnGap: 8,
-                rowGap: 4,
-              }}
-            >
-              <FxLtrText style={text.code}>{pickup.id}</FxLtrText>
-              {pickup.priority === "high" ? (
-                <FxChip theme={theme} tone="warning" icon="flame" dense>
-                  {copy.priorityBadge}
-                </FxChip>
-              ) : null}
-              {pickup.sealRequired ? (
-                <FxChip theme={theme} tone="neutral" icon="shield" dense>
-                  {copy.sealBadge}
-                </FxChip>
-              ) : null}
-            </View>
-            <FxChip theme={theme} tone={countTone(pickup)} dense mono dir="ltr">
-              {`${num(pickup.picked)}/${num(pickup.expectedQty)}`}
-            </FxChip>
-          </View>
-          <View style={{ rowGap: 3, alignItems: "flex-start" }}>
-            <Text style={text.heading}>{pickup.merchant}</Text>
-            <Text style={text.sub}>
-              {pickup.address === "" ? pickup.area : pickup.address}
-            </Text>
-          </View>
-          {pickup.status === "pending" && pct > 0 ? (
-            <HkBar theme={theme} pct={pct} />
-          ) : null}
-        </View>
-        <View
-          style={{
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            columnGap: 12,
-            rowGap: 4,
-            backgroundColor: theme.surfaceAlt,
-            borderTopWidth: 1,
-            borderTopColor: theme.border,
-          }}
-        >
-          {pickup.window.trim() === "" ? null : (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                columnGap: 6,
-              }}
-            >
-              <FxIcon name="clock" size={14} color={theme.muted} />
-              <Text style={{ ...text.title, fontSize: 13 }}>
-                {formatMobileV2PickupWindow(pickup.window, locale)}
-              </Text>
-            </View>
-          )}
-          {pickup.status === "completed" ? (
-            <FxChip theme={theme} tone="success" icon="check" dense>
-              {copy.statusPickedUp}
-            </FxChip>
-          ) : pickup.status === "failed" ? (
-            <FxChip theme={theme} tone="danger" icon="alert" dense>
-              {copy.statusFailed}
-            </FxChip>
-          ) : pickup.instructions !== undefined ? (
-            <Text style={{ ...text.sub, flexShrink: 1 }}>
-              {pickup.instructions}
-            </Text>
-          ) : null}
-        </View>
-      </HkCard>
+      {card}
     </Pressable>
   );
 });
@@ -254,13 +290,16 @@ export function MobileV2PickupsScreen(
     key: MobileV2PickupsTab,
     label: string,
     accessibilityLabel: string,
-  ) => ({
-    key,
-    label: fill(label, { count: num(lists[key].length) }),
-    active: props.tab === key,
-    onPress: () => props.onTabChange(key),
-    accessibilityLabel,
-  });
+  ) => {
+    const renderedLabel = fill(label, { count: num(lists[key].length) });
+    return {
+      key,
+      label: renderedLabel,
+      active: props.tab === key,
+      onPress: () => props.onTabChange(key),
+      accessibilityLabel: `${renderedLabel} — ${accessibilityLabel}`,
+    };
+  };
 
   const listHeader = React.useMemo(
     () => (
@@ -297,7 +336,7 @@ export function MobileV2PickupsScreen(
                     label: copy.mapView,
                     active: false,
                     onPress: props.onOpenMap,
-                    accessibilityLabel: copy.mapViewA11y,
+                    accessibilityLabel: `${copy.mapView} — ${copy.mapViewA11y}`,
                   },
                 ]),
           ]}

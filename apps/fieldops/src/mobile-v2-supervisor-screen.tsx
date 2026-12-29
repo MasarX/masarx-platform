@@ -2,7 +2,7 @@
 // On a wide screen the queue and the request sit side by side.
 
 import * as React from "react";
-import { ScrollView, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 
 import type { FieldOpsStrings } from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
@@ -93,8 +93,7 @@ function QueueRow(props: {
   const { theme, item, copy } = props;
   const meta = KIND_META[item.kind];
   const reviewStatus = item.reviewState ? copy.reviewStates[item.reviewState] : null;
-  const label = copy.rowLabel.replace("{kind}", copy.kinds[item.kind]).replace("{driver}", () => item.driver);
-  return (
+  const rowContent = (
     <HkRow
       theme={theme}
       current={props.selected}
@@ -106,10 +105,17 @@ function QueueRow(props: {
       )}
       right={<Text style={hkText(theme).sub}>{props.age}</Text>}
       chevron={!props.selected}
-      onPress={props.onPress}
-      accessibilityLabel={reviewStatus ? copy.rowStatusLabel.replace("{status}", reviewStatus).replace("{item}", () => label) : label}
-      accessibilityState={{ selected: props.selected }}
     />
+  );
+  if (props.onPress === undefined) return rowContent;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityRole="button"
+      aria-current={props.selected ? "true" : undefined}
+    >
+      {rowContent}
+    </Pressable>
   );
 }
 

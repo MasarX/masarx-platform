@@ -11,6 +11,7 @@
 
 import * as React from "react";
 import {
+  Platform,
   Pressable,
   ScrollView,
   Text as NativeText,
@@ -68,6 +69,10 @@ import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { mapMobileV2TaskToRouteStop } from "./mobile-v2-rpc-hooks";
 
 const Text = createFieldOpsText(NativeText);
+const WEB_TEXT_BREAK =
+  typeof Platform !== "undefined" && Platform?.OS === "web"
+    ? React.createElement("br", { "aria-hidden": true, style: { display: "none" } })
+    : null;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -155,12 +160,28 @@ const TaskRow = React.memo(function TaskRow({ theme, strings, task, locale, time
   const secondLine = joinMobileV2TaskSecondLine(startTime === null ? rowText : { ...rowText, window: null });
   const urgent = task.urgency === "now" && task.tone === "danger";
   const current = task.meta.route_stop_status === "in_progress";
+  const seq = Number(task.meta.sequence_order ?? 0);
+  const seqText = Number.isFinite(seq) && seq > 0 ? formatMobileV2Number(Math.round(seq), locale) : null;
 
+  const isWeb = typeof Platform !== "undefined" && Platform?.OS === "web";
   return (
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={[rowText.title, rowText.code, joinMobileV2TaskSecondLine(rowText), deriveMobileV2TaskMetaLabel(task, locale), strings.taskViews[task.urgency]].filter(Boolean).join(" · ")}
+      accessibilityLabel={
+        isWeb
+          ? undefined
+          : [
+              seqText,
+              rowText.title,
+              rowText.code,
+              secondLine,
+              highPriority ? strings.taskControls.priority : null,
+              metaLabel,
+              startTime,
+              strings.taskViews[task.urgency],
+            ].filter(Boolean).join(" · ")
+      }
       style={{
         minHeight: 56,
         paddingVertical: MOBILE_V2_SPACING["2xl"],
@@ -175,6 +196,7 @@ const TaskRow = React.memo(function TaskRow({ theme, strings, task, locale, time
       testID="mobile-v2-task-row"
     >
       <TaskTile theme={theme} task={task} locale={locale} />
+      {WEB_TEXT_BREAK}
 
       {/* The title and the tracking code stack at every width: side by side,
           the code's natural width left a phone one title character (#1106). */}
@@ -191,42 +213,55 @@ const TaskRow = React.memo(function TaskRow({ theme, strings, task, locale, time
         >
           {rowText.title}
         </Text>
+        {WEB_TEXT_BREAK}
         {rowText.code !== null ? (
-          <Text
-            style={{
-              color: theme.muted,
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              fontFamily: MOBILE_V2_FONT_MONO,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
-              // Codes read left to right in both locales; the box hugs the code at the stack's start edge.
-              writingDirection: "ltr",
-              alignSelf: "flex-start",
-            }}
-            testID="mobile-v2-task-tracking-code"
-          >
-            {rowText.code}
-          </Text>
+          <>
+            <Text
+              style={{
+                color: theme.muted,
+                fontSize: MOBILE_V2_TYPE_SIZES.chip,
+                fontFamily: MOBILE_V2_FONT_MONO,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+                // Codes read left to right in both locales; the box hugs the code at the stack's start edge.
+                writingDirection: "ltr",
+                alignSelf: "flex-start",
+              }}
+              testID="mobile-v2-task-tracking-code"
+            >
+              {rowText.code}
+            </Text>
+            {WEB_TEXT_BREAK}
+          </>
         ) : null}
         {secondLine !== null ? (
-          <Text
-            style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}
-            numberOfLines={2}
-            testID="mobile-v2-task-sub"
-          >
-            {secondLine}
-          </Text>
+          <>
+            <Text
+              style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}
+              numberOfLines={2}
+              testID="mobile-v2-task-sub"
+            >
+              {secondLine}
+            </Text>
+            {WEB_TEXT_BREAK}
+          </>
         ) : null}
         {highPriority || metaLabel !== null ? (
           <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ marginTop: MOBILE_V2_SPACING.xs }}>
             {highPriority ? (
-              <FxChip theme={theme} tone="danger" icon="alert">
-                {strings.taskControls.priority}
-              </FxChip>
+              <>
+                <FxChip theme={theme} tone="danger" icon="alert">
+                  {strings.taskControls.priority}
+                </FxChip>
+                {WEB_TEXT_BREAK}
+              </>
             ) : null}
             {metaLabel !== null ? (
-              <FxChip theme={theme} tone={toneToChipTone(task.tone)}>
-                {metaLabel}
-              </FxChip>
+              <>
+                <FxChip theme={theme} tone={toneToChipTone(task.tone)}>
+                  {metaLabel}
+                </FxChip>
+                {WEB_TEXT_BREAK}
+              </>
             ) : null}
           </FxRow>
         ) : null}
@@ -490,11 +525,12 @@ const TaskCard = React.memo(function TaskCard({ theme, task, locale, timeZone, o
   const startTime = taskStartTime(rowText.window);
   const secondLine = joinMobileV2TaskSecondLine(startTime === null ? rowText : { ...rowText, window: null });
   const current = task.meta.route_stop_status === "in_progress";
+  const isWeb = typeof Platform !== "undefined" && Platform?.OS === "web";
   return (
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={[rowText.title, rowText.code, deriveMobileV2TaskMetaLabel(task, locale)].filter(Boolean).join(" · ")}
+      accessibilityLabel={isWeb ? undefined : [rowText.title, startTime, secondLine, metaLabel, rowText.code].filter(Boolean).join(" · ")}
       style={{
         backgroundColor: theme.surface,
         borderColor: current ? theme.accent : theme.borderStrong,
@@ -517,30 +553,40 @@ const TaskCard = React.memo(function TaskCard({ theme, task, locale, timeZone, o
         >
           {rowText.title}
         </Text>
+        {WEB_TEXT_BREAK}
         {startTime !== null ? (
-          <Text
-            style={{
-              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-              color: theme.ink,
-              fontFamily: MOBILE_V2_FONT_MONO,
-            }}
-          >
-            {startTime}
-          </Text>
+          <>
+            <Text
+              style={{
+                fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                color: theme.ink,
+                fontFamily: MOBILE_V2_FONT_MONO,
+              }}
+            >
+              {startTime}
+            </Text>
+            {WEB_TEXT_BREAK}
+          </>
         ) : null}
       </FxRow>
       {secondLine !== null ? (
-        <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }} numberOfLines={2}>
-          {secondLine}
-        </Text>
+        <>
+          <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }} numberOfLines={2}>
+            {secondLine}
+          </Text>
+          {WEB_TEXT_BREAK}
+        </>
       ) : null}
       {metaLabel !== null || rowText.code !== null ? (
         <FxRow gap={MOBILE_V2_SPACING.md} wrap align="center">
           {metaLabel !== null ? (
-            <FxChip theme={theme} tone={toneToChipTone(task.tone)}>
-              {metaLabel}
-            </FxChip>
+            <>
+              <FxChip theme={theme} tone={toneToChipTone(task.tone)}>
+                {metaLabel}
+              </FxChip>
+              {WEB_TEXT_BREAK}
+            </>
           ) : null}
           {rowText.code !== null ? (
             <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.caption, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
@@ -802,30 +848,39 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
         <ViewModeSegmented theme={theme} strings={strings} active={viewMode} onChange={props.onViewModeChange} />
         {/* The Group chip is list-only: Board and Map own their grouping. */}
         <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
-          <FxChipButton
-            theme={theme}
-            icon="sliders"
-            label={props.filterLabel ?? strings.tasksScreen.filters}
-            active={props.filterActive === true}
-            onPress={props.onFilterPress}
-            accessibilityLabel={strings.tasksScreen.openFilters}
-          />
-          {viewMode === "list" ? (
-            <FxChipButton
-              theme={theme}
-              icon="layers"
-              label={props.groupLabel ?? (grouped ? strings.tasksScreen.grouped : strings.taskControls.group)}
-              onPress={props.onGroupPress}
-              accessibilityLabel={strings.tasksScreen.changeGrouping}
-            />
-          ) : null}
-          <FxChipButton
-            theme={theme}
-            icon="chevron-down"
-            label={props.sortLabel ?? sortModeLabels[sortMode]}
-            onPress={props.onSortPress}
-            accessibilityLabel={strings.tasksScreen.changeSort}
-          />
+          {(() => {
+            const filterChipLabel = props.filterLabel ?? strings.tasksScreen.filters;
+            const groupChipLabel = props.groupLabel ?? (grouped ? strings.tasksScreen.grouped : strings.taskControls.group);
+            const sortChipLabel = props.sortLabel ?? sortModeLabels[sortMode];
+            return (
+              <>
+                <FxChipButton
+                  theme={theme}
+                  icon="sliders"
+                  label={filterChipLabel}
+                  active={props.filterActive === true}
+                  onPress={props.onFilterPress}
+                  accessibilityLabel={`${filterChipLabel} — ${strings.tasksScreen.openFilters}`}
+                />
+                {viewMode === "list" ? (
+                  <FxChipButton
+                    theme={theme}
+                    icon="layers"
+                    label={groupChipLabel}
+                    onPress={props.onGroupPress}
+                    accessibilityLabel={`${groupChipLabel} — ${strings.tasksScreen.changeGrouping}`}
+                  />
+                ) : null}
+                <FxChipButton
+                  theme={theme}
+                  icon="chevron-down"
+                  label={sortChipLabel}
+                  onPress={props.onSortPress}
+                  accessibilityLabel={`${sortChipLabel} — ${strings.tasksScreen.changeSort}`}
+                />
+              </>
+            );
+          })()}
         </FxRow>
       </View>
 
