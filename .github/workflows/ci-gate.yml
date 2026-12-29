@@ -125,7 +125,25 @@ jobs:
           npm run lint:frontend
 
       - name: Typecheck frontend applications
-        run: npm run typecheck:frontend
+        shell: bash
+        run: |
+          set -uo pipefail
+          log_dir="$RUNNER_TEMP/ci-gate-typecheck"
+          mkdir -p "$log_dir"
+          npm --prefix apps/console run typecheck >"$log_dir/console.log" 2>&1 & console_pid=$!
+          npm --prefix apps/portal run typecheck >"$log_dir/portal.log" 2>&1 & portal_pid=$!
+
+          status=0
+          for name_pid in "console:$console_pid" "portal:$portal_pid"; do
+            name="${name_pid%%:*}"
+            pid="${name_pid##*:}"
+            if ! wait "$pid"; then
+              status=1
+            fi
+            printf '\n===== %s =====\n' "$name"
+            cat "$log_dir/$name.log"
+          done
+          exit "$status"
 
       # The unit suites need the same fixtures and isolated environment as the full suite in main.yml.
       - name: Install pinned Deno for the Edge unit suites
