@@ -289,6 +289,14 @@ describe("pickup scan wiring", () => {
     expect(feedback).toMatch(/onPress=\{notice\.onRetry\} disabled=\{notice\.retrying\}/);
   });
 
+  test("keeps the last scan policy during an active-role query transition", () => {
+    // Role changes are part of the policy query key. A rider must retain the
+    // already-resolved tenant policy while the rider-scoped read is pending,
+    // otherwise the pickup continuation becomes disabled between role and
+    // policy readbacks.
+    expect(screen).toMatch(/enabled: isShowcase \|\| roleIsDriver \|\| roleIsLoader \|\| roleIsRider,[\s\S]*?query: \{ placeholderData: \(previous\) => previous \}/);
+  });
+
   test("the pickup write reads back through resolve_fieldops_pickups_v1 and shows its count", () => {
     expect(screen).toMatch(/submitMobileV2PickupParcelScan\(\{\s*args,\s*record: recordStopParcelScanMutation\.mutateAsync,\s*refetchPickups: pickupsRpc\.refetch,/);
     expect(screen).toMatch(/const picked = "picked" in outcome && typeof outcome\.picked === "number" \? outcome\.picked : null;/);
