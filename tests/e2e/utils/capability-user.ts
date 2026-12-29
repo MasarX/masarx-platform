@@ -6,6 +6,25 @@ type CapabilityContext = {
   } | null;
 } | null;
 
+/**
+ * Keep capability probes inside the app's native scope whenever the fixture has one.
+ * Portal fixtures may also contain operator accounts as a compatibility fallback, but
+ * those accounts can authenticate while resolving a different Portal surface. Falling
+ * back is safe only when no app-scoped fixture exists at all.
+ */
+export function resolveCapabilityCandidates<
+  TUser extends { scope_type?: string | null },
+>(params: {
+  users: TUser[];
+  scopeTypes: string[];
+  fallbackUsers?: TUser[];
+}) {
+  const scoped = params.users.filter((user) =>
+    params.scopeTypes.includes(user.scope_type ?? ""),
+  );
+  return scoped.length > 0 ? scoped : params.fallbackUsers ?? [];
+}
+
 const DEFAULT_LOOKUP_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONCURRENT_LOOKUPS = 3;
 

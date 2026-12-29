@@ -1,6 +1,36 @@
-import { resolveUserByCapability } from "../../e2e/utils/capability-user";
+import {
+  resolveCapabilityCandidates,
+  resolveUserByCapability,
+} from "../../e2e/utils/capability-user";
 
 type FixtureUser = { email: string };
+
+describe("resolveCapabilityCandidates", () => {
+  test("does not select an operator fallback when an app-scoped fixture exists", () => {
+    const scoped = { email: "client@example.invalid", scope_type: "client" };
+    const fallback = { email: "operator@example.invalid", scope_type: "tenant" };
+
+    expect(
+      resolveCapabilityCandidates({
+        users: [scoped, fallback],
+        scopeTypes: ["client", "sender"],
+        fallbackUsers: [fallback],
+      }),
+    ).toEqual([scoped]);
+  });
+
+  test("uses a fallback only when no app-scoped fixture exists", () => {
+    const fallback = { email: "operator@example.invalid", scope_type: "tenant" };
+
+    expect(
+      resolveCapabilityCandidates({
+        users: [fallback],
+        scopeTypes: ["client", "sender"],
+        fallbackUsers: [fallback],
+      }),
+    ).toEqual([fallback]);
+  });
+});
 
 describe("resolveUserByCapability", () => {
   test("starts the bounded candidate pool before waiting for the first match", async () => {
