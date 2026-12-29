@@ -8,10 +8,10 @@ const { binding: checkBinding, definitions, frozenContract, inventory, sourceCon
 
 const root = resolve(__dirname, '../../..');
 const read = file => readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n');
-const workflow = parse(read('.github/workflows/dev-executor-plan-diagnostic.yml'));
+const workflow = parse(read('.github/workflows/scheduled-security-health.yml'));
 const preflight = workflow.jobs['recovery-scope'];
 const verdict = workflow.jobs['recovery-result'];
-const job = workflow.jobs['executor-plan'];
+const job = workflow.jobs['dev-diagnostic'];
 const step = job.steps.find(({ run }) => run?.includes('dev-recovery-report.sql'));
 const dispatch = {
   GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
@@ -32,28 +32,27 @@ const names = readdirSync(join(root, 'supabase/migrations'))
 const migration = version => read('supabase/migrations/' + names.find(name => name.startsWith(version + '_')));
 
 test('keeps the existing modes, defaults, deployment restrictions and bounds', () => {
-  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
+  expect(Object.keys(workflow.on)).toEqual(['schedule', 'workflow_dispatch']);
   const inputs = workflow.on.workflow_dispatch.inputs;
-  expect(Object.keys(inputs)).toEqual(['mode', 'probe_run_id', 'probe_run_attempt']);
-  expect(inputs.mode.options).toEqual(['executor-plan', 'find-extent-acl', 'extension-public-acl', 'outbound-wake-readback', 'recovery-report']);
-  expect(inputs.mode.default).toBe('executor-plan');
+  expect(inputs.diagnostic_mode.options).toEqual(['executor-plan', 'find-extent-acl', 'extension-public-acl', 'outbound-wake-readback', 'pending-preconditions', 'recovery-report']);
+  expect(inputs.diagnostic_mode.default).toBe('executor-plan');
   expect(inputs.probe_run_attempt.default).toBe(1);
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(workflow.concurrency).toEqual({ group: 'dev-release', queue: 'max', 'cancel-in-progress': false });
-  expect(job.needs).toBe('recovery-scope');
-  expect(job.if).toContain("github.ref == 'refs/heads/main' && !cancelled() &&");
-  expect(job.if).toContain("inputs.mode == 'recovery-report' && github.run_attempt == '1' && needs.recovery-scope.result == 'success' &&");
+  expect(workflow.concurrency).toEqual({ group: 'scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}', 'cancel-in-progress': false });
+  expect(job.needs).toEqual(['admit', 'recovery-scope']);
+  expect(job.if).toContain("needs.admit.outputs.lane == 'dev-diagnostic' && !cancelled() &&");
+  expect(job.if).toContain("inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1' && needs.recovery-scope.result == 'success' &&");
   expect(job.if).toContain("needs.recovery-scope.outputs.proof == format('absent:{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(job['timeout-minutes']).toBe(5);
   expect(job.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
-  expect(step.env.DEV_RECOVERY_BINDING).toBe("${{ inputs.mode == 'recovery-report' && secrets.DEV_RECOVERY_BINDING || '' }}");
+  expect(step.env.DEV_RECOVERY_BINDING).toBe("${{ inputs.diagnostic_mode == 'recovery-report' && secrets.DEV_RECOVERY_BINDING || '' }}");
   expect(step.run).toContain('node "$recovery" custody 2>/dev/null || unreadable custody');
   expect(step.run.indexOf('node "$recovery" custody')).toBeLessThan(step.run.indexOf('pooler="$('));
   expect(step.run.indexOf('node "$recovery" prepare')).toBeLessThan(step.run.indexOf('pooler="$('));
   expect(step.run).toContain('sha256sum --check --status 2>/dev/null || unreadable ca');
   expect(step.run).toContain('PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8');
-  expect(step.run).toContain('timeout 20s psql -X -w -A -q -t -v ON_ERROR_STOP=1');
+  expect(step.run).toContain('timeout "${READ_TIMEOUT:-20s}" psql -X -w -A -q -t -v ON_ERROR_STOP=1');
   expect(step.run).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout = \'8s\'; SET LOCAL search_path = pg_catalog;');
   expect(step.run).toContain("-c 'ROLLBACK;' -c '\\echo :recovery_report' |");
   expect(step.run).toContain('set -euo pipefail');
@@ -65,15 +64,14 @@ test('only a presence boolean reaches preflight and both consumers take proof di
     RECOVERY_PREFLIGHT_RESULT: '${{ needs.recovery-scope.result }}',
     RECOVERY_SCOPE_PROOF: '${{ needs.recovery-scope.outputs.proof }}',
   };
-  expect(preflight.if).toBe("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && " +
-    "inputs.mode == 'recovery-report' && github.run_attempt == '1'");
+  expect(preflight.if).toBe("needs.admit.outputs.lane == 'dev-diagnostic' && inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1'");
   expect(preflight.outputs).toEqual({ proof: '${{ steps.scope.outputs.proof }}' });
   expect(preflight.steps[0].id).toBe('scope');
   expect(preflight.steps[0].env).toEqual({ FALLBACK_PRESENT: "${{ toJSON(secrets.DEV_RECOVERY_BINDING != '') }}" });
   expect(step.env).toMatchObject(needs);
-  expect(verdict.needs).toEqual(['recovery-scope', 'executor-plan']);
-  expect(verdict.if).toBe("${{ !cancelled() && inputs.mode == 'recovery-report' }}");
-  expect(verdict.steps[0].env).toEqual({ ...needs, DIAGNOSTIC_RESULT: '${{ needs.executor-plan.result }}' });
+  expect(verdict.needs).toEqual(['admit', 'recovery-scope', 'dev-diagnostic']);
+  expect(verdict.if).toBe("${{ !cancelled() && needs.admit.outputs.lane == 'dev-diagnostic' && inputs.operation == 'dev-diagnostic' && inputs.diagnostic_mode == 'recovery-report' }}");
+  expect(verdict.steps[0].env).toEqual({ ...needs, DIAGNOSTIC_RESULT: '${{ needs.dev-diagnostic.result }}' });
   for (const isolated of [preflight, verdict]) {
     expect(isolated.permissions).toEqual({});
     expect(isolated.environment).toBeUndefined();

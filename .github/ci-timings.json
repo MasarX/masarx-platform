@@ -1326,9 +1326,9 @@
           ".github/workflows/main.yml/visual-baselines",
           ".github/workflows/scheduled-security-health.yml/admit",
           ".github/workflows/main.yml/self-hosted-dev",
-          ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
-          ".github/workflows/dev-executor-plan-diagnostic.yml/recovery-result",
-          ".github/workflows/dev-executor-plan-diagnostic.yml/recovery-scope"
+          ".github/workflows/scheduled-security-health.yml/dev-diagnostic",
+          ".github/workflows/scheduled-security-health.yml/recovery-result",
+          ".github/workflows/scheduled-security-health.yml/recovery-scope"
         ]
       },
       {

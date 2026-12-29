@@ -9,22 +9,22 @@ const sqlPath = 'scripts/deploy/dev-outbound-wake-readback.sql';
 const read = file => readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
 test('runs the DEV-only diagnostic in a bounded read-only transaction and validates before publishing', () => {
-  const workflow = yaml.parse(read('.github/workflows/dev-executor-plan-diagnostic.yml'));
-  const job = workflow.jobs['executor-plan'];
+  const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
+  const job = workflow.jobs['dev-diagnostic'];
   const step = job.steps.find(({ run }) => run?.includes(filter));
-  const mode = workflow.on.workflow_dispatch.inputs.mode;
+  const mode = workflow.on.workflow_dispatch.inputs.diagnostic_mode;
   expect(mode.options).toContain('outbound-wake-readback');
   expect(mode.default).toBe('executor-plan');
-  expect(job.needs).toBe('recovery-scope');
+  expect(job.needs).toEqual(['admit', 'recovery-scope']);
   expect(job.if).toBe([
-    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() &&",
-    "((inputs.mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||",
-    "(inputs.mode == 'recovery-report' && github.run_attempt == '1' &&",
+    "needs.admit.outputs.lane == 'dev-diagnostic' && !cancelled() &&",
+    "((inputs.diagnostic_mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||",
+    "(inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1' &&",
     "needs.recovery-scope.result == 'success' &&",
     "needs.recovery-scope.outputs.proof == format('absent:{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)))",
   ].join(' '));
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
-  expect(workflow.concurrency.group).toBe('dev-release');
+  expect(workflow.concurrency.group).toBe('scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}');
   expect(step.run).toContain([
     '    -c "BEGIN READ ONLY; SET LOCAL statement_timeout = \'8s\'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE \'UTC\';" \\',
     '    -f ' + sqlPath + ' \\',

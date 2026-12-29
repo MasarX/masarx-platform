@@ -3,28 +3,51 @@
 ## Environments
 
 - **CI**: isolated runner-local Supabase/Postgres, Jest/Vitest, and Playwright stacks. Never connect CI to shared environments.
-- **DEV**: active integration environment promoted after nightly full-suite runs via [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) and [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
-- **Staging (`stg`)**: configured and paused until release candidates (`v*-rc.*`) are tagged for [`.github/workflows/deploy-stg.yml`](.github/workflows/deploy-stg.yml).
-- **Production (`prod`)**: configured and paused; production deploys require explicit owner approval and pass [`.github/workflows/production-preflight.yml`](.github/workflows/production-preflight.yml).
+- **DEV**: active integration environment. Every push to `main` that passes the full suite deploys here through [`main.yml`](.github/workflows/main.yml).
+- **Staging (`stg`)**: configured and continuous. Every successful `main` train promotes the exact bundle accepted by DEV into staging.
+- **Production (`prod`)**: configured and paused. Production deploys require explicit owner approval and a `production-preflight` run of [`main.yml`](.github/workflows/main.yml), which waits for the `prod` environment reviewer.
 
 ### Signed-in DEV sweep
 
-- Synthetic DEV sweep roles live in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and are provisioned via [`.github/workflows/dev-sweep-users.yml`](.github/workflows/dev-sweep-users.yml).
-- [`.github/workflows/dev-sweep-capture.yml`](.github/workflows/dev-sweep-capture.yml) captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
+- Synthetic DEV sweep roles live in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and are provisioned by `operation=dev-sweep-users` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
+- `operation=dev-sweep-capture` in the same workflow captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
 
 ## Checks
 
-- **Pull requests**: [`.github/workflows/public-ci.yml`](.github/workflows/public-ci.yml) runs `append-only` (append-only migrations, install policy, helper self-checks, dependency review), `unit` (Unit Jest, ESLint, frontend lint, `lint:docs:ssot`, TypeScript typecheck), `ui` (Ui Jest, Console V2 Vitest), and `console-v2-visual` (when visual surfaces change). `ci-gate` is the required status check on `main`.
-- **Path-filtered PR workflows**: [`.github/workflows/console-v2-auth-stack.yml`](.github/workflows/console-v2-auth-stack.yml), [`.github/workflows/verify-console-v2-worker.yml`](.github/workflows/verify-console-v2-worker.yml), and [`.github/workflows/renderer-upgrade-rehearsal.yml`](.github/workflows/renderer-upgrade-rehearsal.yml).
-- **Full suite and nightly**: [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) calls [`.github/workflows/nightly-suite.yml`](.github/workflows/nightly-suite.yml) (full `public-ci.yml` with from-zero DB build, pgTAP shards, integration tests, app builds, Playwright E2E, signed-in journeys, FieldOps Android Detox, plus extended browser/Edge tests and [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)).
-- **Mobile CI**: [`.github/workflows/fieldops-android-ci.yml`](.github/workflows/fieldops-android-ci.yml), [`.github/workflows/fieldops-android-detox.yml`](.github/workflows/fieldops-android-detox.yml), [`.github/workflows/fieldops-ios-a11y.yml`](.github/workflows/fieldops-ios-a11y.yml), and [`.github/workflows/fieldops-play-internal.yml`](.github/workflows/fieldops-play-internal.yml).
+CI/CD has exactly three workflow files, one role each. `scripts/ci-hosted/selfcheck.cjs` refuses a fourth.
+
+| Workflow | Starts on | Role |
+| --- | --- | --- |
+| [`ci-gate.yml`](.github/workflows/ci-gate.yml) | Pull requests | The required `ci-gate` check |
+| [`main.yml`](.github/workflows/main.yml) | Pushes to `main`, `v*` tags, two schedules, manual operations | Full suite, one build, DEV and staging promotion, release snapshot, production preflight, FieldOps Android |
+| [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml) | Two daily schedules, manual operations | CodeQL and its alert gate, package retention, repository health, Actions cache cap, DEV database size and every manual diagnostic |
+
+In the last two, the `admit` job maps the event, ref and operation to one lane, and each job names the lanes it runs in. Add new work as a job in a lane, never as a new file.
+
+- **Pull request gate**: append-only migrations, dependency review, test budgets, formatting, source and frontend lint, frontend typecheck, and unit tests. When CI files change it also runs the CI contract checks.
+- **Unit test selection** ([`gate-units.cjs`](scripts/ci-hosted/gate-units.cjs)): a change to only workflows, CI configuration (`config/ci`, `config/docs`, `config/qa`) or Markdown skips the unit suite and says so in the job summary. Other changes run the tests the import graph selects. When the graph cannot bound a change, the full unit suite runs.
+- **Full suite**: from-zero database build, pgTAP shards, integration tests, Unit and Ui Jest, Console V2 Vitest and visual baselines, app builds, Playwright, signed-in journeys, FieldOps Android Detox, and the extended browser and Edge tests. It runs on every push to `main` and every six hours. `main-gate` reports the result, and every promotion requires it.
+- **Branch runs**: dispatch `main.yml` with `operation=hosted-ci`, or `operation=extended-tests` with `expected_sha`.
+
+### Schedules
+
+| Schedule (UTC) | Lane |
+| --- | --- |
+| Every six hours at :17 | Full suite and design screenshots, without a deploy |
+| Monday and Thursday 03:41 | Signed FieldOps Android test build and its smoke test |
+| Daily 04:17 | Security and health |
+| Daily 05:41 | DEV database size report |
+
+Provider certification, load performance, the renderer rehearsal, the iOS accessibility audit, cache warming and the DEV sweep capture are manual. Their schedules were disabled on 2026-12-18.
+
+The deep security check writes its audit artifacts to the runner temporary directory and evaluates the live report against the expiring accepted-risk signatures in [`config/ci/security-audit-baseline.json`](config/ci/security-audit-baseline.json). GHCR retention stays dry-run by default for manual dispatch and prunes only on scheduled runs or an explicit manual opt-in.
 
 ## Test policy
 
 - Add or update tests alongside behavior changes; never weaken assertions or hide failures behind retries.
 - Keep migrations strictly append-only and backwards-compatible with the prior release's code during rollout.
 - Database tests (pgTAP and integration) run against an ephemeral from-zero database in hosted CI; see [docs/guides/TESTING_GUIDE.md](docs/guides/TESTING_GUIDE.md).
-- Performance and provider checks run via [`.github/workflows/load-performance.yml`](.github/workflows/load-performance.yml) and [`.github/workflows/provider-certification.yml`](.github/workflows/provider-certification.yml).
+- Performance and provider checks are the `load-performance` and `provider-certification` operations of [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
 
 ## Branching and merging
 
@@ -33,34 +56,80 @@
 
 ## Deploys
 
-- **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
-- **DEV diagnostics**: [`dev-executor-plan-diagnostic.yml`](.github/workflows/dev-executor-plan-diagnostic.yml) runs manually from `main` in read-only transactions. Its `recovery-report` mode compares DEV with the state before the first migration after `20261204054842`. It needs the `dev` environment secret `DEV_RECOVERY_BINDING` (`<sha256 of project ref>:<sha256 of primary pooler host>:<pg_net version>:<pg_cron version>`, with `unavailable` for an unknown version), and a match authorizes nothing. Remove the mode once DEV is past that migration.
-- **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
-- **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
+- **DEV**: [`main.yml`](.github/workflows/main.yml) validates the commit, builds and attests one release bundle, then deploys DEV after checking its digest. A newer push replaces one that is still waiting. DEV deploys and DEV diagnostics share the `dev-release` lock.
+- **DEV recovery report**: select `diagnostic_mode=recovery-report` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml). The read-only report uses [`dev-recovery-report.cjs`](scripts/deploy/dev-recovery-report.cjs), [`dev-recovery-report.sql`](scripts/deploy/dev-recovery-report.sql), and the `DEV_RECOVERY_BINDING` secret.
+- **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
+- **Staging**: a successful `main` train promotes the exact bundle from its DEV deployment into staging without rebuilding. The job verifies the digest and attestation, deploys, attests the Landing archive, rehearses backup and restore, then wipes the staging database.
+- **Releases**: a `vX.Y.Z` tag publishes a post-live snapshot of the same verified bundle. It never deploys.
+- **Release notes**: platform staff with `feature_flags.write` write them in the Console under Platform, Releases, in English and Arabic. Organizations read them there, clients and senders in the Portal under Support. A change tied to a feature flag shows only where that flag is on.
+- **Feature flags**: Platform, Feature flags decides who gets a feature: everyone, a share of organizations, or chosen tenants, clients and senders. A flag can also hold back Console pages. Flags control rollout, never access; read one in SQL with `public.feature_flag_enabled_v1`.
+
+### Post-deploy health and rollback
+
+The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) after every publisher. If a publisher or a health check fails, the job fails and restores every surface it can. Staging runs [`stg-health.cjs`](scripts/deploy/stg-health.cjs) in each publishing job and automatically runs `stg-rollback` (`stg-health.cjs rollback`) on any staging deploy or post-deploy smoke failure, blocking qualification and restoring every restorable surface to its previous verified version.
+
+| Surface | Health check | Automatic DEV rollback | Automatic STG rollback |
+| --- | --- | --- | --- |
+| Console, Portal | `/` returns a page | Previous Vercel alias | Immutable preview URL (`unchanged`) |
+| Console V2 | `/` returns a page | Previous Worker version | Previous Worker version |
+| Ingress | `/healthz` returns 200 with `ok: true`; it returns 503 without an upstream or rewrite rules | Previous Worker version and cron schedules | Previous Worker version and cron schedules |
+| Landing | `/` returns a page | None; use the archive steps below | None; use the archive steps below |
+| Database, Edge Functions | `/auth/v1/health` plus the Edge smoke | None; roll forward | None; roll forward (`stg-wipe` clears staging data) |
+
+The job summary lists each surface's rollback outcome:
+
+- `restored`: the previous version is active and passed the same health check. `unchanged`: it was already active.
+- `owner-approval-required`: production rollback was withheld until explicit owner approval (`PROD_ROLLBACK_APPROVED=true`).
+- `restored-unhealthy`, `restored-unverified`, `unavailable` or `failed`: an operator must check that surface.
+
+Production objectives and uptime probes are in [service-slos.json](config/ops/service-slos.json); no monitor reads them yet. For outages, use the [incident runbook](docs/ops/incident-runbook.md).
+
+After a failed `dev-health` job, re-run all jobs. Re-running only the failed jobs reports `stale-publication`, because the other surfaces were already rolled back.
 
 ### Landing archive retention and rollback
 
-Download `landing.tar.gz` and `SHA256SUMS` from the last good release (or qualified staging attempt) into a fresh directory and verify before restoring:
+Download `landing.tar.gz` and `SHA256SUMS` from the last good staging run into a fresh directory. GitHub keeps them for seven days. After that, rebuild Landing from the release bundle below. Take `LANDING_DIGEST` and `RELEASE_REF` from that run's summary and verify before restoring:
 
 ```bash
 set -euo pipefail
-printf '%s  landing.tar.gz\n' "$LANDING_DIGEST" | cmp SHA256SUMS -
 sha256sum --check --strict SHA256SUMS
 gh attestation verify landing.tar.gz --repo "$REPO" \
-  --signer-workflow "$REPO/.github/workflows/deploy-stg.yml" \
-  --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
-  --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
-  | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
-    'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+  --signer-workflow "$REPO/.github/workflows/main.yml" \
+  --source-digest "$RELEASE_SHA" --source-ref "$RELEASE_REF" \
+  --deny-self-hosted-runners --format json > /dev/null
+```
+
+### Release bundle retention and rollback
+
+Download `masarx-release.tar.gz`, `SHA256SUMS`, and `release-manifest.json` from the post-live snapshot into a fresh directory and verify before restoring:
+
+```bash
+set -euo pipefail
+sha256sum --check --strict SHA256SUMS
+digest="$(sha256sum masarx-release.tar.gz | cut -d' ' -f1)"
+jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
+  '.commit == $sha and .bundle.sha256 == $digest and .ref == "refs/heads/main"' release-manifest.json
+[[ "$(gzip -dc masarx-release.tar.gz | git get-tar-commit-id)" == "$RELEASE_SHA" ]]
+for subject in masarx-release.tar.gz release-manifest.json; do
+  gh attestation verify "$subject" --repo "$REPO" \
+    --signer-workflow "$REPO/.github/workflows/main.yml" \
+    --source-digest "$RELEASE_SHA" --source-ref refs/heads/main \
+    --deny-self-hosted-runners --format json > /dev/null
+done
 ```
 
 ## Gaps
 
-- Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`nightly.yml` / `deploy.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.
-- Staging and production deployments remain paused until release sign-off.
+- Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`main.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.
+- Production remains environment-review gated until release sign-off. Staging follows each successful main train and retains the RC-tag replay path.
 
 ## Security
 
 - Report vulnerabilities per [SECURITY.md](SECURITY.md). Never commit secrets, real customer data, or `.env` files.
 - Keep `NPM_CONFIG_IGNORE_SCRIPTS=true` in workflows and pin GitHub Actions to commit SHAs.
 - See [docs/guides/DATA_SAFETY.md](docs/guides/DATA_SAFETY.md) and [docs/security/role-access-matrix.md](docs/security/role-access-matrix.md).
+
+## Deviations and review dates
+
+- Provider OIDC federation is preferred for deploy credentials. The current provider matrix is explicit. Vercel CLI builds require `VERCEL_TOKEN` and project IDs because this repository has no configured Vercel OIDC deployment exchange. Cloudflare Wrangler/API calls require scoped `CLOUDFLARE_API_TOKEN` and account IDs because no Cloudflare GitHub OIDC trust is configured here. Supabase Management API, database, and Edge deploy calls require `SUPABASE_ACCESS_TOKEN` because Supabase has no repository-configured GitHub OIDC exchange. GitHub `id-token: write` remains enabled for provenance and is not treated as a provider token. Revisit each provider integration before replacing these environment-scoped credentials. Review by **2027-03-31**.
+- Hosted integration exceptions in [`config/ci/hosted-integration-exceptions.json`](config/ci/hosted-integration-exceptions.json) carry the same **2027-03-31** review date.
