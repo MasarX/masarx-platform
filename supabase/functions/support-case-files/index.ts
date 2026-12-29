@@ -3,7 +3,7 @@
 // this function stores the bytes in between with the service key, so no browser gets write access to storage.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { canonicalStorageKey, extractToken, readEnv } from "../_shared/mod.mjs";
-import { buildCorsHeaders, withCorsJson } from "../_shared/cors.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 
 type RecordValue = Record<string, unknown>;
 const URL_BASE = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
@@ -64,9 +64,18 @@ async function readBounded(req: Request): Promise<Uint8Array | null> {
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const cors = buildCorsHeaders(req);
-  const fail = (status: number, code: string) => withCorsJson(status, { ok: false, error: { code, message: code } }, cors);
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const cors = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: ["POST", "OPTIONS"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
+  const fail = (status: number, code: string) => withCorsJson(status, { ok: false, error: { code, message: code } }, cors.headers);
+  if (cors.isCorsRequest && !cors.allowed) {
+    if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") return fail(405, "method_not_allowed");
+    return fail(403, "origin_not_allowed");
+  }
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
   if (req.method !== "POST") return fail(405, "method_not_allowed");
   const token = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
   if (!token) return fail(401, "missing_authorization");
@@ -118,7 +127,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const key = canonicalStorageKey(slot?.storage_key, slot?.organization_id, { write: true });
     if (!slot || slot.storage_bucket !== BUCKET || !key) return fail(502, "support_file_failed");
     if (text(slot.support_message_id)) {
-      return withCorsJson(200, { ok: true, replayed: true, support_message_id: slot.support_message_id }, cors);
+      return withCorsJson(200, { ok: true, replayed: true, support_message_id: slot.support_message_id }, cors.headers);
     }
 
     const storage = createClient(URL_BASE, SERVICE_KEY, options).storage.from(BUCKET);
@@ -136,7 +145,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
     const result = record(sent.data);
     if (result?.ok !== true) return fail(502, "support_file_failed");
-    return withCorsJson(200, { ok: true, replayed: result.replayed === true, support_message_id: result.support_message_id }, cors);
+    return withCorsJson(200, { ok: true, replayed: result.replayed === true, support_message_id: result.support_message_id }, cors.headers);
   } catch {
     return fail(502, "support_file_failed");
   }

@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   AUTH_CALLBACK_PATH,
   hasCompleteCallbackSurfaceConfig,
@@ -59,16 +60,17 @@ const refusal = (code: string | undefined): [number, string] => {
 Deno.serve(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
+  const corsPolicy = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: ["POST", "OPTIONS"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
   const cors: Record<string, string> = {
-    "access-control-allow-origin": req.headers.get("origin")?.trim() || "*",
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type, apikey, x-client-info, x-correlation-id, traceparent, tracestate",
-    "access-control-expose-headers": "x-correlation-id, traceparent",
-    "access-control-max-age": "600",
+    ...corsPolicy.headers,
     "x-correlation-id": correlationId,
     ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
     ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
-    vary: "Origin",
   };
   const json = (status: number, body: JsonRecord) =>
     new Response(JSON.stringify(body), {
@@ -77,6 +79,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     });
   const failure = (status: number, code: string) => json(status, { ok: false, error: { code } });
 
+  if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
+    if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") return failure(405, "method_not_allowed");
+    return failure(403, "origin_not_allowed");
+  }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (req.method !== "POST") return failure(405, "method_not_allowed");
 

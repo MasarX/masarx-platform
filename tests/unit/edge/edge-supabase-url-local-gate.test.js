@@ -24,8 +24,10 @@ const unusedImports = new Set([
 ]);
 
 let shared;
+let cors;
 beforeAll(async () => {
   shared = await import('../../../supabase/functions/_shared/mod.mjs');
+  cors = await import('../../../supabase/functions/_shared/cors.mjs');
 });
 
 function loadStudio(studio, env, rpcResult = { data: { id: runId }, error: null }) {
@@ -54,6 +56,7 @@ function loadStudio(studio, env, rpcResult = { data: { id: runId }, error: null 
           resolveCorrelationId: () => 'synthetic-correlation',
           resolveTraceContext: () => ({ trace_id: 'synthetic-trace' }),
         };
+        case './_shared/cors.mjs': return cors;
         case './upload-limits.ts': return { assertRequestSize: () => {}, ImportLimitError: class extends Error {} };
         case './preparation.ts': return { ImportPreparationError: class extends Error {} };
         case './studio-test-readback.mjs': return { readStudioTest: async () => ({}) };

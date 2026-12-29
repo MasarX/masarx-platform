@@ -3,6 +3,11 @@ const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
 
+let cors;
+beforeAll(async () => {
+  cors = await import('../../../supabase/functions/_shared/cors.mjs');
+});
+
 const ids = {
   stop: '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830',
   target: '22222222-2222-4222-8222-222222222222',
@@ -28,14 +33,16 @@ function handler(options = {}) {
   const createClient = jest.fn((_url, key) => ({ rpc: key === 'anon' ? userRpc : serviceRpc }));
   const env = { EDGE_SUPABASE_URL: 'https://project.invalid', EDGE_SUPABASE_ANON_KEY: 'anon',
     EDGE_SUPABASE_SECRET_KEY: options.secret === false ? '' : 'sb_secret_fixture',
-    EDGE_SUPABASE_SERVICE_ROLE_KEY: 'service-jwt-fixture', ...options.env };
+    EDGE_SUPABASE_SERVICE_ROLE_KEY: 'service-jwt-fixture',
+    API_GATEWAY_CORS_ALLOW_ORIGINS: 'https://console.example', ...options.env };
   const source = fs.readFileSync(path.join(process.cwd(), 'supabase/functions/fieldops-reassignment-request/index.ts'), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(compiled, {
-    exports: {}, Response, Request, Headers, console,
+    exports: {}, Response, Request, Headers, URL, console,
     Deno: { serve: (fn) => { serve = fn; } },
     require: (name) => {
       if (name === 'npm:@supabase/supabase-js@2.119.0') return { createClient };
+      if (name === './_shared/cors.mjs') return cors;
       if (name === './_shared/mod.mjs') return {
         readEnv: (primary, fallbacks = []) => [primary, ...fallbacks].map((k) => env[k]).find(Boolean) || '',
         extractToken: (req) => req.headers.get('authorization')?.replace(/^Bearer /, '') || '',
@@ -127,6 +134,19 @@ test.each([{ ok: false }, { request_id: ids.target }])('inconsistent service env
   const h = handler({ submitted: { data, error: null } });
   expect((await h.send()).status).toBe(503);
 });
+test('unlisted origins fail closed without reflecting ACAO or touching the database', async () => {
+  const h = handler();
+  const response = await h.serve(new Request('https://project.invalid/functions/v1/fieldops-reassignment-request', {
+    method: 'POST',
+    headers: { authorization: 'Bearer actor-token', origin: 'https://evil.example.test' },
+    body: JSON.stringify(payload()),
+  }));
+  expect(response.status).toBe(403);
+  expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  expect(await response.json()).toEqual({ ok: false, error: { code: 'origin_not_allowed' } });
+  expect(h.createClient).not.toHaveBeenCalled();
+});
+
 test('actual malformed JSON is rejected without either RPC', async () => {
   const h = handler();
   const response = await h.serve(new Request('https://project.invalid/functions/v1/fieldops-reassignment-request', {

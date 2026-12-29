@@ -21,6 +21,7 @@ import {
   resolveSupabaseUrl,
   resolveTraceContext,
 } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
 type ResourceImportAction = "prepare" | "start" | "get_run" | "cancel";
@@ -41,8 +42,6 @@ const EDGE_SUPABASE_SECRET_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", [
 const EDGE_RPC_SCHEMA =
   readEnv("RESOURCE_IMPORT_RPC_SCHEMA", ["EDGE_RPC_SCHEMA", "API_RPC_SCHEMA"]) || "api";
 
-const DEFAULT_ALLOWED_HEADERS =
-  "authorization,content-type,traceparent,tracestate,x-correlation-id";
 const DEFAULT_ALLOWED_METHODS = "POST,OPTIONS";
 
 const asRecord = (value: unknown): JsonRecord | null => {
@@ -155,15 +154,13 @@ const firstRecord = <T extends JsonRecord = JsonRecord>(value: unknown): T | nul
 };
 
 const corsHeaders = (
-  origin: string | null,
+  policyHeaders: Record<string, string>,
   correlationId: string,
   trace: { traceparent?: string; tracestate?: string | null },
 ) => {
   const headers = new Headers({
+    ...policyHeaders,
     "content-type": "application/json",
-    "access-control-allow-origin": origin?.trim() || "*",
-    "access-control-allow-methods": DEFAULT_ALLOWED_METHODS,
-    "access-control-allow-headers": DEFAULT_ALLOWED_HEADERS,
     "x-correlation-id": correlationId,
   });
   if (trace.traceparent) headers.set("traceparent", trace.traceparent);
@@ -174,20 +171,20 @@ const corsHeaders = (
 const jsonResponse = (
   status: number,
   body: Record<string, unknown>,
-  origin: string | null,
+  policyHeaders: Record<string, string>,
   correlationId: string,
   trace: { traceparent?: string; tracestate?: string | null },
 ) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: corsHeaders(origin, correlationId, trace),
+    headers: corsHeaders(policyHeaders, correlationId, trace),
   });
 
 const errorResponse = (
   status: number,
   code: string,
   message: string,
-  origin: string | null,
+  policyHeaders: Record<string, string>,
   correlationId: string,
   trace: { traceparent?: string; tracestate?: string | null; trace_id?: string | null },
   details?: Record<string, unknown>,
@@ -202,7 +199,7 @@ const errorResponse = (
       traceId: trace.trace_id ?? null,
       details,
     }),
-    origin,
+    policyHeaders,
     correlationId,
     trace,
   );
@@ -484,19 +481,32 @@ const uploadSourceArtifact = async (params: {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const origin = req.headers.get("origin");
+  const corsPolicy = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: DEFAULT_ALLOWED_METHODS,
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
+  const policyHeaders = corsPolicy.headers;
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
+
+  if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
+    if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
+      return errorResponse(405, "method_not_allowed", "Only POST is supported.", policyHeaders, correlationId, trace);
+    }
+    return errorResponse(403, "origin_not_allowed", "Origin not allowed.", policyHeaders, correlationId, trace);
+  }
 
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
-      headers: corsHeaders(origin, correlationId, trace),
+      headers: corsHeaders(policyHeaders, correlationId, trace),
     });
   }
 
   if (req.method !== "POST") {
-    return errorResponse(405, "method_not_allowed", "Only POST is supported.", origin, correlationId, trace);
+    return errorResponse(405, "method_not_allowed", "Only POST is supported.", policyHeaders, correlationId, trace);
   }
 
   const token = extractToken(req, {
@@ -505,7 +515,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     allowQueryParam: false,
   });
   if (!token) {
-    return errorResponse(401, "missing_authorization", "Authenticated session is required.", origin, correlationId, trace);
+    return errorResponse(401, "missing_authorization", "Authenticated session is required.", policyHeaders, correlationId, trace);
   }
 
   let actionPayload: { action: ResourceImportAction | null; body: JsonRecord; form: FormData | null };
@@ -513,11 +523,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     actionPayload = await resolveAction(req);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Invalid request body";
-    return errorResponse(error instanceof ImportLimitError ? error.status : 400, error instanceof ImportLimitError ? error.code : "invalid_body", message, origin, correlationId, trace);
+    return errorResponse(error instanceof ImportLimitError ? error.status : 400, error instanceof ImportLimitError ? error.code : "invalid_body", message, policyHeaders, correlationId, trace);
   }
 
   if (!actionPayload.action) {
-    return errorResponse(400, "invalid_action", "Expected one of prepare, start, get_run, or cancel.", origin, correlationId, trace);
+    return errorResponse(400, "invalid_action", "Expected one of prepare, start, get_run, or cancel.", policyHeaders, correlationId, trace);
   }
 
   let userClient;
@@ -528,26 +538,26 @@ Deno.serve(async (req: Request): Promise<Response> => {
     serviceClient = createServiceClient(supabaseUrl);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Supabase client configuration missing";
-    return errorResponse(500, "server_misconfigured", message, origin, correlationId, trace);
+    return errorResponse(500, "server_misconfigured", message, policyHeaders, correlationId, trace);
   }
 
   try {
     if (actionPayload.action === "prepare") {
       const form = actionPayload.form;
       if (!form) {
-        return errorResponse(400, "invalid_prepare_request", "Prepare requires multipart form data.", origin, correlationId, trace);
+        return errorResponse(400, "invalid_prepare_request", "Prepare requires multipart form data.", policyHeaders, correlationId, trace);
       }
 
       const file = form.get("file");
       if (!(file instanceof File)) {
-        return errorResponse(400, "missing_file", "Prepare requires a CSV or XLSX file.", origin, correlationId, trace);
+        return errorResponse(400, "missing_file", "Prepare requires a CSV or XLSX file.", policyHeaders, correlationId, trace);
       }
       assertUploadSize(file);
       validateImportFile(file);
 
       const resourceKey = asString(form.get("resource_key"));
       if (!resourceKey) {
-        return errorResponse(400, "missing_resource_key", "Prepare requires resource_key.", origin, correlationId, trace);
+        return errorResponse(400, "missing_resource_key", "Prepare requires resource_key.", policyHeaders, correlationId, trace);
       }
 
       const writeMode = asString(form.get("write_mode")) || "create";
@@ -569,7 +579,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           400,
           "missing_org_context",
           "Choose an import organization, client, or sender before uploading the file.",
-          origin,
+          policyHeaders,
           correlationId,
           trace,
         );
@@ -619,7 +629,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           resolved_rules: Array.isArray(dryRun.resolved_rules) ? dryRun.resolved_rules : [],
           correlation_id: correlationId,
         },
-        origin,
+        policyHeaders,
         correlationId,
         trace,
       );
@@ -628,7 +638,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (actionPayload.action === "start") {
       const runId = maybeUuid(actionPayload.body.run_id);
       if (!runId) {
-        return errorResponse(400, "invalid_run_id", "Start requires a valid run_id.", origin, correlationId, trace);
+        return errorResponse(400, "invalid_run_id", "Start requires a valid run_id.", policyHeaders, correlationId, trace);
       }
 
       const { error } = await userClient.rpc("ui_start_tabular_import_run_v1", {
@@ -651,7 +661,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           processing_warning: processed.processingWarning,
           correlation_id: correlationId,
         },
-        origin,
+        policyHeaders,
         correlationId,
         trace,
       );
@@ -660,7 +670,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (actionPayload.action === "get_run") {
       const runId = maybeUuid(actionPayload.body.run_id);
       if (!runId) {
-        return errorResponse(400, "invalid_run_id", "get_run requires a valid run_id.", origin, correlationId, trace);
+        return errorResponse(400, "invalid_run_id", "get_run requires a valid run_id.", policyHeaders, correlationId, trace);
       }
 
       const { data, error } = await userClient.rpc("ui_get_tabular_import_run_v1", {
@@ -671,16 +681,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       const run = await hydrateArtifacts(serviceClient, asRecord(data) ?? {});
-      return jsonResponse(200, run, origin, correlationId, trace);
+      return jsonResponse(200, run, policyHeaders, correlationId, trace);
     }
 
     const runId = maybeUuid(actionPayload.body.run_id);
     if (!runId) {
-      return errorResponse(400, "invalid_run_id", "Cancel requires a valid run_id.", origin, correlationId, trace);
+      return errorResponse(400, "invalid_run_id", "Cancel requires a valid run_id.", policyHeaders, correlationId, trace);
     }
     const reason = asString(actionPayload.body.reason);
     if (!reason) {
-      return errorResponse(400, "missing_cancel_reason", "Cancel requires a non-empty operator reason.", origin, correlationId, trace);
+      return errorResponse(400, "missing_cancel_reason", "Cancel requires a non-empty operator reason.", policyHeaders, correlationId, trace);
     }
 
     const { data, error } = await userClient.rpc("ui_cancel_tabular_import_run_v1", {
@@ -699,7 +709,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         run,
         correlation_id: correlationId,
       },
-      origin,
+      policyHeaders,
       correlationId,
       trace,
     );
@@ -716,7 +726,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return errorResponse(
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.status : 400,
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.code : "resource_import_failed",
-      message, origin, correlationId, trace,
+      message, policyHeaders, correlationId, trace,
     );
   }
 });

@@ -3,6 +3,7 @@ let vm;
 let ts;
 let egress;
 let sharedHelpers;
+let corsHelpers;
 let runtimeModules;
 beforeAll(async () => {
   fs = await import('node:fs');
@@ -10,6 +11,7 @@ beforeAll(async () => {
   ts = (await import('typescript')).default;
   egress = await import('../../../supabase/functions/api-caller/egress.mjs');
   sharedHelpers = await import('../../../supabase/functions/_shared/mod.mjs');
+  corsHelpers = await import('../../../supabase/functions/_shared/cors.mjs');
   runtimeModules = {
     './studio-mapping-preview.mjs': await import('../../../supabase/functions/integration-plugin-studio/studio-mapping-preview.mjs'),
     './studio-test-submit.mjs': await import('../../../supabase/functions/integration-plugin-studio/studio-test-submit.mjs'),
@@ -24,7 +26,7 @@ async function studio(rpc, moduleOverrides = {}) {
     Deno: { serve: (callback) => { handler = callback; } } });
   const shared = {
     ...sharedHelpers,
-    readEnv: (key) => key.endsWith('URL') ? 'https://project.supabase.co' : 'synthetic-anon',
+    readEnv: (key) => key.endsWith('CORS_ALLOW_ORIGINS') ? '' : key.endsWith('URL') ? 'https://project.supabase.co' : 'synthetic-anon',
     extractToken: () => 'synthetic-session', resolveCorrelationId: () => 'synthetic-correlation',
     resolveTraceContext: () => ({ traceparent: 'synthetic-trace', trace_id: 'synthetic-trace-id' }),
     logStructured: log, parseRequestBody: async (request) => ({ json: await request.json() }),
@@ -40,6 +42,7 @@ async function studio(rpc, moduleOverrides = {}) {
   const edgeModule = new vm.SourceTextModule(compiled.outputText, { context });
   await edgeModule.link((name) => name.startsWith('npm:') ? dependency({ createClient: () => ({ rpc }) })
     : name === '../api-caller/egress.mjs' ? dependency(egress)
+    : name === './_shared/cors.mjs' ? dependency(corsHelpers)
     : name === './studio-response.mjs' ? projection
     : runtimeModules[name] ? dependency({ ...runtimeModules[name], ...moduleOverrides[name] }) : dependency(shared));
   await edgeModule.evaluate();

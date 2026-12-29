@@ -8,6 +8,7 @@ const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const studioSourcePath = path.join(repoRoot, 'supabase', 'functions', 'integration-plugin-studio', 'index.ts');
 const tenantSignupSourcePath = path.join(repoRoot, 'supabase', 'functions', '_shared', 'tenant_signup.ts');
 const sharedModulePath = path.join(repoRoot, 'supabase', 'functions', '_shared', 'mod.mjs');
+const corsModulePath = path.join(repoRoot, 'supabase', 'functions', '_shared', 'cors.mjs');
 
 const CORRELATION_ID = '550e8400-e29b-41d4-a716-446655440627';
 const TENANT_ID = '00000000-0000-4000-8000-000000000001';
@@ -340,6 +341,7 @@ describe('shared Edge failure diagnostic helper', () => {
 describe('integration-plugin-studio failure report persistence', () => {
   let compiledStudio;
   let sharedHelpers;
+  let corsHelpers;
   let egress;
   let responseProjection;
 
@@ -349,6 +351,7 @@ describe('integration-plugin-studio failure report persistence', () => {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     sharedHelpers = await import(pathToFileURL(sharedModulePath).href);
+    corsHelpers = await import(pathToFileURL(corsModulePath).href);
     egress = await import('../../../supabase/functions/api-caller/egress.mjs');
     responseProjection = await import('../../../supabase/functions/integration-plugin-studio/studio-response.mjs');
   });
@@ -385,7 +388,7 @@ describe('integration-plugin-studio failure report persistence', () => {
 
     const shared = {
       ...sharedHelpers,
-      readEnv: (key) => (key.endsWith('URL') ? 'https://database.example.test' : 'synthetic-anon'),
+      readEnv: (key) => (key.endsWith('CORS_ALLOW_ORIGINS') ? '' : key.endsWith('URL') ? 'https://database.example.test' : 'synthetic-anon'),
       extractToken: () => 'synthetic-token',
       parseRequestBody: async (req) => ({ json: await req.json() }),
       resolveCorrelationId: () => CORRELATION_ID,
@@ -405,6 +408,7 @@ describe('integration-plugin-studio failure report persistence', () => {
       require: (name) => {
         if (name.startsWith('npm:@supabase/')) return { createClient: () => ({ rpc }) };
         if (name === './_shared/mod.mjs') return shared;
+        if (name === './_shared/cors.mjs') return corsHelpers;
         if (name === '../api-caller/egress.mjs') return egress;
         if (name === './studio-response.mjs') return responseProjection;
         if (name.startsWith('./studio-')) return {};

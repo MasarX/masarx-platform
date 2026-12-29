@@ -23,6 +23,11 @@ describe('ui-resource-download browser contract', () => {
     expect(helperSource).toContain('"Access-Control-Allow-Headers"');
     expect(helperSource).toContain('"Access-Control-Allow-Methods"');
     expect(helperSource).toContain('"access-control-request-headers"');
+    expect(helperSource).not.toContain('export const buildCorsHeaders');
+    expect(functionSource).toContain('resolveCorsPolicy(req, {');
+    expect(functionSource).toContain('hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS")');
+    expect(functionSource).toContain('localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS")');
+    expect(functionSource).toContain('if (cors.isCorsRequest && !cors.allowed)');
     expect(functionSource).toContain('req.method === "OPTIONS"');
     expect(functionSource).toContain('new Response(null, { status: 204, headers: corsHeaders })');
     expect(functionSource).toContain('from "../_shared/cors.mjs"');

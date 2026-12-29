@@ -709,6 +709,7 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
   const serviceRole = 'SUPABASE_SERVICE_ROLE_KEY';
   const driverCors = 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS';
   const gatewayCors = 'API_GATEWAY_CORS_ALLOW_ORIGINS';
+  const localIngressCors = 'PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS';
   const callerJwt = 'API_CALLER_DB_JWT';
   const rendererSigning = ['LABEL_RENDERER_SIGNING_KEY', 'LABEL_RENDERER_GATEWAY_JWT'];
   const ingressSettings = prefix => [
@@ -719,35 +720,35 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
     'api-caller': [callerJwt, 'EDGE_INTERNAL_CALLER_ROLES', ...rendererSigning,
       'API_CALLER_GUARDED_EGRESS_PROXY_URL', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
       'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD'],
-    'api-gateway': ['API_GATEWAY_DB_JWT', gatewayCors],
+    'api-gateway': ['API_GATEWAY_DB_JWT', gatewayCors, localIngressCors],
     'contactless-pod-intake': [serviceRole, 'CONTACTLESS_POD_DB_JWT', 'CONTACTLESS_POD_SIGNING_ORIGIN'],
     'driver-application-documents': [serviceRole, driverCors, 'DRIVER_SIGNUP_IP_HASH_SALT'],
     'driver-application-status': [serviceRole, driverCors, 'DRIVER_SIGNUP_IP_HASH_SALT'],
     'driver-signup-intake': [serviceRole, ...ingressSettings('DRIVER_SIGNUP')],
     'fieldops-android-integrity-submit': [serviceRole],
     'fieldops-android-integrity-verify': [serviceRole, 'FIELDOPS_PLAY_INTEGRITY_CREDENTIALS'],
-    'fieldops-reassignment-request': [serviceRole],
-    'integration-connection-oauth': [serviceRole, gatewayCors, 'API_CALLER_GUARDED_EGRESS_PROXY_URL',
+    'fieldops-reassignment-request': [serviceRole, gatewayCors, localIngressCors],
+    'integration-connection-oauth': [serviceRole, gatewayCors, localIngressCors, 'API_CALLER_GUARDED_EGRESS_PROXY_URL',
       'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME', 'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD'],
-    'integration-plugin-studio': [serviceRole],
-    'label-designer-assets': [serviceRole],
-    'label-renderer': [serviceRole, 'LABEL_RENDERER_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_DB_JWT', ...rendererSigning],
+    'integration-plugin-studio': [serviceRole, gatewayCors, localIngressCors],
+    'label-designer-assets': [serviceRole, gatewayCors, localIngressCors],
+    'label-renderer': [serviceRole, 'LABEL_RENDERER_CORS_ALLOW_ORIGINS', localIngressCors, 'LABEL_RENDERER_DB_JWT', ...rendererSigning],
     'marketing-lead-intake': ['MARKETING_DB_JWT', ...ingressSettings('MARKETING')],
     'marketplace-participant-review': [serviceRole],
     'metrics-echo-test': ['METRICS_ECHO_TEST_ENABLED'],
-    'organization-profile': [serviceRole, gatewayCors],
+    'organization-profile': [serviceRole, gatewayCors, localIngressCors],
     'outbound-probe-ack': [],
     'outbound-wake': [callerJwt],
     'public-shipment-tracking': [serviceRole, ...ingressSettings('PUBLIC_TRACKING')],
-    'resource-import-studio': [serviceRole],
-    'support-case-files': [serviceRole],
-    'tenant-signup-console-request': [],
+    'resource-import-studio': [serviceRole, gatewayCors, localIngressCors],
+    'support-case-files': [serviceRole, gatewayCors, localIngressCors],
+    'tenant-signup-console-request': [gatewayCors, localIngressCors],
     'tenant-signup-intake': [serviceRole, ...ingressSettings('TENANT_SIGNUP')],
-    'tenant-signup-review': [serviceRole],
-    'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
-    'ui-resource-download': [serviceRole, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
-    'user-password-reset': [serviceRole, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
-    'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
+    'tenant-signup-review': [serviceRole, gatewayCors, localIngressCors],
+    'tenant-user-invite': [serviceRole, gatewayCors, localIngressCors, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
+    'ui-resource-download': [serviceRole, gatewayCors, localIngressCors, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
+    'user-password-reset': [serviceRole, gatewayCors, localIngressCors, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
+    'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN', localIngressCors],
   };
   const common = {
     SUPABASE_URL: 'https://gateway.example.test',
@@ -766,6 +767,70 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
   });
   expect(workers).toEqual(Object.fromEntries(Object.entries(scopedKeys)
     .map(([name, keys]) => [name, { ...common, ...values(keys) }])));
+});
+
+test('DEV Edge dispatcher forwards PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS so loopback preflights succeed', async () => {
+  const { createDispatcher } = await import('../../../config/ops/images/dev-runtime/edge-dispatcher.mjs');
+  const { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } = await import('../../../supabase/functions/_shared/cors.mjs');
+  global.crypto ??= webcrypto;
+  const inventory = sha256(inventoryBytes);
+  const localOrigin = 'http://127.0.0.1:5175';
+  const dispatch = await createDispatcher({
+    rawRegistry: inventoryBytes,
+    release: { commit, inventory },
+    env: {
+      JWT_SECRET: randomBytes(32).toString('hex'),
+      MASARX_RELEASE_SHA: commit,
+      MASARX_EDGE_FUNCTIONS_SHA256: inventory,
+      EDGE_ENVIRONMENT: 'dev',
+      EDGE_REQUIRE_DB_JWT: '1',
+      EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0',
+      API_GATEWAY_CORS_ALLOW_ORIGINS: 'https://console-v2.example.test',
+      PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS: localOrigin,
+    },
+    start: (_name, pairs, req) => {
+      const workerEnv = Object.fromEntries(pairs);
+      const policy = resolveCorsPolicy(req, {
+        hostedAllowedOrigins: workerEnv.API_GATEWAY_CORS_ALLOW_ORIGINS || '',
+        localAllowedOrigins: workerEnv.PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS || '',
+        allowedMethods: ['GET', 'POST', 'OPTIONS'],
+        allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+      });
+      if (policy.isCorsRequest && !policy.allowed) {
+        return Response.json({ ok: false, error: { code: 'origin_not_allowed' } }, { status: 403, headers: policy.headers });
+      }
+      return new Response(null, { status: 204, headers: policy.headers });
+    },
+  });
+
+  const affected = [
+    'fieldops-reassignment-request', 'integration-connection-oauth', 'integration-plugin-studio',
+    'label-designer-assets', 'organization-profile', 'resource-import-studio', 'support-case-files',
+    'tenant-signup-console-request', 'tenant-signup-review', 'tenant-user-invite',
+    'ui-resource-download', 'user-password-reset',
+  ];
+  for (const name of affected) {
+    const allowed = await dispatch(new Request(`http://127.0.0.1:54321/functions/v1/${name}`, {
+      method: 'OPTIONS',
+      headers: { origin: localOrigin, 'access-control-request-method': 'POST' },
+    }));
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(localOrigin);
+
+    const unlisted = await dispatch(new Request(`http://127.0.0.1:54321/functions/v1/${name}`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://127.0.0.1:5299', 'access-control-request-method': 'POST' },
+    }));
+    expect(unlisted.status).toBe(403);
+    expect(unlisted.headers.get('access-control-allow-origin')).toBeNull();
+
+    const hostedSpoof = await dispatch(new Request(`https://gateway.example.test/functions/v1/${name}`, {
+      method: 'OPTIONS',
+      headers: { origin: localOrigin, 'access-control-request-method': 'POST' },
+    }));
+    expect(hostedSpoof.status).toBe(403);
+    expect(hostedSpoof.headers.get('access-control-allow-origin')).toBeNull();
+  }
 });
 
 test.each(['absent', 'blank', 'explicit'])('Edge resolves %s public ingress settings against shared marketing values', async mode => {

@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, parseRequestBody, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   approveTenantSignupRequest,
   asString,
@@ -83,18 +84,25 @@ const createServiceClient = () => {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const corsHeaders = {
-    "access-control-allow-origin": req.headers.get("origin")?.trim() || "*",
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type, apikey, x-client-info",
-    vary: "Origin",
-  };
+  const cors = resolveCorsPolicy(req, {
+    hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+    localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+    allowedMethods: ["POST", "OPTIONS"],
+    allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+  });
+  const corsHeaders = cors.headers;
   const json = (status: number, body: JsonRecord) =>
     new Response(JSON.stringify(body), {
       status,
       headers: { ...corsHeaders, "content-type": "application/json" },
     });
 
+  if (cors.isCorsRequest && !cors.allowed) {
+    if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") {
+      return json(405, { ok: false, error: { code: "method_not_allowed" } });
+    }
+    return json(403, { ok: false, error: { code: "origin_not_allowed" } });
+  }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "POST") {
     return json(405, { ok: false, error: { code: "method_not_allowed" } });

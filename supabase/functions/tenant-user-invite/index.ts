@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -23,16 +24,12 @@ const CALLBACK_ORIGIN_CONFIG = {
 };
 const INVITE_CALLBACK_PATH = AUTH_CALLBACK_PATH;
 
-const corsHeaders = (req: Request): Record<string, string> => {
-  const origin = req.headers.get("origin")?.trim() || "*";
-  return {
-    "access-control-allow-origin": origin,
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type, apikey, x-client-info",
-    "access-control-max-age": "600",
-    vary: "Origin",
-  };
-};
+const resolveRequestCors = (req: Request) => resolveCorsPolicy(req, {
+  hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
+  localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
+  allowedMethods: ["POST", "OPTIONS"],
+  allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
+});
 
 const json = (status: number, body: JsonRecord, headers: Record<string, string>) =>
   new Response(JSON.stringify(body), {
@@ -236,7 +233,14 @@ const resendHostedInviteEmail = async (
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const cors = corsHeaders(req);
+  const corsPolicy = resolveRequestCors(req);
+  const cors = corsPolicy.headers;
+  if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
+    if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
+      return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
+    }
+    return json(403, { ok: false, error: { code: "origin_not_allowed" } }, cors);
+  }
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (req.method !== "POST") {
     return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
