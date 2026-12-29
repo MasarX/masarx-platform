@@ -1,0 +1,67 @@
+BEGIN;
+SET LOCAL search_path TO public, extensions, pg_temp;
+SELECT plan(11);
+
+SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'raw audit seal manifests table exists');
+SELECT ok((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+  AND table_name = 'audit_table_changes' AND column_name IN ('seq', 'previous_hash', 'hash')) = 3,
+  'raw audit rows carry chain sequence and hashes');
+SELECT ok((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+  AND table_name = 'audit_trail_heads' AND column_name LIKE 'table_changes_%') >= 5,
+  'audit trail heads retain raw-chain seal state');
+SELECT has_function('public', 'ui_verify_audit_table_changes_v1', ARRAY['uuid'],
+  'tamper and gap verification RPC exists');
+SELECT has_function('public', 'ui_export_audit_table_changes_v1', ARRAY['jsonb', 'uuid'],
+  'signed raw audit export RPC exists');
+SELECT has_function('api', 'ui_list_audit_table_changes_v1', ARRAY['jsonb', 'integer', 'integer', 'jsonb', 'uuid'],
+  'API list wrapper exists');
+
+CREATE TEMP TABLE audit_fixture (org UUID PRIMARY KEY);
+INSERT INTO audit_fixture VALUES (gen_random_uuid());
+INSERT INTO public.audit_table_changes
+  (organization_id, schema_name, table_name, op, pk, row_new, changed_by, created_at)
+SELECT org, 'public', 'audit_integrity_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()),
+  jsonb_build_object('status', 'created'), 'pgtap', now() FROM audit_fixture;
+INSERT INTO public.audit_table_changes
+  (organization_id, schema_name, table_name, op, pk, row_old, row_new, changed_by, created_at)
+SELECT org, 'public', 'audit_integrity_fixture', 'UPDATE', jsonb_build_object('id', gen_random_uuid()),
+  jsonb_build_object('status', 'created'), jsonb_build_object('status', 'updated'), 'pgtap', now() FROM audit_fixture;
+
+SELECT ok((SELECT count(*) = 2 AND bool_and(seq IS NOT NULL AND hash IS NOT NULL)
+  FROM public.audit_table_changes a JOIN audit_fixture f ON f.org = a.organization_id
+  WHERE a.table_name = 'audit_integrity_fixture'), 'new raw audit rows are chained');
+SELECT set_config('app.audit_seal_signing_key', 'synthetic-pgtap-key', true);
+SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_fixture));
+SELECT set_config('request.jwt.claim.role', 'service_role', true);
+SELECT ok((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_fixture))->>'intact')::boolean,
+  'a sealed raw audit chain verifies intact');
+
+SAVEPOINT tamper;
+ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
+UPDATE public.audit_table_changes SET row_new = jsonb_build_object('status', 'tampered')
+ WHERE organization_id = (SELECT org FROM audit_fixture) AND table_name = 'audit_integrity_fixture'
+   AND op = 'INSERT';
+SELECT is((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_fixture))->>'first_problem_seq')::bigint,
+  (SELECT min(seq) FROM public.audit_table_changes WHERE organization_id = (SELECT org FROM audit_fixture)
+    AND table_name = 'audit_integrity_fixture'), 'edited row is reported by the verifier');
+ROLLBACK TO tamper;
+
+-- A second fixture proves a missing row is reported as a gap against the sealed head.
+
+CREATE TEMP TABLE audit_gap_fixture (org UUID PRIMARY KEY);
+INSERT INTO audit_gap_fixture VALUES (gen_random_uuid());
+INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, pk, created_at)
+SELECT org, 'public', 'audit_gap_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() FROM audit_gap_fixture;
+INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, pk, created_at)
+SELECT org, 'public', 'audit_gap_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() FROM audit_gap_fixture;
+SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_gap_fixture));
+ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
+DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT org FROM audit_gap_fixture)
+  AND table_name = 'audit_gap_fixture' AND seq = (SELECT min(seq) FROM public.audit_table_changes
+    WHERE organization_id = (SELECT org FROM audit_gap_fixture) AND table_name = 'audit_gap_fixture');
+SELECT ok(NOT (public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_gap_fixture))->>'intact')::boolean,
+  'missing raw audit rows are reported as gaps');
+SELECT is((public.ui_export_audit_table_changes_v1('{}', (SELECT org FROM audit_gap_fixture))->'seal_manifest'->>'trail_name'),
+  'audit_table_changes', 'raw exports include a signed seal manifest');
+SELECT * FROM finish();
+ROLLBACK;
