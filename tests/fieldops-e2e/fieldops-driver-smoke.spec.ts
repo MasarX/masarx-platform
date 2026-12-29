@@ -7,6 +7,7 @@ import { AR_STRINGS, EN_STRINGS, formatFieldOpsReadbackState, type FieldOpsStrin
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 import { findMobileV2ItemById, parseMobileV2NavigationPayload } from '../../apps/fieldops/src/mobile-v2-navigation';
 import { capturePersistedStopVariants, tabBarColor } from './helpers/persisted-stop-captures';
+import { pickupAccessibleNamePattern } from './helpers/pickup-accessible-name';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason, seedHubPickup } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const { setFixtureUserPolicyCapabilities, withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
@@ -1798,10 +1799,7 @@ test.describe('rider pickup', () => {
     await page.getByRole('link', { name: label, exact: true }).click();
   };
   const pickupButton = (page: Page, displayRef: string, strings: FieldOpsStrings = EN_STRINGS) => {
-    const prefix = strings.pickupsScreen.openPickupA11y.split('{id}', 1)[0] ?? '';
-    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const escapedRef = displayRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return page.getByRole('button', { name: new RegExp(`^${escaped}${escapedRef}(?:\\s|$)`) });
+    return page.getByRole('button', { name: pickupAccessibleNamePattern(strings, displayRef) });
   };
 
   test('confirm the assigned pickup as a rider', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
