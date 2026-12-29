@@ -1326,7 +1326,6 @@
           ".github/workflows/main.yml/visual-baselines",
           ".github/workflows/scheduled-security-health.yml/admit",
           ".github/workflows/main.yml/self-hosted-dev",
-          ".github/workflows/scheduled-security-health.yml/dev-diagnostic",
           ".github/workflows/scheduled-security-health.yml/recovery-result",
           ".github/workflows/scheduled-security-health.yml/recovery-scope"
         ]
