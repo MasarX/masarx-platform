@@ -5,10 +5,7 @@ import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
 import { fetchUserContext } from "./utils/role-matrix";
 import { applyResourceLimit, resolveResourceKeysForUser } from "./utils/core-resource";
-import {
-  resolveCapabilityCandidates,
-  resolveUserByCapability,
-} from "./utils/capability-user";
+import { resolveUserByCapability } from "./utils/capability-user";
 import { openPortalSaveView, portalListWords, removePortalSavedView } from "./utils/portal-list";
 import enMessages from "../../packages/config/messages/en.json";
 import arMessages from "../../packages/config/messages/ar.json";
@@ -135,19 +132,16 @@ for (const config of appConfigs) {
       demoContext.reason ?? "Demo accounts missing."
     );
 
+    const scopedUsers = demoContext.users.filter((user) =>
+      config.scopeTypes.includes(user.scope_type ?? "")
+    );
     const fallbackUsers =
       config.label === "portal"
-        ? demoContext.users.filter(
-            (user) => !config.scopeTypes.includes(user.scope_type ?? ""),
-          )
+        ? demoContext.users.filter((user) => !config.scopeTypes.includes(user.scope_type ?? ""))
         : [];
-    const candidateUsers = resolveCapabilityCandidates({
-      users: demoContext.users,
-      scopeTypes: config.scopeTypes,
-      fallbackUsers,
-    }).filter(
+    const candidateUsers = [...scopedUsers, ...fallbackUsers].filter(
       (user, index, list) =>
-        list.findIndex((entry) => entry.email === user.email) === index,
+        list.findIndex((entry) => entry.email === user.email) === index
     );
 
     test.beforeAll(() => enforceDemoContext(config.label, candidateUsers));

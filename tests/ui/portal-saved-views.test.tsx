@@ -86,18 +86,22 @@ describe("saved views in Portal lists", () => {
       "Mine{Enter}",
     );
     await waitFor(() => expect(client.saveView).toHaveBeenCalledTimes(1));
-    expect(client.saveView).toHaveBeenCalledWith(KEY, {
-      name: "Mine",
-      config: {
-        view: "",
-        q: "",
-        filters: { city: ["Riyadh"] },
-        sort: null,
-        hidden: [],
-        density: "comfortable",
-        group: null,
+    expect(client.saveView).toHaveBeenCalledWith(
+      KEY,
+      {
+        name: "Mine",
+        config: {
+          view: "",
+          q: "",
+          filters: { city: ["Riyadh"] },
+          sort: null,
+          hidden: [],
+          density: "comfortable",
+          group: null,
+        },
       },
-    });
+      { timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS },
+    );
     expect(
       window.localStorage.getItem("masarx.portal.list.resource.parcels") ?? "",
     ).not.toContain("Mine");
@@ -119,7 +123,26 @@ describe("saved views in Portal lists", () => {
       await screen.findByText("Open the list with this view"),
     );
     await waitFor(() =>
-      expect(client.setDefaultView).toHaveBeenCalledWith(KEY, "v1"),
+      expect(client.setDefaultView).toHaveBeenCalledWith(KEY, "v1", {
+        timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+      }),
+    );
+  });
+
+  test("deleting an own view uses the bounded request path", async () => {
+    answer([mine]);
+    await open();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Riyadh only" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Options for Riyadh only" }),
+    );
+    await userEvent.click(screen.getByText("Delete"));
+    await waitFor(() =>
+      expect(client.deleteView).toHaveBeenCalledWith("v1", {
+        timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+      }),
     );
   });
 
@@ -136,10 +159,11 @@ describe("saved views in Portal lists", () => {
       await screen.findByText("Share with your organization"),
     );
     await waitFor(() =>
-      expect(client.saveView).toHaveBeenCalledWith(KEY, {
-        view_id: "v1",
-        shared: true,
-      }),
+      expect(client.saveView).toHaveBeenCalledWith(
+        KEY,
+        { view_id: "v1", shared: true },
+        { timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS },
+      ),
     );
   });
 
