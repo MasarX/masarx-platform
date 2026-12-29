@@ -279,6 +279,7 @@ BEGIN
     jsonb_build_object(
       'role', 'authenticated',
       'sub', v_ops::text,
+      'aal', 'aal2',
       'organization_id', v_org::text,
       'access_scope_type', 'tenant'
     )::text,

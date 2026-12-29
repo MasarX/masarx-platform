@@ -181,7 +181,7 @@ BEGIN
  PERFORM public.upsert_settings_value_v1('access_control_policy','tenant',org,policy,schema_version,'F267 safe projection reader');
  SET CONSTRAINTS ALL IMMEDIATE;
  PERFORM set_config('request.jwt.claim.sub',actor::text,true);
- PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated',
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated','aal','aal2',
    'organization_id',org,'scope_type','tenant','scope_id',org)::text,true);
  SET LOCAL ROLE authenticated;
  RETURN NEXT ok(current_user='authenticated' AND auth.uid()=actor
