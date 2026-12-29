@@ -37,7 +37,7 @@ test("marks verified options ready and preserves the configured endpoint and for
 test.each(["user_types", "roles"])("shows a recoverable empty state instead of empty %s choices", async (key) => {
   rpc.mockResolvedValue({ data: { ...options, [key]: [] }, error: null });
   const html = renderToStaticMarkup(await Page({}));
-  expect(html).toContain('data-testid="console-tenant-user-invite-blocked"');
+  expect(html).toContain('data-testid="console-tenant-user-invite-no-options"');
   expect(html).toContain('role="alert">noOptions');
   expect(html).toContain('href="/console/resources/users"');
   expect(inviteForm).not.toHaveBeenCalled();
@@ -55,13 +55,13 @@ test.each([
 });
 
 test.each([
-  [{ data: null, error: { code: "42501" } }, "blocked"],
-  [{ data: null, error: { code: "XX000" } }, "error"],
-  [{ data: null, error: null }, "error"],
-])("does not disguise unavailable options as ready: %p (case %#)", async (result, state) => {
+  [{ data: null, error: { code: "42501" } }, "forbidden", "forbidden"],
+  [{ data: null, error: { code: "XX000" } }, "unexpected-error", "unexpectedError"],
+  [{ data: null, error: null }, "unexpected-error", "unexpectedError"],
+])("does not disguise unavailable options as ready: %p (case %#)", async (result, state, message) => {
   rpc.mockResolvedValue(result);
   const html = renderToStaticMarkup(await Page({}));
   expect(html).toContain(`data-testid="console-tenant-user-invite-${state}"`);
-  expect(html).toContain('role="alert"');
+  expect(html).toContain(`role="alert">${message}`);
   expect(inviteForm).not.toHaveBeenCalled();
 });
