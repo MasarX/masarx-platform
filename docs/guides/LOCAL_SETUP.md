@@ -32,13 +32,13 @@ Run `npm run local:gc` from an isolated checkout to discard its local Supabase s
 
 The standalone local database scripts use a container name and ownership label derived from the worktree. They preserve legacy containers whose names contain only the workspace name because those names can be shared by several worktrees.
 
-The `privileged_session_assurance` feature flag controls whether the Data API requires authenticator verification for privileged sessions. When enabled, sign in to Console V2, Console, or Portal, then use the setup QR code or manual key to add the account to an authenticator app. Enter the six-digit code to finish setup or verify a subsequent sign-in. The Supabase Auth [configuration](../../supabase/config.toml) sets the password minimum for new and changed passwords.
+The `privileged_session_assurance` feature flag controls whether the Data API requires authenticator verification for privileged sessions. The current migration enables it by default, so privileged users must sign in to Console V2, Console, or Portal, then use the setup QR code or manual key to add the account to an authenticator app. Enter the six-digit code to finish setup or verify a subsequent sign-in. The Supabase Auth [configuration](../../supabase/config.toml) sets the password minimum for new and changed passwords.
 
 Local Auth has public sign-up turned off. Create accounts with an invitation or the admin API; `auth.signUp` is refused.
 
 ## Authenticator rollout and rollback
 
-Keep the flag off until the updated frontends are deployed and hosted TOTP enrollment and verification are confirmed. Qualify privileged enrollment, repeat sign-in, ordinary sessions, invitation activation, and Edge requests on an isolated non-production target. Use the feature flag controls to activate and deactivate the requirement. This affects the Data API and the three associated table policies, including the UI executor. Verify Storage and Realtime separately.
+Qualify privileged enrollment, repeat sign-in, ordinary sessions, invitation activation, and Edge requests on an isolated non-production target before each environment rollout. The migration activates the requirement. The feature flag remains available as an audited emergency rollback control. This affects the Data API and the three associated table policies, including the UI executor. Verify Storage and Realtime separately.
 
 If privileged access fails, an operator with a verified session can turn the flag off. If no operator can sign in, use the approved database operation for the affected environment and record the incident, before and after values, actor, and reason. The row can be disabled without changing grants, removing policies, or restarting PostgREST.
 
