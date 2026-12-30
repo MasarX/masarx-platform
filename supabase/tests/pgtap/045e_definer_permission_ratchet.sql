@@ -166,11 +166,9 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
--- Current main contains 646 authenticated SECURITY DEFINER functions that still
--- need a permission check. The two workflow resolver grants restored above add
--- two reviewed authenticated callers to the effective inventory, while the new
--- guarded route reconciliation function removes one unguarded caller.
-WITH expected(baseline) AS (VALUES (647))
+-- Current main contains 647 authenticated SECURITY DEFINER functions that still
+-- need a permission check before revoking client execute on 48 internal write helpers.
+WITH expected(baseline) AS (VALUES (599))
 SELECT ok(
   observed = baseline,
   CASE

@@ -142,12 +142,24 @@ create_fixture_network() {
 }
 
 start_local_stack() {
-  local settings setting project
+  local settings setting project ingress_origins
   # The isolated npm environment disables lifecycle hooks that copy shared Edge modules.
   npm run edge:sync-shared || return
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1
+  ingress_origins=$(node - <<'NODE'
+const fs = require('node:fs');
+const config = fs.readFileSync('supabase/config.toml', 'utf8');
+const port = Number(config.match(/^port = (\d+)$/m)?.[1]);
+if (!Number.isInteger(port)) throw new Error('Missing local Supabase API port');
+const integration = require('./scripts/ci-hosted/integration.cjs').integrationEdgeEnvironment(port)
+  .vars.PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS.split(',');
+const browserOrigins = [3002, 5175, 8081].map(browserPort => `http://127.0.0.1:${browserPort}`);
+process.stdout.write([...new Set([...integration, ...browserOrigins])].join(','));
+NODE
+  ) || return 1
+  export PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS="$ingress_origins"
   # Scheduled jobs start as soon as their migration lands, so one can deadlock with a later migration.
   # The CLI then rolls back and stops the stack. Build it again once, and only for that error.
   local code=0 start=(supabase --network-id "$network" start --workdir "$stack" -x studio,inbucket,logflare,vector)

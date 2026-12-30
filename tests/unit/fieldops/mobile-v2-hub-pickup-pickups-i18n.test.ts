@@ -36,6 +36,7 @@ import {
 } from "../../../apps/fieldops/src/mobile-v2-pickups-screen";
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
+import { pickupAccessibleNamePattern } from "../../fieldops-e2e/helpers/pickup-accessible-name";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 // The app code must share the renderer's React instance.
@@ -542,7 +543,7 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
 
       cleanup();
 
-      renderIn(
+      const doneView = renderIn(
         locale,
         React.createElement(MobileV2PickupsScreen, {
           theme,
@@ -557,6 +558,14 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
       );
 
       const doneJoined = collectVisibleAndAccessibleText().join(" ");
+      const doneTab = Array.from(
+        doneView.container.querySelectorAll<HTMLElement>('[role="button"][aria-label]'),
+      ).find((element) => element.getAttribute("aria-label")?.includes(copy.tabDoneA11y));
+      expect(doneTab).toBeDefined();
+      expect(doneTab?.getAttribute("aria-label")).toContain(
+        formatFieldOpsTemplate(copy.tabDone, { count: formatMobileV2Number(2, locale) }, locale),
+      );
+      expect(doneTab?.getAttribute("aria-label")).toContain(copy.tabDoneA11y);
       expect(doneJoined).toContain(copy.statusPickedUp);
       expect(doneJoined).toContain(copy.statusFailed);
       if (assertNoLatin) {
@@ -682,6 +691,9 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
 
     const arJoined = collectVisibleAndAccessibleText().join(" ");
     expect(arJoined).toContain("\u2068PCK-7741\u2069");
+    expect(Array.from(arView.container.querySelectorAll<HTMLElement>('[role="button"][aria-label]')).map(
+      (el) => el.getAttribute("aria-label"),
+    )).toContain("فتح الاستلام \u2068PCK-7741\u2069 \u2068متجر ليلى\u2069");
     const ltrTexts = Array.from(arView.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).map(
       (el) => el.textContent ?? "",
     );
@@ -720,7 +732,24 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
 
     const enJoined = collectVisibleAndAccessibleText().join(" ");
     expect(enJoined).toContain("Open pickup PCK-7741 Layla Boutique");
+    expect(Array.from(document.body.querySelectorAll<HTMLElement>('[role="button"][aria-label]')).map(
+      (el) => el.getAttribute("aria-label"),
+    )).toContain("Open pickup PCK-7741 Layla Boutique");
     expect(enJoined).toContain("3/8");
     expect(enJoined).not.toMatch(/[\u2068\u2069]/);
+  });
+
+  test.each([
+    ["en-SA", EN_STRINGS, "1234", "Demo Merchant", "Open pickup 1234 Demo Merchant"],
+    ["ar-SA", AR_STRINGS, "١٢٣٤", "متجر تجريبي", "فتح الاستلام \u2068١٢٣٤\u2069 \u2068متجر تجريبي\u2069"],
+  ] as const)("keeps the pickup selector aligned with the rendered %s accessible name", (locale, strings, displayRef, merchant, expected) => {
+    const rendered = formatFieldOpsTemplate(
+      strings.pickupsScreen.openPickupA11y,
+      { id: displayRef, merchant },
+      locale,
+    );
+
+    expect(rendered).toBe(expected);
+    expect(pickupAccessibleNamePattern(strings, displayRef).test(rendered)).toBe(true);
   });
 });

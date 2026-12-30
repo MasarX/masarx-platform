@@ -111,6 +111,7 @@ describe('Plans and subscriptions', () => {
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls[0]![0]).toMatchObject({
       plan_key: 'pilot',
+      currency: 'SAR',
       price_month: 100,
       price_year: null,
       entitlements: { 'drivers.active': 5 },

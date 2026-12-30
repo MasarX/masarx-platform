@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
+import { AUTH_PASSWORD_MAX_BYTES, AUTH_PASSWORD_MINIMUM_LENGTH } from "@masarx/config";
 import { createServerClient, getVerifiedAccessToken, normalizeAppBasePath, resolveRedirectTarget } from "@masarx/auth";
 import { readInviteConsoleBase } from "../../../../shared/tenant-user-invite-origin";
 import { createTenantUserInviteProviderClient } from "../../../../shared/tenant-user-invite-provider";
@@ -67,8 +68,8 @@ export async function GET(request: Request) {
 <form method="post" action="${action}"><input type="hidden" name="request_id" value="${requestId}">
 <input type="hidden" id="invite-token" name="token" value="">
 <label for="new-password">New password</label>
-<input type="password" id="new-password" name="new_password" autocomplete="new-password" minlength="12" maxlength="72" aria-describedby="password-help">
-<p id="password-help">For a new account only, choose at least 12 characters. Existing members leave this blank and use their signed-in account.</p>
+<input type="password" id="new-password" name="new_password" autocomplete="new-password" minlength="${AUTH_PASSWORD_MINIMUM_LENGTH}" maxlength="${AUTH_PASSWORD_MAX_BYTES}" aria-describedby="password-help">
+<p id="password-help">For a new account only, choose at least ${AUTH_PASSWORD_MINIMUM_LENGTH} characters. Existing members leave this blank and use their signed-in account.</p>
 <button type="submit" id="accept-invite" disabled>Accept invitation</button></form>
 <p id="invite-status" role="status">Checking the invitation link. No invitation is accepted until you submit the form.</p>
 <noscript><p>JavaScript is required to read this private invitation link. Enable it and reopen the link from your email, or contact your administrator or support.</p></noscript>
@@ -129,7 +130,8 @@ export async function POST(request: Request) {
   const proof = form && invitation(form);
   const password = form?.get("new_password") || "";
   if (!proof || (form?.getAll("new_password").length || 0) > 1
-      || (password && (password.length < 12 || Buffer.byteLength(password, "utf8") > 72))) {
+      || (password && (password.length < AUTH_PASSWORD_MINIMUM_LENGTH
+        || Buffer.byteLength(password, "utf8") > AUTH_PASSWORD_MAX_BYTES))) {
     target.searchParams.set("error", "invite_confirmation_invalid");
     return redirect(target);
   }

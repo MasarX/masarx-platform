@@ -8,6 +8,8 @@ import {
   UI_TABLE_DEFAULTS,
 } from "./ui-defaults";
 
+export { AUTH_PASSWORD_MAX_BYTES, AUTH_PASSWORD_MINIMUM_LENGTH } from "./auth-policy";
+
 export type PublicConfig = {
   appName: string;
   supabaseUrl: string;

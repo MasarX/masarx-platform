@@ -90,7 +90,11 @@ SELECT has_function('public', 'ui_create_bank_account_v1', ARRAY['jsonb'], 'publ
 SELECT has_function('api', 'ui_create_bank_account_v1', ARRAY['jsonb'], 'api ui_create_bank_account_v1 exists');
 
 SELECT set_config('request.jwt.claim.sub', current_setting('test.cv2_bank_account_setup_limited_user'), true);
-SELECT set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object(
+  'sub', current_setting('test.cv2_bank_account_setup_limited_user'),
+  'role', 'authenticated',
+  'aal', 'aal2'
+)::text, true);
 SET LOCAL ROLE authenticated;
 
 SELECT throws_ok(
@@ -124,7 +128,11 @@ SELECT is(
 );
 
 SELECT set_config('request.jwt.claim.sub', current_setting('test.cv2_bank_account_setup_ops_user'), true);
-SELECT set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object(
+  'sub', current_setting('test.cv2_bank_account_setup_ops_user'),
+  'role', 'authenticated',
+  'aal', 'aal2'
+)::text, true);
 SET LOCAL ROLE authenticated;
 
 SELECT throws_ok(

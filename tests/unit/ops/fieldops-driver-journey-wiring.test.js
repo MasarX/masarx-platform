@@ -42,6 +42,12 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       const proof = '@disposable-backend @proof';
       return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
     }).map(({ name }) => name)).toEqual(['desktop-light']);
+    const smoke = read('tests/fieldops-e2e/fieldops-driver-smoke.spec.ts');
+    expect(smoke).toContain('let loaderPolicyRow: Awaited<ReturnType<typeof responseRow>>;');
+    expect(smoke).toContain('if (matches) loaderPolicyRow = row;');
+    expect(smoke).toContain('expect(loaderPolicyRow).toMatchObject({');
+    expect(smoke).not.toContain('expect(await responseRow(loaderPolicy)).toMatchObject({');
+
     expect(config.projects.filter(({ grep, grepInvert }) => {
       const loader = '@disposable-backend @loader-session';
       return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
@@ -51,6 +57,35 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       return (!grep || grep.test(damage)) && !grepInvert?.test(damage);
     }).map(({ name }) => name)).toEqual(['desktop-light']);
   });
+});
+
+test('the loader journey settles its policy read before switching roles', () => {
+  const source = read('tests/fieldops-e2e/fieldops-driver-smoke.spec.ts');
+  const loaderCase = source.indexOf("const name = 'loader-load-reload'");
+  const policyRead = source.indexOf('resolve_mobile_loader_policy_v1', loaderCase);
+  const roleSwitch = source.indexOf("page.waitForResponse(rpc('auth_set_active_role_v1'))", loaderCase);
+
+  expect(loaderCase).toBeGreaterThanOrEqual(0);
+  expect(policyRead).toBeGreaterThan(loaderCase);
+  expect(roleSwitch).toBeGreaterThan(policyRead);
+  expect(source.slice(loaderCase, roleSwitch)).toContain("row?.scope_id === organizationId");
+  expect(source.slice(loaderCase, roleSwitch)).toContain("row?.settings_id === expectedLoaderPolicy.settings_id");
+  expect(source.slice(policyRead, roleSwitch)).not.toContain('auth_set_active_role_v1');
+});
+
+test('the loader journey keeps auth and policy responses aligned', () => {
+  const source = read('tests/fieldops-e2e/fieldops-driver-smoke.spec.ts');
+  const loaderCase = source.indexOf("const name = 'loader-load-reload'");
+  const roleSwitch = source.indexOf("page.waitForResponse(rpc('auth_set_active_role_v1'))", loaderCase);
+  const setup = source.slice(loaderCase, roleSwitch);
+  const tupleStart = setup.indexOf('const [navigation, loaderPolicy, auth] = await Promise.all([');
+  const tuple = setup.slice(tupleStart, setup.indexOf(']);', tupleStart));
+
+  expect(tupleStart).toBeGreaterThanOrEqual(0);
+  expect(tuple.indexOf("page.waitForResponse(rpc('ui_navigation_v1'))")).toBeLessThan(tuple.indexOf('loaderPolicyResponse'));
+  expect(tuple.indexOf('loaderPolicyResponse')).toBeLessThan(tuple.indexOf('submitFixturePassword(page, loader)'));
+  expect(setup).toContain('const { access_token: loaderToken } = await auth.json();');
+  expect(setup).toContain('expect.stringMatching(/\\S+/)');
 });
 
 test('the signed-in workflow selects both shipment specs and their evidence helpers', () => {

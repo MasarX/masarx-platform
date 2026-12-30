@@ -643,7 +643,7 @@ assert.deepEqual(Object.keys(hostedWorkflows).sort(), [
 const ciGateWorkflow = readHostedWorkflow('./.github/workflows/ci-gate.yml');
 const mainWorkflow = readHostedWorkflow('./.github/workflows/main.yml');
 const scheduledWorkflow = readHostedWorkflow('./.github/workflows/scheduled-security-health.yml');
-assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request']);
+assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request', 'merge_group']);
 assert.deepEqual(workflowEvents(mainWorkflow.on).sort(), ['push', 'schedule', 'workflow_dispatch']);
 assert.deepEqual(workflowEvents(scheduledWorkflow.on).sort(), ['schedule', 'workflow_dispatch']);
 for (const [file, { permissions, jobs }] of Object.entries(hostedWorkflows)) {
@@ -689,7 +689,7 @@ for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
   assert.match(plan.run, /git show "\$base:scripts\/ci-hosted\/\$file"/, 'The plan must use the base selector');
   const units = find('Run pure in-memory unit tests');
   assert.equal(units.if, "steps.plan.outputs.mode != 'skip'");
-  assert.match(units.run, /^jest_args=\(--maxWorkers=2\)$/m);
+  assert.match(units.run, /^jest_args=\(--maxWorkers=4\)$/m);
   assert.match(units.run, /^ {2}full\) jest_args\+=\("--testPathIgnorePatterns=tests\/unit\/e2e\|tests\/unit\/ops\/\.\*\\\\\.postgres\\\\\.test\\\\\.js"\) ;;$/m);
   assert.match(units.run, /jest_args\+=\(--runTestsByPath "\$\{selected\[@\]\}"\) ;;$/m);
   // The suites fail without these fixtures, and the Edge mirrors must exist before Jest starts.
@@ -737,8 +737,8 @@ for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
   assert.deepEqual(outcome(source, tia('tests/unit/e2e/x.test.ts,tests/unit/a.test.ts')).tests, ['tests/unit/a.test.ts']);
 }
 assert.deepEqual(prAdmission.reserve, { './.github/workflows/main.yml': 21 });
-assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
-  /No workflow matches the requested event/);
+const mergeGroupAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group');
+assert.deepEqual(mergeGroupAdmission, { planned: 1, reserve: { './.github/workflows/main.yml': 21 }, downstream: [] });
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (!workflowEvents(on).includes('push')) continue;

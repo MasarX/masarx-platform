@@ -53,8 +53,9 @@ test.each([
   const onCommit = jest.fn();
   render(pod(onCommit, locale, [photo]));
   fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
-  expect(screen.getByRole("radio", { name: modes[0].label })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: modes[1].label })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: modes[0].label })).toHaveAttribute("aria-label", modes[0].label);
+  expect(screen.getByRole("radio", { name: `${modes[1].label}, ${modes[1].description}` }))
+    .toHaveAttribute("aria-label", `${modes[1].label}, ${modes[1].description}`);
   expect(screen.getByText(strings.handoverRequires.replace("{list}", strings.methodPhoto))).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: strings.handoverUse }));
 
@@ -73,7 +74,7 @@ test("a signature-required mode adds the signature step and blocks the commit un
   const view = render(pod(onCommit, "en-SA", [photo]));
 
   fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
-  fireEvent.click(screen.getByRole("radio", { name: modes[1].label }));
+  fireEvent.click(screen.getByRole("radio", { name: `${modes[1].label}, ${modes[1].description}` }));
   expect(screen.getByText(strings.handoverRequires.replace("{list}", `${strings.methodPhoto}, ${strings.methodSig}`)))
     .toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.pod.handoverUse }));

@@ -143,4 +143,59 @@ describe("e2e demo account password resolution", () => {
       .rejects.toThrow("{} [class=unclassified status=0 code=unclassified]");
     expect(mockSignInWithPassword).toHaveBeenCalledTimes(1);
   });
+
+  test("propagates a cancelled capability lookup to the demo auth request", async () => {
+    configureManifest();
+    mockSignInWithPassword.mockResolvedValue({ data: { session: {} }, error: null });
+    const fetch = jest.spyOn(globalThis, "fetch").mockResolvedValue({} as Response);
+    const controller = new AbortController();
+    const { resolveUsableDemoPassword } = await loadDemoAccountsModule();
+
+    await expect(resolveUsableDemoPassword({
+      email: "synthetic-user@demo.local",
+      password: "EXAMPLE_PASSWORD",
+      signal: controller.signal,
+    })).resolves.toBe("EXAMPLE_PASSWORD");
+
+    const options = mockCreateClient.mock.calls[0]?.[2] as {
+      global?: { fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> };
+    } | undefined;
+    expect(options?.global?.fetch).toEqual(expect.any(Function));
+    await options!.global!.fetch!("http://127.0.0.1:54321/auth/v1/token", {});
+    expect(fetch.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ signal: controller.signal }));
+    fetch.mockRestore();
+  });
+
+  test("stops before probing credentials when a capability lookup is already cancelled", async () => {
+    configureManifest();
+    const controller = new AbortController();
+    controller.abort();
+    const { resolveUsableDemoPassword } = await loadDemoAccountsModule();
+
+    await expect(resolveUsableDemoPassword({
+      email: "synthetic-user@demo.local",
+      password: "EXAMPLE_PASSWORD",
+      signal: controller.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockCreateClient).not.toHaveBeenCalled();
+  });
+
+  test("cancels a retry backoff when the capability lookup is aborted", async () => {
+    configureManifest();
+    const controller = new AbortController();
+    const abortSignal = AbortSignal.timeout(10);
+    abortSignal.addEventListener("abort", () => controller.abort(), { once: true });
+    mockSignInWithPassword.mockResolvedValue({
+      data: { session: null },
+      error: { message: "fetch failed", code: "ECONNRESET", status: 503 },
+    });
+    const { resolveUsableDemoPassword } = await loadDemoAccountsModule();
+
+    await expect(resolveUsableDemoPassword({
+      email: "synthetic-user@demo.local",
+      password: "EXAMPLE_PASSWORD",
+      signal: controller.signal,
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockSignInWithPassword).toHaveBeenCalledTimes(1);
+  });
 });

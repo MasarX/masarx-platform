@@ -278,13 +278,13 @@ async function executeRollback(target, { envName = 'dev', prodRollbackApproved =
     return 'unavailable';
   }
 
-  if (outcome !== 'restored') return outcome;
-  if (!origin) return 'restored-unverified';
+  if (!['restored', 'unchanged'].includes(outcome)) return outcome;
+  if (!origin) return `${outcome}-unverified`;
 
   const healthPath = target.healthPath ?? defaultHealthPath(surface);
   try {
     await checkHealth({ origin, path: healthPath, apiKey, protectionBypass }, request, wait);
-    return 'restored';
+    return outcome;
   } catch (error) {
     // Allow rollback to a previous web release that predates /healthz.
     if (WEB_SURFACES.has(surface) && healthPath === '/healthz' && error instanceof HealthCheckFailure && error.message === 'http-404') {
@@ -294,13 +294,56 @@ async function executeRollback(target, { envName = 'dev', prodRollbackApproved =
         } else {
           await checkHealth({ origin, path: '/', apiKey, protectionBypass }, request, wait);
         }
-        return 'restored';
+        return outcome;
       } catch {
-        return 'restored-unhealthy';
+        return `${outcome}-unhealthy`;
       }
     }
-    return 'restored-unhealthy';
+    return `${outcome}-unhealthy`;
   }
+}
+
+async function rollbackPlan(plan, options = {}) {
+  const {
+    request = fetch,
+    wait,
+    concurrency = DEFAULT_CONCURRENCY,
+    prodRollbackApproved = false,
+    summaryPath,
+    log = console,
+  } = options;
+
+  const envName = plan?.envName;
+  if (!VALID_ENVIRONMENTS.has(envName)) {
+    throw new Error('Invalid deployment verification environment');
+  }
+  const surfaces = Array.isArray(plan?.surfaces) ? plan.surfaces : [];
+  if (surfaces.length === 0) {
+    log.error('post-deploy rollback=no-surfaces');
+    return { ok: false, rollbackOutcomes: new Map() };
+  }
+
+  const rollbackOutcomes = new Map();
+  await runBounded(surfaces, concurrency, async (target) => {
+    const label = VALID_SURFACES.has(target?.surface) ? target.surface : 'unknown';
+    if (!target?.rollback) {
+      rollbackOutcomes.set(label, 'unavailable');
+      log.log(`${label} rollback=unavailable`);
+      return;
+    }
+    try {
+      const outcome = await executeRollback(target, { envName, prodRollbackApproved, request, wait });
+      rollbackOutcomes.set(label, outcome);
+      log.log(`${label} rollback=${outcome}`);
+    } catch {
+      rollbackOutcomes.set(label, 'failed');
+      log.error(`${label} rollback=failed`);
+    }
+  });
+
+  writeHealthSummary(summaryPath, { deployFailed: false, healthResults: new Map(), rollbackOutcomes });
+  const ok = [...rollbackOutcomes.values()].every(outcome => ['restored', 'unchanged'].includes(outcome));
+  return { ok, rollbackOutcomes };
 }
 
 async function verifyAndRollback(plan, options = {}) {
@@ -406,11 +449,13 @@ async function verifyAndRollback(plan, options = {}) {
 function parseArgs(argv) {
   let planPath = '';
   let envName = '';
+  let rollbackOnly = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--plan' && i + 1 < argv.length) planPath = argv[++i];
     else if (argv[i] === '--env' && i + 1 < argv.length) envName = argv[++i];
+    else if (argv[i] === '--rollback') rollbackOnly = true;
   }
-  return { planPath, envName };
+  return { planPath, envName, rollbackOnly };
 }
 
 function resolvePlanEnv(plan, cliEnvName) {
@@ -431,11 +476,12 @@ function resolvePlanEnv(plan, cliEnvName) {
 }
 
 async function main() {
-  const { planPath, envName } = parseArgs(process.argv.slice(2));
+  const { planPath, envName, rollbackOnly } = parseArgs(process.argv.slice(2));
   if (!planPath) throw new Error('Missing --plan <path|-> argument');
   const raw = planPath === '-' ? readFileSync(0, 'utf8') : readFileSync(planPath, 'utf8');
   const plan = resolvePlanEnv(JSON.parse(raw), envName);
-  const result = await verifyAndRollback(plan, {
+  const run = rollbackOnly ? rollbackPlan : verifyAndRollback;
+  const result = await run(plan, {
     prodRollbackApproved: process.env.PROD_ROLLBACK_APPROVED === 'true',
     summaryPath: process.env.GITHUB_STEP_SUMMARY,
   });
@@ -454,6 +500,7 @@ module.exports = {
   defaultHealthPath,
   defaultSmokePaths,
   executeRollback,
+  rollbackPlan,
   pagesApi,
   probeSurface,
   resolvePlanEnv,

@@ -128,7 +128,7 @@ function installDispatcher() {
     write(file, fs.readFileSync(path.join(root, file)));
   }
   write('eslint.config.mjs', fs.readFileSync(path.join(root, 'eslint.config.mjs')));
-  for (const name of ['eslint.fieldops.js', 'eslint-plugin-fieldops']) {
+  for (const name of ['eslint.fieldops.js', 'eslint.fieldops.config.cjs', 'eslint-plugin-fieldops']) {
     const file = `config/tooling/${name}`;
     fs.cpSync(path.join(root, file), path.join(fixture, file), { recursive: true });
   }
@@ -169,7 +169,7 @@ test('changed Next files use root ESLint, respect ignores and exclude other apps
     write(`apps/${app}/.next/generated.ts`, bad);
   }
   write('apps/console-v2/src/unlinted.js', bad);
-  write('apps/fieldops/src/unlinted.ts', bad);
+  write('apps/fieldops/src/unlinted.ts', 'export const fieldops = true;\n');
   const clean = commit('clean changes');
   expect(dispatch(['--base', base, '--head', clean]).status).toBe(0);
   for (const app of ['console', 'portal']) write(`apps/${app}/app/page [id].tsx`, bad);
@@ -183,9 +183,22 @@ test('changed Next files use root ESLint, respect ignores and exclude other apps
   expect(result.stdout).not.toMatch(/generated|unchanged|unlinted/);
 });
 
+test('FieldOps source uses the root ESLint config and its token rules', () => {
+  installDispatcher();
+  write('apps/fieldops/src/lint-probe.tsx', `
+    const style = { padding: 17, color: '#123456' };
+    export default style;
+  `);
+  const result = dispatch(['--lint', '--all', '--app', 'fieldops']);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('fieldops/no-hex-color-outside-theme');
+  expect(result.stdout).toContain('fieldops/no-spacing-literal-off-ramp');
+});
+
 test('a root config change lints both apps in full', () => {
   installDispatcher();
   for (const app of ['console', 'portal']) write(`apps/${app}/existing.js`, "require('node:path');\n");
+  write('apps/fieldops/src/existing.tsx', 'export const fieldops = true;\n');
   const base = commit('base');
   fs.appendFileSync(path.join(fixture, 'eslint.config.mjs'), '\n');
   commit('config change');

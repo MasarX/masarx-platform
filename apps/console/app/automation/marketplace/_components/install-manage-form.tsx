@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@masarx/ui/client";
-import { resolveSafeHref } from "@masarx/ui";
+import { resolveSafeHref } from "../../../../../../packages/ui/src/url-guard";
 import { Field, MarketplaceFeedback, jsonObject, readBack, requireResult, text, useMarketplaceAction, type MarketplaceFormProps } from "./marketplace-form";
 
 type Props = MarketplaceFormProps & { defaultInstallId?: string | null; defaultStatus?: string | null; defaultCurrentListingVersionId?: string | null; defaultInstalledFromListingVersionId?: string | null; defaultInstalledResourceType?: string | null; defaultInstalledResourceId?: string | null; defaultForkedAt?: string | null; defaultUpgradeAvailable?: boolean | null; defaultPendingPluginVersionId?: string | null };

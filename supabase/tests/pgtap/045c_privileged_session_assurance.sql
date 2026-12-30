@@ -1,7 +1,12 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(21);
+SELECT plan(27);
+
+-- The hosted pgTAP runner connects as postgres. Grant the role only inside
+-- this rollback-scoped fixture so the executor-policy checks can exercise the
+-- same SET ROLE boundary used by PostgREST.
+GRANT ui_rpc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
 
 SELECT ok(
   (SELECT 'pgrst.db_pre_request=request_guard.enforce_privileged_session_v1' = ANY(rolconfig)
@@ -40,6 +45,7 @@ DECLARE
   v_platform uuid := gen_random_uuid();
   v_bank uuid := gen_random_uuid();
   v_claims jsonb;
+  v_bank_count integer;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Session Assurance Test', 'session-assurance-' || v_org);
@@ -69,22 +75,37 @@ BEGIN
     3, 'sensitive table policies are restrictive and apply to authenticated sessions'
   );
 
+  RETURN NEXT is((SELECT count(*)::integer FROM public.feature_flags
+    WHERE name = 'privileged_session_assurance'
+      AND scope_type = 'global' AND scope_id IS NULL), 1,
+    'privileged assurance has one global default row');
+  RETURN NEXT ok(NOT (SELECT enabled FROM public.feature_flags WHERE name = 'privileged_session_assurance'
+    AND scope_type = 'global' AND scope_id IS NULL), 'privileged assurance is disabled by default');
   SET LOCAL ROLE authenticated;
   v_claims := jsonb_build_object('sub', v_finance, 'role', 'authenticated');
   PERFORM set_config('request.jwt.claim.sub', v_finance::text, true);
-  PERFORM set_config('request.jwt.claims', v_claims::text, true);
-  RETURN NEXT ok(public.user_has_permission_v1('finance.read'), 'fixture has the finance role');
-  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'a fresh migration preserves access for the previous release');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 1::bigint,
-    'finance access to the bank account stays allowed before activation');
+  PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
+  RETURN NEXT ok(request_guard.privileged_session_allowed_v1(),
+    'aal1 privileged access is allowed while assurance is explicitly disabled');
   RESET ROLE;
-  UPDATE public.feature_flags SET enabled = true WHERE name = 'privileged_session_assurance';
+  UPDATE public.feature_flags
+     SET enabled = true
+   WHERE name = 'privileged_session_assurance'
+     AND scope_type = 'global'
+     AND scope_id IS NULL;
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT ok(public.user_has_permission_v1('finance.read'), 'fixture has the finance role');
+  RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
+    'finance session is denied before authenticator verification');
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
+    'finance access to the bank account is hidden before authenticator verification');
+  RESET ROLE;
   SET LOCAL ROLE authenticated;
   RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'missing assurance denies privileged access after activation');
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'aal1 finance session is denied before an RPC');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
     'restrictive policy hides the bank account from an aal1 finance session');
   RETURN NEXT ok(has_function_privilege('ui_rpc_executor',
     'request_guard.privileged_session_allowed_v1()', 'EXECUTE'),
@@ -98,7 +119,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal2"}')::text, true);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'aal2 finance session can reach an RPC');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 1::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 1,
     'aal2 preserves finance access to the bank account');
 
   PERFORM set_config('request.jwt.claim.sub', v_platform::text, true);
@@ -106,12 +127,29 @@ BEGIN
     jsonb_build_object('sub', v_platform, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
     'aal1 platform session is denied after activation');
+  SET LOCAL ROLE ui_rpc_executor;
+  SELECT count(*)::integer INTO v_bank_count
+  FROM public.bank_accounts
+  WHERE id = v_bank;
+  RESET ROLE;
+  RETURN NEXT is(v_bank_count, 0,
+    'the UI executor cannot read the bank account for an aal1 platform session');
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_platform, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  SET LOCAL ROLE ui_rpc_executor;
+  SELECT count(*)::integer INTO v_bank_count
+  FROM public.bank_accounts
+  WHERE id = v_bank;
+  RESET ROLE;
+  RETURN NEXT is(v_bank_count, 1,
+    'the UI executor reads the bank account after platform authenticator verification');
+  SET LOCAL ROLE authenticated;
 
   PERFORM set_config('request.jwt.claim.sub', v_viewer::text, true);
   PERFORM set_config('request.jwt.claims',
     jsonb_build_object('sub', v_viewer, 'role', 'authenticated', 'aal', 'aal1')::text, true);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'unprivileged aal1 session can reach an RPC');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 0::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 0,
     'ordinary row policies still hide the bank account from an unprivileged user');
 
   SET LOCAL ROLE service_role;
@@ -127,8 +165,15 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_finance::text, true);
   PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'turning enforcement off restores previous-release access');
-  RETURN NEXT is((SELECT count(*) FROM public.bank_accounts WHERE id = v_bank), 1::bigint,
+  RETURN NEXT is((SELECT count(*)::integer FROM public.bank_accounts WHERE id = v_bank), 1,
     'rollback restores finance row visibility without DDL');
+  RESET ROLE;
+  DELETE FROM public.feature_flags WHERE name = 'privileged_session_assurance';
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', v_finance::text, true);
+  PERFORM set_config('request.jwt.claims', (v_claims || '{"aal":"aal1"}')::text, true);
+  RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
+    'missing assurance configuration fails closed for a privileged session');
   RESET ROLE;
 END;
 $test$;

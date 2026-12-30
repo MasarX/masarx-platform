@@ -106,13 +106,14 @@ async function install(checked, cachedWorkspace = false, {
 }
 
 // The installer snapshots these relative paths for use across linked worktrees.
-const lintApps = ['console', 'portal'];
+const lintApps = ['console', 'portal', 'fieldops'];
 const sourcePattern = /\.[cm]?[jt]sx?$/;
 function sourceLintScopes() {
   const { sourceDir } = require('./console-v2-format.cjs');
   return {
-    next: { roots: lintApps.map(name => `apps/${name}`), cwd: '.', overrideConfigFile: 'eslint.config.mjs' },
+    next: { roots: lintApps.filter(name => name !== 'fieldops').map(name => `apps/${name}`), cwd: '.', overrideConfigFile: 'eslint.config.mjs' },
     consoleV2: { roots: [sourceDir], cwd: path.posix.dirname(sourceDir), overrideConfigFile: 'eslint.config.js' },
+    fieldops: { roots: ['apps/fieldops'], cwd: '.', overrideConfigFile: 'config/tooling/eslint.fieldops.config.cjs' },
   };
 }
 
@@ -143,7 +144,7 @@ async function source(args) {
   if (app !== undefined && ![...lintApps, 'console-v2'].includes(app)) throw new Error(`Unknown app: ${app}`);
   process.chdir(path.resolve(__dirname, '../..'));
   const formatter = require('./console-v2-format.cjs');
-  const { next, consoleV2 } = sourceLintScopes();
+  const { next, consoleV2, fieldops } = sourceLintScopes();
   const { roots, overrideConfigFile: eslintConfig } = next;
   if (base && head && !app && !all && !lint && !format && !fix && !write) {
     try {
@@ -153,9 +154,15 @@ async function source(args) {
       console.error(error.message);
       process.exitCode = 1;
     }
-    const { files } = formatter.changedFiles(base, head, [...roots, eslintConfig]);
+    const { files } = formatter.changedFiles(base, head, [
+      ...roots, eslintConfig, ...fieldops.roots, fieldops.overrideConfigFile,
+    ]);
     if (!fs.existsSync(eslintConfig)) throw new Error(`Missing ${eslintConfig}`);
-    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => sourcePattern.test(file)), next);
+    if (files.includes(eslintConfig)) lintSource(roots, next);
+    else lintSource(files.filter(file => sourcePattern.test(file) && roots.some(root => file.startsWith(`${root}/`))), next);
+    if (files.includes(fieldops.overrideConfigFile)) lintSource(fieldops.roots, fieldops);
+    else lintSource(files.filter(file => sourcePattern.test(file) && fieldops.roots.some(root => file.startsWith(`${root}/`))), fieldops);
+    return;
   }
   if (!all || base !== undefined || head !== undefined || Boolean(lint) === Boolean(format)
     || (fix && !lint) || (write && !format)) {
@@ -165,7 +172,9 @@ async function source(args) {
     if (app && app !== 'console-v2') throw new Error('Only console-v2 supports --format');
     return write ? formatter.formatAll({ write }) : formatter.checkAll();
   }
+  if (app === 'fieldops') return lintSource(fieldops.roots, fieldops, fix);
   if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, next, fix);
+  if (!app) await lintSource(fieldops.roots, fieldops, fix);
   if (!app || app === 'console-v2') await lintSource(consoleV2.roots.map(dir => path.resolve(dir)), consoleV2, fix);
 }
 

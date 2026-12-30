@@ -52,9 +52,57 @@ function isTransientNetworkError(error: unknown, depth = 0): boolean {
   return !!cause && depth < 3 && isTransientNetworkError(cause, depth + 1);
 }
 
-function sleep(ms: number) {
-  // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded authentication retries.
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function isTransientJwtClockSkewError(error: unknown, depth = 0): boolean {
+  const record = error && typeof error === "object"
+    ? (error as { cause?: unknown; message?: unknown })
+    : undefined;
+  const message = typeof record?.message === "string" ? record.message.trim() : "";
+  const code = getErrorCode(error);
+  if (message === "JWT issued at future" && (!code || code === "PGRST303")) return true;
+  return !!record?.cause && depth < 3 && isTransientJwtClockSkewError(record.cause, depth + 1);
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return;
+  if (typeof signal.throwIfAborted === "function") {
+    signal.throwIfAborted();
+    return;
+  }
+  const error = new Error("The Supabase lookup was aborted.");
+  error.name = "AbortError";
+  throw error;
+}
+
+function waitForRetryDelay(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    throwIfAborted(signal);
+    const timeoutSignal = AbortSignal.timeout(ms);
+    let settled = false;
+    const cleanup = () => {
+      timeoutSignal.removeEventListener("abort", onTimeout);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onTimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        throwIfAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    timeoutSignal.addEventListener("abort", onTimeout, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    else if (timeoutSignal.aborted) onTimeout();
+  });
 }
 
 type RetryConfig = {
@@ -62,6 +110,8 @@ type RetryConfig = {
   baseDelayMs: number;
   maxDelayMs: number;
   label: string;
+  signal?: AbortSignal;
+  shouldRetry?: (error: unknown) => boolean;
 };
 
 type BrowserCookieOptions = {
@@ -83,17 +133,18 @@ async function withRetry<T>(fn: () => Promise<T>, config: RetryConfig): Promise<
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= config.attempts; attempt += 1) {
+    throwIfAborted(config.signal);
     try {
       return await fn();
     } catch (error) {
       lastError = error;
-      const shouldRetry = attempt < config.attempts && isTransientNetworkError(error);
+      const shouldRetry = attempt < config.attempts &&
+        (config.shouldRetry?.(error) ?? isTransientNetworkError(error));
       if (!shouldRetry) throw error;
       const exponent = Math.min(attempt - 1, 6);
       const delayMs = Math.min(config.maxDelayMs, config.baseDelayMs * Math.pow(2, exponent));
       const jitterMs = Math.floor(Math.random() * 250);
-      // eslint-disable-next-line no-restricted-syntax -- Back off between bounded authentication retries.
-      await sleep(delayMs + jitterMs);
+      await waitForRetryDelay(delayMs + jitterMs, config.signal);
     }
   }
 
@@ -104,11 +155,13 @@ export async function createAuthedSupabaseClient(params: {
   email: string;
   password: string;
   label?: string;
+  signal?: AbortSignal;
 }): Promise<SupabaseClient> {
   const { email } = params;
   const password = await resolveUsableDemoPassword({
     email,
     password: params.password,
+    ...(params.signal ? { signal: params.signal } : {}),
   });
   const label = params.label ?? email;
   const attempts = parsePositiveInt(process.env.E2E_SUPABASE_SIGNIN_ATTEMPTS, 4);
@@ -118,11 +171,16 @@ export async function createAuthedSupabaseClient(params: {
   const supabaseUrl = getSupabaseUrl();
   const supabaseAnonKey = getSupabaseAnonKey();
   const schema = getSupabaseDbSchema();
+  const requestFetch = params.signal
+    ? (input: RequestInfo | URL, init?: RequestInit) =>
+        fetch(input, { ...init, signal: params.signal })
+    : undefined;
   return withRetry(
     async () => {
       const supabase = createClient(supabaseUrl, supabaseAnonKey, {
         auth: { persistSession: false, autoRefreshToken: false },
         db: { schema },
+        ...(requestFetch ? { global: { fetch: requestFetch } } : {}),
       });
 
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
@@ -140,6 +198,7 @@ export async function createAuthedSupabaseClient(params: {
       baseDelayMs,
       maxDelayMs,
       label: `signIn:${label}`,
+      signal: params.signal,
     }
   );
 }
@@ -222,7 +281,7 @@ export async function rpcWithRetry<T>(
   supabase: SupabaseClient,
   fnName: string,
   args?: Record<string, unknown> | null,
-  options?: { label?: string }
+  options?: { label?: string; signal?: AbortSignal }
 ): Promise<{ data: T | null; error: unknown }> {
   const attempts = parsePositiveInt(process.env.E2E_SUPABASE_RPC_ATTEMPTS, 3);
   const baseDelayMs = parsePositiveInt(process.env.E2E_SUPABASE_RPC_DELAY_MS, 500);
@@ -232,20 +291,28 @@ export async function rpcWithRetry<T>(
   return withRetry(
     async () => {
       const result = await supabase.rpc<T>(fnName, args ?? undefined);
-      if (result.error && isTransientNetworkError(result.error)) {
+      if (result.error &&
+        (isTransientNetworkError(result.error) || isTransientJwtClockSkewError(result.error))) {
         const wrapped = new Error(`${label}: ${getErrorMessage(result.error)}`);
         (wrapped as any).cause = result.error;
         throw wrapped;
       }
       return { data: (result.data ?? null) as T | null, error: result.error ?? null };
     },
-    { attempts, baseDelayMs, maxDelayMs, label }
+    {
+      attempts,
+      baseDelayMs,
+      maxDelayMs,
+      label,
+      signal: options?.signal,
+      shouldRetry: error => isTransientNetworkError(error) || isTransientJwtClockSkewError(error),
+    }
   );
 }
 
 export async function signOutSupabaseClient(
   supabase: SupabaseClient,
-  options?: { label?: string }
+  options?: { label?: string; signal?: AbortSignal }
 ) {
   const attempts = parsePositiveInt(process.env.E2E_SUPABASE_SIGNOUT_ATTEMPTS, 2);
   const baseDelayMs = parsePositiveInt(process.env.E2E_SUPABASE_SIGNOUT_DELAY_MS, 350);
@@ -262,7 +329,7 @@ export async function signOutSupabaseClient(
           throw wrapped;
         }
       },
-      { attempts, baseDelayMs, maxDelayMs, label }
+      { attempts, baseDelayMs, maxDelayMs, label, signal: options?.signal }
     );
   } catch {
     // Best-effort cleanup. Avoid flaking suites on sign-out connectivity.

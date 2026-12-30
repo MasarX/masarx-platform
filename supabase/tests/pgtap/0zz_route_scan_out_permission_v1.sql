@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(13);
+SELECT plan(14);
 
 SELECT ok(
   to_regprocedure('public.route_run_scan_out_reconciliation_v1(uuid)') IS NOT NULL,
@@ -20,12 +20,16 @@ SELECT ok(
   'API route scan reconciliation remains SECURITY DEFINER'
 );
 SELECT ok(
-  has_function_privilege('authenticated', 'public.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'),
-  'authenticated can execute the canonical route scan reconciliation function'
+  NOT has_function_privilege('authenticated', 'public.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'),
+  'authenticated cannot execute the internal route scan reconciliation function directly'
 );
 SELECT ok(
   has_function_privilege('authenticated', 'api.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'),
   'authenticated can execute the API route scan reconciliation wrapper'
+);
+SELECT ok(
+  has_function_privilege('service_role', 'public.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE'),
+  'service workflows retain execution of the internal route scan reconciliation function'
 );
 SELECT ok(
   NOT has_function_privilege('anon', 'public.route_run_scan_out_reconciliation_v1(uuid)', 'EXECUTE')

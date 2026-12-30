@@ -124,23 +124,23 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub',v_reader::TEXT,TRUE);
   PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_reader,'role','authenticated')::TEXT,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_reader,'role','authenticated','aal','aal2')::TEXT,TRUE);
   SET LOCAL ROLE authenticated;
   RETURN NEXT throws_ok(v_call,'42501','Capability denied: integration_plugins.write','read-only actor cannot retire a credential');
   PERFORM set_config('request.jwt.claim.sub',v_no_rbac::TEXT,TRUE);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_no_rbac,'role','authenticated')::TEXT,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_no_rbac,'role','authenticated','aal','aal2')::TEXT,TRUE);
   RETURN NEXT ok(public.user_has_capability_v1('integration_plugins.write') AND public.user_can_write()
     AND NOT public.user_has_permission_v1('agreements.write',v_org),'missing RBAC is tested independently of capability grants');
   RETURN NEXT throws_ok(v_call,'42501','Provider credential retirement requires provider write authority','missing RBAC denies retirement');
   PERFORM set_config('request.jwt.claim.sub',v_no_system::TEXT,TRUE);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_no_system,'role','authenticated')::TEXT,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_no_system,'role','authenticated','aal','aal2')::TEXT,TRUE);
   RETURN NEXT ok(public.user_has_capability_v1('integration_plugins.write')
     AND public.user_has_permission_v1('agreements.write',v_org) AND NOT public.user_can_write(),
     'system write denial is independent of module capability and RBAC');
   RETURN NEXT throws_ok(v_call,'42501','Provider credential retirement requires provider write authority','system write is required');
 
   PERFORM set_config('request.jwt.claim.sub',v_actor::TEXT,TRUE);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated')::TEXT,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated','aal','aal2')::TEXT,TRUE);
   RETURN NEXT ok(current_user='authenticated' AND auth.uid()=v_actor
     AND public.user_has_permission_v1('agreements.write',v_org),'positive caller uses the real authenticated role and existing provider permission');
   RETURN NEXT throws_ok(v_foreign_call,'P0002','Provider credential configuration unavailable','foreign configuration is uniformly unavailable');
@@ -162,7 +162,7 @@ BEGIN
   SET LOCAL ROLE authenticated;
   RETURN NEXT throws_ok(v_call,'42501','Provider credential retirement requires an authenticated organization actor',
     'conflicting JSON service claim cannot bypass current capability checks');
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated')::TEXT,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated','aal','aal2')::TEXT,TRUE);
   SET LOCAL ROLE anon;
   RETURN NEXT throws_ok(v_call,'42501',NULL,'actual anonymous role cannot use forged authenticated claims');
 

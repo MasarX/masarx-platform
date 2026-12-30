@@ -57,6 +57,7 @@ The deep security check writes its audit artifacts to the runner temporary direc
 ## Deploys
 
 - **DEV**: [`main.yml`](.github/workflows/main.yml) validates the commit, builds and attests one release bundle, then deploys DEV after checking its digest. A newer push replaces one that is still waiting. DEV deploys and DEV diagnostics share the `dev-release` lock.
+- **DEV recovery report**: select `diagnostic_mode=recovery-report` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml). The read-only report uses [`dev-recovery-report.cjs`](scripts/deploy/dev-recovery-report.cjs), [`dev-recovery-report.sql`](scripts/deploy/dev-recovery-report.sql), and the `DEV_RECOVERY_BINDING` secret.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
 - **Staging**: a successful `main` train promotes the exact bundle from its DEV deployment into staging without rebuilding. The job verifies the digest and attestation, deploys, attests the Landing archive, rehearses backup and restore, then wipes the staging database.
 - **Releases**: a `vX.Y.Z` tag publishes a post-live snapshot of the same verified bundle. It never deploys.
@@ -84,6 +85,21 @@ The job summary lists each surface's rollback outcome:
 Production objectives and uptime probes are in [service-slos.json](config/ops/service-slos.json); no monitor reads them yet. For outages, use the [incident runbook](docs/ops/incident-runbook.md).
 
 After a failed `dev-health` job, re-run all jobs. Re-running only the failed jobs reports `stale-publication`, because the other surfaces were already rolled back.
+
+#### Operator rollback command
+
+`post-deploy-verify.cjs` also has a rollback-only mode for an operator who must restore a recorded last-good release while the current release still answers health checks. Keep the rollback plan in the private operator release evidence. It must set `envName` and list each rollback-capable surface with its current `candidate`, recorded `previous` version, provider credentials, and public `origin`. Database and Edge Functions are roll-forward surfaces and must not be represented as restorable targets in this plan.
+
+After the owner approves the production rollback, run:
+
+```bash
+set -euo pipefail
+export PROD_ROLLBACK_APPROVED=true
+node scripts/deploy/post-deploy-verify.cjs \
+  --plan "$PROD_ROLLBACK_PLAN" --env prod --rollback
+```
+
+The command verifies each provider readback and the restored surface health before returning success. It refuses to mutate production unless `PROD_ROLLBACK_APPROVED=true`. The same `--rollback` entry point can be used with a staging plan for rollback-capable staging surfaces during the rehearsal. Staging Pages archives and the database remain on their documented archive or roll-forward procedures.
 
 ### Landing archive retention and rollback
 

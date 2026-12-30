@@ -13,6 +13,7 @@ jest.mock("@masarx/api", () => ({
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Workbench } from "../../apps/portal/app/_kit/workbench";
+import { SAVED_VIEWS_REQUEST_TIMEOUT_MS } from "../../apps/portal/app/_kit/saved-views";
 import { renderPortal } from "./portal-test-utils";
 
 const KEY = "portal:resource.parcels";
@@ -68,7 +69,15 @@ describe("saved views in Portal lists", () => {
     answer([]);
     window.history.replaceState(null, "", "/portal/parcels?f.city=Riyadh");
     await open();
-    await waitFor(() => expect(client.savedViews).toHaveBeenCalledWith(KEY));
+    await waitFor(() =>
+      expect(client.savedViews).toHaveBeenCalledWith(
+        KEY,
+        expect.objectContaining({
+          signal: expect.any(AbortSignal),
+          timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+        }),
+      ),
+    );
     await userEvent.click(
       await screen.findByRole("button", { name: "Save view" }),
     );
@@ -77,18 +86,22 @@ describe("saved views in Portal lists", () => {
       "Mine{Enter}",
     );
     await waitFor(() => expect(client.saveView).toHaveBeenCalledTimes(1));
-    expect(client.saveView).toHaveBeenCalledWith(KEY, {
-      name: "Mine",
-      config: {
-        view: "",
-        q: "",
-        filters: { city: ["Riyadh"] },
-        sort: null,
-        hidden: [],
-        density: "comfortable",
-        group: null,
+    expect(client.saveView).toHaveBeenCalledWith(
+      KEY,
+      {
+        name: "Mine",
+        config: {
+          view: "",
+          q: "",
+          filters: { city: ["Riyadh"] },
+          sort: null,
+          hidden: [],
+          density: "comfortable",
+          group: null,
+        },
       },
-    });
+      { timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS },
+    );
     expect(
       window.localStorage.getItem("masarx.portal.list.resource.parcels") ?? "",
     ).not.toContain("Mine");
@@ -110,7 +123,26 @@ describe("saved views in Portal lists", () => {
       await screen.findByText("Open the list with this view"),
     );
     await waitFor(() =>
-      expect(client.setDefaultView).toHaveBeenCalledWith(KEY, "v1"),
+      expect(client.setDefaultView).toHaveBeenCalledWith(KEY, "v1", {
+        timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+      }),
+    );
+  });
+
+  test("deleting an own view uses the bounded request path", async () => {
+    answer([mine]);
+    await open();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Riyadh only" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Options for Riyadh only" }),
+    );
+    await userEvent.click(screen.getByText("Delete"));
+    await waitFor(() =>
+      expect(client.deleteView).toHaveBeenCalledWith("v1", {
+        timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS,
+      }),
     );
   });
 
@@ -127,10 +159,11 @@ describe("saved views in Portal lists", () => {
       await screen.findByText("Share with your organization"),
     );
     await waitFor(() =>
-      expect(client.saveView).toHaveBeenCalledWith(KEY, {
-        view_id: "v1",
-        shared: true,
-      }),
+      expect(client.saveView).toHaveBeenCalledWith(
+        KEY,
+        { view_id: "v1", shared: true },
+        { timeoutMs: SAVED_VIEWS_REQUEST_TIMEOUT_MS },
+      ),
     );
   });
 

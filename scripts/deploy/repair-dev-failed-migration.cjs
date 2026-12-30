@@ -156,7 +156,7 @@ function linkedPooler() {
   ).trim();
 }
 
-async function repair() {
+function assertRepairEnvironment() {
   requireThat(
     process.env.DEPLOY_ENV === "dev",
     "Failed migration repair is DEV-only",
@@ -173,20 +173,14 @@ async function repair() {
     process.env.SUPABASE_DB_PASSWORD,
     "DEV database password is required",
   );
+}
+
+async function repairWithClient(client) {
+  assertRepairEnvironment();
   const source = readFileSync(migrationPath, "utf8");
   const { body, trustedLines, sourceDigest } = buildRepairSql(source);
-  const { Client } = require("pg");
-  const client = new Client({
-    connectionString: sessionPoolerUrl(
-      linkedPooler(),
-      process.env.SUPABASE_PROJECT_REF,
-      process.env.SUPABASE_DB_PASSWORD,
-    ),
-    connectionTimeoutMillis: 15_000,
-  });
-  await client.connect();
+  await client.query("BEGIN");
   try {
-    await client.query("BEGIN");
     const { rows } = await client.query(
       "SELECT version FROM supabase_migrations.schema_migrations WHERE version = $1",
       [migrationVersion],
@@ -221,6 +215,30 @@ async function repair() {
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
+  }
+}
+
+function createRepairClient(pooler) {
+  assertRepairEnvironment();
+  const { Client } = require("pg");
+  const poolerHost = pooler || linkedPooler();
+  return new Client({
+    connectionString: sessionPoolerUrl(
+      poolerHost,
+      process.env.SUPABASE_PROJECT_REF,
+      process.env.SUPABASE_DB_PASSWORD,
+    ),
+    // This client runs only inside the active fence window. Keep it independent
+    // from the fence session's query_timeout and statement_timeout settings.
+    connectionTimeoutMillis: 15_000,
+  });
+}
+
+async function repair() {
+  const client = createRepairClient();
+  await client.connect();
+  try {
+    return await repairWithClient(client);
   } finally {
     await client.end();
   }
@@ -242,4 +260,7 @@ module.exports = {
   migrationVersion,
   assertRepairHistory,
   statementContainsTrustedPolicy,
+  repairWithClient,
+  repair,
+  createRepairClient,
 };

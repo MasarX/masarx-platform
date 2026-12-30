@@ -159,6 +159,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
         <SectionIcon name="lock" className="h-3.5 w-3.5 shrink-0" />
       ) : null}
       {labelNode}
+      {disabledReason ? <span className="sr-only">{disabledReason}</span> : null}
     </div>
   );
   const actions = (

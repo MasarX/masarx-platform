@@ -2186,7 +2186,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     parse: parseMobileV2ScanPolicy,
     fallback: {},
     requireResolved: true,
-    enabled: isShowcase || roleIsDriver || roleIsLoader,
+    enabled: isShowcase || roleIsDriver || roleIsLoader || roleIsRider,
+    // The active-role transition changes the policy query key even though
+    // scan_policy is tenant-scoped. Keep the last resolved policy visible
+    // while the rider-keyed read starts so the pickup action does not become
+    // transiently disabled between the role write and its policy readback.
+    query: { placeholderData: (previous) => previous },
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
   const scanPolicyScope = hashKey(fieldopsPolicyScope(mobileRpc));
@@ -3316,6 +3321,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     fallback: MOBILE_V2_LOADER_DEFAULT_POLICY,
     enabled: isShowcase || roleIsLoader,
   });
+  const appliedLoaderPolicyRef =
+    React.useRef<typeof loaderPolicyQuery.data>(undefined);
+  React.useEffect(() => {
+    const resolvedPolicy = loaderPolicyQuery.data;
+    if (
+      resolvedPolicy === undefined ||
+      appliedLoaderPolicyRef.current === resolvedPolicy
+    )
+      return;
+    appliedLoaderPolicyRef.current = resolvedPolicy;
+    setLoaderMode(resolvedPolicy.defaultMode);
+  }, [loaderPolicyQuery.data]);
   const damageHoldPolicyQuery = useFieldopsPolicy({
     category: "mobile_damage_severity_policy",
     parse: parseMobileV2DamageHoldPolicy,
@@ -5308,10 +5325,19 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         onSuccess: (envelope) => {
           setActiveRole(envelope.activeRole);
           props.onActiveRoleChange?.(envelope.activeRole);
+          // A successful role write is an authoritative active-role readback.
+          // Mark the shared gate settled immediately so role-scoped queries
+          // can refetch in the same render cycle as the selected role.
+          props.onActiveRoleResolved?.(true);
           void activeRoleQuery.refetch();
           void navigationRpc.refetch();
           void tasksRpc.refetch();
           void routeRpc.refetch();
+          // A role write does not always change the query key. In particular,
+          // a rider can select rider again after boot already loaded the rider
+          // pickup list. Refresh the pickup read explicitly so the role-write
+          // contract always produces a settled role-scoped pickup read.
+          void pickupsRpc.refetch();
           setToast({
             id: `role-${Date.now()}`,
             message: formatFieldOpsRoleSwitched(envelope.activeRole, localeCode),
@@ -5335,6 +5361,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       navigationRpc,
       props,
       routeRpc,
+      pickupsRpc,
       setActiveRoleMutation,
       strings.more,
       tasksRpc,

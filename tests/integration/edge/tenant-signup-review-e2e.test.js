@@ -5,7 +5,7 @@ const { randomUUID } = require('crypto');
 const { Pool } = require('pg');
 const { createClient } = require('@supabase/supabase-js');
 const { loadEnv } = require('../../../scripts/utils/load-env');
-
+const { createAuthenticatedAal2FixtureToken } = require('../helpers/authenticated-aal2-fixture');
 loadEnv();
 
 const edgeE2eEnabled = process.env.RUN_EDGE_E2E === 'true';
@@ -220,8 +220,13 @@ runIfEdge('tenant-signup-review edge (E2E)', () => {
         throw new Error(`reviewer sign-in failed: ${signInErr?.message || 'missing access token'}`);
       }
 
-      const reviewerToken = signInData.session.access_token;
-      const reviewerProbe = await reviewerClient.rpc('tenant_signup_assert_reviewer_v1');
+      const reviewerToken = createAuthenticatedAal2FixtureToken({ userId: reviewerUserId, email: reviewerEmail });
+      const reviewerApiClient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, {
+        auth: { persistSession: false },
+        db: { schema: 'api' },
+        global: { headers: { Authorization: `Bearer ${reviewerToken}` } },
+      });
+      const reviewerProbe = await reviewerApiClient.rpc('tenant_signup_assert_reviewer_v1');
       if (reviewerProbe.error && isAuthSignatureError(reviewerProbe.error.message)) {
         // eslint-disable-next-line no-console
         console.warn('[tenant-signup-review.e2e] skipped due to auth signature mode', reviewerProbe.error.message);

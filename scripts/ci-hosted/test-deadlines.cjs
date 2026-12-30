@@ -63,12 +63,51 @@ function checkDetoxAttempts(config, command) {
   checkCommand(command);
 }
 
+function rationaleText(sample) {
+  if (typeof sample?.reason === 'string' && sample.reason.trim()) return sample.reason.trim();
+  return typeof sample?.basis === 'string' ? sample.basis.trim() : '';
+}
+
+function checkRunnerDeadline(job, current, history, today, mainWorkflow) {
+  const currentLimit = runnerDeadline(job, current, today);
+  const priorLimit = runnerDeadline(job, history, today);
+  if (currentLimit <= priorLimit) return bounded(currentLimit, priorLimit, job);
+  const { checkSample, limits } = require('./workflow-timeout-limits.cjs');
+  const currentCohort = job === 'extended-tests' ? current.nightly : current;
+  const priorCohort = job === 'extended-tests' ? history.nightly : history;
+  const currentSample = currentCohort?.jobs?.[job];
+  const priorSample = priorCohort?.jobs?.[job];
+  const currentDate = currentSample?.measured_at ?? currentCohort?.measured_at;
+  const priorDate = priorSample?.measured_at ?? priorCohort?.measured_at;
+  assert(currentDate > priorDate, 'Deadline increase requires a newer measured_at date: ' + job);
+  assert(currentSample.runs >= priorSample.runs, 'Deadline increase cannot shrink sample size: ' + job);
+  assert(!['unsampled', 'projected'].includes(currentSample.status),
+    'Deadline increase requires a sampled measurement: ' + job);
+  const currentP95 = checkSample({ measured_at: currentCohort.measured_at, ...currentSample }, undefined, today);
+  assert(Number.isFinite(currentSample.max_minutes) && currentSample.max_minutes >= currentP95,
+    'Deadline increase requires max_minutes >= p95_minutes: ' + job);
+  const rationale = rationaleText(currentSample);
+  assert(rationale && rationale !== rationaleText(priorSample),
+    'Deadline increase requires an updated measurement basis: ' + job);
+  const workflow = typeof mainWorkflow === 'function' ? mainWorkflow()
+    : mainWorkflow ?? require('yaml').parse(fs.readFileSync('.github/workflows/main.yml', 'utf8'));
+  const workflowJob = workflow?.jobs?.[job];
+  assert(workflowJob, 'Missing workflow job for deadline increase: ' + job);
+  const workflowMaxMinutes = Math.max(...limits(workflowJob).map(branch => branch.minutes));
+  assert(Number.isSafeInteger(workflowMaxMinutes) && workflowMaxMinutes > 0,
+    'Invalid workflow job timeout for ' + job);
+  return bounded(currentLimit, Math.min(priorLimit * 2, workflowMaxMinutes * 60000), job);
+}
+
 function checkDeadlines(files) {
   const base = targetBase();
   const today = new Date().toISOString().slice(0, 10);
+  const current = require('../../.github/ci-timings.json');
   const history = JSON.parse(git(['show', base + ':.github/ci-timings.json']));
+  let mainWorkflow;
+  const getMainWorkflow = () => mainWorkflow ??= require('yaml').parse(fs.readFileSync('.github/workflows/main.yml', 'utf8'));
   for (const job of ['unit', 'ui', 'e2e', 'signed-in-browser', 'database-pgtap', 'extended-tests']) {
-    bounded(runnerDeadline(job), runnerDeadline(job, history, today), job);
+    checkRunnerDeadline(job, current, history, today, getMainWorkflow);
   }
   const limits = require('../../config/ci/hosted-database-command-limits.json');
   assert(limits.basis?.trim(), 'Missing database command timing basis');
@@ -163,4 +202,4 @@ function checkConfig(file, text, vitest) {
   assert(count, 'Missing runner configuration in ' + file);
 }
 
-module.exports = { checkDetoxAttempts, bounded, measuredLimit, runnerDeadline, checkConfig, checkOverrides, checkDeadlines };
+module.exports = { checkDetoxAttempts, bounded, measuredLimit, runnerDeadline, checkRunnerDeadline, checkConfig, checkOverrides, checkDeadlines };

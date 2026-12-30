@@ -582,7 +582,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.strategy.matrix.shard).toEqual([1, 2]);
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
-    expect(jobs.ui['timeout-minutes']).toBe(16);
+    expect(jobs.ui['timeout-minutes']).toBe(25);
     const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
     expect(config).toContain('testEnvironment: "jsdom"');
     expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
@@ -811,14 +811,16 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('uses ci-gate as the sole pull request trigger', () => {
+  test('uses ci-gate for the pull request and merge queue triggers', () => {
     const draftGuards = { 'ci-gate.yml': ['ci-gate'] };
     const pullRequestWorkflows = fs.readdirSync(workflowDir)
       .filter(file => /\.ya?ml$/.test(file) && workflowEvents(readWorkflow(file).on).includes('pull_request'));
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
+      expect(workflowEvents(definition.on)).toEqual(['pull_request', 'merge_group']);
       expect(definition.on.pull_request.types).toEqual(readyTypes);
+      expect(definition.on.merge_group.types).toEqual(['checks_requested']);
       for (const id of guards) expect(definition.jobs[id]).toBeDefined();
     }
   });
@@ -1047,6 +1049,19 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
   });
 
+  test('runs independent frontend typechecks concurrently', () => {
+    const steps = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps;
+    expect(steps.filter(step => step.name === 'Typecheck frontend applications')).toHaveLength(1);
+    expect(steps.some(step => step.name === 'Run source and frontend lint')).toBe(true);
+    const parallel = steps.find(step => step.name === 'Typecheck frontend applications');
+    expect(parallel.shell).toBe('bash');
+    expect(parallel.run).toContain('npm --prefix apps/console run typecheck >"$log_dir/console.log" 2>&1 & console_pid=$!');
+    expect(parallel.run).toContain('npm --prefix apps/portal run typecheck >"$log_dir/portal.log" 2>&1 & portal_pid=$!');
+    expect(parallel.run).toContain('for name_pid in "console:$console_pid" "portal:$portal_pid"; do');
+    expect(parallel.run).toContain('if ! wait "$pid"; then');
+    expect(parallel.run).toContain('exit "$status"');
+  });
+
   function runPlan(files, { baseHasPlan = true } = {}) {
     const step = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps.find(({ id }) => id === 'plan');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-plan-'));
@@ -1125,8 +1140,8 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test.each([
-    ['full', '', 0, '--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js'],
-    ['selected', 'package.json\n', 0, '--maxWorkers=2 --runTestsByPath package.json'],
+    ['full', '', 0, '--maxWorkers=4 --testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js'],
+    ['selected', 'package.json\n', 0, '--maxWorkers=4 --runTestsByPath package.json'],
     ['selected', '', 1, 'The plan selected no unit tests.'],
     ['selected', 'tests/unit/missing.test.js\n', 1, 'Selected unit test is missing: tests/unit/missing.test.js'],
     ['', '', 1, 'Unknown unit test plan'],

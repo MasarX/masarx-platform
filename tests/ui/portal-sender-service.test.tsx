@@ -228,9 +228,14 @@ describe("tracking", () => {
   const lookup = { resource: "shipments", filterKey: "identifier" };
 
   it("shows each shipment found and names the numbers that were not", async () => {
-    const listResource = jest.fn().mockResolvedValue({
-      items: [{ id: "s2", tracking_number: "B2", status: "delivered" }, { id: "s1", tracking_number: "A1", status: "pending" }],
-      total: 2,
+    const listResource = jest.fn(async (resource: string, filters: Record<string, unknown>) => {
+      // Auxiliary alias resources and the per-input C3 fallback are empty. This keeps
+      // the fixture explicit about the resolver's per-input result contract.
+      if (resource !== "shipments" || !JSON.stringify(filters).includes("A1")) return { items: [], total: 0 };
+      return {
+        items: [{ id: "s2", tracking_number: "B2", status: "delivered" }, { id: "s1", tracking_number: "A1", status: "pending" }],
+        total: 2,
+      };
     });
     mockedClient.mockReturnValue({ listResource, getShipmentTimeline: jest.fn().mockResolvedValue({ timeline_events: [] }) });
     await show(<TrackShipments lookup={lookup} initial="" signedIn handoff={null} />);
@@ -239,7 +244,7 @@ describe("tracking", () => {
     await user.click(screen.getByTestId("portal-tracking-submit"));
     expect(await screen.findByTestId("portal-tracking-missing")).toHaveTextContent("C3");
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["A1", "B2"]);
-    expect(listResource).toHaveBeenCalledTimes(1);
+    expect(listResource).toHaveBeenCalledTimes(3);
   });
 
   it("reads nothing for a signed-out visitor", async () => {

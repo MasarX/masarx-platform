@@ -676,7 +676,7 @@ BEGIN
   SET CONSTRAINTS ALL IMMEDIATE;
   PERFORM set_config('request.jwt.claim.sub',v_actor::text,TRUE);
   PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated')::text,TRUE);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated','aal','aal2')::text,TRUE);
   SET LOCAL ROLE authenticated;
   FOR v_case IN SELECT * FROM pg_temp.executor_screen_rows ORDER BY resource_key LOOP
     SELECT value INTO STRICT v_resource FROM jsonb_array_elements(v_registry->'resources') WHERE value->>'key'=v_case.resource_key;

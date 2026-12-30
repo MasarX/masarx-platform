@@ -5,7 +5,7 @@ import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
 import { fetchUserContext } from "./utils/role-matrix";
 import { applyResourceLimit, resolveResourceKeysForUser } from "./utils/core-resource";
-import { hasCapability, resolveCapabilitySet } from "./utils/capabilities";
+import { resolveUserByCapability } from "./utils/capability-user";
 import { openPortalSaveView, portalListWords, removePortalSavedView } from "./utils/portal-list";
 import enMessages from "../../packages/config/messages/en.json";
 import arMessages from "../../packages/config/messages/ar.json";
@@ -62,31 +62,6 @@ function enforceDemoContext(scopeLabel: string, users: DemoUser[]) {
   if (users.length === 0 && strict) {
     throw new Error(`No demo users available for ${scopeLabel}.`);
   }
-}
-
-async function resolveUserByCapability(params: {
-  app: "console" | "portal";
-  users: DemoUser[];
-  capability: string;
-  wantsCapability: boolean;
-}) {
-  const { app, users, capability, wantsCapability } = params;
-  for (const user of users) {
-    const context = await fetchUserContext({
-      app,
-      email: user.email,
-      password: demoContext.password ?? "",
-    });
-    const capabilities = Array.isArray(context.me?.capabilities)
-      ? context.me?.capabilities
-      : [];
-    const capabilitySet = resolveCapabilitySet(capabilities);
-    const capabilityAllowed = hasCapability(capabilitySet, capability);
-    if (capabilityAllowed === wantsCapability) {
-      return { user, context };
-    }
-  }
-  return null;
 }
 
 /**
@@ -175,10 +150,16 @@ for (const config of appConfigs) {
       page,
     }) => {
       const candidate = await resolveUserByCapability({
-        app: config.app,
         users: candidateUsers,
         capability: "settings.request",
         wantsCapability: false,
+        fetchContext: (user, signal) =>
+          fetchUserContext({
+            app: config.app,
+            email: user.email,
+            password: demoContext.password ?? "",
+            signal,
+          }),
       });
       if (!candidate) {
         test.skip(true, `No ${config.label} user without settings.request.`);
@@ -243,10 +224,16 @@ for (const config of appConfigs) {
       page,
     }) => {
       const candidate = await resolveUserByCapability({
-        app: config.app,
         users: candidateUsers,
         capability: "settings.request",
         wantsCapability: true,
+        fetchContext: (user, signal) =>
+          fetchUserContext({
+            app: config.app,
+            email: user.email,
+            password: demoContext.password ?? "",
+            signal,
+          }),
       });
       if (!candidate) {
         test.skip(true, `No ${config.label} user with settings.request.`);

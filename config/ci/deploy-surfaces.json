@@ -1402,6 +1402,7 @@
           "^scripts/ops/runtime-leases/",
           "^scripts/ops/workspace/(?:docker-runtime|local-start|phase-runtime-bootstrap)\\.js$",
           "^AGENTS\\.md$",
+          "^[^/]+\\.[mM][dD]$",
           "^test-results/",
           "^scripts/ops/branch-converge(?:-(?:cleanup(?:-adapters|-cli)?|decisions-generate|ignored-paths|inventory-coordinator|provider-(?:cleanup-adapters|snapshot(?:-coordinator)?)|runtime-(?:inventory|schema)|supplemental-inventory))?\\.js$",
           "^config/ops/branch-convergence-(?:cleanup-policy|policy)\\.json$",
@@ -1631,7 +1632,8 @@
           "SUPABASE_DB_PASSWORD",
           "SUPABASE_JWT_SECRET",
           "MARKETING_IP_HASH_SALT",
-          "MARKETING_TURNSTILE_SECRET_KEY"
+          "MARKETING_TURNSTILE_SECRET_KEY",
+          "DEV_RECOVERY_BINDING"
         ],
         "stg": [
           "SUPABASE_ACCESS_TOKEN",

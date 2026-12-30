@@ -6,15 +6,23 @@
 // and placeholder, and the provider root must carry dir="rtl". The synthetic
 // data is Arabic or digits, so any Latin word left is untranslated UI text.
 import * as React from "react";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
+import { MobileV2CashDropScreen } from "../../../apps/fieldops/src/mobile-v2-cash-drop-screen";
+import { MobileV2CodLedgerScreen } from "../../../apps/fieldops/src/mobile-v2-cod-ledger-screen";
+import { MobileV2DamageHoldSheet } from "../../../apps/fieldops/src/mobile-v2-sheet-damage-hold";
+import { MobileV2EorScreen } from "../../../apps/fieldops/src/mobile-v2-eor-screen";
+import { MobileV2LoaderScanScreen } from "../../../apps/fieldops/src/mobile-v2-loader-scan-screen";
 import { MobileV2LoginScreen } from "../../../apps/fieldops/src/mobile-v2-login-screen";
 import { MobileV2MoreScreen } from "../../../apps/fieldops/src/mobile-v2-more-screen";
 import type { MobileV2NavigationSection } from "../../../apps/fieldops/src/mobile-v2-navigation";
+import { MOBILE_V2_LOADER_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-loader-policy";
+import { MobileV2PickupDetailScreen } from "../../../apps/fieldops/src/mobile-v2-pickup-detail-screen";
 import { FxNumberPad, FxPhotoCapture } from "../../../apps/fieldops/src/mobile-v2-primitives";
 import { MobileV2RiderTodayScreen } from "../../../apps/fieldops/src/mobile-v2-rider-today-screen";
 import { AppDrawer, ScreenShell } from "../../../apps/fieldops/src/mobile-v2-shell";
+import { MobileV2TasksScreen } from "../../../apps/fieldops/src/mobile-v2-tasks-screen";
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
 import { MOBILE_V2_DEFAULT_DISPLAY_PREFS, localeDirectionDefault } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import { MobileV2TodayScreen } from "../../../apps/fieldops/src/mobile-v2-today-screen";
@@ -29,6 +37,10 @@ jest.mock("react-native-svg", () => {
 });
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+jest.mock("expo-camera", () => ({
+  CameraView: () => null,
+  useCameraPermissions: () => [{ granted: false }, jest.fn()],
 }));
 
 const LOCALE = "ar-SA";
@@ -205,5 +217,130 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
       }),
     ));
     expectArabicRtl(view);
+  });
+
+  test("pickup detail and tasks show no English and lay out RTL", () => {
+    const pickupView = renderArabic(React.createElement(MobileV2PickupDetailScreen, {
+      theme,
+      locale: LOCALE,
+      pickup: {
+        id: "pickup-1",
+        wb: "1234",
+        merchant: "متجر تجريبي",
+        address: "عنوان تجريبي",
+        area: "الرياض",
+        window: "10:00-12:00",
+        expectedQty: 2,
+        picked: 0,
+        status: "pending",
+        priority: "normal",
+        sealRequired: false,
+      },
+      onGo: noop,
+      onBack: noop,
+      onNote: noop,
+      onScanParcel: noop,
+      onAddManually: noop,
+      onConfirm: noop,
+      onFail: noop,
+    }));
+    expectArabicRtl(pickupView);
+
+    const tasksView = renderArabic(React.createElement(MobileV2TasksScreen, {
+      theme,
+      locale: LOCALE,
+      state: { kind: "ready", tasks: [] },
+      query: "",
+      onQueryChange: noop,
+      onTaskPress: noop,
+      onFilterPress: noop,
+      onSortPress: noop,
+      onGroupPress: noop,
+    }));
+    expectArabicRtl(tasksView);
+  });
+
+  test("loader scan, damage hold and end of route show no English and lay out RTL", async () => {
+    const loaderView = renderArabic(React.createElement(MobileV2LoaderScanScreen, {
+      theme,
+      locale: LOCALE,
+      policy: MOBILE_V2_LOADER_DEFAULT_POLICY,
+      mode: "single",
+      onChangeMode: noop,
+      activeActionKey: "sort",
+      onChangeActionKey: noop,
+      contextLabels: { route: "المسار التجريبي", bay: "البوابة ٣" },
+      recentScans: [],
+      onUndoLast: noop,
+      onSimulateScan: noop,
+      onBarcodeEntry: noop,
+      onSubmit: noop,
+    }));
+    expectArabicRtl(loaderView);
+
+    const damageView = renderArabic(React.createElement(MobileV2DamageHoldSheet, {
+      theme,
+      locale: LOCALE,
+      visible: true,
+      onClose: noop,
+      parcelId: "1234",
+      severities: [{ id: "wet", label: "مبلل", color: "warning" }],
+      selectedSeverityId: "wet",
+      note: "ملاحظة",
+      photoCaptured: true,
+      onSelectSeverity: noop,
+      onNoteChange: noop,
+      onTogglePhoto: noop,
+      onConfirm: noop,
+    }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expectArabicRtl(damageView);
+
+    const eorView = renderArabic(React.createElement(MobileV2EorScreen, {
+      theme,
+      locale: LOCALE,
+      timeZone: "Asia/Riyadh",
+      summary: { delivered: 2, total: 2, failed: 0 },
+      checklist: [],
+      checked: new Set(),
+      onToggle: noop,
+      onComplete: noop,
+      cashByCurrency: [],
+      performanceNote: "أداء جيد",
+    }));
+    expectArabicRtl(eorView);
+  });
+
+  test("COD ledger and cash handover show no English and lay out RTL", () => {
+    const ledgerView = renderArabic(React.createElement(MobileV2CodLedgerScreen, {
+      theme,
+      locale: LOCALE,
+      timeZone: "Asia/Riyadh",
+      collected: 0,
+      expected: 0,
+      armedExpected: 0,
+      currency: "SAR",
+      stops: [],
+      onHandOver: noop,
+    }));
+    expectArabicRtl(ledgerView);
+
+    const cashView = renderArabic(React.createElement(MobileV2CashDropScreen, {
+      theme,
+      locale: LOCALE,
+      timeZone: "Asia/Riyadh",
+      expectedSar: 0,
+      countedSar: null,
+      currency: "SAR",
+      supervisorName: "مشرف تجريبي",
+      safeLocation: "الخزنة",
+      onCountedChange: noop,
+      onSupervisorChange: noop,
+      onCapturePhoto: noop,
+      onSubmit: noop,
+    }));
+    expectArabicRtl(cashView);
   });
 });

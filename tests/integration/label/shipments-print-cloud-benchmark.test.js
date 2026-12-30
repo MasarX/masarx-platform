@@ -1,8 +1,7 @@
-/* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { measuredBoxes } = require('./shipment-print-summary');
+const { validateBenchmarkSummary } = require('./shipment-print-summary');
 const { checkedEnvironment, suite } = require('../../../scripts/ci-hosted/shipment-print.cjs');
 const shouldRunBenchmark = process.env.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true';
 const benchmarkTest = shouldRunBenchmark ? test : test.skip;
@@ -66,15 +65,11 @@ async function checkRendererRole(env) {
   if (!response.ok) throw new Error(`Disposable renderer role probe failed (HTTP ${response.status})`);
 }
 
-function parseBenchmarkSummary({ out: filePath, label, boxes }) {
+function parseBenchmarkSummary({ out: filePath, label, boxes, iterations }) {
   const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   return {
     file: filePath,
-    boxes: measuredBoxes(parsed, label, boxes),
-    iterations: parsed?.config?.iterations ?? null,
-    target_download_ms: parsed?.config?.target_download_ms ?? null,
-    first_request: parsed?.metrics?.first_request ?? null,
-    second_request: parsed?.metrics?.second_request ?? null,
+    ...validateBenchmarkSummary(parsed, { label, boxes, iterations }),
   };
 }
 

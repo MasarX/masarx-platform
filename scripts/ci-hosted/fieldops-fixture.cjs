@@ -336,11 +336,22 @@ async function seedHubPickup({ organizationId, branchId, clientId, senderId }, p
     await db.query('INSERT INTO public.branch_memberships(branch_id,user_id,role_key) VALUES ($1,$2,$3)',
       [branchId, actor, 'warehouse_operator']);
     await db.query(`UPDATE public.branches SET metadata = COALESCE(metadata,'{}') || '{"pickup_enabled":true}' WHERE id = $1`, [branchId]);
-    // Branch intake resolves an active warehouse location; give the generated branch the Returns QC location
-    // that warehouse onboarding provisions.
-    await db.query(`INSERT INTO public.warehouse_locations(organization_id,branch_id,code,name,location_type,is_active)
-      VALUES ($1,$2,'returns-qc','Returns QC','returns_qc',true) ON CONFLICT (branch_id, code) DO NOTHING`,
-    [organizationId, branchId]);
+    // Branch intake resolves an active warehouse location through the canonical onboarding helper.
+    await db.query(`UPDATE public.branches SET branch_type = 'warehouse' WHERE id = $1`, [branchId]);
+    const { rows: [{ locationId }] } = await db.query(
+      `SELECT public.ensure_branch_return_inventory_location_v1($1, $2, $3) AS "locationId"`,
+      [organizationId, branchId, 'fixture:fieldops_hub_pickup'],
+    );
+    assert(locationId, 'Ensure the generated branch has a Returns QC location');
+    const { rows: [location] } = await db.query(
+      `SELECT id, code, location_type, is_active
+         FROM public.warehouse_locations
+        WHERE id = $1`,
+      [locationId],
+    );
+    assert.deepEqual(location, {
+      id: locationId, code: 'returns-qc', location_type: 'returns_qc', is_active: true,
+    });
     const recipient = randomUUID();
     const provider = randomUUID();
     const mapping = randomUUID();

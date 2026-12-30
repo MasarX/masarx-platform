@@ -6,7 +6,7 @@ jest.mock('node:child_process', () => ({ spawn: jest.fn() }));
 const { execFileSync } = jest.requireActual('node:child_process');
 const { spawn } = require('node:child_process');
 const { run } = require('../../../scripts/ci-hosted/process.cjs');
-const { bounded, checkConfig, checkOverrides, measuredLimit, runnerDeadline } = require('../../../scripts/ci-hosted/test-deadlines.cjs');
+const { bounded, checkConfig, checkOverrides, checkRunnerDeadline, measuredLimit, runnerDeadline } = require('../../../scripts/ci-hosted/test-deadlines.cjs');
 
 const file = 'fixture.test.ts';
 const config = timeout => 'defineConfig({test:{testTimeout: 500, hookTimeout: ' + timeout + ', teardownTimeout: 500}})';
@@ -101,4 +101,65 @@ test('checks Detox runner retries in global and configuration-specific options a
   }
   expect(() => check({}, {}, '--retries=1')).toThrow(/attempt/);
   check({}, { retries: 0 }, '--retries=0');
+});
+
+describe('checkRunnerDeadline evidence-backed cap increases', () => {
+  const today = '2026-12-29';
+  const priorHistory = {
+    measured_at: '2026-12-14',
+    jobs: {
+      ui: {
+        measured_at: '2026-12-14',
+        runs: 25,
+        status: 'sampled',
+        p95_minutes: 10.283333,
+        max_minutes: 10.4,
+        reason: 'Prior 25-run sample.',
+      },
+    },
+  };
+  const calibrated = (overrides = {}) => ({
+    measured_at: '2026-12-14',
+    jobs: {
+      ui: {
+        measured_at: '2026-12-29',
+        runs: 25,
+        status: 'sampled',
+        p95_minutes: 16.133333,
+        max_minutes: 16.133333,
+        reason: 'Fresh measured cold-cache shard-2 sample.',
+        ...overrides,
+      },
+    },
+  });
+  const workflow = minutes => ({ jobs: { ui: { 'timeout-minutes': minutes } } });
+
+  test('permits an unchanged or tightened deadline without workflow lookup', () => {
+    expect(checkRunnerDeadline('ui', priorHistory, priorHistory, today, () => {
+      throw new Error('should not read workflow');
+    })).toBe(16 * 60000);
+    expect(checkRunnerDeadline('ui', calibrated({ p95_minutes: 8, max_minutes: 9 }), priorHistory, today, () => {
+      throw new Error('should not read workflow');
+    })).toBe(12 * 60000);
+  });
+
+  test('permits an evidence-backed measured cap increase aligned with the workflow job timeout', () => {
+    expect(checkRunnerDeadline('ui', calibrated(), priorHistory, today, workflow(25))).toBe(25 * 60000);
+  });
+
+  test.each([
+    ['same measured_at date', { measured_at: '2026-12-14' }, 25, /newer measured_at/],
+    ['smaller sample size', { runs: 10 }, 25, /sample size/],
+    ['projected status', { status: 'projected' }, 25, /sampled measurement/],
+    ['unsampled status', { status: 'unsampled' }, 25, /sampled measurement/],
+    ['missing max_minutes', { max_minutes: undefined }, 25, /max_minutes/],
+    ['max_minutes below p95_minutes', { max_minutes: 15 }, 25, /max_minutes/],
+    ['blank reason', { reason: '   ' }, 25, /measurement basis/],
+    ['unchanged reason', { reason: 'Prior 25-run sample.' }, 25, /measurement basis/],
+    ['workflow job timeout still at prior cap', {}, 16, /Invalid or inflated deadline/],
+    ['arbitrary >2x inflated cap even with updated workflow', { p95_minutes: 25, max_minutes: 25 }, 38, /Invalid or inflated deadline/],
+  ])('rejects unbacked or inflated increase: %s', (_label, overrides, workflowMinutes, pattern) => {
+    expect(() => checkRunnerDeadline('ui', calibrated(overrides), priorHistory, today, workflow(workflowMinutes)))
+      .toThrow(pattern);
+  });
 });
