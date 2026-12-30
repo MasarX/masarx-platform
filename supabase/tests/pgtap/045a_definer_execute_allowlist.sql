@@ -1178,6 +1178,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.zone_districts_enforce_org_match()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.zone_override_requests_sync_manual_review_resolution_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.retention_delete_batch_v1(text,text,text,text,text,text[],text,timestamp with time zone,integer,integer)', '{service_role}', 'OPS-01 catalog-screened retention delete helper; service-only execution', 'postgres'),
   ('public.run_retention_enforcement_v1(integer,timestamp with time zone)', '{service_role}', 'OPS-01 bounded retention worker; service-only execution', 'postgres'),
   ('public.register_backup_expiry_v1(text,text,text,timestamp with time zone,timestamp with time zone,uuid,jsonb)', '{service_role}', 'OPS-01 backup expiry metadata writer; service-only execution', 'postgres'),
   ('public.expire_backup_metadata_v1(integer,timestamp with time zone)', '{service_role}', 'OPS-01 backup expiry worker; service-only execution', 'postgres'),

@@ -64,18 +64,23 @@ CREATE INDEX IF NOT EXISTS retention_erasure_replay_pending_idx
   ON public.retention_erasure_replay (erased_at)
   WHERE replayed_at IS NULL;
 
-DO $security$
-DECLARE v_table TEXT;
-BEGIN
-  FOREACH v_table IN ARRAY ARRAY['retention_policy_rules','retention_legal_holds','retention_erasure_replay'] LOOP
-    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', v_table);
-    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', v_table);
-    EXECUTE format('GRANT ALL ON TABLE public.%I TO service_role', v_table);
-    EXECUTE format('DROP POLICY IF EXISTS %I_service_policy ON public.%I', v_table, v_table);
-    EXECUTE format('CREATE POLICY %I_service_policy ON public.%I FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE)', v_table, v_table);
-  END LOOP;
-END;
-$security$;
+ALTER TABLE public.retention_policy_rules ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.retention_policy_rules FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.retention_policy_rules TO service_role;
+CREATE POLICY retention_policy_rules_service_policy ON public.retention_policy_rules
+  FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
+
+ALTER TABLE public.retention_legal_holds ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.retention_legal_holds FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.retention_legal_holds TO service_role;
+CREATE POLICY retention_legal_holds_service_policy ON public.retention_legal_holds
+  FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
+
+ALTER TABLE public.retention_erasure_replay ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.retention_erasure_replay FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.retention_erasure_replay TO service_role;
+CREATE POLICY retention_erasure_replay_service_policy ON public.retention_erasure_replay
+  FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 
 CREATE OR REPLACE FUNCTION public.validate_retention_policy_rule_v1()
 RETURNS trigger
@@ -87,6 +92,7 @@ DECLARE
 BEGIN
   IF NEW.rule_key !~ '^[a-z][a-z0-9_]{1,100}$'
      OR NEW.category !~ '^[a-z][a-z0-9_]{1,100}$'
+     OR NEW.relation_name !~ '^public\.[a-z][a-z0-9_]{0,62}$'
      OR NEW.timestamp_column !~ '^[a-z][a-z0-9_]{0,62}$'
      OR NEW.state_column IS NOT NULL AND NEW.state_column !~ '^[a-z][a-z0-9_]{0,62}$' THEN
     RAISE EXCEPTION 'retention rule identifiers are invalid' USING ERRCODE = '22023';
@@ -95,6 +101,14 @@ BEGIN
     v_rel := to_regclass(NEW.relation_name);
     IF v_rel IS NULL THEN
       RAISE EXCEPTION 'retention rule relation does not exist: %', NEW.relation_name USING ERRCODE = '22023';
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.oid = v_rel AND n.nspname = 'public' AND c.relkind IN ('r', 'p')
+    ) THEN
+      RAISE EXCEPTION 'retention rule relation is not a public table: %', NEW.relation_name USING ERRCODE = '22023';
     END IF;
     IF NOT EXISTS (
       SELECT 1 FROM information_schema.columns
@@ -121,7 +135,6 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS retention_policy_rules_validate ON public.retention_policy_rules;
 CREATE TRIGGER retention_policy_rules_validate
   BEFORE INSERT OR UPDATE ON public.retention_policy_rules
   FOR EACH ROW EXECUTE FUNCTION public.validate_retention_policy_rule_v1();
@@ -180,6 +193,110 @@ BEGIN
 END;
 $function$;
 
+CREATE OR REPLACE FUNCTION public.retention_delete_batch_v1(
+  p_schema TEXT,
+  p_table TEXT,
+  p_timestamp_column TEXT,
+  p_state_column TEXT,
+  p_state_key TEXT,
+  p_state_values TEXT[],
+  p_relation_name TEXT,
+  p_now TIMESTAMPTZ,
+  p_retention_days INTEGER,
+  p_limit INTEGER
+)
+RETURNS TABLE (relation_name TEXT, id UUID, organization_id UUID)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public, pg_temp
+SET lock_timeout TO '5s'
+AS $function$
+DECLARE
+  v_relation regclass;
+BEGIN
+  IF p_schema !~ '^[a-z][a-z0-9_]{0,62}$'
+     OR p_table !~ '^[a-z][a-z0-9_]{0,62}$'
+     OR p_schema <> 'public'
+     OR p_timestamp_column !~ '^[a-z][a-z0-9_]{0,62}$'
+     OR p_state_column IS NOT NULL AND p_state_column !~ '^[a-z][a-z0-9_]{0,62}$'
+     OR p_relation_name <> (p_schema || '.' || p_table)
+     OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 THEN
+    RAISE EXCEPTION 'Retention delete target failed identifier screening' USING ERRCODE = '22023';
+  END IF;
+  v_relation := to_regclass(p_relation_name);
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = v_relation AND n.nspname = p_schema AND c.relname = p_table AND c.relkind IN ('r', 'p')
+  ) THEN
+    RAISE EXCEPTION 'Retention delete target failed catalog screening: %', p_relation_name USING ERRCODE = '22023';
+  END IF;
+  IF p_state_column IS NULL THEN
+    RETURN QUERY EXECUTE format($sql$
+      WITH doomed AS (
+        SELECT t.tableoid, t.ctid, t.id
+        FROM %I.%I t
+        WHERE t.%I <= $1 - make_interval(days => $3)
+          AND TRUE
+          AND NOT public.retention_is_held_v1($2, t.id,
+              NULLIF(to_jsonb(t)->>'organization_id', '')::uuid)
+          AND NOT public.retention_is_shared_v1($2::regclass, t.id)
+        ORDER BY t.%I, t.id
+        LIMIT $5
+        FOR UPDATE SKIP LOCKED
+      )
+      DELETE FROM %I.%I t USING doomed d
+      WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
+      RETURNING t.tableoid::regclass::text, t.id,
+                NULLIF(to_jsonb(t)->>'organization_id', '')::uuid
+    $sql$, p_schema, p_table, p_timestamp_column, p_timestamp_column, p_schema, p_table)
+      USING p_now, p_relation_name, p_retention_days, p_state_values, p_limit;
+  ELSIF p_state_key IS NOT NULL THEN
+    RETURN QUERY EXECUTE format($sql$
+      WITH doomed AS (
+        SELECT t.tableoid, t.ctid, t.id
+        FROM %I.%I t
+        WHERE t.%I <= $1 - make_interval(days => $3)
+          AND (t.%I->>%L) = ANY($4::text[])
+          AND NOT public.retention_is_held_v1($2, t.id,
+              NULLIF(to_jsonb(t)->>'organization_id', '')::uuid)
+          AND NOT public.retention_is_shared_v1($2::regclass, t.id)
+        ORDER BY t.%I, t.id
+        LIMIT $5
+        FOR UPDATE SKIP LOCKED
+      )
+      DELETE FROM %I.%I t USING doomed d
+      WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
+      RETURNING t.tableoid::regclass::text, t.id,
+                NULLIF(to_jsonb(t)->>'organization_id', '')::uuid
+    $sql$, p_schema, p_table, p_timestamp_column, p_state_column, p_state_key,
+      p_timestamp_column, p_schema, p_table)
+      USING p_now, p_relation_name, p_retention_days, p_state_values, p_limit;
+  ELSE
+    RETURN QUERY EXECUTE format($sql$
+      WITH doomed AS (
+        SELECT t.tableoid, t.ctid, t.id
+        FROM %I.%I t
+        WHERE t.%I <= $1 - make_interval(days => $3)
+          AND t.%I::text = ANY($4::text[])
+          AND NOT public.retention_is_held_v1($2, t.id,
+              NULLIF(to_jsonb(t)->>'organization_id', '')::uuid)
+          AND NOT public.retention_is_shared_v1($2::regclass, t.id)
+        ORDER BY t.%I, t.id
+        LIMIT $5
+        FOR UPDATE SKIP LOCKED
+      )
+      DELETE FROM %I.%I t USING doomed d
+      WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
+      RETURNING t.tableoid::regclass::text, t.id,
+                NULLIF(to_jsonb(t)->>'organization_id', '')::uuid
+    $sql$, p_schema, p_table, p_timestamp_column, p_state_column,
+      p_timestamp_column, p_schema, p_table)
+      USING p_now, p_relation_name, p_retention_days, p_state_values, p_limit;
+  END IF;
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.run_retention_enforcement_v1(
   p_limit INTEGER DEFAULT 1000,
   p_now TIMESTAMPTZ DEFAULT now()
@@ -198,8 +315,9 @@ DECLARE
   v_rule_deleted BIGINT;
   v_address BIGINT := 0;
   v_address_row RECORD;
-  v_query TEXT;
-  v_state TEXT;
+  v_relation regclass;
+  v_schema TEXT;
+  v_table TEXT;
   v_counts JSONB := '{}'::jsonb;
 BEGIN
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 THEN
@@ -208,35 +326,27 @@ BEGIN
 
   FOR v_rule IN SELECT * FROM public.retention_policy_rules WHERE enabled ORDER BY rule_key LOOP
     v_rule_deleted := 0;
-    IF to_regclass(v_rule.relation_name) IS NULL THEN
+    v_relation := to_regclass(v_rule.relation_name);
+    SELECT n.nspname, c.relname INTO v_schema, v_table
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = v_relation AND n.nspname = 'public' AND c.relkind IN ('r', 'p');
+    IF v_relation IS NULL OR v_schema IS NULL THEN
       RAISE EXCEPTION 'enabled retention relation disappeared: %', v_rule.relation_name USING ERRCODE = 'XX001';
     END IF;
-    v_state := CASE
-      WHEN v_rule.state_column IS NULL THEN 'TRUE'
-      WHEN v_rule.config ? 'state_key' THEN format('(t.%I->>%L) = ANY($5::text[])', v_rule.state_column, v_rule.config->>'state_key')
-      ELSE format('t.%I::text = ANY($5::text[])', v_rule.state_column)
-    END;
-    v_query := format($sql$
-      WITH doomed AS (
-        SELECT t.tableoid, t.ctid, t.id
-        FROM %1$s t
-        WHERE t.%2$I <= $1 - make_interval(days => $4)
-          AND (%3$s)
-          AND NOT public.retention_is_held_v1($2, t.id,
-              NULLIF(to_jsonb(t)->>'organization_id', '')::uuid)
-          AND NOT public.retention_is_shared_v1($2::regclass, t.id)
-        ORDER BY t.%2$I, t.id
-        LIMIT $6
-        FOR UPDATE SKIP LOCKED
+    FOR v_deleted_row IN
+      SELECT * FROM public.retention_delete_batch_v1(
+        v_schema,
+        v_table,
+        v_rule.timestamp_column,
+        v_rule.state_column,
+        CASE WHEN v_rule.config ? 'state_key' THEN v_rule.config->>'state_key' END,
+        v_rule.state_values,
+        v_rule.relation_name,
+        v_now,
+        v_rule.retention_days,
+        p_limit
       )
-      DELETE FROM %1$s t USING doomed d
-      WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
-      RETURNING t.tableoid::regclass::text AS relation_name,
-                t.id, NULLIF(to_jsonb(t)->>'organization_id', '')::uuid AS organization_id
-    $sql$, v_rule.relation_name, v_rule.timestamp_column, v_state);
-    FOR v_deleted_row IN EXECUTE v_query
-      USING v_now, v_rule.relation_name, v_rule.rule_key, v_rule.retention_days,
-            v_rule.state_values, p_limit
     LOOP
       INSERT INTO public.retention_erasure_replay(relation_name, record_id, organization_id, erased_at)
       VALUES (v_deleted_row.relation_name, v_deleted_row.id, v_deleted_row.organization_id, v_now)
@@ -276,6 +386,8 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.run_retention_enforcement_v1(INTEGER, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.run_retention_enforcement_v1(INTEGER, TIMESTAMPTZ) TO service_role;
+REVOKE ALL ON FUNCTION public.retention_delete_batch_v1(TEXT,TEXT,TEXT,TEXT,TEXT,TEXT[],TEXT,TIMESTAMPTZ,INTEGER,INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_delete_batch_v1(TEXT,TEXT,TEXT,TEXT,TEXT,TEXT[],TEXT,TIMESTAMPTZ,INTEGER,INTEGER) TO service_role;
 REVOKE ALL ON FUNCTION public.retention_is_held_v1(TEXT, UUID, UUID) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.retention_is_shared_v1(REGCLASS, UUID) FROM PUBLIC, anon, authenticated;
 

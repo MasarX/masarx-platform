@@ -1,13 +1,15 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(29);
+SELECT plan(37);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
 SELECT has_table('public', 'retention_backup_expiry', 'backup expiry metadata exists');
+SELECT has_table('public', 'retention_backup_inventory', 'backup inventory exists');
 SELECT has_table('public', 'retention_restore_replays', 'durable restore replay metadata exists');
 SELECT has_function('public', 'run_retention_enforcement_v1', ARRAY['integer','timestamp with time zone'], 'retention worker exists');
+SELECT has_function('public', 'retention_delete_batch_v1', ARRAY['text','text','text','text','text','text[]','text','timestamp with time zone','integer','integer'], 'screened retention delete helper exists');
 SELECT has_function('public', 'expire_backup_metadata_v1', ARRAY['integer','timestamp with time zone'], 'backup expiry worker exists');
 SELECT has_function('public', 'expire_archive_partitions_v1', ARRAY['timestamp with time zone'], 'archive expiry worker exists');
 SELECT has_function('public', 'replay_erasure_after_restore_v1', ARRAY['uuid','timestamp with time zone'], 'restore replay exists');
@@ -34,6 +36,12 @@ SELECT throws_ok(
   $$SELECT public.run_retention_enforcement_v1(0, now())$$,
   '22023', 'Retention enforcement batch must be between 1 and 50000',
   'retention worker rejects an empty batch'
+);
+SELECT throws_ok(
+  $$INSERT INTO public.retention_policy_rules(rule_key, category, relation_name, timestamp_column, retention_days)
+    VALUES ('synthetic_bad_target', 'synthetic', 'public.good;drop', 'created_at', 30)$$,
+  '22023', 'retention rule identifiers are invalid',
+  'retention policy rejects an unsafe dynamic relation target'
 );
 
 CREATE TEMP TABLE retention_shared_parent (id UUID PRIMARY KEY);
@@ -84,8 +92,24 @@ SELECT lives_ok(
   $$SELECT public.register_backup_expiry_v1('synthetic','database_snapshot','due','2026-11-01T00:00:00Z','2026-11-20T00:00:00Z')$$,
   'backup metadata accepts a bounded expiry'
 );
+SELECT is((SELECT count(*) FROM public.retention_backup_inventory WHERE provider = 'synthetic' AND source_id = 'due'), 1::bigint,
+  'backup registration creates a current-copy inventory row');
 SELECT is(public.expire_backup_metadata_v1(50000, '2026-12-01T00:00:00Z'::timestamptz), 1,
-  'expired backup metadata is marked destroyed');
+  'expired backup inventory is destroyed');
+SELECT is((SELECT count(*) FROM public.retention_backup_inventory WHERE provider = 'synthetic' AND source_id = 'due'), 0::bigint,
+  'expired backup is removed from the current-copy inventory');
+SELECT ok((SELECT destroyed_at IS NOT NULL FROM public.retention_backup_expiry WHERE provider = 'synthetic' AND source_id = 'due'),
+  'expired backup keeps an auditable destruction timestamp');
+SELECT lives_ok(
+  $$SELECT public.register_backup_expiry_v1('synthetic','database_snapshot','missing-inventory','2026-11-01T00:00:00Z','2026-11-20T00:00:00Z')$$,
+  'backup inventory failure fixture is registered'
+);
+DELETE FROM public.retention_backup_inventory WHERE provider = 'synthetic' AND source_id = 'missing-inventory';
+SELECT throws_ok(
+  $$SELECT public.expire_backup_metadata_v1(50000, '2026-12-01T00:00:00Z'::timestamptz)$$,
+  'XX001', 'Backup inventory is missing for an expired copy',
+  'backup expiry fails closed when its current-copy inventory is incomplete'
+);
 
 CREATE TABLE archive.retention_expiry_fixture (id UUID PRIMARY KEY);
 INSERT INTO public.archiving_history(table_name, partition_name, action, retention_months, policy, partition_end, outcome)
