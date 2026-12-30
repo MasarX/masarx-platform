@@ -5,6 +5,15 @@ const { computeContractVersion } = require('../../scripts/docs/generate-public-o
 const readJson = (filePath) =>
   JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
 
+const getErrorResponseSchemaRef = (response) => {
+  const content = response?.content || {};
+  for (const mediaType of ['application/problem+json', 'application/json']) {
+    const schemaRef = content[mediaType]?.schema?.$ref;
+    if (schemaRef) return schemaRef;
+  }
+  return null;
+};
+
 describe('Public OpenAPI contract', () => {
   const openapiPath = path.join(__dirname, '..', '..', 'docs', 'api', 'openapi.json');
   const spec = readJson(openapiPath);
@@ -73,8 +82,7 @@ describe('Public OpenAPI contract', () => {
   test('references ErrorResponse for platform-generated 4xx/5xx responses on /v1 and /api surfaces', () => {
     const webhookPost = spec.paths['/v1/webhook'].post;
     for (const status of ['400', '401', '500']) {
-      const schemaRef =
-        webhookPost.responses?.[status]?.content?.['application/json']?.schema?.$ref || null;
+      const schemaRef = getErrorResponseSchemaRef(webhookPost.responses?.[status]);
       expect(schemaRef).toBe('#/components/schemas/ErrorResponse');
     }
 
@@ -90,8 +98,7 @@ describe('Public OpenAPI contract', () => {
     );
     expect(apiOperation).toBeTruthy();
     for (const status of ['400', '401', '404', '429', '500']) {
-      const schemaRef =
-        apiOperation.responses?.[status]?.content?.['application/json']?.schema?.$ref || null;
+      const schemaRef = getErrorResponseSchemaRef(apiOperation.responses?.[status]);
       expect(schemaRef).toBe('#/components/schemas/ErrorResponse');
     }
   });
