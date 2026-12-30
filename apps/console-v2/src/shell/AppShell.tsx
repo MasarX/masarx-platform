@@ -595,11 +595,9 @@ export function AppShell({
         unreadCount={notificationsQuery.data?.unread_count ?? 0}
         onTogglePin={toggleNotifsPin}
         onClose={closeNotifs}
+        locale={locale}
         onMarkRead={markNotificationRead}
         onMarkAllRead={markAllNotificationsRead}
-        onItemPick={(notification) => {
-          if (notification.route) void router.navigate({ to: notification.route as never });
-        }}
       />
 
       <UserMenuDrawer

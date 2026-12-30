@@ -119,6 +119,8 @@ describe('shell integration - canonical notifications', () => {
     expect(APP_SHELL_SRC).toMatch(/api\.list_notifications_v1\(50\)/);
     expect(APP_SHELL_SRC).toMatch(/notificationFromUnified/);
     expect(APP_SHELL_SRC).toMatch(/<NotifsPanel[\s\S]*?notifications=\{notifications\}/);
+    expect(APP_SHELL_SRC).not.toMatch(/onItemPick=\{\(notification\) =>/);
+    expect(readFileSync(path.join(here, 'NotifsPanel.tsx'), 'utf8')).toMatch(/URLSearchParams/);
   });
 
   it('default notifications are empty so live shell data must come from resources', () => {

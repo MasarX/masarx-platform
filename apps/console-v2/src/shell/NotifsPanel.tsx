@@ -8,6 +8,15 @@ import { useT } from '@/lib/i18n';
 import { useRouter } from '@tanstack/react-router';
 import { DEFAULT_NOTIFICATIONS, type NotifItem } from './notifications';
 
+function navigateNotificationRoute(router: ReturnType<typeof useRouter>, route: string) {
+  const [pathname, query = ''] = route.split('?');
+  const params = Object.fromEntries(new URLSearchParams(query).entries());
+  void router.navigate({
+    to: pathname as never,
+    ...(Object.keys(params).length > 0 ? { search: params as never } : {}),
+  });
+}
+
 export interface NotifsPanelProps {
   open: boolean;
   pinned: boolean;
@@ -18,6 +27,7 @@ export interface NotifsPanelProps {
   onMarkRead?: (id: string) => void;
   onMarkAllRead?: () => void;
   unreadCount?: number;
+  locale?: string;
 }
 
 export function NotifsPanel({
@@ -30,9 +40,11 @@ export function NotifsPanel({
   onMarkRead,
   onMarkAllRead,
   unreadCount = notifications.filter((notification) => notification.unread).length,
+  locale = 'en',
 }: NotifsPanelProps) {
   const router = useRouter();
   const t = useT();
+  const isArabic = locale.toLowerCase().split('-')[0] === 'ar';
   const mounted = open || pinned;
   const panelRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -130,7 +142,7 @@ export function NotifsPanel({
             onClick={() => {
               if (n.unread) onMarkRead?.(n.id);
               onItemPick?.(n);
-              if (n.route) router.navigate({ to: n.route as never });
+              if (n.route) navigateNotificationRoute(router, n.route);
               if (!pinned) onClose();
             }}
             onKeyDown={(e) => {
@@ -138,16 +150,16 @@ export function NotifsPanel({
               e.preventDefault();
               if (n.unread) onMarkRead?.(n.id);
               onItemPick?.(n);
-              if (n.route) router.navigate({ to: n.route as never });
+              if (n.route) navigateNotificationRoute(router, n.route);
               if (!pinned) onClose();
             }}
           >
             <div className="notif-row__head">
               <span className={`dot dot--${n.tone}`} />
-              <span className="notif-row__title">{n.title}</span>
+              <span className="notif-row__title">{isArabic && n.titleAr ? n.titleAr : n.title}</span>
               <span className="notif-row__time mono">{n.time}</span>
             </div>
-            <div className="notif-row__body">{n.body}</div>
+            <div className="notif-row__body">{isArabic && n.bodyAr ? n.bodyAr : n.body}</div>
           </div>
         ))}
       </div>
