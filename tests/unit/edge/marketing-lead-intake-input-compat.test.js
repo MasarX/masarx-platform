@@ -270,25 +270,33 @@ describe('marketing database credential boundary', () => {
     };
     const net = jest.fn().mockResolvedValue(new Response('[]'));
     const console = { warn: jest.fn(), error: jest.fn() };
+    const logStructured = jest.fn((level, event, context) => {
+      if (typeof console[level] === 'function') console[level](JSON.stringify({ event, ...context }));
+    });
     const mod = { ...modules['./_shared/mod.mjs'], readEnv: jest.fn((key, aliases = []) =>
-      [key, ...aliases].map(name => env[name]).find(Boolean) || '') };
+      [key, ...aliases].map(name => env[name]).find(Boolean) || ''), logStructured };
     let handler;
     new Function('exports', 'require', 'Deno', 'fetch', 'console', compiled)(
       {}, name => name === './_shared/mod.mjs' ? mod : modules[name],
       { serve: value => { handler = value; } }, net, console,
     );
-    return { handler, net, console };
+    return { handler, net, console, logStructured };
   }
 
   test('local loopback clients can use legacy credentials and warn without logging the secret', async () => {
-    const { handler, net, console } = loadHandler();
+    const { handler, net, console, logStructured } = loadHandler();
     const response = await handler(new Request('http://127.0.0.1:54321/functions/v1/marketing-lead-intake/clients', {
       headers: { origin: local },
     }));
     expect(response.status).toBe(200);
     expect(net).toHaveBeenCalledTimes(1);
     expect(net.mock.calls[0][1].headers.authorization).toBe(`Bearer ${serviceSecret}`);
-    expect(console.warn.mock.calls).toEqual([['[marketing-lead-intake] using local database credential fallback']]);
+    expect(logStructured).toHaveBeenCalledWith(
+      'warn',
+      'marketing_lead_intake.local_db_credential_fallback',
+      expect.objectContaining({ service: 'marketing-lead-intake', request_id: expect.any(String) }),
+    );
+    expect(console.warn.mock.calls[0][0]).not.toContain(serviceSecret);
   });
 
   test.each(['GET', 'POST'])('hosted %s fails closed without a token despite loopback forwarding headers', async method => {

@@ -30,7 +30,7 @@ describe('tenant-signup-intake auth hardening', () => {
     const visit = node => {
       if (ts.isVariableStatement(node)) {
         for (const declaration of node.declarationList.declarations) {
-          if (ts.isIdentifier(declaration.name) && ['correlation','observeStages','observe'].includes(declaration.name.text)) {
+          if (ts.isIdentifier(declaration.name) && ['requestLogContext','correlation','observeStages','observe'].includes(declaration.name.text)) {
             expect(declarations.has(declaration.name.text)).toBe(false);
             declarations.set(declaration.name.text, node.getText(ast));
           }
@@ -39,13 +39,18 @@ describe('tenant-signup-intake auth hardening', () => {
       ts.forEachChild(node, visit);
     };
     visit(ast);
-    expect([...declarations.keys()]).toEqual(['correlation','observeStages','observe']);
+    expect([...declarations.keys()]).toEqual(['requestLogContext','correlation','observeStages','observe']);
     const js = ts.transpileModule([...declarations.values()].join('\n'), {
       compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
     }).outputText;
     const logger = {info:jest.fn()};
-    const observe = new Function('req','cors','performance','console',js+';return observe;')(
-      {headers:{get:()=>correlation}}, {localContext}, {now:()=>10}, logger);
+    const logStructured = (level, event, context) => {
+      if (level === 'info') logger.info(JSON.stringify({ event, ...context }));
+    };
+    const observe = new Function('correlationId','trace','req','cors','performance','logStructured',js+';return observe;')(
+      correlation,
+      { trace_id: correlation.replaceAll('-', ''), span_id: '0123456789abcdef' },
+      {headers:{get:()=>correlation}}, {localContext}, {now:()=>10}, logStructured);
     const value = {};
     const operation = jest.fn(async()=>value);
     await expect(observe('policy',operation)).resolves.toBe(value);
