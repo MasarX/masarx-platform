@@ -231,14 +231,15 @@ BEGIN
       )
       DELETE FROM %1$s t USING doomed d
       WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
-      RETURNING t.id, NULLIF(to_jsonb(t)->>'organization_id', '')::uuid AS organization_id
+      RETURNING t.tableoid::regclass::text AS relation_name,
+                t.id, NULLIF(to_jsonb(t)->>'organization_id', '')::uuid AS organization_id
     $sql$, v_rule.relation_name, v_rule.timestamp_column, v_state);
     FOR v_deleted_row IN EXECUTE v_query
       USING v_now, v_rule.relation_name, v_rule.rule_key, v_rule.retention_days,
             v_rule.state_values, p_limit
     LOOP
       INSERT INTO public.retention_erasure_replay(relation_name, record_id, organization_id, erased_at)
-      VALUES (v_rule.relation_name, v_deleted_row.id, v_deleted_row.organization_id, v_now)
+      VALUES (v_deleted_row.relation_name, v_deleted_row.id, v_deleted_row.organization_id, v_now)
       ON CONFLICT (relation_name, record_id) DO UPDATE SET erased_at = EXCLUDED.erased_at, replayed_at = NULL;
       v_deleted := v_deleted + 1;
       v_rule_deleted := v_rule_deleted + 1;

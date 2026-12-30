@@ -20,6 +20,8 @@ test('OPS-01 migrations use the required seconds suffixes and expose service wor
   expect('20261230100118_retention_backup_restore_archive_v1.sql').toMatch(/18_/);
   expect(migration).toMatch(/CREATE TABLE IF NOT EXISTS public\.retention_policy_rules/);
   expect(migration).toMatch(/CREATE OR REPLACE FUNCTION public\.run_retention_enforcement_v1/);
+  expect(migration).toMatch(/SELECT t\.tableoid, t\.ctid, t\.id/);
+  expect(migration).toMatch(/WHERE t\.tableoid = d\.tableoid AND t\.ctid = d\.ctid/);
   expect(restoreMigration).toMatch(/CREATE OR REPLACE FUNCTION public\.register_backup_expiry_v1/);
   expect(restoreMigration).toMatch(/CREATE OR REPLACE FUNCTION public\.replay_erasure_after_restore_v1/);
 });
