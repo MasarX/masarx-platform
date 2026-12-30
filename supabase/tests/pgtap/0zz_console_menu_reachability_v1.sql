@@ -83,6 +83,7 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/customers/clients', 'clients.read'),
   ('/customers/recipients', 'recipients.read'),
   ('/customers/senders', 'senders.read'),
+  ('/developer', 'api_gateway.read'),
   ('/finance/bank-recon', 'finance.read'),
   ('/finance/billing', 'billing.read'),
   ('/finance/cod', 'cod.read'),
@@ -218,7 +219,7 @@ SELECT is_empty($$
        JOIN public.rbac_role_templates template ON template.id = held.role_template_id AND template.key = 'super_admin'
        JOIN public.lookup_values permission ON permission.id = held.permission_id)$$,
   'every menu item names a capability some role holds');
-CREATE TEMP TABLE added_pages AS SELECT unnest(ARRAY['/operate/amend-cancel', '/operate/tracking-map', '/operate/exceptions',
+CREATE TEMP TABLE added_pages AS SELECT unnest(ARRAY['/developer', '/operate/amend-cancel', '/operate/tracking-map', '/operate/exceptions',
   '/workflows/overlaps', '/insights/reporting', '/insights/traces', '/insights/ui-events', '/platform/records',
   '/portal/resources/cod_entries', '/portal/money', '/portal/help/requests']) AS address;
 SELECT is_empty($$SELECT scope_type, scope_id, app, item->>'id' FROM menu_items GROUP BY 1, 2, 3, 4

@@ -58,6 +58,7 @@ const TITLES: Record<string, string> = {
   "/account/team": "team",
   "/account/updates": "statusUpdates",
   "/account/keys": "apiKeys",
+  "/developer": "developer",
   "/access": "access",
   "/access-policy": "access",
   "/access-policy/request": "access",

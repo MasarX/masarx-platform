@@ -38,6 +38,7 @@ export interface Navigation {
 // Domain icons mirror the demo's collapsed-sidenav iconography (one per group).
 export const DOMAIN_ICONS: Record<string, string> = {
   home: 'home',
+  developer: 'code',
   today: 'home',
   operate: 'truck',
   operations: 'truck',
@@ -65,6 +66,7 @@ export const DOMAIN_ICONS: Record<string, string> = {
 
 export const ROUTE_ICONS = {
   '/': 'dashboard',
+  '/developer': 'code',
   '/operate/route-plans': 'workflow',
   '/operate/dispatch': 'route',
   '/operate/shipments': 'pkg',
@@ -147,6 +149,7 @@ export const ROUTE_ICONS = {
 
 const NAV_GROUP_ORDER = [
   'home',
+  'developer',
   'operate',
   'workflows',
   'network',
@@ -161,6 +164,7 @@ const NAV_GROUP_ORDER = [
 
 const NAV_GROUP_LABELS: Record<string, string> = {
   home: 'Home',
+  developer: 'Developer',
   operate: 'Operate',
   workflows: 'Workflows',
   network: 'Network',

@@ -13,6 +13,13 @@ export const navigation = {
       ],
     },
     {
+      id: 'developer',
+      label: 'developer',
+      items: [
+        { key: 'developer-hub', label: 'Developer Hub', icon: 'code', route: '/developer', capability: 'api_gateway.read', capabilities: ['api_gateway.read', 'webhooks.read', 'integration_plugins.read', 'observability.read'] },
+      ],
+    },
+    {
       id: 'operate',
       label: 'operate',
       items: [

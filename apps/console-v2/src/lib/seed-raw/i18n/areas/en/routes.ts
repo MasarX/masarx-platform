@@ -24,6 +24,7 @@ const messages = {
     },
     titles: {
       '/': 'Dashboard',
+      '/developer': 'Developer Hub',
       '/operate/route-plans': 'Route plans',
       '/operate/dispatch': 'Dispatch',
       '/operate/shipments': 'Shipments',

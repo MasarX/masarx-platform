@@ -1,0 +1,59 @@
+{
+  "title": "Developer Hub",
+  "subtitle": "Manage API access, webhook delivery and integration diagnostics in one place.",
+  "navigation": "Developer Hub sections",
+  "available": "Available",
+  "restricted": "Restricted",
+  "open": "Open",
+  "sandbox": "Sandbox examples",
+  "live": "Live examples",
+  "sandboxHint": "Examples use the sandbox host. Server-side policy still decides which requests are allowed.",
+  "cards": {
+    "keys": {
+      "title": "API keys",
+      "description": "Create, inspect and stop keys for your systems.",
+      "href": "/account/keys"
+    },
+    "updates": {
+      "title": "Webhook destinations",
+      "description": "Configure signed shipment updates and inspect recent deliveries.",
+      "href": "/account/updates"
+    },
+    "events": {
+      "title": "Event catalog",
+      "description": "Choose the shipment events your integration receives.",
+      "href": "/account/updates"
+    },
+    "delivery": {
+      "title": "Delivery inspector",
+      "description": "Inspect delivery attempts, failures and retries.",
+      "href": "/account/updates"
+    },
+    "reference": {
+      "title": "Interactive API reference",
+      "description": "Copy safe examples for creating shipments and reading status."
+    },
+    "logs": {
+      "title": "Request logs",
+      "description": "Review request correlation and delivery outcomes."
+    },
+    "quotas": {
+      "title": "Quotas",
+      "description": "See the limits applied to your active keys."
+    },
+    "rotation": {
+      "title": "Token rotation",
+      "description": "Rotate the signing key used by your webhook integration.",
+      "href": "/account/updates"
+    }
+  },
+  "reference": {
+    "title": "Interactive API reference",
+    "operation": "Operation",
+    "create": "Create a shipment",
+    "read": "Read shipment status",
+    "safe": "Secrets are masked. Keep keys on your server."
+  },
+  "denied": "Your role cannot access developer tools. Ask your administrator if you need access.",
+  "empty": "No developer capability is enabled for this organization yet."
+}
