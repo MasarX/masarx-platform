@@ -8402,6 +8402,10 @@ export const acknowledge_ops_alert_v1 = /* @__PURE__ */ lazyAdapter(loadPlatform
 
 export const resolve_ops_alert_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.resolve_ops_alert_v1);
 
+export type { UpgradeNoticeDashboard, UpgradeNoticeRecord } from './upgrade-notice-contract';
+export const read_upgrade_notice_dashboard_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.read_upgrade_notice_dashboard_v1);
+export const acknowledge_upgrade_notice_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.acknowledge_upgrade_notice_v1);
+
 // PLATFORM/feature flags
 export const create_feature_flag_v1 = (args: Record<string, unknown>) =>
   phaseC6Rpc('create_feature_flag_v1', args, 'feature_flag');

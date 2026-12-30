@@ -56,6 +56,23 @@ import { getSupabaseClient } from '../supabase';
 import { normalizeSafeExternalResourceUrl } from '../safe-url';
 import { asNonEmptyString, type ResourceRow } from './shared';
 import type { UiOnboardingReadiness } from '../../types/domain';
+import { normalizeUpgradeNoticeDashboard, type UpgradeNoticeDashboard, type UpgradeNoticeRecord } from '../upgrade-notice-contract';
+
+export async function read_upgrade_notice_dashboard_v1(limit = 50): Promise<UpgradeNoticeDashboard> {
+  const live = await liveRpc<UpgradeNoticeDashboard>('read_upgrade_notice_dashboard_v1', { p_args: { limit } });
+  if (live?.data) return normalizeUpgradeNoticeDashboard(live.data);
+  return { total: 0, records: [] };
+}
+
+export async function acknowledge_upgrade_notice_v1(args: {
+  notice_type: UpgradeNoticeRecord['notice_type'];
+  record_id: string;
+  remediation_status: UpgradeNoticeRecord['remediation_status'];
+}): Promise<Record<string, unknown>> {
+  const live = await liveRpc<Record<string, unknown>>('acknowledge_upgrade_notice_v1', { p_args: args });
+  if (live?.data) return live.data;
+  return { ok: true, ...args };
+}
 
 export async function rbac_create_role_v1(
   args: Record<string, unknown>,
