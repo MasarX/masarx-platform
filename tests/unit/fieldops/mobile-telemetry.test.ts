@@ -329,4 +329,39 @@ describe("mobile telemetry storage", () => {
     expect(raw[0]?.metadata?.flags).toEqual(["a", "b"]);
     expect(Object.keys(raw[0]?.metadata || {})).not.toContain("");
   });
+
+  test("assigns one idempotency key and preserves SLO dimensions in the durable queue", async () => {
+    const { localStorage } = installWebLocalStorage();
+    const telemetry = loadTelemetryModule();
+    await telemetry.bufferMobileTelemetryEvent({
+      event_type: "mobile.sync",
+      captured_at: "2026-03-04T00:00:00.000Z",
+      metadata: { authorization: "Bearer secret", reason: "reconnect" },
+      device_cohort: "android-low-memory",
+      app_version: "2.4.1",
+      network_state: "offline",
+      offline: true,
+      retry_count: 2,
+      sync_state: "failure",
+      outbox_depth: 3,
+      traceparent: "00-11111111111111111111111111111111-1111111111111111-01",
+    });
+    const persisted = JSON.parse(String(localStorage.getItem("fieldops_telemetry_events_v1"))) as any[];
+    expect(persisted[0].idempotency_key).toMatch(UUID_RE);
+    expect(persisted[0]).toMatchObject({ device_cohort: "android-low-memory", app_version: "2.4.1", offline: true, retry_count: 2, sync_state: "failure", outbox_depth: 3 });
+    expect(persisted[0].metadata.authorization).toBeUndefined();
+    expect(persisted[0].metadata.reason).toBe("reconnect");
+  });
+
+  test("flushFieldOpsMobileTelemetryEvents uses the authenticated ingestion RPC", async () => {
+    const { localStorage } = installWebLocalStorage();
+    const telemetry = loadTelemetryModule();
+    await telemetry.bufferMobileTelemetryEvent({ event_type: "mobile.outbox", captured_at: "2026-03-04T00:00:00.000Z", metadata: {} });
+    const rpc = jest.fn(async (_name: string, _params: Record<string, unknown>) => ({ data: { accepted: 1 }, error: null }));
+    expect(await telemetry.flushFieldOpsMobileTelemetryEvents({ supabase: { rpc } })).toBe(1);
+    expect(rpc).toHaveBeenCalledWith("ingest_fieldops_mobile_telemetry_v1", { p_events: [expect.objectContaining({ event_type: "mobile.outbox", idempotency_key: expect.stringMatching(UUID_RE) })] });
+    expect(localStorage.getItem("fieldops_telemetry_events_v1")).toBeNull();
+  });
 });
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

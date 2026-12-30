@@ -4,6 +4,7 @@ import {
   createFieldOpsOutboxEntryId,
   createFieldOpsSyncScheduler,
   enqueueFieldOpsOutboxBatch,
+  type FieldOpsDeltaSyncOptions,
   syncFieldOpsDelta,
 } from "../../../apps/fieldops/src/mobile-fieldops-sync";
 
@@ -177,4 +178,33 @@ test("rejects a stored cursor from a different tenant scope", async () => {
     read: async () => ({ watermark: "w", changes: [], hasMore: false as const }),
     apply: async () => undefined,
   })).rejects.toThrow(/different authenticated scope/);
+});
+
+test("reports bounded sync success and failure telemetry without changing sync outcomes", async () => {
+  type SyncTelemetry = Parameters<NonNullable<FieldOpsDeltaSyncOptions<unknown>["telemetry"]>>[0];
+  const events: SyncTelemetry[] = [];
+  const result = await syncFieldOpsDelta({
+    scope,
+    stream: "telemetry",
+    store: createMemoryKeyValueStore(),
+    read: async () => ({ watermark: "w-telemetry", changes: [], hasMore: false as const }),
+    apply: async () => undefined,
+    telemetry: event => events.push(event),
+    telemetryDimensions: { networkState: "online", deviceCohort: "android", appVersion: "2.4.1" },
+  });
+  expect(result.watermark).toBe("w-telemetry");
+  expect(events[0]).toMatchObject({ event_type: "mobile.sync", sync_state: "success", network_state: "online", device_cohort: "android", app_version: "2.4.1" });
+  expect(events[0].sync_duration_ms).toEqual(expect.any(Number));
+
+  await expect(syncFieldOpsDelta({
+    scope,
+    stream: "telemetry-failure",
+    store: createMemoryKeyValueStore(),
+    read: async () => { throw new Error("offline"); },
+    apply: async () => undefined,
+    maxAttempts: 1,
+    telemetry: event => events.push(event),
+    telemetryDimensions: { networkState: "offline" },
+  })).rejects.toThrow("offline");
+  expect(events[1]).toMatchObject({ event_type: "mobile.sync", sync_state: "failure", offline: true });
 });

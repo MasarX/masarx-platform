@@ -31,6 +31,7 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { OutboxStore, RpcExecutor } from "@masarx/mobile-core";
 import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 import { createFieldOpsSyncScheduler } from "./mobile-fieldops-sync";
+import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
 import {
   mobileV2BatchScopeFromPolicyContext,
   persistMobileV2BatchSnapshot,
@@ -920,6 +921,14 @@ export async function callRpcOrEnqueue(
       // logged but never masks the original RPC error.
       try {
         await outbox.enqueue({ rpc: rpcName, args: params });
+        void bufferMobileTelemetryEvent({
+          event_type: "mobile.outbox",
+          captured_at: new Date().toISOString(),
+          metadata: { source: "rpc", status: "queued" },
+          network_state: "offline",
+          offline: true,
+          outbox_state: "pending",
+        }).catch(() => undefined);
         if (typeof error === "object" && error !== null) queuedOfflineErrors.add(error);
         emitMobileV2TraceEvent("rpc.outbox.enqueued", { rpc: rpcName });
       } catch (enqueueError) {
@@ -1099,11 +1108,28 @@ export async function drainMobileV2Outbox(params: {
       failed: result.failed,
       dead: result.dead,
     });
+    void bufferMobileTelemetryEvent({
+      event_type: "mobile.outbox",
+      captured_at: new Date().toISOString(),
+      metadata: { source: "drain", status: "complete" },
+      network_state: "online",
+      outbox_state: result.failed > 0 ? "failure" : "success",
+      outbox_depth: result.failed + result.dead,
+      retry_count: result.failed,
+    }).catch(() => undefined);
     return result;
   } catch (error) {
     emitMobileV2TraceEvent("rpc.outbox.drain.error", {
       message: readRpcErrorFields(error).message ?? String(error),
     });
+    void bufferMobileTelemetryEvent({
+      event_type: "mobile.outbox",
+      captured_at: new Date().toISOString(),
+      metadata: { source: "drain", status: "error" },
+      network_state: "online",
+      outbox_state: "failure",
+      retry_count: 1,
+    }).catch(() => undefined);
     throw error;
   }
 }

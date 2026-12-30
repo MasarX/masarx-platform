@@ -4,6 +4,17 @@ export type MobileTelemetryEvent = {
   event_type: string;
   captured_at: string;
   metadata: Record<string, unknown>;
+  idempotency_key?: string;
+  device_cohort?: string;
+  app_version?: string;
+  network_state?: "online" | "offline" | "unknown";
+  offline?: boolean;
+  retry_count?: number;
+  sync_state?: "success" | "failure" | "pending";
+  outbox_state?: "success" | "failure" | "pending";
+  sync_duration_ms?: number;
+  outbox_depth?: number;
+  traceparent?: string;
 };
 
 const TELEMETRY_KEY = "fieldops_telemetry_events_v1";
@@ -20,6 +31,17 @@ const inMemoryTelemetry = {
   events: [] as MobileTelemetryEvent[],
 };
 
+function newTelemetryIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") crypto.getRandomValues(bytes);
+  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 let secureStorePromise: Promise<SecureStoreModule | null> | null = null;
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -34,7 +56,7 @@ function truncateString(value: unknown, maxChars = MAX_STRING_CHARS): string | n
 }
 
 function isTestRuntime(): boolean {
-  const env = typeof process !== "undefined" ? (process as any).env : null;
+  const env = typeof process !== "undefined" ? process.env : null;
   if (!env) return false;
   if (env.JEST_WORKER_ID) return true;
   return String(env.NODE_ENV || "").trim().toLowerCase() === "test";
@@ -85,11 +107,26 @@ function normalizeEvent(
     maxKeyChars: 120,
     ...(options.preSanitizedKeys ? { skipRedactionKeys: options.preSanitizedKeys } : {}),
   });
-  return {
+  const output: MobileTelemetryEvent = {
     event_type: eventType,
     captured_at: capturedAt,
     metadata: safeMetadata,
+    idempotency_key: truncateString(input.idempotency_key, 160) ?? newTelemetryIdempotencyKey(),
   };
+  const dimensions = ["device_cohort", "app_version", "network_state", "sync_state", "outbox_state", "traceparent"] as const;
+  for (const key of dimensions) {
+    const value = truncateString(input[key], 160);
+    if (value) (output as Record<string, unknown>)[key] = value;
+  }
+  const boundedNumbers = ["retry_count", "sync_duration_ms", "outbox_depth"] as const;
+  for (const key of boundedNumbers) {
+    const value = input[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      (output as Record<string, unknown>)[key] = Math.floor(value);
+    }
+  }
+  if (typeof input.offline === "boolean") output.offline = input.offline;
+  return output;
 }
 
 function normalizeEvents(value: unknown): MobileTelemetryEvent[] {
@@ -212,5 +249,26 @@ export function flushMobileTelemetryEvents(params: {
     await params.enqueue(existing);
     await clearStoredEvents();
     return existing.length;
+  });
+}
+
+export type FieldOpsTelemetryRpcClient = {
+  rpc: (name: string, params: Record<string, unknown>) => Promise<{
+    data: unknown;
+    error: { message?: string } | null;
+  }>;
+};
+
+/** Flushes the durable local queue through the authenticated, idempotent RPC. */
+export function flushFieldOpsMobileTelemetryEvents(params: {
+  supabase: FieldOpsTelemetryRpcClient;
+}): Promise<number> {
+  return flushMobileTelemetryEvents({
+    enqueue: async events => {
+      const { error } = await params.supabase.rpc("ingest_fieldops_mobile_telemetry_v1", {
+        p_events: events,
+      });
+      if (error) throw new Error(error.message || "FieldOps mobile telemetry ingestion failed");
+    },
   });
 }

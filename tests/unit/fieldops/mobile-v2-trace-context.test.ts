@@ -5,10 +5,12 @@
 
 import {
   emitMobileV2TraceEvent,
+  injectMobileV2TraceHeaders,
   newMobileV2TraceContext,
   newMobileV2Uuid,
   newSpanId,
   uuidToTraceId,
+  withMobileV2TraceHeaders,
 } from "../../../apps/fieldops/src/mobile-v2-trace-context";
 
 const UUID_CANONICAL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,6 +76,26 @@ describe("newMobileV2TraceContext", () => {
   test("traceparent embeds traceId and parentId verbatim", () => {
     const ctx = newMobileV2TraceContext();
     expect(ctx.traceparent).toBe(`00-${ctx.traceId}-${ctx.parentId}-01`);
+  });
+});
+
+describe("per-call W3C trace headers", () => {
+  test("injects traceparent and correlation id while retaining existing headers", () => {
+    const context = newMobileV2TraceContext();
+    const headers = injectMobileV2TraceHeaders({ "content-type": "application/json", "x-client": "fieldops" }, context);
+    expect(headers).toEqual(expect.objectContaining({
+      "content-type": "application/json",
+      "x-client": "fieldops",
+      traceparent: context.traceparent,
+      "x-correlation-id": context.correlationId,
+    }));
+  });
+
+  test("withMobileV2TraceHeaders replaces stale trace headers per request", () => {
+    const context = newMobileV2TraceContext();
+    const request = withMobileV2TraceHeaders({ method: "POST", headers: { traceparent: "stale" } }, context);
+    expect(request.method).toBe("POST");
+    expect(request.headers).toEqual(expect.objectContaining({ traceparent: context.traceparent, "x-correlation-id": context.correlationId }));
   });
 });
 

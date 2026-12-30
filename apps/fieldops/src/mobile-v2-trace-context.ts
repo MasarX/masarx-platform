@@ -36,6 +36,13 @@ export interface MobileV2TraceContext {
   readonly traceparent: MobileV2Traceparent;
 }
 
+/** Headers for one outbound mobile call. A new context should be created for
+ * each call so retries can be correlated without reusing a span id. */
+export type MobileV2TraceHeaders = Readonly<{
+  traceparent: string;
+  "x-correlation-id": MobileV2Uuid;
+}>;
+
 const UUID_CANONICAL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Generate a random RFC 4122 v4 UUID. Hermes (RN 0.74+) ships
@@ -90,6 +97,45 @@ export function newMobileV2TraceContext(): MobileV2TraceContext {
     parentId,
     traceparent: `00-${traceId}-${parentId}-${flags}`,
   });
+}
+
+/** Build the W3C trace headers for a single FieldOps request. */
+export function createMobileV2TraceHeaders(
+  context: MobileV2TraceContext = newMobileV2TraceContext(),
+): MobileV2TraceHeaders {
+  return Object.freeze({
+    traceparent: context.traceparent,
+    "x-correlation-id": context.correlationId,
+  });
+}
+
+/** Merge per-call trace headers without discarding caller-provided headers. */
+export function injectMobileV2TraceHeaders(
+  headers: HeadersInit | undefined,
+  context: MobileV2TraceContext = newMobileV2TraceContext(),
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  if (headers !== undefined) {
+    if (typeof Headers !== "undefined" && headers instanceof Headers) {
+      headers.forEach((value, key) => { merged[key] = value; });
+    } else if (Array.isArray(headers)) {
+      for (const [key, value] of headers) merged[String(key)] = String(value);
+    } else {
+      for (const [key, value] of Object.entries(headers)) merged[key] = String(value);
+    }
+  }
+  const traceHeaders = createMobileV2TraceHeaders(context);
+  merged.traceparent = traceHeaders.traceparent;
+  merged["x-correlation-id"] = traceHeaders["x-correlation-id"];
+  return merged;
+}
+
+/** RequestInit helper for transports that expose per-call headers. */
+export function withMobileV2TraceHeaders(
+  init: RequestInit = {},
+  context: MobileV2TraceContext = newMobileV2TraceContext(),
+): RequestInit {
+  return { ...init, headers: injectMobileV2TraceHeaders(init.headers, context) };
 }
 
 /** Emit a structured trace event to the local log stream. Tag is

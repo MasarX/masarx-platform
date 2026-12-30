@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Service objectives and uptime probes for production. These are starting targets: review them against measured traffic after the first 30 days. No monitor reads this file yet.",
+  "description": "Service objectives and uptime probes for production. These are starting targets: review them against measured traffic after the first 30 days.",
   "indicators": {
     "availability": "Share of requests answered without a 5xx or a timeout. Use probe results where request counts are unavailable.",
     "latency": "Server response time of successful requests. Probe latency is not a substitute, because Edge probes stop at the access check.",
@@ -405,6 +405,69 @@
       },
       "uptime_check_interval_s": 30,
       "runbook_anchor": "docs/ops/incident-runbook.md#web-surfaces"
+    },
+    {
+      "id": "fieldops-mobile-sync",
+      "surface": "fieldops-mobile",
+      "depends_on": ["supabase-auth", "supabase-db"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/healthz",
+        "expected_status": 200,
+        "timeout_ms": 5000
+      },
+      "availability_slo_pct": 99.0,
+      "latency_p95_ms": 3000,
+      "latency_p99_ms": 8000,
+      "sync_success_rate_pct": 99.0,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 60,
+      "runbook_anchor": "docs/ops/incident-runbook.md#fieldops-mobile"
+    },
+    {
+      "id": "fieldops-mobile-outbox",
+      "surface": "fieldops-mobile",
+      "depends_on": ["fieldops-mobile-sync"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/healthz",
+        "expected_status": 200,
+        "timeout_ms": 5000
+      },
+      "availability_slo_pct": 99.0,
+      "latency_p95_ms": 3000,
+      "latency_p99_ms": 8000,
+      "outbox_success_rate_pct": 99.0,
+      "outbox_max_depth": 100,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 60,
+      "runbook_anchor": "docs/ops/incident-runbook.md#fieldops-mobile"
     }
   ]
 }
