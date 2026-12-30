@@ -45,6 +45,8 @@ export interface MobileV2DriverComms {
   /** The rest is null when the server does not let this user write to dispatch. */
   readonly inboxBell: React.ReactElement | null;
   readonly inbox: { readonly unreadCount: number; readonly open: () => void; readonly messageDispatch: () => void } | null;
+  /** Opens the policy-backed support sheet from compact shell controls. */
+  readonly openSupport: () => void;
   readonly inboxScreen: React.ReactElement;
   readonly sheets: React.ReactElement;
 }
@@ -153,6 +155,7 @@ export function useMobileV2DriverComms(input: MobileV2DriverCommsInput): MobileV
       <MobileV2InboxBell theme={theme} unreadCount={unreadCount} locale={locale} onPress={input.onOpenInbox} />
     ) : null,
     inbox: inboxAllowed ? { unreadCount, open: input.onOpenInbox, messageDispatch: openSupport } : null,
+    openSupport,
     inboxScreen: (
       <MobileV2ListStateView
         theme={theme}

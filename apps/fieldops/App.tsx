@@ -295,6 +295,7 @@ import {
   resolveMobileShellHeaderTitle,
   resolveMobileShellHeaderLines,
 } from "./src/mobile-shell-header";
+import { resolveMobileV2PolicyNoticeCode } from "./src/mobile-v2-shell";
 import { isJwtPrivilegedRole, resolveJwtRole } from "./src/mobile-jwt";
 import { createWebKeyValueStore, createWebOutboxStore } from "./src/mobile-web-store";
 import { createFieldOpsSyncScheduler, withFieldOpsOutboxDedupeId } from "./src/mobile-fieldops-sync";
@@ -1950,6 +1951,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
+          tenantName={ctxQuery.data.me.org?.name ?? null}
+          policyNoticeCode={mobileShellPolicyQuery.isError && mobileShellPolicyQuery.data === undefined
+            ? "policy_unavailable"
+            : resolveMobileV2PolicyNoticeCode(mobileShellPolicyQuery.data)}
           timeZone={ctxQuery.data.me.timezone ?? null}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
