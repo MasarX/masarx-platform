@@ -225,6 +225,31 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     db: { schema: "api" },
   });
 
+  const emitDownloadAudit = async (resourceType: string, resourceId: string, metadata: JsonRecord = {}) => {
+    const normalizedResourceType = resourceType.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^([^a-z])/, "download_$1");
+    const { error } = await userClient.rpc("audit_sensitive_access_v1", {
+      p_action: "security.sensitive_downloaded",
+      p_resource_type: normalizedResourceType,
+      p_resource_id: resourceId,
+      p_metadata: { ...metadata, correlation_id: correlationId },
+    });
+    if (error) {
+      logStructured("error", "ui_resource_download.audit_failed", {
+        service: "ui-resource-download",
+        correlation_id: correlationId,
+        trace_id: trace.trace_id,
+        resource_type: normalizedResourceType,
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const denyWithoutAudit = async (resourceType: string) => {
+    const recorded = await emitDownloadAudit(resourceType, id || workflowRunId, {});
+    return recorded ? null : withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
+  };
+
   if (workflowRunId) {
     const { data: status, error: statusError } = await userClient.rpc(
       "ui_get_workflow_run_output_status_v1",
@@ -246,6 +271,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       if (!trustedReadyUrl) {
         return withCorsJson(403, { error: "Workflow output URL is not allowed." }, corsHeaders);
       }
+      const auditFailure = await denyWithoutAudit("workflow_output");
+      if (auditFailure) return auditFailure;
       return withCorsJson(200, {
         url: trustedReadyUrl,
         expires_at:
@@ -279,6 +306,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (!signedUrl) {
       return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
     }
+
+    const auditFailure = await denyWithoutAudit("workflow_output");
+    if (auditFailure) return auditFailure;
 
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
@@ -337,6 +367,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
     }
 
+    // The POD RPC emits its own event at the canonical read boundary.
+
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
       expires_at: signedRecord?.expires_at ?? signedRecord?.expiration ?? null,
@@ -362,6 +394,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (signedError || !signedUrl) {
       return withCorsJson(502, { error: checkedFile.failed }, corsHeaders);
     }
+    const auditFailure = await denyWithoutAudit(resource);
+    if (auditFailure) return auditFailure;
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
       mime_type: getString(fileRecord?.mime_type) || null,
@@ -442,6 +476,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   if (!urlValue) {
     return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
   }
+
+  const auditFailure = await denyWithoutAudit(resource);
+  if (auditFailure) return auditFailure;
 
   return withCorsJson(200, {
     url: publicStorageUrl(urlValue),
