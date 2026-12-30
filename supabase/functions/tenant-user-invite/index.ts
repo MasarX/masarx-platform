@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
@@ -31,19 +31,25 @@ const resolveRequestCors = (req: Request) => resolveCorsPolicy(req, {
   allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
 });
 
+const json = (status: number, body: JsonRecord, headers: Record<string, string>) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...headers, "content-type": "application/json" },
+  });
+
 const asString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
 // One answer for every invitation that cannot go ahead. Naming the reason would tell the caller that an email
 // already has a login or belongs to another organization.
-const unavailable = (json: (status: number, body: JsonRecord) => Response) =>
+const unavailable = (headers: Record<string, string>) =>
   json(400, {
     ok: false,
     error: {
       code: "tenant_user_invite_unavailable",
       message: "This invitation could not be completed. Check the email, role and access, or contact support.",
     },
-  });
+  }, headers);
 
 const inviteRedirectUrl = (accessScopeType: string, callerRedirectTo?: unknown): string =>
   resolveAuthCallbackUrl({
@@ -226,20 +232,18 @@ const resendHostedInviteEmail = async (
   return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
-  const edge = createEdgeResponseContext(req, { baseHeaders: cors });
-  const json = (status: number, body: JsonRecord) => edge.json(status, body);
   if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
     if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
-      return json(405, { ok: false, error: { code: "method_not_allowed" } });
+      return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
     }
-    return json(403, { ok: false, error: { code: "origin_not_allowed" } });
+    return json(403, { ok: false, error: { code: "origin_not_allowed" } }, cors);
   }
-  if (req.method === "OPTIONS") return edge.empty(204);
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (req.method !== "POST") {
-    return json(405, { ok: false, error: { code: "method_not_allowed" } });
+    return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
   }
 
   const token = extractToken(req, {
@@ -248,7 +252,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     allowQueryParam: false,
   });
   if (!token) {
-    return json(401, { ok: false, error: { code: "missing_authorization" } });
+    return json(401, { ok: false, error: { code: "missing_authorization" } }, cors);
   }
 
   let payload: JsonRecord;
@@ -256,9 +260,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     payload = (await parseRequestBody(req, { maxBytes: 16 * 1024 })).json as JsonRecord;
   } catch (error) {
     if ((error as { status?: number })?.status === 413) {
-      return json(413, { ok: false, error: { code: "payload_too_large" } });
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors);
     }
-    return json(400, { ok: false, error: { code: "invalid_json" } });
+    return json(400, { ok: false, error: { code: "invalid_json" } }, cors);
   }
 
   const email = asString(payload.email).toLowerCase();
@@ -274,19 +278,19 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const inviteRedirectTo = sendInviteEmail ? inviteRedirectUrl(accessScopeType, callerRedirectTo) : "";
 
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    return json(400, { ok: false, error: { code: "invalid_email" } });
+    return json(400, { ok: false, error: { code: "invalid_email" } }, cors);
   }
   if (!fullName) {
-    return json(400, { ok: false, error: { code: "full_name_required" } });
+    return json(400, { ok: false, error: { code: "full_name_required" } }, cors);
   }
   if (!roleKey) {
-    return json(400, { ok: false, error: { code: "role_key_required" } });
+    return json(400, { ok: false, error: { code: "role_key_required" } }, cors);
   }
   if (!targetSurface) {
-    return unavailable(json);
+    return unavailable(cors);
   }
   if (sendInviteEmail && !inviteRedirectTo) {
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
   }
 
   let userClient;
@@ -295,7 +299,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     userClient = createUserClient(token);
     serviceClient = createServiceClient();
   } catch {
-    return json(500, { ok: false, error: { code: "server_misconfigured" } });
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors);
   }
 
   const { data: guardData, error: guardError } = await userClient.rpc(
@@ -303,7 +307,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     { p_organization_id: organizationId },
   );
   if (guardError) {
-    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } });
+    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } }, cors);
   }
 
   const guard = guardData && typeof guardData === "object" ? guardData as JsonRecord : {};
@@ -311,7 +315,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const organizationName = asString(guard.organization_name);
   const actorUserId = asString(guard.actor_user_id);
   if (!resolvedOrgId || !actorUserId) {
-    return json(403, { ok: false, error: { code: "operator_context_required" } });
+    return json(403, { ok: false, error: { code: "operator_context_required" } }, cors);
   }
 
   const { error: domainError } = await serviceClient.rpc("assert_organization_email_allowed_v1", {
@@ -323,32 +327,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const code = domainError.message === "organization_sign_in:email_domain_not_allowed"
       ? "email_domain_not_allowed"
       : "tenant_user_invite_preflight_failed";
-    return json(400, { ok: false, error: { code } });
-  }
-
-  const { data: reserveData, error: reserveError } = await serviceClient.rpc("tenant_user_invite_reserve_v1", {
-    p_args: {
-      actor_user_id: actorUserId,
-      organization_id: resolvedOrgId,
-      email,
-      send_invite_email: sendInviteEmail,
-    },
-  });
-  const reserve = reserveData && typeof reserveData === "object" ? reserveData as JsonRecord : {};
-  if (reserveError || reserve.ok !== true) {
-    if (reserve.code === "rate_limited") {
-      return json(429, {
-        ok: false,
-        error: { code: "rate_limited", message: "Too many invitations in the last hour. Try again later." },
-      });
-    }
-    if (reserve.code === "invite_email_required") {
-      return json(403, {
-        ok: false,
-        error: { code: "invite_email_required", message: "An invitation email is required for a new member." },
-      });
-    }
-    return unavailable(json);
+    return json(400, { ok: false, error: { code } }, cors);
   }
 
   const inviteArgsBase: JsonRecord = {
@@ -372,7 +351,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     { p_args: { ...inviteArgsBase, preflight_only: true } },
   );
   if (preflightError) {
-    return unavailable(json);
+    return unavailable(cors);
   }
   const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
   const existingUserId = asString(preflight.existing_user_id);
@@ -384,8 +363,57 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
     : "";
   if (sendInviteEmail && !effectiveInviteRedirectTo) {
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
   }
+
+  const idempotencyKey = asString(payload.idempotency_key) || crypto.randomUUID();
+  const preflightUserType = asString(preflight.user_type) || asString(payload.user_type) || roleKey;
+  const requiresSeat = !existingUserId && accessScopeType === "tenant";
+  const entitlementKey = ["driver", "fieldops_money_driver"].includes(preflightUserType)
+    ? "drivers.active"
+    : "users.active";
+  const { data: reserveData, error: reserveError } = await serviceClient.rpc("tenant_user_invite_reserve_v1", {
+    p_args: {
+      actor_user_id: actorUserId,
+      organization_id: resolvedOrgId,
+      email,
+      send_invite_email: sendInviteEmail,
+      idempotency_key: idempotencyKey,
+      requires_seat: requiresSeat,
+      entitlement_key: entitlementKey,
+    },
+  });
+  const reserve = reserveData && typeof reserveData === "object" ? reserveData as JsonRecord : {};
+  if (reserveError || reserve.ok !== true) {
+    if (reserve.code === "rate_limited") {
+      return json(429, { ok: false, error: { code: "rate_limited", message: "Too many invitations in the last hour. Try again later." } }, cors);
+    }
+    if (reserve.code === "invite_email_required") {
+      return json(403, { ok: false, error: { code: "invite_email_required", message: "An invitation email is required for a new member." } }, cors);
+    }
+    if (reserve.code === "seat_limit_reached") {
+      return json(409, { ok: false, error: { code: "seat_limit_reached" } }, cors);
+    }
+    return unavailable(cors);
+  }
+  const reservationId = asString(reserve.reservation_id);
+  if (reserve.status === "finalized" && reserve.result && typeof reserve.result === "object") {
+    const finalized = reserve.result as JsonRecord;
+    return json(200, {
+      ok: true,
+      invite_email_sent: finalized.invite_email_sent === true,
+      result: finalized.result && typeof finalized.result === "object" ? finalized.result as JsonRecord : finalized,
+    }, cors);
+  }
+  if (reserve.idempotent === true && reserve.status === "reserved") {
+    return json(409, { ok: false, error: { code: "invite_in_progress" } }, cors);
+  }
+  const releaseReservation = async (releaseCode: string): Promise<void> => {
+    if (!reservationId) return;
+    await serviceClient.rpc("tenant_user_invite_seat_release_v1", {
+      p_args: { reservation_id: reservationId, release_code: releaseCode },
+    });
+  };
 
   let authUser;
   if (existingUserId) {
@@ -403,7 +431,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         },
       );
       if (resendAssertError) {
-        return unavailable(json);
+        return unavailable(cors);
       }
       try {
         authUser = await resendHostedInviteEmail(serviceClient, {
@@ -415,7 +443,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
           existingUserId,
         });
       } catch {
-        return unavailable(json);
+        await releaseReservation("auth_failure");
+        return unavailable(cors);
       }
     } else {
       authUser = { authUserId: existingUserId, inviteEmailSent: false };
@@ -431,7 +460,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         sendInviteEmail,
       });
     } catch {
-      return unavailable(json);
+      await releaseReservation("auth_failure");
+      return unavailable(cors);
     }
   }
 
@@ -448,12 +478,24 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   );
 
   if (applyError) {
-    return unavailable(json);
+    await releaseReservation("apply_failure");
+    return unavailable(cors);
+  }
+
+  const result = applyData && typeof applyData === "object" ? applyData as JsonRecord : {};
+  if (reservationId) {
+    await serviceClient.rpc("tenant_user_invite_seat_finalize_v1", {
+      p_args: { reservation_id: reservationId, auth_user_id: authUser.authUserId, result: {
+        ok: true,
+        invite_email_sent: authUser.inviteEmailSent,
+        result,
+      } },
+    });
   }
 
   return json(200, {
     ok: true,
     invite_email_sent: authUser.inviteEmailSent,
-    result: applyData && typeof applyData === "object" ? applyData as JsonRecord : {},
-  });
-}));
+    result,
+  }, cors);
+});
