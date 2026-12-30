@@ -2,7 +2,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(44);
+SELECT plan(45);
 
 DO $fixture$
 DECLARE
@@ -167,6 +167,12 @@ SELECT ok(EXISTS (
 ), 'past_due allowlisted billing write crosses its guarded boundary');
 UPDATE public.saas_subscriptions SET status = 'active'
 WHERE organization_id = '00000000-0000-4000-8000-00000000b101';
+SELECT lives_ok($$SELECT public.upsert_settings_value_v1(
+  'saas_entitlements_policy', 'tenant',
+  '00000000-0000-4000-8000-00000000b101',
+  '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[{"metric_key":"shipments.created","period":"month","max":10}]}',
+  'pgtap:saas-operation-entitlement-guard', 1, 'pgtap exact monthly limit')$$,
+  'exact-limit fixture switches shipment enforcement to the monthly period');
 INSERT INTO public.saas_usage_counters(organization_id, metric_key, period_start, quantity)
 VALUES ('00000000-0000-4000-8000-00000000b101', 'shipments.created', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 9)
 ON CONFLICT (organization_id, metric_key, period_start)
