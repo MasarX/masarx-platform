@@ -12,14 +12,15 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(path.basename(migrationPath)).toMatch(/^\d+_.+\.sql$/);
     expect(path.basename(migrationPath).slice(0, -4)).toMatch(/08_ops04_tenant_queue_materialization_v1$/);
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
-    expect(sql).toContain('UPDATE public.outbound_calls\nSET organization_id = organization_id');
-    expect(sql).toContain('UPDATE public.webhook_inbox\nSET organization_id = organization_id');
+    expect(sql).toContain('UPDATE public.outbound_calls oc\nSET organization_id = oc.organization_id\nFROM eligible');
+    expect(sql).toContain('UPDATE public.webhook_inbox\nSET organization_id = organization_id\nWHERE organization_id IS NULL');
     expect(sql).not.toMatch(/ALTER COLUMN\s+organization_id\s+SET\s+NOT NULL/i);
     expect(sql).not.toMatch(/ADD\s+CONSTRAINT\s+.*FOREIGN KEY/i);
     expect(sql).not.toContain('REFERENCES public.organizations(id)');
   });
 
   test('derives tenant scope from authoritative relationships and rejects ambiguity', () => {
+    expect(sql).toContain("WHEN 'organization' THEN");
     expect(sql).toContain('FROM public.providers p');
     expect(sql).toContain('FROM public.clients c');
     expect(sql).toContain('FROM public.recipients r');
@@ -29,6 +30,13 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain("USING ERRCODE = '23514'");
     expect(sql).toContain("USING ERRCODE = '23503'");
     expect(sql).toContain("USING ERRCODE = '22023'");
+  });
+
+  test('preserves unresolved historical rows while validating future writes', () => {
+    expect(sql).toContain('WHERE oc.organization_id IS NULL');
+    expect(sql).toContain('Legacy rows with deleted or unknown');
+    expect(sql).toContain('resolvable organization targets were not backfilled');
+    expect(sql).toContain('resolvable webhook sources were not backfilled');
   });
 
   test('installs write-maintenance triggers and tenant queue indexes', () => {

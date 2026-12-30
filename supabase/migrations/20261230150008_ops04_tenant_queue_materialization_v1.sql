@@ -40,6 +40,10 @@ BEGIN
   END IF;
 
   CASE NEW.target_type
+    WHEN 'organization' THEN
+      SELECT o.id INTO v_target_org
+      FROM public.organizations o
+      WHERE o.id = NEW.target_id;
     WHEN 'provider' THEN
       SELECT p.organization_id INTO v_target_org
       FROM public.providers p
@@ -153,21 +157,88 @@ CREATE TRIGGER a000_materialize_organization_id
   FOR EACH ROW
   EXECUTE FUNCTION public.materialize_webhook_inbox_organization_v1();
 
--- Replaying the trigger on every existing row gives the backfill the same
--- validation and tenant-consistency guarantees as all future writes.
-UPDATE public.outbound_calls
-SET organization_id = organization_id;
+-- Replay the trigger only for rows whose complete relationship graph is
+-- resolvable and internally consistent. Legacy rows with deleted or unknown
+-- targets stay untouched so this additive rollout never destroys queue history.
+WITH candidates AS MATERIALIZED (
+  SELECT
+    oc.id,
+    oc.shipment_id,
+    NULLIF(BTRIM(oc.context ->> 'organization_id'), '') AS context_text,
+    public.mapping_studio_try_uuid_v1(oc.context ->> 'organization_id') AS context_org,
+    CASE oc.target_type
+      WHEN 'organization' THEN organization_target.id
+      WHEN 'provider' THEN provider_target.organization_id
+      WHEN 'client' THEN client_target.organization_id
+      WHEN 'recipient' THEN recipient_target.organization_id
+      ELSE NULL
+    END AS target_org,
+    shipment_target.organization_id AS shipment_org
+  FROM public.outbound_calls oc
+  LEFT JOIN public.organizations organization_target
+    ON oc.target_type = 'organization' AND organization_target.id = oc.target_id
+  LEFT JOIN public.providers provider_target
+    ON oc.target_type = 'provider' AND provider_target.id = oc.target_id
+  LEFT JOIN public.clients client_target
+    ON oc.target_type = 'client' AND client_target.id = oc.target_id
+  LEFT JOIN public.recipients recipient_target
+    ON oc.target_type = 'recipient' AND recipient_target.id = oc.target_id
+  LEFT JOIN public.shipments shipment_target
+    ON shipment_target.id = oc.shipment_id
+  WHERE oc.organization_id IS NULL
+), eligible AS (
+  SELECT c.*
+  FROM candidates c
+  WHERE c.target_org IS NOT NULL
+    AND (c.shipment_id IS NULL OR c.shipment_org IS NOT NULL)
+    AND (
+      c.context_text IS NULL
+      OR (
+        c.context_org IS NOT NULL
+        AND EXISTS (SELECT 1 FROM public.organizations o WHERE o.id = c.context_org)
+      )
+    )
+    AND (
+      SELECT COUNT(DISTINCT candidate.organization_id)
+      FROM (
+        VALUES (c.context_org), (c.target_org), (c.shipment_org)
+      ) AS candidate(organization_id)
+      WHERE candidate.organization_id IS NOT NULL
+    ) = 1
+)
+UPDATE public.outbound_calls oc
+SET organization_id = oc.organization_id
+FROM eligible
+WHERE oc.id = eligible.id;
 
 UPDATE public.webhook_inbox
-SET organization_id = organization_id;
+SET organization_id = organization_id
+WHERE organization_id IS NULL
+  AND EXISTS (
+    SELECT 1
+    FROM public.webhook_sources ws
+    WHERE ws.id = public.webhook_inbox.webhook_source_id
+      AND ws.organization_id IS NOT NULL
+  );
 
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM public.outbound_calls WHERE organization_id IS NULL) THEN
-    RAISE EXCEPTION 'outbound_calls: organization_id backfill left NULL rows';
+  IF EXISTS (
+    SELECT 1
+    FROM public.outbound_calls oc
+    JOIN public.organizations organization_target
+      ON oc.target_type = 'organization' AND organization_target.id = oc.target_id
+    WHERE oc.organization_id IS NULL
+  ) THEN
+    RAISE EXCEPTION 'outbound_calls: resolvable organization targets were not backfilled';
   END IF;
-  IF EXISTS (SELECT 1 FROM public.webhook_inbox WHERE organization_id IS NULL) THEN
-    RAISE EXCEPTION 'webhook_inbox: organization_id backfill left NULL rows';
+  IF EXISTS (
+    SELECT 1
+    FROM public.webhook_inbox wi
+    JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
+    WHERE wi.organization_id IS NULL AND ws.organization_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'webhook_inbox: resolvable webhook sources were not backfilled';
   END IF;
 END;
 $$;

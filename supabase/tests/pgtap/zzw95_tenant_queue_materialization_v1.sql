@@ -37,12 +37,23 @@ SELECT ok(
   'webhook queue index starts with tenant and queue ordering columns'
 );
 SELECT ok(
-  NOT EXISTS (SELECT 1 FROM public.outbound_calls WHERE organization_id IS NULL),
-  'existing outbound rows were backfilled'
+  NOT EXISTS (
+    SELECT 1
+    FROM public.outbound_calls oc
+    JOIN public.organizations organization_target
+      ON organization_target.id = oc.target_id
+    WHERE oc.target_type = 'organization' AND oc.organization_id IS NULL
+  ),
+  'resolvable organization-target rows were backfilled while unresolved history was preserved'
 );
 SELECT ok(
-  NOT EXISTS (SELECT 1 FROM public.webhook_inbox WHERE organization_id IS NULL),
-  'existing webhook rows were backfilled'
+  NOT EXISTS (
+    SELECT 1
+    FROM public.webhook_inbox wi
+    JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
+    WHERE wi.organization_id IS NULL AND ws.organization_id IS NOT NULL
+  ),
+  'resolvable webhook rows were backfilled while unresolved history was preserved'
 );
 
 DO $$
@@ -54,6 +65,7 @@ DECLARE
   v_source UUID := '00000000-0000-0000-0000-00000095b005';
   v_outbound UUID := '00000000-0000-0000-0000-00000095b006';
   v_inbox UUID := '00000000-0000-0000-0000-00000095b007';
+  v_org_outbound UUID := '00000000-0000-0000-0000-00000095b008';
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -96,6 +108,16 @@ BEGIN
     RAISE EXCEPTION 'webhook trigger did not materialize tenant';
   END IF;
 
+  INSERT INTO public.outbound_calls (
+    id, call_type, target_type, target_id, method, url, status, priority, scheduled_at
+  )
+  VALUES (v_org_outbound, 'provider_api', 'organization', v_org, 'GET', 'https://example.test/w95', 'pending', 10, now())
+  ON CONFLICT (id) DO UPDATE SET organization_id = NULL;
+
+  IF (SELECT organization_id FROM public.outbound_calls WHERE id = v_org_outbound) IS DISTINCT FROM v_org THEN
+    RAISE EXCEPTION 'organization target trigger did not materialize tenant';
+  END IF;
+
   BEGIN
     INSERT INTO public.outbound_calls (
       call_type, target_type, target_id, method, url, context
@@ -116,6 +138,17 @@ BEGIN
       'provider_api', 'provider', '00000000-0000-0000-0000-00000095b099', 'GET', 'https://example.test/w95'
     );
     RAISE EXCEPTION 'outbound unknown tenant write unexpectedly succeeded';
+  EXCEPTION WHEN SQLSTATE '23503' THEN NULL;
+  END;
+
+  BEGIN
+    INSERT INTO public.outbound_calls (
+      call_type, target_type, target_id, method, url
+    )
+    VALUES (
+      'provider_api', 'organization', '00000000-0000-0000-0000-00000095b099', 'GET', 'https://example.test/w95'
+    );
+    RAISE EXCEPTION 'organization target with unknown tenant unexpectedly succeeded';
   EXCEPTION WHEN SQLSTATE '23503' THEN NULL;
   END;
 
