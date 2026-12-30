@@ -100,19 +100,26 @@ const tenantBrandingInputSchema = z.object({
 });
 
 /** Full, validated output contract. Inputs are intentionally partial because older tenants may not have every optional row. */
-export const tenantBrandingConfigSchema = z.object({
-  organizationId: z.string().nullable(),
-  orgName: z.string().min(1).max(120),
-  logoUrl: z.string().url().refine(isHttpUrl).nullable(),
-  primaryColor: z.string().regex(HEX_COLOR),
-  accentColor: z.string().regex(HEX_COLOR),
-  primaryInk: z.string().regex(HEX_COLOR),
-  accentInk: z.string().regex(HEX_COLOR),
-  supportUrl: z.string().url().refine(isHttpUrl).nullable(),
-  supportEmail: z.string().email().nullable(),
-  defaultCurrency: z.string().regex(ISO_CURRENCY),
-  locale: z.string().regex(LOCALE),
-});
+export const tenantBrandingConfigSchema = z
+  .object({
+    organizationId: z.string().trim().min(1).nullable(),
+    orgName: z.string().min(1).max(120),
+    logoUrl: z.string().url().refine(isHttpUrl).nullable(),
+    primaryColor: z.string().regex(HEX_COLOR),
+    accentColor: z.string().regex(HEX_COLOR),
+    primaryInk: z.string().regex(HEX_COLOR),
+    accentInk: z.string().regex(HEX_COLOR),
+    supportUrl: z.string().url().refine(isHttpUrl).nullable(),
+    supportEmail: z.string().email().nullable(),
+    defaultCurrency: z.string().regex(ISO_CURRENCY),
+    locale: z.string().regex(LOCALE),
+  })
+  .refine(
+    (value) =>
+      contrastRatio(value.primaryColor, value.primaryInk) >= 4.5 &&
+      contrastRatio(value.accentColor, value.accentInk) >= 4.5,
+    { message: "branding colors must have accessible foreground contrast" },
+  );
 
 function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -164,6 +171,62 @@ function isValidCurrency(currency: string): boolean {
   }
 }
 
+function resolveFallbackBranding(
+  fallback: Partial<TenantBrandingConfig>,
+): TenantBrandingConfig {
+  const organizationId =
+    typeof fallback.organizationId === "string" &&
+    fallback.organizationId.trim().length > 0
+      ? fallback.organizationId.trim()
+      : null;
+  const orgName =
+    typeof fallback.orgName === "string" && fallback.orgName.trim().length > 0
+      ? fallback.orgName.trim().slice(0, 120)
+      : DEFAULT_TENANT_BRANDING.orgName;
+  const primary =
+    typeof fallback.primaryColor === "string"
+      ? contrastSafeToken(fallback.primaryColor)
+      : null;
+  const accent =
+    typeof fallback.accentColor === "string"
+      ? contrastSafeToken(fallback.accentColor)
+      : null;
+  const defaultCurrency =
+    typeof fallback.defaultCurrency === "string" &&
+    isValidCurrency(fallback.defaultCurrency.trim().toUpperCase())
+      ? fallback.defaultCurrency.trim().toUpperCase()
+      : DEFAULT_TENANT_BRANDING.defaultCurrency;
+  const locale =
+    typeof fallback.locale === "string" && LOCALE.test(fallback.locale.trim())
+      ? fallback.locale.trim()
+      : DEFAULT_TENANT_BRANDING.locale;
+  const logoUrl =
+    typeof fallback.logoUrl === "string" ? safeHttpUrl(fallback.logoUrl) : null;
+  const supportUrl =
+    typeof fallback.supportUrl === "string"
+      ? safeHttpUrl(fallback.supportUrl)
+      : null;
+  const supportEmail =
+    typeof fallback.supportEmail === "string" &&
+    z.string().email().safeParse(fallback.supportEmail.trim()).success
+      ? fallback.supportEmail.trim()
+      : null;
+
+  return {
+    organizationId,
+    orgName,
+    logoUrl,
+    primaryColor: primary?.color ?? DEFAULT_TENANT_BRANDING.primaryColor,
+    accentColor: accent?.color ?? DEFAULT_TENANT_BRANDING.accentColor,
+    primaryInk: primary?.ink ?? DEFAULT_TENANT_BRANDING.primaryInk,
+    accentInk: accent?.ink ?? DEFAULT_TENANT_BRANDING.accentInk,
+    supportUrl,
+    supportEmail,
+    defaultCurrency,
+    locale,
+  };
+}
+
 /**
  * Resolves untrusted organization configuration to a complete, safe contract.
  * Any malformed value rejects the whole row and returns the supplied fallback,
@@ -173,7 +236,7 @@ export function resolveTenantBranding(
   input: unknown,
   fallback: Partial<TenantBrandingConfig> = {},
 ): TenantBrandingConfig {
-  const safeFallback = { ...DEFAULT_TENANT_BRANDING, ...fallback };
+  const safeFallback = resolveFallbackBranding(fallback);
   const parsed = tenantBrandingInputSchema.safeParse(input ?? {});
   if (!parsed.success) return safeFallback;
 
@@ -189,8 +252,18 @@ export function resolveTenantBranding(
   );
   if (!primary || !accent) return safeFallback;
 
-  const logoUrl = safeHttpUrl(value.logoUrl ?? value.logo_url);
-  const supportUrl = safeHttpUrl(value.supportUrl ?? value.support_url);
+  const logoInput =
+    value.logoUrl !== undefined ? value.logoUrl : value.logo_url;
+  const supportUrlInput =
+    value.supportUrl !== undefined ? value.supportUrl : value.support_url;
+  const supportEmailInput =
+    value.supportEmail !== undefined ? value.supportEmail : value.support_email;
+  const logoUrl =
+    logoInput === undefined ? safeFallback.logoUrl : safeHttpUrl(logoInput);
+  const supportUrl =
+    supportUrlInput === undefined
+      ? safeFallback.supportUrl
+      : safeHttpUrl(supportUrlInput);
   const defaultCurrency =
     value.defaultCurrency ??
     value.default_currency ??
@@ -208,7 +281,10 @@ export function resolveTenantBranding(
     primaryInk: primary.ink,
     accentInk: accent.ink,
     supportUrl,
-    supportEmail: value.supportEmail ?? value.support_email ?? null,
+    supportEmail:
+      supportEmailInput === undefined
+        ? safeFallback.supportEmail
+        : supportEmailInput,
     defaultCurrency,
     locale,
   };

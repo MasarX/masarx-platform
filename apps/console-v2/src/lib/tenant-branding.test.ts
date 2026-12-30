@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_TENANT_BRANDING, resolveTenantBranding } from '@masarx/config';
+import { DEFAULT_TENANT_BRANDING, resolveTenantBranding, validateTenantBrandingConfig } from '@masarx/config';
 
 describe('tenant branding resolver', () => {
   it('resolves independent organization branding rows for A/B switching', () => {
@@ -60,5 +60,34 @@ describe('tenant branding resolver', () => {
     });
 
     expect(branding).toMatchObject({ orgName: 'شركة المسار', locale: 'ar', defaultCurrency: 'SAR' });
+  });
+
+  it('retains safe fallback branding for omitted optional fields', () => {
+    const branding = resolveTenantBranding(
+      { name: 'Fallback Logistics' },
+      {
+        logoUrl: 'https://cdn.example.test/logo.svg',
+        supportUrl: 'https://support.example.test',
+        supportEmail: 'help@example.test',
+        primaryColor: '#123456',
+        accentColor: '#0f766e',
+      },
+    );
+
+    expect(branding).toMatchObject({
+      orgName: 'Fallback Logistics',
+      logoUrl: 'https://cdn.example.test/logo.svg',
+      supportUrl: 'https://support.example.test/',
+      supportEmail: 'help@example.test',
+    });
+  });
+
+  it('rejects an output contract with inaccessible foreground contrast', () => {
+    expect(
+      validateTenantBrandingConfig({
+        ...DEFAULT_TENANT_BRANDING,
+        primaryInk: DEFAULT_TENANT_BRANDING.primaryColor,
+      }),
+    ).toBe(false);
   });
 });
