@@ -43,6 +43,7 @@ import type {
   UiWorkflowRunProgress,
   UiWorkflowRunOutputStatus,
 } from "./index";
+import type { EntitlementSummary } from "./entitlements";
 
 type CacheKeyValue = unknown;
 
@@ -101,6 +102,8 @@ const getUiServerClient = cache(() => {
 
   const me = () =>
     memoize(buildCacheKey("ui_me_v1"), () => rpc<UiMe>("ui_me_v1"));
+  const entitlementSummary = () =>
+    memoize(buildCacheKey("ui_entitlement_summary_v1"), () => rpc<EntitlementSummary>("ui_entitlement_summary_v1"));
   const onboardingReadiness = (scopeType?: string | null, scopeId?: string | null) =>
     memoize(
       buildCacheKey("ui_get_onboarding_readiness_v1", {
@@ -330,6 +333,7 @@ const getUiServerClient = cache(() => {
     listLookupValues: (category: string) => listUiLookupValues(rpc, category),
     settingValue: (category: string) => readUiSettingValue(rpc, category),
     me,
+    entitlementSummary,
     onboardingReadiness,
     navigation,
     accessPolicy,

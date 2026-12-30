@@ -65,6 +65,7 @@ import type {
   UiNavigationItem,
   UiResourceList,
   UiTableView,
+  EntitlementSummary,
 } from "@masarx/api";
 import { isRetriableNetworkError, isRetriableSupabaseError } from "@masarx/api";
 import { createMobileUiClient, normalizeNavigation } from "@masarx/api/mobile";
@@ -668,6 +669,16 @@ function FieldOpsV2Gate({ enabled, disabled, children }: {
   children: React.ReactNode;
 }) {
   return enabled ? children : disabled;
+}
+
+function FieldOpsEntitlementState({ summary, strings }: { summary: EntitlementSummary; strings: FieldOpsStrings }) {
+  const blocked = summary.state === "hard_limit" || summary.state === "past_due" || summary.state === "suspended";
+  const title = summary.state === "suspended" ? strings.entitlement.suspendedTitle : strings.entitlement.title;
+  const body = summary.state === "healthy" ? strings.entitlement.healthy : strings.entitlement.body;
+  return <View accessibilityRole="alert" style={{ padding: 16, gap: 8 }}>
+    <Text style={{ fontWeight: "700", fontSize: 18 }}>{title}</Text><Text>{body}</Text>
+    {blocked ? <Pressable accessibilityRole="button" onPress={() => { void Linking.openURL(summary.recovery_href).catch(() => undefined); }}><Text style={{ textDecorationLine: "underline" }}>{strings.entitlement.recovery}</Text></Pressable> : null}
+  </View>;
 }
 
 function buildDetailPolicyContext(
@@ -1571,6 +1582,11 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     queryFn: () => uiClient.context("mobile"),
     enabled: Boolean(auth.session),
   });
+  const entitlementQuery = useQuery<EntitlementSummary>({
+    queryKey: ["ui", "entitlement", auth.session?.user?.id ?? null],
+    queryFn: () => uiClient.entitlementSummary(),
+    enabled: Boolean(auth.session && ctxQuery.data), retry: false,
+  });
   const offlineOrganizationId = readContextId(buildPolicyContextFromMe(ctxQuery.data?.me), "organization_id");
   const offlineUserId = auth.session?.user?.id ?? null;
   const offlineScopeKey = offlineUserId && offlineOrganizationId && ctxQuery.data?.me.user?.id === offlineUserId
@@ -1945,6 +1961,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           </View>
           )}
         >
+        {entitlementQuery.data && entitlementQuery.data.state !== "healthy" ? <FieldOpsEntitlementState summary={entitlementQuery.data} strings={strings} /> : null}
         {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
         <MobileV2NativeShell
           key={offlineScopeKey}

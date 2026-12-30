@@ -117,6 +117,26 @@ function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
           '—'
         ),
     },
+    {
+      key: 'plan_key',
+      label: label('plan'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi>{String(raw ?? '—')}</bdi>,
+    },
+    {
+      key: 'entitlement_state',
+      label: label('entitlement'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => (
+        <Chip
+          size="xs"
+          kind={raw === 'healthy' ? 'good' : raw === 'suspended' || raw === 'hard_limit' ? 'danger' : 'warn'}
+          label={String(raw ?? '—')}
+        />
+      ),
+    },
     { key: 'active_users', label: label('users'), type: 'number', align: 'right', sortable: true },
     { key: 'shipments_30d', label: label('shipments'), type: 'number', align: 'right', sortable: true },
     { key: 'last_activity_at', label: label('lastActivity'), format: 'datetime', sortable: true },
