@@ -372,6 +372,32 @@ html[data-theme="dark"] .is-land .card { --focus-ring: var(--route); }
 .track-step .form-status[data-status-key="track_status_loading"] { position: absolute; inset-block-start: 100%; min-height: 0; padding-block-start: 4px; font-size: 14px; line-height: 1.2; }
 .form-status.is-success { color: var(--success); }
 .form-status.is-error { color: var(--danger); }
+
+.tenant-activation[hidden] { display: none; }
+.tenant-activation-card { display: grid; gap: 18px; }
+.tenant-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tenant-status-row .chip { min-height: 32px; display: inline-flex; align-items: center; padding-inline: 12px; border-radius: 999px; background: var(--surface-strong); color: var(--text); font-weight: 600; }
+.tenant-status-row .chip[data-tone="success"] { color: var(--success); }
+.tenant-status-row .chip[data-tone="error"] { color: var(--danger); }
+.tenant-funnel { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; list-style: none; }
+.tenant-funnel li { position: relative; display: grid; gap: 9px; justify-items: center; padding: 0 5px; color: var(--muted); font-size: 13px; line-height: 1.35; text-align: center; }
+.tenant-funnel li::after { content: ""; position: absolute; inset-block-start: 14px; inset-inline-start: 50%; width: 100%; height: 4px; background: var(--border); z-index: 0; }
+.tenant-funnel li:last-child::after { display: none; }
+.tenant-funnel li[data-state="done"], .tenant-funnel li[data-state="current"] { color: var(--text); font-weight: 600; }
+.tenant-funnel li[data-state="done"]::after { background: var(--route); box-shadow: 0 -1px var(--route-ink), 0 1px var(--route-ink); }
+.tenant-step-marker { position: relative; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; border: 3px solid var(--field-border); border-radius: 50%; background: var(--surface-strong); color: var(--muted); font-weight: 700; }
+.tenant-funnel li[data-state="done"] .tenant-step-marker { border-color: var(--route-ink); background: var(--route-ink); color: var(--route); }
+.tenant-funnel li[data-state="current"] .tenant-step-marker { border-color: var(--route-ink); background: var(--route); color: var(--route-ink); }
+.tenant-funnel li[data-state="blocked"] .tenant-step-marker { border-color: var(--danger); color: var(--danger); }
+.tenant-activation-actions { display: grid; gap: 10px; padding-block-start: 4px; border-block-start: 1px solid var(--border); }
+.tenant-activation-actions-title { margin: 0; font-weight: 600; }
+.tenant-activation-links { display: flex; gap: 10px; flex-wrap: wrap; }
+
+@media (max-width: 760px) {
+  .tenant-funnel { grid-template-columns: 1fr; gap: 0; padding-inline-start: 10px; }
+  .tenant-funnel li { grid-template-columns: 30px minmax(0, 1fr); justify-items: start; align-items: center; min-height: 48px; padding: 4px 0; text-align: start; }
+  .tenant-funnel li::after { inset-block-start: 34px; inset-inline-start: 13px; width: 4px; height: calc(100% - 12px); }
+}
 .form-note { color: var(--muted); font-size: 14px; }
 
 /* --- Footer --- */
