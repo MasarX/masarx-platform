@@ -6,6 +6,7 @@ SELECT plan(8);
 
 CREATE TEMP TABLE ids (name text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO ids(name) VALUES ('org_a'), ('org_b'), ('user_a'), ('user_b'), ('alert_a'), ('alert_b');
+GRANT SELECT ON ids TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM ids WHERE name = $1 $$;
 
 SET LOCAL ROLE postgres;
