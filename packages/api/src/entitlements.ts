@@ -1,6 +1,40 @@
 export type EntitlementState =
   "healthy" | "soft_limit" | "hard_limit" | "trial" | "past_due" | "suspended";
 
+export type EntitlementOperation = "read" | "write" | "billing" | "recovery";
+
+/**
+ * Operational writes remain available while a tenant is healthy, in a trial,
+ * or approaching a limit. Hard limits, delinquent billing, and suspension are
+ * fail-closed until the tenant recovers. Billing and recovery are always
+ * available so an operator can restore access.
+ */
+export function isEntitlementOperationAllowed(
+  state: EntitlementState | string | null | undefined,
+  operation: EntitlementOperation,
+): boolean {
+  if (
+    operation === "read" ||
+    operation === "billing" ||
+    operation === "recovery"
+  ) {
+    return true;
+  }
+  return state === "healthy" || state === "soft_limit" || state === "trial";
+}
+
+export function assertEntitlementOperationAllowed(
+  state: EntitlementState | string | null | undefined,
+  operation: EntitlementOperation,
+): void {
+  if (isEntitlementOperationAllowed(state, operation)) return;
+  const error = new Error(
+    "Tenant operations are read-only until billing is restored.",
+  );
+  Object.assign(error, { code: "tenant_entitlement_read_only" });
+  throw error;
+}
+
 export type EntitlementUsage = {
   key: string;
   kind: "meter" | "gauge" | "feature";
@@ -28,7 +62,9 @@ export type EntitlementSummary = {
 export function resolveEntitlementState(input: {
   subscription_status?: string | null;
   billing_status?: string | null;
-  usage?: Array<Pick<EntitlementUsage, "within_plan" | "enforced">> | null;
+  usage?: ReadonlyArray<
+    Pick<EntitlementUsage, "within_plan" | "enforced">
+  > | null;
 }): EntitlementState {
   const subscription = String(input.subscription_status ?? "").toLowerCase();
   const billing = String(input.billing_status ?? "").toLowerCase();

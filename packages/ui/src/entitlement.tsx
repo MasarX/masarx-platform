@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { EntitlementState, EntitlementSummary } from "@masarx/api";
+import { isEntitlementOperationAllowed } from "../../api/src/entitlements";
 
 const DEFAULT_TITLES: Record<EntitlementState, string> = {
   healthy: "Your plan is active",
@@ -63,24 +64,47 @@ export function ReadOnlyGate({
   copy?: EntitlementCopy;
   recoveryLabel?: string;
 }) {
-  const blocked =
-    summary.state === "hard_limit" ||
-    summary.state === "past_due" ||
-    summary.state === "suspended";
+  const blocked = !isEntitlementOperationAllowed(summary.state, "write");
   if (!blocked) return <>{children}</>;
   return (
     <div
       className="entitlement-read-only"
       data-entitlement-state={summary.state}
+      role="region"
+      aria-label={textFor(summary, copy).title}
     >
       <EntitlementBanner
         summary={summary}
         copy={copy}
         recoveryLabel={recoveryLabel}
       />
-      <div aria-disabled="true" className="entitlement-read-only__content">
+      <div
+        aria-disabled="true"
+        className="entitlement-read-only__content"
+        inert={true}
+        onClickCapture={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onSubmitCapture={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         {children}
       </div>
     </div>
+  );
+}
+
+function textFor(
+  summary: Pick<EntitlementSummary, "state" | "recovery_href">,
+  copy?: EntitlementCopy,
+) {
+  return (
+    copy?.[summary.state] ?? {
+      title: DEFAULT_TITLES[summary.state],
+      body: "Review your plan and usage to continue.",
+    }
   );
 }

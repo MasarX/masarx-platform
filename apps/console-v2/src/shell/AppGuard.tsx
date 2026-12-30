@@ -369,10 +369,28 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
     return <div className="app-guard app-guard--auth-error" data-testid="app-guard-entitlement-error" role="region" aria-label={t('guard.sessionLabel')}><StateView kind="error" title={t('guard.sessionTitle')} hint={t('guard.sessionHint')} /></div>;
   }
   const summary = entitlementQuery.data;
+  if (shouldHydrateMetadata && metadataStatus === 'ready' && !summary) {
+    return <div className="app-guard app-guard--auth-error" data-testid="app-guard-entitlement-missing" role="region" aria-label={t('guard.sessionLabel')}><StateView kind="error" title={t('guard.sessionTitle')} hint={t('guard.sessionHint')} /></div>;
+  }
   if (!summary) return <>{children}</>;
   const state = summary.state as EntitlementState;
   const copy = { [state]: { title: t(`guard.entitlement.${state}.title`), body: t(`guard.entitlement.${state}.body`) } };
-  return <ReadOnlyGate summary={summary} copy={copy} recoveryLabel={t('guard.entitlement.recovery')}>
-    {state === 'healthy' ? children : <><EntitlementBanner summary={summary} copy={copy} recoveryLabel={t('guard.entitlement.recovery')} />{children}</>}
-  </ReadOnlyGate>;
+  return (
+    <ReadOnlyGate
+      summary={summary}
+      copy={copy}
+      recoveryLabel={t('guard.entitlement.recovery')}
+    >
+      {state === 'soft_limit' || state === 'trial' ? (
+        <>
+          <EntitlementBanner
+            summary={summary}
+            copy={copy}
+            recoveryLabel={t('guard.entitlement.recovery')}
+          />
+          {children}
+        </>
+      ) : children}
+    </ReadOnlyGate>
+  );
 }
