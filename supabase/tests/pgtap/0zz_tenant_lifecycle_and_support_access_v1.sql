@@ -251,7 +251,7 @@ BEGIN
   FOR result IN SELECT * FROM jsonb_array_elements(api.ui_tenant_account_v1() -> 'datasets') LOOP
     RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1(result ->> 'key') -> 'rows'), (result ->> 'rows')::int, 'export and count agree for ' || (result ->> 'key'));
   END LOOP;
-  RETURN NEXT throws_ok($$SELECT api.tenant_export_page_v1('settings')$$, '22023', 'export_dataset_unknown', 'other tables cannot be exported');
+  RETURN NEXT throws_ok($$SELECT api.tenant_export_page_v1('unknown_dataset')$$, '22023', 'export_dataset_unknown', 'unregistered tables cannot be exported');
   RETURN NEXT isnt(api.ui_tenant_account_v1() ->> 'last_export_at', NULL, 'the export is recorded');
 
   -- Closing: notice first, access until the date, then staff close and erase.

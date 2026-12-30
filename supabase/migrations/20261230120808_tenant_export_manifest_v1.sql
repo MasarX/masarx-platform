@@ -10,7 +10,7 @@ CREATE TABLE public.tenant_export_registry_v1 (
   source_schema text NOT NULL DEFAULT 'public',
   source_table text NOT NULL,
   id_column text NOT NULL DEFAULT 'id',
-  scope_mode text NOT NULL CHECK (scope_mode IN ('direct', 'relation', 'scope', 'json_context', 'storage_path')),
+  scope_mode text NOT NULL CHECK (scope_mode IN ('direct', 'relation', 'scope', 'json_context', 'request_org', 'storage_path')),
   tenant_column text,
   relation_table text,
   relation_fk_column text,
@@ -27,6 +27,7 @@ CREATE TABLE public.tenant_export_registry_v1 (
     OR (scope_mode = 'relation' AND relation_table IS NOT NULL AND relation_fk_column IS NOT NULL)
     OR (scope_mode = 'scope')
     OR (scope_mode = 'json_context' AND json_path IS NOT NULL)
+    OR (scope_mode = 'request_org')
     OR (scope_mode = 'storage_path')
   )
 );
@@ -76,6 +77,8 @@ INSERT INTO public.tenant_export_registry_v1
 VALUES
   ('organization', 'organizations', 'id', 'direct', 'id', NULL, NULL, NULL, 'public', 10),
   ('senders', 'senders', 'id', 'relation', NULL, 'clients', 'client_id', NULL, 'public', 40),
+  ('provider_auth_configs', 'provider_auth_configs', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 170),
+  ('marketplace_participant_requests', 'marketplace_participant_requests', 'id', 'request_org', NULL, NULL, NULL, NULL, 'public', 360),
   ('shipment_boxes', 'shipment_boxes', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 75),
   ('shipment_actions', 'shipment_actions', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 76),
   ('labels', 'labels', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 77),
@@ -118,6 +121,34 @@ CREATE INDEX tenant_export_registry_v1_order_idx
   ON public.tenant_export_registry_v1 (manifest_version, sort_order, dataset_key)
   WHERE enabled;
 
+CREATE FUNCTION public.tenant_export_redact_jsonb_v1(p_value jsonb)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY DEFINER SET search_path TO pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+  v_result jsonb;
+  v_key text;
+  v_item jsonb;
+BEGIN
+  IF p_value IS NULL OR jsonb_typeof(p_value) IN ('null', 'boolean', 'number', 'string') THEN
+    RETURN p_value;
+  ELSIF jsonb_typeof(p_value) = 'array' THEN
+    SELECT COALESCE(jsonb_agg(public.tenant_export_redact_jsonb_v1(value)), '[]'::jsonb)
+      INTO v_result FROM jsonb_array_elements(p_value);
+    RETURN v_result;
+  END IF;
+  v_result := '{}'::jsonb;
+  FOR v_key, v_item IN SELECT key, value FROM jsonb_each(p_value) LOOP
+    v_result := v_result || jsonb_build_object(
+      v_key,
+      CASE WHEN v_key ~* '(secret|token|password|credential|private_key|access_key|api_key|hmac|authorization)'
+        THEN '[REDACTED]'::jsonb ELSE public.tenant_export_redact_jsonb_v1(v_item) END);
+  END LOOP;
+  RETURN v_result;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.tenant_export_redact_jsonb_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.tenant_export_redact_jsonb_v1(jsonb) TO postgres;
+
 CREATE FUNCTION public.tenant_export_scope_sql_v1(p_entry public.tenant_export_registry_v1, p_alias text DEFAULT 't')
 RETURNS text LANGUAGE plpgsql IMMUTABLE SECURITY DEFINER SET search_path TO pg_catalog, public, pg_temp
 AS $function$
@@ -132,16 +163,39 @@ BEGIN
       ELSIF p_entry.relation_table = 'workflow_runs' THEN
         RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND parent.context #>> ''{organization_id}'' = $1::text)',
           p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column);
+      ELSIF p_entry.source_table = 'provider_auth_configs' THEN
+        RETURN format('(%I.owner_organization_id = $1 OR EXISTS (SELECT 1 FROM public.providers parent
+          WHERE parent.id = %I.%I AND parent.organization_id = $1))', p_alias, p_alias, p_entry.relation_fk_column);
       END IF;
       RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND parent.%I = $1)',
         p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column,
         COALESCE(p_entry.relation_tenant_column, 'organization_id'));
     WHEN 'scope' THEN
+      IF p_entry.source_table = 'workflow_templates' THEN
+        RETURN format('(%I.scope_type = ''tenant'' AND %I.scope_id = $1
+          OR %I.scope_type = ''client'' AND %I.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+          OR %I.scope_type = ''sender'' AND %I.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1))',
+          p_alias, p_alias, p_alias, p_alias, p_alias, p_alias);
+      ELSIF p_entry.source_table IN ('settings', 'settings_versions', 'feature_flags') THEN
+        RETURN format('(%I.scope_type = ''tenant'' AND %I.scope_id = $1
+          OR %I.scope_type = ''client'' AND %I.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+          OR %I.scope_type = ''sender'' AND %I.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)
+          OR %I.scope_id IN (SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1)
+          OR %I.scope_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = $1))',
+          p_alias, p_alias, p_alias, p_alias, p_alias, p_alias, p_alias, p_alias);
+      END IF;
       RETURN format('%I.scope_type = ''tenant'' AND %I.scope_id = $1', p_alias, p_alias);
     WHEN 'json_context' THEN
       RETURN format('%I.context #>> %L = $1::text', p_alias, ARRAY[p_entry.json_path]);
+    WHEN 'request_org' THEN
+      RETURN format('COALESCE(%I.approved_organization_id, %I.requested_organization_id) = $1', p_alias, p_alias);
     WHEN 'storage_path' THEN
-      RETURN format('(%I.name LIKE $1::text || ''/%%'' OR %I.name LIKE ''bundles/'' || $1::text || ''/%%'' OR %I.name LIKE ''driver-applications/'' || $1::text || ''/%%'')', p_alias, p_alias, p_alias);
+      RETURN format('(%I.name LIKE $1::text || ''/%%'' OR %I.name LIKE ''bundles/'' || $1::text || ''/%%''
+        OR EXISTS (SELECT 1 FROM public.artifacts a WHERE a.organization_id = $1 AND a.storage_bucket = %I.bucket_id AND a.storage_key = %I.name)
+        OR EXISTS (SELECT 1 FROM public.marketplace_participant_requests mpr
+          WHERE COALESCE(mpr.approved_organization_id, mpr.requested_organization_id) = $1
+            AND %I.bucket_id = ''fieldops-evidence'' AND %I.name LIKE ''driver-applications/'' || mpr.id::text || ''/%%''))',
+        p_alias, p_alias, p_alias, p_alias, p_alias, p_alias);
   END CASE;
   RAISE EXCEPTION 'tenant_export_scope_mode_unknown' USING ERRCODE = '22023';
 END;
@@ -167,7 +221,9 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'export_dataset_unknown' USING ERRCODE = '22023';
   END IF;
-  IF v_entry.transform = 'coordinates' THEN
+  IF v_entry.source_table = 'settings' THEN
+    v_expr := '(to_jsonb(t) - $4::text[]) || jsonb_build_object(''value'', public.tenant_export_redact_jsonb_v1(t.value), ''cached_value'', public.tenant_export_redact_jsonb_v1(t.cached_value))';
+  ELSIF v_entry.transform = 'coordinates' THEN
     v_expr := format('(to_jsonb(t) - ''coordinates'' - $4::text[]) || jsonb_build_object(''latitude'', ST_Y(t.coordinates::geometry), ''longitude'', ST_X(t.coordinates::geometry))');
   ELSE
     v_expr := 'to_jsonb(t) - $4::text[]';
@@ -195,10 +251,13 @@ BEGIN
   IF p_organization_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.organizations WHERE id = p_organization_id) THEN
     RAISE EXCEPTION 'tenant_export_organization_required' USING ERRCODE = '22023';
   END IF;
-  SELECT encode(digest(COALESCE(string_agg(concat_ws('|', dataset_key, source_schema, source_table, id_column, scope_mode,
-    COALESCE(tenant_column, ''), COALESCE(relation_table, ''), COALESCE(relation_fk_column, ''), manifest_version), '||'
-    ORDER BY manifest_version, sort_order, dataset_key), ''), 'sha256') INTO v_manifest_checksum
-  FROM public.tenant_export_registry_v1 WHERE enabled AND manifest_version = 1;
+  SELECT encode(digest(COALESCE(string_agg(concat_ws('|', r.dataset_key, r.source_schema, r.source_table, r.id_column, r.scope_mode,
+    COALESCE(r.tenant_column, ''), COALESCE(r.relation_table, ''), COALESCE(r.relation_fk_column, ''),
+    COALESCE(r.relation_tenant_column, ''), COALESCE(r.json_path, ''), r.transform,
+    COALESCE(array_to_string(r.redacted_columns, ','), ''), r.enabled, r.manifest_version,
+    public.tenant_export_scope_sql_v1(r, 't')), '||'
+    ORDER BY r.manifest_version, r.sort_order, r.dataset_key), ''), 'sha256') INTO v_manifest_checksum
+  FROM public.tenant_export_registry_v1 r WHERE r.enabled AND r.manifest_version = 1;
   FOR v_entry IN SELECT * FROM public.tenant_export_registry_v1
     WHERE enabled AND manifest_version = 1 ORDER BY sort_order, dataset_key LOOP
     v_sql := format('SELECT count(*) FROM %I.%I t WHERE %s', v_entry.source_schema, v_entry.source_table,
