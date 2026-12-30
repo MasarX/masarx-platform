@@ -1262,7 +1262,13 @@ WHERE member.function_oid IS NULL
 ORDER BY entry.signature, caller.role_name;
 
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
-  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres');
+  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres'),
+  ('public.ui_list_audit_table_changes_v1(jsonb,integer,integer,jsonb,uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
+  ('public.ui_get_audit_table_change_v1(uuid,uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
+  ('public.ui_audit_table_changes_metrics_v1(jsonb,text[],uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
+  ('public.ui_verify_audit_table_changes_v1(uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
+  ('public.ui_export_audit_table_changes_v1(jsonb,uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
+  ('public.ui_get_audit_seal_manifest_v1(uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres');
 
 SELECT is_empty(
   'SELECT * FROM pg_temp.definer_execute_unlisted',
