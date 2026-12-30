@@ -105,6 +105,19 @@ BEGIN
     IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
       RAISE EXCEPTION 'MFA record organization mismatch' USING ERRCODE = '23514';
     END IF;
+    SELECT organization_id INTO v_user_org FROM public.users WHERE id = NEW.requested_by;
+    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
+      RAISE EXCEPTION 'MFA requester organization mismatch' USING ERRCODE = '23514';
+    END IF;
+  ELSIF TG_TABLE_NAME = 'mfa_break_glass_approvals' THEN
+    SELECT organization_id INTO v_user_org FROM public.mfa_break_glass_requests WHERE id = NEW.request_id;
+    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
+      RAISE EXCEPTION 'MFA approval request organization mismatch' USING ERRCODE = '23514';
+    END IF;
+    SELECT organization_id INTO v_user_org FROM public.users WHERE id = NEW.approver_user_id;
+    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
+      RAISE EXCEPTION 'MFA approver organization mismatch' USING ERRCODE = '23514';
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -174,9 +187,12 @@ CREATE TRIGGER mfa_backup_factors_validate BEFORE INSERT OR UPDATE ON public.mfa
 DROP TRIGGER IF EXISTS mfa_break_glass_requests_validate ON public.mfa_break_glass_requests;
 CREATE TRIGGER mfa_break_glass_requests_validate BEFORE INSERT OR UPDATE ON public.mfa_break_glass_requests
   FOR EACH ROW EXECUTE FUNCTION public.mfa_validate_org_v1();
+DROP TRIGGER IF EXISTS mfa_break_glass_approvals_validate ON public.mfa_break_glass_approvals;
+CREATE TRIGGER mfa_break_glass_approvals_validate BEFORE INSERT OR UPDATE ON public.mfa_break_glass_approvals
+  FOR EACH ROW EXECUTE FUNCTION public.mfa_validate_org_v1();
 
 CREATE OR REPLACE FUNCTION public.mfa_policy_for_user_v1(p_user_id UUID DEFAULT auth.uid())
-RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE v_org UUID; v_policy public.mfa_requirement_policies%ROWTYPE;
 BEGIN
   IF p_user_id IS NULL OR auth.uid() IS NULL THEN RAISE EXCEPTION 'Authenticated user required' USING ERRCODE = '42501'; END IF;
@@ -213,7 +229,7 @@ CREATE OR REPLACE FUNCTION public.mfa_issue_recovery_codes_v1(p_user_id UUID DEF
 RETURNS TABLE(code TEXT) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE v_org UUID; v_code TEXT; v_count INTEGER := 0;
 BEGIN
-  IF p_user_id IS NULL OR auth.uid() IS NULL OR (p_user_id <> auth.uid() AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role') THEN
+  IF p_user_id IS NULL OR (p_user_id <> auth.uid() AND COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'service_role') THEN
     RAISE EXCEPTION 'Only the user or service role may issue recovery codes' USING ERRCODE = '42501';
   END IF;
   IF p_count < 1 OR p_count > 20 THEN RAISE EXCEPTION 'Recovery code count must be between 1 and 20' USING ERRCODE = '22023'; END IF;
@@ -282,6 +298,7 @@ RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_tem
 DECLARE v_org UUID := public.current_user_org_id(); v_id UUID;
 BEGIN
   IF auth.uid() IS NULL OR v_org IS NULL OR p_target_user_id IS NULL OR length(btrim(p_reason)) < 10 THEN RAISE EXCEPTION 'Break-glass request is invalid' USING ERRCODE = '22023'; END IF;
+  IF NOT public.user_has_permission_v1('settings.write', v_org) THEN RAISE EXCEPTION 'MFA break-glass permission denied' USING ERRCODE = '42501'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_target_user_id AND organization_id = v_org) THEN RAISE EXCEPTION 'Target is outside the tenant' USING ERRCODE = '42501'; END IF;
   INSERT INTO public.mfa_break_glass_requests (organization_id, target_user_id, requested_by, reason)
     VALUES (v_org, p_target_user_id, auth.uid(), btrim(p_reason)) RETURNING id INTO v_id;
@@ -294,6 +311,9 @@ CREATE OR REPLACE FUNCTION public.mfa_approve_break_glass_v1(p_request_id UUID)
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_request public.mfa_break_glass_requests%ROWTYPE; v_count INTEGER;
 BEGIN
+  IF auth.uid() IS NULL OR NOT public.user_has_permission_v1('settings.approve', public.current_user_org_id()) THEN
+    RAISE EXCEPTION 'MFA break-glass approval permission denied' USING ERRCODE = '42501';
+  END IF;
   SELECT * INTO v_request FROM public.mfa_break_glass_requests WHERE id = p_request_id FOR UPDATE;
   IF NOT FOUND OR v_request.organization_id IS DISTINCT FROM public.current_user_org_id() OR v_request.status <> 'pending' OR v_request.expires_at <= now() THEN
     RAISE EXCEPTION 'Break-glass request is unavailable' USING ERRCODE = '42501';
@@ -313,8 +333,11 @@ CREATE OR REPLACE FUNCTION public.mfa_complete_break_glass_v1(p_request_id UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_org UUID; v_count INTEGER;
 BEGIN
+  IF auth.uid() IS NULL OR NOT public.user_has_permission_v1('settings.approve', public.current_user_org_id()) THEN
+    RAISE EXCEPTION 'MFA break-glass completion permission denied' USING ERRCODE = '42501';
+  END IF;
   SELECT organization_id INTO v_org FROM public.mfa_break_glass_requests WHERE id = p_request_id AND status = 'approved' AND expires_at > now() FOR UPDATE;
-  IF v_org IS NULL THEN RETURN FALSE; END IF;
+  IF v_org IS NULL OR v_org IS DISTINCT FROM public.current_user_org_id() THEN RETURN FALSE; END IF;
   SELECT count(*) INTO v_count FROM public.mfa_break_glass_approvals WHERE request_id = p_request_id;
   IF v_count < 2 THEN RETURN FALSE; END IF;
   UPDATE public.mfa_break_glass_requests SET status = 'completed', completed_at = now() WHERE id = p_request_id;
@@ -336,16 +359,20 @@ CREATE POLICY mfa_backup_factors_self_read ON public.mfa_backup_factors FOR SELE
 CREATE POLICY mfa_break_glass_requests_tenant_read ON public.mfa_break_glass_requests FOR SELECT TO authenticated USING (organization_id = public.current_user_org_id() AND (requested_by = auth.uid() OR target_user_id = auth.uid()));
 CREATE POLICY mfa_break_glass_approvals_tenant_read ON public.mfa_break_glass_approvals FOR SELECT TO authenticated USING (organization_id = public.current_user_org_id());
 
-REVOKE ALL ON FUNCTION public.mfa_policy_for_user_v1(UUID), public.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), public.mfa_webauthn_readiness_v1(), public.mfa_issue_recovery_codes_v1(UUID, INTEGER), public.mfa_consume_recovery_code_v1(TEXT, UUID), public.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), public.mfa_revoke_backup_factor_v1(TEXT), public.mfa_request_break_glass_v1(UUID, TEXT), public.mfa_approve_break_glass_v1(UUID), public.mfa_complete_break_glass_v1(UUID) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.mfa_policy_for_user_v1(UUID), public.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), public.mfa_webauthn_readiness_v1(), public.mfa_issue_recovery_codes_v1(UUID, INTEGER), public.mfa_consume_recovery_code_v1(TEXT, UUID), public.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), public.mfa_revoke_backup_factor_v1(TEXT), public.mfa_request_break_glass_v1(UUID, TEXT), public.mfa_approve_break_glass_v1(UUID), public.mfa_complete_break_glass_v1(UUID) TO authenticated, service_role;
-GRANT USAGE ON SCHEMA api TO authenticated, service_role;
-CREATE OR REPLACE FUNCTION api.mfa_policy_for_user_v1(p_user_id UUID DEFAULT auth.uid()) RETURNS JSONB LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_policy_for_user_v1(p_user_id) $$;
-CREATE OR REPLACE FUNCTION api.mfa_upsert_requirement_policy_v1(p_scope_type TEXT, p_role_id UUID DEFAULT NULL, p_required_aal SMALLINT DEFAULT 2, p_require_phishing_resistant BOOLEAN DEFAULT FALSE, p_recovery_codes_enabled BOOLEAN DEFAULT TRUE, p_break_glass_enabled BOOLEAN DEFAULT TRUE, p_webauthn_ready BOOLEAN DEFAULT TRUE) RETURNS UUID LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_upsert_requirement_policy_v1(p_scope_type, p_role_id, p_required_aal, p_require_phishing_resistant, p_recovery_codes_enabled, p_break_glass_enabled, p_webauthn_ready) $$;
-CREATE OR REPLACE FUNCTION api.mfa_webauthn_readiness_v1() RETURNS JSONB LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_webauthn_readiness_v1() $$;
-CREATE OR REPLACE FUNCTION api.mfa_issue_recovery_codes_v1(p_user_id UUID DEFAULT auth.uid(), p_count INTEGER DEFAULT 10) RETURNS TABLE(code TEXT) LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT * FROM public.mfa_issue_recovery_codes_v1(p_user_id, p_count) $$;
-CREATE OR REPLACE FUNCTION api.mfa_consume_recovery_code_v1(p_code TEXT, p_user_id UUID DEFAULT auth.uid()) RETURNS BOOLEAN LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_consume_recovery_code_v1(p_code, p_user_id) $$;
-CREATE OR REPLACE FUNCTION api.mfa_register_backup_factor_v1(p_factor_id TEXT, p_factor_type TEXT, p_friendly_name TEXT DEFAULT NULL) RETURNS UUID LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_register_backup_factor_v1(p_factor_id, p_factor_type, p_friendly_name) $$;
-CREATE OR REPLACE FUNCTION api.mfa_revoke_backup_factor_v1(p_factor_id TEXT) RETURNS BOOLEAN LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_revoke_backup_factor_v1(p_factor_id) $$;
-GRANT EXECUTE ON FUNCTION api.mfa_policy_for_user_v1(UUID), api.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), api.mfa_webauthn_readiness_v1(), api.mfa_issue_recovery_codes_v1(UUID, INTEGER), api.mfa_consume_recovery_code_v1(TEXT, UUID), api.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), api.mfa_revoke_backup_factor_v1(TEXT) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.mfa_policy_for_user_v1(UUID), public.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), public.mfa_webauthn_readiness_v1(), public.mfa_issue_recovery_codes_v1(UUID, INTEGER), public.mfa_consume_recovery_code_v1(TEXT, UUID), public.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), public.mfa_revoke_backup_factor_v1(TEXT), public.mfa_request_break_glass_v1(UUID, TEXT), public.mfa_approve_break_glass_v1(UUID), public.mfa_complete_break_glass_v1(UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.mfa_policy_for_user_v1(UUID), public.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), public.mfa_webauthn_readiness_v1(), public.mfa_issue_recovery_codes_v1(UUID, INTEGER), public.mfa_consume_recovery_code_v1(TEXT, UUID), public.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), public.mfa_revoke_backup_factor_v1(TEXT), public.mfa_request_break_glass_v1(UUID, TEXT), public.mfa_approve_break_glass_v1(UUID), public.mfa_complete_break_glass_v1(UUID) TO service_role;
+GRANT USAGE ON SCHEMA api TO authenticated;
+CREATE OR REPLACE FUNCTION api.mfa_policy_for_user_v1(p_user_id UUID DEFAULT auth.uid()) RETURNS JSONB LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_policy_for_user_v1(p_user_id) $$;
+CREATE OR REPLACE FUNCTION api.mfa_upsert_requirement_policy_v1(p_scope_type TEXT, p_role_id UUID DEFAULT NULL, p_required_aal SMALLINT DEFAULT 2, p_require_phishing_resistant BOOLEAN DEFAULT FALSE, p_recovery_codes_enabled BOOLEAN DEFAULT TRUE, p_break_glass_enabled BOOLEAN DEFAULT TRUE, p_webauthn_ready BOOLEAN DEFAULT TRUE) RETURNS UUID LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_upsert_requirement_policy_v1(p_scope_type, p_role_id, p_required_aal, p_require_phishing_resistant, p_recovery_codes_enabled, p_break_glass_enabled, p_webauthn_ready) $$;
+CREATE OR REPLACE FUNCTION api.mfa_webauthn_readiness_v1() RETURNS JSONB LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_webauthn_readiness_v1() $$;
+CREATE OR REPLACE FUNCTION api.mfa_issue_recovery_codes_v1(p_user_id UUID DEFAULT auth.uid(), p_count INTEGER DEFAULT 10) RETURNS TABLE(code TEXT) LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT * FROM public.mfa_issue_recovery_codes_v1(p_user_id, p_count) $$;
+CREATE OR REPLACE FUNCTION api.mfa_consume_recovery_code_v1(p_code TEXT, p_user_id UUID DEFAULT auth.uid()) RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_consume_recovery_code_v1(p_code, p_user_id) $$;
+CREATE OR REPLACE FUNCTION api.mfa_register_backup_factor_v1(p_factor_id TEXT, p_factor_type TEXT, p_friendly_name TEXT DEFAULT NULL) RETURNS UUID LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_register_backup_factor_v1(p_factor_id, p_factor_type, p_friendly_name) $$;
+CREATE OR REPLACE FUNCTION api.mfa_revoke_backup_factor_v1(p_factor_id TEXT) RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_revoke_backup_factor_v1(p_factor_id) $$;
+CREATE OR REPLACE FUNCTION api.mfa_request_break_glass_v1(p_target_user_id UUID, p_reason TEXT) RETURNS UUID LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_request_break_glass_v1(p_target_user_id, p_reason) $$;
+CREATE OR REPLACE FUNCTION api.mfa_approve_break_glass_v1(p_request_id UUID) RETURNS INTEGER LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_approve_break_glass_v1(p_request_id) $$;
+CREATE OR REPLACE FUNCTION api.mfa_complete_break_glass_v1(p_request_id UUID) RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.mfa_complete_break_glass_v1(p_request_id) $$;
+REVOKE ALL ON FUNCTION api.mfa_policy_for_user_v1(UUID), api.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), api.mfa_webauthn_readiness_v1(), api.mfa_issue_recovery_codes_v1(UUID, INTEGER), api.mfa_consume_recovery_code_v1(TEXT, UUID), api.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), api.mfa_revoke_backup_factor_v1(TEXT), api.mfa_request_break_glass_v1(UUID, TEXT), api.mfa_approve_break_glass_v1(UUID), api.mfa_complete_break_glass_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION api.mfa_policy_for_user_v1(UUID), api.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), api.mfa_webauthn_readiness_v1(), api.mfa_issue_recovery_codes_v1(UUID, INTEGER), api.mfa_consume_recovery_code_v1(TEXT, UUID), api.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), api.mfa_revoke_backup_factor_v1(TEXT), api.mfa_request_break_glass_v1(UUID, TEXT), api.mfa_approve_break_glass_v1(UUID), api.mfa_complete_break_glass_v1(UUID) TO authenticated;
 
 COMMIT;
