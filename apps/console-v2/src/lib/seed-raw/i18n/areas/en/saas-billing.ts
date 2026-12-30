@@ -48,6 +48,7 @@ const messages = {
     usageHistory: 'Usage history',
     usageHistoryEmpty: 'No usage events yet',
     usageHistoryMore: 'More usage events are available',
+    usageProjection: 'Usage projection',
     operations: {
       title: 'Billing operations',
       renewals: 'Renewals',

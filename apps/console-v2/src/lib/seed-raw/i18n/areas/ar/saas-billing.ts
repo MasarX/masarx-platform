@@ -50,6 +50,7 @@ const messages: CatalogShape<typeof English> = {
     usageHistory: 'سجل الاستخدام',
     usageHistoryEmpty: 'لا توجد أحداث استخدام بعد',
     usageHistoryMore: 'توجد أحداث استخدام إضافية',
+    usageProjection: 'توقع الاستخدام',
     operations: {
       title: 'عمليات الفوترة',
       renewals: 'التجديدات',

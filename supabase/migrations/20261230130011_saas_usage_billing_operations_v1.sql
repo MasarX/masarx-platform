@@ -154,7 +154,8 @@ REVOKE ALL ON TABLE public.saas_entitlement_catalog, public.saas_entitlement_ove
 CREATE POLICY saas_entitlement_catalog_read ON public.saas_entitlement_catalog FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR (user_has_permission_v1('usage.read', current_user_org_id()) OR user_has_permission_v1('saas_billing.read', current_user_org_id())));
 CREATE POLICY saas_entitlement_overrides_read ON public.saas_entitlement_overrides FOR SELECT TO authenticated, ui_rpc_executor
-  USING (is_platform_user() OR organization_id IS NULL OR organization_id = current_user_org_id());
+  USING (is_platform_user() OR ((organization_id IS NULL OR organization_id = current_user_org_id())
+    AND (user_has_permission_v1('usage.read', current_user_org_id()) OR user_has_permission_v1('saas_billing.read', current_user_org_id()))));
 CREATE POLICY saas_billing_operation_metrics_read ON public.saas_billing_operation_metrics FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR (organization_id = current_user_org_id() AND (user_has_permission_v1('usage.read', organization_id) OR user_has_permission_v1('saas_billing.read', organization_id))));
 CREATE POLICY saas_billing_renewal_queue_read ON public.saas_billing_renewal_queue FOR SELECT TO authenticated, ui_rpc_executor
@@ -209,8 +210,14 @@ DECLARE
 BEGIN
   IF v_org IS NULL OR NOT (user_has_permission_v1('usage.read', v_org) OR user_has_permission_v1('saas_billing.read', v_org)) THEN RAISE EXCEPTION 'usage_access_denied' USING ERRCODE = '42501'; END IF;
   IF p_cursor IS NOT NULL THEN
+    IF jsonb_typeof(p_cursor) <> 'object'
+      OR NULLIF(btrim(p_cursor->>'occurred_at'), '') IS NULL
+      OR NULLIF(btrim(p_cursor->>'id'), '') IS NULL THEN
+      RAISE EXCEPTION 'usage_cursor_invalid' USING ERRCODE = '22023';
+    END IF;
     BEGIN v_at := (p_cursor->>'occurred_at')::timestamptz; v_id := (p_cursor->>'id')::uuid;
     EXCEPTION WHEN OTHERS THEN RAISE EXCEPTION 'usage_cursor_invalid' USING ERRCODE = '22023'; END;
+    IF v_at IS NULL OR v_id IS NULL THEN RAISE EXCEPTION 'usage_cursor_invalid' USING ERRCODE = '22023'; END IF;
   END IF;
   WITH rows AS (
     SELECT u.id, u.metric_key, u.quantity, u.unit, u.occurred_at, u.subject_type,

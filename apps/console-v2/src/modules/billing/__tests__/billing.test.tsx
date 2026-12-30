@@ -57,6 +57,17 @@ describe('Plan and billing', () => {
     );
   });
 
+  it('shows the usage projection summary', async () => {
+    vi.spyOn(billing, 'saas_usage_projection_v1').mockResolvedValue({
+      period_start: '2026-12-01T00:00:00Z',
+      period_end: '2026-12-30T00:00:00Z',
+      rows: [{ metric_key: 'shipments.created', unit: 'count', quantity: 12, events: 12 }],
+    });
+    renderWithProviders(<SubscriptionModule />, { capabilities: OWN });
+    expect(await screen.findByRole('heading', { name: 'Usage projection' })).toBeInTheDocument();
+    expect(await screen.findByText('shipments.created')).toBeInTheDocument();
+  });
+
   it('shows tenant-scoped usage history with a continuation indicator', async () => {
     vi.spyOn(billing, 'saas_usage_history_v1').mockResolvedValue({
       rows: [

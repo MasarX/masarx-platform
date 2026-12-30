@@ -176,6 +176,12 @@ export interface UsageHistoryPage {
   cursor: { occurred_at: string; id: string } | null;
 }
 
+export interface UsageProjection {
+  period_start: string;
+  period_end: string;
+  rows: Array<{ metric_key: string; unit: string | null; quantity: number; events: number }>;
+}
+
 export interface BillingOperationsDashboard {
   metrics: Array<{
     operation_key: string;
@@ -284,5 +290,6 @@ export const saas_save_billing_settings_v1 = (policy: BillingPolicy, enforced: b
 
 export const saas_usage_history_v1 = (limit = 25, cursor: UsageHistoryPage['cursor'] = null) =>
   call<UsageHistoryPage>('saas_usage_history_v1', { p_limit: limit, p_cursor: cursor, p_metric_key: null });
+export const saas_usage_projection_v1 = () => call<UsageProjection>('saas_usage_projection_v1');
 export const saas_billing_operations_dashboard_v1 = () =>
   call<BillingOperationsDashboard>('saas_billing_operations_dashboard_v1');

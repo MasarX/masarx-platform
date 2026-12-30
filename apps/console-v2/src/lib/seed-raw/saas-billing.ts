@@ -255,6 +255,12 @@ function quote(args: Record<string, unknown>): PlanChangeQuote {
   };
 }
 
+const usageProjection = {
+  period_start: new Date(Date.now() - 30 * DAY).toISOString(),
+  period_end: new Date().toISOString(),
+  rows: [{ metric_key: 'shipments.created', unit: 'count', quantity: 1640, events: 1640 }],
+};
+
 const usageHistory: UsageHistoryPage = {
   rows: [
     {
@@ -274,6 +280,7 @@ export function seedBillingCall(rpc: string, args: Record<string, unknown>): unk
   if (rpc === 'saas_billing_overview_v1') return overview;
   if (rpc === 'saas_admin_overview_v1') return admin;
   if (rpc === 'saas_usage_history_v1') return usageHistory;
+  if (rpc === 'saas_usage_projection_v1') return usageProjection;
   if (rpc === 'saas_billing_operations_dashboard_v1') return { metrics: [], renewals: [], dunning: [] };
   if (rpc === 'saas_admin_organization_v1') {
     return args.p_organization_id === 'org-demo' ? { subscription, usage } : { subscription: null, usage };

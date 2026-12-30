@@ -25,6 +25,10 @@ describe("SaaS usage and billing operations migration", () => {
     expect(sql).toContain("organization_id = v_org");
     expect(sql).toContain("'has_more'");
     expect(sql).toContain("'last_error_code'");
+    expect(sql).toContain(
+      "NULLIF(btrim(p_cursor->>'occurred_at'), '') IS NULL",
+    );
+    expect(sql).toContain("NULLIF(btrim(p_cursor->>'id'), '') IS NULL");
     for (const policy of [
       "saas_entitlement_catalog_read",
       "saas_entitlement_overrides_read",

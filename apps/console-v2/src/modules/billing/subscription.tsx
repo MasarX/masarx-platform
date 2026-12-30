@@ -382,6 +382,11 @@ export function SubscriptionModule() {
     queryFn: billing.saas_billing_operations_dashboard_v1,
     enabled: canRead,
   });
+  const projection = useQuery({
+    queryKey: [...SAAS_BILLING_KEY, 'usage-projection'],
+    queryFn: billing.saas_usage_projection_v1,
+    enabled: canRead,
+  });
   const keep = useBillingAction(() => billing.saas_set_cancellation_v1(false));
   const cancel = useBillingAction(
     (reason: string) => billing.saas_set_cancellation_v1(true, reason),
@@ -528,6 +533,21 @@ export function SubscriptionModule() {
                 <h2>{t('usage')}</h2>
                 <UsageList usage={data.usage} />
               </section>
+              {projection.data ? (
+                <section className="card" aria-label={t('usageProjection')}>
+                  <h2>{t('usageProjection')}</h2>
+                  <DataTable
+                    columns={[
+                      { key: 'metric_key', label: t('history.what') },
+                      { key: 'quantity', label: t('usage'), type: 'number' },
+                      { key: 'events', label: t('usageHistory'), type: 'number' },
+                    ]}
+                    rows={projection.data.rows}
+                    viewKey="saas-billing.usage-projection"
+                    emptyText={t('usageHistoryEmpty')}
+                  />
+                </section>
+              ) : null}
               {operations.data ? (
                 <section className="card" aria-label={t('operations.title')}>
                   <h2>{t('operations.title')}</h2>
