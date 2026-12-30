@@ -156,18 +156,34 @@ BEGIN
     SELECT id INTO v_role_id FROM public.rbac_roles
      WHERE organization_id = p_organization_id AND key = v_role_key AND is_active;
     IF v_role_id IS NULL THEN RAISE EXCEPTION 'roleKey is not an active tenant role' USING ERRCODE = '22023'; END IF;
+    -- Serialize every SCIM group mutation for an organization/role. Locking
+    -- only one group permits two concurrent deprovisioners to both observe the
+    -- other group as active and leave the assignment behind.
+    PERFORM pg_advisory_xact_lock(hashtextextended(format('enterprise_scim_group_role:%s:%s', p_organization_id, v_role_id), 0));
     INSERT INTO public.enterprise_scim_groups (organization_id, external_id, display_name, role_id, active)
     VALUES (p_organization_id, v_external_id, v_display_name, v_role_id, v_active)
     RETURNING id INTO v_group_id;
     FOR v_member IN SELECT value FROM jsonb_array_elements(COALESCE(p_payload->'members', '[]'::jsonb)) LOOP
       IF (v_member->>'value') !~ '^[0-9a-fA-F-]{36}$' THEN CONTINUE; END IF;
       v_member_id := (v_member->>'value')::uuid;
-      IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = v_member_id AND organization_id = p_organization_id) THEN
+      -- Serialize all mutations for a user, including mutations through other
+      -- groups carrying the same role. This closes the deprovision/re-add race.
+      PERFORM 1 FROM public.users
+       WHERE id = v_member_id AND organization_id = p_organization_id
+       FOR UPDATE;
+      IF NOT FOUND THEN
         RAISE EXCEPTION 'SCIM group member is outside the tenant' USING ERRCODE = '42501';
       END IF;
       INSERT INTO public.enterprise_scim_group_members (organization_id, group_id, user_id)
       VALUES (p_organization_id, v_group_id, v_member_id);
-      IF v_active THEN
+      IF v_active AND EXISTS (
+        SELECT 1 FROM public.users u
+         WHERE u.id = v_member_id AND u.organization_id = p_organization_id
+           AND u.status = 'active'
+      ) AND EXISTS (
+        SELECT 1 FROM public.enterprise_scim_users su
+         WHERE su.organization_id = p_organization_id AND su.user_id = v_member_id AND su.active
+      ) THEN
         SELECT a.id INTO v_assignment_id FROM public.rbac_user_role_assignments a
          WHERE a.organization_id = p_organization_id AND a.user_id = v_member_id
            AND a.role_id = v_role_id AND a.revoked_at IS NULL LIMIT 1 FOR UPDATE;
@@ -194,11 +210,16 @@ BEGIN
     SELECT g.role_id, g.active INTO v_role_id, v_old_active FROM public.enterprise_scim_groups g
      WHERE g.organization_id = p_organization_id AND g.id = p_resource_id FOR UPDATE;
     IF v_role_id IS NULL THEN RAISE EXCEPTION 'SCIM group not found' USING ERRCODE = '22023'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended(format('enterprise_scim_group_role:%s:%s', p_organization_id, v_role_id), 0));
     IF p_operation = 'group.delete' THEN
       UPDATE public.enterprise_scim_groups SET active = false, updated_at = now()
        WHERE organization_id = p_organization_id AND id = p_resource_id;
       FOR v_member_id IN SELECT user_id FROM public.enterprise_scim_group_members
-       WHERE organization_id = p_organization_id AND group_id = p_resource_id FOR UPDATE LOOP
+       WHERE organization_id = p_organization_id AND group_id = p_resource_id
+       ORDER BY user_id FOR UPDATE LOOP
+        PERFORM 1 FROM public.users
+         WHERE id = v_member_id AND organization_id = p_organization_id
+         FOR UPDATE;
         DELETE FROM public.enterprise_scim_group_members WHERE organization_id = p_organization_id AND group_id = p_resource_id AND user_id = v_member_id;
         IF NOT EXISTS (
           SELECT 1 FROM public.enterprise_scim_group_members gm JOIN public.enterprise_scim_groups g
@@ -222,7 +243,12 @@ BEGIN
             UPDATE public.enterprise_scim_groups SET active = v_active, updated_at = now()
              WHERE organization_id = p_organization_id AND id = p_resource_id;
             IF NOT v_active AND v_old_active THEN
-              FOR v_member_id IN SELECT user_id FROM public.enterprise_scim_group_members WHERE organization_id = p_organization_id AND group_id = p_resource_id LOOP
+              FOR v_member_id IN SELECT user_id FROM public.enterprise_scim_group_members
+               WHERE organization_id = p_organization_id AND group_id = p_resource_id
+               ORDER BY user_id LOOP
+                PERFORM 1 FROM public.users
+                 WHERE id = v_member_id AND organization_id = p_organization_id
+                 FOR UPDATE;
                 IF NOT EXISTS (SELECT 1 FROM public.enterprise_scim_group_members gm JOIN public.enterprise_scim_groups g ON g.organization_id = gm.organization_id AND g.id = gm.group_id WHERE gm.organization_id = p_organization_id AND gm.user_id = v_member_id AND g.active AND g.role_id = v_role_id AND g.id <> p_resource_id) THEN
                   UPDATE public.rbac_user_role_assignments SET revoked_at = now(), metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('source', 'scim', 'reason', 'group_deactivated', 'idempotency_key', p_idempotency_key) WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id AND revoked_at IS NULL;
                 END IF;
@@ -234,10 +260,20 @@ BEGIN
           FOR v_member IN SELECT value FROM jsonb_array_elements(CASE WHEN v_path = 'members' AND jsonb_typeof(v_operation->'value') = 'array' THEN v_operation->'value' WHEN v_path = 'members' THEN jsonb_build_array(v_operation->'value') ELSE v_operation->'value'->'members' END) LOOP
             IF (v_member->>'value') !~ '^[0-9a-fA-F-]{36}$' THEN CONTINUE; END IF;
             v_member_id := (v_member->>'value')::uuid;
-            IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = v_member_id AND organization_id = p_organization_id) THEN RAISE EXCEPTION 'SCIM group member is outside the tenant' USING ERRCODE = '42501'; END IF;
+            PERFORM 1 FROM public.users
+             WHERE id = v_member_id AND organization_id = p_organization_id
+             FOR UPDATE;
+            IF NOT FOUND THEN RAISE EXCEPTION 'SCIM group member is outside the tenant' USING ERRCODE = '42501'; END IF;
             IF v_op = 'add' THEN
               INSERT INTO public.enterprise_scim_group_members (organization_id, group_id, user_id) VALUES (p_organization_id, p_resource_id, v_member_id) ON CONFLICT (organization_id, group_id, user_id) DO NOTHING;
-              IF v_old_active THEN
+              IF v_old_active AND EXISTS (
+                SELECT 1 FROM public.users u
+                 WHERE u.id = v_member_id AND u.organization_id = p_organization_id
+                   AND u.status = 'active'
+              ) AND EXISTS (
+                SELECT 1 FROM public.enterprise_scim_users su
+                 WHERE su.organization_id = p_organization_id AND su.user_id = v_member_id AND su.active
+              ) THEN
                 SELECT a.id INTO v_assignment_id FROM public.rbac_user_role_assignments a WHERE a.organization_id = p_organization_id AND a.user_id = v_member_id AND a.role_id = v_role_id AND a.revoked_at IS NULL LIMIT 1 FOR UPDATE;
                 IF v_assignment_id IS NULL THEN INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, metadata) VALUES (p_organization_id, v_member_id, v_role_id, jsonb_build_object('source', 'scim', 'reason', 'group_membership', 'idempotency_key', p_idempotency_key)); END IF;
               END IF;

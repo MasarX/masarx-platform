@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
-SELECT pg_advisory_xact_lock(hashtext('20261230101606_enterprise_scim_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261230102616_enterprise_scim_v1'));
 
 CREATE TABLE public.enterprise_scim_tokens (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

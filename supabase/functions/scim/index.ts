@@ -99,18 +99,11 @@ async function handleUser(request: Request, authn: { organizationId: string; tok
     if (!email || !externalId || !email.includes("@")) return error(400, "userName and externalId are required");
     const found = await client.from("users").select("id,email,full_name,organization_id").eq("organization_id", org).eq("email", email).maybeSingle();
     if (found.error) return error(500, "Unable to look up the SCIM user");
-    let user = found.data;
-    if (!user) {
-      const generated = newBearerToken();
-      const created = await client.auth.admin.createUser({ email, password: generated, email_confirm: true, user_metadata: { scim_provisioned: true, organization_id: org } });
-      if (created.error || !created.data.user) {
-        const retry = await client.from("users").select("id,email,full_name,organization_id").eq("organization_id", org).eq("email", email).maybeSingle();
-        if (retry.error || !retry.data) return error(409, "Unable to provision user", "uniqueness");
-        user = retry.data;
-      } else {
-        user = { id: created.data.user.id, email, full_name: text(body.displayName) || email, organization_id: org };
-      }
-    }
+    // Auth admin user creation is an external side effect and cannot participate
+    // in the RPC transaction. Fail closed before any side effect when the
+    // canonical identity has not already been provisioned.
+    const user = found.data;
+    if (!user) return error(409, "SCIM user must be pre-provisioned before mapping", "uniqueness");
     return mutate(authn, key, digest, "user.create", null, {
       user_id: user.id, email: user.email, full_name: text(body.displayName) || user.full_name || user.email,
       external_id: externalId, active: body.active !== false, reason: "user_provisioned",
