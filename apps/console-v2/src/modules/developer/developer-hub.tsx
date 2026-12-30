@@ -35,7 +35,11 @@ function sampleTypescript(sandbox: boolean) {
   return `const response = await fetch('${base}${samplePath}', {\n  headers: {\n    Authorization: \`Bearer \${process.env.MASARX_API_KEY}\`,\n    'Idempotency-Key': crypto.randomUUID(),\n  },\n});\nconst shipments = await response.json();`;
 }
 
-function scopeLabel(type: string | null | undefined, id: string | null | undefined, tenantId?: string | null) {
+function scopeLabel(
+  type: string | null | undefined,
+  id: string | null | undefined,
+  tenantId?: string | null,
+) {
   if (type === 'tenant' && id === tenantId) return 'Tenant';
   return type ? `${type[0]?.toUpperCase() ?? ''}${type.slice(1)} · ${id ?? '—'}` : '—';
 }
@@ -47,8 +51,12 @@ export function DeveloperHubModule() {
   const canRead = useCapability(CAP.INTEGRATIONS_READ);
   const canConnections = useCapability(CAP.AUTOMATION_MARKETPLACE_MANAGE_CONNECTIONS);
   const canWebhooks = useCapability(CAP.WEBHOOKS_WRITE);
-  const connections = useCompleteResourceList<Connection>('integration_connections', undefined, { enabled: canConnections });
-  const plugins = useCompleteResourceList<Plugin>('integration_plugins', undefined, { enabled: useCapability(CAP.INTEGRATION_PLUGINS_READ) });
+  const connections = useCompleteResourceList<Connection>('integration_connections', undefined, {
+    enabled: canConnections,
+  });
+  const plugins = useCompleteResourceList<Plugin>('integration_plugins', undefined, {
+    enabled: useCapability(CAP.INTEGRATION_PLUGINS_READ),
+  });
   const upsertWebhook = useUpsertWebhookSource();
   const [sandbox, setSandbox] = useState(true);
   const [selectedConnection, setSelectedConnection] = useState('');
@@ -108,32 +116,185 @@ export function DeveloperHubModule() {
     );
   }
 
-  if (!canRead) return <div className="page"><StateView kind="denied" capability={CAP.INTEGRATIONS_READ} /></div>;
+  if (!canRead)
+    return (
+      <div className="page">
+        <StateView kind="denied" capability={CAP.INTEGRATIONS_READ} />
+      </div>
+    );
 
   return (
     <div className="page" data-testid="developer-hub">
       <PageHeader eyebrow={t('developerHub.eyebrow')} titlePlain={t('developerHub.title')} />
       <div style={{ display: 'grid', gap: 16 }}>
         <section className="card" aria-labelledby="developer-hub-onboarding">
-          <div className="card__header"><div><h2 id="developer-hub-onboarding">{t('developerHub.onboarding')}</h2><p className="state__hint">{t('developerHub.onboardingHint')}</p></div><Chip label={sandbox ? t('developerHub.sandbox') : t('developerHub.live')} kind={sandbox ? 'info' : 'warn'} size="xs" /></div>
-          <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" checked={sandbox} onChange={(event) => setSandbox(event.target.checked)} />{t('developerHub.useSandbox')}</label>
+          <div className="card__header">
+            <div>
+              <h2 id="developer-hub-onboarding">{t('developerHub.onboarding')}</h2>
+              <p className="state__hint">{t('developerHub.onboardingHint')}</p>
+            </div>
+            <Chip
+              label={sandbox ? t('developerHub.sandbox') : t('developerHub.live')}
+              kind={sandbox ? 'info' : 'warn'}
+              size="xs"
+            />
+          </div>
+          <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={sandbox} onChange={(event) => setSandbox(event.target.checked)} />
+            {t('developerHub.useSandbox')}
+          </label>
           <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))' }}>
-            <div><h3>{t('developerHub.curl')}</h3><pre dir="ltr" className="mono" data-testid="developer-hub-curl">{sampleCurl(sandbox)}</pre><Button label={copied === 'curl' ? t('developerHub.copied') : t('developerHub.copy')} onClick={() => void copySample('curl')} kind="ghost" /></div>
-            <div><h3>{t('developerHub.typescript')}</h3><pre dir="ltr" className="mono" data-testid="developer-hub-typescript">{sampleTypescript(sandbox)}</pre><Button label={copied === 'typescript' ? t('developerHub.copied') : t('developerHub.copy')} onClick={() => void copySample('typescript')} kind="ghost" /></div>
+            <div>
+              <h3>{t('developerHub.curl')}</h3>
+              <pre dir="ltr" className="mono" data-testid="developer-hub-curl">
+                {sampleCurl(sandbox)}
+              </pre>
+              <Button
+                label={copied === 'curl' ? t('developerHub.copied') : t('developerHub.copy')}
+                onClick={() => void copySample('curl')}
+                kind="ghost"
+              />
+            </div>
+            <div>
+              <h3>{t('developerHub.typescript')}</h3>
+              <pre dir="ltr" className="mono" data-testid="developer-hub-typescript">
+                {sampleTypescript(sandbox)}
+              </pre>
+              <Button
+                label={copied === 'typescript' ? t('developerHub.copied') : t('developerHub.copy')}
+                onClick={() => void copySample('typescript')}
+                kind="ghost"
+              />
+            </div>
           </div>
         </section>
 
         <section className="card" aria-labelledby="developer-hub-connections">
-          <div className="card__header"><div><h2 id="developer-hub-connections">{t('developerHub.connections')}</h2><p className="state__hint">{t('developerHub.connectionsHint')}</p></div>{verified ? <Chip label={t('developerHub.verified')} kind="good" size="xs" /> : null}</div>
-          {!canConnections ? <StateView kind="denied" capability={CAP.AUTOMATION_MARKETPLACE_MANAGE_CONNECTIONS} /> : rows.length === 0 ? <StateView kind="empty" title={t('developerHub.noConnections')} hint={t('developerHub.noConnectionsHint')} /> : <div style={{ display: 'grid', gap: 8 }}><select aria-label={t('developerHub.connection')} value={selected?.id ?? ''} onChange={(event) => setSelectedConnection(event.target.value)}>{rows.map((row) => <option key={row.id} value={row.id}>{row.name ?? row.provider_key ?? row.id}</option>)}</select>{selected ? <div className="kv-grid"><div><b>{t('developerHub.scope')}</b><span>{scopeLabel(selected.owner_scope_type, selected.owner_scope_id, tenantId)}</span></div><div><b>{t('developerHub.auth')}</b><span>{selected.auth_type ?? '—'}</span></div><div><b>{t('developerHub.status')}</b><span>{selected.status ?? '—'}</span></div></div> : null}<Button label={t('developerHub.testConnection')} kind="primary" capability={CAP.AUTOMATION_MARKETPLACE_MANAGE_CONNECTIONS} onClick={() => void verifyConnection()} /></div>}
+          <div className="card__header">
+            <div>
+              <h2 id="developer-hub-connections">{t('developerHub.connections')}</h2>
+              <p className="state__hint">{t('developerHub.connectionsHint')}</p>
+            </div>
+            {verified ? <Chip label={t('developerHub.verified')} kind="good" size="xs" /> : null}
+          </div>
+          {!canConnections ? (
+            <StateView kind="denied" capability={CAP.AUTOMATION_MARKETPLACE_MANAGE_CONNECTIONS} />
+          ) : rows.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={t('developerHub.noConnections')}
+              hint={t('developerHub.noConnectionsHint')}
+            />
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }}>
+              <select
+                aria-label={t('developerHub.connection')}
+                value={selected?.id ?? ''}
+                onChange={(event) => setSelectedConnection(event.target.value)}
+              >
+                {rows.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name ?? row.provider_key ?? row.id}
+                  </option>
+                ))}
+              </select>
+              {selected ? (
+                <div className="kv-grid">
+                  <div>
+                    <b>{t('developerHub.scope')}</b>
+                    <span>{scopeLabel(selected.owner_scope_type, selected.owner_scope_id, tenantId)}</span>
+                  </div>
+                  <div>
+                    <b>{t('developerHub.auth')}</b>
+                    <span>{selected.auth_type ?? '—'}</span>
+                  </div>
+                  <div>
+                    <b>{t('developerHub.status')}</b>
+                    <span>{selected.status ?? '—'}</span>
+                  </div>
+                </div>
+              ) : null}
+              <Button
+                label={t('developerHub.testConnection')}
+                kind="primary"
+                capability={CAP.AUTOMATION_MARKETPLACE_MANAGE_CONNECTIONS}
+                onClick={() => void verifyConnection()}
+              />
+            </div>
+          )}
         </section>
 
         <section className="card" aria-labelledby="developer-hub-webhooks">
-          <div className="card__header"><div><h2 id="developer-hub-webhooks">{t('developerHub.webhooks')}</h2><p className="state__hint">{t('developerHub.webhooksHint')}</p></div></div>
-          {!canWebhooks ? <StateView kind="denied" capability={CAP.WEBHOOKS_WRITE} /> : <form onSubmit={createSubscription} style={{ display: 'grid', gap: 8 }}><label className="field"><span className="field__label">{t('developerHub.event')}</span><select value={eventName} onChange={(event) => setEventName(event.target.value)}><option value="shipment.created">shipment.created</option><option value="shipment.delivered">shipment.delivered</option><option value="shipment.failed">shipment.failed</option></select></label><label className="field"><span className="field__label">{t('developerHub.subscriptionName')}</span><input value={subscriptionName} onChange={(event) => setSubscriptionName(event.target.value)} placeholder={t('developerHub.subscriptionNamePlaceholder')} /></label><p className="field__hint">{t('developerHub.vaultHint')}</p><Button type="submit" label={t('developerHub.createSubscription')} kind="primary" capability={CAP.WEBHOOKS_WRITE} disabled={upsertWebhook.isPending} /></form>}
+          <div className="card__header">
+            <div>
+              <h2 id="developer-hub-webhooks">{t('developerHub.webhooks')}</h2>
+              <p className="state__hint">{t('developerHub.webhooksHint')}</p>
+            </div>
+          </div>
+          {!canWebhooks ? (
+            <StateView kind="denied" capability={CAP.WEBHOOKS_WRITE} />
+          ) : (
+            <form onSubmit={createSubscription} style={{ display: 'grid', gap: 8 }}>
+              <label className="field">
+                <span className="field__label">{t('developerHub.event')}</span>
+                <select value={eventName} onChange={(event) => setEventName(event.target.value)}>
+                  <option value="shipment.created">shipment.created</option>
+                  <option value="shipment.delivered">shipment.delivered</option>
+                  <option value="shipment.failed">shipment.failed</option>
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">{t('developerHub.subscriptionName')}</span>
+                <input
+                  value={subscriptionName}
+                  onChange={(event) => setSubscriptionName(event.target.value)}
+                  placeholder={t('developerHub.subscriptionNamePlaceholder')}
+                />
+              </label>
+              <p className="field__hint">{t('developerHub.vaultHint')}</p>
+              <Button
+                type="submit"
+                label={t('developerHub.createSubscription')}
+                kind="primary"
+                capability={CAP.WEBHOOKS_WRITE}
+                disabled={upsertWebhook.isPending}
+              />
+            </form>
+          )}
         </section>
 
-        <section className="card" aria-labelledby="developer-hub-capabilities"><div className="card__header"><div><h2 id="developer-hub-capabilities">{t('developerHub.capabilities')}</h2><p className="state__hint">{t('developerHub.capabilitiesHint')}</p></div></div><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{(plugins.data?.rows ?? []).map((plugin) => <Chip key={plugin.id} label={`${plugin.name ?? plugin.id} · ${plugin.plugin_kind ?? 'plugin'}`} kind="neutral" size="xs" />)}</div><div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}><Button label={t('developerHub.openPluginStudio')} kind="ghost" capability={CAP.INTEGRATION_PLUGINS_WRITE} onClick={() => window.location.assign('/integrations/plugin-studio')} /><Button label={t('developerHub.openMarketplace')} kind="ghost" capability={CAP.AUTOMATION_MARKETPLACE_READ} onClick={() => window.location.assign('/integrations/automation')} /></div></section>
+        <section className="card" aria-labelledby="developer-hub-capabilities">
+          <div className="card__header">
+            <div>
+              <h2 id="developer-hub-capabilities">{t('developerHub.capabilities')}</h2>
+              <p className="state__hint">{t('developerHub.capabilitiesHint')}</p>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {(plugins.data?.rows ?? []).map((plugin) => (
+              <Chip
+                key={plugin.id}
+                label={`${plugin.name ?? plugin.id} · ${plugin.plugin_kind ?? 'plugin'}`}
+                kind="neutral"
+                size="xs"
+              />
+            ))}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+            <Button
+              label={t('developerHub.openPluginStudio')}
+              kind="ghost"
+              capability={CAP.INTEGRATION_PLUGINS_WRITE}
+              onClick={() => window.location.assign('/integrations/plugin-studio')}
+            />
+            <Button
+              label={t('developerHub.openMarketplace')}
+              kind="ghost"
+              capability={CAP.AUTOMATION_MARKETPLACE_READ}
+              onClick={() => window.location.assign('/integrations/automation')}
+            />
+          </div>
+        </section>
       </div>
     </div>
   );
