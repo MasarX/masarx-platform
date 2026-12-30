@@ -3,7 +3,7 @@
 -- Raw outbound and inbox tables remain closed. These RPCs are the only client-facing boundary.
 
 BEGIN;
-SELECT pg_advisory_xact_lock(hashtext('20261230100003_track_3_pr_3g_client_delivery_inspector_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261230110003_track_3_pr_3g_client_delivery_inspector_v1'));
 SET search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
