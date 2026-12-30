@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261229221413_api_gateway_idempotency_ledger_v1.sql",
+    "sha256": "74d471be7d2a4ec6031b8b1bd53466822e13452f5c2b8d7f53f7ce4bde369bab",
+    "issue": 3002,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-30T00:00:00Z",
+    "reason": "Creates an additive idempotency response ledger and a compatibility wrapper around the existing client API gateway intake. The copied base function preserves the prior contract, and no table, column, or row is dropped."
   }
 ]
