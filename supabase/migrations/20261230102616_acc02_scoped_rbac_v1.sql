@@ -256,6 +256,22 @@ BEGIN
 END;
 $function$;
 
+-- Preserve the existing organization-wide predicate while offering an explicit
+-- scoped overload for callers that already use the canonical permission helper.
+CREATE OR REPLACE FUNCTION public.user_has_permission_v1(
+  p_permission_key TEXT,
+  p_organization_id UUID,
+  p_scope_node_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT public.user_has_scoped_permission_v1(p_permission_key, p_scope_node_id, p_organization_id);
+$function$;
+
 -- Role keys are resolved from the canonical RBAC projection, including branch compatibility rows.
 CREATE OR REPLACE FUNCTION public.user_has_scoped_role_v1(
   p_role_key TEXT,
@@ -350,8 +366,8 @@ GRANT SELECT ON public.rbac_scoped_assignments_v1 TO authenticated, ui_rpc_execu
 GRANT ALL ON public.rbac_scoped_assignments_v1 TO service_role;
 
 REVOKE ALL ON FUNCTION public.rbac_user_role_assignments_scope_validate_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID), public.user_has_scoped_permission_v1(TEXT, UUID, UUID), public.user_has_scoped_role_v1(TEXT, UUID, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-GRANT EXECUTE ON FUNCTION public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID), public.user_has_scoped_permission_v1(TEXT, UUID, UUID), public.user_has_scoped_role_v1(TEXT, UUID, UUID) TO authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID), public.user_has_scoped_permission_v1(TEXT, UUID, UUID), public.user_has_scoped_role_v1(TEXT, UUID, UUID), public.user_has_permission_v1(TEXT, UUID, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID), public.user_has_scoped_permission_v1(TEXT, UUID, UUID), public.user_has_scoped_role_v1(TEXT, UUID, UUID), public.user_has_permission_v1(TEXT, UUID, UUID) TO authenticated, service_role, ui_rpc_executor;
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'rbac_scoped_assignments_v1', FALSE, FALSE, FALSE, 'Canonical scoped RBAC role-key projection over RBAC assignments and branch memberships.')
