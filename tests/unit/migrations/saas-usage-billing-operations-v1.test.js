@@ -25,6 +25,16 @@ describe("SaaS usage and billing operations migration", () => {
     expect(sql).toContain("organization_id = v_org");
     expect(sql).toContain("'has_more'");
     expect(sql).toContain("'last_error_code'");
+    for (const policy of [
+      "saas_entitlement_catalog_read",
+      "saas_entitlement_overrides_read",
+      "saas_billing_operation_metrics_read",
+      "saas_billing_renewal_queue_read",
+      "saas_billing_dunning_replays_read",
+    ]) {
+      expect(sql).toContain(`CREATE POLICY ${policy}`);
+      expect(sql).toContain("TO authenticated, ui_rpc_executor");
+    }
     expect(sql).not.toContain("actor_name");
   });
 });
