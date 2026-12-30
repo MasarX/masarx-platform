@@ -62,10 +62,8 @@ ALTER TABLE public.fieldops_mobile_telemetry_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fieldops_mobile_telemetry_rollups ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.fieldops_mobile_telemetry_events, public.fieldops_mobile_telemetry_rollups FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.fieldops_mobile_telemetry_events, public.fieldops_mobile_telemetry_rollups TO postgres;
-DROP POLICY IF EXISTS fieldops_mobile_telemetry_events_service ON public.fieldops_mobile_telemetry_events;
 CREATE POLICY fieldops_mobile_telemetry_events_service ON public.fieldops_mobile_telemetry_events
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
-DROP POLICY IF EXISTS fieldops_mobile_telemetry_rollups_service ON public.fieldops_mobile_telemetry_rollups;
 CREATE POLICY fieldops_mobile_telemetry_rollups_service ON public.fieldops_mobile_telemetry_rollups
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 
