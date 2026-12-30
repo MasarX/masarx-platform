@@ -3420,6 +3420,32 @@ export const ui_read_registry = {
       { key: 'expires_at', label: 'Expires', format: 'datetime', sortable: true },
     ],
   },
+  verified_domains: {
+    relation: 'v_verified_domain_directory',
+    id_column: 'id',
+    capability_read: 'settings.read',
+    scope_columns: { tenant: 'organization_id' },
+    columns: [
+      { key: 'domain', label: 'Domain', sortable: true },
+      { key: 'verification_method', label: 'Method', filterable: true },
+      { key: 'status', label: 'Status', filterable: true },
+      { key: 'verified_at', label: 'Verified', format: 'datetime', sortable: true },
+    ],
+  },
+  enterprise_identity_connections: {
+    relation: 'v_enterprise_identity_connection_directory',
+    id_column: 'id',
+    capability_read: 'settings.read',
+    scope_columns: { tenant: 'organization_id' },
+    columns: [
+      { key: 'display_name', label: 'Name', sortable: true },
+      { key: 'protocol', label: 'Protocol', filterable: true },
+      { key: 'verified_domain', label: 'Domain', sortable: true },
+      { key: 'status', label: 'Status', filterable: true },
+      { key: 'enabled', label: 'Enabled' },
+    ],
+  },
+
   providers: {
     relation: 'providers',
     id_column: 'id',

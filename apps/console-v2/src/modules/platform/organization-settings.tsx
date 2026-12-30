@@ -165,6 +165,10 @@ function SectionBody({ section, organizationId }: { section: Section; organizati
   const activeChip = (active: boolean) => (
     <Chip size="xs" kind={active ? 'good' : 'neutral'} label={t(active ? 'on' : 'off')} />
   );
+  const identityLabel = (group: 'methods' | 'protocols' | 'statuses', value: unknown) => {
+    const key = String(value ?? '').toLowerCase();
+    return key ? t(`identity.${group}.${key}`) : '';
+  };
 
   switch (section) {
     case 'profile':
@@ -227,6 +231,40 @@ function SectionBody({ section, organizationId }: { section: Section; organizati
             status: activeChip(row.is_active !== false),
           })}
         />
+      );
+    case 'sign_in':
+      return (
+        <>
+          {cards}
+          <ListSummary
+            title={t('verifiedDomains')}
+            resource="verified_domains"
+            filter={filter}
+            capability={CAP.SETTINGS_READ}
+            href="/platform/organization-settings?section=sign_in"
+            open={t('openIdentity')}
+            empty={t('noVerifiedDomains')}
+            renderRow={(row) => ({
+              name: String(row.domain ?? ''),
+              note: identityLabel('methods', row.verification_method),
+              status: <Chip size="xs" kind={row.status === 'verified' ? 'good' : 'neutral'} label={identityLabel('statuses', row.status)} />,
+            })}
+          />
+          <ListSummary
+            title={t('ssoConnections')}
+            resource="enterprise_identity_connections"
+            filter={filter}
+            capability={CAP.SETTINGS_READ}
+            href="/platform/organization-settings?section=sign_in"
+            open={t('openIdentity')}
+            empty={t('noSsoConnections')}
+            renderRow={(row) => ({
+              name: String(row.display_name ?? ''),
+              note: identityLabel('protocols', row.protocol),
+              status: <Chip size="xs" kind={row.enabled === true ? 'good' : 'neutral'} label={identityLabel('statuses', row.status)} />,
+            })}
+          />
+        </>
       );
     case 'integrations':
       return (

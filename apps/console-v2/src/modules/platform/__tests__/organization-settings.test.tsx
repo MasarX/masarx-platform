@@ -10,6 +10,7 @@ import { OrganizationSettingsModule } from '../organization-settings';
 const READ = vi.spyOn(ds, 'readOrganizationSettings');
 const APPLY = vi.spyOn(ds, 'applySettingsValue');
 const RESET = vi.spyOn(ds, 'resetOrganizationSetting');
+const LIST = vi.spyOn(ds, 'ui_list_resource_v1');
 
 const row = (category: string, over: Partial<OrganizationSettingRow> = {}): OrganizationSettingRow => ({
   category,
@@ -36,6 +37,7 @@ beforeEach(() => {
   READ.mockReset();
   APPLY.mockReset().mockResolvedValue({ ok: true } as never);
   RESET.mockReset().mockResolvedValue(undefined);
+  LIST.mockReset();
 });
 
 describe('OrganizationSettingsModule', () => {
@@ -88,6 +90,17 @@ describe('OrganizationSettingsModule', () => {
         { justification: undefined },
       ),
     );
+  });
+
+  it('shows verified domains and SAML/OIDC connection registries in sign-in settings', async () => {
+    READ.mockResolvedValue([row('organization_sign_in_policy', { value: { allowed_email_domains: [] } })]);
+    open('sign_in');
+    expect(await screen.findByText('Verified domains')).toBeInTheDocument();
+    expect(screen.getByText('Enterprise SSO connections')).toBeInTheDocument();
+    expect(screen.getByText('No verified domains yet.')).toBeInTheDocument();
+    expect(screen.getByText('No Enterprise SSO connections yet.')).toBeInTheDocument();
+    expect(LIST).toHaveBeenCalledWith('verified_domains', expect.objectContaining({ filter: expect.any(Object) }));
+    expect(LIST).toHaveBeenCalledWith('enterprise_identity_connections', expect.objectContaining({ filter: expect.any(Object) }));
   });
 
   it('keeps the form open with a plain reason when the server refuses', async () => {
