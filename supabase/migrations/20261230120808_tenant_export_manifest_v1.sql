@@ -78,6 +78,7 @@ VALUES
   ('organization', 'organizations', 'id', 'direct', 'id', NULL, NULL, NULL, 'public', 10),
   ('senders', 'senders', 'id', 'relation', NULL, 'clients', 'client_id', NULL, 'public', 40),
   ('provider_auth_configs', 'provider_auth_configs', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 170),
+  ('operation_templates', 'operation_templates', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 175),
   ('marketplace_participant_requests', 'marketplace_participant_requests', 'id', 'request_org', NULL, NULL, NULL, NULL, 'public', 360),
   ('shipment_boxes', 'shipment_boxes', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 75),
   ('shipment_actions', 'shipment_actions', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 76),
@@ -158,7 +159,10 @@ BEGIN
       RETURN format('%I.%I = $1', p_alias, p_entry.tenant_column);
     WHEN 'relation' THEN
       IF p_entry.relation_table = 'workflow_templates' THEN
-        RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND parent.scope_type = ''tenant'' AND parent.scope_id = $1)',
+        RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND (
+          parent.scope_type = ''tenant'' AND parent.scope_id = $1
+          OR parent.scope_type = ''client'' AND parent.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+          OR parent.scope_type = ''sender'' AND parent.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)))',
           p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column);
       ELSIF p_entry.relation_table = 'workflow_runs' THEN
         RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND parent.context #>> ''{organization_id}'' = $1::text)',
@@ -222,7 +226,9 @@ BEGIN
     RAISE EXCEPTION 'export_dataset_unknown' USING ERRCODE = '22023';
   END IF;
   IF v_entry.source_table = 'settings' THEN
-    v_expr := '(to_jsonb(t) - $4::text[]) || jsonb_build_object(''value'', public.tenant_export_redact_jsonb_v1(t.value), ''cached_value'', public.tenant_export_redact_jsonb_v1(t.cached_value))';
+    v_expr := '(to_jsonb(t) - $4::text[]) || jsonb_build_object(''cached_value'', public.tenant_export_redact_jsonb_v1(t.cached_value))';
+  ELSIF v_entry.source_table = 'settings_versions' THEN
+    v_expr := '(to_jsonb(t) - $4::text[]) || jsonb_build_object(''value'', public.tenant_export_redact_jsonb_v1(t.value))';
   ELSIF v_entry.transform = 'coordinates' THEN
     v_expr := format('(to_jsonb(t) - ''coordinates'' - $4::text[]) || jsonb_build_object(''latitude'', ST_Y(t.coordinates::geometry), ''longitude'', ST_X(t.coordinates::geometry))');
   ELSE

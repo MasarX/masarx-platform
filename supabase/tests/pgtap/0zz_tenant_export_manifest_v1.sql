@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(13);
+SELECT plan(18);
 
 SELECT ok(to_regclass('public.tenant_export_registry_v1') IS NOT NULL, 'tenant export registry exists');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) > 12,
@@ -16,6 +16,8 @@ SELECT ok((SELECT scope_mode FROM public.tenant_export_registry_v1 WHERE dataset
 SELECT ok((SELECT 'runtime_auth_config_id' <> ALL(redacted_columns)
   FROM public.tenant_export_registry_v1 WHERE dataset_key = 'integration_connections'),
   'integration connection credential references remain in the export graph');
+SELECT ok((SELECT scope_mode FROM public.tenant_export_registry_v1 WHERE dataset_key = 'operation_templates') = 'relation',
+  'operation templates are registered through provider ownership');
 
 CREATE TEMP TABLE export_orgs (id uuid PRIMARY KEY);
 INSERT INTO export_orgs VALUES (gen_random_uuid()), (gen_random_uuid());
@@ -23,6 +25,17 @@ SELECT set_config('app.organization_onboarding_source', 'provision_demo_accounts
 INSERT INTO public.organizations (id, name, slug)
 SELECT id, 'Export QA ' || id, 'export-qa-' || id FROM export_orgs;
 SELECT set_config('app.organization_onboarding_source', '', true);
+
+CREATE TEMP TABLE export_settings (organization_id uuid, version_id uuid, setting_id uuid);
+INSERT INTO export_settings VALUES ((SELECT id FROM export_orgs LIMIT 1), gen_random_uuid(), gen_random_uuid());
+INSERT INTO public.settings_versions (id, category, scope_type, scope_id, version, value, approved_at)
+SELECT version_id, 'tenant_export_redaction', 'tenant', organization_id, 1,
+  '{"nested":{"api_key":"secret","password":"hidden"}}'::jsonb, statement_timestamp()
+FROM export_settings;
+INSERT INTO public.settings (id, category, scope_type, scope_id, settings_version_id, cached_value)
+SELECT setting_id, 'tenant_export_redaction', 'tenant', organization_id, version_id,
+  '{"nested":{"api_key":"secret","token":"hidden"}}'::jsonb
+FROM export_settings;
 
 SELECT is((SELECT id FROM public.tenant_export_rows_v1((SELECT id FROM export_orgs LIMIT 1), 'organization', NULL, 10)),
   (SELECT id FROM export_orgs LIMIT 1), 'keyset export returns the requested tenant row');
@@ -41,6 +54,22 @@ SELECT ok(position('public.artifacts' IN public.tenant_export_scope_sql_v1(
   AND position('marketplace_participant_requests' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'storage_objects'), 't')) > 0,
   'Storage scope includes canonical artifacts and driver application objects');
+SELECT is((SELECT r.row_data #>> '{cached_value,nested,api_key}'
+  FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_settings), 'settings', NULL, 10) r
+  WHERE r.id = (SELECT setting_id FROM export_settings)), '[REDACTED]',
+  'authorized settings export succeeds and redacts nested cached credentials');
+SELECT is((SELECT r.row_data #>> '{value,nested,password}'
+  FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_settings), 'settings_versions', NULL, 10) r
+  WHERE r.id = (SELECT version_id FROM export_settings)), '[REDACTED]',
+  'settings version export redacts nested credential values');
+SELECT ok(position('parent.scope_type = ''client''' IN public.tenant_export_scope_sql_v1(
+  (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_template_steps'), 't')) > 0
+  AND position('parent.scope_type = ''sender''' IN public.tenant_export_scope_sql_v1(
+  (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_template_steps'), 't')) > 0,
+  'workflow step export follows client and sender workflow parents');
+SELECT ok(position('public.providers' IN public.tenant_export_scope_sql_v1(
+  (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'operation_templates'), 't')) > 0,
+  'operation template export follows provider integration ownership');
 SELECT ok(position('redacted_columns' IN pg_get_functiondef('public.tenant_export_manifest_v1(uuid)'::regprocedure)) > 0
   AND position('transform' IN pg_get_functiondef('public.tenant_export_manifest_v1(uuid)'::regprocedure)) > 0,
   'manifest checksum binds redaction and transform metadata');
