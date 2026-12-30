@@ -501,11 +501,9 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           // Scope changes cross a server authorization boundary. The picker is only a request;
           // persist and replace the cache owner after the membership/platform RPC accepts it.
           void (async () => {
-            const { error } = typeof authClient.rpc === 'function'
-              ? await authClient.rpc('organization_switch_v1', {
-                  p_organization_id: requestedOrganizationId,
-                })
-              : { error: null };
+            const { error } = await authClient.rpc('organization_switch_v1', {
+              p_organization_id: requestedOrganizationId,
+            });
             if (error) return;
             persistActiveTenantScope(user, merged);
             claimCaches({

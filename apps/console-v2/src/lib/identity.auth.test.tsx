@@ -11,6 +11,7 @@ const authMocks = vi.hoisted(() => ({
       getSession: ReturnType<typeof vi.fn>;
       onAuthStateChange: ReturnType<typeof vi.fn>;
     };
+    rpc: ReturnType<typeof vi.fn>;
   },
 }));
 
@@ -58,6 +59,7 @@ function installClient(session: unknown) {
         return { data: { subscription: { unsubscribe: authMocks.unsubscribe } } };
       }),
     },
+    rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
   };
 }
 
@@ -114,6 +116,7 @@ describe('lib/identity - Supabase live auth hydration', () => {
           return { data: { subscription: { unsubscribe: authMocks.unsubscribe } } };
         }),
       },
+    rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
     };
     authMocks.hydrateConsoleIdentity.mockResolvedValue(snapshot);
 
@@ -171,16 +174,17 @@ describe('lib/identity - Supabase live auth hydration', () => {
     const { result } = renderHook(() => useIdentity(), { wrapper });
 
     await waitFor(() => expect(result.current.authStatus).toBe('authenticated'));
-    act(() => {
+    await act(async () => {
       result.current.switchScope({
         tenant: { id: 'org_live_2', label: 'Second Live Tenant', rank: 2 },
       });
+      await Promise.resolve();
     });
 
-    expect(result.current.scope.tenant).toMatchObject({
+    await waitFor(() => expect(result.current.scope.tenant).toMatchObject({
       id: 'org_live_2',
       label: 'Second Live Tenant',
-    });
+    }));
     expect(result.current.currentScopeType()).toBe('platform');
     expect(result.current.currentTenantId()).toBe('org_live_2');
   });

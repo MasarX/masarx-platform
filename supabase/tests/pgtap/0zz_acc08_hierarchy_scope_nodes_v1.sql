@@ -42,7 +42,9 @@ BEGIN
   INSERT INTO public.hierarchy_nodes (id, organization_id, node_type, node_key, label_en, label_ar, metadata)
   VALUES
     (visible_id, org_id, 'branch', 'acc08-visible', 'Visible branch', 'فرع ظاهر', '{}'),
-    (hidden_id, org_id, 'branch', 'acc08-hidden', 'Hidden branch', 'فرع مخفي', '{}'),
+    (hidden_id, org_id, 'branch', 'acc08-hidden', 'Hidden branch', 'فرع مخفي', '{}');
+  INSERT INTO public.hierarchy_nodes (id, organization_id, node_type, node_key, label_en, label_ar, source_table, source_id, metadata)
+  VALUES
     (user_node_id, org_id, 'user', user_id::text, 'ACC08 Scope User', 'مستخدم النطاق', 'users', user_id, '{}')
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)

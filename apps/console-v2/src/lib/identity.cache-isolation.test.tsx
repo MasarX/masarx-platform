@@ -23,6 +23,7 @@ vi.mock('./auth', () => ({
         return { data: { subscription: { unsubscribe: () => undefined } } };
       },
     },
+    rpc: vi.fn(async () => ({ data: null, error: null })),
   }),
   hydrateConsoleIdentity: auth.hydrate,
   rememberConsoleAuthRedirect: vi.fn(),
