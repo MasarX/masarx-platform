@@ -51,7 +51,7 @@ export default portalPage(
         data-testid="public-status-page"
       >
         <header className="space-y-2">
-          <p className="text-sm font-medium text-ui-muted">MasarX</p>
+          <p className="text-sm font-medium text-ui-muted">{t("status.brand")}</p>
           <h1 className="text-3xl font-semibold text-ui-ink">
             {t("status.title")}
           </h1>
