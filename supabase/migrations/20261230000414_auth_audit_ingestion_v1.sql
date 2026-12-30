@@ -5,7 +5,7 @@
 -- Both paths use this function so action names, tenant attribution and redaction stay
 -- consistent across Console, Portal, FieldOps and Edge code.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261229150414_auth_audit_ingestion_v1'));
+SELECT pg_advisory_lock(hashtext('20261230000414_auth_audit_ingestion_v1'));
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
@@ -84,6 +84,8 @@ DECLARE
   v_resource_id TEXT;
   v_provider TEXT := NULLIF(COALESCE(p_event->>'provider', p_event#>>'{traits,provider}', p_event->>'actor_via'), '');
   v_aal TEXT := NULLIF(COALESCE(p_event->>'aal', p_event#>>'{traits,aal}'), '');
+  v_aal_from TEXT := NULLIF(COALESCE(p_event->>'aal_from', p_event#>>'{traits,aal_from}'), '');
+  v_aal_to TEXT := NULLIF(COALESCE(p_event->>'aal_to', p_event#>>'{traits,aal_to}'), '');
   v_session_id TEXT := NULLIF(COALESCE(p_event->>'session_id', p_event#>>'{traits,session_id}'), '');
   v_session_hash TEXT;
   v_attempt_key TEXT;
@@ -92,6 +94,8 @@ DECLARE
   v_id UUID;
   v_created_at TIMESTAMPTZ := COALESCE(p_created_at, clock_timestamp());
   v_metadata JSONB;
+  v_actor_org UUID;
+  v_auth_audit_id TEXT := NULLIF(COALESCE(p_event->>'auth_audit_id', p_event->>'id'), '');
 BEGIN
   IF p_event IS NULL OR jsonb_typeof(p_event) <> 'object' THEN
     RETURN NULL;
@@ -105,13 +109,27 @@ BEGIN
   END IF;
 
   IF v_actor IS NULL AND v_email IS NOT NULL THEN
-    SELECT u.id, u.organization_id INTO v_actor, v_org
+    SELECT u.id INTO v_actor
       FROM public.users u
      WHERE lower(u.email) = v_email
      ORDER BY u.updated_at DESC NULLS LAST, u.id
      LIMIT 1;
-  ELSIF v_actor IS NOT NULL AND v_org IS NULL THEN
-    SELECT u.organization_id INTO v_org FROM public.users u WHERE u.id = v_actor;
+  END IF;
+
+  IF v_actor IS NOT NULL THEN
+    SELECT u.organization_id INTO v_actor_org FROM public.users u WHERE u.id = v_actor;
+    IF v_actor_org IS NULL THEN
+      RAISE EXCEPTION 'Auth audit actor is not a known organization member' USING ERRCODE = '42501';
+    END IF;
+    IF v_org IS NOT NULL AND v_org IS DISTINCT FROM v_actor_org THEN
+      RAISE EXCEPTION 'Auth audit actor and organization do not match' USING ERRCODE = '42501';
+    END IF;
+    v_org := v_actor_org;
+  ELSIF v_org IS NULL THEN
+    -- GoTrue can emit a failed login without a matching application user. There is
+    -- no tenant-safe attribution in that case, so refuse the event instead of
+    -- writing it to a shared or synthetic organization.
+    RETURN NULL;
   END IF;
 
   v_attempt_key := encode(extensions.digest(COALESCE(v_actor::text, v_email, 'unknown-auth-actor'), 'sha256'), 'hex');
@@ -122,8 +140,11 @@ BEGIN
   v_resource_id := COALESCE(v_actor::text, v_session_hash);
   v_metadata := public.audit_scrub_v1(jsonb_strip_nulls(jsonb_build_object(
     'auth_action', v_action,
+    'auth_audit_id', v_auth_audit_id,
     'provider', v_provider,
     'aal', v_aal,
+    'aal_from', v_aal_from,
+    'aal_to', v_aal_to,
     'session_id_hash', v_session_hash,
     'attempt_key', v_attempt_key,
     'ip_hash', v_ip_hash
@@ -132,20 +153,39 @@ BEGIN
   v_normalized := CASE
     WHEN v_action IN ('login', 'login_success', 'signed_in', 'signin', 'sign_in', 'user_signedin') THEN 'auth.login_success'
     WHEN v_action IN ('login_failed', 'login_failure', 'signin_failed', 'sign_in_failed', 'invalid_credentials', 'password_login_failed') THEN 'auth.login_failure'
-    WHEN v_action IN ('password_changed', 'password_change', 'password_updated', 'update_password', 'user_password_updated') THEN 'auth.password_changed'
-    WHEN v_action IN ('factor_added', 'factor_enrolled', 'mfa_enrolled', 'mfa_factor_added', 'totp_enrolled') THEN 'auth.mfa_enrolled'
-    WHEN v_action IN ('factor_removed', 'factor_deleted', 'mfa_removed', 'mfa_factor_removed', 'totp_removed') THEN 'auth.mfa_removed'
-    WHEN v_action IN ('factor_verified', 'aal_changed', 'aal_transition', 'aal2', 'aal3') THEN 'auth.aal_transition'
+    WHEN v_action IN ('password_changed', 'password_change', 'password_updated', 'update_password', 'user_password_updated', 'user_updated_password') THEN 'auth.password_changed'
+    WHEN v_action IN ('factor_added', 'factor_enrolled', 'factor_in_progress', 'factor_updated', 'mfa_enrolled', 'mfa_factor_added', 'totp_enrolled') THEN 'auth.mfa_enrolled'
+    WHEN v_action IN ('factor_removed', 'factor_deleted', 'factor_unenrolled', 'mfa_removed', 'mfa_factor_removed', 'totp_removed') THEN 'auth.mfa_removed'
+    WHEN v_action IN ('challenge_created', 'verification_attempted', 'mfa_challenge', 'mfa_challenge_failed') THEN 'auth.mfa_challenge'
+    WHEN v_action IN ('factor_verified', 'aal_changed', 'aal_transition', 'aal2', 'aal3')
+      OR v_aal_from IS NOT NULL OR v_aal_to IS NOT NULL THEN 'auth.aal_transition'
     WHEN v_action IN ('session_created', 'session_started', 'session_start') THEN 'auth.session_created'
     WHEN v_action IN ('logout', 'token_revoked', 'session_revoked', 'session_revoke', 'session_ended', 'signed_out') THEN 'auth.session_revoked'
     WHEN v_action IN ('invite_accepted', 'invitation_accepted', 'user_invite_accepted', 'user_signedup') THEN 'auth.invite_accepted'
-    WHEN v_action IN ('recovery_completed', 'recovery_complete', 'password_recovery_completed', 'recovery', 'recovery_verified') THEN 'auth.recovery_completed'
+    WHEN v_action IN ('recovery_completed', 'recovery_complete', 'password_recovery_completed', 'recovery', 'recovery_verified', 'user_recovery_completed') THEN 'auth.recovery_completed'
     ELSE NULL
   END;
   IF v_normalized IS NULL THEN
     RETURN NULL;
   END IF;
-  v_outcome := CASE WHEN v_normalized = 'auth.login_failure' THEN 'failure' ELSE 'success' END;
+
+  IF v_auth_audit_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.audit_events e
+     WHERE e.category = 'auth'
+       AND e.metadata->>'auth_audit_id' = v_auth_audit_id
+       AND e.organization_id = v_org
+       AND e.action = v_normalized
+  ) THEN
+    RETURN NULL;
+  END IF;
+  v_outcome := CASE
+    WHEN v_normalized IN ('auth.login_failure', 'auth.mfa_challenge')
+      AND (v_action IN ('login_failed', 'login_failure', 'signin_failed', 'sign_in_failed',
+                        'invalid_credentials', 'password_login_failed', 'mfa_challenge_failed')
+           OR lower(COALESCE(p_event->>'outcome', p_event->>'status', '')) IN ('failure', 'failed', 'denied'))
+      THEN 'failure'
+    ELSE 'success'
+  END;
 
   IF v_normalized = 'auth.login_failure' THEN
     SELECT count(*)::integer INTO v_failure_count
@@ -194,10 +234,11 @@ REVOKE ALL ON FUNCTION api.record_auth_audit_event_v1(JSONB, UUID, UUID, TIMESTA
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION api.record_auth_audit_event_v1(JSONB, UUID, UUID, TIMESTAMPTZ, INET) TO service_role;
 
--- Supabase Auth owns auth.audit_log_entries. Auth webhooks and Edge callers submit
--- those records through the service-only boundary above instead of installing a
--- trigger on the managed relation. The application-owned users projection keeps
--- its transition capture here.
+-- Supabase Auth owns auth.audit_log_entries, but its insert is the supported
+-- managed-Auth handoff available in every GoTrue deployment. The trigger keeps
+-- the row payload at the service-only boundary. The Edge auth-audit-ingest
+-- function below is the equivalent webhook caller for hosted database-webhook
+-- delivery and for replay/backfill tooling.
 CREATE OR REPLACE FUNCTION public.audit_auth_user_transition_capture_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -217,9 +258,43 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.audit_auth_user_transition_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS audit_auth_user_transition_capture ON public.users;
 CREATE TRIGGER audit_auth_user_transition_capture
   AFTER UPDATE OF status, last_login_at ON public.users
   FOR EACH ROW EXECUTE FUNCTION public.audit_auth_user_transition_capture_v1();
 
-SELECT pg_advisory_unlock(hashtext('20261229150414_auth_audit_ingestion_v1'));
+CREATE OR REPLACE FUNCTION public.audit_auth_log_entry_capture_v1()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_row JSONB := to_jsonb(NEW);
+  v_payload JSONB := COALESCE(v_row->'payload', v_row);
+BEGIN
+  PERFORM public.record_auth_audit_event_v1(
+    jsonb_strip_nulls(v_payload || jsonb_build_object('auth_audit_id', v_row->>'id')),
+    NULL,
+    NULL,
+    NULLIF(v_row->>'created_at', '')::timestamptz,
+    NULLIF(v_row->>'ip_address', '')::inet
+  );
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.audit_auth_log_entry_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
+
+DO $do$
+BEGIN
+  IF to_regclass('auth.audit_log_entries') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS audit_auth_log_entry_capture ON auth.audit_log_entries;
+    CREATE TRIGGER audit_auth_log_entry_capture
+      AFTER INSERT ON auth.audit_log_entries
+      FOR EACH ROW EXECUTE FUNCTION public.audit_auth_log_entry_capture_v1();
+  END IF;
+END;
+$do$;
+
+SELECT pg_advisory_unlock(hashtext('20261230000414_auth_audit_ingestion_v1'));
 COMMIT;

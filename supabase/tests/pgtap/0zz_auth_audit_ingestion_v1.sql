@@ -1,7 +1,7 @@
 -- pgTAP: canonical Auth audit ingestion and redacted tenant/actor context.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(16);
+SELECT plan(20);
 
 CREATE TEMP TABLE auth_audit_fx AS
 SELECT gen_random_uuid() AS organization_id, gen_random_uuid() AS user_id;
@@ -13,6 +13,9 @@ FROM auth_audit_fx;
 
 SELECT ok(to_regprocedure('public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)') IS NOT NULL,
   'canonical Auth audit function exists');
+SELECT ok(to_regclass('auth.audit_log_entries') IS NULL OR EXISTS (
+  SELECT 1 FROM pg_trigger WHERE tgrelid = 'auth.audit_log_entries'::regclass AND tgname = 'audit_auth_log_entry_capture'
+), 'GoTrue audit rows have a managed-table capture caller');
 SELECT ok(NOT has_function_privilege('anon', 'public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)', 'EXECUTE'),
   'anonymous callers cannot emit Auth audit events');
 SELECT ok(NOT has_function_privilege('authenticated', 'public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)', 'EXECUTE'),
@@ -49,9 +52,14 @@ SELECT public.record_auth_audit_event_v1('{"action":"factor_removed"}'::jsonb,
   (SELECT organization_id FROM auth_audit_fx), (SELECT user_id FROM auth_audit_fx));
 SELECT public.record_auth_audit_event_v1('{"action":"aal_changed","aal":"aal2"}'::jsonb,
   (SELECT organization_id FROM auth_audit_fx), (SELECT user_id FROM auth_audit_fx));
+SELECT public.record_auth_audit_event_v1('{"action":"challenge_created","aal":"aal2"}'::jsonb,
+  (SELECT organization_id FROM auth_audit_fx), (SELECT user_id FROM auth_audit_fx));
 SELECT is((SELECT count(*)::integer FROM public.audit_events WHERE action IN ('auth.mfa_enrolled', 'auth.mfa_removed', 'auth.aal_transition')
   AND actor_user_id = (SELECT user_id FROM auth_audit_fx)),
   3, 'MFA enrollment, removal and AAL transitions are normalized');
+SELECT is((SELECT count(*)::integer FROM public.audit_events WHERE action = 'auth.mfa_challenge'
+  AND actor_user_id = (SELECT user_id FROM auth_audit_fx)),
+  1, 'MFA challenges are normalized');
 
 SELECT public.record_auth_audit_event_v1('{"action":"invite_accepted"}'::jsonb,
   (SELECT organization_id FROM auth_audit_fx), (SELECT user_id FROM auth_audit_fx));
@@ -81,6 +89,42 @@ SELECT is((SELECT count(*)::integer FROM public.audit_events WHERE action = 'aut
   'repeated login failures emit a threshold event');
 SELECT is((SELECT metadata->>'ip_address' FROM public.audit_events WHERE action = 'auth.login_failure' LIMIT 1), NULL,
   'IP addresses are not persisted');
+
+SELECT throws_ok(
+  format($sql$SELECT public.record_auth_audit_event_v1(
+    '{"action":"login","user_id":"%s"}'::jsonb,
+    gen_random_uuid(), '%s'::uuid, now(), NULL);$sql$,
+    (SELECT user_id FROM auth_audit_fx), (SELECT user_id FROM auth_audit_fx)),
+  '42501', 'Auth audit actor and organization do not match',
+  'cross-tenant actor attribution is rejected');
+
+DO $do$
+BEGIN
+  IF to_regclass('auth.audit_log_entries') IS NOT NULL THEN
+    INSERT INTO auth.audit_log_entries (id, payload, created_at, ip_address)
+    VALUES (
+      gen_random_uuid(),
+      json_build_object(
+        'action', 'login',
+        'actor_id', (SELECT user_id FROM auth_audit_fx),
+        'actor_username', 'auth-audit@example.test',
+        'provider', 'password',
+        'session_id', 'gotrue-session-fixture'
+      ),
+      clock_timestamp(), '192.0.2.10'
+    );
+  END IF;
+END;
+$do$;
+SELECT ok(
+  to_regclass('auth.audit_log_entries') IS NULL OR EXISTS (
+    SELECT 1 FROM public.audit_events
+    WHERE action = 'auth.login_success'
+      AND actor_user_id = (SELECT user_id FROM auth_audit_fx)
+      AND metadata->>'provider' = 'password'
+      AND metadata->>'ip_hash' IS NOT NULL
+  ),
+  'a representative GoTrue audit row reaches the canonical audit RPC');
 
 SELECT * FROM finish();
 ROLLBACK;
