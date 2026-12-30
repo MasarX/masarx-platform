@@ -70,5 +70,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-28T05:22:00Z",
     "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
+  },
+  {
+    "file": "20261230101616_acc05_mfa_governance_v1.sql",
+    "sha256": "1335d81a02626b584dd2cdde1781a0d99781a36924cd5d3c259fe2db7938b6bf",
+    "issue": 3005,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T09:37:21Z",
+    "reason": "Creates MFA governance tables, indexes, triggers, RLS policies and SECURITY DEFINER/API wrappers, including destructive replacement of existing policy objects on re-apply. The migration is append-only for business data and deletes no rows."
   }
 ]
