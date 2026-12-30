@@ -99,7 +99,7 @@ test('permits the settings read capability migration without an approval', () =>
 });
 
 test('permits the audit integrity migration without a destructive approval', () => {
-  const migration = source('supabase/migrations/20261230100314_audit_table_changes_integrity_v1.sql');
+  const migration = source('supabase/migrations/20261230101414_audit_table_changes_integrity_v1.sql');
 
   expect(sqlRisk(migration)).toBe('');
   expect(migration).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
@@ -114,7 +114,7 @@ test('permits the audit integrity migration without a destructive approval', () 
 });
 
 test('scheduled audit sealer injects the Vault key in its deployment transaction', () => {
-  const migration = source('supabase/migrations/20261230100314_audit_table_changes_integrity_v1.sql');
+  const migration = source('supabase/migrations/20261230101414_audit_table_changes_integrity_v1.sql');
 
   expect(migration).toContain('CREATE OR REPLACE FUNCTION public.run_audit_table_changes_sealer_v1()');
   expect(migration).toContain("WHERE name = 'audit_seal_signing_key'");
