@@ -3,7 +3,7 @@ const path = require('path');
 
 const migrationPath = path.resolve(
   __dirname,
-  '../../../supabase/migrations/20261230101515_track5_metric_rollups_v1.sql',
+  '../../../supabase/migrations/20261230101815_track5_metric_rollups_v1.sql',
 );
 
 describe('Track 5 metric rollups migration contract', () => {
