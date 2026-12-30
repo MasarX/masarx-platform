@@ -119,7 +119,7 @@ BEGIN
     WHERE s.category = 'ui_navigation' AND jsonb_typeof(sv.value #> '{apps,console,sections}') = 'array';
   LOOP
     PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_row.value,
-      'migration:20261229141412_platform_cross_tenant_export_worker_v1.sql', v_row.schema_version,
+      'migration:20261230100012_platform_cross_tenant_export_worker_v1.sql', v_row.schema_version,
       'Add audited cross-tenant export workflow to the Console menu');
   END LOOP;
 END;
