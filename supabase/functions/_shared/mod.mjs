@@ -549,13 +549,22 @@ const setResponseIdentifiers = (source, edge, { preserveDomainIds = false } = {}
 
 const requestWithResponseContext = (req, edge) => {
   try {
-    if (!req?.headers || typeof req.headers.set !== "function") return null;
-    // Mutate headers in place to avoid teeing large request bodies.
-    req.headers.set("x-correlation-id", edge.correlationId);
-    req.headers.set("x-request-id", edge.requestId);
-    if (edge.trace.traceparent) req.headers.set("traceparent", edge.trace.traceparent);
-    if (edge.trace.tracestate) req.headers.set("tracestate", edge.trace.tracestate);
-    return req;
+    if (!req?.headers) return null;
+    // Deno.serve Request headers are immutable. Clone only the headers and
+    // proxy the original request so its body stream is never consumed or teed.
+    const headers = new Headers(req.headers);
+    headers.set("x-correlation-id", edge.correlationId);
+    headers.set("x-request-id", edge.requestId);
+    if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
+    if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
+
+    return new Proxy(req, {
+      get(target, property) {
+        if (property === "headers") return headers;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
   } catch {
     return null;
   }
