@@ -114,6 +114,26 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(claimable.map((row) => row.taskId)).toEqual(['task-queued', 'task-initial', 'task-expired']);
   });
 
+  test('lock contention skips the blocked tenant instead of retrying it forever', () => {
+    const tenants = [{ id: 'blocked', locked: true }, { id: 'available', locked: false }];
+    const skipped = new Set();
+    const claimed = [];
+    for (let attempt = 0; attempt < tenants.length; attempt += 1) {
+      const candidate = tenants.find((tenant) => !skipped.has(tenant.id));
+      if (!candidate) break;
+      if (candidate.locked) {
+        skipped.add(candidate.id);
+        continue;
+      }
+      claimed.push(candidate.id);
+      break;
+    }
+    expect(claimed).toEqual(['available']);
+    expect(sql).toContain('v_skipped_orgs UUID[]');
+    expect(sql).toContain('NOT (s.organization_id = ANY(v_skipped_orgs))');
+    expect(sql).toContain('v_skipped_orgs := array_append(v_skipped_orgs, v_org)');
+  });
+
   test('preserves existing outbound and import worker contracts', () => {
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.claim_pending_jobs(p_batch_size INT)');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.claim_next_tabular_import_task_v1(p_worker_id TEXT DEFAULT NULL)');

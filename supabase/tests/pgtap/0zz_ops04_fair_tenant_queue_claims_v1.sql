@@ -77,6 +77,10 @@ SELECT ok(
       LIKE '%t.status IN (''open'', ''queued'', ''in_progress'')%'
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
       LIKE '%r.queue_lease_expires_at IS NOT NULL%'
+  AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
+      LIKE '%v_skipped_orgs%'
+  AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
+      LIKE '%organization_id = ANY(v_skipped_orgs)%'
   AND pg_get_functiondef('public.claim_tabular_import_task_v1(uuid,text)'::regprocedure)
       LIKE '%claim_fair_tenant_queue_v1(%',
   'queue claims use additive tenant scope, renderer exclusion, and canonical import transitions'

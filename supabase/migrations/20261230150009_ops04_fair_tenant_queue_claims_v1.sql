@@ -338,6 +338,7 @@ DECLARE
   v_import_transition JSONB;
   v_target_run_id UUID;
   v_target_org UUID;
+  v_skipped_orgs UUID[] := ARRAY[]::UUID[];
   v_i INTEGER := 0;
 BEGIN
   IF p_queue_name NOT IN ('outbound_calls', 'webhook_inbox', 'tabular_import') THEN
@@ -403,6 +404,7 @@ BEGIN
     SELECT s.organization_id INTO v_org
     FROM public.async_queue_fairness_state s
     WHERE s.queue_name = p_queue_name
+      AND NOT (s.organization_id = ANY(v_skipped_orgs))
       AND EXISTS (
         SELECT 1 FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
         WHERE c.organization_id = s.organization_id
@@ -422,7 +424,10 @@ BEGIN
     SELECT * INTO v_state FROM public.async_queue_fairness_state
      WHERE organization_id = v_org AND queue_name = p_queue_name FOR UPDATE;
     v_policy := public.async_queue_policy_v1(v_org, p_queue_name);
-    IF v_policy IS NULL THEN CONTINUE; END IF;
+    IF v_policy IS NULL THEN
+      v_skipped_orgs := array_append(v_skipped_orgs, v_org);
+      CONTINUE;
+    END IF;
     v_token_limit := (v_policy->>'tokens')::INTEGER;
     v_window := (v_policy->>'window_seconds')::INTEGER;
     v_weight := (v_policy->>'weight')::NUMERIC;
@@ -433,6 +438,7 @@ BEGIN
     END IF;
     IF v_state.tokens_used >= v_token_limit
        OR public.async_queue_active_count_v1(p_queue_name, v_org) >= (v_policy->>'max_concurrency')::INTEGER THEN
+      v_skipped_orgs := array_append(v_skipped_orgs, v_org);
       CONTINUE;
     END IF;
 
@@ -555,6 +561,7 @@ BEGIN
       RETURN NEXT v_payload;
       v_i := v_i + 1;
     ELSE
+      v_skipped_orgs := array_append(v_skipped_orgs, v_org);
       CONTINUE;
     END IF;
   END LOOP;
