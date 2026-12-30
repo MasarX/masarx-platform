@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(16);
+SELECT plan(19);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'raw audit seal manifests table exists');
 SELECT ok((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -80,6 +80,7 @@ DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT org FROM 
     WHERE organization_id = (SELECT org FROM audit_gap_fixture) AND table_name = 'audit_gap_fixture');
 SELECT ok(NOT (public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_gap_fixture))->>'intact')::boolean,
   'missing raw audit rows are reported as gaps');
+ALTER TABLE public.audit_table_changes ENABLE TRIGGER USER;
 
 CREATE TEMP TABLE audit_purge_fixture (org UUID PRIMARY KEY);
 INSERT INTO audit_purge_fixture VALUES (gen_random_uuid());
@@ -91,6 +92,19 @@ INSERT INTO public.audit_table_changes
   (organization_id, schema_name, table_name, op, pk, created_at)
 SELECT org, 'public', 'audit_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() - INTERVAL '31 days'
   FROM audit_purge_fixture;
+SELECT is((SELECT count(*) FROM public.audit_table_changes a JOIN audit_purge_fixture f ON f.org = a.organization_id
+  WHERE a.table_name = 'audit_purge_fixture'), 2::bigint,
+  'purge fixture contains both old rows');
+SELECT ok((SELECT count(*) = 2 AND count(seq) = 2 AND count(hash) = 2 AND max(seq) - min(seq) = 1
+  FROM public.audit_table_changes a JOIN audit_purge_fixture f ON f.org = a.organization_id
+  WHERE a.table_name = 'audit_purge_fixture'), 'purge fixture rows are chained by the insert trigger');
+SELECT is((SELECT second.previous_hash FROM public.audit_table_changes second JOIN audit_purge_fixture f ON f.org = second.organization_id
+  WHERE second.table_name = 'audit_purge_fixture' AND second.seq = (SELECT min(first.seq) + 1 FROM public.audit_table_changes first
+    JOIN audit_purge_fixture f2 ON f2.org = first.organization_id WHERE first.table_name = 'audit_purge_fixture')),
+  (SELECT first.hash FROM public.audit_table_changes first JOIN audit_purge_fixture f ON f.org = first.organization_id
+   WHERE first.table_name = 'audit_purge_fixture' ORDER BY first.seq LIMIT 1),
+  'purge fixture preserves the hash link between adjacent rows');
+SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_purge_fixture));
 SELECT is((public.purge_log_retention_v1(
   jsonb_build_array(jsonb_build_object('rel', 'public.audit_table_changes', 'ts', 'created_at', 'keep', '30 days')), 10
 )->'public.audit_table_changes'->>'deleted')::bigint, 2::bigint,

@@ -440,10 +440,48 @@ $function$;
 REVOKE ALL ON FUNCTION public.seal_audit_table_changes_all_v1() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.seal_audit_table_changes_all_v1() TO service_role;
 
+-- pg_cron runs outside the caller session, so it must resolve the signing key
+-- from Vault and inject it into the same transaction as both sealers. Missing
+-- configuration fails closed with an operator-facing diagnostic.
+CREATE OR REPLACE FUNCTION public.run_audit_table_changes_sealer_v1()
+RETURNS INTEGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_key TEXT;
+  v_count INTEGER;
+BEGIN
+  BEGIN
+    SELECT NULLIF(decrypted_secret, '')
+      INTO v_key
+      FROM vault.decrypted_secrets
+     WHERE name = 'audit_seal_signing_key'
+     ORDER BY created_at DESC
+     LIMIT 1;
+  EXCEPTION WHEN undefined_table OR undefined_schema THEN
+    v_key := NULL;
+  END;
+  IF v_key IS NULL THEN
+    RAISE EXCEPTION 'audit sealer is not configured: create the Vault secret audit_seal_signing_key before enabling the scheduled sealer'
+      USING ERRCODE = '22023',
+            DETAIL = 'The scheduled audit sealer requires a non-empty Vault secret named audit_seal_signing_key.';
+  END IF;
+  PERFORM set_config('app.audit_seal_signing_key', v_key, true);
+  v_count := public.seal_audit_table_changes_all_v1();
+  PERFORM public.seal_audit_events_v1();
+  RETURN v_count;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.run_audit_table_changes_sealer_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.run_audit_table_changes_sealer_v1() TO service_role;
+
 DO $schedule$
 BEGIN
-  IF to_regclass('cron.job') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'audit_table_changes_seal_minutely') THEN
-    PERFORM cron.schedule('audit_table_changes_seal_minutely', '* * * * *', 'SELECT public.seal_audit_table_changes_all_v1()');
+  IF to_regclass('cron.job') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'audit_table_changes_seal_minutely') THEN
+      PERFORM cron.unschedule((SELECT jobid FROM cron.job WHERE jobname = 'audit_table_changes_seal_minutely'));
+    END IF;
+    PERFORM cron.schedule('audit_table_changes_seal_minutely', '* * * * *', 'SELECT public.run_audit_table_changes_sealer_v1()');
   END IF;
 END;
 $schedule$;

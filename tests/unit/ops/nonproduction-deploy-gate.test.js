@@ -113,6 +113,21 @@ test('permits the audit integrity migration without a destructive approval', () 
   expect(migration).toContain("'{retention_policy}', '\"retain\"'");
 });
 
+test('scheduled audit sealer injects the Vault key in its deployment transaction', () => {
+  const migration = source('supabase/migrations/20261230100314_audit_table_changes_integrity_v1.sql');
+
+  expect(migration).toContain('CREATE OR REPLACE FUNCTION public.run_audit_table_changes_sealer_v1()');
+  expect(migration).toContain("WHERE name = 'audit_seal_signing_key'");
+  expect(migration).toContain("set_config('app.audit_seal_signing_key', v_key, true)");
+  expect(migration).toContain('audit sealer is not configured');
+  expect(migration).toContain('The scheduled audit sealer requires a non-empty Vault secret');
+  expect(migration).toContain("'SELECT public.run_audit_table_changes_sealer_v1()'");
+  expect(migration).toContain("cron.unschedule((SELECT jobid FROM cron.job WHERE jobname = 'audit_table_changes_seal_minutely'))");
+  expect(migration).toContain('PERFORM public.seal_audit_events_v1()');
+  expect(migration).not.toContain("'SELECT public.seal_audit_table_changes_all_v1()'");
+});
+
+
 test.each([
   ['only an existing column', 'ALTER TABLE fixture ADD CONSTRAINT positive CHECK (existing_col > 0);'],
   ['mixed new and existing columns', 'ALTER TABLE fixture ADD c int DEFAULT 0, ADD CHECK (c > existing_col);'],
