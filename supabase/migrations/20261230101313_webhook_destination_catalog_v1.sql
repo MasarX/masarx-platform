@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS public.webhook_test_events (
   payload JSONB NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
   outbound_call_id UUID REFERENCES public.outbound_calls(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (organization_id, idempotency_key)
+  UNIQUE (destination_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS webhook_test_events_destination_idx
   ON public.webhook_test_events (destination_id, created_at DESC);
@@ -122,6 +122,7 @@ SELECT $registry_json$[
   {"surface_id":"webhook.destination_headers","schema":"public","table":"webhook_destinations","column":"headers","nested_path":[],"representation":"jsonb_object","classification":"header","sanitizer":"rebuild_ingress_headers_v1","policy_source":"protocol.header-policy.v1","writer":"upsert_webhook_destination_v1+validate_trigger","backfill":"none_new_table","malformed_semantics":"REJECT","null_semantics":"preserve_json_null","mode":"headers","version":2}
 ]
 $registry_json$::jsonb;
+$registry_extension$;
 
 DO $registry_extension_install$
 DECLARE
@@ -186,11 +187,8 @@ RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, 
       OR public.is_platform_user()
       OR (public.current_user_scope_type() = 'tenant' AND p_org = public.current_user_org_id())
       OR (public.current_user_scope_type() = 'client'
-          AND p_client = public.current_user_client_id()
-          AND EXISTS (
-            SELECT 1 FROM public.clients c
-             WHERE c.id = p_client AND c.organization_id = p_org
-          ));
+          AND p_org = public.current_user_org_id()
+          AND p_client = public.current_user_client_id());
 $function$;
 
 CREATE OR REPLACE FUNCTION public.validate_webhook_destination_v1()
@@ -249,20 +247,40 @@ CREATE TRIGGER webhook_destination_state_transitions_guard
 CREATE OR REPLACE FUNCTION public.upsert_webhook_destination_v1(p_args JSONB)
 RETURNS public.webhook_destinations
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_row public.webhook_destinations; v_org UUID; v_client UUID; v_id UUID;
+DECLARE v_row public.webhook_destinations; v_org UUID; v_client UUID; v_id UUID; v_existing_auth_config_id UUID; v_existing_endpoint_url TEXT;
 BEGIN
   PERFORM public.assert_capability_v1('webhooks.write');
-  v_org := COALESCE(NULLIF(p_args->>'organization_id', '')::uuid, public.current_user_org_id());
+  v_org := CASE
+    WHEN public.current_user_scope_type() = 'client' THEN public.current_user_org_id()
+    ELSE COALESCE(NULLIF(p_args->>'organization_id', '')::uuid, public.current_user_org_id())
+  END;
   v_client := NULLIF(p_args->>'client_id', '')::uuid;
   v_id := NULLIF(p_args->>'id', '')::uuid;
   IF v_org IS NULL OR v_client IS NULL OR NOT public.webhook_destination_scope_allowed_v1(v_org, v_client) THEN
     RAISE EXCEPTION 'webhook_destination_scope_denied' USING ERRCODE = '42501';
+  END IF;
+  IF public.current_user_scope_type() = 'client'
+     AND NULLIF(p_args->>'auth_config_id', '') IS NOT NULL THEN
+    RAISE EXCEPTION 'webhook_destination_client_auth_scope_denied' USING ERRCODE = '42501';
   END IF;
   IF v_id IS NULL THEN
     INSERT INTO public.webhook_destinations (organization_id, client_id, name, endpoint_url, method, headers, auth_config_id, failure_threshold, recovery_probe_after_seconds)
     VALUES (v_org, v_client, p_args->>'name', p_args->>'endpoint_url', COALESCE(p_args->>'method','POST'), COALESCE(p_args->'headers','{"content-type":"application/json"}'::jsonb), NULLIF(p_args->>'auth_config_id','')::uuid, COALESCE((p_args->>'failure_threshold')::integer,5), COALESCE((p_args->>'recovery_probe_after_seconds')::integer,300))
     RETURNING * INTO v_row;
   ELSE
+    IF public.current_user_scope_type() = 'client' THEN
+      SELECT auth_config_id, endpoint_url
+        INTO v_existing_auth_config_id, v_existing_endpoint_url
+        FROM public.webhook_destinations
+       WHERE id = v_id AND organization_id = v_org AND client_id = v_client
+       FOR SHARE;
+      IF NULLIF(p_args->>'endpoint_url', '') IS NOT NULL
+         AND NULLIF(p_args->>'endpoint_url', '') IS DISTINCT FROM v_existing_endpoint_url
+         AND v_existing_auth_config_id IS NOT NULL
+         AND NOT (p_args ? 'auth_config_id' AND NULLIF(p_args->>'auth_config_id', '') IS NULL) THEN
+        RAISE EXCEPTION 'webhook_destination_client_endpoint_auth_scope_denied' USING ERRCODE = '42501';
+      END IF;
+    END IF;
     UPDATE public.webhook_destinations SET name = COALESCE(NULLIF(p_args->>'name',''), name), endpoint_url = COALESCE(NULLIF(p_args->>'endpoint_url',''), endpoint_url), method = COALESCE(NULLIF(p_args->>'method',''), method), headers = COALESCE(p_args->'headers', headers), auth_config_id = CASE WHEN p_args ? 'auth_config_id' THEN NULLIF(p_args->>'auth_config_id','')::uuid ELSE auth_config_id END, enabled = COALESCE((p_args->>'enabled')::boolean, enabled), failure_threshold = COALESCE((p_args->>'failure_threshold')::integer, failure_threshold), recovery_probe_after_seconds = COALESCE((p_args->>'recovery_probe_after_seconds')::integer, recovery_probe_after_seconds)
      WHERE id = v_id AND organization_id = v_org AND client_id = v_client
      RETURNING * INTO v_row;
@@ -338,9 +356,12 @@ BEGIN
   SELECT * INTO v_sub FROM public.webhook_subscriptions WHERE destination_id = v_dest.id AND event_key = lower(btrim(p_event_key)) AND enabled;
   IF v_sub.id IS NULL THEN RAISE EXCEPTION 'webhook_event_not_subscribed' USING ERRCODE = '22023'; END IF;
   v_hash := encode(extensions.digest(p_payload::text, 'sha256'), 'hex');
-  SELECT * INTO v_existing FROM public.webhook_test_events WHERE organization_id = v_dest.organization_id AND idempotency_key = p_idempotency_key;
+  SELECT * INTO v_existing FROM public.webhook_test_events WHERE destination_id = v_dest.id AND idempotency_key = p_idempotency_key;
   IF v_existing.id IS NOT NULL THEN
-    IF v_existing.payload_hash IS DISTINCT FROM v_hash THEN RAISE EXCEPTION 'webhook_test_event_idempotency_conflict' USING ERRCODE = '23505'; END IF;
+    IF v_existing.payload_hash IS DISTINCT FROM v_hash
+       OR v_existing.event_key IS DISTINCT FROM v_sub.event_key THEN
+      RAISE EXCEPTION 'webhook_test_event_idempotency_conflict' USING ERRCODE = '23505';
+    END IF;
     RETURN jsonb_build_object('id', v_existing.id, 'outbound_call_id', v_existing.outbound_call_id, 'deduplicated', true);
   END IF;
   IF v_dest.auth_config_id IS NOT NULL THEN
@@ -457,7 +478,12 @@ REVOKE ALL ON FUNCTION
   public.send_webhook_test_event_v1(UUID,TEXT,JSONB,TEXT),
   public.claim_webhook_destination_probe_v1(UUID),
   public.record_webhook_delivery_result_v1(UUID,BOOLEAN,TEXT,TEXT)
-FROM PUBLIC, anon;
+FROM PUBLIC, anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION
+  public.webhook_destination_ingress_surface_registry_v1(),
+  public.validate_webhook_destination_v1(),
+  public.webhook_destination_transition_guard_v1()
+FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.webhook_destinations, public.webhook_subscriptions, public.webhook_destination_state_transitions, public.webhook_test_events, public.webhook_event_schema_catalog FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.webhook_destinations, public.webhook_subscriptions, public.webhook_destination_state_transitions, public.webhook_test_events TO authenticated;
 GRANT SELECT ON public.webhook_event_schema_catalog TO authenticated;
@@ -468,10 +494,42 @@ ALTER TABLE public.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_destination_state_transitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_test_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_event_schema_catalog ENABLE ROW LEVEL SECURITY;
-CREATE POLICY webhook_destinations_read ON public.webhook_destinations FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_subscriptions_read ON public.webhook_subscriptions FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_destination_transitions_read ON public.webhook_destination_state_transitions FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_test_events_read ON public.webhook_test_events FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
+CREATE POLICY webhook_destinations_read ON public.webhook_destinations FOR SELECT TO authenticated, ui_rpc_executor USING (
+  public.user_has_capability_v1('webhooks.read')
+  AND (
+    public.request_role_is_service_v1()
+    OR public.is_platform_user()
+    OR (public.current_user_scope_type() = 'tenant' AND organization_id = public.current_user_org_id())
+    OR (public.current_user_scope_type() = 'client' AND organization_id = public.current_user_org_id() AND client_id = public.current_user_client_id())
+  )
+);
+CREATE POLICY webhook_subscriptions_read ON public.webhook_subscriptions FOR SELECT TO authenticated, ui_rpc_executor USING (
+  public.user_has_capability_v1('webhooks.read')
+  AND (
+    public.request_role_is_service_v1()
+    OR public.is_platform_user()
+    OR (public.current_user_scope_type() = 'tenant' AND organization_id = public.current_user_org_id())
+    OR (public.current_user_scope_type() = 'client' AND organization_id = public.current_user_org_id() AND client_id = public.current_user_client_id())
+  )
+);
+CREATE POLICY webhook_destination_transitions_read ON public.webhook_destination_state_transitions FOR SELECT TO authenticated, ui_rpc_executor USING (
+  public.user_has_capability_v1('webhooks.read')
+  AND (
+    public.request_role_is_service_v1()
+    OR public.is_platform_user()
+    OR (public.current_user_scope_type() = 'tenant' AND organization_id = public.current_user_org_id())
+    OR (public.current_user_scope_type() = 'client' AND organization_id = public.current_user_org_id() AND client_id = public.current_user_client_id())
+  )
+);
+CREATE POLICY webhook_test_events_read ON public.webhook_test_events FOR SELECT TO authenticated, ui_rpc_executor USING (
+  public.user_has_capability_v1('webhooks.read')
+  AND (
+    public.request_role_is_service_v1()
+    OR public.is_platform_user()
+    OR (public.current_user_scope_type() = 'tenant' AND organization_id = public.current_user_org_id())
+    OR (public.current_user_scope_type() = 'client' AND organization_id = public.current_user_org_id() AND client_id = public.current_user_client_id())
+  )
+);
 CREATE POLICY webhook_event_schema_catalog_read ON public.webhook_event_schema_catalog FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read'));
 CREATE POLICY webhook_destinations_service ON public.webhook_destinations FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY webhook_subscriptions_service ON public.webhook_subscriptions FOR ALL TO service_role USING (true) WITH CHECK (true);
