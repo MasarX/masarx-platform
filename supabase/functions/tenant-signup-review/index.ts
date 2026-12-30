@@ -186,7 +186,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       serviceClient,
       requestId,
       reviewerUserId,
-      correlationId: resolveCorrelationId(req),
+      correlationId: edge.correlationId,
       decisionReason: reason || null,
       decisionMetadata: {
         ...metadata,
