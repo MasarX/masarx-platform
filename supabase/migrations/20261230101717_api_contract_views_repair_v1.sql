@@ -1065,7 +1065,9 @@ BEGIN
              )
              AND EXISTS (
                SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
                WHERE c.oid=(e->>'object_id')::oid
+                 AND format('%s.%s', n.nspname, c.relname) <> ALL(v_recreated)
              )
            )
       ) OR EXISTS (
