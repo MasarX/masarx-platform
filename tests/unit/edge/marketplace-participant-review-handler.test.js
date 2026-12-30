@@ -35,6 +35,14 @@ function load(options = {}) {
     rpc: config.global.headers.Authorization ? userRpc : serviceRpc,
   }));
   const shared = {
+    createEdgeResponseContext: req => {
+      const id = req.headers.get('x-request-id') || '00000000-0000-4000-8000-000000000000';
+      return {
+        json: (status, body) => new Response(JSON.stringify({ ...body, correlation_id: id, request_id: id }), {
+          status, headers: { 'content-type': 'application/json', 'x-correlation-id': id, 'x-request-id': id },
+        }),
+      };
+    },
     extractToken: req => req.headers.get('authorization')?.replace(/^Bearer /, '') || '',
     parseRequestBody: async req => ({ json: await req.json() }),
     readEnv: key => ({ EDGE_SUPABASE_URL: 'https://db.example.test',

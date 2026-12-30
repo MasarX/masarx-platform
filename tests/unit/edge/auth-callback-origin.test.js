@@ -15,6 +15,7 @@ const ACTOR = '22222222-2222-4222-8222-222222222222';
 const TARGET = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const CLIENT_ID = '55555555-5555-4555-8555-555555555555';
 const SENDER_ID = '66666666-6666-4666-8666-666666666666';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const compiledCache = new Map();
 
 function loadTsModule(relativePath, { env = {}, createClient } = {}) {
@@ -133,6 +134,12 @@ describe('auth-callback-origin shared resolver', () => {
 });
 
 describe('tenant-user-invite scope-aware callback routing', () => {
+  const expectUnifiedError = (body, code) => {
+    expect(body).toMatchObject({ ok: false, error: { code } });
+    expect(body.correlation_id).toMatch(UUID);
+    expect(body.request_id).toBe(body.correlation_id);
+    expect(body.trace_id).toMatch(/^[0-9a-f]{32}$/i);
+  };
   function loadInvite({ env = {}, preflight = {} } = {}) {
     const inviteCalls = [];
     const applyCalls = [];
@@ -261,7 +268,7 @@ describe('tenant-user-invite scope-aware callback routing', () => {
       invite_redirect_to: `${PORTAL_ORIGIN}/auth/callback`,
     });
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({ ok: false, error: { code: 'invite_configuration_unavailable' } });
+    expectUnifiedError(res.body, 'invite_configuration_unavailable');
     expect(fn.inviteCalls).toEqual([]);
     expect(fn.applyCalls).toEqual([]);
   });
@@ -276,7 +283,7 @@ describe('tenant-user-invite scope-aware callback routing', () => {
       invite_redirect_to: `${CONSOLE_ORIGIN}/auth/callback`,
     });
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({ ok: false, error: { code: 'invite_configuration_unavailable' } });
+    expectUnifiedError(res.body, 'invite_configuration_unavailable');
     expect(fn.inviteCalls).toEqual([]);
   });
 

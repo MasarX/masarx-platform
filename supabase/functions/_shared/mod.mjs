@@ -416,6 +416,88 @@ export const resolveCorrelationId = (req, fallback = "") => {
   return generateUuidV4Fallback();
 };
 
+/**
+ * Builds the common response envelope used by Edge Functions.
+ * Correlation and request IDs are returned in both headers and JSON so browser,
+ * API, and structured-log callers can join the same request without trusting
+ * an arbitrary caller supplied value.
+ */
+export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
+  const correlationId = resolveCorrelationId(req);
+  const requestId = normalizeUuid(req?.headers?.get?.("x-request-id")) || correlationId;
+  const trace = resolveTraceContext(req, correlationId);
+  const headers = new Headers(baseHeaders);
+  headers.set("content-type", headers.get("content-type") || "application/json");
+  headers.set("cache-control", headers.get("cache-control") || "no-store");
+  headers.set("x-correlation-id", correlationId);
+  headers.set("x-request-id", requestId);
+  if (trace.traceparent) headers.set("traceparent", trace.traceparent);
+  if (trace.tracestate) headers.set("tracestate", trace.tracestate);
+
+  const json = (status, body = {}) => {
+    const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
+    const envelope = {
+      ...source,
+      correlation_id: correlationId,
+      request_id: requestId,
+      trace_id: trace.trace_id || null,
+    };
+    return new Response(JSON.stringify(envelope), { status, headers: new Headers(headers) });
+  };
+  const error = (status, code) => json(status, { ok: false, error: { code: normalizeErrorCode(code, `http_${status}`) } });
+  const empty = (status) => new Response(null, { status, headers: new Headers(headers) });
+
+  return { correlationId, requestId, trace, headers, json, error, empty };
+};
+
+/**
+ * Process-local, bounded fixed-window limiter for public Edge ingress.
+ * The key includes the validated client IP and Origin so one browser origin
+ * cannot consume another origin's budget. The database/token guard remains the
+ * authoritative limit for contactless signing attempts.
+ */
+export const createEdgeRateLimiter = ({ limit = 30, windowMs = 60_000, maxEntries = 4096 } = {}) => {
+  const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 30;
+  const safeWindowMs = Number.isInteger(windowMs) && windowMs > 0 ? windowMs : 60_000;
+  const safeMaxEntries = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : 4096;
+  const buckets = new Map();
+
+  const keyFor = (req) => {
+    const origin = trimToNull(req?.headers?.get?.("origin")) || "(none)";
+    const ip = readClientIp(req) || "(unknown)";
+    return `${ip}|${origin}`;
+  };
+  const prune = (now, protectedKey) => {
+    for (const [key, bucket] of buckets) {
+      if (key !== protectedKey && bucket.resetAt <= now) buckets.delete(key);
+    }
+    while (buckets.size >= safeMaxEntries) {
+      const oldest = [...buckets.keys()].find((key) => key !== protectedKey);
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
+  };
+
+  return {
+    check(req, now = Date.now()) {
+      const key = keyFor(req);
+      prune(now, key);
+      let bucket = buckets.get(key);
+      if (!bucket || bucket.resetAt <= now) {
+        bucket = { count: 0, resetAt: now + safeWindowMs };
+        buckets.set(key, bucket);
+      }
+      if (bucket.count >= safeLimit) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+      }
+      bucket.count += 1;
+      return { allowed: true, retryAfterSeconds: 0 };
+    },
+    size() { return buckets.size; },
+    reset() { buckets.clear(); },
+  };
+};
+
 const normalizeErrorCode = (value, fallback = "edge.request.failed") => {
   const source = trimToNull(value) || fallback;
   return String(source)

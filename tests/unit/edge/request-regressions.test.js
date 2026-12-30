@@ -121,7 +121,11 @@ describe('organization profile branding authority and compensation', () => {
   test('keeps read and preview bound to the exact guard-owned organization and current logo', async () => {
     const calls = setup();
     const read = await calls.handler(request({ action: 'read' }));
-    expect(await read.json()).toEqual({ ok: true, profile: old, logo: { artifact_id: 'OLD', file_name: 'old.png' } });
+    const readBody = await read.json();
+    expect(readBody).toMatchObject({ ok: true, profile: old, logo: { artifact_id: 'OLD', file_name: 'old.png' } });
+    expect(readBody.correlation_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(readBody.request_id).toBe(readBody.correlation_id);
+    expect(readBody.trace_id).toMatch(/^[0-9a-f]{32}$/i);
     expect(read.headers.get('cache-control')).toBe('no-store');
     const preview = await calls.handler(request({ action: 'signed_url' }));
     expect(preview.status).toBe(200);
