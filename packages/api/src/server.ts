@@ -92,11 +92,20 @@ const getUiServerClient = cache(() => {
   const marketplace = attachMarketplaceClient(rpc);
   const memo = new Map<string, Promise<unknown>>();
   const entitlementSummary = () =>
-    memoize(buildCacheKey("ui_entitlement_summary_v1"), () => rpc<EntitlementSummary>("ui_entitlement_summary_v1"));
+    memoize(buildCacheKey("ui_entitlement_summary_v1"), () =>
+      rpc<EntitlementSummary>("ui_entitlement_summary_v1", undefined, {
+        retries: 0,
+        reportUnconfirmed: true,
+      })
+    );
   const mutate = async <T,>(fn: string, args: Record<string, unknown>) => {
-    const summary = await entitlementSummary();
-    assertEntitlementOperationAllowed(summary?.state, "write");
-    try { return await rpc<T>(fn, args, { retries: 0, reportUnconfirmed: true }); } finally { memo.clear(); }
+    try {
+      const summary = await entitlementSummary();
+      assertEntitlementOperationAllowed(summary?.state, "write");
+      return await rpc<T>(fn, args, { retries: 0, reportUnconfirmed: true });
+    } finally {
+      memo.clear();
+    }
   };
 
   const memoize = <T,>(key: string, runner: () => Promise<T>) => {

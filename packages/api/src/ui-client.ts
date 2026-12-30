@@ -144,7 +144,10 @@ export function createUiClientFromSupabase(
 ) {
   const rpc = createRpc(client);
   const readEntitlementSummary = () =>
-    rpc<EntitlementSummary>("ui_entitlement_summary_v1");
+    rpc<EntitlementSummary>("ui_entitlement_summary_v1", undefined, {
+      retries: 0,
+      reportUnconfirmed: true,
+    });
   const mutationRpc = async <T,>(fn: string, args?: Record<string, unknown>) => {
     // The UI check gives fast feedback and closes the gap while a server
     // request is in flight. Database guards remain authoritative for callers

@@ -48,6 +48,7 @@ const pageImports = {
   },
 };
 const { TenantSignupRequestsPage } = loadComponent('packages/ui/src/tenant-signup-requests-page.tsx', pageImports);
+const entitlementModule = loadComponent('packages/api/src/entitlements.ts', {});
 
 function findElement(node, type) {
   if (!node || typeof node !== 'object') return null;
@@ -131,6 +132,7 @@ test('actual shared UI RPC client passes the token from the same verified-sessio
     './pagination': loadComponent('packages/api/src/pagination.ts', {}),
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
+    './entitlements': entitlementModule,
   });
   const { TenantSignupRequestsPage: ActualClientPage } = loadComponent('packages/ui/src/tenant-signup-requests-page.tsx', {
     ...pageImports, '@masarx/api/server': { createUiServerClient },
@@ -154,6 +156,7 @@ function actualClientPage(listUiLookupValues) {
     './pagination': loadComponent('packages/api/src/pagination.ts', {}),
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
+    './entitlements': entitlementModule,
   });
   const { normalizeReviewDecisionOptions } = loadComponent('packages/ui/src/review-decision-options.ts', {});
   const { TenantSignupRequestsPage: ActualClientPage } = loadComponent('packages/ui/src/tenant-signup-requests-page.tsx', {
