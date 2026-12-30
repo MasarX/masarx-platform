@@ -2,7 +2,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(33);
+SELECT plan(42);
 
 DO $fixture$
 DECLARE
@@ -58,14 +58,60 @@ SELECT ok(EXISTS (
 SELECT ok(
   has_function_privilege('service_role', 'public.saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.record_usage_event_v1(jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.record_usage_event_v1(jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.record_usage_event_v1(jsonb)', 'EXECUTE'),
   'SECURITY DEFINER billing helpers keep the service-only execute boundary');
+SELECT ok(EXISTS (
+  SELECT 1
+  FROM pg_constraint
+  WHERE conrelid = 'public.saas_usage_counters'::regclass
+    AND conname = 'saas_usage_counters_org_metric_period_key'
+    AND contype = 'u'
+), 'usage counters have one unique tenant, metric, and period row');
+SELECT ok(position('SKIP LOCKED' IN upper(pg_get_functiondef(
+  'public.saas_count_usage_v1(uuid,text,timestamptz,numeric)'::regprocedure))) = 0
+  AND position('ON CONFLICT (organization_id, metric_key, period_start)' IN
+    pg_get_functiondef('public.saas_count_usage_v1(uuid,text,timestamptz,numeric)'::regprocedure)) > 0,
+  'counter writes use an atomic upsert instead of an unlocked row search');
+SELECT ok(position('pg_advisory_xact_lock' IN pg_get_functiondef(
+  'public.check_plan_entitlement_v1(uuid,text,numeric)'::regprocedure)) > 0,
+  'quota checks serialize concurrent reservations for one tenant and metric');
+SELECT ok(position('assert_saas_operation_entitlement_post_meter_v1' IN pg_get_functiondef(
+  'public.saas_meter_shipments_v1()'::regprocedure)) > 0,
+  'shipment trigger uses the explicit post-meter validation phase');
+SELECT is(public.saas_operation_entitlement_v1(
+  '00000000-0000-4000-8000-00000000b101', 'shipments.created', 0)->>'reason',
+  'invalid_request', 'pre-write checks cannot use zero quantity to bypass reservation');
+SELECT lives_ok($$SELECT public.upsert_settings_value_v1(
+  'saas_entitlements_policy', 'tenant',
+  '00000000-0000-4000-8000-00000000b101',
+  '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[{"metric_key":"shipments.created","period":"day","max":100}]}',
+  'pgtap:saas-operation-entitlement-guard', 1, 'pgtap day period')$$,
+  'tenant policy accepts a period-aware daily shipment limit');
+SELECT public.saas_count_usage_v1(
+  '00000000-0000-4000-8000-00000000b101', 'shipments.created',
+  '2026-03-08 23:59:00+00', 1);
+SELECT is((SELECT quantity FROM public.saas_usage_counters
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'
+             AND period_start = '2026-03-08'::date), 1::numeric,
+  'counter upserts use the configured UTC period');
+SELECT public.saas_count_usage_v1(
+  '00000000-0000-4000-8000-00000000b101', 'shipments.created',
+  '2026-03-08 23:59:30+00', 2);
+SELECT is((SELECT quantity FROM public.saas_usage_counters
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'
+             AND period_start = '2026-03-08'::date), 3::numeric,
+  'repeated counter increments remain exact on the unique key');
 
 SELECT ok((public.saas_operation_entitlement_v1('00000000-0000-4000-8000-00000000b101', 'tasks.completed', 1)->>'allowed')::boolean,
   'healthy tenant is allowed within its limit');
@@ -126,6 +172,9 @@ SELECT lives_ok($$INSERT INTO public.shipments(id, organization_id, client_id, t
   VALUES ('00000000-0000-4000-8000-00000000b110', '00000000-0000-4000-8000-00000000b101',
           '00000000-0000-4000-8000-00000000b105', 'BILL-GUARD-EXACT-LIMIT', 'delivery', 'created')$$,
   'the shipment that reaches the exact limit is accepted');
+SELECT lives_ok($$SELECT public.assert_saas_operation_entitlement_post_meter_v1(
+  '00000000-0000-4000-8000-00000000b101', 'shipments.created')$$,
+  'post-meter validation accepts a committed counter exactly at the limit');
 SELECT is((SELECT quantity FROM public.saas_usage_counters
            WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
              AND metric_key = 'shipments.created'
