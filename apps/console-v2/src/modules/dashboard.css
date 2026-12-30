@@ -32,6 +32,7 @@
   list-style: none;
 }
 .start-card__steps li > a,
+.start-card__steps li > button,
 .start-card__steps li > span {
   display: inline-flex;
   align-items: center;
@@ -40,6 +41,10 @@
   padding-inline: var(--s-3);
   border: 1px solid var(--line);
   border-radius: var(--r-2);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
 }
 .start-card__steps .is-done > span {
   color: var(--ink-3);

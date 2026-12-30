@@ -8,8 +8,8 @@ import {
   type OnboardingStep,
 } from "../../../../packages/ui/src/onboarding/onboarding-checklist";
 import type { ResolvedOnboardingStep } from "../../../../packages/ui/src/onboarding/onboarding-steps";
+import { activationChecklistDismissalKey } from "../../../../packages/ui/src/onboarding/activation-checklist";
 
-const STORAGE_KEY = "masarx_onboarding_dismissed";
 const useBrowserLayoutEffect =
   typeof window === "undefined" ? React.useEffect : React.useLayoutEffect;
 
@@ -17,29 +17,41 @@ type OnboardingBannerProps = {
   appBasePath?: string;
   /** The steps this role can act on, resolved by the dashboard (#2259). */
   steps: ResolvedOnboardingStep[];
+  userId: string;
+  organizationId: string;
 };
 
-export function OnboardingBanner({ appBasePath, steps }: OnboardingBannerProps) {
+export function OnboardingBanner({
+  appBasePath,
+  steps,
+  userId,
+  organizationId,
+}: OnboardingBannerProps) {
   const t = useTranslations("onboarding");
   const router = useRouter();
+  const storageKey = React.useMemo(
+    () => activationChecklistDismissalKey(userId, organizationId),
+    [userId, organizationId],
+  );
   const [dismissed, setDismissed] = React.useState(false);
 
   useBrowserLayoutEffect(() => {
     try {
-      if (localStorage.getItem(STORAGE_KEY) === "1") setDismissed(true);
+      localStorage.removeItem("masarx_onboarding_dismissed");
+      if (localStorage.getItem(storageKey) === "1") setDismissed(true);
     } catch {
       setDismissed(false);
     }
-  }, []);
+  }, [storageKey]);
 
   const handleDismiss = React.useCallback(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, "1");
+      localStorage.setItem(storageKey, "1");
     } catch {
       // localStorage may be unavailable
     }
     setDismissed(true);
-  }, []);
+  }, [storageKey]);
 
   const handleStepClick = React.useCallback(
     (step: OnboardingStep) => {
@@ -50,7 +62,7 @@ export function OnboardingBanner({ appBasePath, steps }: OnboardingBannerProps) 
         router.push(resolvedHref);
       }
     },
-    [appBasePath, router]
+    [appBasePath, router],
   );
 
   if (dismissed || steps.length === 0) return null;

@@ -51,7 +51,7 @@ import { serviceLabel } from './operate/recovery-labels';
 import { isShipmentRisk } from './operate/shipment-risk';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { widgetSpans, type WidgetSize } from './dashboard-layout';
-import { GettingStarted } from './getting-started';
+import { ActivationChecklist } from './activation-checklist';
 import { PeriodFigureCards } from './period-figures';
 import './dashboard.css';
 
@@ -346,7 +346,7 @@ export function DashboardModule() {
         }
       />
 
-      <GettingStarted />
+      <ActivationChecklist />
       <div className="dash-work"><WorkCountsStrip /></div>
 
       {/* Toolbar */}

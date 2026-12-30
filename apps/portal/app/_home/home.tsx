@@ -50,11 +50,13 @@ export function Home({
   actions,
   widgets,
   account,
+  activation,
 }: {
   greeting: string;
   actions: React.ReactNode;
   widgets: React.ReactNode;
   account: React.ReactNode;
+  activation?: React.ReactNode;
 }) {
   const t = useTranslations("portal.home");
   const { can, href, scopeType } = usePortal();
@@ -83,6 +85,7 @@ export function Home({
           ) : null
         }
       />
+      {activation}
       {shipments ? <Counts /> : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
