@@ -56,7 +56,14 @@ export function Topbar({
   hasUnreadNotifs = false,
   crumbs,
 }: TopbarProps) {
-  const { user, scope, isPlatformUser, isAuthenticated, currentTenantId } = useIdentity();
+  const {
+    user,
+    scope,
+    isPlatformUser,
+    isAuthenticated,
+    currentTenantId,
+    hasCapability,
+  } = useIdentity();
   const { locale, toggleLocale, t } = useI18n();
   const { theme, density, cycleTheme, cycleDensity } = useTheme();
   const location = useLocation();
@@ -65,7 +72,17 @@ export function Topbar({
   // These reads are keyed by the active organization. The API/RLS boundary
   // remains authoritative for which organization the session may read.
   const tenantId = scope?.tenant?.id ?? currentTenantId() ?? '';
-  const organizationQuery = useResource<Record<string, unknown>>('organizations', tenantId);
+  // Organization rows and signed logos are privileged resources. Keep users
+  // without the matching capability on the local safe fallback path instead
+  // of issuing requests that the server must reject.
+  const canReadOrganization =
+    isAuthenticated && Boolean(tenantId) && hasCapability('organizations.read');
+  const canReadOrganizationLogo =
+    canReadOrganization && hasCapability('organizations.write');
+  const organizationQuery = useResource<Record<string, unknown>>(
+    'organizations',
+    canReadOrganization ? tenantId : undefined,
+  );
   const organization = organizationQuery.data;
   const organizationDefaults = organization?.default_settings;
   const organizationBrandingRecord = useMemo(() => {
@@ -79,7 +96,10 @@ export function Topbar({
   const logoArtifactId = typeof organizationBrandingRecord.logo_artifact_id === 'string'
     ? organizationBrandingRecord.logo_artifact_id
     : undefined;
-  const logoQuery = useOrganizationLogoUrl(tenantId, logoArtifactId);
+  const logoQuery = useOrganizationLogoUrl(
+    tenantId,
+    canReadOrganizationLogo ? logoArtifactId : undefined,
+  );
   const settingsScope = useMemo(() => (tenantId ? { organization_id: tenantId } : undefined), [tenantId]);
   const currencyQuery = useResolveSettings('tenant_currency', settingsScope, {
     enabled: isAuthenticated && Boolean(tenantId),
