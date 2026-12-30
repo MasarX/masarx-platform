@@ -2,13 +2,17 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(20);
+SELECT plan(25);
 
 CREATE TEMP TABLE billing_fixture (org_id UUID PRIMARY KEY, plan_version_id UUID);
 INSERT INTO public.organizations (id, name, slug)
 VALUES
   ('00000000-0000-4000-8000-5aa500003001', 'Metering Durability A', 'metering-durability-a'),
   ('00000000-0000-4000-8000-5aa500003002', 'Metering Durability B', 'metering-durability-b');
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+VALUES
+  ('00000000-0000-4000-8000-5aa500003021', '00000000-0000-4000-8000-5aa500003001', 'Metering Client A', 'metering-client-a', 'active'),
+  ('00000000-0000-4000-8000-5aa500003022', '00000000-0000-4000-8000-5aa500003002', 'Metering Client B', 'metering-client-b', 'active');
 
 SELECT ok(
   EXISTS (
@@ -53,6 +57,61 @@ SELECT is(
    WHERE organization_id = '00000000-0000-4000-8000-5aa500003002' AND metric_key = 'shipments.created'),
   7::numeric,
   'counter reads remain tenant-scoped by organization key'
+);
+
+-- Rows created before the durable trigger are already represented by the counter.
+-- A later statement-level insert must add only its own usage event once.
+INSERT INTO public.saas_usage_counters (organization_id, metric_key, period_start, quantity)
+VALUES (
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created',
+  date_trunc('month', now() AT TIME ZONE 'UTC')::date, 2
+);
+ALTER TABLE public.shipments DISABLE TRIGGER saas_meter_shipments;
+INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status, created_at)
+VALUES
+  ('00000000-0000-4000-8000-5aa500003031', '00000000-0000-4000-8000-5aa500003001',
+   '00000000-0000-4000-8000-5aa500003021', 'METER-PRE-1', 'delivery', 'pending', now() - interval '2 hours'),
+  ('00000000-0000-4000-8000-5aa500003032', '00000000-0000-4000-8000-5aa500003001',
+   '00000000-0000-4000-8000-5aa500003021', 'METER-PRE-2', 'delivery', 'pending', now() - interval '1 hour');
+ALTER TABLE public.shipments ENABLE TRIGGER saas_meter_shipments;
+INSERT INTO public.shipments (organization_id, client_id, tracking_number, service_type, status)
+SELECT '00000000-0000-4000-8000-5aa500003001',
+  '00000000-0000-4000-8000-5aa500003021', 'METER-NEW-' || n, 'delivery', 'pending'
+FROM generate_series(1, 2) AS n;
+SELECT is(
+  (SELECT quantity FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created'
+     AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date),
+  4::numeric,
+  'pre-existing shipments plus a new batch are counted exactly once'
+);
+SELECT is(
+  (SELECT count(*) FROM public.usage_events
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created'
+     AND occurred_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+  1::bigint,
+  'the new statement produces one grouped usage event rather than one per path'
+);
+SELECT is(
+  (SELECT COALESCE(sum(quantity), 0) FROM public.usage_events
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created'
+     AND occurred_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+  2::numeric,
+  'the grouped event carries exactly the two new shipments'
+);
+SELECT is(
+  (SELECT count(*) FROM public.shipments
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+  4::bigint,
+  'the tenant shipment rows include both pre-existing and new rows'
+);
+SELECT ok(
+  position('pg_advisory_xact_lock' IN pg_get_functiondef('public.saas_meter_shipments_v1()'::regprocedure)) > 0,
+  'shipment metering serializes quota checks at the tenant and metric boundary'
 );
 
 SELECT is(public.saas_entitlement_period_start_v1('2026-03-08 06:59:59+00', 'day'), '2026-03-08'::date,

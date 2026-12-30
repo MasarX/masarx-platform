@@ -89,7 +89,7 @@
   },
   {
     "file": "20261229150101_saas_metering_durability_v1.sql",
-    "sha256": "bb30e6802c33d65d9100dcdd60064dd57c65a49c18e60ca65b3b3929a51b3bdc",
+    "sha256": "2ffd9dd2cabf6649a7d3e37887e7d8a873f85186402c7d80dfebac1e47e89abe",
     "issue": 3000,
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-30T00:00:00Z",

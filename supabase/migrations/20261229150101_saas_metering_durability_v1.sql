@@ -348,13 +348,4 @@ GRANT EXECUTE ON FUNCTION public.check_plan_entitlement_v1(UUID, TEXT, NUMERIC, 
 GRANT EXECUTE ON FUNCTION public.assert_plan_entitlement_v1(UUID, TEXT, NUMERIC) TO service_role;
 GRANT EXECUTE ON FUNCTION api.check_my_plan_entitlement_v1(TEXT) TO authenticated;
 
--- Reconcile pre-trigger shipments through the same atomic path.
-INSERT INTO public.saas_usage_counters (organization_id, metric_key, period_start, quantity)
-SELECT organization_id, 'shipments.created', date_trunc('month', now() AT TIME ZONE 'UTC')::date, count(*)
-FROM public.shipments
-WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-GROUP BY organization_id
-ON CONFLICT (organization_id, metric_key, period_start)
-DO UPDATE SET quantity = public.saas_usage_counters.quantity + EXCLUDED.quantity;
-
 COMMIT;
