@@ -435,8 +435,8 @@ describe('webhook full entrypoint canonical identity', () => {
     await app.drain();
     const value = await response.json();
     expect(response.status).toBe(status);
-    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
-    expect(value.correlation_id).toBe(REQUEST_ID);
+    expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+    expect(value.correlation_id).toBe(CANONICAL_ID);
     expect(response.headers.get('x-provider-receipt')).toBe('retained');
     expect(response.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:3333');
     if (body.provider_receipt) expect(value.provider_receipt).toBe(body.provider_receipt);
@@ -452,7 +452,7 @@ describe('webhook full entrypoint canonical identity', () => {
 
   test('forwards an unbound shipment create receipt without a tracking resource', async () => {
     const body = {
-      status: 'accepted_async', correlation_id: REQUEST_ID, workflow_run_id: BODY_ID,
+      status: 'accepted_async', correlation_id: CANONICAL_ID, workflow_run_id: BODY_ID,
     };
     const app = loadHandler({ result: {
       status: 202, body, canonical_intent: 'shipment.create', ack_outcome: 'ack_sent',
@@ -463,7 +463,7 @@ describe('webhook full entrypoint canonical identity', () => {
     await app.drain();
 
     expect(response.status).toBe(202);
-    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
     expect(await response.json()).toMatchObject(body);
   });
 
@@ -475,7 +475,8 @@ describe('webhook full entrypoint canonical identity', () => {
     const app = loadHandler({ result: { status: 202, body } });
     const response = await app.handler(request());
     await app.drain();
-    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('x-correlation-id')).toBe(expected);
+    expect((await response.json()).correlation_id).toBe(expected);
     expect(app.calls).toHaveLength(1);
   });
 
@@ -484,7 +485,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const response = await app.handler(request());
     await app.drain();
     expect(await response.text()).toBe('provider-ok');
-    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
   });
 
   test('dispatch consumes inbox identity and canonical correlation without delaying ACK', async () => {
@@ -534,7 +535,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const response = await app.handler(request());
     await app.drain();
     expect(response.status).toBe(outcome.status);
-    expect((await response.json()).correlation_id).toBe(REQUEST_ID);
+    expect((await response.json()).correlation_id).toBe(CANONICAL_ID);
     const paths = app.calls.map(call => new URL(call.url).pathname);
     expect(paths.filter(name => name.startsWith('/rest/v1/rpc/'))).toHaveLength(databaseCalls);
     expect(paths.filter(name => name === '/functions/v1/api-caller')).toHaveLength(dispatches);
@@ -590,7 +591,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const body = await response.json();
     expect(body).toEqual({
       code: 'edge.response.error', error: { code: 'http_401' },
-      status: 401, correlation_id: REQUEST_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replace(/-/g, ''),
+      status: 401, correlation_id: CANONICAL_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replace(/-/g, ''),
     });
     expect(body).not.toHaveProperty('auth_rejection_logging');
     expect(app.calls).toHaveLength(1);
@@ -672,8 +673,8 @@ describe('webhook full entrypoint canonical identity', () => {
     const body = await response.json();
     await app.drain();
     expect(response.status).toBe(202);
-    expect(body).toMatchObject({ status: 'accepted_async', correlation_id: REQUEST_ID });
-    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(body).toMatchObject({ status: 'accepted_async', correlation_id: CANONICAL_ID });
+    expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
     expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
       '/rest/v1/rpc/workflow_intake_webhook', '/rest/v1/rpc/workflow_intake_webhook',
       '/rest/v1/rpc/get_webhook_edge_dispatch_jobs', '/rest/v1/rpc/get_webhook_edge_dispatch_jobs',

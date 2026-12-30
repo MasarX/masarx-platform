@@ -71,7 +71,7 @@ describe('api-gateway edge browser contract', () => {
     expect(webhookReceiverSource).toContain('const requestId = req.headers.get("x-request-id")?.trim() || null;');
     expect(webhookReceiverSource).toContain('const correlationId = resolveCorrelationId(req);');
     expect(webhookReceiverSource).toContain('request_id: requestId,');
-    expect(edgeHelpers).toContain('const fromCorrelationHeader = normalizeUuid(req?.headers?.get?.("x-correlation-id"));');
+    expect(edgeHelpers).toContain('const fromCorrelationHeader = normalizeUuid(readRequestHeader(req, "x-correlation-id"));');
     expect(intakeTesterSource).toContain("'x-correlation-id': idempotencyKey,");
     expect(apiGatewaySource).toContain('p_headers: requestHeaders,');
     expect(webhookReceiverSource).toContain('p_headers: normalizedHeaders,');

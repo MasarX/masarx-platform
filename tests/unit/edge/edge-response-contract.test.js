@@ -165,7 +165,7 @@ describe("registry-wide Edge response contract", () => {
     const handler = shared.withEdgeResponseContext(async () => new Response(JSON.stringify({
       code: "db_failure",
       message: "raw top-level exception",
-      error: { code: "db_failure", message: "raw nested exception", details: "raw details", hint: "raw hint", safe: { domain: "kept" } },
+      error: { code: "SELECT password FROM users", message: "raw nested exception", details: "raw details", hint: "raw hint", safe: { domain: "kept" } },
       request_id: "550e8400-e29b-41d4-a716-446655440000",
     }), { status: 502, headers: { "content-type": "application/json" } }));
     const response = await handler(request);
@@ -174,7 +174,7 @@ describe("registry-wide Edge response contract", () => {
     expect(body.request_id).toBe(requestId);
     expect(body.correlation_id).toBe(requestId);
     expect(body.trace_id).toMatch(/^[0-9a-f]{32}$/i);
-    expect(body.error).toEqual({ code: "db_failure", safe: { domain: "kept" } });
+    expect(body.error).toEqual({ code: "http_502", safe: { domain: "kept" } });
     expect(JSON.stringify(body)).not.toContain("raw top-level exception");
     expect(JSON.stringify(body)).not.toContain("raw nested exception");
   });

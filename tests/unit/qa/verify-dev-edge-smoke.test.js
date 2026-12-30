@@ -54,8 +54,8 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
 
 test.each([
   ['a wrong status', 'expected-status-401', async () => Response.json({ error: 'private detail' }, { status: 503 })],
-  ['another JSON body', 'expected-status-401', async () => Response.json({ error: 'private detail' }, { status: 403 })],
-  ['a page instead of JSON', 'expected-status-401', async () => new Response('<html>private detail</html>', { status: 403 })],
+  ['another JSON body', 'unexpected-body', async () => Response.json({ error: 'private detail' }, { status: 401 })],
+  ['a page instead of JSON', 'unexpected-body', async () => new Response('<html>private detail</html>', { status: 401 })],
   ['no answer in time', 'timeout', async () => { throw new DOMException('private detail', 'TimeoutError'); }],
 ])('explains %s as %s without printing the response', async (_case, reason, probe) => {
   const results = await verifySmoke(ref, anonKey, origins, probe);

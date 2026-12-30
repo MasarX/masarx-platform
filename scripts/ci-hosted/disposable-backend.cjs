@@ -179,9 +179,9 @@ async function checkEdgeHealth(url, name, headers, project) {
       throw new ClassifiedFailure('Edge function health check failed', `HTTP ${status}`);
     }
     phase = 'read-json';
-    const body = await result.json();
+    const payload = await result.json();
     phase = 'check-body';
-    const actual = field.split('.').reduce((current, key) => current?.[key], body);
+    const actual = field.split('.').reduce((current, key) => current?.[key], payload);
     assert(actual === value, 'Unexpected Edge function health response');
   } catch (error) {
     if (name === labelRenderer) {

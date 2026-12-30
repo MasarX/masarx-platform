@@ -526,7 +526,7 @@ const sanitizeErrorBody = (body, status) => {
     const safeError = { code };
     for (const [key, value] of Object.entries(source.error)) {
       const lowerKey = String(key).toLowerCase();
-      if (["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
+      if (lowerKey === "code" || ["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
       safeError[key] = sanitizeNestedErrorValue(value);
     }
     source.error = safeError;
@@ -567,8 +567,10 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
   }
 
   const headers = new Headers(response.headers);
-  headers.set("x-correlation-id", edge.correlationId);
-  headers.set("x-request-id", edge.requestId);
+  const responseCorrelationId = normalizeUuid(response.headers.get("x-correlation-id"));
+  const responseRequestId = normalizeUuid(response.headers.get("x-request-id"));
+  headers.set("x-correlation-id", responseCorrelationId || edge.correlationId);
+  headers.set("x-request-id", responseRequestId || edge.requestId);
   if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
   if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
 
@@ -596,9 +598,9 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
     const body = await response.clone().json();
     if (response.status >= 400) {
       const source = sanitizeErrorBody(body, response.status);
-      headers.set("x-correlation-id", edge.correlationId);
-      headers.set("x-request-id", edge.requestId);
       setResponseIdentifiers(source, edge);
+      if (responseCorrelationId) source.correlation_id = responseCorrelationId;
+      if (responseRequestId) source.request_id = responseRequestId;
       headers.delete("content-length");
       return new Response(JSON.stringify(source), {
         status: response.status,
@@ -615,14 +617,7 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
     const source = body && typeof body === "object" ? body : { data: body };
-    headers.set("x-correlation-id", edge.correlationId);
-    headers.set("x-request-id", edge.requestId);
-    // A handler that supplied transport headers has already declared these
-    // identifiers as transport-owned. Keep that boundary canonical. Domain
-    // IDs remain available for handlers that returned only a JSON payload.
-    const handlerTransportId = normalizeUuid(response.headers.get("x-correlation-id")) ||
-      normalizeUuid(response.headers.get("x-request-id"));
-    setResponseIdentifiers(source, edge, { preserveDomainIds: !handlerTransportId });
+    setResponseIdentifiers(source, edge, { preserveDomainIds: true });
     headers.delete("content-length");
     return new Response(JSON.stringify(source), { status: response.status, statusText: response.statusText, headers });
   } catch {
