@@ -16,8 +16,10 @@ type Connection = {
   provider_key?: string | null;
   status?: string | null;
   auth_type?: string | null;
+  secret_storage_mode?: string | null;
   owner_scope_type?: string | null;
   owner_scope_id?: string | null;
+  oauth_metadata?: { scopes?: string[] | null } | null;
   metadata?: Record<string, unknown> | null;
 };
 
@@ -28,6 +30,16 @@ const samplePath = '/api/v1/shipments';
 
 function subscriptionIdentifier(tenantId: string, eventName: string) {
   return `developer-${tenantId}-${eventName}`.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+}
+
+function authorizedScopes(connection: Connection | undefined) {
+  const scopes = connection?.oauth_metadata?.scopes;
+  return Array.isArray(scopes) && scopes.length > 0 ? scopes.join(', ') : '—';
+}
+
+function secretStorageLabel(t: (key: string) => string, mode: string | null | undefined) {
+  if (mode === 'vault') return t('developerHub.vault');
+  return mode ?? '—';
 }
 
 function sampleCurl(sandbox: boolean) {
@@ -72,13 +84,13 @@ export function DeveloperHubModule() {
     [tenantId],
   );
   const connections = useCompleteResourceList<Connection>('integration_connections', tenantFilter, {
-    enabled: canConnections,
+    enabled: canConnections && Boolean(tenantId),
   });
   const plugins = useCompleteResourceList<Plugin>('integration_plugins', tenantFilter, {
-    enabled: useCapability(CAP.INTEGRATION_PLUGINS_READ),
+    enabled: useCapability(CAP.INTEGRATION_PLUGINS_READ) && Boolean(tenantId),
   });
   const mappingProfiles = useCompleteResourceList<MappingProfile>('mapping_config_directory', tenantFilter, {
-    enabled: canWebhooks && canMappings,
+    enabled: canWebhooks && canMappings && Boolean(tenantId),
   });
   const upsertWebhook = useUpsertWebhookSource();
   const [sandbox, setSandbox] = useState(true);
@@ -234,6 +246,14 @@ export function DeveloperHubModule() {
                   <div>
                     <b>{t('developerHub.auth')}</b>
                     <span>{selected.auth_type ?? '—'}</span>
+                  </div>
+                  <div>
+                    <b>{t('developerHub.consentScopes')}</b>
+                    <span dir="ltr">{authorizedScopes(selected)}</span>
+                  </div>
+                  <div>
+                    <b>{t('developerHub.secretStorage')}</b>
+                    <span>{secretStorageLabel(t, selected.secret_storage_mode)}</span>
                   </div>
                   <div>
                     <b>{t('developerHub.status')}</b>
