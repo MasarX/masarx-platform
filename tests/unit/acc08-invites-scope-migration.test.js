@@ -5,9 +5,9 @@ const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
 
 test("ACC-08 migration records the 6B dependency and keeps authorization in SQL", () => {
   const migrationPath =
-    "supabase/migrations/20261230101616_acc08_bulk_invites_scope_switch_v1.sql";
+    "supabase/migrations/20261230101706_acc08_bulk_invites_scope_switch_v1.sql";
   const sql = read(migrationPath);
-  expect(path.basename(migrationPath)).toMatch(/^20261230101616_/);
+  expect(path.basename(migrationPath)).toMatch(/^20261230101706_/);
   expect(sql).toContain("Depends on Track 6B");
   expect(sql).toContain("CREATE FUNCTION public.organization_switch_v1");
   expect(sql).toContain("organization_membership_is_active_v1");

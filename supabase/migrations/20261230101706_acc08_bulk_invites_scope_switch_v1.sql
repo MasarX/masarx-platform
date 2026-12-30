@@ -3,7 +3,7 @@
 -- (organization_memberships, hierarchy_nodes, and is_in_scope_v1).
 -- This migration is additive and keeps the existing invite lifecycle contract.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101616_acc08_bulk_invites_scope_switch_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101706_acc08_bulk_invites_scope_switch_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -163,5 +163,5 @@ REVOKE ALL ON FUNCTION api.organization_switch_v1(UUID), api.hierarchy_scope_nod
 GRANT EXECUTE ON FUNCTION api.organization_switch_v1(UUID), api.hierarchy_scope_nodes_v1(),
   api.tenant_user_invite_bulk_prepare_v1(UUID, JSONB) TO authenticated;
 
-SELECT pg_advisory_unlock(hashtext('20261230101616_acc08_bulk_invites_scope_switch_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101706_acc08_bulk_invites_scope_switch_v1'));
 COMMIT;
