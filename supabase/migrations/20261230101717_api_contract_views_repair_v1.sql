@@ -951,6 +951,7 @@ DO $receipt$
 DECLARE
   v_current jsonb;
   v_after jsonb;
+  v_before jsonb;
   v_value jsonb;
   v_removed jsonb;
   v_added jsonb;
@@ -1038,9 +1039,15 @@ BEGIN
     SELECT obj_description(v_name::regclass,'pg_class') INTO v_seal;
     EXECUTE format('SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,''UTF8'')),''hex'') FROM %s',v_name) INTO v_digest;
     IF v_digest IS NULL OR v_seal IS DISTINCT FROM v_short||':sha256:'||v_digest THEN RAISE EXCEPTION 'Executor receipt integrity mismatch for %',v_name; END IF;
-    EXECUTE format('SELECT value FROM %s WHERE key=''plan_after''',v_name) INTO v_after;
+    EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_before USING 'plan_before';
+    EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_after USING 'plan_after';
     SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_removed
-      FROM jsonb_array_elements(v_after) e WHERE NOT v_current @> jsonb_build_array(e);
+      FROM (
+        SELECT e FROM jsonb_array_elements(v_before) e
+        UNION
+        SELECT e FROM jsonb_array_elements(v_after) e
+      ) AS epochs(e)
+      WHERE NOT v_current @> jsonb_build_array(e);
     SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_added
       FROM jsonb_array_elements(v_current) e WHERE NOT v_after @> jsonb_build_array(e)
         AND e->>'object_kind'='relation' AND e->>'privilege'='SELECT' AND e->>'column_name' IS NULL

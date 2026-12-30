@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(21);
+SELECT plan(23);
 SELECT public.refresh_api_contract_views_v1();
 SELECT has_schema('api', 'api schema exists');
 SELECT has_view('api', 'notification_reads', 'notification_reads API view exists');
@@ -36,9 +36,19 @@ SELECT ok(
   'marketplace receipt epoch matches the complete live executor plan after API view repair'
 );
 SELECT ok(
+  (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before')
+    IS NOT DISTINCT FROM (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb) FROM public.ui_rpc_executor_privilege_plan_v1() p),
+  'marketplace receipt baseline matches the complete live executor plan after API view repair'
+);
+SELECT ok(
   (SELECT value FROM public.webhook_followup_readback_state_v1 WHERE key = 'plan_after')
     IS NOT DISTINCT FROM (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb) FROM public.ui_rpc_executor_privilege_plan_v1() p),
   'webhook receipt epoch matches the complete live executor plan after API view repair'
+);
+SELECT ok(
+  (SELECT value FROM public.webhook_followup_readback_state_v1 WHERE key = 'plan_before')
+    IS NOT DISTINCT FROM (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb) FROM public.ui_rpc_executor_privilege_plan_v1() p),
+  'webhook receipt baseline matches the complete live executor plan after API view repair'
 );
 SELECT * FROM finish();
 ROLLBACK;
