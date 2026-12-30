@@ -225,4 +225,45 @@ describe("saved views in Portal lists", () => {
     expect(await screen.findByText("مشاركة مع مؤسستك")).toBeTruthy();
     expect(screen.getByText("فتح القائمة بهذا العرض")).toBeTruthy();
   });
+
+  test("an existing saved view with the same sort suppresses Save view until changed", async () => {
+    const existingSortView = {
+      id: "v-sort-1",
+      name: "Existing Ascending",
+      config: {
+        view: "",
+        q: "",
+        filters: {},
+        sort: { key: "name", direction: "asc" },
+      },
+      is_shared: false,
+      is_own: true,
+    };
+    answer([existingSortView]);
+    await open();
+    await screen.findByRole("button", { name: "Existing Ascending" });
+
+    // Selecting the exact sort of an existing saved view activates it and hides "Save view".
+    await userEvent.click(screen.getByRole("button", { name: "Sort" }));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Name: Ascending" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(
+      screen
+        .getByRole("button", { name: "Existing Ascending" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.queryByRole("button", { name: "Save view" })).toBeNull();
+
+    // Selecting an unused sort direction makes "Save view" available again.
+    await userEvent.click(screen.getByRole("button", { name: /^Sort/ }));
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: "Name: Descending" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(
+      await screen.findByRole("button", { name: "Save view" }),
+    ).toBeTruthy();
+  });
 });
