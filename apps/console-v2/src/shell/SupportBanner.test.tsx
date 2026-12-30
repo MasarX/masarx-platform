@@ -72,8 +72,13 @@ describe('SupportBanner', () => {
   });
 
   it('shows a tenant alert and revokes active support access', async () => {
-    vi.spyOn(tenants, 'ui_tenant_support_alert_v1').mockResolvedValue({ active: true, staff_name: 'Support operator' });
-    const revoke = vi.spyOn(tenants, 'support_access_revoke_v1').mockResolvedValue({ ok: true, sessions_ended: 1 });
+    vi.spyOn(tenants, 'ui_tenant_support_alert_v1').mockResolvedValue({
+      active: true,
+      staff_name: 'Support operator',
+    });
+    const revoke = vi
+      .spyOn(tenants, 'support_access_revoke_v1')
+      .mockResolvedValue({ ok: true, sessions_ended: 1 });
     const refreshSession = vi.fn(async () => {});
     renderWithProviders(<SupportBanner />, {
       identity: {

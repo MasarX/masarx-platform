@@ -20,7 +20,10 @@ export function SupportBanner() {
 
   useEffect(() => {
     if (!isTenantUser()) return;
-    void tenants.ui_tenant_support_alert_v1().then(setTenantAlert).catch(() => setTenantAlert(null));
+    void tenants
+      .ui_tenant_support_alert_v1()
+      .then(setTenantAlert)
+      .catch(() => setTenantAlert(null));
   }, [isTenantUser]);
 
   useEffect(() => {
@@ -41,7 +44,9 @@ export function SupportBanner() {
     };
     return (
       <div className="support-banner" role="alert" data-testid="support-access-tenant-alert">
-        <span className="support-banner__text">{t('supportBanner.tenantText', { name: tenantAlert.staff_name ?? t('supportBanner.supportTeam') })}</span>
+        <span className="support-banner__text">
+          {t('supportBanner.tenantText', { name: tenantAlert.staff_name ?? t('supportBanner.supportTeam') })}
+        </span>
         <Button label={t('supportBanner.revoke')} size="sm" onClick={() => void revoke()} />
       </div>
     );
