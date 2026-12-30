@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "trigger_name": "auth_audit_log_entries_to_ingest_v1",
+  "source": {
+    "schema": "auth",
+    "table": "audit_log_entries",
+    "events": ["INSERT"]
+  },
+  "target": {
+    "function": "auth-audit-ingest",
+    "path": "/functions/v1/auth-audit-ingest",
+    "method": "POST",
+    "required_headers": ["authorization", "content-type"]
+  },
+  "provider": "supabase_database_webhook"
+}

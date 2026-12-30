@@ -74,6 +74,7 @@
     "ops:operator-access:audit": "node scripts/ops/audit/operator-access-audit.js",
     "lint:workflow-bindings": "node scripts/ops/audit/workflow-binding-action-audit.js",
     "ops:security-review:stg": "node scripts/ops/audit/stg-go-live-security-review.js",
+    "verify:auth-audit-webhook": "node scripts/deploy/verify-auth-audit-webhook.cjs",
     "ops:api-caller:guarded-egress-proof": "node scripts/ops/verify-api-caller-guarded-egress-proxy.js",
     "ci:summary": "node scripts/ci/summary.js",
     "ci:hosted:usage-report": "node scripts/ops/ci/hosted-usage-report.js",

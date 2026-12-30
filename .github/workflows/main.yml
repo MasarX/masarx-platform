@@ -4053,6 +4053,7 @@ jobs:
           fi
           apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
+          node scripts/deploy/verify-auth-audit-webhook.cjs
           printf 'apply_completed=true\n' >> "$GITHUB_OUTPUT"
           node scripts/deploy/prove-ingress-redaction.cjs
           trap 'exec 1>&3 2>&4 3>&- 4>&-; echo "::error::Edge secret update failed" >&2' ERR
