@@ -3,7 +3,7 @@ const path = require('node:path');
 
 const migrationPath = path.join(
   process.cwd(),
-  'supabase/migrations/20261229060808_ops04_tenant_queue_materialization_v1.sql',
+  'supabase/migrations/20261230150008_ops04_tenant_queue_materialization_v1.sql',
 );
 const sql = fs.readFileSync(migrationPath, 'utf8').replace(/\r\n/g, '\n');
 
