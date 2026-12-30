@@ -11,6 +11,7 @@ Production is paused and no uptime monitor reads that file yet. Until one does, 
 | `edge-api-caller` burn, `outbound_wake_relay_blocked`, `outbound_wake_scheduler_stale`, egress proxy errors     | [Outbound relay and egress proxy](#outbound-relay-and-egress-proxy) |
 | `edge-label-renderer` burn, waiting or stopped labels, `state_persisted: false`                                 | [Label renderer](#label-renderer)                                   |
 | `console-v2`, `portal`, `console` or `landing` probe, slow LCP or INP, browser error spike                      | [Web surfaces](#web-surfaces)                                       |
+| `fieldops-mobile-sync` or `fieldops-mobile-outbox` SLO, retry burst or growing queue                           | [FieldOps mobile](#fieldops-mobile)                                |
 
 ## First steps
 
@@ -182,6 +183,20 @@ WHERE j.jobname = 'label_renderer_dispatch' AND d.start_time > now() - interval 
 Check that the older version works with the current database schema and API. After the rollback, probe `/` and sign in once.
 
 **Landing archive.** Download and verify `landing.tar.gz` using [Landing archive retention and rollback](../../DELIVERY.md#landing-archive-retention-and-rollback). Stop if the checksum or attestation fails. Extract it into an empty directory and publish that directory with the `pages deploy` command in [Promote frozen Edge Functions](production-release.md#promote-frozen-edge-functions).
+
+## FieldOps mobile
+
+**Triage**
+
+1. Read the tenant-scoped `api.read_fieldops_mobile_telemetry_rollups_v1` result for the affected window, device cohort, and app version. The response contains sync success rate, average sync duration, retry counts, offline counts, outbox success rate, and maximum outbox depth.
+2. A rising offline count with healthy probes indicates device reachability or an access-point issue. A rising retry count with a healthy network indicates a transient API or session problem. A growing outbox depth means reconnect drains are failing or a deterministic write refusal is being surfaced.
+3. Keep event payloads redacted. Use the event idempotency key and W3C `traceparent` to correlate a single retry without copying customer data into logs.
+
+**Mitigate**
+
+- Ask the driver to reconnect, then use **Sync now**. The local queue is durable and replay is idempotent.
+- If only one app version or device cohort is affected, stop rollout for that cohort and ship the smallest forward fix behind the existing rollout configuration.
+- Never clear a live driver's outbox to make the SLO look healthy. Clear only a server-rejected dead row after its refusal is understood and recorded.
 
 ## Close the incident
 
