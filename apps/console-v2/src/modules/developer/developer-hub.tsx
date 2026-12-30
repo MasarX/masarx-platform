@@ -26,6 +26,10 @@ type MappingProfile = { id: string; mapping_key?: string | null; mapping_label?:
 
 const samplePath = '/api/v1/shipments';
 
+function subscriptionIdentifier(tenantId: string, eventName: string) {
+  return `developer-${tenantId}-${eventName}`.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+}
+
 function sampleCurl(sandbox: boolean) {
   const base = sandbox ? 'https://sandbox.api.masarx.example' : 'https://api.masarx.example';
   return `curl --request GET \\\n  --url ${base}${samplePath} \\\n  --header 'Authorization: Bearer $MASARX_API_KEY' \\\n  --header 'Idempotency-Key: <unique-request-id>'`;
@@ -37,12 +41,22 @@ function sampleTypescript(sandbox: boolean) {
 }
 
 function scopeLabel(
+  t: (key: string) => string,
   type: string | null | undefined,
   id: string | null | undefined,
   tenantId?: string | null,
 ) {
-  if (type === 'tenant' && id === tenantId) return 'Tenant';
-  return type ? `${type[0]?.toUpperCase() ?? ''}${type.slice(1)} · ${id ?? '—'}` : '—';
+  if (type === 'tenant' && id === tenantId) return t('developerHub.tenantScope');
+  const label = type
+    ? ((
+        {
+          tenant: t('developerHub.tenantScope'),
+          client: t('developerHub.clientScope'),
+          sender: t('developerHub.senderScope'),
+        } as Record<string, string>
+      )[type] ?? type)
+    : t('developerHub.unknownScope');
+  return id ? `${label} · ${id}` : label;
 }
 
 export function DeveloperHubModule() {
@@ -112,7 +126,7 @@ export function DeveloperHubModule() {
     upsertWebhook.mutate(
       {
         organization_id: tenantId,
-        source_identifier: `developer-${eventName.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+        source_identifier: subscriptionIdentifier(tenantId, eventName),
         name,
         provider_type: 'custom',
         mapping_config_id: selectedMappingConfigId,
@@ -215,7 +229,7 @@ export function DeveloperHubModule() {
                 <div className="kv-grid">
                   <div>
                     <b>{t('developerHub.scope')}</b>
-                    <span>{scopeLabel(selected.owner_scope_type, selected.owner_scope_id, tenantId)}</span>
+                    <span>{scopeLabel(t, selected.owner_scope_type, selected.owner_scope_id, tenantId)}</span>
                   </div>
                   <div>
                     <b>{t('developerHub.auth')}</b>
