@@ -289,11 +289,15 @@ BEGIN
     RETURN QUERY SELECT DISTINCT t.organization_id
       FROM public.tasks t JOIN public.task_types tt ON tt.id = t.task_type_id
       JOIN public.tabular_import_runs r ON r.id = t.resource_id
-      WHERE t.organization_id IS NOT NULL AND r.organization_id = t.organization_id
+      WHERE t.organization_id IS NOT NULL AND r.task_id = t.id
+        AND r.organization_id = t.organization_id
         AND (v_paused IS NULL OR t.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
-        AND t.status IN ('open', 'queued')
-        AND r.status = 'queued'
+        AND (
+          (t.status IN ('open', 'queued') AND r.status = 'queued')
+          OR (t.status = 'in_progress' AND r.status = 'processing'
+              AND r.queue_lease_expires_at IS NOT NULL)
+        )
         AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
         AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
   END IF;
@@ -353,9 +357,14 @@ BEGIN
       FROM public.tabular_import_runs r
       JOIN public.tasks t ON t.id = r.task_id
      WHERE r.id = v_target_run_id
+       AND r.task_id = t.id
        AND r.organization_id = t.organization_id
-       AND t.status IN ('open', 'queued')
-       AND r.status = 'queued'
+       AND (
+         (t.status IN ('open', 'queued') AND r.status = 'queued')
+         OR (t.status = 'in_progress' AND r.status = 'processing'
+             AND r.queue_lease_expires_at IS NOT NULL)
+       )
+       AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
        AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
     IF v_target_org IS NULL THEN
       RETURN;
@@ -487,7 +496,12 @@ BEGIN
         JOIN public.task_types tt ON tt.id = t.task_type_id
        WHERE r.organization_id = v_org AND t.organization_id = v_org
          AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
-         AND t.status IN ('open', 'queued') AND r.status = 'queued'
+         AND r.task_id = t.id
+         AND (
+           (t.status IN ('open', 'queued') AND r.status = 'queued')
+           OR (t.status = 'in_progress' AND r.status = 'processing'
+               AND r.queue_lease_expires_at IS NOT NULL)
+         )
          AND (v_target_run_id IS NULL OR r.id = v_target_run_id)
          AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
          AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now())
