@@ -27,6 +27,7 @@ const settingFallbacks = {
 const workerKeys = {
   'api-caller': ['API_CALLER_DB_JWT', 'EDGE_INTERNAL_CALLER_ROLES', 'LABEL_RENDERER_SIGNING_KEY',
     'LABEL_RENDERER_GATEWAY_JWT', ...guardedEgress],
+  'auth-audit-ingest': [serviceRole, 'AUTH_AUDIT_INGEST_TOKEN', 'WEBHOOK_DB_JWT'],
   'api-gateway': ['API_GATEWAY_DB_JWT', 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors],
   'contactless-pod-intake': [serviceRole, 'CONTACTLESS_POD_DB_JWT', 'CONTACTLESS_POD_SIGNING_ORIGIN'],
   'driver-application-documents': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'DRIVER_SIGNUP_IP_HASH_SALT'],

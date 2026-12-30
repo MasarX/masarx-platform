@@ -71,6 +71,9 @@ SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
   v_action TEXT := lower(COALESCE(p_event->>'action', p_event->>'event', p_event->>'type', ''));
+  v_event_actor UUID := CASE WHEN COALESCE(p_event->>'actor_id', p_event->>'user_id', p_event#>>'{traits,user_id}') ~
+    '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    THEN (COALESCE(p_event->>'actor_id', p_event->>'user_id', p_event#>>'{traits,user_id}'))::uuid END;
   v_actor UUID := COALESCE(
     p_actor_user_id,
     CASE WHEN COALESCE(p_event->>'actor_id', p_event->>'user_id', p_event#>>'{traits,user_id}') ~
@@ -99,6 +102,10 @@ DECLARE
 BEGIN
   IF p_event IS NULL OR jsonb_typeof(p_event) <> 'object' THEN
     RETURN NULL;
+  END IF;
+  IF p_actor_user_id IS NOT NULL AND v_event_actor IS NOT NULL
+     AND p_actor_user_id IS DISTINCT FROM v_event_actor THEN
+    RAISE EXCEPTION 'Auth audit event actor does not match the caller actor' USING ERRCODE = '42501';
   END IF;
   IF v_action IN ('login', 'signin', 'sign_in') AND (
     p_event ? 'error' OR lower(COALESCE(p_event->>'outcome', p_event->>'status', '')) IN ('failure', 'failed', 'denied')

@@ -9,7 +9,7 @@ const SERVICE_KEY = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", [
   "SUPABASE_SERVICE_ROLE_KEY",
   "SERVICE_ROLE_KEY",
 ]);
-const INGEST_TOKEN = readEnv("AUTH_AUDIT_INGEST_TOKEN");
+const INGEST_TOKEN = readEnv("AUTH_AUDIT_INGEST_TOKEN", ["WEBHOOK_DB_JWT"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const asRecord = (value: unknown): JsonRecord =>
