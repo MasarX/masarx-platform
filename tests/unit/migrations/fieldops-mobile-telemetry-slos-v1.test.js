@@ -16,6 +16,7 @@ describe('Track 5H FieldOps mobile telemetry migration', () => {
     expect(migration).toContain('CREATE TABLE IF NOT EXISTS public.fieldops_mobile_telemetry_rollups');
     expect(migration).toContain('PRIMARY KEY (organization_id, bucket_start, device_cohort, app_version)');
     expect(migration).toContain("network_state IN ('online', 'offline', 'unknown')");
+    expect(migration).not.toMatch(/DROP POLICY/i);
   });
 
   test('keeps ingestion authenticated, redacts metadata, and grants no direct table access', () => {
