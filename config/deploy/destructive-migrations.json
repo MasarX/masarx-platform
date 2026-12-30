@@ -94,5 +94,13 @@
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-30T03:20:24Z",
     "reason": "Creates a service-only tenant invite seat reservation table and security-definer lifecycle functions with restrictive grants. No existing table, column, or row is dropped."
+  },
+  {
+    "file": "20261230102101_tenant_user_invite_finalize_rollback_v1.sql",
+    "sha256": "8b9d7f4e4ba806b413f1b5af677b0e9c6c2446aac95f389f37d30b01b42fbad3",
+    "issue": 3000,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-30T07:14:50Z",
+    "reason": "Adds a service-only, ownership-attested rollback for the tenant invite application user, role assignment and seat reservation after finalize failure. It removes only rows created by the request and preserves append-only audit history."
   }
 ]
