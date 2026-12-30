@@ -9,7 +9,7 @@ describe("AUD-09 audit export contract", () => {
       "..",
       "supabase",
       "migrations",
-      "20261230100504_audit_export_jobs_v1.sql",
+      "20261230101104_audit_export_jobs_v1.sql",
     ),
     "utf8",
   );
@@ -20,7 +20,7 @@ describe("AUD-09 audit export contract", () => {
       "..",
       "supabase",
       "migrations",
-      "20261230100514_audit_export_jobs_p0_fixes_v1.sql",
+      "20261230101114_audit_export_jobs_p0_fixes_v1.sql",
     ),
     "utf8",
   );
