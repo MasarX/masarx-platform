@@ -318,7 +318,6 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
-DROP TRIGGER IF EXISTS audit_delivery_enqueue ON public.audit_events;
 CREATE TRIGGER audit_delivery_enqueue AFTER INSERT ON public.audit_events
   FOR EACH ROW EXECUTE FUNCTION public.audit_delivery_enqueue_trigger_v1();
 
