@@ -1120,6 +1120,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.update_billing_invoice_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.update_feature_flag_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3)', 'postgres'),
   ('public.set_feature_flag_override_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SYS-04)', 'postgres'),
+  ('api.set_feature_flag_override_v1(jsonb)', '{authenticated}', 'reviewed: api-schema wrapper delegates to public.set_feature_flag_override_v1 (SYS-04)', 'postgres'),
   ('public.update_support_case_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.update_user_profile_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.upload_driver_document_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

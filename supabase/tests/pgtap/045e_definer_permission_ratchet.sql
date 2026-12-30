@@ -170,9 +170,12 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
--- Current main contains 647 authenticated SECURITY DEFINER functions that still
+-- Current main contains 648 authenticated SECURITY DEFINER functions that still
 -- need a permission check before revoking client execute on 48 internal write helpers.
-WITH expected(baseline) AS (VALUES (599))
+-- The SYS-04 api-schema wrapper is intentionally counted here because its
+-- canonical public delegate owns the capability check and the wrapper adds no
+-- independent policy decision.
+WITH expected(baseline) AS (VALUES (600))
 SELECT ok(
   observed = baseline,
   CASE

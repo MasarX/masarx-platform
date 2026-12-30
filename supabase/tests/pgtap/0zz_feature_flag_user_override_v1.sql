@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(12);
+SELECT plan(15);
 
 SELECT has_table('public', 'feature_flag_overrides', 'durable feature-flag override rows exist');
 SELECT has_table('public', 'feature_flag_override_audit', 'override audit rows exist');
@@ -8,6 +8,7 @@ SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.feature_flag_
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.feature_flag_override_audit'::regclass), 'override audit has RLS');
 SELECT ok(has_function('public', 'feature_flag_matches_v1', ARRAY['public.feature_flags', 'uuid', 'uuid', 'uuid', 'uuid']), 'resolver signature remains stable');
 SELECT is((SELECT ladder_rank FROM public.scope_type_registry WHERE scope_type = 'user'), 50, 'user is the highest ladder tier');
+SELECT ok(has_function('api', 'set_feature_flag_override_v1', ARRAY['jsonb']), 'browser API wrapper has the exact jsonb contract');
 
 DO $fixture$
 DECLARE
@@ -66,6 +67,19 @@ SELECT ok(NOT public.feature_flag_matches_v1(
 
 SELECT is((SELECT count(*)::int FROM public.feature_flag_overrides WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid), 5, 'all precedence rows remain auditable');
 SELECT is((SELECT count(*)::int FROM public.feature_flag_override_audit WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid), 0, 'direct fixture writes do not fabricate RPC audit');
+
+SELECT ok(NOT EXISTS (
+  SELECT 1
+    FROM public.v_feature_flag_summary summary
+    CROSS JOIN LATERAL jsonb_array_elements(summary.targeting->'overrides') override_row
+   WHERE summary.id = current_setting('test.sys04.flag')::uuid
+     AND override_row->>'scope_type' = 'user'
+     AND (override_row->>'scope_id' IS NOT NULL OR override_row->>'reason' IS NOT NULL)
+), 'override summaries redact target IDs and reasons without an owning tenant context');
+
+SELECT is(public.feature_flag_override_target_owned_v1(
+  'user', current_setting('test.sys04.user')::uuid), FALSE,
+  'target ownership helper denies an unauthenticated or cross-tenant target');
 
 SELECT * FROM finish();
 ROLLBACK;
