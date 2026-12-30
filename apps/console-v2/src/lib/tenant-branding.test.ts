@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_TENANT_BRANDING, resolveTenantBranding, validateTenantBrandingConfig } from '@masarx/config/tenant-branding';
+import {
+  DEFAULT_TENANT_BRANDING,
+  resolveTenantBranding,
+  validateTenantBrandingConfig,
+} from '@masarx/config/tenant-branding';
 
 describe('tenant branding resolver', () => {
   it('resolves independent organization branding rows for A/B switching', () => {
