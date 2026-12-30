@@ -72,3 +72,20 @@ test("a failed read does not hide a later organization change", async () => {
   await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("B rows"));
   expect(frames.at(-1)).toBe("B rows");
 });
+
+test("starts with an empty cache when the hierarchical scope key changes", async () => {
+  readRows.mockResolvedValue("A rows");
+  const view = render(
+    <QueryProvider userId="user-a" organizationId="org-a" scopeKey="org-a:branch-a">
+      <Rows />
+    </QueryProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("A rows"));
+  readRows.mockResolvedValue("B rows");
+  view.rerender(
+    <QueryProvider userId="user-a" organizationId="org-a" scopeKey="org-a:branch-b">
+      <Rows />
+    </QueryProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("B rows"));
+});

@@ -21,17 +21,33 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useIdentity } from '@/lib/identity';
 import { useCompleteResourceList } from '@/lib/queries';
 import { Icon } from '@/components/Icon';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useOptionalI18n, useT } from '@/lib/i18n';
 
 /**
  * Mirrors `public.organizations` (id + display name suffices for the picker).
  * Phase G1 schema-drift fix: renamed `status` → `billing_status` to match the
  * canonical column. See __audit__/SCHEMA-DRIFT/IDENTITY.md §1.
  */
+export interface HierarchyNodeRow extends Record<string, unknown> {
+  id: string;
+  organization_id?: string | null;
+  node_type: string;
+  node_key: string;
+  label_en: string;
+  label_ar: string;
+  depth?: number;
+  parent_node_id?: string | null;
+  is_active?: boolean;
+}
+
 export interface OrganizationRow extends Record<string, unknown> {
   id: string;
   name: string;
   billing_status?: string;
+}
+
+function isOrganizationEntry(entry: OrganizationRow | HierarchyNodeRow): entry is OrganizationRow {
+  return typeof (entry as Record<string, unknown>).name === 'string';
 }
 
 export interface TenantPickerProps {
@@ -49,6 +65,7 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
   const { isPlatformUser, scope, switchScope } = useIdentity();
   const [open, setOpen] = useState(false);
   const t = useT();
+  const locale = useOptionalI18n()?.locale ?? 'en';
   const popRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
 
@@ -81,6 +98,11 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
   // Always call hooks unconditionally to satisfy rules-of-hooks; bail-out
   // happens AFTER the hooks are wired so React never sees a hook order swap.
   const platform = isPlatformUser();
+  const hierarchyQuery = useCompleteResourceList<HierarchyNodeRow>(
+    'hierarchy_nodes',
+    { sort: { key: 'label_en', dir: 'asc' } },
+    { enabled: platform },
+  );
   const orgsQuery = useCompleteResourceList<OrganizationRow>(
     'organizations',
     { sort: { key: 'name', dir: 'asc' } },
@@ -89,28 +111,36 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
   const [search, setSearch] = useState('');
 
   const handlePick = useCallback(
-    (org: OrganizationRow) => {
+    (entry: OrganizationRow | HierarchyNodeRow) => {
       // Mirror the existing scope ladder shape (rank 2 = tenant in the
       // existing demo Scope; the access_scope_type tier on the user is
       // independent and stays 'platform' for cross-tenant reach).
-      switchScope({ tenant: { id: org.id, label: org.name, rank: 2 } });
+      const isOrg = isOrganizationEntry(entry);
+      const organizationId = isOrg ? entry.id : entry.organization_id;
+      const label = isOrg ? entry.name : (locale === 'ar' ? entry.label_ar : entry.label_en);
+      if (!organizationId) return;
+      switchScope({ tenant: { id: organizationId, label, rank: 2 } });
       setOpen(false);
       btnRef.current?.focus();
     },
-    [switchScope],
+    [locale, switchScope],
   );
 
   const activeId = scope?.tenant?.id ?? null;
   const activeLabel = scope?.tenant?.label ?? '—';
   const reach = subLabel ?? t('shell.tenantPicker.platform');
   const orgs = useMemo(() => orgsQuery.data?.rows ?? [], [orgsQuery.data?.rows]);
+  const hierarchyNodes = useMemo(() => (hierarchyQuery.data?.rows ?? []).filter((node) => node.is_active !== false), [hierarchyQuery.data?.rows]);
+  const entries = useMemo<Array<OrganizationRow | HierarchyNodeRow>>(() => hierarchyNodes.length ? hierarchyNodes : orgs, [hierarchyNodes, orgs]);
   const filteredOrgs = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    if (!needle) return orgs;
-    return orgs.filter((org) =>
-      `${org.name} ${org.id}`.toLowerCase().includes(needle),
-    );
-  }, [orgs, search]);
+    if (!needle) return entries;
+    return entries.filter((entry) => {
+      const isOrg = isOrganizationEntry(entry);
+      const label = isOrg ? entry.name : (locale === 'ar' ? entry.label_ar : entry.label_en);
+      return `${label} ${entry.id} ${isOrg ? '' : entry.node_type}`.toLowerCase().includes(needle);
+    });
+  }, [entries, locale, search]);
   const wrapperClass = ['tenant-picker', className].filter(Boolean).join(' ');
 
   if (!platform) return null;
@@ -160,30 +190,36 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
             onChange={(event) => setSearch(event.target.value)}
           />
           <ul className="tenant-picker__list">
-            {orgsQuery.isLoading ? (
+            {orgsQuery.isLoading || hierarchyQuery.isLoading ? (
               <li className="tenant-picker__empty">{t('shell.tenantPicker.loading')}</li>
-            ) : orgs.length === 0 ? (
+            ) : entries.length === 0 ? (
               <li className="tenant-picker__empty">{t('shell.tenantPicker.none')}</li>
             ) : filteredOrgs.length === 0 ? (
               <li className="tenant-picker__empty">{t('shell.tenantPicker.noMatch')}</li>
             ) : (
-              filteredOrgs.map((org) => {
-                const isActive = org.id === activeId;
+              filteredOrgs.map((entry) => {
+                const isOrg = isOrganizationEntry(entry);
+                const label = isOrg ? entry.name : (locale === 'ar' ? entry.label_ar : entry.label_en);
+                const organizationId = isOrg ? entry.id : entry.organization_id;
+                const isActive = organizationId === activeId;
+                const depth = !isOrg && typeof entry.depth === 'number' ? entry.depth : 0;
                 return (
-                  <li key={org.id}>
+                  <li key={entry.id} role="presentation">
                     <button
                       type="button"
                       role="option"
+                      aria-level={depth + 1}
                       aria-selected={isActive}
                       className={
                         isActive
                           ? 'tenant-picker__item tenant-picker__item--active'
                           : 'tenant-picker__item'
                       }
-                      onClick={() => handlePick(org)}
+                      style={{ paddingInlineStart: `${0.75 + depth * 0.9}rem` }}
+                      onClick={() => handlePick(entry)}
                     >
-                      <span className="tenant-picker__item-name">{org.name}</span>
-                      <span className="tenant-picker__item-id mono" dir="ltr">{org.id}</span>
+                      <span className="tenant-picker__item-name">{label}</span>
+                      <span className="tenant-picker__item-id mono" dir="ltr">{isOrg ? entry.id : entry.node_type}</span>
                     </button>
                   </li>
                 );

@@ -451,7 +451,8 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       };
     }
 
-    if (getConsoleAuthClient()) {
+    const authClient = getConsoleAuthClient();
+    if (authClient) {
       const snapshot = liveIdentity.snapshot;
       const user = snapshot?.user ?? ANONYMOUS_USER;
       const baseScope = snapshot?.scope ?? EMPTY_SCOPE;
@@ -477,16 +478,25 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         setRole: () => {},
         switchScope: (next) => {
           const merged = { ...(liveScopeOverride ?? baseScope), ...next };
-          persistActiveTenantScope(user, merged);
-          claimCaches({
-            userId: user.id,
-            organizationId: merged.tenant?.id ?? user.organization_id,
-            supportSessionId: snapshot?.supportSession?.id ?? null,
-            accessScopeType: user.access_scope_type,
-            accessScopeId: user.access_scope_id,
-            capabilities,
-          });
-          setLiveScopeOverride(merged);
+          const requestedOrganizationId = merged.tenant?.id ?? user.organization_id;
+          // Scope changes cross a server authorization boundary. The picker is only a request;
+          // persist and replace the cache owner after the membership/platform RPC accepts it.
+          void (async () => {
+            const { error } = await authClient.rpc('organization_switch_v1', {
+              p_organization_id: requestedOrganizationId,
+            });
+            if (error) return;
+            persistActiveTenantScope(user, merged);
+            claimCaches({
+              userId: user.id,
+              organizationId: requestedOrganizationId,
+              supportSessionId: snapshot?.supportSession?.id ?? null,
+              accessScopeType: user.access_scope_type,
+              accessScopeId: user.access_scope_id,
+              capabilities,
+            });
+            setLiveScopeOverride(merged);
+          })();
         },
         isPlatformUser: () => user.access_scope_type === 'platform',
         isTenantUser: () => user.access_scope_type === 'tenant',
