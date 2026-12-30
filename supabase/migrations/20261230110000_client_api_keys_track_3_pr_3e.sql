@@ -29,7 +29,8 @@ ON CONFLICT (scope_key) DO UPDATE SET label_en = EXCLUDED.label_en, label_ar = E
   http_method = EXCLUDED.http_method, path_pattern = EXCLUDED.path_pattern,
   required_capability = EXCLUDED.required_capability, status = 'active', updated_at = now();
 
-ALTER TABLE public.client_api_keys DROP CONSTRAINT IF EXISTS client_api_keys_rights_check;
+-- Keep the base rights check in place. The registry-backed trigger below adds
+-- active-scope validation without weakening the existing constraint.
 ALTER TABLE public.client_api_keys
   ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'live' CHECK (environment IN ('sandbox','live')),
   ADD COLUMN IF NOT EXISTS allowed_cidrs CIDR[] NOT NULL DEFAULT '{}'::cidr[] CHECK (cardinality(allowed_cidrs) IS NULL OR cardinality(allowed_cidrs) <= 100),
@@ -48,7 +49,6 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
-DROP TRIGGER IF EXISTS trg_client_api_keys_validate_scopes ON public.client_api_keys;
 REVOKE ALL ON FUNCTION public.client_api_keys_validate_scopes_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE TRIGGER trg_client_api_keys_validate_scopes BEFORE INSERT OR UPDATE OF rights ON public.client_api_keys
   FOR EACH ROW EXECUTE FUNCTION public.client_api_keys_validate_scopes_v1();
@@ -71,7 +71,6 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
-DROP TRIGGER IF EXISTS trg_client_api_keys_inherit_binding ON public.client_api_keys;
 REVOKE ALL ON FUNCTION public.client_api_keys_inherit_binding_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE TRIGGER trg_client_api_keys_inherit_binding BEFORE INSERT ON public.client_api_keys
   FOR EACH ROW EXECUTE FUNCTION public.client_api_keys_inherit_binding_v1();
