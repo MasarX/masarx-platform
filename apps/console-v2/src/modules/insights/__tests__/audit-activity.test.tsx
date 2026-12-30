@@ -100,7 +100,9 @@ describe('AuditActivity', () => {
     const router = open();
     await user.click(await screen.findByRole('button', { name: 'Filters' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Authorization' }), 'support_session');
-    await waitFor(() => expect(list.mock.lastCall?.[0]).toMatchObject({ authorization_mode: 'support_session' }));
+    await waitFor(() =>
+      expect(list.mock.lastCall?.[0]).toMatchObject({ authorization_mode: 'support_session' }),
+    );
     expect(router.state.location.search).toEqual({ authorization: 'support_session' });
   });
 
