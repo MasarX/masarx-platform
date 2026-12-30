@@ -430,6 +430,14 @@ export const resolveCorrelationId = (req, fallback = "") => {
  * API, and structured-log callers can join the same request without trusting
  * an arbitrary caller supplied value.
  */
+const passThroughResponses = new WeakSet();
+
+/** Mark a response as an upstream result whose bytes and body contract must be preserved. */
+export const markEdgeResponsePassThrough = (response) => {
+  if (response instanceof Response) passThroughResponses.add(response);
+  return response;
+};
+
 export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
   const correlationId = resolveCorrelationId(req);
   // A single validated transport identifier joins correlation, request, and trace
@@ -448,9 +456,10 @@ export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
     const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
     const envelope = {
       ...source,
-      correlation_id: source.correlation_id ?? correlationId,
-      request_id: source.request_id ?? requestId,
-      trace_id: source.trace_id ?? (trace.trace_id || null),
+      // Transport identifiers are owned by this boundary. Payload values are untrusted.
+      correlation_id: correlationId,
+      request_id: requestId,
+      trace_id: trace.trace_id || null,
     };
     return new Response(JSON.stringify(envelope), { status, headers: new Headers(headers) });
   };
@@ -508,24 +517,19 @@ const sanitizeErrorBody = (body, status) => {
     return { ok: false, error: { code: `http_${status}` } };
   }
   const source = { ...body };
-  const diagnosticKeys = new Set(["stack", "details", "hint", "raw", "cause"]);
+  const diagnosticKeys = new Set(["stack", "details", "hint", "raw", "cause", "message"]);
   for (const key of Object.keys(source)) {
     if (diagnosticKeys.has(String(key).toLowerCase())) delete source[key];
   }
   if (!source.code) source.ok = false;
   if (typeof source.error === "string") {
-    if (!isStableReasonCode(source.error) || isUnsafeErrorMessage(source.error)) {
-      source.error = { code: safeResponseCode(source.error, status) };
-    }
-    if (typeof source.message === "string" && isUnsafeErrorMessage(source.message)) delete source.message;
+    source.error = { code: safeResponseCode(source.error, status) };
   } else if (source.error && typeof source.error === "object" && !Array.isArray(source.error)) {
-    if (typeof source.message === "string" && isUnsafeErrorMessage(source.message)) delete source.message;
     const code = safeResponseCode(source.error.code, status);
     const safeError = { code };
     for (const [key, value] of Object.entries(source.error)) {
       const lowerKey = String(key).toLowerCase();
-      if (["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
-      if (lowerKey === "message" && isUnsafeErrorMessage(value)) continue;
+      if (["details", "hint", "raw", "stack", "cause", "message"].includes(lowerKey)) continue;
       safeError[key] = sanitizeNestedErrorValue(value);
     }
     source.error = safeError;
@@ -539,19 +543,15 @@ const sanitizeErrorBody = (body, status) => {
 
 const requestWithResponseContext = (req, edge) => {
   try {
-    // Preserve fail-closed behavior for test/runtime Request implementations
-    // whose header access itself throws. The outer catch still emits the safe
-    // internal envelope.
-    req?.headers?.get?.("x-request-id");
-    // Request headers are mutable. Updating them in place keeps the original
-    // body stream intact and avoids clone/tee buffering on large uploads.
+    if (!req?.headers || typeof req.headers.set !== "function") return null;
+    // Mutate headers in place to avoid teeing large request bodies.
     req.headers.set("x-correlation-id", edge.correlationId);
+    req.headers.set("x-request-id", edge.requestId);
     if (edge.trace.traceparent) req.headers.set("traceparent", edge.trace.traceparent);
     if (edge.trace.tracestate) req.headers.set("tracestate", edge.trace.tracestate);
-    req.headers.set("x-request-id", edge.requestId);
     return req;
   } catch {
-    return req;
+    return null;
   }
 };
 
@@ -561,13 +561,17 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
   }
 
   const headers = new Headers(response.headers);
-  if (!headers.get("x-correlation-id")) headers.set("x-correlation-id", edge.correlationId);
+  headers.set("x-correlation-id", edge.correlationId);
   headers.set("x-request-id", edge.requestId);
   if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
   if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
 
   if (response.status === 204 || !response.body) {
     return new Response(null, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  if (passThroughResponses.has(response)) {
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 
   const contentType = response.headers.get("content-type") || "";
@@ -582,9 +586,9 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
       const source = sanitizeErrorBody(body, response.status);
       headers.set("x-correlation-id", edge.correlationId);
       headers.set("x-request-id", edge.requestId);
-      if (!source.correlation_id) source.correlation_id = edge.correlationId;
-      if (!source.request_id) source.request_id = edge.requestId;
-      if (!source.trace_id) source.trace_id = edge.trace.trace_id || null;
+      source.correlation_id = edge.correlationId;
+      source.request_id = edge.requestId;
+      source.trace_id = edge.trace.trace_id || null;
       headers.delete("content-length");
       return new Response(JSON.stringify(source), {
         status: response.status,
@@ -601,9 +605,9 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
     const source = body && typeof body === "object" ? body : { data: body };
     headers.set("x-correlation-id", edge.correlationId);
     headers.set("x-request-id", edge.requestId);
-    if (!source.correlation_id) source.correlation_id = edge.correlationId;
-    if (!source.request_id) source.request_id = edge.requestId;
-    if (!source.trace_id) source.trace_id = edge.trace.trace_id || null;
+    source.correlation_id = edge.correlationId;
+    source.request_id = edge.requestId;
+    source.trace_id = edge.trace.trace_id || null;
     headers.delete("content-length");
     return new Response(JSON.stringify(source), { status: response.status, statusText: response.statusText, headers });
   } catch {
@@ -623,7 +627,9 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
 export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
   const edge = createEdgeResponseContext(req, options);
   try {
-    return await withResponseContext(await handler(requestWithResponseContext(req, edge)), edge, options);
+    const contextualRequest = requestWithResponseContext(req, edge);
+    if (!contextualRequest) return safeErrorResponse(500, edge, "request_context_failed");
+    return await withResponseContext(await handler(contextualRequest), edge, options);
   } catch {
     return safeErrorResponse(500, edge, "internal_error");
   }

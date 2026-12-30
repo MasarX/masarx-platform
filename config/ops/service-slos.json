@@ -172,7 +172,7 @@
         "kind": "http",
         "method": "POST",
         "path": "/functions/v1/label-renderer",
-        "expected_status": 401,
+        "expected_status": 403,
         "timeout_ms": 5000,
         "auth": "public_api_key"
       },

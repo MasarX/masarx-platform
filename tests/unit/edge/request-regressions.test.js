@@ -397,7 +397,7 @@ describe('designer image uploads validate bytes before storage', () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
       ok: false,
-      error: { code: 'upload_failed', message: 'Could not upload asset' },
+      error: { code: 'upload_failed' },
       correlation_id: expect.stringMatching(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i),
     });
     for(const mode of ['signed_url','delete']) {
@@ -419,7 +419,7 @@ describe.each([
       method: 'OPTIONS', headers,
     }));
     expect(response.status).toBe(500);
-    expect((await response.json()).error.message).toBe('cors_allowlist_missing');
+    expect((await response.json()).error.code).toBe('server_misconfigured');
   });
 
   test('inherited hosted Kong URL cannot enable local fallbacks', async () => {
@@ -453,7 +453,7 @@ describe.each([
       method: 'OPTIONS', headers: { origin: 'http://localhost:3333' },
     }));
     expect(response.status).toBe(500);
-    expect((await response.json()).error.message).toBe('cors_allowlist_missing');
+    expect((await response.json()).error.code).toBe('server_misconfigured');
     expect(response.headers.has('access-control-allow-origin')).toBe(false);
   });
 

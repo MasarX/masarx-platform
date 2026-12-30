@@ -764,4 +764,4 @@ Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     });
   }
-}, { preserveJsonBody: true }));
+}));

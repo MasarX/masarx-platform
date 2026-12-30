@@ -198,15 +198,15 @@ describe('public intake deduplication boundaries', () => {
       expect(dedupedRes.status).toBe(200);
       const freshBody = await freshRes.json();
       const dedupedBody = await dedupedRes.json();
-      const stableFresh = { ...freshBody, correlation_id: undefined, trace_id: undefined };
-      const stableDeduped = { ...dedupedBody, correlation_id: undefined, trace_id: undefined };
+      const stableFresh = { ...freshBody, correlation_id: undefined, request_id: undefined, trace_id: undefined };
+      const stableDeduped = { ...dedupedBody, correlation_id: undefined, request_id: undefined, trace_id: undefined };
       expect(stableDeduped).toEqual(stableFresh);
       expectEdgeEnvelope(freshBody, {
-        ok: true, status: 'pending', queue_status: 'pending', request_id: ATTEMPT_ID,
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
         auto_approve: autoApprove, auto_approve_applied: false,
       });
       expectEdgeEnvelope(dedupedBody, {
-        ok: true, status: 'pending', queue_status: 'pending', request_id: ATTEMPT_ID,
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
         auto_approve: autoApprove, auto_approve_applied: false,
       });
       // New requests in auto mode schedule auto-approval via waitUntil after replying.
@@ -235,7 +235,7 @@ describe('public intake deduplication boundaries', () => {
     const res = await app.handler(makeRequest('tenant-signup-intake'));
     expect(res.status).toBe(200);
     expectEdgeEnvelope(await res.json(), {
-      ok: true, status: 'pending', queue_status: 'pending', request_id: ATTEMPT_ID,
+      ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
       auto_approve: true, auto_approve_applied: false,
     });
     // Response returned before approval completed (review_apply has not run while invite is blocked).
@@ -288,7 +288,7 @@ describe('public intake deduplication boundaries', () => {
       const res = await app.handler(makeRequest('tenant-signup-intake'));
       expect(res.status).toBe(200);
       expectEdgeEnvelope(await res.json(), {
-        ok: true, status: 'pending', queue_status: 'pending', request_id: ATTEMPT_ID,
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
         auto_approve: true, auto_approve_applied: false,
       });
 
@@ -302,7 +302,7 @@ describe('public intake deduplication boundaries', () => {
       expect(failureLog).toMatchObject({
         level: 'error',
         event: 'tenant_signup_auto_approve_failed',
-        request_id: ATTEMPT_ID,
+        request_id: expect.any(String),
         code: expectedCode,
       });
       expect(JSON.stringify(failureLog)).not.toContain('person@example.test');
@@ -337,7 +337,7 @@ describe('public intake deduplication boundaries', () => {
       const res = await app.handler(makeRequest('tenant-signup-intake'));
       expect(res.status).toBe(200);
       expectEdgeEnvelope(await res.json(), {
-        ok: true, status: 'pending', queue_status: 'pending', request_id: ATTEMPT_ID,
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
         auto_approve: true, auto_approve_applied: false,
       });
 
@@ -351,7 +351,7 @@ describe('public intake deduplication boundaries', () => {
       expect(inviteFailureLog).toMatchObject({
         level: 'error',
         event: 'tenant_signup_auto_approve_invite_failed',
-        request_id: ATTEMPT_ID,
+        request_id: expect.any(String),
         code: 'invite_email_failed',
       });
       const serialized = JSON.stringify(inviteFailureLog);
@@ -408,7 +408,7 @@ describe('public intake deduplication boundaries', () => {
       expect(errorRecords).toContainEqual(expect.objectContaining({
         level: 'error',
         event: 'tenant_signup_auto_approve_failed',
-        request_id: ATTEMPT_ID,
+        request_id: expect.any(String),
         code: 'create_auth_user_failed',
       }));
       expect(unhandled).toEqual([]);

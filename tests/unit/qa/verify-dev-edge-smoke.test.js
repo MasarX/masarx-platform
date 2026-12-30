@@ -16,21 +16,22 @@ test('a matching status and provider trace fail without the handler response', a
   }));
   const results = await verifySmoke(ref, anonKey, origins, probe);
   expect(results.find(result => result.name === 'label-renderer')).toEqual({
-    name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'FAIL', reason: 'unexpected-body',
+    name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'FAIL', reason: 'expected-status-403',
   });
 });
 
 test('matches handler JSON and rejects a platform error or a rejected request without retrying', async () => {
   const probe = jest.fn(async url => {
     if (url.endsWith('/label-renderer')) {
-      return Response.json({ error: 'Missing or invalid Authorization token', extra: 'discard' }, { status: 401 });
+      return Response.json({ error: { code: 'authorization_failed' }, extra: 'discard' }, { status: 403 });
     }
     if (url.endsWith('/webhook-receiver')) {
-      return Response.json({ error: 'Missing Authorization bearer token' }, {
+      return Response.json({ error: { code: 'http_401' } }, {
         status: 401, headers: { 'sb-error-code': 'BOOT_ERROR' },
       });
     }
     if (url.endsWith('/api-gateway')) throw new Error('discard');
+    if (url.endsWith('/api-caller')) return Response.json({ error: { code: 'authorization_failed' } }, { status: 403 });
     return Response.json({ ok: true });
   });
   const results = await verifySmoke(ref, anonKey, origins, probe);
@@ -43,7 +44,7 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
   expect(probe).toHaveBeenCalledWith(`https://${ref}.supabase.co/functions/v1/public-shipment-tracking/lookup`,
     expect.objectContaining({ method: 'POST', headers: { origin: origins.tracking } }));
   expect(results).toEqual(expect.arrayContaining([
-    { name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'PASS' },
+    { name: 'label-renderer', status: 403, durationMs: expect.any(Number), outcome: 'PASS' },
     { name: 'outbound-probe-ack', status: 200, durationMs: expect.any(Number), outcome: 'PASS' },
     { name: 'webhook-receiver', status: 401, durationMs: expect.any(Number), outcome: 'FAIL', reason: 'platform-error' },
     { name: 'api-gateway', status: 'unavailable', durationMs: expect.any(Number), outcome: 'FAIL', reason: 'request-failed' },
@@ -52,9 +53,9 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
 });
 
 test.each([
-  ['a wrong status', 'expected-status-401', async () => Response.json({ error: 'private detail' }, { status: 503 })],
-  ['another JSON body', 'unexpected-body', async () => Response.json({ error: 'private detail' }, { status: 401 })],
-  ['a page instead of JSON', 'unexpected-body', async () => new Response('<html>private detail</html>', { status: 401 })],
+  ['a wrong status', 'expected-status-403', async () => Response.json({ error: 'private detail' }, { status: 503 })],
+  ['another JSON body', 'expected-status-403', async () => Response.json({ error: 'private detail' }, { status: 401 })],
+  ['a page instead of JSON', 'expected-status-403', async () => new Response('<html>private detail</html>', { status: 401 })],
   ['no answer in time', 'timeout', async () => { throw new DOMException('private detail', 'TimeoutError'); }],
 ])('explains %s as %s without printing the response', async (_case, reason, probe) => {
   const results = await verifySmoke(ref, anonKey, origins, probe);

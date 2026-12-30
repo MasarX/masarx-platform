@@ -42,7 +42,7 @@ function withRunnerFixture(verify) {
       Date.now = () => 0;
       globalThis.fetch = async (url, options) => {
         console.log('edge-probe:' + options.method + ' ' + new URL(url).pathname);
-        return new Response(JSON.stringify({ error: 'Missing token' }), {
+        return new Response(JSON.stringify({ error: { code: 'http_401' } }), {
           status: Number(process.env.FIXTURE_EDGE_STATUS || 401),
         });
       };

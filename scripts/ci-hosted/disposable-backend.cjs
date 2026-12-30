@@ -159,14 +159,15 @@ async function rendererCounters(project, since) {
 
 async function checkEdgeHealth(url, name, headers, project) {
   const { dev_smoke: smoke } = require('../../config/edge/functions.json');
-  const { method, status: expectedStatus, field, value } = smoke[name];
+  const { method, status: expectedStatus, field, value, route, body } = smoke[name];
   const since = new Date().toISOString();
   const started = performance.now();
   let phase = 'await-headers';
   let status;
   try {
-    const result = await fetch(`${url}/functions/v1/${name}`, {
-      method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
+    const result = await fetch(`${url}/functions/v1/${name}${route ? `/${route}` : ''}`, {
+      method, headers: { ...(headers || {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body } : {}), redirect: 'error', signal: AbortSignal.timeout(5_000),
     });
     phase = 'check-status';
     assert(Number.isInteger(result.status) && result.status >= 100 && result.status <= 599);

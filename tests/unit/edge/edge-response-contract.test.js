@@ -126,10 +126,37 @@ describe("registry-wide Edge response contract", () => {
     expect(await response.json()).toEqual([1, 2]);
   });
 
+  test("explicitly passes through upstream JSON errors without local sanitization", async () => {
+    const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const request = new Request("https://edge.example.test", { headers: { "x-request-id": requestId } });
+    const upstream = shared.markEdgeResponsePassThrough(new Response(
+      JSON.stringify({ message: "provider detail", error: { code: "provider_failure" } }),
+      { status: 502, headers: { "content-type": "application/json", "content-length": "65", "x-upstream": "kept" } },
+    ));
+    const response = await shared.withEdgeResponseContext(async () => upstream)(request);
+    expect(response.status).toBe(502);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(response.headers.get("content-length")).toBe("65");
+    expect(response.headers.get("x-upstream")).toBe("kept");
+    expect(response.headers.get("x-request-id")).toBe(requestId);
+    await expect(response.json()).resolves.toMatchObject({ message: "provider detail" });
+  });
+
+  test("fails closed when request reconstruction cannot inject canonical headers", async () => {
+    const handler = shared.withEdgeResponseContext(async () => { throw new Error("must not run"); });
+    const response = await handler({ headers: { get: () => "" } });
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({ ok: false, error: { code: "request_context_failed" } });
+  });
+
   test("keeps all legacy smoke probes on stable envelope reason codes", () => {
     for (const name of ["api-caller", "webhook-receiver", "label-renderer", "ui-resource-download", "api-gateway", "fieldops-android-integrity-submit", "fieldops-android-integrity-verify"]) {
-      expect(registry.dev_smoke[name]).toMatchObject({ field: "error.code", value: `http_${registry.dev_smoke[name].status}` });
+      expect(registry.dev_smoke[name]).toMatchObject({ field: "error.code", value: expect.any(String) });
     }
+    expect(registry.dev_smoke["api-caller"].value).toBe("authorization_failed");
+    expect(registry.dev_smoke["label-renderer"].value).toBe("authorization_failed");
+    expect(registry.dev_smoke["fieldops-android-integrity-submit"].value).toBe("authentication_required");
+    expect(registry.dev_smoke["fieldops-android-integrity-verify"].value).toBe("authentication_required");
   });
 
   test("canonical IDs win over response body IDs and nested exception fields", async () => {
@@ -144,7 +171,9 @@ describe("registry-wide Edge response contract", () => {
     const response = await handler(request);
     const body = await response.json();
     expect(response.headers.get("x-request-id")).toBe(requestId);
-    expect(body.request_id).toBe("550e8400-e29b-41d4-a716-446655440000");
+    expect(body.request_id).toBe(requestId);
+    expect(body.correlation_id).toBe(requestId);
+    expect(body.trace_id).toMatch(/^[0-9a-f]{32}$/i);
     expect(body.error).toEqual({ code: "db_failure", safe: { domain: "kept" } });
     expect(JSON.stringify(body)).not.toContain("raw top-level exception");
     expect(JSON.stringify(body)).not.toContain("raw nested exception");
