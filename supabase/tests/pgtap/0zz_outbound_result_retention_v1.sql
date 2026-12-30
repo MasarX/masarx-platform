@@ -13,15 +13,22 @@ WHERE oid = 'public.purge_log_retention_v1(jsonb,integer)'::regprocedure;
 CREATE TEMP TABLE retention_ids (kind text PRIMARY KEY, id uuid NOT NULL);
 
 SET LOCAL ROLE postgres;
-SELECT gen_random_uuid() AS expired_id, gen_random_uuid() AS fresh_id, gen_random_uuid() AS pending_id \gset
+SELECT gen_random_uuid() AS fixture_org, gen_random_uuid() AS fixture_provider,
+       gen_random_uuid() AS expired_id, gen_random_uuid() AS fresh_id, gen_random_uuid() AS pending_id \gset
+INSERT INTO public.organizations (id, name, slug)
+VALUES (:'fixture_org', 'Outbound retention fixture', 'outbound-retention-' || :'fixture_org')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.providers (id, organization_id, name, provider_type)
+VALUES (:'fixture_provider', :'fixture_org', 'Outbound retention provider', 'http')
+ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.outbound_calls (
   id, call_type, target_type, target_id, method, url, body, response_body, status, completed_at
 ) VALUES
-  (:'expired_id', 'provider_api', 'provider', gen_random_uuid(), 'POST',
+  (:'expired_id', 'provider_api', 'provider', :'fixture_provider', 'POST',
    'https://example.test/expired', '{"fixture":"expired"}', '{"result":"expired"}', 'completed', now() - interval '91 days'),
-  (:'fresh_id', 'provider_api', 'provider', gen_random_uuid(), 'POST',
+  (:'fresh_id', 'provider_api', 'provider', :'fixture_provider', 'POST',
    'https://example.test/fresh', '{"fixture":"fresh"}', '{"result":"fresh"}', 'completed', now() - interval '89 days'),
-  (:'pending_id', 'provider_api', 'provider', gen_random_uuid(), 'POST',
+  (:'pending_id', 'provider_api', 'provider', :'fixture_provider', 'POST',
    'https://example.test/pending', '{"fixture":"pending"}', NULL, 'pending_edge', NULL)
 ;
 INSERT INTO retention_ids VALUES
