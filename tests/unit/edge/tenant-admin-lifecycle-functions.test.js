@@ -55,6 +55,7 @@ describe('tenant admin lifecycle edge functions', () => {
     const answers = {
       tenant_user_invite_assert_operator_v1: { data: { organization_id: ORG, organization_name: 'Tenant', actor_user_id: ACTOR } },
       tenant_user_invite_reserve_v1: { data: { ok: true } },
+      tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
       tenant_user_invite_resend_assert_v1: { data: { ok: true } },
       tenant_user_invite_apply_v1: args => args.p_args.preflight_only
         ? { data: { ok: true, existing_user_id: null } }
@@ -160,7 +161,7 @@ describe('tenant admin lifecycle edge functions', () => {
         tenant_user_invite_apply_v1: args => args.p_args.preflight_only
           ? { data: { ok: true, existing_user_id: null } }
           : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_seat_release_v1: { data: { ok: true, status: 'released' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
       },
       auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
     });
@@ -169,8 +170,11 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(userInvite).toContain('ownedByRequest: true');
     expect(userInvite).toMatch(/serviceClient\.auth\.admin\.deleteUser\(\s*authUser\.authUserId,?\s*\)/);
     expect(fn.rpcs).toContainEqual(expect.objectContaining({
-      name: 'tenant_user_invite_seat_release_v1',
-      args: { p_args: { reservation_id: 'reservation-1', release_code: 'apply_failure' } },
+      name: 'tenant_user_invite_rollback_v1',
+      args: { p_args: expect.objectContaining({
+        reservation_id: 'reservation-1', release_code: 'apply_failure',
+        created_user: false, created_assignment: false,
+      }) },
     }));
   });
 
@@ -181,22 +185,28 @@ describe('tenant admin lifecycle edge functions', () => {
         tenant_user_invite_apply_v1: args => args.p_args.preflight_only
           ? { data: { ok: true, existing_user_id: null } }
           : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_seat_release_v1: { data: { ok: true, status: 'released' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
       },
       auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
     });
     const response = await fn.send(invitation);
     expect(response.status).toBe(400);
     expect(fn.admin.deleteUser).not.toHaveBeenCalled();
-    expect(fn.rpcs).toContainEqual(expect.objectContaining({ name: 'tenant_user_invite_seat_release_v1' }));
+    expect(fn.rpcs).toContainEqual(expect.objectContaining({ name: 'tenant_user_invite_rollback_v1' }));
   });
 
   test('finalize errors are hard failures and release the active reservation', async () => {
     const fn = loadFunction('tenant-user-invite', {
       rpc: {
         tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-3' } },
+        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+          ? { data: { ok: true, existing_user_id: null } }
+          : { data: {
+            ok: true, user_id: INVITEE, rbac_user_role_assignment_id: 'assignment-3',
+            created_user: true, created_assignment: true,
+          } },
         tenant_user_invite_seat_finalize_v1: { data: { ok: false, code: 'reservation_not_active', status: 'released' } },
-        tenant_user_invite_seat_release_v1: { data: { ok: true, status: 'released' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
       },
     });
     const response = await fn.send(invitation);
@@ -204,9 +214,53 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(response.body.ok).toBe(false);
     expect(response.body.error.code).toBe('tenant_user_invite_finalize_failed');
     expect(fn.rpcs).toContainEqual(expect.objectContaining({
-      name: 'tenant_user_invite_seat_release_v1',
-      args: { p_args: { reservation_id: 'reservation-3', release_code: 'finalize_failure' } },
+      name: 'tenant_user_invite_rollback_v1',
+      args: { p_args: expect.objectContaining({
+        reservation_id: 'reservation-3', release_code: 'finalize_failure',
+        auth_user_id: INVITEE, assignment_id: 'assignment-3',
+        created_user: true, created_assignment: true,
+      }) },
     }));
+  });
+
+  test('finalize rollback leaves a sent invitation Auth user intact while removing owned application rows', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-sent' } },
+        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+          ? { data: { ok: true, existing_user_id: null } }
+          : { data: {
+            ok: true, user_id: INVITEE, rbac_user_role_assignment_id: 'assignment-sent',
+            created_user: true, created_assignment: true,
+          } },
+        tenant_user_invite_seat_finalize_v1: { error: { code: '57014', message: 'synthetic timeout' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', deleted_user: true, deleted_assignment: true } },
+      },
+      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
+    });
+    const response = await fn.send(invitation);
+    expect(response.status).toBe(500);
+    expect(fn.admin.deleteUser).not.toHaveBeenCalled();
+    expect(fn.rpcs).toContainEqual(expect.objectContaining({
+      name: 'tenant_user_invite_rollback_v1',
+      args: { p_args: expect.objectContaining({
+        reservation_id: 'reservation-sent', created_user: true, created_assignment: true,
+      }) },
+    }));
+  });
+
+  test('the rollback contract is serialized and seat-preserving at the database boundary', () => {
+    const migration = fs.readFileSync(path.join(
+      __dirname,
+      '../../../supabase/migrations/20261230140101_tenant_user_invite_finalize_rollback_v1.sql',
+    ), 'utf8');
+    expect(migration).toContain("tenant_user_invite_apply:' || v_org_id::text || ':' || v_email");
+    expect(migration).toContain('DELETE FROM public.rbac_user_role_assignments WHERE id = v_assignment_id');
+    expect(migration).toContain('DELETE FROM public.users WHERE id = v_user_id');
+    expect(migration).toContain("SET status = 'released'");
+    expect(migration).toContain("status IN ('reserved', 'finalized')");
+    expect(migration).toContain('created_assignment');
+    expect(migration).toContain('created_user');
   });
 
   test('rollback failures are hard failures and do not report a normal refusal', async () => {
@@ -216,7 +270,7 @@ describe('tenant admin lifecycle edge functions', () => {
         tenant_user_invite_apply_v1: args => args.p_args.preflight_only
           ? { data: { ok: true, existing_user_id: null } }
           : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_seat_release_v1: { error: { code: '57014', message: 'synthetic release outage' } },
+        tenant_user_invite_rollback_v1: { error: { code: '57014', message: 'synthetic rollback outage' } },
       },
       auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
     });

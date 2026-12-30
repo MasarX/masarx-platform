@@ -257,6 +257,12 @@ const deleteOwnedAuthUser = async (
   }
 };
 
+type AppliedInviteResult = JsonRecord & {
+  rbac_user_role_assignment_id?: string;
+  created_user?: boolean;
+  created_assignment?: boolean;
+};
+
 Deno.serve(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
@@ -403,27 +409,35 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return unavailable(cors);
   }
   const reservationId = asString(reserve.reservation_id);
-  const releaseReservation = async (releaseCode: string): Promise<boolean> => {
-    if (!reservationId) return true;
-    try {
-      const { data, error } = await serviceClient.rpc("tenant_user_invite_seat_release_v1", {
-        p_args: { reservation_id: reservationId, release_code: releaseCode },
-      });
-      const result = data && typeof data === "object" ? data as JsonRecord : {};
-      return !error && result.ok === true && result.status === "released";
-    } catch {
-      return false;
-    }
-  };
+  const appliedInvite: AppliedInviteResult = {};
   const rollbackAfterFailure = async (
     releaseCode: string,
     authUser?: AuthUserResult,
   ): Promise<boolean> => {
-    // Attempt both compensations even when the first one fails. A released seat
-    // and an Auth user owned by this request are independent resources.
+    let databaseRollbackOk = true;
+    try {
+      const { data, error } = await serviceClient.rpc("tenant_user_invite_rollback_v1", {
+        p_args: {
+          reservation_id: reservationId || null,
+          organization_id: resolvedOrgId,
+          email,
+          auth_user_id: authUser?.authUserId || null,
+          assignment_id: asString(appliedInvite?.rbac_user_role_assignment_id) || null,
+          created_user: appliedInvite?.created_user === true,
+          created_assignment: appliedInvite?.created_assignment === true,
+          release_code: releaseCode,
+        },
+      });
+      const result = data && typeof data === "object" ? data as JsonRecord : {};
+      databaseRollbackOk = !error && result.ok === true &&
+        (!reservationId || result.status === "released");
+    } catch {
+      databaseRollbackOk = false;
+    }
+    // A sent invitation must remain usable for support recovery. Password-created
+    // Auth users are deleted only when this request owns them and sent no email.
     const authRollbackOk = authUser ? await deleteOwnedAuthUser(serviceClient, authUser) : true;
-    const releaseOk = await releaseReservation(releaseCode);
-    return authRollbackOk && releaseOk;
+    return databaseRollbackOk && authRollbackOk;
   };
   const refusalAfterRollback = async (
     releaseCode: string,
@@ -535,7 +549,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     },
   );
 
-  const result = applyData && typeof applyData === "object" ? applyData as JsonRecord : {};
+  const result = applyData && typeof applyData === "object" ? applyData as AppliedInviteResult : {};
+  Object.assign(appliedInvite, result);
   if (applyError || result.ok !== true) {
     return await refusalAfterRollback("apply_failure", authUser);
   }
