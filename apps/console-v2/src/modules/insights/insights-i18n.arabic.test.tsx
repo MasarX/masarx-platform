@@ -16,7 +16,7 @@ import { getRangeOptions, getScopeOptions } from './_shared';
 
 type Tree = { [key: string]: string | Tree };
 
-const SECTIONS = ['insightsCommon', 'insightsAudit', 'insightsReporting'] as const;
+const SECTIONS = ['insightsCommon', 'insightsAudit', 'insightsReporting', 'insightsWebVitals'] as const;
 
 function flatten(tree: Tree, prefix = ''): Map<string, string> {
   const out = new Map<string, string>();

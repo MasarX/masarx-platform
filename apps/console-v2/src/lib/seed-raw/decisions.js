@@ -158,6 +158,11 @@ export const ui_event_log = [
   { id: 'uev_8997', created_at: minutesAgo(5), event_type: 'page.view', user_id: 'usr_admin_rashed', app: 'console', event_context: '/operate/exceptions' },
 ];
 
+export const web_vitals_rollups = [
+  { id: 'rum_9001', organization_id: 'org_rashed', surface: 'console-v2', route: '/insights/reporting', release: 'demo', lcp_p75_ms: 1820, inp_p75_ms: 96, cls_p75: 0.04, lcp_samples: 42, inp_samples: 42, cls_samples: 42, last_seen_at: minutesAgo(1) },
+  { id: 'rum_9002', organization_id: 'org_rashed', surface: 'portal', route: '/', release: 'demo', lcp_p75_ms: 2140, inp_p75_ms: 140, cls_p75: 0.08, lcp_samples: 31, inp_samples: 31, cls_samples: 31, last_seen_at: minutesAgo(3) },
+];
+
 // Canonical audit ledger seed (Wave 6 reconciliation). Mirrors
 // public.audit_table_changes from
 // supabase/migrations/202512011211_audit_table_changes.sql:10-24:

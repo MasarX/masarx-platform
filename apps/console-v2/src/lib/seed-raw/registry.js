@@ -2146,6 +2146,23 @@ export const ui_read_registry = {
       { key: 'has_resolution', label: 'Has resolution', sortable: true, filterable: true },
     ],
   },
+  web_vitals_rollups: {
+    relation: 'v_web_vitals_rollups',
+    id_column: 'id',
+    capability_read: 'observability.read',
+    columns: [
+      { key: 'surface', label: 'Surface', sortable: true, filterable: true },
+      { key: 'route', label: 'Route', mono: true, sortable: true, filterable: true },
+      { key: 'release', label: 'Release', mono: true, sortable: true, filterable: true },
+      { key: 'lcp_p75_ms', label: 'LCP p75 (ms)', type: 'number', sortable: true },
+      { key: 'inp_p75_ms', label: 'INP p75 (ms)', type: 'number', sortable: true },
+      { key: 'cls_p75', label: 'CLS p75', type: 'number', sortable: true },
+      { key: 'lcp_samples', label: 'LCP samples', type: 'number', sortable: true },
+      { key: 'inp_samples', label: 'INP samples', type: 'number', sortable: true },
+      { key: 'cls_samples', label: 'CLS samples', type: 'number', sortable: true },
+      { key: 'last_seen_at', label: 'Last seen', format: 'datetime', sortable: true },
+    ],
+  },
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C). Mirrors the canonical support
   // projection contract from
   // supabase/migrations/202601311720_support_cases_foundation_v1.sql:

@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as api from './api';
 import { reportError, reportEvent, type TelemetryEvent } from './telemetry';
+import { resolveRumRelease, sanitizeRumRoute } from '@masarx/ui/web-rum';
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('console-v2 telemetry redaction', () => {
+  it('normalizes RUM route dimensions without retaining identifiers or query strings', () => {
+    expect(
+      sanitizeRumRoute('/shipments/550e8400-e29b-41d4-a716-446655440627?search=customer@example.test'),
+    ).toBe('/shipments/[id]');
+    expect(sanitizeRumRoute('/routes/12345/stops/AbCdEfGhIjKlMnOpQrStUv')).toBe('/routes/[id]/stops/[id]');
+    expect(resolveRumRelease(' build-2026-12-30 ')).toBe('build-2026-12-30');
+    expect(resolveRumRelease('customer release')).toBe('unknown');
+  });
   it('strips stack traces, redacts secrets and PII, and preserves ID-only fields and correlation_id', () => {
     const logSpy = vi.spyOn(api, 'ui_log_event_v1').mockResolvedValue({
       ok: true,

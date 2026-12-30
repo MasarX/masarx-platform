@@ -29,6 +29,7 @@ import { getPublicConfig, getUiDefaults } from "@masarx/config";
 import { MissingEnvNotice } from "./missing-env";
 import { resolveLocaleDir } from "./i18n/direction";
 import { UiTelemetryReporter } from "./ui-telemetry";
+import { WebRumReporter } from "./web-rum";
 import { loadUiContextCached } from "./ui-context-cache";
 import { appFontClassName } from "./fonts";
 import { resolveSafeAppBasePath } from "../../packages/ui/src/url-guard";
@@ -473,6 +474,7 @@ export function createRootLayout({
               >
                 <ToastHost>
                   <UiTelemetryReporter appBasePath={viewContext.safeBasePath ?? ""} />
+                  <WebRumReporter surface={appKey} />
                   <UiNavigationProvider
                     sections={viewContext.navigation.sections}
                     basePath={navBasePath}

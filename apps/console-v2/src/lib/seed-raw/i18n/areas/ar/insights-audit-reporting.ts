@@ -244,6 +244,30 @@ const messages: CatalogShape<typeof English> = {
       loadingHint: 'جارٍ تحميل الإسقاطات…',
     },
   },
+  insightsWebVitals: {
+    eyebrow: 'المراقبة',
+    titleAccent: 'مقاييس',
+    titlePlain: 'الويب',
+    groups: 'مجموعات الملخص',
+    tableCaption: 'المئين ٧٥ لسرعة العرض والاستجابة وثبات التخطيط حسب السطح والمسار والإصدار',
+    privacyHint:
+      'تُنظّم المسارات قبل جمعها. لا تُحفظ الأسماء أو بيانات الاتصال أو معرّفات الشحنات أو سلاسل الاستعلام.',
+    columns: {
+      surface: 'السطح',
+      route: 'المسار',
+      release: 'الإصدار',
+      lcp: 'سرعة العرض · م٧٥',
+      inp: 'الاستجابة · م٧٥',
+      cls: 'ثبات التخطيط · م٧٥',
+      samples: 'العينات',
+      lastSeen: 'آخر رصد',
+    },
+    states: {
+      loading: 'جارٍ تحميل ملخصات مقاييس الويب…',
+      error: 'تعذّر تحميل ملخصات مقاييس الويب.',
+      empty: 'لا تتوفر عينات مقاييس ويب بعد.',
+    },
+  },
 };
 
 export default messages;

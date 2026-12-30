@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
+    "./web-rum": "./src/web-rum.ts",
     "./fonts": "./src/fonts.ts",
     "./auth-assurance": "./src/auth-assurance.ts",
     "./auth-errors": "./src/auth-errors.ts",

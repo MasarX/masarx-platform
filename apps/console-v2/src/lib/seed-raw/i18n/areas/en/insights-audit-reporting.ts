@@ -242,6 +242,30 @@ const messages = {
       loadingHint: 'Loading projections…',
     },
   },
+  insightsWebVitals: {
+    eyebrow: 'Observability',
+    titleAccent: 'Web',
+    titlePlain: 'vitals',
+    groups: 'rollup groups',
+    tableCaption: 'LCP, INP, and CLS p75 by surface, route, and release',
+    privacyHint:
+      'Routes are normalized before collection. No names, contact details, shipment identifiers, or query strings are retained.',
+    columns: {
+      surface: 'Surface',
+      route: 'Route',
+      release: 'Release',
+      lcp: 'LCP p75',
+      inp: 'INP p75',
+      cls: 'CLS p75',
+      samples: 'Samples',
+      lastSeen: 'Last seen',
+    },
+    states: {
+      loading: 'Loading Web RUM rollups…',
+      error: 'Could not load Web RUM rollups.',
+      empty: 'No Web RUM samples are available yet.',
+    },
+  },
 };
 
 export default messages;

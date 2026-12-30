@@ -118,6 +118,7 @@ export const ROUTE_ICONS = {
   '/insights/traces': 'trace_tree',
   '/insights/audit': 'shield',
   '/insights/ui-events': 'eye',
+  '/insights/web-vitals': 'gauge',
   '/insights/telemetry': 'gauge',
   '/insights/domain-events': 'list',
   '/insights/api-gateway': 'gauge',

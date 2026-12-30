@@ -5,6 +5,7 @@
 // (but the SDK itself is dynamically imported only when DSN is set so the dev bundle stays small).
 import type { Metric } from 'web-vitals';
 import * as api from './api';
+import { resolveRumRelease, sanitizeRumRoute } from '@masarx/ui/web-rum';
 
 export interface TelemetryEvent {
   kind: string;
@@ -192,6 +193,9 @@ function handleVital(metric: Metric) {
       delta: metric.delta,
       navigation_type: metric.navigationType,
       id: metric.id,
+      surface: 'console-v2',
+      route: typeof window === 'undefined' ? '/' : sanitizeRumRoute(window.location.pathname),
+      release: resolveRumRelease(import.meta.env.VITE_RELEASE ?? import.meta.env.VITE_COMMIT_SHA),
     },
   });
 }
