@@ -25,6 +25,21 @@ test('checks every enabled DEV function with a read-only request and uses the an
   expect(results.every(result => !result.passed)).toBe(true);
 });
 
+test('checks the enabled SCIM function with its traced preflight response', async () => {
+  const probe = jest.fn(async url => url.endsWith('/scim')
+    ? new Response(null, {
+      status: 204,
+      headers: { 'x-deno-execution-id': '00000000-0000-4000-8000-000000000000' },
+    })
+    : new Response(null, { status: 404 }));
+  const results = await verifyStartup(ref, jwt('anon'), probe);
+
+  expect(results.find(result => result.name === 'scim')).toMatchObject({
+    name: 'scim', status: 204, tracePresent: true, passed: true,
+  });
+  expect(probe.mock.calls.filter(([url]) => url.endsWith('/scim'))).toHaveLength(1);
+});
+
 test.each([
   [204, true, false, true],
   [204, false, false, false],
