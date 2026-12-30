@@ -57,6 +57,27 @@ describe('Plan and billing', () => {
     );
   });
 
+  it('shows tenant-scoped usage history with a continuation indicator', async () => {
+    vi.spyOn(billing, 'saas_usage_history_v1').mockResolvedValue({
+      rows: [
+        {
+          id: 'event-1',
+          metric_key: 'shipments.created',
+          quantity: 2,
+          unit: 'count',
+          occurred_at: '2026-12-30T00:00:00Z',
+          subject_type: 'shipment',
+        },
+      ],
+      has_more: true,
+      cursor: { id: 'event-1', occurred_at: '2026-12-30T00:00:00Z' },
+    });
+    renderWithProviders(<SubscriptionModule />, { capabilities: OWN });
+    expect(await screen.findByRole('heading', { name: 'Usage history' })).toBeInTheDocument();
+    expect(await screen.findByText('shipments.created')).toBeInTheDocument();
+    expect(screen.getByText('More usage events are available')).toBeInTheDocument();
+  });
+
   it('lets a reader look but not change anything', async () => {
     renderWithProviders(<SubscriptionModule />, { capabilities: ['saas_billing.read'] });
     await screen.findByRole('meter', { name: 'Shipments per month' });

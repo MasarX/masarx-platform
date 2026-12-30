@@ -116,6 +116,9 @@ jobs:
       - name: Check test budgets
         run: node scripts/ci-hosted/test-budgets.cjs
 
+      - name: Validate SaaS entitlement catalog completeness
+        run: npm run lint:billing:catalog
+
       - name: Check formatting
         run: node scripts/ci-hosted/tasks.cjs source --base "${{ steps.plan.outputs.base }}" --head HEAD
 

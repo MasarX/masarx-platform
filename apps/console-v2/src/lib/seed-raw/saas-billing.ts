@@ -4,6 +4,7 @@ import type {
   AdminPlan,
   BillingAdminOverview,
   BillingOverview,
+  UsageHistoryPage,
   PlanChangeQuote,
   PlanUsage,
   PlanVersion,
@@ -254,9 +255,26 @@ function quote(args: Record<string, unknown>): PlanChangeQuote {
   };
 }
 
+const usageHistory: UsageHistoryPage = {
+  rows: [
+    {
+      id: 'usage-demo-1',
+      metric_key: 'shipments.created',
+      quantity: 1,
+      unit: 'count',
+      occurred_at: new Date().toISOString(),
+      subject_type: 'shipment',
+    },
+  ],
+  has_more: false,
+  cursor: null,
+};
+
 export function seedBillingCall(rpc: string, args: Record<string, unknown>): unknown {
   if (rpc === 'saas_billing_overview_v1') return overview;
   if (rpc === 'saas_admin_overview_v1') return admin;
+  if (rpc === 'saas_usage_history_v1') return usageHistory;
+  if (rpc === 'saas_billing_operations_dashboard_v1') return { metrics: [], renewals: [], dunning: [] };
   if (rpc === 'saas_admin_organization_v1') {
     return args.p_organization_id === 'org-demo' ? { subscription, usage } : { subscription: null, usage };
   }

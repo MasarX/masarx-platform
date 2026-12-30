@@ -1,0 +1,30 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "@jest/globals";
+
+const file = path.join(
+  process.cwd(),
+  "supabase/migrations/20261230130011_saas_usage_billing_operations_v1.sql",
+);
+const sql = fs.readFileSync(file, "utf8");
+
+describe("SaaS usage and billing operations migration", () => {
+  it("keeps the catalog complete and keyset APIs tenant scoped", () => {
+    for (const operation of [
+      "shipments.created",
+      "tasks.completed",
+      "scan_events.ingested",
+      "location_pings.ingested",
+      "routes.optimized",
+      "pod.artifacts.stored",
+      "api.requests",
+    ]) {
+      expect(sql).toContain(`('${operation}'`);
+    }
+    expect(sql).toContain("(u.occurred_at, u.id) < (v_at, v_id)");
+    expect(sql).toContain("organization_id = v_org");
+    expect(sql).toContain("'has_more'");
+    expect(sql).toContain("'last_error_code'");
+    expect(sql).not.toContain("actor_name");
+  });
+});

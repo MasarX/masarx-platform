@@ -45,6 +45,15 @@ const messages = {
     nothing: 'Nothing',
     seeInvoices: 'See invoices',
     usage: 'Use this period',
+    usageHistory: 'Usage history',
+    usageHistoryEmpty: 'No usage events yet',
+    usageHistoryMore: 'More usage events are available',
+    operations: {
+      title: 'Billing operations',
+      renewals: 'Renewals',
+      dunning: 'Dunning',
+      metrics: 'Operation metrics',
+    },
     tabs: { overview: 'Overview', invoices: 'Invoices', payment: 'Payment', history: 'History' },
     status: {
       none: 'No plan',

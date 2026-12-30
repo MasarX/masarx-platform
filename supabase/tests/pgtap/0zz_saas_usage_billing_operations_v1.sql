@@ -1,0 +1,17 @@
+BEGIN;
+SELECT plan(13);
+SELECT has_table('public', 'saas_entitlement_catalog', 'entitlement catalog exists');
+SELECT has_table('public', 'saas_entitlement_overrides', 'entitlement overrides exist');
+SELECT has_table('public', 'saas_billing_operation_metrics', 'operation metrics exist');
+SELECT has_table('public', 'saas_billing_renewal_queue', 'renewal queue exists');
+SELECT has_table('public', 'saas_billing_dunning_replays', 'dunning replay state exists');
+SELECT has_function('public', 'resolve_saas_entitlement_v1', ARRAY['uuid','text','text','text','text'], 'entitlement resolver exists');
+SELECT has_function('api', 'saas_usage_history_v1', ARRAY['integer','jsonb','text'], 'usage history API exists');
+SELECT has_function('api', 'saas_usage_projection_v1', ARRAY['timestamp with time zone','timestamp with time zone'], 'projection API exists');
+SELECT has_function('api', 'saas_billing_operations_dashboard_v1', '{}', 'operations dashboard API exists');
+SELECT has_function('api', 'saas_billing_dunning_replay_v1', ARRAY['uuid','text'], 'dunning replay API exists');
+SELECT is((SELECT count(*)::integer FROM public.saas_entitlement_catalog WHERE is_active), 7, 'catalog has all seven baseline operations');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.saas_billing_operation_metrics'::regclass), 'metrics enforce RLS');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.saas_billing_dunning_replays'::regclass), 'dunning state enforces RLS');
+SELECT * FROM finish();
+ROLLBACK;

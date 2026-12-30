@@ -47,6 +47,15 @@ const messages: CatalogShape<typeof English> = {
     nothing: 'لا شيء',
     seeInvoices: 'عرض الفواتير',
     usage: 'الاستخدام في هذه الفترة',
+    usageHistory: 'سجل الاستخدام',
+    usageHistoryEmpty: 'لا توجد أحداث استخدام بعد',
+    usageHistoryMore: 'توجد أحداث استخدام إضافية',
+    operations: {
+      title: 'عمليات الفوترة',
+      renewals: 'التجديدات',
+      dunning: 'المتابعة',
+      metrics: 'مقاييس العمليات',
+    },
     tabs: { overview: 'نظرة عامة', invoices: 'الفواتير', payment: 'الدفع', history: 'السجل' },
     status: {
       none: 'بلا باقة',

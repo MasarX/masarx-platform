@@ -372,6 +372,16 @@ export function SubscriptionModule() {
     queryFn: billing.saas_billing_overview_v1,
     enabled: canRead,
   });
+  const usageHistory = useQuery({
+    queryKey: [...SAAS_BILLING_KEY, 'usage-history'],
+    queryFn: () => billing.saas_usage_history_v1(),
+    enabled: canRead,
+  });
+  const operations = useQuery({
+    queryKey: [...SAAS_BILLING_KEY, 'operations'],
+    queryFn: billing.saas_billing_operations_dashboard_v1,
+    enabled: canRead,
+  });
   const keep = useBillingAction(() => billing.saas_set_cancellation_v1(false));
   const cancel = useBillingAction(
     (reason: string) => billing.saas_set_cancellation_v1(true, reason),
@@ -517,6 +527,42 @@ export function SubscriptionModule() {
               <section className="card">
                 <h2>{t('usage')}</h2>
                 <UsageList usage={data.usage} />
+              </section>
+              {operations.data ? (
+                <section className="card" aria-label={t('operations.title')}>
+                  <h2>{t('operations.title')}</h2>
+                  <div className="kpi-strip">
+                    <KPICard
+                      label={t('operations.renewals')}
+                      value={String(operations.data.renewals.length)}
+                    />
+                    <KPICard label={t('operations.dunning')} value={String(operations.data.dunning.length)} />
+                    <KPICard label={t('operations.metrics')} value={String(operations.data.metrics.length)} />
+                  </div>
+                </section>
+              ) : null}
+              <section className="card" aria-label={t('usageHistory')}>
+                <h2>{t('usageHistory')}</h2>
+                {usageHistory.data?.rows.length ? (
+                  <DataTable
+                    columns={[
+                      {
+                        key: 'occurred_at',
+                        label: t('history.when'),
+                        type: 'datetime',
+                        render: (_raw, row) => fmtDateTime(row.occurred_at),
+                      },
+                      { key: 'metric_key', label: t('history.what') },
+                      { key: 'quantity', label: t('usage'), type: 'number' },
+                    ]}
+                    rows={usageHistory.data.rows}
+                    viewKey="saas-billing.usage-history"
+                    emptyText={t('usageHistoryEmpty')}
+                  />
+                ) : (
+                  <p className="muted">{t('usageHistoryEmpty')}</p>
+                )}
+                {usageHistory.data?.has_more ? <p className="muted">{t('usageHistoryMore')}</p> : null}
               </section>
               <Plans
                 data={data}

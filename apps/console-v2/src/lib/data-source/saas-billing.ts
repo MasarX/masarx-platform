@@ -161,6 +161,48 @@ export interface BillingPolicy {
   bank_transfer: { bank_name?: string; account_name?: string; iban?: string };
 }
 
+export interface UsageHistoryRow {
+  id: string;
+  metric_key: string;
+  quantity: number;
+  unit: string | null;
+  occurred_at: string;
+  subject_type: string | null;
+}
+
+export interface UsageHistoryPage {
+  rows: UsageHistoryRow[];
+  has_more: boolean;
+  cursor: { occurred_at: string; id: string } | null;
+}
+
+export interface BillingOperationsDashboard {
+  metrics: Array<{
+    operation_key: string;
+    period_start: string;
+    request_count: number;
+    success_count: number;
+    failure_count: number;
+    quantity: number;
+    last_error_code: string | null;
+  }>;
+  renewals: Array<{
+    id: string;
+    scheduled_for: string;
+    state: string;
+    attempt_count: number;
+    last_error_code: string | null;
+  }>;
+  dunning: Array<{
+    id: string;
+    invoice_id: string;
+    state: string;
+    attempt_count: number;
+    next_attempt_at: string | null;
+    last_error_code: string | null;
+  }>;
+}
+
 export interface BillingAdminOverview {
   entitlements: Array<{ key: string; kind: PlanUsage['kind']; name_en: string; name_ar: string }>;
   plans: AdminPlan[];
@@ -239,3 +281,8 @@ export const saas_review_invoice_v1 = (
   call<Done>('saas_review_invoice_v1', { p_invoice_id: invoiceId, p_action: action, p_note: note ?? null });
 export const saas_save_billing_settings_v1 = (policy: BillingPolicy, enforced: boolean) =>
   call<Done>('saas_save_billing_settings_v1', { p_policy: policy, p_enforced: enforced });
+
+export const saas_usage_history_v1 = (limit = 25, cursor: UsageHistoryPage['cursor'] = null) =>
+  call<UsageHistoryPage>('saas_usage_history_v1', { p_limit: limit, p_cursor: cursor, p_metric_key: null });
+export const saas_billing_operations_dashboard_v1 = () =>
+  call<BillingOperationsDashboard>('saas_billing_operations_dashboard_v1');
