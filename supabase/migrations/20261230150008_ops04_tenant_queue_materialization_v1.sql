@@ -1,5 +1,5 @@
 -- Migration: OPS-04 tenant-aware outbound and webhook queues
--- Purpose: materialize and enforce organization_id on asynchronous queue rows.
+-- Purpose: materialize and validate organization_id on asynchronous queue rows.
 -- Append-only migration. Existing rows are backfilled through the same write guards.
 
 BEGIN;
@@ -136,17 +136,17 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.materialize_outbound_call_organization_v1() FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.materialize_webhook_inbox_organization_v1() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.materialize_outbound_call_organization_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.materialize_outbound_call_organization_v1() TO service_role;
+REVOKE ALL ON FUNCTION public.materialize_webhook_inbox_organization_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.materialize_webhook_inbox_organization_v1() TO service_role;
 
-DROP TRIGGER IF EXISTS a000_materialize_organization_id ON public.outbound_calls;
 CREATE TRIGGER a000_materialize_organization_id
   BEFORE INSERT OR UPDATE OF target_type, target_id, shipment_id, context, organization_id
   ON public.outbound_calls
   FOR EACH ROW
   EXECUTE FUNCTION public.materialize_outbound_call_organization_v1();
 
-DROP TRIGGER IF EXISTS a000_materialize_organization_id ON public.webhook_inbox;
 CREATE TRIGGER a000_materialize_organization_id
   BEFORE INSERT OR UPDATE OF webhook_source_id, organization_id
   ON public.webhook_inbox
@@ -171,35 +171,6 @@ BEGIN
   END IF;
 END;
 $$;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'public.outbound_calls'::regclass
-      AND conname = 'outbound_calls_organization_fk'
-  ) THEN
-    ALTER TABLE public.outbound_calls
-      ADD CONSTRAINT outbound_calls_organization_fk
-      FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'public.webhook_inbox'::regclass
-      AND conname = 'webhook_inbox_organization_fk'
-  ) THEN
-    ALTER TABLE public.webhook_inbox
-      ADD CONSTRAINT webhook_inbox_organization_fk
-      FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE;
-  END IF;
-END;
-$$;
-
-ALTER TABLE public.outbound_calls
-  ALTER COLUMN organization_id SET NOT NULL;
-
-ALTER TABLE public.webhook_inbox
-  ALTER COLUMN organization_id SET NOT NULL;
 
 CREATE INDEX IF NOT EXISTS outbound_calls_tenant_queue_idx
   ON public.outbound_calls (organization_id, status, scheduled_at, priority DESC);

@@ -6,7 +6,7 @@ SELECT plan(11);
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
   roles text[] NOT NULL CHECK (
-    cardinality(roles) > 0 AND roles <@ ARRAY['anon', 'authenticated']::text[]
+    cardinality(roles) > 0 AND roles <@ ARRAY['anon', 'authenticated', 'service_role']::text[]
   ),
   reason text NOT NULL CHECK (btrim(reason) <> ''),
   owner text NOT NULL CHECK (btrim(owner) <> '')
@@ -598,6 +598,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.marketplace_private_pool_upsert_v1(uuid,jsonb,jsonb,timestamp with time zone)', '{authenticated}', 'request-writer check inside; version check overload', 'postgres'),
   ('public.marketplace_private_pools_workspace_v1(uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_profile_network_visible_v1(text,text)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.materialize_outbound_call_organization_v1()', '{service_role}', 'service-only trigger function; resolves outbound queue tenant scope', 'postgres'),
+  ('public.materialize_webhook_inbox_organization_v1()', '{service_role}', 'service-only trigger function; resolves webhook queue tenant scope', 'postgres'),
   ('public.marketplace_provider_opt_in_v1(text,jsonb,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_provider_workboard_v1(boolean)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_refresh_reputation_snapshots_for_visible_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

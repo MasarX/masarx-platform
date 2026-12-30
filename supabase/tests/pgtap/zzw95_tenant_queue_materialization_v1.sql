@@ -6,8 +6,20 @@ SELECT plan(12);
 
 SELECT has_column('public', 'outbound_calls', 'organization_id', 'outbound_calls has materialized organization_id');
 SELECT has_column('public', 'webhook_inbox', 'organization_id', 'webhook_inbox has materialized organization_id');
-SELECT col_not_null('public', 'outbound_calls', 'organization_id', 'outbound_calls organization_id is required');
-SELECT col_not_null('public', 'webhook_inbox', 'organization_id', 'webhook_inbox organization_id is required');
+SELECT ok(
+  (SELECT is_nullable = 'YES'
+   FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name = 'outbound_calls'
+     AND column_name = 'organization_id'),
+  'outbound_calls organization_id remains nullable for additive rollout'
+);
+SELECT ok(
+  (SELECT is_nullable = 'YES'
+   FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name = 'webhook_inbox'
+     AND column_name = 'organization_id'),
+  'webhook_inbox organization_id remains nullable for additive rollout'
+);
 SELECT has_index('public', 'outbound_calls', 'outbound_calls_tenant_queue_idx', 'outbound queue tenant index exists');
 SELECT has_index('public', 'webhook_inbox', 'webhook_inbox_tenant_queue_idx', 'webhook queue tenant index exists');
 SELECT ok(
@@ -121,22 +133,22 @@ END;
 $$;
 
 SELECT ok(
-  EXISTS (
+  NOT EXISTS (
     SELECT 1
     FROM pg_constraint
     WHERE conrelid = 'public.outbound_calls'::regclass
       AND conname = 'outbound_calls_organization_fk'
   ),
-  'outbound queue has an organization foreign key'
+  'outbound queue migration does not add a foreign key constraint'
 );
 SELECT ok(
-  EXISTS (
+  NOT EXISTS (
     SELECT 1
     FROM pg_constraint
     WHERE conrelid = 'public.webhook_inbox'::regclass
       AND conname = 'webhook_inbox_organization_fk'
   ),
-  'webhook queue has an organization foreign key'
+  'webhook queue migration does not add a foreign key constraint'
 );
 SELECT * FROM finish();
 ROLLBACK;

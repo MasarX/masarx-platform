@@ -14,7 +14,9 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
     expect(sql).toContain('UPDATE public.outbound_calls\nSET organization_id = organization_id');
     expect(sql).toContain('UPDATE public.webhook_inbox\nSET organization_id = organization_id');
-    expect(sql).toContain('ALTER COLUMN organization_id SET NOT NULL');
+    expect(sql).not.toMatch(/ALTER COLUMN\s+organization_id\s+SET\s+NOT NULL/i);
+    expect(sql).not.toMatch(/ADD\s+CONSTRAINT\s+.*FOREIGN KEY/i);
+    expect(sql).not.toContain('REFERENCES public.organizations(id)');
   });
 
   test('derives tenant scope from authoritative relationships and rejects ambiguity', () => {
@@ -39,10 +41,18 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain('(organization_id, processing_status, created_at, id)');
   });
 
-  test('adds foreign keys so unknown tenant IDs fail closed at the database boundary', () => {
-    expect(sql).toContain("conname = 'outbound_calls_organization_fk'");
-    expect(sql).toContain("conname = 'webhook_inbox_organization_fk'");
-    expect(sql).toMatch(/outbound_calls[\s\S]*REFERENCES public\.organizations\(id\) ON DELETE CASCADE/);
-    expect(sql).toMatch(/webhook_inbox[\s\S]*REFERENCES public\.organizations\(id\) ON DELETE CASCADE/);
+  test('keeps tenant materialization additive and limits trigger execution to service_role', () => {
+    expect(sql).toContain(
+      'REVOKE ALL ON FUNCTION public.materialize_outbound_call_organization_v1() FROM PUBLIC, anon, authenticated;',
+    );
+    expect(sql).toContain(
+      'GRANT EXECUTE ON FUNCTION public.materialize_outbound_call_organization_v1() TO service_role;',
+    );
+    expect(sql).toContain(
+      'REVOKE ALL ON FUNCTION public.materialize_webhook_inbox_organization_v1() FROM PUBLIC, anon, authenticated;',
+    );
+    expect(sql).toContain(
+      'GRANT EXECUTE ON FUNCTION public.materialize_webhook_inbox_organization_v1() TO service_role;',
+    );
   });
 });
