@@ -43,6 +43,25 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
     );
   });
 
+  test("keeps the gateway wrapper contract and closed execute boundary", () => {
+    const replacementStart = migration.indexOf(
+      "CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_v1(",
+    );
+    const replacement = migration.slice(replacementStart);
+
+    expect(replacement).toContain("RETURNS JSONB");
+    expect(replacement).toContain("SECURITY DEFINER");
+    expect(replacement).toContain(
+      "public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body)",
+    );
+    expect(replacement).toContain(
+      "REVOKE ALL ON FUNCTION public.client_api_gateway_intake_v1(TEXT, TEXT, TEXT, JSONB, JSONB)",
+    );
+    expect(replacement).toContain(
+      "REVOKE ALL ON FUNCTION public.client_api_gateway_intake_without_idempotency_v1(TEXT, TEXT, TEXT, JSONB, JSONB)",
+    );
+  });
+
   test("uses the tenant and API-key scoped composite ledger key", () => {
     expect(migration).toContain("CREATE TABLE public.client_api_idempotency_ledger");
     expect(migration).toContain("PRIMARY KEY (organization_id, api_key_id, method, path, idempotency_key)");
