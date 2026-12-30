@@ -31,7 +31,7 @@ BEGIN
   END IF;
   IF jsonb_typeof(p_value) <> 'object' THEN RETURN p_value; END IF;
   FOR v_key, v_value IN SELECT key, value FROM jsonb_each(p_value) LOOP
-    IF lower(v_key) ~ '(token|secret|signature|hmac|password|credential|api[_-]?key|private[_-]?key|authorization|cookie)' THEN
+    IF lower(v_key) ~ '(token|secret|signature|hmac|password|credential|api[_-]?key|private[_-]?key|authorization|cookie|idempotency[_-]?key)' THEN
       v_result := v_result || jsonb_build_object(v_key, '[redacted]');
     ELSE
       v_result := v_result || jsonb_build_object(v_key, public.client_delivery_redact_json_v1(v_value));
@@ -93,11 +93,27 @@ AS
 WITH outbound AS (
   SELECT oc.id AS delivery_id, 'outbound'::text AS direction, o.organization_id, o.client_id,
     oc.method AS request_method,
-    regexp_replace(
+    public.redact_sensitive_url(
       COALESCE(oc.url, ''),
-      '([?&](?:api[_-]?key|access[_-]?token|auth(?:orization)?|credential|key|password|passwd|pwd|secret|signature|token)=)[^&#]*',
-      '\1[redacted]',
-      'gi'
+      '{"query":{"protected":[
+        {"name":"api-key","case_sensitive":false},
+        {"name":"api_key","case_sensitive":false},
+        {"name":"access-token","case_sensitive":false},
+        {"name":"access_token","case_sensitive":false},
+        {"name":"auth","case_sensitive":false},
+        {"name":"authorization","case_sensitive":false},
+        {"name":"credential","case_sensitive":false},
+        {"name":"key","case_sensitive":false},
+        {"name":"password","case_sensitive":false},
+        {"name":"passwd","case_sensitive":false},
+        {"name":"pwd","case_sensitive":false},
+        {"name":"secret","case_sensitive":false},
+        {"name":"signature","case_sensitive":false},
+        {"name":"token","case_sensitive":false},
+        {"name":"client_secret","case_sensitive":false},
+        {"name":"x-api-key","case_sensitive":false}
+      ]}}'::jsonb,
+      FALSE
     ) AS request_url,
     (SELECT COALESCE(jsonb_object_agg(k, public.client_delivery_redact_json_v1(v)), '{}'::jsonb)
        FROM jsonb_each(COALESCE(oc.headers, '{}'::jsonb)) h(k,v)
@@ -426,6 +442,16 @@ CREATE OR REPLACE FUNCTION api.client_delivery_replay_enqueue_v1(p_args jsonb) R
 CREATE OR REPLACE FUNCTION api.ui_get_client_delivery_replay_job_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.ui_get_client_delivery_replay_job_v1(COALESCE(p_args, '{}'::jsonb)); $$;
 REVOKE ALL ON FUNCTION api.ui_get_client_delivery_detail_v1(jsonb), api.client_delivery_replay_enqueue_v1(jsonb), api.ui_get_client_delivery_replay_job_v1(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.ui_get_client_delivery_detail_v1(jsonb), api.client_delivery_replay_enqueue_v1(jsonb), api.ui_get_client_delivery_replay_job_v1(jsonb) TO authenticated, service_role;
+
+INSERT INTO public.audit_redaction_rules AS target (table_schema, table_name, mode, columns, redaction_token)
+VALUES ('public', 'client_delivery_replay_jobs', 'denylist', ARRAY['idempotency_key']::text[], '[REDACTED]')
+ON CONFLICT (table_schema, table_name) DO UPDATE
+SET mode = 'denylist',
+    columns = ARRAY(
+      SELECT DISTINCT column_name
+      FROM unnest(COALESCE(target.columns, '{}'::text[]) || ARRAY['idempotency_key']::text[]) AS columns_to_keep(column_name)
+    ),
+    redaction_token = '[REDACTED]';
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'client_delivery_replay_jobs', TRUE, FALSE, TRUE, 'Bounded client-scoped delivery replay job ledger.'),
