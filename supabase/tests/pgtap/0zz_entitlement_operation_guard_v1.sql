@@ -34,6 +34,26 @@ SELECT is(
   'suspended',
   'suspended billing resolves to a read-only state'
 );
+SELECT is(
+  public.ui_entitlement_state_v1('{"subscription":{"status":"canceled"},"usage":[]}', 'active'),
+  'unknown',
+  'unknown subscription states fail closed'
+);
+SELECT is(
+  public.ui_entitlement_state_v1('{"subscription":null,"usage":[]}', 'active'),
+  'unknown',
+  'missing subscription state fails closed'
+);
+SELECT is(
+  public.ui_entitlement_state_v1(NULL, NULL),
+  'unknown',
+  'missing entitlement summary and billing state fail closed'
+);
+SELECT is(
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":true}]}', 'active'),
+  'unknown',
+  'malformed usage rows fail closed'
+);
 
 SELECT ok(
   to_regprocedure('public.assert_tenant_entitlement_operation_v1(uuid,text)') IS NOT NULL
@@ -78,6 +98,21 @@ SELECT throws_ok(
 SELECT lives_ok(
   $$SELECT public.assert_tenant_entitlement_operation_v1((SELECT organization_id FROM entitlement_fixture), 'billing')$$,
   'suspended tenants retain billing recovery operations'
+);
+RESET ROLE;
+UPDATE organizations SET billing_status = 'active'
+ WHERE id = (SELECT organization_id FROM entitlement_fixture);
+DELETE FROM saas_subscriptions
+ WHERE organization_id = (SELECT organization_id FROM entitlement_fixture);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(
+  $$SELECT public.assert_tenant_entitlement_operation_v1((SELECT organization_id FROM entitlement_fixture), 'write')$$,
+  '42501', NULL,
+  'tenants without a subscription cannot execute operational writes'
+);
+SELECT lives_ok(
+  $$SELECT public.assert_tenant_entitlement_operation_v1((SELECT organization_id FROM entitlement_fixture), 'recovery')$$,
+  'tenants without a subscription retain recovery operations'
 );
 RESET ROLE;
 

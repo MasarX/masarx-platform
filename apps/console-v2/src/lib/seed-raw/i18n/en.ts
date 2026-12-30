@@ -268,6 +268,10 @@ export const en = {
         title: 'Your plan is suspended',
         body: 'The console is read-only until billing is restored.',
       },
+      unknown: {
+        title: 'Plan status is unavailable',
+        body: 'The console is read-only until plan access can be verified.',
+      },
       recovery: 'Review billing',
     },
   },

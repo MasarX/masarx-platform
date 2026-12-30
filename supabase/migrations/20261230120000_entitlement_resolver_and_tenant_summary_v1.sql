@@ -6,16 +6,30 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 CREATE FUNCTION public.ui_entitlement_state_v1(p_summary jsonb, p_billing_status text)
 RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $function$
   SELECT CASE
-    WHEN lower(coalesce(p_billing_status, '')) = 'suspended'
-      OR lower(coalesce(p_summary #>> '{subscription,status}', '')) = 'suspended' THEN 'suspended'
-    WHEN lower(coalesce(p_summary #>> '{subscription,status}', '')) = 'past_due' THEN 'past_due'
-    WHEN lower(coalesce(p_billing_status, '')) = 'trial'
-      OR lower(coalesce(p_summary #>> '{subscription,status}', '')) = 'trialing' THEN 'trial'
+    WHEN p_summary IS NULL OR jsonb_typeof(p_summary) <> 'object'
+      OR jsonb_typeof(p_summary->'subscription') <> 'object'
+      OR nullif(lower(trim(p_summary #>> '{subscription,status}')), '') IS NULL
+      OR nullif(lower(trim(p_billing_status)), '') IS NULL
+      OR (p_summary ? 'usage' AND jsonb_typeof(p_summary->'usage') <> 'array')
+      OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(coalesce(p_summary->'usage', '[]'::jsonb)) item
+        WHERE jsonb_typeof(item) <> 'object'
+          OR jsonb_typeof(item->'within_plan') <> 'boolean'
+          OR jsonb_typeof(item->'enforced') <> 'boolean'
+      ) THEN 'unknown'
+    WHEN nullif(lower(trim(p_billing_status)), '') NOT IN ('active', 'trial', 'suspended')
+      OR nullif(lower(trim(p_summary #>> '{subscription,status}')), '')
+        NOT IN ('active', 'trialing', 'past_due', 'suspended') THEN 'unknown'
+    WHEN lower(trim(p_billing_status)) = 'suspended'
+      OR lower(trim(p_summary #>> '{subscription,status}')) = 'suspended' THEN 'suspended'
+    WHEN lower(trim(p_summary #>> '{subscription,status}')) = 'past_due' THEN 'past_due'
+    WHEN lower(trim(p_billing_status)) = 'trial'
+      OR lower(trim(p_summary #>> '{subscription,status}')) = 'trialing' THEN 'trial'
     WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p_summary->'usage', '[]'::jsonb)) item
-      WHERE coalesce((item->>'within_plan')::boolean, true) = false
-        AND coalesce((item->>'enforced')::boolean, false) = true) THEN 'hard_limit'
+      WHERE (item->>'within_plan')::boolean = false
+        AND (item->>'enforced')::boolean = true) THEN 'hard_limit'
     WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p_summary->'usage', '[]'::jsonb)) item
-      WHERE coalesce((item->>'within_plan')::boolean, true) = false) THEN 'soft_limit'
+      WHERE (item->>'within_plan')::boolean = false) THEN 'soft_limit'
     ELSE 'healthy'
   END;
 $function$;

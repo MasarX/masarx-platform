@@ -29,10 +29,36 @@ describe("resolveEntitlementState", () => {
     expect(isEntitlementOperationAllowed(state, "write")).toBe(allowed);
   });
 
-  it.each(["read", "billing", "recovery"] as const)(
-    "keeps %s available in a suspended tenant",
-    (operation) => {
-      expect(isEntitlementOperationAllowed("suspended", operation)).toBe(true);
+  it.each([
+    [{}, "unknown"],
+    [null, "unknown"],
+    [undefined, "unknown"],
+    [{ subscription_status: null }, "unknown"],
+    [{ subscription_status: "canceled" }, "unknown"],
+    [
+      { subscription_status: "active", usage: [{ within_plan: true }] },
+      "unknown",
+    ],
+  ] as const)("resolves %j to fail-closed %s", (input, expected) => {
+    expect(resolveEntitlementState(input)).toBe(expected);
+  });
+
+  it.each([undefined, null, "", "canceled", "UNKNOWN"] as const)(
+    "blocks writes for missing or unknown state %j",
+    (state) => {
+      expect(isEntitlementOperationAllowed(state, "write")).toBe(false);
+      expect(() => assertEntitlementOperationAllowed(state, "write")).toThrow(
+        "Tenant operations are read-only until billing is restored.",
+      );
+    },
+  );
+
+  it.each([undefined, null, "unknown", "suspended"] as const)(
+    "keeps read, billing, and recovery available for %j",
+    (state) => {
+      for (const operation of ["read", "billing", "recovery"] as const) {
+        expect(isEntitlementOperationAllowed(state, operation)).toBe(true);
+      }
     },
   );
 

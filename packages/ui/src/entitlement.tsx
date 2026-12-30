@@ -9,6 +9,7 @@ const DEFAULT_TITLES: Record<EntitlementState, string> = {
   trial: "Your trial is active",
   past_due: "Payment is past due",
   suspended: "Your plan is suspended",
+  unknown: "Plan status is unavailable",
 };
 export type EntitlementCopy = Partial<
   Record<EntitlementState, { title: string; body: string }>
@@ -25,16 +26,17 @@ export function EntitlementBanner({
   recoveryLabel?: string;
   onRecovery?: () => void;
 }) {
-  const text = copy?.[summary.state] ?? {
-    title: DEFAULT_TITLES[summary.state],
+  const state = displayEntitlementState(summary.state);
+  const text = copy?.[state] ?? {
+    title: DEFAULT_TITLES[state],
     body: "Review your plan and usage to continue.",
   };
   return (
     <section
-      className={`entitlement-banner entitlement-banner--${summary.state}`}
-      role={summary.state === "healthy" ? undefined : "status"}
-      aria-live={summary.state === "healthy" ? undefined : "polite"}
-      data-entitlement-state={summary.state}
+      className={`entitlement-banner entitlement-banner--${state}`}
+      role={state === "healthy" ? undefined : "status"}
+      aria-live={state === "healthy" ? undefined : "polite"}
+      data-entitlement-state={state}
     >
       <div>
         <strong>{text.title}</strong>
@@ -69,7 +71,7 @@ export function ReadOnlyGate({
   return (
     <div
       className="entitlement-read-only"
-      data-entitlement-state={summary.state}
+      data-entitlement-state={displayEntitlementState(summary.state)}
       role="region"
       aria-label={textFor(summary, copy).title}
     >
@@ -101,10 +103,26 @@ function textFor(
   summary: Pick<EntitlementSummary, "state" | "recovery_href">,
   copy?: EntitlementCopy,
 ) {
+  const state = displayEntitlementState(summary.state);
   return (
-    copy?.[summary.state] ?? {
-      title: DEFAULT_TITLES[summary.state],
+    copy?.[state] ?? {
+      title: DEFAULT_TITLES[state],
       body: "Review your plan and usage to continue.",
     }
   );
+}
+
+function displayEntitlementState(value: unknown): EntitlementState {
+  if (
+    value === "healthy" ||
+    value === "soft_limit" ||
+    value === "hard_limit" ||
+    value === "trial" ||
+    value === "past_due" ||
+    value === "suspended" ||
+    value === "unknown"
+  ) {
+    return value;
+  }
+  return "unknown";
 }

@@ -272,7 +272,7 @@ export function seedBillingCall(rpc: string, args: Record<string, unknown>): unk
           }
         : {
             organization_id: 'org-demo',
-            state: 'healthy',
+            state: 'unknown',
             recovery_href: '/portal/billing',
             subscription_status: null,
             plan_key: null,
