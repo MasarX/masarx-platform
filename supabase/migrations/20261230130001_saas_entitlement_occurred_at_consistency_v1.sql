@@ -208,7 +208,7 @@ AS $function$
   SELECT public.saas_operation_entitlement_v1($1, $2, $3, $4, now());
 $function$;
 
-CREATE OR REPLACE FUNCTION public.assert_saas_operation_entitlement_at_v1(
+CREATE OR REPLACE FUNCTION public.assert_saas_operation_entitlement_v1(
   p_organization_id UUID,
   p_operation_key TEXT,
   p_quantity NUMERIC,
@@ -295,7 +295,7 @@ BEGIN
     RETURN;
   END IF;
 
-  PERFORM public.assert_saas_operation_entitlement_at_v1(
+  PERFORM public.assert_saas_operation_entitlement_v1(
     v_org_id, v_metric_key, v_quantity, v_occurred_at);
 
   v_partition_base := public.generate_partition_name_range_monthly('usage_events', v_occurred_at);
@@ -330,7 +330,7 @@ DECLARE
   v_time TIMESTAMPTZ := COALESCE(NEW.created_at, now());
   v_idempotency TEXT := format('billing:%s:%s', v_operation, v_subject);
 BEGIN
-  PERFORM public.assert_saas_operation_entitlement_at_v1(NEW.organization_id, v_operation, 1, v_time);
+  PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, v_operation, 1, v_time);
   PERFORM public.record_usage_event_v1(jsonb_build_object(
     'organization_id', NEW.organization_id, 'metric_key', v_operation, 'quantity', 1, 'unit', 'count',
     'subject_type', TG_TABLE_NAME, 'subject_id', v_subject, 'actor_user_id', NULL,
@@ -345,7 +345,7 @@ CREATE OR REPLACE FUNCTION public.saas_guard_task_completed_before_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 BEGIN
   IF NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed' THEN
-    PERFORM public.assert_saas_operation_entitlement_at_v1(
+    PERFORM public.assert_saas_operation_entitlement_v1(
       NEW.organization_id, 'tasks.completed', 1, COALESCE(NEW.completed_at, now()));
   END IF;
   RETURN NEW;
@@ -356,7 +356,7 @@ CREATE OR REPLACE FUNCTION public.saas_guard_route_optimized_before_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 BEGIN
   IF NEW.status = 'solved' AND OLD.status IS DISTINCT FROM 'solved' THEN
-    PERFORM public.assert_saas_operation_entitlement_at_v1(
+    PERFORM public.assert_saas_operation_entitlement_v1(
       NEW.organization_id, 'routes.optimized', 1, COALESCE(NEW.solved_at, now()));
   END IF;
   RETURN NEW;
@@ -367,7 +367,7 @@ CREATE OR REPLACE FUNCTION public.saas_guard_route_optimized_insert_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 BEGIN
   IF NEW.status = 'solved' THEN
-    PERFORM public.assert_saas_operation_entitlement_at_v1(
+    PERFORM public.assert_saas_operation_entitlement_v1(
       NEW.organization_id, 'routes.optimized', 1, COALESCE(NEW.solved_at, now()));
   END IF;
   RETURN NEW;
@@ -378,7 +378,7 @@ REVOKE ALL ON FUNCTION public.check_plan_entitlement_v1(UUID, TEXT, NUMERIC, TIM
   FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_operation_entitlement_v1(UUID, TEXT, NUMERIC, TEXT, TIMESTAMPTZ)
   FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.assert_saas_operation_entitlement_at_v1(UUID, TEXT, NUMERIC, TIMESTAMPTZ)
+REVOKE ALL ON FUNCTION public.assert_saas_operation_entitlement_v1(UUID, TEXT, NUMERIC, TIMESTAMPTZ)
   FROM PUBLIC, anon, authenticated, service_role;
 
 COMMIT;

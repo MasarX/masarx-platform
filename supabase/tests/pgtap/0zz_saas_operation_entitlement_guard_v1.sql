@@ -66,7 +66,7 @@ SELECT ok(
   AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
-  AND NOT has_function_privilege('service_role', 'public.assert_saas_operation_entitlement_at_v1(uuid,text,numeric,timestamptz)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric,timestamptz)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.record_usage_event_v1(jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.record_usage_event_v1(jsonb)', 'EXECUTE'),
   'SECURITY DEFINER billing helpers keep the service-only execute boundary');
@@ -88,7 +88,7 @@ SELECT ok(position('pg_advisory_xact_lock' IN pg_get_functiondef(
 SELECT ok(position('assert_saas_operation_entitlement_post_meter_v1' IN pg_get_functiondef(
   'public.saas_meter_shipments_v1()'::regprocedure)) > 0,
   'shipment trigger uses the explicit post-meter validation phase');
-SELECT ok(position('assert_saas_operation_entitlement_at_v1' IN pg_get_functiondef(
+SELECT ok(position('assert_saas_operation_entitlement_v1' IN pg_get_functiondef(
   'public.record_usage_event_v1(jsonb)'::regprocedure)) > 0,
   'usage events check entitlements at their occurred_at instant');
 SELECT is(public.saas_operation_entitlement_v1(
