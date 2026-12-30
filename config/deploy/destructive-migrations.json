@@ -86,5 +86,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:30:00Z",
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
+  },
+  {
+    "file": "20261230100001_tenant_user_invite_seat_reservation_v1.sql",
+    "sha256": "2f42cce0a79211e7d7881deca7cb9bfc7b040c5d7655f6a74012fe46c10153e7",
+    "issue": 3000,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-30T03:20:24Z",
+    "reason": "Creates a service-only tenant invite seat reservation table and security-definer lifecycle functions with restrictive grants. No existing table, column, or row is dropped."
   }
 ]
