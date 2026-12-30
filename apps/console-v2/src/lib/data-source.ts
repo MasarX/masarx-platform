@@ -5512,6 +5512,15 @@ const buildSeedResourceMap = (): ResourceMap => ({
   drivers: _projectDriverPickers(),
   vehicles: seed.vehicles,
   organizations: seed.organizations,
+  hierarchy_nodes: ((seed.organizations ?? []) as Array<Record<string, unknown>>).map((organization) => ({
+    id: `hierarchy-${String(organization.id)}`,
+    organization_id: organization.id,
+    node_type: 'org',
+    node_key: String(organization.slug ?? organization.id),
+    label_en: String(organization.name ?? organization.id),
+    label_ar: String(organization.name ?? organization.id),
+    is_active: true,
+  })),
   user_devices: seed.user_devices,
   // W39 PLATFORM closure — paired projection view
   // public.v_user_device_summary (read-only; SSOT remains user_devices).

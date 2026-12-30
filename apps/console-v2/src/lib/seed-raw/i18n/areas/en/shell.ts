@@ -104,6 +104,7 @@ const messages = {
       searchPlaceholder: 'Name or organization ID',
       loading: 'Loading organizations…',
       none: 'No organizations available.',
+      hierarchyError: 'Hierarchy scopes could not be loaded.',
       noMatch: 'No tenants match this search.',
     },
     userMenu: {

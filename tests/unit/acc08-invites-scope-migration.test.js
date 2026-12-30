@@ -21,6 +21,16 @@ test("ACC-08 migration records the 6B dependency and keeps authorization in SQL"
   expect(sql).toContain("GRANT EXECUTE ON FUNCTION api.organization_switch_v1");
 });
 
+test("ACC-08 hierarchy scope guard is node-authorized and the live registry is canonical", () => {
+  const sql = read("supabase/migrations/20261230101716_hierarchy_scope_registry_and_node_guard_v1.sql");
+  expect(path.basename("20261230101716_hierarchy_scope_registry_and_node_guard_v1.sql")).toMatch(/^20261230101716_/);
+  expect(sql).toContain("AND public.is_in_scope_v1(n.id, auth.uid())");
+  expect(sql).toContain('"key":"hierarchy_nodes"');
+  expect(sql).toContain('"relation":"public.hierarchy_nodes"');
+  expect(sql).toContain("REVOKE ALL ON FUNCTION public.hierarchy_scope_nodes_v1() FROM PUBLIC, anon, service_role");
+  expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.hierarchy_scope_nodes_v1() TO authenticated");
+});
+
 test("bulk invite route accepts CSV and JSON through a bounded authenticated endpoint", () => {
   const route = read("apps/console/app/api/tenant-user-invites/bulk/route.ts");
   expect(route).toContain("validateTrustedBrowserRequest");

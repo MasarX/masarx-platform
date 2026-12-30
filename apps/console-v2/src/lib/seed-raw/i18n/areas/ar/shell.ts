@@ -103,6 +103,7 @@ const messages: CatalogShape<typeof English> = {
       searchPlaceholder: 'الاسم أو معرّف المؤسسة',
       loading: 'جارٍ تحميل المؤسسات…',
       none: 'لا توجد مؤسسات متاحة.',
+      hierarchyError: 'تعذّر تحميل نطاقات التسلسل الهرمي.',
       noMatch: 'لا يوجد مستأجر يطابق هذا البحث.',
     },
     userMenu: {

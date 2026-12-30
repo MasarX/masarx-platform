@@ -6,15 +6,13 @@
 // `current_user_org_id()` is RLS-enforced server-side. Portal users
 // (client/sender) never reach the shell at all (see `AppGuard`).
 //
-// DATA: organizations come from the canonical reads contract via
-// `useResourceList<OrganizationRow>('organizations')` so the production swap
-// is `supabase.rpc('ui_list_resource_v1', { p_resource: 'organizations' })`
-// without touching this component. The seed file ships at least 2 orgs
-// (`org_rashed` Rashed Logistics + `org_swift` Swift Express KSA) so the
-// picker has meaningful entries in the demo.
+// DATA: hierarchy nodes come from the canonical reads contract via
+// `useCompleteResourceList<HierarchyNodeRow>('hierarchy_nodes')`. The live
+// registry entry is backed by RLS and keeps the picker from silently falling
+// back to organization rows when hierarchy data is unavailable.
 //
-// SELECTION: writes the chosen tenant into the legacy UI `Scope` ladder via
-// `switchScope({ tenant })`. The user's own `access_scope_type` stays
+// SELECTION: writes the chosen tenant and deterministic hierarchy cache key
+// into the legacy UI `Scope` ladder via `switchScope({ tenant })`. The user's own `access_scope_type` stays
 // `platform` — only the *active* lens changes. This mirrors how a real
 // platform admin browsing one tenant's data still has cross-tenant RLS reach.
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -103,11 +101,6 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
     { sort: { key: 'label_en', dir: 'asc' } },
     { enabled: platform },
   );
-  const orgsQuery = useCompleteResourceList<OrganizationRow>(
-    'organizations',
-    { sort: { key: 'name', dir: 'asc' } },
-    { enabled: platform },
-  );
   const [search, setSearch] = useState('');
 
   const handlePick = useCallback(
@@ -119,19 +112,27 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
       const organizationId = isOrg ? entry.id : entry.organization_id;
       const label = isOrg ? entry.name : (locale === 'ar' ? entry.label_ar : entry.label_en);
       if (!organizationId) return;
-      switchScope({ tenant: { id: organizationId, label, rank: 2 } });
+      switchScope({
+        tenant: {
+          id: organizationId,
+          label,
+          rank: 2,
+          scopeKey: isOrg || entry.node_type === 'org'
+            ? `organization:${organizationId}`
+            : `hierarchy:${entry.id}`,
+        },
+      });
       setOpen(false);
       btnRef.current?.focus();
     },
     [locale, switchScope],
   );
 
-  const activeId = scope?.tenant?.id ?? null;
+  const activeScopeKey = scope?.tenant?.scopeKey ?? (scope?.tenant?.id ? `organization:${scope.tenant.id}` : null);
   const activeLabel = scope?.tenant?.label ?? '—';
   const reach = subLabel ?? t('shell.tenantPicker.platform');
-  const orgs = useMemo(() => orgsQuery.data?.rows ?? [], [orgsQuery.data?.rows]);
   const hierarchyNodes = useMemo(() => (hierarchyQuery.data?.rows ?? []).filter((node) => node.is_active !== false), [hierarchyQuery.data?.rows]);
-  const entries = useMemo<Array<OrganizationRow | HierarchyNodeRow>>(() => hierarchyNodes.length ? hierarchyNodes : orgs, [hierarchyNodes, orgs]);
+  const entries = useMemo<Array<OrganizationRow | HierarchyNodeRow>>(() => hierarchyNodes, [hierarchyNodes]);
   const filteredOrgs = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (!needle) return entries;
@@ -190,8 +191,10 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
             onChange={(event) => setSearch(event.target.value)}
           />
           <ul className="tenant-picker__list">
-            {orgsQuery.isLoading || hierarchyQuery.isLoading ? (
+            {hierarchyQuery.isLoading ? (
               <li className="tenant-picker__empty">{t('shell.tenantPicker.loading')}</li>
+            ) : hierarchyQuery.isError ? (
+              <li className="tenant-picker__empty">{t('shell.tenantPicker.hierarchyError')}</li>
             ) : entries.length === 0 ? (
               <li className="tenant-picker__empty">{t('shell.tenantPicker.none')}</li>
             ) : filteredOrgs.length === 0 ? (
@@ -201,7 +204,10 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
                 const isOrg = isOrganizationEntry(entry);
                 const label = isOrg ? entry.name : (locale === 'ar' ? entry.label_ar : entry.label_en);
                 const organizationId = isOrg ? entry.id : entry.organization_id;
-                const isActive = organizationId === activeId;
+                const entryScopeKey = isOrg || entry.node_type === 'org'
+                  ? `organization:${organizationId}`
+                  : `hierarchy:${entry.id}`;
+                const isActive = entryScopeKey === activeScopeKey;
                 const depth = !isOrg && typeof entry.depth === 'number' ? entry.depth : 0;
                 return (
                   <li key={entry.id} role="presentation">

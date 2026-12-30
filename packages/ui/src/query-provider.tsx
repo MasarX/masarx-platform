@@ -14,8 +14,8 @@ type QueryProviderProps = {
 };
 
 /**
- * One cache per person and organization. When either changes the pages below start again with an
- * empty cache, so nobody sees rows read for someone else in the same browser tab.
+ * One cache per person, organization, and effective hierarchy scope. When one changes the pages
+ * below start again with an empty cache, so nobody sees rows read for another scope in the same tab.
  */
 export function QueryProvider({
   children,

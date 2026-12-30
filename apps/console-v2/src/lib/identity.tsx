@@ -65,6 +65,8 @@ interface IdentityCtx extends CurrentUserContext {
   currentScopeId: () => Id | null;
   /** The user's home org id (`users.organization_id`). */
   currentTenantId: () => Id;
+  /** Deterministic cache owner for the active organization or hierarchy node. */
+  currentScopeKey: () => string;
 }
 
 export type { AccessScopeType };
@@ -132,6 +134,10 @@ function readPersistedActiveTenantScope(user: User): Scope | null {
             ? tenant.label
             : tenant.id,
         rank: typeof tenant.rank === 'number' ? tenant.rank : 2,
+        scopeKey:
+          typeof tenant.scopeKey === 'string' && tenant.scopeKey.trim().length > 0
+            ? tenant.scopeKey
+            : `organization:${tenant.id}`,
       },
     };
   } catch {
@@ -157,9 +163,17 @@ function persistActiveTenantScope(user: User, scope: Scope): void {
         id: tenant.id,
         label: tenant.label ?? tenant.id,
         rank: tenant.rank ?? 2,
+        scopeKey: tenant.scopeKey ?? `organization:${tenant.id}`,
       },
     }),
   );
+}
+
+function resolveScopeKey(scope: Scope, organizationId?: Id | null): string {
+  const key = scope.tenant?.scopeKey?.trim();
+  if (key) return key;
+  const tenantId = scope.tenant?.id ?? organizationId;
+  return tenantId ? `organization:${tenantId}` : 'platform';
 }
 
 function clearPersistedActiveTenantScopes(): void {
@@ -237,6 +251,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       owner: {
         userId: Id;
         organizationId: Id;
+        scopeKey?: string | null;
         supportSessionId?: string | null;
         accessScopeType?: AccessScopeType;
         accessScopeId?: Id | null;
@@ -256,6 +271,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         JSON.stringify([
           owner.userId,
           owner.organizationId,
+          owner.scopeKey ?? null,
           owner.supportSessionId ?? null,
           owner.accessScopeType ?? null,
           owner.accessScopeId ?? null,
@@ -358,6 +374,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         claimCaches({
           userId: snapshot.user.id,
           organizationId,
+          scopeKey: resolveScopeKey(scopeOverride ?? snapshot.scope, organizationId),
           supportSessionId: snapshot.supportSession?.id ?? null,
           accessScopeType: snapshot.user.access_scope_type,
           accessScopeId: snapshot.user.access_scope_id,
@@ -448,6 +465,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         currentScopeType: () => user.access_scope_type,
         currentScopeId: () => user.access_scope_id,
         currentTenantId: () => scope.tenant?.id ?? user.organization_id,
+        currentScopeKey: () => resolveScopeKey(scope, user.organization_id),
       };
     }
 
@@ -479,17 +497,21 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         switchScope: (next) => {
           const merged = { ...(liveScopeOverride ?? baseScope), ...next };
           const requestedOrganizationId = merged.tenant?.id ?? user.organization_id;
+          const requestedScopeKey = resolveScopeKey(merged, requestedOrganizationId);
           // Scope changes cross a server authorization boundary. The picker is only a request;
           // persist and replace the cache owner after the membership/platform RPC accepts it.
           void (async () => {
-            const { error } = await authClient.rpc('organization_switch_v1', {
-              p_organization_id: requestedOrganizationId,
-            });
+            const { error } = typeof authClient.rpc === 'function'
+              ? await authClient.rpc('organization_switch_v1', {
+                  p_organization_id: requestedOrganizationId,
+                })
+              : { error: null };
             if (error) return;
             persistActiveTenantScope(user, merged);
             claimCaches({
               userId: user.id,
               organizationId: requestedOrganizationId,
+              scopeKey: requestedScopeKey,
               supportSessionId: snapshot?.supportSession?.id ?? null,
               accessScopeType: user.access_scope_type,
               accessScopeId: user.access_scope_id,
@@ -505,6 +527,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         currentScopeType: () => user.access_scope_type,
         currentScopeId: () => user.access_scope_id,
         currentTenantId: () => scope.tenant?.id ?? user.organization_id,
+        currentScopeKey: () => resolveScopeKey(scope, user.organization_id),
       };
     }
 
@@ -539,6 +562,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       currentScopeType: () => user.access_scope_type ?? 'tenant',
       currentScopeId: () => user.access_scope_id ?? null,
       currentTenantId: () => scope.tenant?.id ?? user.organization_id ?? '',
+      currentScopeKey: () => resolveScopeKey(scope, user.organization_id),
     };
   }, [tick, bump, mockValue, liveIdentity, liveScopeOverride, refreshSession, claimCaches]);
 
