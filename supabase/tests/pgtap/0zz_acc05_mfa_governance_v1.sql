@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(33);
+SELECT plan(35);
 
 SELECT has_table('public', 'mfa_requirement_policies', 'tenant and role MFA policy rows exist');
 SELECT has_table('public', 'mfa_recovery_codes', 'recovery code inventory exists');
@@ -41,6 +41,21 @@ SELECT ok((SELECT prosecdef FROM pg_proc WHERE oid = 'public.mfa_consume_recover
 SELECT ok(NOT has_table_privilege('authenticated', 'public.mfa_recovery_codes', 'SELECT'), 'authenticated cannot read recovery hashes');
 SELECT ok(NOT has_table_privilege('anon', 'public.mfa_backup_factors', 'SELECT'), 'anonymous cannot read factor inventory');
 SELECT ok(EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'mfa_recovery_codes_hash_uq'), 'recovery hashes have a uniqueness guard');
+SELECT ok((SELECT bool_and(has_table_privilege('ui_rpc_executor', relation_name, 'SELECT'))
+  FROM (VALUES
+    ('public.mfa_requirement_policies'::text),
+    ('public.mfa_backup_factors'::text),
+    ('public.mfa_break_glass_requests'::text),
+    ('public.mfa_break_glass_approvals'::text)
+  ) AS relations(relation_name)), 'ui RPC executor has SELECT grants for every MFA read policy');
+SELECT is((SELECT count(*) FROM pg_policy
+  WHERE polrelid IN (
+    'public.mfa_requirement_policies'::regclass,
+    'public.mfa_backup_factors'::regclass,
+    'public.mfa_break_glass_requests'::regclass,
+    'public.mfa_break_glass_approvals'::regclass
+  ) AND polcmd = 'r' AND 'ui_rpc_executor'::regrole::oid = ANY(polroles)),
+  4::bigint, 'every MFA SELECT policy includes ui_rpc_executor');
 
 SELECT * FROM finish();
 ROLLBACK;
