@@ -127,6 +127,7 @@ export const ROUTE_ICONS = {
   '/platform/subscription': 'wallet',
   '/platform/plans': 'layers',
   '/platform/tenants': 'layers',
+  '/platform/exports': 'download',
   '/platform/account': 'database',
   '/platform/onboarding-readiness': 'check',
   '/platform/mobile-policy': 'shield',
