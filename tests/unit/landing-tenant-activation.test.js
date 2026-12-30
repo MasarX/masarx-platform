@@ -5,6 +5,8 @@
 const path = require('path');
 const { waitFor } = require('@testing-library/react');
 
+const technicalTerms = /\b(?:FieldOps|FastFleet|Webhooks?|SLA|SDK|JSON|XML|CSV|form-data|HTTP|3PL|ERP|OpenStreetMap|Overture Maps|EN)\b/g;
+
 const activationMarkup = () => '<section data-tenant-activation hidden aria-labelledby="tenant-title">'
   + '<h2 id="tenant-title" data-i18n="tenant_activation_title"></h2>'
   + '<span data-tenant-status-badge role="status"></span>'
@@ -44,6 +46,16 @@ describe('landing tenant activation funnel', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();
+  });
+
+  test('keeps every tenant activation Arabic copy string free of non-technical Latin text', () => {
+    loadLanding({ htmlLang: 'ar', fetchImpl: jest.fn() });
+    const arabicCopy = Object.entries(window.MASARX_LANDING.i18n)
+      .filter(([key, value]) => key.startsWith('tenant_') && typeof value?.ar === 'string')
+      .map(([key, value]) => ({ key, value: value.ar.replace(/\{[^}]+\}/g, '') }));
+
+    expect(arabicCopy.length).toBeGreaterThan(0);
+    expect(arabicCopy.filter(({ value }) => /\p{Script=Latin}/u.test(value.replace(technicalTerms, '')))).toEqual([]);
   });
 
   test('tracks pending status from the live endpoint and persists the scoped reference', async () => {
