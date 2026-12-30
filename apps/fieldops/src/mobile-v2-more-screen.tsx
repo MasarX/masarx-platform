@@ -35,6 +35,7 @@ import {
 } from "./mobile-v2-themes";
 import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
 import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
+import { resolveFxAvatarInitials } from "./mobile-v2-primitives-styles";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -205,7 +206,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
               titleLines={1}
               sub={`${isolateFieldOpsValue(props.userBadge, displayLocale)} · ${activeRoleLabel}`}
               onPress={onOpenProfile}
-              accessibilityLabel={`${t.openProfile}: ${props.userName}`}
+              accessibilityLabel={`${resolveFxAvatarInitials(props.userName)}${props.userName}${isolateFieldOpsValue(props.userBadge, displayLocale)} · ${activeRoleLabel}: ${t.openProfile}`}
               testID="mobile-v2-more-open-profile"
             />
           )}
