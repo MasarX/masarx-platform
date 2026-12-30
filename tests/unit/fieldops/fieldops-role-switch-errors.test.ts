@@ -236,13 +236,13 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
     const gateEnd = APP.indexOf(") : null}", gate);
     const gated = APP.slice(gate, gateEnd);
     for (const label of [
-      "Work: ",
-      "Pickup identity: ",
-      "Driver / vehicle: ",
-      "Throughput / minutes: ",
+      "{strings.app.diagnosticsWork}",
+      "{strings.app.pickupIdentity}",
+      "{strings.app.driverVehicle}",
+      "{strings.app.throughputMinutes}",
     ]) {
       expect(gated).toContain(label);
-      expect(APP.split(`>${label}`)).toHaveLength(2);
+      expect(APP.split(label)).toHaveLength(2);
     }
     // A partial failure replaces the ready summary; both sit above the gate, outside it.
     const status = APP.slice(

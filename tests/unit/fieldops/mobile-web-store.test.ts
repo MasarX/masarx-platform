@@ -163,7 +163,7 @@ describe("durable FieldOps web stores", () => {
     expect(app).toContain('await outboxStore.clear({ status: ["queued", "failed", "in_flight", "succeeded"] });');
     expect(app).toContain("clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear())");
     expect(app).toContain("outboxInitQuery.isError || cacheInitQuery.isError");
-    expect(app).toContain('if (Platform.OS === "web") return "Unavailable in the web app";');
+    expect(app).toContain('if (Platform.OS === "web") return strings.app.unavailableWebApp;');
     expect(app).toContain('queryKey: ["outbox", "init", offlineScopeKey]');
     expect(app).toContain("boundOfflineScope !== offlineScopeKey");
     expect(app).toContain("queryClient.removeQueries({ predicate })");

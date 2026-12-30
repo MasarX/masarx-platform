@@ -5945,7 +5945,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   ]}
                 >
                   <Text style={styles.routeStatusBadgeText}>
-                    {routeSummary?.status ?? strings.app.idle}
+                    {routeSummary?.status ?? strings.location.heartbeatIdle}
                   </Text>
                 </View>
               ) : null}

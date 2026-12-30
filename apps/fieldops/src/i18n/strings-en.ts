@@ -565,7 +565,6 @@ export const EN_STRINGS = {
     cancel: "Cancel",
     unavailable: "Unavailable",
     available: "Available",
-    idle: "idle",
     loading: "Loading",
     confirm: "Confirm",
     modules: "Modules",

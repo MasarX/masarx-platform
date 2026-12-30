@@ -577,7 +577,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     cancel: "إلغاء",
     unavailable: "غير متاح",
     available: "متاح",
-    idle: "خامل",
     loading: "جارٍ التحميل",
     confirm: "تأكيد",
     modules: "الوحدات",
