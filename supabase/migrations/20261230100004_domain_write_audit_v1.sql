@@ -24,6 +24,13 @@ DECLARE
   v_org UUID := p_organization_id;
   v_actor UUID := auth.uid();
 BEGIN
+  IF v_actor IS NULL AND public.request_role_is_service_v1() THEN
+    BEGIN
+      v_actor := NULLIF(p_metadata->>'actor_user_id', '')::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+      RAISE EXCEPTION 'Sensitive access audit actor is invalid' USING ERRCODE = '42501';
+    END;
+  END IF;
   IF p_action NOT IN ('security.sensitive_downloaded', 'security.sensitive_exported') THEN
     RAISE EXCEPTION 'Unsupported sensitive access audit action' USING ERRCODE = '22023';
   END IF;
@@ -36,9 +43,18 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'Sensitive access audit requires explicit tenant scope' USING ERRCODE = '42501';
   END IF;
-  IF v_actor IS NOT NULL AND NOT public.is_platform_user()
-     AND v_org IS DISTINCT FROM public.current_user_org_id() THEN
-    RAISE EXCEPTION 'Sensitive access audit belongs to another organization' USING ERRCODE = '42501';
+  IF v_actor IS NOT NULL THEN
+    IF auth.uid() IS NOT NULL AND NOT public.is_platform_user()
+       AND v_org IS DISTINCT FROM public.current_user_org_id() THEN
+      RAISE EXCEPTION 'Sensitive access audit belongs to another organization' USING ERRCODE = '42501';
+    ELSIF auth.uid() IS NULL AND public.request_role_is_service_v1()
+      AND NOT EXISTS (
+        SELECT 1 FROM public.users u
+        WHERE u.id = v_actor
+          AND (u.access_scope_type = 'platform' OR u.organization_id = v_org)
+      ) THEN
+      RAISE EXCEPTION 'Sensitive access audit actor belongs to another organization' USING ERRCODE = '42501';
+    END IF;
   END IF;
 
   RETURN public.audit_append_v1(
@@ -63,7 +79,7 @@ COMMENT ON FUNCTION public.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UU
 REVOKE ALL ON FUNCTION public.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)
-  TO authenticated, service_role;
+  TO service_role;
 
 CREATE OR REPLACE FUNCTION api.audit_sensitive_access_v1(
   p_action TEXT,
@@ -82,7 +98,7 @@ $function$;
 REVOKE ALL ON FUNCTION api.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION api.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)
-  TO authenticated, service_role;
+  TO service_role;
 
 -- Account exports are paged. Emit once at the first page so one export action has
 -- one durable audit event instead of one event per page.

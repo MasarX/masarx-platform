@@ -1,6 +1,6 @@
 import { withEdgeResponseContext } from "../_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
+import { canonicalStorageKey, decodeJwtPayload, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 
@@ -182,6 +182,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   if (!token) {
     return withCorsJson(401, { error: "Missing authorization token." }, corsHeaders);
   }
+  const tokenClaims = decodeJwtPayload(token);
+  const actorUserId = typeof tokenClaims?.sub === "string" ? tokenClaims.sub : "";
 
   let body: JsonRecord = {};
   if (req.method !== "GET") {
@@ -228,6 +230,11 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const serviceClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
+    global: { headers: {
+      "x-correlation-id": correlationId,
+      ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+      ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
+    } },
   });
 
   const emitDownloadAudit = async (
@@ -247,12 +254,18 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       });
       return false;
     }
-    const { error } = await userClient.rpc("audit_sensitive_access_v1", {
+    // The user RPCs above establish authorization and tenant scope. The audit sink is
+    // service-role-only, matching the append-only audit boundary used by other Edge code.
+    const { error } = await serviceClient.rpc("audit_sensitive_access_v1", {
       p_action: "security.sensitive_downloaded",
       p_resource_type: normalizedResourceType,
       p_resource_id: resourceId,
       p_organization_id: organizationId,
-      p_metadata: { ...metadata, correlation_id: correlationId },
+      p_metadata: {
+        ...metadata,
+        correlation_id: correlationId,
+        ...(actorUserId ? { actor_user_id: actorUserId } : {}),
+      },
     });
     if (error) {
       logStructured("error", "ui_resource_download.audit_failed", {

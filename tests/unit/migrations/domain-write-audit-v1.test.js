@@ -12,6 +12,7 @@ describe('AUD-04 domain write audit migration', () => {
     expect(sql).toContain('public.audit_append_v1');
     expect(sql).toContain("'correlation_id', public.current_correlation_id()");
     expect(sql).toContain('public.audit_scrub_v1');
+    expect(sql).toContain("NULLIF(p_metadata->>'actor_user_id', '')::uuid");
   });
 
   test('requires explicit tenant attribution for sensitive access events', () => {
@@ -45,8 +46,15 @@ describe('AUD-04 domain write audit migration', () => {
 
   test('keeps the pgTAP fixture transactional and complete', () => {
     const fixture = read(pgtapPath);
-    expect(fixture).toContain('SELECT plan(22)');
+    expect(fixture).toContain('SELECT plan(28)');
     expect(fixture.trim()).toMatch(/ROLLBACK;$/);
+  });
+
+  test('keeps the sensitive audit sink behind the service-role canonical boundary', () => {
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)\n  TO service_role;');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION api.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)\n  TO service_role;');
+    expect(sql).not.toContain('GRANT EXECUTE ON FUNCTION public.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)\n  TO authenticated, service_role;');
+    expect(sql).not.toContain('GRANT EXECUTE ON FUNCTION api.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)\n  TO authenticated, service_role;');
   });
 
   test('fails closed when the download edge cannot persist its audit event', () => {

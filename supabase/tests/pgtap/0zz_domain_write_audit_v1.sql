@@ -1,7 +1,7 @@
 -- pgTAP: AUD-04 domain mutation and sensitive-access audit boundaries.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(22);
+SELECT plan(28);
 
 SELECT ok(to_regprocedure('public.audit_domain_write_capture_v1()') IS NOT NULL,
   'domain write capture trigger function exists');
@@ -34,12 +34,27 @@ SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.contactless_p
 SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.route_stops'::regclass AND tgname = 'audit_domain_route_stop_pod'),
   'route-stop POD metadata trigger is installed');
 
-SELECT ok(has_function_privilege('authenticated', 'public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
-  'authenticated callers can emit governed sensitive access events');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
+  'authenticated callers cannot invoke the sensitive access sink directly');
+SELECT ok(NOT has_function_privilege('authenticated', 'api.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
+  'authenticated callers cannot invoke the API sensitive access sink directly');
+SELECT ok(has_function_privilege('service_role', 'public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
+  'service-role canonical callers can emit sensitive access events');
+SELECT ok(has_function_privilege('service_role', 'api.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
+  'service-role Edge callers can use the API sensitive access wrapper');
 SELECT ok(NOT has_function_privilege('anon', 'public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
   'anonymous callers cannot emit sensitive access events');
 SELECT ok(NOT has_function_privilege('anon', 'api.audit_sensitive_access_v1(text,text,text,jsonb,uuid)', 'EXECUTE'),
   'anonymous callers cannot use the API audit wrapper');
+
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(
+  $$SELECT public.audit_sensitive_access_v1('security.sensitive_downloaded', 'fixture', 'fixture', '{}'::jsonb, '00000000-0000-0000-0000-000000000001'::uuid)$$,
+  '42501', NULL, 'direct authenticated invocation of the public sink is denied');
+SELECT throws_ok(
+  $$SELECT api.audit_sensitive_access_v1('security.sensitive_downloaded', 'fixture', 'fixture', '{}'::jsonb, '00000000-0000-0000-0000-000000000001'::uuid)$$,
+  '42501', NULL, 'direct authenticated invocation of the API wrapper is denied');
+RESET ROLE;
 
 SELECT is((SELECT prosrc LIKE '%operations.shipment_status_overridden%' FROM pg_proc
   WHERE oid = 'public.audit_domain_write_capture_v1()'::regprocedure), true,
