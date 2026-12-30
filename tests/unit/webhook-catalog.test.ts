@@ -13,8 +13,23 @@ describe('webhook catalog circuit contract', () => {
   });
 
   test('a successful recovery probe closes the circuit and clears failures', () => {
-    expect(decideWebhookCircuit({ state: 'half_open', failureCount: 4, failureThreshold: 3 }, true)).toEqual({
+    expect(decideWebhookCircuit({
+      state: 'half_open', failureCount: 4, failureThreshold: 3,
+      probeInFlightAt: 90_000, recoveryProbeAfterSeconds: 30, nowMs: 100_000,
+    }, true)).toEqual({
       state: 'closed', failureCount: 0, shouldSend: true, transitioned: true,
+    });
+  });
+
+  test('late success cannot re-enable a disabled circuit or stale recovery probe', () => {
+    expect(decideWebhookCircuit({ state: 'disabled', failureCount: 4, failureThreshold: 3 }, true)).toEqual({
+      state: 'disabled', failureCount: 4, shouldSend: false, transitioned: false,
+    });
+    expect(decideWebhookCircuit({
+      state: 'half_open', failureCount: 4, failureThreshold: 3,
+      probeInFlightAt: 1_000, recoveryProbeAfterSeconds: 30, nowMs: 100_000,
+    }, true)).toEqual({
+      state: 'disabled', failureCount: 4, shouldSend: false, transitioned: true,
     });
   });
 

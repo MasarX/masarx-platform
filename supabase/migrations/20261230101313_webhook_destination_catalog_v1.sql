@@ -341,10 +341,26 @@ BEGIN
     IF v_auth_type IS NULL THEN
       RAISE EXCEPTION 'webhook_destination_auth_config_missing' USING ERRCODE = '42501';
     END IF;
-    v_auth_context := jsonb_build_object(
-      'auth_config_id', v_dest.auth_config_id,
-      'auth_type', v_auth_type
-    );
+    v_auth_context := jsonb_build_object('auth_config_id', v_dest.auth_config_id, 'auth_type', v_auth_type)
+      || CASE lower(v_auth_type)
+        WHEN 'api_key' THEN jsonb_build_object(
+          'mode', 'api_key_header', 'header', 'x-api-key', 'credential_key', 'api_key'
+        )
+        WHEN 'bearer_token' THEN jsonb_build_object(
+          'mode', 'bearer_token_header', 'header', 'authorization', 'scheme', 'Bearer', 'credential_key', 'token'
+        )
+        WHEN 'oauth2' THEN jsonb_build_object(
+          'mode', 'bearer_token_header', 'header', 'authorization', 'scheme', 'Bearer', 'credential_key', 'access_token'
+        )
+        WHEN 'basic_auth' THEN jsonb_build_object(
+          'mode', 'basic_auth_header', 'header', 'authorization', 'scheme', 'Basic',
+          'username_key', 'username', 'password_key', 'password'
+        )
+        ELSE NULL::jsonb
+      END;
+    IF v_auth_context->>'mode' IS NULL THEN
+      RAISE EXCEPTION 'webhook_destination_auth_type_unsupported' USING ERRCODE = '22023';
+    END IF;
   END IF;
   v_call := public.enqueue_detached_outbound_call_v1(jsonb_build_object(
     'call_type', 'client_webhook',
@@ -388,7 +404,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.record_webhook_delivery_result_v1(p_destination_id UUID, p_succeeded BOOLEAN, p_reason TEXT, p_idempotency_key TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_dest public.webhook_destinations; v_new_state TEXT; v_new_count INTEGER; v_reason TEXT := COALESCE(NULLIF(btrim(p_reason),''), CASE WHEN p_succeeded THEN 'delivery_succeeded' ELSE 'delivery_failed' END);
+DECLARE v_dest public.webhook_destinations; v_new_state TEXT; v_new_count INTEGER; v_reason TEXT := COALESCE(NULLIF(btrim(p_reason),''), CASE WHEN p_succeeded THEN 'delivery_succeeded' ELSE 'delivery_failed' END); v_probe_success BOOLEAN;
 BEGIN
   IF NOT public.request_role_is_service_v1() THEN PERFORM public.assert_capability_v1('webhooks.write'); END IF;
   IF NULLIF(btrim(p_idempotency_key),'') IS NULL THEN RAISE EXCEPTION 'webhook_delivery_idempotency_required' USING ERRCODE = '22023'; END IF;
@@ -396,9 +412,22 @@ BEGIN
   IF v_dest.id IS NULL THEN RAISE EXCEPTION 'webhook_destination_not_found' USING ERRCODE = '22023'; END IF;
   IF NOT public.webhook_destination_scope_allowed_v1(v_dest.organization_id, v_dest.client_id) THEN RAISE EXCEPTION 'webhook_destination_scope_denied' USING ERRCODE = '42501'; END IF;
   IF EXISTS (SELECT 1 FROM public.webhook_destination_state_transitions WHERE destination_id=p_destination_id AND idempotency_key=p_idempotency_key) THEN RETURN jsonb_build_object('state',v_dest.circuit_state,'deduplicated',true); END IF;
-  v_new_count := CASE WHEN p_succeeded THEN 0 ELSE v_dest.failure_count + 1 END;
-  v_new_state := CASE WHEN p_succeeded THEN 'closed' WHEN v_dest.circuit_state='half_open' OR v_new_count >= v_dest.failure_threshold THEN 'disabled' ELSE 'closed' END;
-  UPDATE public.webhook_destinations SET circuit_state=v_new_state, failure_count=v_new_count, last_failure_at=CASE WHEN p_succeeded THEN last_failure_at ELSE now() END, circuit_opened_at=CASE WHEN v_new_state='disabled' AND v_dest.circuit_state <> 'disabled' THEN now() ELSE circuit_opened_at END, disabled_at=CASE WHEN v_new_state='disabled' AND v_dest.circuit_state <> 'disabled' THEN now() ELSE disabled_at END, next_probe_at=CASE WHEN v_new_state='disabled' THEN now() + make_interval(secs => recovery_probe_after_seconds) ELSE NULL END, probe_in_flight_at=NULL, recovered_at=CASE WHEN p_succeeded AND v_dest.circuit_state='half_open' THEN now() ELSE recovered_at END, updated_at=now() WHERE id=p_destination_id;
+  v_probe_success := p_succeeded
+    AND v_dest.circuit_state = 'half_open'
+    AND v_dest.probe_in_flight_at IS NOT NULL
+    AND v_dest.probe_in_flight_at >= now() - make_interval(secs => v_dest.recovery_probe_after_seconds);
+  v_new_count := CASE
+    WHEN p_succeeded AND (v_dest.circuit_state = 'closed' OR v_probe_success) THEN 0
+    WHEN p_succeeded THEN v_dest.failure_count
+    ELSE v_dest.failure_count + 1
+  END;
+  v_new_state := CASE
+    WHEN p_succeeded AND (v_dest.circuit_state = 'closed' OR v_probe_success) THEN 'closed'
+    WHEN p_succeeded THEN 'disabled'
+    WHEN v_dest.circuit_state='half_open' OR v_new_count >= v_dest.failure_threshold THEN 'disabled'
+    ELSE 'closed'
+  END;
+  UPDATE public.webhook_destinations SET circuit_state=v_new_state, failure_count=v_new_count, last_failure_at=CASE WHEN p_succeeded THEN last_failure_at ELSE now() END, circuit_opened_at=CASE WHEN v_new_state='disabled' AND v_dest.circuit_state <> 'disabled' THEN now() ELSE circuit_opened_at END, disabled_at=CASE WHEN v_new_state='disabled' AND v_dest.circuit_state <> 'disabled' THEN now() ELSE disabled_at END, next_probe_at=CASE WHEN v_new_state='disabled' THEN now() + make_interval(secs => recovery_probe_after_seconds) ELSE NULL END, probe_in_flight_at=NULL, recovered_at=CASE WHEN v_probe_success THEN now() ELSE recovered_at END, updated_at=now() WHERE id=p_destination_id;
   INSERT INTO public.webhook_destination_state_transitions (organization_id,client_id,destination_id,from_state,to_state,failure_count,reason,idempotency_key)
   VALUES (v_dest.organization_id,v_dest.client_id,v_dest.id,v_dest.circuit_state,v_new_state,v_new_count,v_reason,p_idempotency_key);
   RETURN jsonb_build_object('state',v_new_state,'failure_count',v_new_count,'deduplicated',false);

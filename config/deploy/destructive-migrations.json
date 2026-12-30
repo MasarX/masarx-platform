@@ -73,7 +73,7 @@
   },
   {
     "file": "20261230101313_webhook_destination_catalog_v1.sql",
-    "sha256": "33ce7787cd84156dab398eaa151387dc49e985f9a49a93093bb5e61c1e951e2b",
+    "sha256": "77d83c597d93f55191939aa78a1cec7650f84083a687c5149e4ca033183966c4",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T05:52:00Z",

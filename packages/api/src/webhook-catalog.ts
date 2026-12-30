@@ -6,6 +6,9 @@ export interface WebhookCircuitInput {
   state: WebhookCircuitState;
   failureCount: number;
   failureThreshold: number;
+  probeInFlightAt?: number | null;
+  recoveryProbeAfterSeconds?: number;
+  nowMs?: number;
 }
 
 export interface WebhookCircuitDecision {
@@ -20,12 +23,21 @@ export function decideWebhookCircuit(
   input: WebhookCircuitInput,
   succeeded: boolean,
 ): WebhookCircuitDecision {
-  const failureCount = succeeded ? 0 : input.failureCount + 1;
-  const state: WebhookCircuitState = succeeded
+  const nowMs = input.nowMs ?? Date.now();
+  const probeWindowMs = (input.recoveryProbeAfterSeconds ?? 300) * 1000;
+  const probeSuccess = succeeded
+    && input.state === 'half_open'
+    && input.probeInFlightAt != null
+    && input.probeInFlightAt >= nowMs - probeWindowMs;
+  const reenable = succeeded && (input.state === 'closed' || probeSuccess);
+  const failureCount = reenable ? 0 : succeeded ? input.failureCount : input.failureCount + 1;
+  const state: WebhookCircuitState = reenable
     ? 'closed'
-    : input.state === 'half_open' || failureCount >= input.failureThreshold
+    : succeeded
       ? 'disabled'
-      : 'closed';
+      : input.state === 'half_open' || failureCount >= input.failureThreshold
+        ? 'disabled'
+        : 'closed';
   return {
     state,
     failureCount,
