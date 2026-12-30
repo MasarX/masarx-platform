@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(11);
+SELECT plan(13);
 
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
@@ -14,6 +14,7 @@ CREATE TEMP TABLE definer_execute_allowlist (
 
 -- A role reachable through PUBLIC or role membership is an EXECUTE grant here.
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('api.check_my_operation_entitlement_v1(text,numeric)', '{authenticated}', 'reviewed: answers yes or no for the caller''s own organization and operation', 'postgres'),
   ('api.check_my_plan_entitlement_v1(text)', '{authenticated}', 'reviewed: answers yes or no for the caller''s own organization', 'postgres'),
   ('api.saas_admin_organization_v1(uuid)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_admin_overview_v1()', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
@@ -1272,6 +1273,27 @@ SELECT is_empty(
 SELECT is_empty(
   'SELECT * FROM pg_temp.definer_execute_stale',
   'Every role listed for a SECURITY DEFINER function still has EXECUTE'
+);
+
+SELECT set_eq(
+  $$SELECT CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE acl.grantee::regrole::text END,
+           acl.privilege_type,
+           acl.is_grantable
+      FROM aclexplode((
+        SELECT COALESCE(proacl, acldefault('f', proowner))
+        FROM pg_proc
+        WHERE oid = to_regprocedure('api.check_my_operation_entitlement_v1(text,numeric)')::oid
+      )) AS acl
+     WHERE acl.privilege_type = 'EXECUTE'$$,
+  $$VALUES ('authenticated', 'EXECUTE', false)$$,
+  'Operation entitlement wrapper has only its least-privilege authenticated EXECUTE ACL'
+);
+
+SELECT ok(
+  NOT has_function_privilege('anon', 'api.check_my_operation_entitlement_v1(text,numeric)', 'EXECUTE')
+  AND has_function_privilege('authenticated', 'api.check_my_operation_entitlement_v1(text,numeric)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'api.check_my_operation_entitlement_v1(text,numeric)', 'EXECUTE'),
+  'Operation entitlement wrapper denies anon and service_role while allowing authenticated'
 );
 
 CREATE FUNCTION public.definer_execute_guard_fixture_v1()
