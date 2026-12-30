@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(21);
+SELECT plan(23);
 
 SELECT has_table('public', 'webhook_destinations', 'destination rows exist');
 SELECT has_table('public', 'webhook_subscriptions', 'subscription rows exist');
@@ -30,8 +30,18 @@ SELECT ok(
   'test sender uses the normal detached outbound enqueue seam'
 );
 SELECT ok(
+  position('''auth''' IN pg_get_functiondef('public.send_webhook_test_event_v1(uuid,text,jsonb,text)'::regprocedure)) > 0
+  AND position('''auth_config_id''' IN pg_get_functiondef('public.send_webhook_test_event_v1(uuid,text,jsonb,text)'::regprocedure)) > 0
+  AND position('credentials' IN lower(pg_get_functiondef('public.send_webhook_test_event_v1(uuid,text,jsonb,text)'::regprocedure))) = 0,
+  'test sender carries only a non-secret Vault auth reference in dispatch context'
+);
+SELECT ok(
   position('INSERT INTO public.outbound_calls' IN pg_get_functiondef('public.send_webhook_test_event_v1(uuid,text,jsonb,text)'::regprocedure)) = 0,
   'test sender does not bypass outbound workflow guards with a direct insert'
+);
+SELECT ok(
+  position('webhook_destination_safe_headers_v1' IN pg_get_functiondef('public.claim_webhook_destination_probe_v1(uuid)'::regprocedure)) > 0,
+  'recovery probe returns the sanitized header projection'
 );
 SELECT ok((SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'webhook_destinations'), 'destination rows require RLS');
 SELECT ok(NOT public.outbound_url_allowed_v1('http://127.0.0.1/callback', NULL), 'private IPv4 webhook target is rejected');

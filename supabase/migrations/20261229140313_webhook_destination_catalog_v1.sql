@@ -275,7 +275,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.send_webhook_test_event_v1(p_destination_id UUID, p_event_key TEXT, p_payload JSONB, p_idempotency_key TEXT)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_dest public.webhook_destinations; v_sub public.webhook_subscriptions; v_existing public.webhook_test_events; v_hash TEXT; v_call UUID; v_test_id UUID;
+DECLARE v_dest public.webhook_destinations; v_sub public.webhook_subscriptions; v_existing public.webhook_test_events; v_hash TEXT; v_call UUID; v_test_id UUID; v_auth_type TEXT; v_auth_context JSONB;
 BEGIN
   PERFORM public.assert_capability_v1('webhooks.write');
   IF NULLIF(btrim(p_idempotency_key),'') IS NULL OR jsonb_typeof(p_payload) <> 'object' THEN RAISE EXCEPTION 'webhook_test_event_input_invalid' USING ERRCODE = '22023'; END IF;
@@ -289,6 +289,18 @@ BEGIN
   IF v_existing.id IS NOT NULL THEN
     IF v_existing.payload_hash IS DISTINCT FROM v_hash THEN RAISE EXCEPTION 'webhook_test_event_idempotency_conflict' USING ERRCODE = '23505'; END IF;
     RETURN jsonb_build_object('id', v_existing.id, 'outbound_call_id', v_existing.outbound_call_id, 'deduplicated', true);
+  END IF;
+  IF v_dest.auth_config_id IS NOT NULL THEN
+    SELECT pac.auth_type INTO v_auth_type
+      FROM public.provider_auth_configs pac
+     WHERE pac.id = v_dest.auth_config_id;
+    IF v_auth_type IS NULL THEN
+      RAISE EXCEPTION 'webhook_destination_auth_config_missing' USING ERRCODE = '42501';
+    END IF;
+    v_auth_context := jsonb_build_object(
+      'auth_config_id', v_dest.auth_config_id,
+      'auth_type', v_auth_type
+    );
   END IF;
   v_call := public.enqueue_detached_outbound_call_v1(jsonb_build_object(
     'call_type', 'client_webhook',
@@ -305,7 +317,7 @@ BEGIN
       'idempotency_key', p_idempotency_key,
       'organization_id', v_dest.organization_id,
       'client_id', v_dest.client_id,
-      'auth_config_id', v_dest.auth_config_id
+      'auth', v_auth_context
     ))
   ));
   INSERT INTO public.webhook_test_events (organization_id, client_id, destination_id, event_key, schema_version, idempotency_key, payload_hash, payload, outbound_call_id)
@@ -326,7 +338,7 @@ BEGIN
   UPDATE public.webhook_destinations SET circuit_state='half_open', probe_in_flight_at=now(), updated_at=now() WHERE id=v_dest.id;
   INSERT INTO public.webhook_destination_state_transitions (organization_id,client_id,destination_id,from_state,to_state,failure_count,reason,idempotency_key)
   VALUES (v_dest.organization_id,v_dest.client_id,v_dest.id,'disabled','half_open',v_dest.failure_count,'recovery_probe',v_key);
-  RETURN jsonb_build_object('destination_id',v_dest.id,'endpoint_url',v_dest.endpoint_url,'method',v_dest.method,'headers',v_dest.headers,'event','recovery_probe');
+  RETURN jsonb_build_object('destination_id',v_dest.id,'endpoint_url',v_dest.endpoint_url,'method',v_dest.method,'headers',public.webhook_destination_safe_headers_v1(v_dest.headers),'event','recovery_probe');
 END;
 $function$;
 
