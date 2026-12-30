@@ -47,6 +47,7 @@ CREATE TABLE public.audit_retention_policy_evidence (
   cutoff_at TIMESTAMPTZ NOT NULL,
   held_event_count BIGINT NOT NULL DEFAULT 0,
   deleted_event_count BIGINT NOT NULL DEFAULT 0,
+  redacted_delivery_count BIGINT NOT NULL DEFAULT 0,
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX audit_retention_evidence_org_idx
@@ -78,8 +79,10 @@ CREATE TABLE public.audit_delivery_outbox (
   audit_event_id UUID REFERENCES public.audit_events(id) ON DELETE SET NULL,
   destination_id UUID NOT NULL REFERENCES public.audit_delivery_destinations(id),
   idempotency_key TEXT NOT NULL,
-  payload JSONB NOT NULL,
+  payload JSONB,
   payload_sha256 TEXT NOT NULL,
+  payload_retention_until TIMESTAMPTZ NOT NULL,
+  payload_redacted_at TIMESTAMPTZ,
   signature TEXT,
   status TEXT NOT NULL DEFAULT 'awaiting_signature'
     CHECK (status IN ('awaiting_signature', 'pending', 'in_flight', 'succeeded', 'dead')),
@@ -91,7 +94,8 @@ CREATE TABLE public.audit_delivery_outbox (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   delivered_at TIMESTAMPTZ,
   UNIQUE (idempotency_key),
-  UNIQUE (audit_event_id, destination_id)
+  UNIQUE (audit_event_id, destination_id),
+  CHECK (payload_redacted_at IS NULL OR payload IS NULL)
 );
 CREATE INDEX audit_delivery_outbox_claim_idx
   ON public.audit_delivery_outbox (status, next_attempt_at, created_at)
@@ -99,7 +103,7 @@ CREATE INDEX audit_delivery_outbox_claim_idx
 CREATE INDEX audit_delivery_outbox_org_idx
   ON public.audit_delivery_outbox (organization_id, created_at DESC);
 COMMENT ON TABLE public.audit_delivery_outbox IS
-  'Durable, idempotent audit delivery queue. Only signed rows enter pending state.';
+  'Durable, idempotent audit delivery queue. Only signed rows enter pending state. Terminal payloads are redacted after the tenant retention window unless held.';
 
 CREATE TABLE public.audit_delivery_attempts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -229,6 +233,19 @@ $function$;
 REVOKE ALL ON FUNCTION public.audit_event_on_legal_hold_v1(public.audit_events) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.audit_event_on_legal_hold_v1(public.audit_events) TO service_role;
 
+CREATE OR REPLACE FUNCTION public.audit_delivery_on_legal_hold_v1(p_outbox public.audit_delivery_outbox)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.audit_legal_holds h
+    WHERE h.organization_id = p_outbox.organization_id
+      AND h.starts_at <= now() AND (h.ends_at IS NULL OR h.ends_at > now())
+      AND (h.scope = '{}'::jsonb OR (p_outbox.payload IS NOT NULL AND p_outbox.payload @> h.scope))
+  );
+$function$;
+REVOKE ALL ON FUNCTION public.audit_delivery_on_legal_hold_v1(public.audit_delivery_outbox) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.audit_delivery_on_legal_hold_v1(public.audit_delivery_outbox) TO service_role;
+
 -- The guard follows the same resolved policy as the purge worker, so a wider tenant policy
 -- cannot be defeated by a direct DELETE and a held row is never removable.
 CREATE OR REPLACE FUNCTION public.audit_events_guard_v1()
@@ -262,6 +279,7 @@ DECLARE
   v_through BIGINT;
   v_deleted BIGINT;
   v_held BIGINT;
+  v_redacted BIGINT;
   v_total BIGINT := 0;
   v_run UUID := gen_random_uuid();
   v_cutoff TIMESTAMPTZ;
@@ -288,9 +306,20 @@ BEGIN
         v_total := v_total + v_deleted;
       END IF;
     END IF;
+    UPDATE public.audit_delivery_outbox o
+    SET payload = NULL, payload_redacted_at = now(),
+        status = CASE WHEN o.status = 'awaiting_signature' THEN 'dead' ELSE o.status END,
+        last_error = CASE WHEN o.status = 'awaiting_signature' THEN 'delivery payload retention expired before signing' ELSE o.last_error END
+    WHERE o.organization_id = v_head.organization_id
+      AND o.payload IS NOT NULL
+      AND o.status IN ('awaiting_signature', 'succeeded', 'dead')
+      AND o.payload_retention_until <= now()
+      AND o.created_at + make_interval(days => v_policy.retention_days) <= now()
+      AND NOT public.audit_delivery_on_legal_hold_v1(o);
+    GET DIAGNOSTICS v_redacted = ROW_COUNT;
     INSERT INTO public.audit_retention_policy_evidence
-      (run_id, organization_id, policy_id, resolved_retention_days, cutoff_at, held_event_count, deleted_event_count)
-    VALUES (v_run, v_head.organization_id, v_policy.policy_id, v_policy.retention_days, v_cutoff, v_held, v_deleted);
+      (run_id, organization_id, policy_id, resolved_retention_days, cutoff_at, held_event_count, deleted_event_count, redacted_delivery_count)
+    VALUES (v_run, v_head.organization_id, v_policy.policy_id, v_policy.retention_days, v_cutoff, v_held, v_deleted, v_redacted);
   END LOOP;
   RETURN v_total;
 END;
@@ -303,16 +332,22 @@ GRANT EXECUTE ON FUNCTION public.purge_audit_events_v1() TO service_role;
 CREATE OR REPLACE FUNCTION public.audit_delivery_enqueue_trigger_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
-DECLARE v_payload JSONB;
+DECLARE v_payload JSONB; v_retention_days INTEGER;
 BEGIN
   v_payload := jsonb_build_object('id', NEW.id, 'organization_id', NEW.organization_id, 'created_at', NEW.created_at,
     'action', NEW.action, 'outcome', NEW.outcome, 'actor_type', NEW.actor_type, 'actor_user_id', NEW.actor_user_id,
     'resource_type', NEW.resource_type, 'resource_id', NEW.resource_id, 'reason', NEW.reason,
     'changes', NEW.changes, 'metadata', NEW.metadata, 'correlation_id', NEW.correlation_id);
+  SELECT retention_days INTO v_retention_days
+  FROM public.audit_retention_policy_v1(NEW.organization_id);
+  IF v_retention_days IS NULL THEN
+    RAISE EXCEPTION 'audit retention policy missing for organization %', NEW.organization_id USING ERRCODE = '23514';
+  END IF;
   INSERT INTO public.audit_delivery_outbox
-    (organization_id, audit_event_id, destination_id, idempotency_key, payload, payload_sha256)
+    (organization_id, audit_event_id, destination_id, idempotency_key, payload, payload_sha256, payload_retention_until)
   SELECT NEW.organization_id, NEW.id, d.id, NEW.id::text || ':' || d.id::text, v_payload,
-    encode(digest(convert_to(v_payload::text, 'UTF8'), 'sha256'), 'hex')
+    encode(digest(convert_to(v_payload::text, 'UTF8'), 'sha256'), 'hex'),
+    NEW.created_at + make_interval(days => v_retention_days)
   FROM public.audit_delivery_destinations d
   WHERE d.organization_id = NEW.organization_id AND d.enabled
   ON CONFLICT (idempotency_key) DO NOTHING;
@@ -331,7 +366,7 @@ BEGIN
     RAISE EXCEPTION 'A bounded delivery signature is required' USING ERRCODE = '22023';
   END IF;
   UPDATE public.audit_delivery_outbox SET signature = btrim(p_signature), status = 'pending', next_attempt_at = now()
-    WHERE id = p_outbox_id AND status = 'awaiting_signature';
+    WHERE id = p_outbox_id AND status = 'awaiting_signature' AND payload IS NOT NULL;
   GET DIAGNOSTICS v_count = ROW_COUNT;
   IF v_count = 0 THEN RAISE EXCEPTION 'Outbox row is missing or already signed' USING ERRCODE = '42501'; END IF;
   RETURN TRUE;
@@ -352,8 +387,9 @@ BEGIN
   RETURN QUERY
   WITH picked AS (
     SELECT o.id FROM public.audit_delivery_outbox o
-    WHERE (o.status = 'pending' AND o.next_attempt_at <= now())
-       OR (o.status = 'in_flight' AND o.leased_until < now())
+    WHERE ((o.status = 'pending' AND o.next_attempt_at <= now())
+       OR (o.status = 'in_flight' AND o.leased_until < now()))
+      AND o.payload IS NOT NULL
     ORDER BY o.next_attempt_at, o.created_at LIMIT p_limit FOR UPDATE SKIP LOCKED
   ), leased AS (
     UPDATE public.audit_delivery_outbox o SET status = 'in_flight', lease_token = gen_random_uuid(),
@@ -484,7 +520,7 @@ INSERT INTO public.table_contracts (table_schema, table_name, created_at_require
 VALUES
  ('public', 'audit_retention_policies', TRUE, TRUE, FALSE, 'Tenant audit retention policy rows.'),
  ('public', 'audit_legal_holds', TRUE, FALSE, FALSE, 'Scoped legal holds for audit retention.'),
- ('public', 'audit_retention_policy_evidence', TRUE, FALSE, FALSE, 'Retention and hold evidence per purge run.'),
+ ('public', 'audit_retention_policy_evidence', TRUE, FALSE, FALSE, 'Retention, hold, and delivery-payload redaction evidence per purge run.'),
  ('public', 'audit_delivery_destinations', TRUE, TRUE, FALSE, 'Tenant SIEM/webhook delivery endpoints.'),
  ('public', 'audit_delivery_outbox', TRUE, FALSE, FALSE, 'Signed audit delivery outbox.'),
  ('public', 'audit_delivery_attempts', TRUE, FALSE, FALSE, 'Audit delivery attempt monitoring.')

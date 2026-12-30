@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(43);
 
 SELECT has_table('public', 'audit_retention_policies', 'tenant retention policy table exists');
 SELECT has_table('public', 'audit_legal_holds', 'legal holds table exists');
@@ -64,6 +64,71 @@ SELECT throws_ok(
   'tokenless completion is rejected');
 SELECT ok(position('lease token is required' IN lower(pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,text,integer,text,text)'::regprocedure))) > 0,
   'tokenless completion fails closed');
+
+CREATE TEMP TABLE aud07_delivery_fixture (organization_id UUID, destination_id UUID, outbox_id UUID) ON COMMIT DROP;
+INSERT INTO aud07_delivery_fixture VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid());
+INSERT INTO public.audit_delivery_destinations (id, organization_id, kind, endpoint_url, signing_secret_ref)
+SELECT destination_id, organization_id, 'webhook', 'https://audit.example.test/stream', 'fixture-secret-ref'
+FROM aud07_delivery_fixture;
+INSERT INTO public.audit_delivery_outbox
+  (id, organization_id, destination_id, idempotency_key, payload, payload_sha256, payload_retention_until, signature, status)
+SELECT outbox_id, organization_id, destination_id, 'aud07-reclaim-' || outbox_id,
+  jsonb_build_object('resource_type', 'fixture'), repeat('a', 64), now() + interval '1 day', repeat('s', 32), 'pending'
+FROM aud07_delivery_fixture;
+CREATE TEMP TABLE aud07_old_claim AS
+SELECT c.*
+FROM public.claim_audit_delivery_v1(500, 60) c
+JOIN aud07_delivery_fixture f ON f.outbox_id = c.id;
+SELECT is((SELECT count(*)::integer FROM aud07_old_claim), 1, 'first worker receives a delivery lease');
+UPDATE public.audit_delivery_outbox SET leased_until = now() - interval '1 second'
+WHERE id = (SELECT id FROM aud07_old_claim);
+CREATE TEMP TABLE aud07_new_claim AS
+SELECT c.*
+FROM public.claim_audit_delivery_v1(500, 60) c
+JOIN aud07_delivery_fixture f ON f.outbox_id = c.id;
+SELECT is((SELECT count(*)::integer FROM aud07_new_claim), 1, 'expired lease is reclaimed with a new claim');
+SELECT isnt((SELECT lease_token FROM aud07_new_claim), (SELECT lease_token FROM aud07_old_claim),
+  'reclaim rotates the unguessable lease token');
+SELECT throws_ok(
+  format('SELECT public.record_audit_delivery_attempt_v1(%L::uuid, %L::uuid, ''succeeded'')',
+    (SELECT id FROM aud07_old_claim), (SELECT lease_token FROM aud07_old_claim)),
+  '42501', 'Outbox lease is missing or stale',
+  'a stale worker cannot complete after reclaim');
+SELECT is((SELECT status FROM public.audit_delivery_outbox WHERE id = (SELECT id FROM aud07_new_claim)),
+  'in_flight', 'stale completion leaves the replacement lease in flight');
+
+INSERT INTO public.audit_trail_heads (organization_id)
+SELECT organization_id FROM aud07_delivery_fixture;
+INSERT INTO public.audit_delivery_outbox
+  (organization_id, destination_id, idempotency_key, payload, payload_sha256, payload_retention_until,
+   signature, status, attempt_count, delivered_at, created_at)
+SELECT organization_id, destination_id, 'aud07-redact-' || outbox_id,
+  jsonb_build_object('resource_type', 'fixture'), repeat('b', 64), now() - interval '1 day',
+  repeat('s', 32), 'succeeded', 1, now() - interval '1 day', now() - interval '100 days'
+FROM aud07_delivery_fixture;
+INSERT INTO public.audit_delivery_outbox
+  (organization_id, destination_id, idempotency_key, payload, payload_sha256, payload_retention_until,
+   signature, status, attempt_count, delivered_at, created_at)
+SELECT organization_id, destination_id, 'aud07-held-' || outbox_id,
+  jsonb_build_object('resource_type', 'held'), repeat('c', 64), now() - interval '1 day',
+  repeat('s', 32), 'succeeded', 1, now() - interval '1 day', now() - interval '100 days'
+FROM aud07_delivery_fixture;
+INSERT INTO public.audit_legal_holds (organization_id, scope, reason)
+SELECT organization_id, jsonb_build_object('resource_type', 'held'), 'AUD-07 fixture hold'
+FROM aud07_delivery_fixture;
+SELECT public.purge_audit_events_v1();
+SELECT is((SELECT payload FROM public.audit_delivery_outbox WHERE idempotency_key =
+  'aud07-redact-' || (SELECT outbox_id FROM aud07_delivery_fixture)), NULL::jsonb,
+  'expired terminal payload is redacted by tenant retention');
+SELECT ok((SELECT payload_redacted_at IS NOT NULL FROM public.audit_delivery_outbox WHERE idempotency_key =
+  'aud07-redact-' || (SELECT outbox_id FROM aud07_delivery_fixture)),
+  'payload redaction is recorded as delivery evidence');
+SELECT is((SELECT payload->>'resource_type' FROM public.audit_delivery_outbox WHERE idempotency_key =
+  'aud07-held-' || (SELECT outbox_id FROM aud07_delivery_fixture)), 'held',
+  'a matching tenant legal hold preserves the signed payload');
+SELECT is((SELECT redacted_delivery_count FROM public.audit_retention_policy_evidence
+  WHERE organization_id = (SELECT organization_id FROM aud07_delivery_fixture)
+  ORDER BY recorded_at DESC LIMIT 1), 1::bigint, 'retention evidence counts payload redaction');
 SELECT ok((SELECT pg_get_constraintdef(oid) LIKE '%retention_days >= 1%' FROM pg_constraint
   WHERE conrelid = 'public.audit_retention_policies'::regclass AND conname = 'audit_retention_policies_retention_days_check'),
   'retention policy validates a positive bounded period');

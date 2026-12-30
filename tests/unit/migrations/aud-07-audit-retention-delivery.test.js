@@ -21,6 +21,12 @@ test('AUD-07 migration is append-only, policy-driven, and bounded', () => {
   expect(sql).toMatch(/FOR UPDATE SKIP LOCKED/);
   expect(sql).toMatch(/lease_token = gen_random_uuid\(\)/);
   expect(sql).toMatch(/lease_token = p_lease_token/);
+  expect(sql).toMatch(/payload_retention_until TIMESTAMPTZ NOT NULL/);
+  expect(sql).toMatch(/payload_redacted_at TIMESTAMPTZ/);
+  expect(sql).toMatch(/SET payload = NULL, payload_redacted_at = now\(\)/);
+  expect(sql).toMatch(/audit_delivery_on_legal_hold_v1/);
+  expect(sql).toMatch(/status IN \(\'awaiting_signature\', \'succeeded\', \'dead\'\)/);
+  expect(sql).not.toMatch(/DROP TRIGGER IF EXISTS audit_delivery_enqueue/i);
   expect(sql).toMatch(/A delivery lease token is required/);
   expect(sql).toMatch(/user_has_capability_v1\('audit_log\.read'\)/);
   expect(definerAllowlist).toContain("public.ui_audit_delivery_health_v1(uuid)");
