@@ -769,6 +769,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.resolve_route_stop_payment_terms_v1(uuid,uuid,uuid,uuid,numeric,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_scan_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_settings_row_from_context(text,jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.resolve_effective_settings_v1(text,uuid)', '{authenticated}', 'ACC-03 hierarchy lineage, tenant boundary and parent-lock checks', 'postgres'),
   ('public.resolve_settings_scope_context_v1(text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_settlement_policy(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_shipment_promise_policy(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
