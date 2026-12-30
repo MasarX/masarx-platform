@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./mobile": "./src/mobile.ts",
-    "./server": "./src/server.ts"
+    "./server": "./src/server.ts",
+    "./webhook-catalog": "./src/webhook-catalog.ts"
   },
   "dependencies": {
     "@masarx/auth": "0.1.0",
