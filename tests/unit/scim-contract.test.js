@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+
+const migration = fs.readFileSync("supabase/migrations/20261230101606_enterprise_scim_v1.sql", "utf8");
+const edge = fs.readFileSync("supabase/functions/scim/index.ts", "utf8");
+
+test("SCIM storage keeps bearer values hashed and tenant scoped", () => {
+  assert.match(migration, /token_digest TEXT NOT NULL CHECK \(token_digest ~ '\^\[0-9a-f\]\{64\}\$'\)/);
+  assert.match(migration, /organization_id UUID NOT NULL REFERENCES public\.organizations/);
+  assert.match(migration, /enterprise_scim_authenticate_token_v1/);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.enterprise_scim_authenticate_token_v1/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.enterprise_scim_authenticate_token_v1\(TEXT\) TO service_role/);
+});
+
+test("SCIM contract exposes standard resources and mutation safeguards", () => {
+  assert.match(edge, /ServiceProviderConfig/);
+  assert.match(edge, /Users\|Groups/);
+  assert.match(edge, /Idempotency-Key is required/);
+  assert.match(edge, /invalidToken/);
+  assert.match(edge, /enterprise_scim_rotate_token_v1/);
+  assert.match(edge, /enterprise_scim_audit/);
+});
+
+test("SCIM function never returns a bearer token except at rotation", () => {
+  assert.match(edge, /token: raw/);
+  assert.match(edge, /const raw = newBearerToken\(\)/);
+  assert.equal((edge.match(/token: raw/g) ?? []).length, 1);
+});
