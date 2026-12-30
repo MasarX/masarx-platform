@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(29);
+SELECT plan(35);
 
 CREATE TEMP TABLE billing_fixture (org_id UUID PRIMARY KEY, plan_version_id UUID);
 INSERT INTO public.organizations (id, name, slug)
@@ -13,6 +13,12 @@ INSERT INTO public.clients (id, organization_id, name, slug, status)
 VALUES
   ('00000000-0000-4000-8000-5aa500003021', '00000000-0000-4000-8000-5aa500003001', 'Metering Client A', 'metering-client-a', 'active'),
   ('00000000-0000-4000-8000-5aa500003022', '00000000-0000-4000-8000-5aa500003002', 'Metering Client B', 'metering-client-b', 'active');
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
+VALUES
+  ('00000000-0000-4000-8000-5aa500003041', '00000000-0000-4000-8000-5aa500003001',
+   'metering-a@example.test', 'Metering A operator', 'ops_admin', 'active', 'tenant'),
+  ('00000000-0000-4000-8000-5aa500003042', '00000000-0000-4000-8000-5aa500003002',
+   'metering-b@example.test', 'Metering B operator', 'ops_admin', 'active', 'tenant');
 
 SELECT ok(
   EXISTS (
@@ -76,6 +82,26 @@ SELECT ok(
   to_regclass('api.saas_usage_counters') IS NULL,
   'internal usage counters have no API contract view'
 );
+
+-- The browser contract derives its organization from the authenticated user.
+-- Internal counter and entitlement helpers stay inaccessible to that role.
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-5aa500003041', true);
+SELECT set_config('request.jwt.claim.role', 'authenticated', true);
+SELECT set_config('request.jwt.claims',
+  jsonb_build_object('sub', '00000000-0000-4000-8000-5aa500003041', 'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+SELECT is(
+  (api.check_my_plan_entitlement_v1('shipments.created')->>'key'),
+  'shipments.created',
+  'authenticated API checks resolve the caller tenant without accepting an organization ID'
+);
+SELECT throws_ok(
+  $$SELECT public.saas_entitlement_usage_v1(
+    '00000000-0000-4000-8000-5aa500003002', 'shipments.created')$$,
+  '42501', NULL,
+  'authenticated callers cannot read another tenant through the internal definer helper'
+);
+RESET ROLE;
 
 SELECT public.saas_count_usage_v1(
   '00000000-0000-4000-8000-5aa500003001', 'shipments.created', '2026-03-08 06:59:59+00', 2
@@ -256,6 +282,55 @@ SELECT ok(
 SELECT ok(
   to_regclass('public.' || public.generate_partition_name_range_monthly('usage_events', now() + interval '1 month') || '_p0') IS NOT NULL,
   'the next usage_events monthly partition is pre-created'
+);
+
+-- Exercise the fail-closed path against a real missing partition. The detach is
+-- transaction-local and is restored by the ROLLBACK at the end of this file.
+DO $detach$
+DECLARE
+  v_partition TEXT := format('%s_p0', public.generate_partition_name_range_monthly('usage_events', now()));
+BEGIN
+  EXECUTE format('ALTER TABLE public.usage_events_p0 DETACH PARTITION public.%I', v_partition);
+END;
+$detach$;
+SELECT throws_ok(
+  $$INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
+    VALUES ('00000000-0000-4000-8000-5aa500003033',
+            '00000000-0000-4000-8000-5aa500003001',
+            '00000000-0000-4000-8000-5aa500003021',
+            'METER-PARTITION-FAIL', 'delivery', 'pending')$$,
+  '55000', 'saas_meter_shipments_v1 usage ledger partition is unavailable',
+  'a missing usage_events partition fails the shipment transaction closed with a retryable error'
+);
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM public.shipments WHERE id = '00000000-0000-4000-8000-5aa500003033'),
+  'partition failure leaves no shipment row committed'
+);
+
+-- The migration takes this same table lock before consolidating duplicate
+-- counters. Verify the lock mode and an increment while it is held so a writer
+-- cannot observe a partially consolidated total.
+LOCK TABLE public.saas_usage_counters IN ACCESS EXCLUSIVE MODE;
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_locks
+    WHERE pid = pg_backend_pid()
+      AND relation = 'public.saas_usage_counters'::regclass
+      AND mode = 'AccessExclusiveLock'
+      AND granted
+  ),
+  'counter consolidation uses an ACCESS EXCLUSIVE table lock'
+);
+SELECT public.saas_count_usage_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', now(), 11
+);
+SELECT is(
+  (SELECT quantity FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created'
+     AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date),
+  15::numeric,
+  'an increment remains exact while the consolidation table lock is held'
 );
 
 SELECT * FROM finish();

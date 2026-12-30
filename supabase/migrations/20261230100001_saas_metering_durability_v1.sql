@@ -5,6 +5,13 @@ BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
+-- Freeze counter writers while duplicate rows are consolidated. Row-level
+-- locks are insufficient here because a writer can insert a new duplicate
+-- between the snapshot used by the aggregate and the DELETE of the losers.
+-- ACCESS EXCLUSIVE also blocks the existing usage-event trigger path, and the
+-- lock is held through the unique-constraint install and transaction commit.
+LOCK TABLE public.saas_usage_counters IN ACCESS EXCLUSIVE MODE;
+
 -- Preserve all usage while making the counter key unique.
 WITH duplicate_totals AS (
   SELECT organization_id, metric_key, period_start, sum(quantity) AS quantity
