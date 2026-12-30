@@ -229,55 +229,42 @@ COMMENT ON FUNCTION public.audit_domain_write_capture_v1() IS
   'Captures high-risk shipment, POD, COD, settlement, task and import outcomes into audit_events with correlation metadata.';
 REVOKE ALL ON FUNCTION public.audit_domain_write_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
 
-DROP TRIGGER IF EXISTS audit_domain_shipments ON public.shipments;
 CREATE TRIGGER audit_domain_shipments
   AFTER UPDATE OF status, cod_amount, cod_currency ON public.shipments
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_shipment_actions ON public.shipment_actions;
 CREATE TRIGGER audit_domain_shipment_actions
   AFTER INSERT OR UPDATE OF action_type, canonical_status, action_data ON public.shipment_actions
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_settlement_batches ON public.settlement_batches;
 CREATE TRIGGER audit_domain_settlement_batches
   AFTER INSERT OR UPDATE OF status, metadata ON public.settlement_batches
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_settlement_events ON public.settlement_events;
 CREATE TRIGGER audit_domain_settlement_events
   AFTER INSERT ON public.settlement_events
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_finance_events ON public.finance_events;
 CREATE TRIGGER audit_domain_finance_events
   AFTER INSERT ON public.finance_events
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_tasks ON public.tasks;
 CREATE TRIGGER audit_domain_tasks
   AFTER UPDATE OF assigned_to, status, status_reason ON public.tasks
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_route_assignments ON public.route_run_assignments;
 CREATE TRIGGER audit_domain_route_assignments
   AFTER INSERT OR UPDATE OF assignment_status, driver_user_id, vehicle_id ON public.route_run_assignments
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_reassignment_requests ON public.fieldops_reassignment_requests;
 CREATE TRIGGER audit_domain_reassignment_requests
   AFTER INSERT OR UPDATE OF target_driver_user_id, completed_event_id ON public.fieldops_reassignment_requests
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_import_runs ON public.tabular_import_runs;
 CREATE TRIGGER audit_domain_import_runs
   AFTER UPDATE OF status, created_count, updated_count, failed_count ON public.tabular_import_runs
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_artifact_links ON public.artifact_links;
 CREATE TRIGGER audit_domain_artifact_links
   AFTER INSERT ON public.artifact_links
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_pod_submissions ON public.contactless_pod_submissions;
 CREATE TRIGGER audit_domain_pod_submissions
   AFTER UPDATE OF submitted_at, signature_artifact_id ON public.contactless_pod_submissions
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_route_stop_pod ON public.route_stops;
 CREATE TRIGGER audit_domain_route_stop_pod
   AFTER UPDATE OF metadata ON public.route_stops
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
-DROP TRIGGER IF EXISTS audit_domain_label_downloads ON public.label_artifacts;
 CREATE TRIGGER audit_domain_label_downloads
   AFTER UPDATE OF print_count ON public.label_artifacts
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();

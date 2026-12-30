@@ -77,6 +77,7 @@ describe('organization profile branding authority and compensation', () => {
         actor_user_id: actor, organization_id: org,
         profile: { ...old, name: args.p_args.name || old.name }, logo: null,
       } };
+      if (name === 'audit_sensitive_access_v1') return { data: null, error: null };
       throw new Error('Unexpected user RPC '+name);
     });
     const serviceRpc = jest.fn(async (name) => {
@@ -506,6 +507,7 @@ describe('UI resource download storage paths', () => {
     const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: 'https://storage.example.test/signed' }], error: null }));
     const from = jest.fn(() => ({ createSignedUrls }));
     const rpc = jest.fn(async (name) => {
+      if (name === 'audit_sensitive_access_v1') return { data: null, error: null };
       if (name === 'ui_read_registry_v1') return { data: { resources: [{
         key: 'exports', download: { bucket: 'reports', path_column: 'file_path' },
       }] }, error: null };
