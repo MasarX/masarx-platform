@@ -54,6 +54,56 @@ AS $$
   )::text, 'UTF8'), 'sha256'), 'hex');
 $$;
 
+-- Seal rows that predate this migration before the insert trigger starts issuing
+-- sequence numbers. The table lock acquired by ADD COLUMN keeps writers out
+-- while this deterministic backfill establishes each organization's prefix.
+DO $backfill$
+DECLARE
+  v_org UUID;
+  v_row RECORD;
+  v_seq BIGINT;
+  v_previous_hash TEXT;
+  v_hash TEXT;
+BEGIN
+  FOR v_org IN
+    SELECT DISTINCT COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid)
+      FROM public.audit_table_changes
+     ORDER BY 1
+  LOOP
+    PERFORM pg_advisory_xact_lock(hashtextextended(v_org::text || ':audit_table_changes', 0));
+    INSERT INTO public.audit_trail_heads (organization_id)
+    VALUES (v_org)
+    ON CONFLICT (organization_id) DO NOTHING;
+    v_seq := 0;
+    v_previous_hash := '';
+    FOR v_row IN
+      SELECT *
+        FROM public.audit_table_changes
+       WHERE COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org
+       ORDER BY created_at, id
+    LOOP
+      v_seq := v_seq + 1;
+      v_hash := public.audit_table_change_hash_v1(
+        v_row.id, v_row.organization_id, v_row.schema_name, v_row.table_name, v_row.op,
+        v_row.pk, v_row.row_old, v_row.row_new, v_row.changed_by, v_row.correlation_id,
+        v_row.request_context, v_row.created_at, v_previous_hash);
+      UPDATE public.audit_table_changes
+         SET seq = v_seq, previous_hash = v_previous_hash, hash = v_hash
+       WHERE id = v_row.id
+         AND organization_id IS NOT DISTINCT FROM v_row.organization_id
+         AND created_at = v_row.created_at;
+      v_previous_hash := v_hash;
+    END LOOP;
+    UPDATE public.audit_trail_heads
+       SET table_changes_last_seq = v_seq,
+           table_changes_last_hash = v_previous_hash,
+           table_changes_purged_through_seq = 0,
+           table_changes_purged_hash = ''
+     WHERE organization_id = v_org;
+  END LOOP;
+END;
+$backfill$;
+
 CREATE OR REPLACE FUNCTION public.audit_table_change_chain_before_insert_v1()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
@@ -112,6 +162,165 @@ CREATE TRIGGER audit_table_changes_guard_truncate
   BEFORE TRUNCATE ON public.audit_table_changes
   FOR EACH STATEMENT EXECUTE FUNCTION public.audit_table_changes_guard_v1();
 
+CREATE OR REPLACE FUNCTION public.purge_audit_table_changes_v1(
+  p_keep INTERVAL DEFAULT INTERVAL '30 days', p_batch INTEGER DEFAULT 50000
+) RETURNS BIGINT
+LANGUAGE plpgsql SECURITY INVOKER SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_cutoff TIMESTAMPTZ := now() - p_keep;
+  v_org UUID;
+  v_head RECORD;
+  v_row RECORD;
+  v_next BIGINT;
+  v_last_hash TEXT;
+  v_seqs BIGINT[];
+  v_deleted BIGINT;
+  v_total BIGINT := 0;
+BEGIN
+  IF p_keep IS NULL OR p_keep <= INTERVAL '0 seconds' OR p_batch IS NULL OR p_batch < 1 THEN
+    RAISE EXCEPTION 'p_keep must be positive and p_batch must be >= 1' USING ERRCODE = '22023';
+  END IF;
+  FOR v_org IN
+    SELECT DISTINCT COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid)
+      FROM public.audit_table_changes
+     WHERE seq IS NOT NULL
+     ORDER BY 1
+  LOOP
+    PERFORM pg_advisory_xact_lock(hashtextextended(v_org::text || ':audit_table_changes', 0));
+    INSERT INTO public.audit_trail_heads (organization_id)
+    VALUES (v_org)
+    ON CONFLICT (organization_id) DO NOTHING;
+    SELECT table_changes_purged_through_seq, table_changes_purged_hash
+      INTO v_head
+      FROM public.audit_trail_heads
+     WHERE organization_id = v_org
+     FOR UPDATE;
+    v_next := COALESCE(v_head.table_changes_purged_through_seq, 0) + 1;
+    v_last_hash := COALESCE(v_head.table_changes_purged_hash, '');
+    v_seqs := ARRAY[]::BIGINT[];
+    FOR v_row IN
+      SELECT seq, hash, created_at
+        FROM public.audit_table_changes
+       WHERE COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org
+         AND seq IS NOT NULL
+         AND seq >= v_next
+       ORDER BY seq
+       LIMIT p_batch
+    LOOP
+      EXIT WHEN v_row.seq IS DISTINCT FROM v_next OR v_row.created_at >= v_cutoff;
+      v_seqs := array_append(v_seqs, v_row.seq);
+      v_next := v_next + 1;
+      v_last_hash := v_row.hash;
+    END LOOP;
+    IF cardinality(v_seqs) > 0 THEN
+      DELETE FROM public.audit_table_changes
+       WHERE COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org
+         AND seq = ANY(v_seqs);
+      GET DIAGNOSTICS v_deleted = ROW_COUNT;
+      UPDATE public.audit_trail_heads
+         SET table_changes_purged_through_seq = v_next - 1,
+             table_changes_purged_hash = v_last_hash
+       WHERE organization_id = v_org;
+      PERFORM public.seal_audit_table_changes_v1(v_org);
+      v_total := v_total + v_deleted;
+    END IF;
+  END LOOP;
+  RETURN v_total;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.purge_audit_table_changes_v1(INTERVAL, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.purge_audit_table_changes_v1(INTERVAL, INTEGER) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.purge_log_retention_v1(
+  p_targets JSONB DEFAULT '[
+    {"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"},
+    {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"},
+    {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"},
+    {"rel":"public.outbound_calls","ts":"completed_at","keep":"90 days"},
+    {"rel":"public.intake_auth_rejections","ts":"occurred_at","keep":"90 days"},
+    {"rel":"public.api_call_log","ts":"timestamp","keep":"90 days"},
+    {"rel":"public.webhook_log","ts":"timestamp","keep":"90 days"},
+    {"rel":"public.ops_alerts","ts":"created_at","keep":"90 days"},
+    {"rel":"public.provider_health_logs","ts":"created_at","keep":"90 days"}
+  ]'::jsonb,
+  p_batch INTEGER DEFAULT 50000
+) RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp
+SET lock_timeout TO '5s'
+AS $function$
+DECLARE
+  t JSONB;
+  row_tableoid OID;
+  row_ctid TID;
+  deleted_count BIGINT;
+  row_deleted BIGINT;
+  skipped_fk_count BIGINT;
+  target_errors JSONB;
+  out JSONB := '{}'::jsonb;
+BEGIN
+  IF p_batch IS NULL OR p_batch < 1 THEN
+    RAISE EXCEPTION 'p_batch must be >= 1';
+  END IF;
+  FOR t IN SELECT * FROM jsonb_array_elements(p_targets) LOOP
+    IF t->>'rel' = 'public.audit_table_changes' THEN
+      deleted_count := public.purge_audit_table_changes_v1((t->>'keep')::interval, p_batch);
+      out := out || jsonb_build_object(
+        t->>'rel', jsonb_build_object('deleted', deleted_count, 'skipped_fk', 0, 'errors', '[]'::jsonb));
+      CONTINUE;
+    END IF;
+    deleted_count := 0;
+    skipped_fk_count := 0;
+    target_errors := '[]'::jsonb;
+    BEGIN
+      EXECUTE format(
+        'DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2)',
+        (t->>'rel')::regclass, t->>'ts')
+      USING t->>'keep', p_batch;
+      GET DIAGNOSTICS deleted_count = ROW_COUNT;
+    EXCEPTION
+      WHEN foreign_key_violation THEN
+        BEGIN
+          FOR row_tableoid, row_ctid IN EXECUTE format(
+            'SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2',
+            (t->>'rel')::regclass, t->>'ts')
+          USING t->>'keep', p_batch LOOP
+            BEGIN
+              EXECUTE format('DELETE FROM %1$s WHERE tableoid = $1 AND ctid = $2', (t->>'rel')::regclass)
+              USING row_tableoid, row_ctid;
+              GET DIAGNOSTICS row_deleted = ROW_COUNT;
+              deleted_count := deleted_count + row_deleted;
+            EXCEPTION
+              WHEN foreign_key_violation THEN
+                skipped_fk_count := skipped_fk_count + 1;
+              WHEN OTHERS THEN
+                target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+                EXIT;
+            END;
+          END LOOP;
+        EXCEPTION
+          WHEN OTHERS THEN
+            target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+        END;
+      WHEN OTHERS THEN
+        target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+    END;
+    out := out || jsonb_build_object(
+      t->>'rel',
+      jsonb_build_object('deleted', deleted_count, 'skipped_fk', skipped_fk_count, 'errors', target_errors));
+  END LOOP;
+  RETURN out;
+END;
+$function$;
+
+-- The partition archiver cannot advance an audit chain prefix. Keep audit
+-- partitions attached and let the prefix-aware purge above remove old rows.
+UPDATE public.partitioning_config
+   SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{retention_policy}', '"retain"'::jsonb, true)
+ WHERE table_name = 'audit_table_changes';
+
 CREATE OR REPLACE FUNCTION public.audit_table_changes_merkle_root_v1(
   p_organization_id UUID, p_through_seq BIGINT DEFAULT NULL
 ) RETURNS TEXT
@@ -150,6 +359,18 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, 
 AS $function$
 DECLARE v_key TEXT := NULLIF(current_setting('app.audit_seal_signing_key', true), '');
 BEGIN
+  IF v_key IS NULL THEN
+    BEGIN
+      SELECT NULLIF(decrypted_secret, '')
+        INTO v_key
+        FROM vault.decrypted_secrets
+       WHERE name = 'audit_seal_signing_key'
+       ORDER BY created_at DESC
+       LIMIT 1;
+    EXCEPTION WHEN undefined_table OR undefined_schema THEN
+      v_key := NULL;
+    END;
+  END IF;
   IF v_key IS NULL THEN
     RAISE EXCEPTION 'audit seal signing key is not configured' USING ERRCODE = '22023';
   END IF;
@@ -232,6 +453,9 @@ RETURNS UUID
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 BEGIN
+  IF public.request_role_is_service_v1() THEN
+    RETURN p_organization_id;
+  END IF;
   IF NOT COALESCE(public.user_has_resource_capability_v1('audit_table_changes', 'read'), FALSE) THEN
     RAISE EXCEPTION 'Audit log read capability is required' USING ERRCODE = '42501';
   END IF;
@@ -317,6 +541,7 @@ DECLARE
   v_expected BIGINT;
   v_problem BIGINT;
   v_checked BIGINT;
+  v_unsealed BIGINT;
   v_merkle TEXT;
 BEGIN
   IF v_org IS NULL THEN
@@ -331,12 +556,22 @@ BEGIN
     SELECT a.*, COALESCE(lag(a.seq) OVER w, COALESCE(v_head.table_changes_purged_through_seq, 0)) + 1 AS expected,
       COALESCE(lag(a.hash) OVER w, COALESCE(v_head.table_changes_purged_hash, '')) AS prior_hash
     FROM public.audit_table_changes a
-    WHERE a.organization_id = v_org AND a.seq IS NOT NULL
+    WHERE COALESCE(a.organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org
+      AND a.seq IS NOT NULL
     WINDOW w AS (ORDER BY a.seq)
   ) c;
-  IF v_problem IS NULL AND COALESCE((SELECT max(seq) FROM public.audit_table_changes WHERE organization_id = v_org), 0)
+  SELECT count(*) INTO v_unsealed
+    FROM public.audit_table_changes
+   WHERE COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org
+     AND (seq IS NULL OR previous_hash IS NULL OR hash IS NULL);
+  IF v_unsealed > 0 THEN
+    v_problem := COALESCE(v_problem, COALESCE(v_head.table_changes_last_seq, 0) + 1);
+  END IF;
+  IF v_problem IS NULL AND COALESCE((SELECT max(seq) FROM public.audit_table_changes
+    WHERE COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org), 0)
       <> COALESCE(v_head.table_changes_last_seq, 0) THEN
-    v_problem := COALESCE((SELECT max(seq) FROM public.audit_table_changes WHERE organization_id = v_org), 0) + 1;
+    v_problem := COALESCE((SELECT max(seq) FROM public.audit_table_changes
+      WHERE COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid) = v_org), 0) + 1;
   END IF;
   v_merkle := public.audit_table_changes_merkle_root_v1(v_org, v_head.table_changes_last_seq);
   IF v_problem IS NULL AND v_merkle IS DISTINCT FROM COALESCE(v_head.table_changes_merkle_root, '')

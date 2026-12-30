@@ -105,6 +105,12 @@ test('permits the audit integrity migration without a destructive approval', () 
   expect(migration).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
   expect(migration).toContain('CREATE TRIGGER audit_table_changes_guard');
   expect(migration).toContain('CREATE TRIGGER audit_table_changes_guard_truncate');
+  expect(migration).not.toContain('DROP TRIGGER');
+  expect(migration).toContain('DO $backfill$');
+  expect(migration).toContain("vault.decrypted_secrets");
+  expect(migration).toContain('request_role_is_service_v1()');
+  expect(migration).toContain('purge_audit_table_changes_v1');
+  expect(migration).toContain("'{retention_policy}', '\"retain\"'");
 });
 
 test.each([

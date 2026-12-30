@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(11);
+SELECT plan(16);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'raw audit seal manifests table exists');
 SELECT ok((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -15,6 +15,11 @@ SELECT has_function('public', 'ui_export_audit_table_changes_v1', ARRAY['jsonb',
   'signed raw audit export RPC exists');
 SELECT has_function('api', 'ui_list_audit_table_changes_v1', ARRAY['jsonb', 'integer', 'integer', 'jsonb', 'uuid'],
   'API list wrapper exists');
+SELECT has_function('public', 'purge_audit_table_changes_v1', ARRAY['interval', 'integer'],
+  'prefix-aware audit retention helper exists');
+SELECT is((SELECT config->>'retention_policy' FROM public.partitioning_config
+  WHERE table_name = 'audit_table_changes'), 'retain',
+  'partition archiver leaves audit partitions attached');
 
 CREATE TEMP TABLE audit_fixture (org UUID PRIMARY KEY);
 INSERT INTO audit_fixture VALUES (gen_random_uuid());
@@ -35,6 +40,20 @@ SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_fixture));
 SELECT set_config('request.jwt.claim.role', 'service_role', true);
 SELECT ok((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_fixture))->>'intact')::boolean,
   'a sealed raw audit chain verifies intact');
+
+SAVEPOINT unsealed;
+CREATE TEMP TABLE audit_unsealed_fixture (org UUID PRIMARY KEY);
+INSERT INTO audit_unsealed_fixture VALUES (gen_random_uuid());
+INSERT INTO public.audit_trail_heads (organization_id)
+SELECT org FROM audit_unsealed_fixture;
+ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
+INSERT INTO public.audit_table_changes
+  (organization_id, schema_name, table_name, op, pk, created_at)
+SELECT org, 'public', 'audit_unsealed_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now()
+  FROM audit_unsealed_fixture;
+SELECT ok(NOT (public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_unsealed_fixture))->>'intact')::boolean,
+  'unsealed raw rows are reported as integrity failures');
+ROLLBACK TO unsealed;
 
 SAVEPOINT tamper;
 ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
@@ -61,6 +80,24 @@ DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT org FROM 
     WHERE organization_id = (SELECT org FROM audit_gap_fixture) AND table_name = 'audit_gap_fixture');
 SELECT ok(NOT (public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_gap_fixture))->>'intact')::boolean,
   'missing raw audit rows are reported as gaps');
+
+CREATE TEMP TABLE audit_purge_fixture (org UUID PRIMARY KEY);
+INSERT INTO audit_purge_fixture VALUES (gen_random_uuid());
+INSERT INTO public.audit_table_changes
+  (organization_id, schema_name, table_name, op, pk, created_at)
+SELECT org, 'public', 'audit_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() - INTERVAL '31 days'
+  FROM audit_purge_fixture;
+INSERT INTO public.audit_table_changes
+  (organization_id, schema_name, table_name, op, pk, created_at)
+SELECT org, 'public', 'audit_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() - INTERVAL '31 days'
+  FROM audit_purge_fixture;
+SELECT is((public.purge_log_retention_v1(
+  jsonb_build_array(jsonb_build_object('rel', 'public.audit_table_changes', 'ts', 'created_at', 'keep', '30 days')), 10
+)->'public.audit_table_changes'->>'deleted')::bigint, 2::bigint,
+  'audit retention deletes only a contiguous sealed prefix');
+SELECT is((SELECT table_changes_purged_through_seq FROM public.audit_trail_heads h
+  JOIN audit_purge_fixture f ON f.org = h.organization_id), 2::bigint,
+  'audit retention advances the purged chain head');
 SELECT is((public.ui_export_audit_table_changes_v1('{}', (SELECT org FROM audit_gap_fixture))->'seal_manifest'->>'trail_name'),
   'audit_table_changes', 'raw exports include a signed seal manifest');
 SELECT * FROM finish();
