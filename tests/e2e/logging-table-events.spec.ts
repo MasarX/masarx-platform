@@ -30,6 +30,7 @@ import {
   openPortalListMenu, portalMenuChoices,
   openPortalSaveView,
   portalListWords,
+  removePortalSavedView,
 } from "./utils/portal-list";
 
 const demoContext = loadDemoContext();
@@ -227,11 +228,16 @@ for (const config of appConfigs) {
         await expect(list.locator('th[scope="colgroup"]').first()).toBeVisible();
         await expectReported("ui.table.group.add", true);
 
+        const savedViewName = `E2E View ${Date.now()}`;
         const viewName = await openPortalSaveView(page, testId);
         await expectReported("ui.table.sort.add", true);
-        await viewName.fill(`E2E View ${Date.now()}`);
+        await viewName.fill(savedViewName);
         await list.getByRole("button", { name: words.save, exact: true }).click();
         await expectReported("ui.table.view.save", false);
+        const savedView = list.getByRole("button", { name: savedViewName, exact: true });
+        await expect(savedView).toHaveAttribute("aria-pressed", "true");
+        await removePortalSavedView(page, testId, savedViewName);
+        await expect(savedView).toHaveCount(0);
 
         expect(await selectFirstTableRow(page)).toBe(true);
         await page.getByTestId(`${testId}-selection-bar`)
