@@ -1177,7 +1177,17 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.zone_district_remove_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.zone_districts_enforce_org_match()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.zone_override_requests_sync_manual_review_resolution_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
-  ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres');
+  ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('api.mfa_policy_for_user_v1(uuid)', '{authenticated}', 'reviewed: caller-scoped MFA policy resolver', 'postgres'),
+  ('api.mfa_upsert_requirement_policy_v1(text,uuid,smallint,boolean,boolean,boolean,boolean)', '{authenticated}', 'reviewed: settings.write or settings.approve in the caller tenant', 'postgres'),
+  ('api.mfa_webauthn_readiness_v1()', '{authenticated}', 'reviewed: caller-scoped WebAuthn readiness', 'postgres'),
+  ('api.mfa_issue_recovery_codes_v1(uuid,integer)', '{authenticated}', 'reviewed: caller or service-issued hashed recovery codes', 'postgres'),
+  ('api.mfa_consume_recovery_code_v1(text,uuid)', '{authenticated}', 'reviewed: caller-only single-use recovery consumption', 'postgres'),
+  ('api.mfa_register_backup_factor_v1(text,text,text)', '{authenticated}', 'reviewed: caller-owned backup factor registration', 'postgres'),
+  ('api.mfa_revoke_backup_factor_v1(text)', '{authenticated}', 'reviewed: caller-owned backup factor revocation', 'postgres'),
+  ('api.mfa_request_break_glass_v1(uuid,text)', '{authenticated}', 'reviewed: settings.write and same-tenant target', 'postgres'),
+  ('api.mfa_approve_break_glass_v1(uuid)', '{authenticated}', 'reviewed: settings.approve and same-tenant request', 'postgres'),
+  ('api.mfa_complete_break_glass_v1(uuid)', '{authenticated}', 'reviewed: settings.approve and same-tenant request', 'postgres');
 
 SELECT set_eq(
   $$SELECT entry.signature, caller.role_name

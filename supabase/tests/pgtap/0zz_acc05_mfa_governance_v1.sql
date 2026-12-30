@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(28);
+SELECT plan(33);
 
 SELECT has_table('public', 'mfa_requirement_policies', 'tenant and role MFA policy rows exist');
 SELECT has_table('public', 'mfa_recovery_codes', 'recovery code inventory exists');
@@ -30,6 +30,12 @@ SELECT has_function('public', 'mfa_request_break_glass_v1', ARRAY['uuid', 'text'
 SELECT has_function('public', 'mfa_approve_break_glass_v1', ARRAY['uuid'], 'break-glass approval RPC exists');
 SELECT has_function('public', 'mfa_complete_break_glass_v1', ARRAY['uuid'], 'break-glass completion RPC exists');
 SELECT has_function('public', 'mfa_webauthn_readiness_v1', ARRAY[]::text[], 'WebAuthn readiness RPC exists');
+SELECT has_function('api', 'mfa_request_break_glass_v1', ARRAY['uuid', 'text'], 'API break-glass request wrapper exists');
+SELECT has_function('api', 'mfa_approve_break_glass_v1', ARRAY['uuid'], 'API break-glass approval wrapper exists');
+SELECT has_function('api', 'mfa_complete_break_glass_v1', ARRAY['uuid'], 'API break-glass completion wrapper exists');
+SELECT ok((SELECT count(*) = 10 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'api' AND p.proname LIKE 'mfa_%' AND p.prosecdef), 'all MFA API wrappers are SECURITY DEFINER');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.mfa_consume_recovery_code_v1(text,uuid)'::regprocedure, 'EXECUTE'), 'authenticated cannot execute the underlying MFA definer');
 
 SELECT ok((SELECT prosecdef FROM pg_proc WHERE oid = 'public.mfa_consume_recovery_code_v1(text,uuid)'::regprocedure), 'recovery consumer is a definer RPC');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.mfa_recovery_codes', 'SELECT'), 'authenticated cannot read recovery hashes');
