@@ -141,7 +141,13 @@ test.each([401, 403])('settles renderer gateway %d as a single terminal failure'
   const { calls, execute, logStructured } = loadWorker({ responseStatus });
   const jobId = crypto.randomUUID();
   const lease = crypto.randomUUID();
-  await expect(execute(jobId, lease)).resolves.toMatchObject({
+  const logContext = {
+    request_id: crypto.randomUUID(),
+    correlation_id: crypto.randomUUID(),
+    trace_id: crypto.randomUUID().replaceAll('-', ''),
+    span_id: 'fedcba9876543210',
+  };
+  await expect(execute(jobId, lease, undefined, logContext)).resolves.toMatchObject({
     success: false, result: { status: responseStatus, error: 'renderer_gateway_rejected' },
   });
   expect(calls.map(({ name }) => name)).toEqual([
@@ -152,6 +158,6 @@ test.each([401, 403])('settles renderer gateway %d as a single terminal failure'
     p_job_id: jobId, p_lease_token: lease, p_status_code: responseStatus, p_error: 'renderer_gateway_rejected',
   });
   expect(logStructured.mock.calls).toEqual([['error', 'api_caller.renderer_gateway_rejected', {
-    service: 'api-caller', code: 'renderer_gateway_rejected', job_id: jobId, status: responseStatus,
+    service: 'api-caller', ...logContext, code: 'renderer_gateway_rejected', job_id: jobId, status: responseStatus,
   }]]);
 });

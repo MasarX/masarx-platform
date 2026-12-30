@@ -529,6 +529,7 @@ const executeClaimedJob = async (
     }
     logStructured("warn", "api_caller.renderer_transport_deferred", {
       service: "api-caller",
+      ...logContext,
       code: "renderer_transport_deferred",
       job_id: jobId,
     });
@@ -543,6 +544,7 @@ const executeClaimedJob = async (
     callResult = { ...callResult, error: "renderer_gateway_rejected" };
     logStructured("error", "api_caller.renderer_gateway_rejected", {
       service: "api-caller",
+      ...logContext,
       code: "renderer_gateway_rejected",
       job_id: jobId,
       status: callResult.status,
