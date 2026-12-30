@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const migrationPath = 'supabase/migrations/20261230100004_domain_write_audit_v1.sql';
+const migrationPath = 'supabase/migrations/20261230101104_domain_write_audit_v1.sql';
 const pgtapPath = 'supabase/tests/pgtap/0zz_domain_write_audit_v1.sql';
 const read = (file) => fs.readFileSync(path.join(process.cwd(), file), 'utf8');
 
