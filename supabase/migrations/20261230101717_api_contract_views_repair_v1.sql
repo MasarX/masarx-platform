@@ -1065,7 +1065,12 @@ BEGIN
       WHERE NOT v_after @> jsonb_build_array(e)
         AND NOT v_added @> jsonb_build_array(e)
     ) THEN
-      NULL; -- diagnostic replay only; restored before the final repair
+      RAISE EXCEPTION 'Unexpected executor receipt relation delta for % unexpected=% removed=% added=%',v_name,
+        (SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb)
+           FROM jsonb_array_elements(v_current) e
+          WHERE NOT v_after @> jsonb_build_array(e)
+            AND NOT v_added @> jsonb_build_array(e)),
+        v_removed,v_added;
     END IF;
     IF EXISTS (
       SELECT 1

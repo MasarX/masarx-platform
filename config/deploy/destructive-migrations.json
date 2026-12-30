@@ -1,7 +1,7 @@
 [
   {
     "file": "20261130173718_public_tracking_live_cell_expiry_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "631e067bddc7a3bf426f120f11d5a71aaf83ea2e7dd837aaf2fd7ddad5fbc013",
     "issue": 1197,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-11-30T21:58:57Z",
@@ -9,7 +9,7 @@
   },
   {
     "file": "20261130195156_webhook_followup_source_scope_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "535992c9c3fc184b4b1bc14b36b176b77cf07c0e5b02a92a5da298c4d930382f",
     "issue": 1301,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-11-30T21:58:57Z",
@@ -17,7 +17,7 @@
   },
   {
     "file": "20261130203609_resolve_shipment_webhook_mapping_on_read.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "668201592daab7f9142e98f925f1bca76ed28c35426a6d67453429d952632ebc",
     "issue": 1197,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-11-30T23:09:17Z",
@@ -25,7 +25,7 @@
   },
   {
     "file": "20261122043000_append_only_ledger_table_contracts_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "a22581e0a27af3de0a4cf724cc5b94acd8af5f655fcb91bf594db0a75a147388",
     "issue": 1349,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-01T03:40:26Z",
@@ -33,7 +33,7 @@
   },
   {
     "file": "20261204054710_console_settings_read_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "445c9bab6a183c3a88159cb3edb25198284e3c88143054a78148a933734c566e",
     "issue": 1611,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-04T18:20:14Z",
@@ -41,7 +41,7 @@
   },
   {
     "file": "20261206183000_retire_pg_net_extension_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "44649c8307608aefe0d400d16824bb5f966051292941df1ce71bf301afdaadcc",
     "issue": 661,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-07T14:46:45Z",
@@ -49,7 +49,7 @@
   },
   {
     "file": "20261205160248_route_stop_state_readback_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "5560aef4a377bd651afbca189e8d8138f5051bb6afb8125a13f9a3002801af33",
     "issue": 1790,
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-25T06:30:10Z",
@@ -57,7 +57,7 @@
   },
   {
     "file": "20261226152400_storage_direct_write_scope_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "f366ec2841302995c70f315028f77f684ce32cfd60c72b960a30ee5456fec602",
     "issue": 300,
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-25T08:52:36Z",
@@ -65,7 +65,7 @@
   },
   {
     "file": "20261228060300_sec_workflow_run_key_organization_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "5c1f0b2352d209d81114a33bc9465868eb6e4a73118a9e5c5931338a04341850",
     "issue": 2868,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-28T05:22:00Z",
@@ -73,7 +73,7 @@
   },
   {
     "file": "20261230101313_webhook_destination_catalog_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "e38f8bb3eda704e82da6245d989e2e1c143a126a3eadfdc6b63e422683c326ae",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T05:52:00Z",
@@ -81,7 +81,7 @@
   },
   {
     "file": "20261230101717_api_contract_views_repair_v1.sql",
-    "sha256": "1113f7db07b9e927e2d8fa30d26ac7e2e9ebaec22194b5afc9ef0171d07484a1",
+    "sha256": "14c244685b82ba3983ab5b5e1c6ff44cd804d1695c099f0963e1bee85bd2ece8",
     "issue": 3006,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:30:00Z",
