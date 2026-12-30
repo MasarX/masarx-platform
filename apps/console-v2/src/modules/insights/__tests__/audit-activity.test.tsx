@@ -140,6 +140,20 @@ describe('AuditActivity', () => {
     expect(await screen.findByText(/altered at entry 12/)).toBeInTheDocument();
   });
 
+  it('queues JSONL exports with the selected format', async () => {
+    const save = vi.spyOn(insights, 'exportAuditEvents');
+    URL.createObjectURL = vi.fn(() => 'blob:audit-jsonl');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const user = userEvent.setup();
+    open();
+    await screen.findByText('Role changed');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Format' }), 'jsonl');
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(save.mock.lastCall?.[2]).toBe('jsonl'));
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+
   it('loads the next page', async () => {
     vi.spyOn(insights, 'listAuditEvents').mockImplementation(async (_filters, cursor) =>
       cursor

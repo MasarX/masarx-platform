@@ -1,0 +1,17 @@
+BEGIN;
+SELECT plan(13);
+SELECT has_table('public', 'audit_export_jobs', 'audit export jobs table exists');
+SELECT has_column('public', 'audit_export_jobs', 'filters_snapshot', 'jobs keep the exact filter snapshot');
+SELECT has_column('public', 'audit_export_jobs', 'manifest', 'jobs keep the signed manifest');
+SELECT has_column('public', 'audit_export_jobs', 'checksum_sha256', 'jobs keep a SHA-256 checksum');
+SELECT col_type_is('public', 'audit_export_jobs', 'expires_at', 'timestamp with time zone', 'jobs expire at an instant');
+SELECT has_function('public', 'audit_export_signature_v1', ARRAY['text','text'], 'manifests have a signing helper');
+SELECT has_function('public', 'ui_create_audit_export_v1', ARRAY['jsonb','text','uuid','integer'], 'clients can queue exports');
+SELECT has_function('public', 'ui_get_audit_export_v1', ARRAY['uuid','uuid'], 'clients can read export state');
+SELECT has_function('public', 'process_audit_export_jobs_v1', ARRAY['integer'], 'workers can process exports');
+SELECT ok(has_function_privilege('service_role', 'public.process_audit_export_jobs_v1(integer)', 'EXECUTE'), 'only service role can run the worker');
+SELECT ok(has_function_privilege('authenticated', 'public.ui_create_audit_export_v1(jsonb,text,uuid,integer)', 'EXECUTE'), 'authenticated users can request exports');
+SELECT ok(has_function_privilege('authenticated', 'public.ui_get_audit_export_v1(uuid,uuid)', 'EXECUTE'), 'authenticated users can read their exports');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.audit_export_jobs', 'SELECT'), 'job rows are never directly readable');
+SELECT * FROM finish();
+ROLLBACK;

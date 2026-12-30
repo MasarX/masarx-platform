@@ -85,9 +85,9 @@ SELECT is(jsonb_array_length(pg_temp.listed('{"q":"%","category":"pgt"}')), 0, '
 SELECT is((public.ui_list_audit_events_v1('{"category":"pgt"}', 1)->'next_cursor') IS NOT NULL
   AND jsonb_array_length(public.ui_list_audit_events_v1('{"category":"pgt"}', 3,
     public.ui_list_audit_events_v1('{"category":"pgt"}', 1)->'next_cursor')->'rows') = 3, true, 'paging continues after the cursor');
-SELECT is(jsonb_array_length(public.ui_export_audit_events_v1('{"category":"pgt"}')->'rows'), 4, 'an export returns the filtered rows');
-SELECT is((SELECT metadata->>'rows' FROM public.audit_events WHERE action = 'audit.log_exported'
-  AND actor_user_id = (SELECT admin_a FROM fx)), '4', 'and is itself recorded');
+SELECT is(public.ui_export_audit_events_v1('{"category":"pgt"}') ->> 'status', 'queued', 'an export is queued instead of building synchronous JSONB');
+SELECT is((SELECT metadata->>'format' FROM public.audit_events WHERE action = 'audit.export_requested'
+  AND actor_user_id = (SELECT admin_a FROM fx) ORDER BY created_at DESC LIMIT 1), 'jsonl', 'the export request is itself recorded');
 SELECT pg_temp.act((SELECT viewer_a FROM fx));
 SELECT throws_ok($$SELECT public.ui_list_audit_events_v1()$$, '42501', NULL, 'a role without audit_log.read is refused');
 SELECT pg_temp.act((SELECT client_user_a FROM fx));

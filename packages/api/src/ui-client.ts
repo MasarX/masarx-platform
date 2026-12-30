@@ -292,6 +292,16 @@ export function createUiClientFromSupabase(
 
   return {
     rpc,
+    auditExport: {
+      create: (params: { filters?: Record<string, unknown>; format: import("./index").AuditExportFormat; organizationId?: string | null }) =>
+        rpc<import("./index").AuditExportJob>("ui_create_audit_export_v1", {
+          p_filters: params.filters ?? {}, p_format: params.format, p_organization_id: params.organizationId ?? null, p_expires_in_hours: 24,
+        }),
+      get: (params: { id: string; organizationId?: string | null }) =>
+        rpc<import("./index").AuditExportJob>("ui_get_audit_export_v1", {
+          p_id: params.id, p_organization_id: params.organizationId ?? null,
+        }),
+    },
     listLookupValues: (category: string) => listUiLookupValues(rpc, category),
     settingValue: (category: string) => readUiSettingValue(rpc, category),
     mappingStudio: {

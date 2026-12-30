@@ -178,6 +178,7 @@ Sources:
 | Access: request a change | `/access-policy/request` | loading, empty, error, denied, submitted | Edit the role table, review the changes, and send them for approval. |
 | Onboarding readiness | `/onboarding/readiness` | redirect | Opens `/settings/readiness` and keeps the query string. |
 | Settings change | `/settings/request` | loading, error, denied, submitted | Choose a setting, see its current value, change it, review the difference, and send it for approval. |
+| Audit export | `/settings/audit` | loading, ready, error, denied | Create a short-lived CSV or JSONL audit export with an immutable filter snapshot, background processing, expiry and an integrity checksum. |
 | Setup | `/settings/readiness` | loading, empty, error, denied | The same checklist under Settings. |
 | Operations routes | `/operations/routes` | loading, empty, error, denied, stale | Tenant routes: tabs for routes, plans and stops, views by state, and a side panel with the stops in order, progress and the driver, partner or vehicle assignment. Related lists such as `zones`, `zone_districts`, `return_to_branch_shipments` and `user_devices` open from More lists. |
 | Operations route detail | `/operations/routes/:resource` | loading, empty, error, denied, stale | Any registry list inside the routes area, or one record of it when `id` is set, with its permitted actions, editable fields and related lists. |

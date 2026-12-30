@@ -1,0 +1,14 @@
+{
+  "audit": {
+    "title": "Audit export",
+    "description": "Create a short-lived CSV or JSONL export. Large exports are prepared in the background.",
+    "format": "Format",
+    "csv": "CSV",
+    "jsonl": "JSONL",
+    "export": "Create export",
+    "preparing": "Preparing…",
+    "status": "Export status: {status} ({count} rows)",
+    "checksum": "SHA-256 checksum",
+    "denied": "You do not have permission to export the audit log."
+  }
+}

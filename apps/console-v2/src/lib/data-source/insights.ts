@@ -25,7 +25,9 @@ import { asNonEmptyString } from './shared';
 // ----------- Home work counts (#2322) -----------
 // The same read the Console and Portal dashboard uses (packages/ui fetchResourceMetrics), so both homes
 // show the same numbers. Seed mode has no counts; the dashboard then shows its "what you can view" line.
-export async function dashboardWorkCounts(resources: string[]): Promise<Array<{ resource: string; total: number | null }>> {
+export async function dashboardWorkCounts(
+  resources: string[],
+): Promise<Array<{ resource: string; total: number | null }>> {
   const keys = [...new Set(resources.map((key) => key.trim()).filter(Boolean))];
   if (keys.length === 0) return [];
   const live = await liveRpc<{ metrics?: unknown }>('ui_dashboard_metrics_v1', { p_resources: keys });
@@ -54,13 +56,17 @@ export interface PeriodFigures {
   route_runs: Record<string, number> | null;
 }
 
-export async function dashboardPeriodFigures(minutes: number, organizationId?: string | null): Promise<PeriodFigures> {
+export async function dashboardPeriodFigures(
+  minutes: number,
+  organizationId?: string | null,
+): Promise<PeriodFigures> {
   const live = await liveRpc<Partial<PeriodFigures>>('ui_dashboard_period_figures_v1', {
     p_window_minutes: minutes,
     p_organization_id: organizationId || null,
   });
   if (live) {
-    if (!Array.isArray(live.data?.figures)) throw new Error('ui_dashboard_period_figures_v1 returned no figures');
+    if (!Array.isArray(live.data?.figures))
+      throw new Error('ui_dashboard_period_figures_v1 returned no figures');
     return { figures: live.data.figures, route_runs: live.data.route_runs ?? null };
   }
 
@@ -85,7 +91,14 @@ export async function dashboardPeriodFigures(minutes: number, organizationId?: s
 
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export async function dashboardKpis(): Promise<
-  Array<{ label: string; key: string; value: number | string; delta?: string; tone?: string; spark?: number[] }>
+  Array<{
+    label: string;
+    key: string;
+    value: number | string;
+    delta?: string;
+    tone?: string;
+    spark?: number[];
+  }>
 > {
   const live = await liveRpc('ui_list_resource_v1', {
     p_resource: 'kpi_rollup_directory',
@@ -109,8 +122,10 @@ export async function dashboardKpis(): Promise<
   const runs = seed.route_runs as Array<{ status: string; stops: number; risk?: boolean }>;
   const tasks = seed.tasks as Array<{ task_type: string; status: string }>;
   const locale = readConsoleLocale();
-  const num = (n: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(resolveIntlLocale(locale), options).format(n);
-  const hint = (key: string, values: Record<string, string>) => fill(translateAdapterMessage(`dashboard.kpiHint.${key}`, locale), values);
+  const num = (n: number, options?: Intl.NumberFormatOptions) =>
+    new Intl.NumberFormat(resolveIntlLocale(locale), options).format(n);
+  const hint = (key: string, values: Record<string, string>) =>
+    fill(translateAdapterMessage(`dashboard.kpiHint.${key}`, locale), values);
   return [
     {
       label: translateAdapterMessage('dashboard.kpi.activeRuns'),
@@ -138,9 +153,32 @@ export async function dashboardKpis(): Promise<
       tone: 'warn',
       spark: [2, 1, 3, 4, 3, 5, 6],
     },
-    { label: translateAdapterMessage('dashboard.kpi.failed'), key: 'failed', value: 14, delta: hint('failed', { n: num(6) }), tone: 'danger', spark: [1, 0, 2, 1, 2, 3, 1] },
-    { label: translateAdapterMessage('dashboard.kpi.unassigned'), key: 'unassigned', value: 23, delta: hint('unassigned', { n: num(4) }), tone: 'info', spark: [5, 4, 6, 5, 7, 6, 8] },
-    { label: translateAdapterMessage('dashboard.kpi.avgSolve'), key: 'avg_solve', value: '1.4s', delta: hint('avgSolve', { seconds: num(3.8, { style: 'unit', unit: 'second', unitDisplay: 'narrow' }) }), tone: 'neutral', spark: [1.2, 1.4, 1.3, 1.5, 1.2, 1.4, 1.4] },
+    {
+      label: translateAdapterMessage('dashboard.kpi.failed'),
+      key: 'failed',
+      value: 14,
+      delta: hint('failed', { n: num(6) }),
+      tone: 'danger',
+      spark: [1, 0, 2, 1, 2, 3, 1],
+    },
+    {
+      label: translateAdapterMessage('dashboard.kpi.unassigned'),
+      key: 'unassigned',
+      value: 23,
+      delta: hint('unassigned', { n: num(4) }),
+      tone: 'info',
+      spark: [5, 4, 6, 5, 7, 6, 8],
+    },
+    {
+      label: translateAdapterMessage('dashboard.kpi.avgSolve'),
+      key: 'avg_solve',
+      value: '1.4s',
+      delta: hint('avgSolve', {
+        seconds: num(3.8, { style: 'unit', unit: 'second', unitDisplay: 'narrow' }),
+      }),
+      tone: 'neutral',
+      spark: [1.2, 1.4, 1.3, 1.5, 1.2, 1.4, 1.4],
+    },
   ];
 }
 
@@ -195,9 +233,7 @@ function _resolveKpiDelta(
   return label ? `${formatted} · ${label}` : formatted;
 }
 
-export async function compute_kpi_rollup_v1(
-  args: ComputeKpiRollupArgs,
-): Promise<KpiRollupResolution> {
+export async function compute_kpi_rollup_v1(args: ComputeKpiRollupArgs): Promise<KpiRollupResolution> {
   const client = getSupabaseClient();
   if (client) {
     // W44 cutover: use canonical (p_args jsonb) RETURNS jsonb sibling
@@ -209,8 +245,7 @@ export async function compute_kpi_rollup_v1(
         definition_key: args.definition_key,
         day: args.day ?? null,
         window_days: args.window_days ?? 1,
-        scope_organization_id:
-          args.scope?.organization_id ?? state.user.organization_id ?? null,
+        scope_organization_id: args.scope?.organization_id ?? state.user.organization_id ?? null,
       },
     });
     if (error) {
@@ -256,18 +291,17 @@ export async function compute_kpi_rollup_v1(
     throw new Error(`kpi_definition_not_found:${args.definition_key}`);
   }
   const matching = rolls
-    .filter(
-      (r) =>
-        r.kpi_key === args.definition_key &&
-        (orgId === null || r.organization_id === orgId),
-    )
+    .filter((r) => r.kpi_key === args.definition_key && (orgId === null || r.organization_id === orgId))
     .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   const target = args.day
     ? (matching.find((r) => r.day === args.day) ?? matching[0] ?? null)
     : (matching[0] ?? null);
-  const previous = (matching[1] ?? null) as
-    | { value_num: number | null; numerator: number | null; denominator: number | null; day: string }
-    | null;
+  const previous = (matching[1] ?? null) as {
+    value_num: number | null;
+    numerator: number | null;
+    denominator: number | null;
+    day: string;
+  } | null;
 
   const definition = (def.definition ?? {}) as Record<string, unknown>;
   const format = (definition.format as string | undefined) ?? 'integer';
@@ -509,6 +543,24 @@ export interface AuditTrailCheck {
   last_hash: string | null;
 }
 
+export type AuditExportFormat = 'csv' | 'jsonl';
+export type AuditExportStatus = 'queued' | 'running' | 'ready' | 'failed' | 'expired';
+export interface AuditExportJob {
+  id: string;
+  organization_id: string;
+  format: AuditExportFormat;
+  status: AuditExportStatus;
+  row_count: number;
+  filters_snapshot: AuditEventFilters;
+  checksum_sha256: string | null;
+  manifest: Record<string, unknown> | null;
+  content: string | null;
+  error_code: string | null;
+  expires_at: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
 function seededAuditEvents(filters: AuditEventFilters): AuditEvent[] {
   assertAuditRead();
   const q = filters.q?.toLowerCase();
@@ -561,28 +613,70 @@ export async function auditEventOptions(organizationId?: string | null): Promise
     actors: [
       ...new Map(
         rows.flatMap((row) =>
-          row.actor_user_id ? [[row.actor_user_id, { id: row.actor_user_id, name: row.actor_name }] as const] : [],
+          row.actor_user_id
+            ? [[row.actor_user_id, { id: row.actor_user_id, name: row.actor_name }] as const]
+            : [],
         ),
       ).values(),
     ],
   };
 }
 
-/** Up to 10,000 entries. The server records the export in the trail. */
+/** Queues a bounded audit export. The worker renders the artifact asynchronously. */
 export async function exportAuditEvents(
   filters: AuditEventFilters,
   organizationId?: string | null,
-): Promise<{ rows: AuditEvent[]; truncated: boolean }> {
-  const live = await liveRpc<{ rows: AuditEvent[]; truncated: boolean }>('ui_export_audit_events_v1', {
+  format: AuditExportFormat = 'csv',
+): Promise<AuditExportJob> {
+  const live = await liveRpc<AuditExportJob>('ui_create_audit_export_v1', {
     p_filters: filters,
+    p_format: format,
     p_organization_id: organizationId || null,
+    p_expires_in_hours: 24,
   });
   if (live) {
-    if (!Array.isArray(live.data?.rows)) throw new Error('ui_export_audit_events_v1 returned no rows');
+    if (!live.data?.id || !live.data?.status) throw new Error('ui_create_audit_export_v1 returned no job');
     return live.data;
   }
   await sleep(20);
-  return { rows: seededAuditEvents(filters), truncated: false };
+  const rows = seededAuditEvents(filters);
+  const content =
+    format === 'csv'
+      ? rows
+          .map((row) =>
+            Object.values(row)
+              .map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`)
+              .join(','),
+          )
+          .join('\r\n')
+      : rows.map((row) => JSON.stringify(row)).join('\n');
+  return {
+    id: `demo-export-${Date.now()}`,
+    organization_id: organizationId ?? 'demo',
+    format,
+    status: 'ready',
+    row_count: rows.length,
+    filters_snapshot: filters,
+    checksum_sha256: null,
+    manifest: null,
+    content,
+    error_code: null,
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    created_at: new Date().toISOString(),
+    completed_at: new Date().toISOString(),
+  };
+}
+
+export async function getAuditExport(jobId: string, organizationId?: string | null): Promise<AuditExportJob> {
+  const live = await liveRpc<AuditExportJob>('ui_get_audit_export_v1', {
+    p_id: jobId,
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (!live.data?.id || !live.data?.status) throw new Error('ui_get_audit_export_v1 returned no job');
+    return live.data;
+  }
+  throw new Error('Audit export is unavailable in demo mode');
 }
 
 export async function verifyAuditTrail(organizationId?: string | null): Promise<AuditTrailCheck> {
@@ -590,7 +684,8 @@ export async function verifyAuditTrail(organizationId?: string | null): Promise<
     p_organization_id: organizationId || null,
   });
   if (live) {
-    if (typeof live.data?.intact !== 'boolean') throw new Error('ui_verify_audit_trail_v1 returned no result');
+    if (typeof live.data?.intact !== 'boolean')
+      throw new Error('ui_verify_audit_trail_v1 returned no result');
     return live.data;
   }
   await sleep(20);
@@ -659,7 +754,8 @@ export async function ui_get_trace_v1(correlationId: string): Promise<{
     if (Object.keys(env).length === 0) {
       throw new Error('ui_get_trace_v2 did not return backend trace evidence');
     }
-    const liveCorrelationId = asNonEmptyString(env.correlation_id) ?? asNonEmptyString(envelope.correlation_id);
+    const liveCorrelationId =
+      asNonEmptyString(env.correlation_id) ?? asNonEmptyString(envelope.correlation_id);
     if (!liveCorrelationId) {
       throw new Error('ui_get_trace_v2 did not return backend correlation evidence');
     }
@@ -698,7 +794,11 @@ export async function ui_get_trace_v1(correlationId: string): Promise<{
       correlation_id: correlationId,
       status: 'started',
       event_time: new Date(baseTime + 12).toISOString(),
-      metadata: { decision_point: 'workflow.start_workflow_run', performed_by: 'orchestrator', duration_ms: 14 },
+      metadata: {
+        decision_point: 'workflow.start_workflow_run',
+        performed_by: 'orchestrator',
+        duration_ms: 14,
+      },
     },
     {
       event_id: `oev_${correlationId}_3`,

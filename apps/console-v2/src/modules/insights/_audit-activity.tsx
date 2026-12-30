@@ -8,14 +8,21 @@ import { DataTable, type DataTableAction, type DataTableColumn } from '@/compone
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import { useDrawer } from '@/hooks/useOverlay';
-import { exportAuditEvents, verifyAuditTrail, type AuditEvent, type AuditTrailCheck } from '@/lib/api';
+import {
+  exportAuditEvents,
+  getAuditExport,
+  verifyAuditTrail,
+  type AuditEvent,
+  type AuditExportFormat,
+  type AuditTrailCheck,
+} from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { AuditEntry } from './_audit-entry';
 import { useActivityFilters, type ActivityFilters } from './_audit-filters';
 import { useAuditEventOptions, useAuditEvents } from './_audit-queries';
-import { auditCsv, useAuditWords } from './_audit-words';
+import { useAuditWords } from './_audit-words';
 import { CodeValue } from './_cells';
 import { usePersonName } from './_people';
 
@@ -40,11 +47,12 @@ interface Choice {
   options: Array<{ value: string; label: string }>;
 }
 
-function download(csv: string): void {
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+function download(content: string, format: AuditExportFormat): void {
+  const mime = format === 'jsonl' ? 'application/x-ndjson;charset=utf-8' : 'text/csv;charset=utf-8';
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+  anchor.download = `audit-log-${new Date().toISOString().slice(0, 10)}.${format}`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -66,6 +74,7 @@ export function AuditActivity() {
   const [typed, setTyped] = useState(filters.q);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<'export' | 'check' | null>(null);
+  const [exportFormat, setExportFormat] = useState<AuditExportFormat>('csv');
   const [check, setCheck] = useState<{ organizationId: string | null; result: AuditTrailCheck } | null>(null);
 
   useEffect(() => {
@@ -209,9 +218,19 @@ export function AuditActivity() {
     if (busy) return;
     setBusy('export');
     try {
-      const result = await exportAuditEvents(query, organizationId);
-      download(auditCsv(result.rows));
-      pushToast(text(result.truncated ? 'exportCut' : 'exported'), result.truncated ? 'warn' : 'good');
+      let result = await exportAuditEvents(query, organizationId, exportFormat);
+      for (
+        let attempt = 0;
+        attempt < 60 && (result.status === 'queued' || result.status === 'running');
+        attempt += 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        result = await getAuditExport(result.id, organizationId);
+      }
+      if (result.status !== 'ready' || result.content == null)
+        throw new Error(result.error_code ?? 'audit_export_not_ready');
+      download(result.content, result.format);
+      pushToast(text('exported'), 'good');
     } catch {
       pushToast(text('exportFailed'), 'danger');
     } finally {
@@ -310,6 +329,17 @@ export function AuditActivity() {
           disabled={busy !== null}
           onClick={() => void onCheck()}
         />
+        <label className="field" style={INLINE_FIELD_STYLE}>
+          <span className="field__label">{text('format')}</span>
+          <select
+            value={exportFormat}
+            onChange={(event) => setExportFormat(event.target.value as AuditExportFormat)}
+            disabled={busy !== null}
+          >
+            <option value="csv">{text('csv')}</option>
+            <option value="jsonl">{text('jsonl')}</option>
+          </select>
+        </label>
         <Button
           size="sm"
           kind="primary"

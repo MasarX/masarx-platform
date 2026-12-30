@@ -342,10 +342,13 @@ export type {
   AuditEventOptions,
   AuditEventPage,
   AuditTrailCheck,
+  AuditExportFormat,
+  AuditExportJob,
 } from './data-source/insights';
 export const listAuditEvents = ds.listAuditEvents;
 export const auditEventOptions = ds.auditEventOptions;
 export const exportAuditEvents = ds.exportAuditEvents;
+export const getAuditExport = ds.getAuditExport;
 export const verifyAuditTrail = ds.verifyAuditTrail;
 export const listAuditLog = (filters?: { limit?: number }) => ds.listAuditLog(filters);
 export const listUiEventLog = (filters?: { limit?: number }) => ds.listUiEventLog(filters);
