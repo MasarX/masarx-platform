@@ -651,7 +651,7 @@ export async function DashboardPage({
       {onboarding && onboardingSteps.length > 0
         ? onboarding.render(
             resolveOnboardingSteps(onboardingSteps, onboardingCounts),
-            { userId: String(me.user?.id ?? ""), organizationId: String(me.org?.id ?? me.user?.organization_id ?? "") },
+            { userId: String(me.user?.id ?? ""), organizationId: String(me.org?.id ?? "") },
           )
         : null}
       <Section
