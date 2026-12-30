@@ -1,4 +1,4 @@
-import { createEdgeRateLimiter, createEdgeResponseContext } from "./_shared/mod.mjs";
+import { createEdgeRateLimiter, createEdgeResponseContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 
 const maxSignatureBytes = 1024 * 1024;
 const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -67,7 +67,7 @@ function signingOrigin(): string | null {
   }
 }
 
-Deno.serve(async (request) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (request) => {
   const origin = signingOrigin();
   const requestOrigin = request.headers.get("Origin");
   const corsHeaders = origin && requestOrigin === origin
@@ -187,4 +187,4 @@ Deno.serve(async (request) => {
     if (!submitted) await discard();
     return respond(503, "signing_intake_unavailable");
   }
-});
+}));

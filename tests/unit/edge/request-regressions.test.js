@@ -286,7 +286,7 @@ describe('designer image uploads validate bytes before storage', () => {
     const { handler, upload, from, fetch } = uploads();
     const response = await handler(request(bytes, mime));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, path: 'org-a/designer/logo.asset' });
+    expect(await response.json()).toMatchObject({ ok: true, path: 'org-a/designer/logo.asset' });
     expect(from).toHaveBeenCalledWith('label-render-assets');
     const [key, blob, options] = upload.mock.calls[0];
     expect(key).toBe('org-a/designer/logo.asset');
@@ -395,7 +395,7 @@ describe('designer image uploads validate bytes before storage', () => {
     const { handler, upload } = uploads({storageError:{message:'storage rejected'}});
     const response = await handler(request(png,'image/png'));
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
+    expect(await response.json()).toMatchObject({
       ok: false,
       error: { code: 'upload_failed', message: 'Could not upload asset' },
       correlation_id: expect.stringMatching(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i),

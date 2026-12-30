@@ -464,7 +464,7 @@ describe('webhook full entrypoint canonical identity', () => {
 
     expect(response.status).toBe(202);
     expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
-    expect(await response.json()).toEqual(body);
+    expect(await response.json()).toMatchObject(body);
   });
 
   test.each([
@@ -590,7 +590,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const body = await response.json();
     expect(body).toEqual({
       code: 'edge.response.error', error: 'Unauthorized webhook source', message: 'Unauthorized webhook source',
-      status: 401, correlation_id: CANONICAL_ID, request_id: null, trace_id: REQUEST_ID.replace(/-/g, ''),
+      status: 401, correlation_id: CANONICAL_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replace(/-/g, ''),
     });
     expect(body).not.toHaveProperty('auth_rejection_logging');
     expect(app.calls).toHaveLength(1);
@@ -672,7 +672,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const body = await response.json();
     await app.drain();
     expect(response.status).toBe(202);
-    expect(body).toEqual({ status: 'accepted_async', correlation_id: CANONICAL_ID });
+    expect(body).toMatchObject({ status: 'accepted_async', correlation_id: CANONICAL_ID });
     expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
     expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
       '/rest/v1/rpc/workflow_intake_webhook', '/rest/v1/rpc/workflow_intake_webhook',

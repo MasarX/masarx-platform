@@ -41,6 +41,14 @@ describe("registry-wide Edge response contract", () => {
     }
   });
 
+  test("every enabled entrypoint applies the shared response and correlation envelope", () => {
+    for (const entry of registry.functions) {
+      const entrypoint = path.join(root, "supabase/functions", entry.name, "index.ts");
+      const source = fs.readFileSync(entrypoint, "utf8");
+      expect(source).toMatch(/Deno\.serve\([\s\S]*withEdgeResponseContext/);
+    }
+  });
+
   test("every response context returns safe JSON IDs and matching transport headers", async () => {
     const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
     const request = new Request("https://edge.example.test", {
@@ -54,6 +62,24 @@ describe("registry-wide Edge response contract", () => {
     expect(body).toMatchObject({ ok: false, correlation_id: requestId, request_id: requestId });
     expect(body.error).toEqual({ code: "invalid_input_unsafe_detail" });
     expect(JSON.stringify(body)).not.toContain("unsafe detail");
+  });
+
+  test("shared wrapper adds IDs and hides uncaught error details", async () => {
+    const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const request = new Request("https://edge.example.test", {
+      headers: { "x-request-id": requestId },
+    });
+    const handler = shared.withEdgeResponseContext(async () => {
+      throw new Error("private database detail");
+    });
+
+    const response = await handler(request);
+    const body = await response.json();
+    expect(response.status).toBe(500);
+    expect(response.headers.get("x-correlation-id")).toBe(requestId);
+    expect(response.headers.get("x-request-id")).toBe(requestId);
+    expect(body).toMatchObject({ ok: false, error: { code: "internal_error" }, correlation_id: requestId });
+    expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 
   test("rate limits at the boundary, isolates origin and IP keys, and remains bounded", () => {

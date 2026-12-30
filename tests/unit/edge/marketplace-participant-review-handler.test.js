@@ -35,6 +35,7 @@ function load(options = {}) {
     rpc: config.global.headers.Authorization ? userRpc : serviceRpc,
   }));
   const shared = {
+    withEdgeResponseContext: handler => handler,
     createEdgeResponseContext: req => {
       const id = req.headers.get('x-request-id') || '00000000-0000-4000-8000-000000000000';
       return {

@@ -19,6 +19,10 @@ export declare function createEdgeResponseContext(
   error: (status: number, code: string) => Response;
   empty: (status: number) => Response;
 };
+export declare function withEdgeResponseContext(
+  handler: (req: Request) => Promise<Response> | Response,
+  options?: { baseHeaders?: HeadersInit },
+): (req: Request) => Promise<Response>;
 export declare function createEdgeRateLimiter(options?: {
   limit?: number;
   windowMs?: number;

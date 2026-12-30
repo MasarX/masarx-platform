@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   approveTenantSignupRequest,
@@ -83,7 +83,7 @@ const createServiceClient = () => {
   });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -264,4 +264,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     decision: "rejected",
     result: rejectData && typeof rejectData === "object" ? rejectData : {},
   });
-});
+}));

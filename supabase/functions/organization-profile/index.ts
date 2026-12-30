@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { MAX_LOGO_BYTES, validatedLogoContentType } from "./_shared/raster-images.mjs";
 
@@ -38,7 +38,7 @@ async function readBody(req: Request) {
   return record(JSON.parse(raw + decoder.decode()));
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -159,4 +159,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (error || !result || text(result.organization_id) !== organizationId || !record(result.profile)) return fail(400, "organization_profile_update_failed", await compensate());
     return reply(200, { ok: true, ...publicProfile(result) });
   } catch { return fail(502, "organization_profile_update_unconfirmed", await compensate()); }
-});
+}));

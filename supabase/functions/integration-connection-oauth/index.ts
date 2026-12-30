@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, readEnv } from "./_shared/mod.mjs";
+import { extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { executeBoundedEgress } from "../api-caller/egress.mjs";
 import { createGuardedProxyFetch, resolveGuardedProxyConfiguration } from "../api-caller/proxy.mjs";
@@ -131,7 +131,7 @@ async function rpc(client: RpcClient, name: string, args: RecordValue) {
   return record(data);
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -263,4 +263,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // "unchanged": the connection worked before and still does.
     status: !tokens ? after === "ready" ? "unchanged" : "reauth_required" : action === "refresh" ? "refreshed" : "connected",
   });
-});
+}));

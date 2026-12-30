@@ -19,8 +19,7 @@ import {
   readEnv,
   resolveCorrelationId,
   resolveSupabaseUrl,
-  resolveTraceContext,
-} from "./_shared/mod.mjs";
+  resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
@@ -480,7 +479,7 @@ const uploadSourceArtifact = async (params: {
   };
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -729,4 +728,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
       message, policyHeaders, correlationId, trace,
     );
   }
-});
+}));

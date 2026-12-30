@@ -28,6 +28,7 @@ function loadHandler() {
     rpc: config.global.headers.Authorization ? userRpc : jest.fn(),
   }));
   const shared = {
+    withEdgeResponseContext: handler => handler,
     createEdgeResponseContext: req => ({
       correlationId: req.headers.get('x-correlation-id') || correlationId,
       json: (status, body) => new Response(JSON.stringify(body), {

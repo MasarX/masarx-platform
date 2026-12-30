@@ -345,10 +345,18 @@ const sanitizeTracestate = (value) => {
   return trimmed.length > 512 ? trimmed.slice(0, 512) : trimmed;
 };
 
+const readRequestHeader = (req, name) => {
+  try {
+    return req?.headers?.get?.(name) || "";
+  } catch {
+    return "";
+  }
+};
+
 export const resolveTraceContext = (req, correlationId) => {
-  const incomingTraceparent = trimToNull(req?.headers?.get?.("traceparent"));
+  const incomingTraceparent = trimToNull(readRequestHeader(req, "traceparent"));
   const parsed = parseTraceparent(incomingTraceparent);
-  const tracestate = sanitizeTracestate(req?.headers?.get?.("tracestate"));
+  const tracestate = sanitizeTracestate(readRequestHeader(req, "tracestate"));
 
   if (parsed) {
     const spanId = generateSpanId();
@@ -394,16 +402,16 @@ export const deriveChildTraceparent = (traceparent) => {
 };
 
 export const resolveCorrelationId = (req, fallback = "") => {
-  const fromCorrelationHeader = normalizeUuid(req?.headers?.get?.("x-correlation-id"));
+  const fromCorrelationHeader = normalizeUuid(readRequestHeader(req, "x-correlation-id"));
   if (fromCorrelationHeader) return fromCorrelationHeader;
 
-  const fromTraceparent = parseTraceparent(req?.headers?.get?.("traceparent"));
+  const fromTraceparent = parseTraceparent(readRequestHeader(req, "traceparent"));
   if (fromTraceparent) {
     const asUuid = traceIdToUuid(fromTraceparent.traceId);
     if (asUuid) return asUuid;
   }
 
-  const fromRequestId = normalizeUuid(req?.headers?.get?.("x-request-id"));
+  const fromRequestId = normalizeUuid(readRequestHeader(req, "x-request-id"));
   if (fromRequestId) return fromRequestId;
 
   const fallbackValue = normalizeUuid(fallback);
@@ -424,7 +432,7 @@ export const resolveCorrelationId = (req, fallback = "") => {
  */
 export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
   const correlationId = resolveCorrelationId(req);
-  const requestId = normalizeUuid(req?.headers?.get?.("x-request-id")) || correlationId;
+  const requestId = normalizeUuid(readRequestHeader(req, "x-request-id")) || correlationId;
   const trace = resolveTraceContext(req, correlationId);
   const headers = new Headers(baseHeaders);
   headers.set("content-type", headers.get("content-type") || "application/json");
@@ -448,6 +456,61 @@ export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
   const empty = (status) => new Response(null, { status, headers: new Headers(headers) });
 
   return { correlationId, requestId, trace, headers, json, error, empty };
+};
+
+const withResponseContext = async (response, edge) => {
+  if (!(response instanceof Response)) {
+    return edge.json(500, { ok: false, error: { code: "invalid_edge_response" } });
+  }
+
+  const headers = new Headers(response.headers);
+  if (!headers.get("x-correlation-id")) headers.set("x-correlation-id", edge.correlationId);
+  if (!headers.get("x-request-id")) headers.set("x-request-id", edge.requestId);
+  if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
+  if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
+
+  if (response.status === 204 || !response.body) {
+    return new Response(null, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  if (!/application\/(?:json|problem\+json)/i.test(contentType)) {
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  try {
+    const body = await response.clone().json();
+    const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
+    const correlationId = typeof source.correlation_id === "string" && source.correlation_id
+      ? source.correlation_id
+      : headers.get("x-correlation-id") || edge.correlationId;
+    const requestId = typeof source.request_id === "string" && source.request_id
+      ? source.request_id
+      : headers.get("x-request-id") || edge.requestId;
+    const traceId = typeof source.trace_id === "string" && source.trace_id
+      ? source.trace_id
+      : edge.trace.trace_id || null;
+    headers.set("x-correlation-id", correlationId);
+    headers.set("x-request-id", requestId);
+    return new Response(JSON.stringify({
+      ...source,
+      correlation_id: correlationId,
+      request_id: requestId,
+      trace_id: traceId,
+    }), { status: response.status, statusText: response.statusText, headers });
+  } catch {
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+};
+
+// Apply the shared transport envelope around legacy handlers while preserving their domain payloads.
+export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
+  const edge = createEdgeResponseContext(req, options);
+  try {
+    return await withResponseContext(await handler(req), edge);
+  } catch {
+    return edge.json(500, { ok: false, error: { code: "internal_error" } });
+  }
 };
 
 /**

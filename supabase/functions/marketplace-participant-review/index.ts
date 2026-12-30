@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   approveMarketplaceParticipantRequest,
   asString,
@@ -84,7 +84,7 @@ const createServiceClient = () => {
   });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const edge = createEdgeResponseContext(req);
   const json = (status: number, body: JsonRecord) => edge.json(status, body);
   if (req.method !== "POST") {
@@ -245,4 +245,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     decision,
     result: reviewResult,
   });
-});
+}));

@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   buildErrorEnvelope,
   deriveChildTraceparent,
@@ -490,7 +491,7 @@ const runAcceptedAsyncDispatch = ({
   return task;
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: API_GATEWAY_CORS_ALLOW_ORIGINS,
@@ -867,4 +868,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
       error: err,
     });
   }
-});
+}));

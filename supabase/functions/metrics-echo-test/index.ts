@@ -1,4 +1,4 @@
-import { decodeJwtPayload, extractToken, getJwtRole, validateInternalEdgeClaims } from "./_shared/mod.mjs";
+import { decodeJwtPayload, extractToken, getJwtRole, validateInternalEdgeClaims, withEdgeResponseContext } from "./_shared/mod.mjs";
 
 const handler = async (req: Request): Promise<Response> => {
   if (Deno.env.get("METRICS_ECHO_TEST_ENABLED") !== "1") {
@@ -47,4 +47,4 @@ const handler = async (req: Request): Promise<Response> => {
   });
 };
 
-Deno.serve(handler);
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(handler));

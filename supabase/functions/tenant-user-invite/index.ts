@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
@@ -226,7 +226,7 @@ const resendHostedInviteEmail = async (
   return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
   const edge = createEdgeResponseContext(req, { baseHeaders: cors });
@@ -456,4 +456,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     invite_email_sent: authUser.inviteEmailSent,
     result: applyData && typeof applyData === "object" ? applyData as JsonRecord : {},
   });
-});
+}));

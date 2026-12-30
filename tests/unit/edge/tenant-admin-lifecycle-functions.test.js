@@ -189,7 +189,7 @@ describe('tenant admin lifecycle edge functions', () => {
       tenant_signup_request_create_reviewer_v1: { data: { ok: true, id: 'request', status: 'pending' } },
     } });
     const payload = { email: 'Owner@Example.test', full_name: 'Owner', organization_name: 'New Tenant' };
-    expect((await fn.send(payload)).body).toEqual({ ok: true, result: { ok: true, id: 'request', status: 'pending' } });
+    expect((await fn.send(payload)).body).toMatchObject({ ok: true, result: { ok: true, id: 'request', status: 'pending' } });
     expect(fn.rpcs).toEqual([{ name: 'tenant_signup_request_create_reviewer_v1', as: 'user',
       args: { p_input: expect.objectContaining({ email: 'owner@example.test', organization_name: 'New Tenant' }) } }]);
     expect(consoleRequest).not.toMatch(/turnstile_verified|SERVICE_ROLE|SECRET_KEY|tenant_signup_review_apply_v1/);

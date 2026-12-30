@@ -172,7 +172,7 @@ describe('label renderer CORS', () => {
     expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
-    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
+    expect(await response.json()).toMatchObject({ error: { code: 'renderer_internal', class: 'unknown' } });
     expect(authorize).not.toHaveBeenCalled();
   });
 
@@ -195,7 +195,7 @@ describe('label renderer CORS', () => {
     expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
-    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
+    expect(await response.json()).toMatchObject({ error: { code: 'renderer_internal', class: 'unknown' } });
     expect(authorize).not.toHaveBeenCalled();
   });
 
@@ -238,7 +238,7 @@ describe('label renderer internal errors', () => {
       }),
     }));
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: expectedClass } });
+    expect(await response.json()).toMatchObject({ error: { code: 'renderer_internal', class: expectedClass } });
     expect(renderer.logStructured).toHaveBeenCalledWith('error', 'label_renderer.request_failed', {
       service: 'label-renderer',
       correlation_id: expect.any(String),

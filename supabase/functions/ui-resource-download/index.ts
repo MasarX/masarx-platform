@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { canonicalStorageKey, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
@@ -144,7 +145,7 @@ const asRecord = (value: unknown): JsonRecord | null => {
 const getString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
-Deno.serve(async (req: Request) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const cors = resolveCorsPolicy(req, {
@@ -189,10 +190,10 @@ Deno.serve(async (req: Request) => {
       if (parsed?.json && typeof parsed.json === "object") {
         body = parsed.json as JsonRecord;
       }
-    } catch (error) {
+    } catch {
       return withCorsJson(
         400,
-        { error: error instanceof Error ? error.message : "Invalid JSON." },
+        { error: "Invalid JSON." },
         corsHeaders,
       );
     }
@@ -234,7 +235,7 @@ Deno.serve(async (req: Request) => {
     );
     if (statusError || !status) {
       return withCorsJson(404, {
-        error: statusError?.message ?? "Workflow output not available.",
+        error: "Workflow output not available.",
       }, corsHeaders);
     }
 
@@ -268,7 +269,7 @@ Deno.serve(async (req: Request) => {
       .from(readyBucket)
       .createSignedUrls([readyFilePath], expiresSeconds);
     if (signedError) {
-      return withCorsJson(502, { error: signedError.message }, corsHeaders);
+      return withCorsJson(502, { error: "Unable to create signed URL." }, corsHeaders);
     }
 
     const signedRecord = asRecord(signedData?.[0]);
@@ -303,7 +304,7 @@ Deno.serve(async (req: Request) => {
     );
 
     if (podAssetError) {
-      return withCorsJson(404, { error: podAssetError.message }, corsHeaders);
+      return withCorsJson(404, { error: "Shipment POD asset is unavailable." }, corsHeaders);
     }
 
     const podAssetRecord = asRecord(Array.isArray(podAssetDownload) ? podAssetDownload[0] : podAssetDownload);
@@ -325,7 +326,7 @@ Deno.serve(async (req: Request) => {
       .createSignedUrls([podAssetPath], expiresSeconds);
 
     if (signedError) {
-      return withCorsJson(502, { error: signedError.message }, corsHeaders);
+      return withCorsJson(502, { error: "Unable to create signed URL." }, corsHeaders);
     }
 
     const signedRecord = asRecord(signedData?.[0]);
@@ -369,7 +370,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: registry, error: registryError } = await userClient.rpc("ui_read_registry_v1");
   if (registryError || !registry) {
-    return withCorsJson(403, { error: registryError?.message ?? "Unable to load registry." }, corsHeaders);
+    return withCorsJson(403, { error: "Unable to load registry." }, corsHeaders);
   }
 
   const registryRecord = asRecord(registry);
@@ -394,7 +395,7 @@ Deno.serve(async (req: Request) => {
       p_scope_id: null,
     });
     if (capabilityError) {
-      return withCorsJson(403, { error: capabilityError.message }, corsHeaders);
+      return withCorsJson(403, { error: "Capability check failed." }, corsHeaders);
     }
   }
 
@@ -404,7 +405,7 @@ Deno.serve(async (req: Request) => {
   });
 
   if (recordError) {
-    return withCorsJson(404, { error: recordError.message }, corsHeaders);
+    return withCorsJson(404, { error: "Resource unavailable." }, corsHeaders);
   }
 
   const recordData = asRecord(record);
@@ -430,7 +431,7 @@ Deno.serve(async (req: Request) => {
     .createSignedUrls([normalized.path], resourceExpiresSeconds);
 
   if (signedError) {
-    return withCorsJson(502, { error: signedError.message }, corsHeaders);
+    return withCorsJson(502, { error: "Unable to create signed URL." }, corsHeaders);
   }
 
   const signedRecord = asRecord(signedData?.[0]);
@@ -446,4 +447,4 @@ Deno.serve(async (req: Request) => {
     url: publicStorageUrl(urlValue),
     expires_at: signedRecord?.expires_at ?? signedRecord?.expiration ?? null,
   }, corsHeaders);
-});
+}));
