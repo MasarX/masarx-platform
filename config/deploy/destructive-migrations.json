@@ -97,7 +97,7 @@
   },
   {
     "file": "20261230100114_audit_support_attribution_v1.sql",
-    "sha256": "eeb32a4295fbb56e0895d1be59c42707513447c2df0782ccfb5913fd4ccfc73c",
+    "sha256": "ef6a943fc42e201d683b5f341021fa4e8a77b7a0c167d61a94efea488ddfa3da",
     "issue": 3003,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T02:37:37Z",

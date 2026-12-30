@@ -280,7 +280,8 @@ BEGIN
           ORDER BY u.full_name LIMIT 500) a)));
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.ui_audit_event_options_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.ui_audit_event_options_v1(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.ui_audit_event_options_v1(uuid) TO authenticated, service_role;
 
 
 CREATE OR REPLACE FUNCTION public.support_access_start_v1(p_args jsonb)
