@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
@@ -31,25 +31,19 @@ const resolveRequestCors = (req: Request) => resolveCorsPolicy(req, {
   allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
 });
 
-const json = (status: number, body: JsonRecord, headers: Record<string, string>) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...headers, "content-type": "application/json" },
-  });
-
 const asString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
 // One answer for every invitation that cannot go ahead. Naming the reason would tell the caller that an email
 // already has a login or belongs to another organization.
-const unavailable = (headers: Record<string, string>) =>
+const unavailable = (json: (status: number, body: JsonRecord, headers?: Record<string, string>) => Response) =>
   json(400, {
     ok: false,
     error: {
       code: "tenant_user_invite_unavailable",
       message: "This invitation could not be completed. Check the email, role and access, or contact support.",
     },
-  }, headers);
+  });
 
 const inviteRedirectUrl = (accessScopeType: string, callerRedirectTo?: unknown): string =>
   resolveAuthCallbackUrl({
@@ -263,16 +257,21 @@ type AppliedInviteResult = JsonRecord & {
   created_assignment?: boolean;
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
+  const edge = createEdgeResponseContext(req, { baseHeaders: cors });
+  const json = (status: number, body: JsonRecord, headers?: Record<string, string>) => {
+    void headers;
+    return edge.json(status, body);
+  };
   if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
     if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
       return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
     }
     return json(403, { ok: false, error: { code: "origin_not_allowed" } }, cors);
   }
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method === "OPTIONS") return edge.empty(204);
   if (req.method !== "POST") {
     return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
   }
@@ -318,7 +317,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json(400, { ok: false, error: { code: "role_key_required" } }, cors);
   }
   if (!targetSurface) {
-    return unavailable(cors);
+    return unavailable(json);
   }
   if (sendInviteEmail && !inviteRedirectTo) {
     return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
@@ -406,7 +405,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (reserve.code === "seat_limit_reached") {
       return json(409, { ok: false, error: { code: "seat_limit_reached" } }, cors);
     }
-    return unavailable(cors);
+    return unavailable(json);
   }
   const reservationId = asString(reserve.reservation_id);
   const appliedInvite: AppliedInviteResult = {};
@@ -585,4 +584,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     invite_email_sent: authUser.inviteEmailSent,
     result,
   }, cors);
-});
+}));
