@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
 import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
@@ -6096,7 +6097,7 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
   return new Response(res.body, { status: res.status, headers });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsHeaders: Record<string, string> = {};
   let trace: ReturnType<typeof resolveTraceContext> | null = null;
   try {
@@ -6134,14 +6135,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
       rendererTokenOnly: true,
     });
     if (!authorization.ok) {
-      return withCors(new Response(JSON.stringify({ error: authorization.message }), {
+      return withCors(new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
         status: authorization.status,
         headers: { "content-type": "application/json" },
       }), corsHeaders);
     }
     const verification = await verifyLabelRendererToken(req, readEnv("LABEL_RENDERER_SIGNING_KEY"));
     if (!verification.ok) {
-      return withCors(new Response(JSON.stringify({ error: verification.message }), {
+      return withCors(new Response(JSON.stringify({ error: { code: "verification_failed" } }), {
         status: verification.status,
         headers: { "content-type": "application/json" },
       }), corsHeaders);
@@ -6378,4 +6379,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     }), corsHeaders);
   }
-});
+}));

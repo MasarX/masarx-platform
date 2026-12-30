@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   approveMarketplaceParticipantRequest,
   asString,
@@ -26,12 +26,6 @@ const EDGE_SUPABASE_SECRET_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", [
 ]);
 const MARKETPLACE_RPC_SCHEMA =
   readEnv("MARKETPLACE_RPC_SCHEMA", ["EDGE_RPC_SCHEMA", "API_RPC_SCHEMA"]) || "api";
-
-const json = (status: number, body: JsonRecord) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
 
 const uuidRegex =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -90,7 +84,9 @@ const createServiceClient = () => {
   });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+  const edge = createEdgeResponseContext(req);
+  const json = (status: number, body: JsonRecord) => edge.json(status, body);
   if (req.method !== "POST") {
     return json(405, { ok: false, error: { code: "method_not_allowed" } });
   }
@@ -112,8 +108,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if ((error as { status?: number })?.status === 413) {
       return json(413, { ok: false, error: { code: "payload_too_large" } });
     }
-    const message = error instanceof Error ? error.message : "invalid_json";
-    return json(400, { ok: false, error: { code: "invalid_json", message } });
+    return json(400, { ok: false, error: { code: "invalid_json" } });
   }
 
   const requestId = asString(payload?.request_id);
@@ -146,9 +141,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     userClient = createUserClient(token);
     serviceClient = createServiceClient();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "missing_supabase_configuration";
-    return json(500, { ok: false, error: { code: "server_misconfigured", message } });
+  } catch {
+    return json(500, { ok: false, error: { code: "server_misconfigured" } });
   }
 
   const { data: reviewerData, error: reviewerError } = await userClient.rpc(
@@ -160,7 +154,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ok: false,
       error: {
         code: "reviewer_forbidden",
-        message: reviewerError.message,
       },
     });
   }
@@ -192,7 +185,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
         ok: false,
         error: {
           code,
-          message: asString(err.message) || "approval_failed",
         },
       });
     }
@@ -244,7 +236,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ok: false,
       error: {
         code: decision === "request_additional_docs" ? "request_additional_docs_failed" : "rejection_failed",
-        message: rejectError?.message || asString((reviewResult.error as JsonRecord | undefined)?.code) || "review_failed",
       },
     });
   }
@@ -254,4 +245,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     decision,
     result: reviewResult,
   });
-});
+}));

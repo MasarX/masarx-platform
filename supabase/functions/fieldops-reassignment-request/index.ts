@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
@@ -11,7 +11,7 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === "string" ? value : "";
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   // Bearer-only API, matching existing authenticated browser Edge transports.
   // Browser requests must match the configured origin allowlist; cookies are never accepted.
   const cors = resolveCorsPolicy(req, {
@@ -88,4 +88,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch {
     return fail(503, "request_unavailable");
   }
-});
+}));

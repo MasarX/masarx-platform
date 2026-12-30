@@ -71,6 +71,7 @@ function loadWorker({ payload, status, body, headers, recipientMessage = false, 
     },
     './_shared/mod.mjs': {
       logStructured,
+      withEdgeResponseContext: handler => handler,
       readEnv: (key) => ({
         EDGE_SUPABASE_URL: origin.origin,
         EDGE_SUPABASE_ANON_KEY: buildSupabaseApiKeys({ secret: projectSecret }).anon,

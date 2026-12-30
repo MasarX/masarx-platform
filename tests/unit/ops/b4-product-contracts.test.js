@@ -56,7 +56,7 @@ describe('B4 product contracts', () => {
     expect(source).toContain('"edge.integration_plugin_studio.capability_denied"');
     expect(source).toMatch(/if \(code === "42501" \|\| \/\^Capability denied:/);
     expect(source).toContain('const status = getHttpErrorStatus(error);');
-    expect(source).toContain('return studioResponse(status, buildErrorEnvelope({ status, code, message,');
+    expect(source).toMatch(/return studioResponse\(status, buildErrorEnvelope\(\{\s*status,\s*code,/);
     expect(source).toContain('details: getHttpErrorDetails(error, { endpoint })');
     expect(source).toContain('const projected = await projectStudioPayload(userClient, payload)');
   });
