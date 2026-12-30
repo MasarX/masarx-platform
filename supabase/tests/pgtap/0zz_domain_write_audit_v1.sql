@@ -1,7 +1,7 @@
 -- pgTAP: AUD-04 domain mutation and sensitive-access audit boundaries.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(20);
+SELECT plan(22);
 
 SELECT ok(to_regprocedure('public.audit_domain_write_capture_v1()') IS NOT NULL,
   'domain write capture trigger function exists');
@@ -50,9 +50,15 @@ SELECT is((SELECT prosrc LIKE '%operations.shipment_pod_changed%' FROM pg_proc
 SELECT is((SELECT prosrc LIKE '%correlation_id%' FROM pg_proc
   WHERE oid = 'public.audit_domain_write_capture_v1()'::regprocedure), true,
   'domain events retain correlation metadata');
+SELECT is((SELECT prosrc LIKE '%v_org UUID := p_organization_id%' AND prosrc LIKE '%explicit tenant scope%' FROM pg_proc
+  WHERE oid = 'public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)'::regprocedure), true,
+  'sensitive access requires explicit tenant attribution');
 SELECT is((SELECT prosrc LIKE '%audit_sensitive_access_v1%' FROM pg_proc
   WHERE oid = 'public.ui_get_shipment_pod_asset_download_v1(uuid,uuid)'::regprocedure), true,
   'POD download records a sensitive access event');
+SELECT is((SELECT prosrc LIKE '%public.current_user_org_id()%' FROM pg_proc
+  WHERE oid = 'public.ui_get_shipment_pod_asset_download_v1(uuid,uuid)'::regprocedure), true,
+  'POD download passes its tenant to the audit boundary');
 
 SELECT * FROM finish();
 ROLLBACK;

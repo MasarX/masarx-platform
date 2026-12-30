@@ -21,7 +21,7 @@ SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_org UUID := COALESCE(p_organization_id, public.current_user_org_id());
+  v_org UUID := p_organization_id;
   v_actor UUID := auth.uid();
 BEGIN
   IF p_action NOT IN ('security.sensitive_downloaded', 'security.sensitive_exported') THEN
@@ -33,8 +33,8 @@ BEGIN
   IF v_actor IS NULL AND NOT public.request_role_is_service_v1() THEN
     RAISE EXCEPTION 'Sensitive access audit requires an authenticated actor' USING ERRCODE = '42501';
   END IF;
-  IF v_org IS NULL AND NOT public.request_role_is_service_v1() THEN
-    RAISE EXCEPTION 'Sensitive access audit requires tenant scope' USING ERRCODE = '42501';
+  IF v_org IS NULL THEN
+    RAISE EXCEPTION 'Sensitive access audit requires explicit tenant scope' USING ERRCODE = '42501';
   END IF;
   IF v_actor IS NOT NULL AND NOT public.is_platform_user()
      AND v_org IS DISTINCT FROM public.current_user_org_id() THEN
@@ -291,7 +291,7 @@ BEGIN
       USING ERRCODE = 'P0002';
   END IF;
   PERFORM public.audit_sensitive_access_v1('security.sensitive_downloaded', 'pod_artifact', p_artifact_id::text,
-    jsonb_build_object('shipment_id', p_shipment_id));
+    jsonb_build_object('shipment_id', p_shipment_id), public.current_user_org_id());
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.ui_get_shipment_pod_asset_download_v1(UUID, UUID) FROM PUBLIC, anon;

@@ -519,7 +519,7 @@ describe('UI resource download storage paths', () => {
       env: { EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon', EDGE_SUPABASE_SERVICE_ROLE_KEY: 'service' },
       createClient,
     });
-    return { handler, from, createSignedUrls };
+    return { handler, from, createSignedUrls, createClient, rpc };
   }
 
   test.each([
@@ -539,6 +539,22 @@ describe('UI resource download storage paths', () => {
     expect(response.status).toBe(200);
     expect(from).toHaveBeenCalledWith(bucket);
     expect(createSignedUrls).toHaveBeenCalledWith([key], 900);
+  });
+
+  test('forwards canonical correlation and target tenant to the audit RPC', async () => {
+    const correlationId = randomUUID();
+    const { handler, createClient, rpc } = downloadHandler(`${organizationId}/report.pdf`);
+    const response = await handler(new Request('https://api.example.test/functions/v1/ui-resource-download?resource=exports&id=record', {
+      headers: { authorization: 'Bearer user', 'x-correlation-id': correlationId },
+    }));
+    expect(response.status).toBe(200);
+    expect(createClient.mock.calls[0][2].global.headers).toEqual(expect.objectContaining({
+      'x-correlation-id': correlationId,
+    }));
+    expect(rpc).toHaveBeenCalledWith('audit_sensitive_access_v1', expect.objectContaining({
+      p_organization_id: organizationId,
+      p_metadata: expect.objectContaining({ correlation_id: correlationId }),
+    }));
   });
 
   test.each([

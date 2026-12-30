@@ -14,6 +14,12 @@ describe('AUD-04 domain write audit migration', () => {
     expect(sql).toContain('public.audit_scrub_v1');
   });
 
+  test('requires explicit tenant attribution for sensitive access events', () => {
+    expect(sql).toContain('v_org UUID := p_organization_id;');
+    expect(sql).toContain('Sensitive access audit requires explicit tenant scope');
+    expect(sql).not.toContain('COALESCE(p_organization_id, public.current_user_org_id())');
+  });
+
   test('covers every high-risk mutation family with a canonical trigger', () => {
     for (const trigger of [
       'shipments', 'shipment_actions', 'settlement_events', 'finance_events', 'tasks',
@@ -39,13 +45,15 @@ describe('AUD-04 domain write audit migration', () => {
 
   test('keeps the pgTAP fixture transactional and complete', () => {
     const fixture = read(pgtapPath);
-    expect(fixture).toContain('SELECT plan(20)');
+    expect(fixture).toContain('SELECT plan(22)');
     expect(fixture.trim()).toMatch(/ROLLBACK;$/);
   });
 
   test('fails closed when the download edge cannot persist its audit event', () => {
     const edge = read('supabase/functions/ui-resource-download/index.ts');
     expect(edge).toContain('audit_sensitive_access_v1');
+    expect(edge).toContain('"x-correlation-id": correlationId');
+    expect(edge).toContain('p_organization_id: organizationId');
     expect(edge).toContain('Download audit is unavailable.');
     expect(edge).toContain('const auditFailure = await denyWithoutAudit');
   });
