@@ -2,7 +2,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(21);
+SELECT plan(33);
 
 DO $fixture$
 DECLARE
@@ -37,6 +37,36 @@ BEGIN
 END;
 $fixture$;
 
+SELECT ok(EXISTS (
+  SELECT 1
+  FROM pg_trigger t
+  JOIN pg_proc p ON p.oid = t.tgfoid
+  WHERE t.tgrelid = 'public.shipments'::regclass
+    AND t.tgname = 'saas_guard_shipments_created_before_v1'
+    AND p.oid = 'public.saas_guard_operation_row_v1()'::regprocedure
+    AND t.tgenabled = 'O'
+), 'shipment writes use the centralized BEFORE standing guard');
+SELECT ok(EXISTS (
+  SELECT 1
+  FROM pg_trigger t
+  JOIN pg_proc p ON p.oid = t.tgfoid
+  WHERE t.tgrelid = 'public.shipments'::regclass
+    AND t.tgname = 'saas_meter_shipments'
+    AND p.oid = 'public.saas_meter_shipments_v1()'::regprocedure
+    AND t.tgenabled = 'O'
+), 'shipment usage is metered by one statement-level trigger');
+SELECT ok(
+  has_function_privilege('service_role', 'public.saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.record_usage_event_v1(jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.record_usage_event_v1(jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.record_usage_event_v1(jsonb)', 'EXECUTE'),
+  'SECURITY DEFINER billing helpers keep the service-only execute boundary');
+
 SELECT ok((public.saas_operation_entitlement_v1('00000000-0000-4000-8000-00000000b101', 'tasks.completed', 1)->>'allowed')::boolean,
   'healthy tenant is allowed within its limit');
 SELECT is(public.saas_operation_entitlement_v1('00000000-0000-4000-8000-00000000b101', 'tasks.completed', 1)->>'reason',
@@ -51,6 +81,15 @@ SELECT ok(EXISTS (
   SELECT 1 FROM public.shipments
   WHERE id = '00000000-0000-4000-8000-00000000b106'
 ), 'healthy shipment write crosses the guarded trigger boundary');
+SELECT is((SELECT count(*)::numeric FROM public.usage_events
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'), 1::numeric,
+  'a new shipment creates exactly one shipment usage event');
+SELECT is((SELECT quantity FROM public.saas_usage_counters
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'
+             AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 1::numeric,
+  'the shipment usage counter includes the new row exactly once');
 
 INSERT INTO public.saas_usage_counters(organization_id, metric_key, period_start, quantity)
 VALUES ('00000000-0000-4000-8000-00000000b101', 'tasks.completed', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 1);
@@ -72,6 +111,45 @@ SELECT ok(EXISTS (
   SELECT 1 FROM public.saas_billing_profiles
   WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
 ), 'past_due allowlisted billing write crosses its guarded boundary');
+UPDATE public.saas_subscriptions SET status = 'active'
+WHERE organization_id = '00000000-0000-4000-8000-00000000b101';
+INSERT INTO public.saas_usage_counters(organization_id, metric_key, period_start, quantity)
+VALUES ('00000000-0000-4000-8000-00000000b101', 'shipments.created', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 9)
+ON CONFLICT (organization_id, metric_key, period_start)
+DO UPDATE SET quantity = EXCLUDED.quantity;
+SELECT is((SELECT quantity FROM public.saas_usage_counters
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'
+             AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 9::numeric,
+  'the exact-limit fixture starts at nine of ten shipments');
+SELECT lives_ok($$INSERT INTO public.shipments(id, organization_id, client_id, tracking_number, service_type, status)
+  VALUES ('00000000-0000-4000-8000-00000000b110', '00000000-0000-4000-8000-00000000b101',
+          '00000000-0000-4000-8000-00000000b105', 'BILL-GUARD-EXACT-LIMIT', 'delivery', 'created')$$,
+  'the shipment that reaches the exact limit is accepted');
+SELECT is((SELECT quantity FROM public.saas_usage_counters
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'
+             AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 10::numeric,
+  'the exact-limit shipment is counted once after the write');
+SELECT is((SELECT count(*)::numeric FROM public.usage_events
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'), 2::numeric,
+  'pre-existing and exact-limit shipment rows have one ledger event each');
+SELECT throws_ok($$INSERT INTO public.shipments(id, organization_id, client_id, tracking_number, service_type, status)
+  VALUES
+    ('00000000-0000-4000-8000-00000000b111', '00000000-0000-4000-8000-00000000b101', '00000000-0000-4000-8000-00000000b105', 'BILL-GUARD-BATCH-OVER-1', 'delivery', 'created'),
+    ('00000000-0000-4000-8000-00000000b112', '00000000-0000-4000-8000-00000000b101', '00000000-0000-4000-8000-00000000b105', 'BILL-GUARD-BATCH-OVER-2', 'delivery', 'created')$$,
+  'P0001', 'billing_entitlement_denied', 'a batch beyond the limit is rejected atomically');
+SELECT is((SELECT count(*)::numeric FROM public.shipments
+           WHERE id IN ('00000000-0000-4000-8000-00000000b111', '00000000-0000-4000-8000-00000000b112')), 0::numeric,
+  'no over-limit batch shipment is persisted');
+SELECT is((SELECT quantity FROM public.saas_usage_counters
+           WHERE organization_id = '00000000-0000-4000-8000-00000000b101'
+             AND metric_key = 'shipments.created'
+             AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 10::numeric,
+  'the rejected batch does not change the usage counter');
+UPDATE public.saas_subscriptions SET status = 'past_due'
+WHERE organization_id = '00000000-0000-4000-8000-00000000b101';
 SELECT throws_ok($$INSERT INTO public.shipments(id, organization_id, client_id, tracking_number, service_type, status)
   VALUES ('00000000-0000-4000-8000-00000000b107', '00000000-0000-4000-8000-00000000b101',
           '00000000-0000-4000-8000-00000000b105', 'BILL-GUARD-PAST-DUE', 'delivery', 'created')$$,
