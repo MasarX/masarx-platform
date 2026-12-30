@@ -37,6 +37,60 @@ ALTER TABLE public.client_api_keys
   ADD COLUMN IF NOT EXISTS quota_per_hour INTEGER CHECK (quota_per_hour IS NULL OR quota_per_hour > 0),
   ADD COLUMN IF NOT EXISTS quota_per_day INTEGER CHECK (quota_per_day IS NULL OR quota_per_day > 0);
 
+-- Shipment records carry the same environment boundary as client API keys. Existing
+-- rows are live records. Gateway-created sandbox rows receive their value through
+-- the transaction-local setting below, never from request JSON or a client field.
+ALTER TABLE public.shipments
+  ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'live'
+    CHECK (environment IN ('sandbox','live'));
+CREATE INDEX IF NOT EXISTS idx_shipments_client_environment_reference
+  ON public.shipments (client_id, environment, client_reference_upper)
+  WHERE client_reference_upper IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.shipments_apply_client_api_environment_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE v_environment TEXT := NULLIF(current_setting('request.client_api_key_environment', TRUE), '');
+BEGIN
+  IF v_environment IS NULL THEN RETURN NEW; END IF;
+  IF v_environment NOT IN ('sandbox','live') THEN
+    RAISE EXCEPTION 'shipments:environment_invalid' USING ERRCODE = '22023';
+  END IF;
+  NEW.environment := v_environment;
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.shipments_apply_client_api_environment_v1() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS trg_shipments_apply_client_api_environment ON public.shipments;
+CREATE TRIGGER trg_shipments_apply_client_api_environment
+  BEFORE INSERT ON public.shipments
+  FOR EACH ROW EXECUTE FUNCTION public.shipments_apply_client_api_environment_v1();
+
+-- The shared helpers retain their existing API while honoring the gateway's
+-- transaction-local environment when it is present.
+CREATE OR REPLACE FUNCTION public.find_shipment_by_tracking_v1(p_client_id UUID, p_tracking_number TEXT)
+RETURNS TABLE (shipment_id UUID, tracking_number TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+  SELECT s.id, s.tracking_number
+    FROM public.shipments s
+   WHERE s.client_id = p_client_id
+     AND s.tracking_upper = upper(NULLIF(btrim(p_tracking_number), ''))
+     AND (NULLIF(current_setting('request.client_api_key_environment', TRUE), '') IS NULL
+       OR s.environment = current_setting('request.client_api_key_environment', TRUE))
+   ORDER BY s.created_at DESC LIMIT 1
+$function$;
+
+CREATE OR REPLACE FUNCTION public.find_shipment_by_client_reference_v1(p_client_id UUID, p_client_reference_number TEXT)
+RETURNS TABLE (shipment_id UUID, tracking_number TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+  SELECT s.id, s.tracking_number
+    FROM public.shipments s
+   WHERE s.client_id = p_client_id
+     AND s.client_reference_upper = upper(NULLIF(btrim(p_client_reference_number), ''))
+     AND (NULLIF(current_setting('request.client_api_key_environment', TRUE), '') IS NULL
+       OR s.environment = current_setting('request.client_api_key_environment', TRUE))
+   ORDER BY s.created_at DESC LIMIT 1
+$function$;
+
 CREATE OR REPLACE FUNCTION public.client_api_keys_validate_scopes_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 BEGIN
@@ -378,7 +432,9 @@ BEGIN
       FROM regexp_matches(split_part(v_path,'/',5),'%([0-9A-Fa-f]{2})|(.)','gs') WITH ORDINALITY AS part(m,ord);
     EXCEPTION WHEN character_not_in_repertoire OR untranslatable_character THEN v_reference := NULL; END;
     SELECT s.* INTO v_shipment FROM public.shipments s WHERE s.organization_id=v_key.organization_id AND s.client_id=v_key.client_id
-      AND (v_source.sender_id IS NULL OR s.sender_id=v_source.sender_id) AND (s.tracking_upper=upper(v_reference) OR s.client_reference_upper=upper(v_reference)) ORDER BY (s.tracking_upper=upper(v_reference)) DESC,s.created_at DESC LIMIT 1;
+      AND s.environment=v_key.environment AND (v_source.sender_id IS NULL OR s.sender_id=v_source.sender_id)
+      AND (s.tracking_upper=upper(v_reference) OR s.client_reference_upper=upper(v_reference))
+      ORDER BY (s.tracking_upper=upper(v_reference)) DESC,s.created_at DESC LIMIT 1;
     IF v_shipment.id IS NULL THEN RETURN jsonb_build_object('action','error','status',404,'body',jsonb_build_object('error','shipment_not_found'),'correlation_id',v_corr); END IF;
     v_status := 200;
   ELSE
@@ -390,11 +446,15 @@ BEGIN
     v_reference := btrim(v_body->>'client_reference_number'); v_sender := COALESCE(NULLIF(v_body->>'sender_id',''),v_source.sender_id::text);
     IF (v_source.sender_id IS NOT NULL AND v_sender::uuid <> v_source.sender_id) OR (v_sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.senders s WHERE s.id=v_sender::uuid AND s.client_id=v_key.client_id AND s.status='active')) THEN RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','sender_not_allowed'),'correlation_id',v_corr); END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('shipment_create_reference:'||v_key.client_id::text||':'||upper(v_reference),0));
-    SELECT s.* INTO v_shipment FROM public.find_shipment_by_client_reference_v1(v_key.client_id,v_reference) f JOIN public.shipments s ON s.id=f.shipment_id AND s.client_id=v_key.client_id;
+    SELECT s.* INTO v_shipment FROM public.find_shipment_by_client_reference_v1(v_key.client_id,v_reference) f
+      JOIN public.shipments s ON s.id=f.shipment_id AND s.client_id=v_key.client_id AND s.environment=v_key.environment;
     IF v_shipment.id IS NOT NULL THEN IF v_shipment.sender_id IS DISTINCT FROM v_sender::uuid THEN RETURN jsonb_build_object('action','error','status',409,'body',jsonb_build_object('error','client_reference_in_use'),'correlation_id',v_corr); END IF; v_status:=200;
-    ELSE BEGIN PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_key.owner_user_id,'role','authenticated')::text,TRUE),set_config('request.jwt.claim.sub',v_key.owner_user_id::text,TRUE),set_config('request.jwt.claim.role','authenticated',TRUE);
+    ELSE BEGIN PERFORM set_config('request.client_api_key_environment',v_environment,TRUE),
+      set_config('request.jwt.claims',jsonb_build_object('sub',v_key.owner_user_id,'role','authenticated')::text,TRUE),
+      set_config('request.jwt.claim.sub',v_key.owner_user_id::text,TRUE),set_config('request.jwt.claim.role','authenticated',TRUE);
       v_created := public.ui_create_shipment_v1(p_client_id:=v_key.client_id,p_sender_id:=v_sender::uuid,p_service_type:=v_body->>'service_type',p_client_reference_number:=v_reference,p_metadata:=jsonb_strip_nulls(jsonb_build_object('recipient',v_body->'recipient','destination_address',v_body->'destination_address','cod',v_body->'cod','service_offering_id',v_body->'service_offering_id')));
-      SELECT s.* INTO v_shipment FROM public.shipments s WHERE s.id=(v_created->>'shipment_id')::uuid AND s.client_id=v_key.client_id AND s.organization_id=v_key.organization_id; IF v_shipment.id IS NULL THEN RAISE EXCEPTION 'shipment_not_created' USING ERRCODE='22023'; END IF;
+      SELECT s.* INTO v_shipment FROM public.shipments s WHERE s.id=(v_created->>'shipment_id')::uuid AND s.client_id=v_key.client_id
+        AND s.organization_id=v_key.organization_id AND s.environment=v_key.environment; IF v_shipment.id IS NULL THEN RAISE EXCEPTION 'shipment_not_created' USING ERRCODE='22023'; END IF;
       PERFORM public.client_api_keys_log_v1(v_key.organization_id,'shipment',v_shipment.id,'client_api_gateway_intake_v1','shipment_created',jsonb_build_object('client_id',v_key.client_id,'client_api_key_id',v_source.id));
     EXCEPTION WHEN insufficient_privilege OR unique_violation OR data_exception OR integrity_constraint_violation OR raise_exception THEN RETURN jsonb_build_object('action','error','status',CASE WHEN SQLSTATE='42501' THEN 403 WHEN SQLSTATE='23505' THEN 409 ELSE 422 END,'body',jsonb_build_object('error',CASE WHEN SQLERRM ~ '^[a-z][a-z0-9_]{2,60}$' THEN SQLERRM ELSE 'shipment_refused' END),'correlation_id',v_corr); END;
       PERFORM set_config('request.jwt.claims',v_claims,TRUE),set_config('request.jwt.claim.sub',v_claim_sub,TRUE),set_config('request.jwt.claim.role',v_claim_role,TRUE); v_status:=201;
