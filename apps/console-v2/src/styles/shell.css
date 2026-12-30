@@ -248,8 +248,11 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  /* Keep avatar contrast on the shared light/dark soft tokens. Tenant chrome
+     overrides --accent and --accent-ink, but must not turn this pale token
+     white-on-light. */
+  background: rgb(var(--ui-accent-soft));
+  color: rgb(var(--ui-accent-soft-ink));
   display: inline-flex;
   align-items: center;
   justify-content: center;
