@@ -73,7 +73,7 @@
   },
   {
     "file": "20261230101313_webhook_destination_catalog_v1.sql",
-    "sha256": "e38f8bb3eda704e82da6245d989e2e1c143a126a3eadfdc6b63e422683c326ae",
+    "sha256": "8ab75562a819f91a6aa4f09540dc146243eee5c2700bc456d38530f6dcee1840",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T05:52:00Z",
@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230120001_saas_payment_adapters_dunning_v1.sql",
+    "sha256": "1e9cd94c7481dd8944d6993cddeeb5abe82b4ba41ddd6cbda0b910c751cfaf6f",
+    "issue": 3000,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-30T02:00:00Z",
+    "reason": "Adds the provider adapter, checkout, signed webhook ledger, reconciliation and dunning tables with row-level security and scoped grants. The content-bound approval covers the migration screener's destructive classification and records that the migration deletes no existing tables, columns or rows."
   }
 ]

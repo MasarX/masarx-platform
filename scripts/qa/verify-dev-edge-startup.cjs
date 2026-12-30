@@ -25,6 +25,7 @@ const expectedStatus = {
   'marketplace-participant-review': [405],
   'public-shipment-tracking': [403],
   'resource-import-studio': [204],
+  'saas-payment-webhook': [405],
   'tenant-signup-intake': [403],
   'tenant-signup-review': [204],
   'fieldops-reassignment-request': [204],
