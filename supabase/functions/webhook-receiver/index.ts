@@ -17,6 +17,7 @@ import {
   resolveCorrelationId,
   resolveTraceContext,
 } from "./_shared/mod.mjs";
+import { applyApiDeprecationHeaders, readApiDeprecationConfig } from "./_shared/api-deprecation.mjs";
 import { applyCorsHeaders, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { hasReservedInlineOutboundWake, signalInlineOutboundWake } from "./_shared/inline-outbound-wake.mjs";
 import { assertApiCallerAccepted } from "./api-caller-response.mjs";
@@ -119,7 +120,7 @@ const addStandardHeaders = (
   out.set("x-correlation-id", correlationId);
   if (trace?.traceparent) out.set("traceparent", trace.traceparent);
   if (trace?.tracestate) out.set("tracestate", trace.tracestate);
-  return out;
+  return applyApiDeprecationHeaders(out, readApiDeprecationConfig(SERVICE_NAME));
 };
 
 const resolveResponseCorrelationId = (data: unknown, fallback: string): string => {

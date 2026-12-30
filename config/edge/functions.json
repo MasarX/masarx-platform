@@ -222,7 +222,21 @@
         "auth": "public_no_jwt",
         "deprecated": false,
         "sunset": null,
-        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS.",
+        "auth_scheme": "webhook",
+        "subroutes": [
+          {
+            "id": "legacy-token",
+            "path": "/functions/v1/webhook-receiver/{token}",
+            "methods": [
+              "POST"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Compatibility webhook token path. Prefer Authorization or x-webhook-token headers."
+          }
+        ]
       }
     },
     {
@@ -291,7 +305,8 @@
       "route": {
         "path": "/functions/v1/ui-resource-download",
         "methods": [
-          "GET"
+          "GET",
+          "POST"
         ],
         "version": "v1",
         "auth": "public_no_jwt",
@@ -306,6 +321,7 @@
       "route": {
         "path": "/functions/v1/metrics-echo-test",
         "methods": [
+          "GET",
           "POST"
         ],
         "version": "v1",
@@ -321,7 +337,8 @@
       "route": {
         "path": "/functions/v1/outbound-probe-ack",
         "methods": [
-          "GET"
+          "GET",
+          "HEAD"
         ],
         "version": "v1",
         "auth": "public_no_jwt",
@@ -336,13 +353,57 @@
       "route": {
         "path": "/functions/v1/api-gateway",
         "methods": [
-          "GET"
+          "GET",
+          "HEAD",
+          "DELETE"
         ],
         "version": "v1",
         "auth": "public_no_jwt",
         "deprecated": false,
         "sunset": null,
-        "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy."
+        "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy.",
+        "auth_scheme": "gateway",
+        "subroutes": [
+          {
+            "id": "upstream",
+            "path": "/functions/v1/api-gateway/{upstream_path}",
+            "methods": [
+              "GET",
+              "HEAD",
+              "DELETE"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Compatibility gateway path using a header or query token."
+          },
+          {
+            "id": "legacy-token-path",
+            "path": "/functions/v1/api-gateway/{gateway_token}/{upstream_path}",
+            "methods": [
+              "GET",
+              "HEAD",
+              "DELETE"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication."
+          },
+          {
+            "id": "legacy-token-prefixed-path",
+            "path": "/functions/v1/api-gateway/t/{gateway_token}/{upstream_path}",
+            "methods": [
+              "GET",
+              "HEAD",
+              "DELETE"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication."
+          }
+        ]
       }
     },
     {
@@ -357,7 +418,20 @@
         "auth": "public_no_jwt",
         "deprecated": false,
         "sunset": null,
-        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS.",
+        "subroutes": [
+          {
+            "id": "clients",
+            "path": "/functions/v1/marketing-lead-intake/clients",
+            "methods": [
+              "GET"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Published client directory feed."
+          }
+        ]
       }
     },
     {
@@ -396,7 +470,8 @@
       "route": {
         "path": "/functions/v1/driver-application-status",
         "methods": [
-          "GET"
+          "GET",
+          "POST"
         ],
         "version": "v1",
         "auth": "public_no_jwt",
@@ -432,7 +507,31 @@
         "auth": "public_no_jwt",
         "deprecated": false,
         "sunset": null,
-        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS."
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS.",
+        "subroutes": [
+          {
+            "id": "proof",
+            "path": "/functions/v1/public-shipment-tracking/proof",
+            "methods": [
+              "POST"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Published tracking proof metadata route."
+          },
+          {
+            "id": "proof-file",
+            "path": "/functions/v1/public-shipment-tracking/proof/file",
+            "methods": [
+              "POST"
+            ],
+            "version": "v1",
+            "deprecated": false,
+            "sunset": null,
+            "description": "Published signed tracking proof file route."
+          }
+        ]
       }
     },
     {

@@ -732,6 +732,17 @@
         "operationId": "edge_webhook_receiver_post",
         "summary": "webhook-receiver Edge Function",
         "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "WebhookBearer": []
+          },
+          {
+            "WebhookHeader": []
+          },
+          {
+            "WebhookQueryToken": []
+          }
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -802,14 +813,38 @@
       },
       "x-masarx-surface": "public"
     },
-    "/functions/v1/label-designer-assets": {
+    "/functions/v1/webhook-receiver/{token}": {
       "post": {
         "tags": [
-          "Browser and mobile"
+          "Edge API"
         ],
-        "operationId": "edge_label_designer_assets_post",
-        "summary": "label-designer-assets Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "operationId": "edge_webhook_receiver_legacy_token_post",
+        "summary": "webhook-receiver legacy-token Edge Function",
+        "description": "Compatibility webhook token path. Prefer Authorization or x-webhook-token headers. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "WebhookBearer": []
+          },
+          {
+            "WebhookHeader": []
+          },
+          {
+            "WebhookQueryToken": []
+          },
+          {
+            "WebhookPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -874,234 +909,11 @@
             }
           }
         },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "label-designer-assets",
+        "x-masarx-surface": "public",
+        "x-masarx-edge-function": "webhook-receiver",
         "x-masarx-api-version": "v1"
       },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/organization-profile": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_organization_profile_post",
-        "summary": "organization-profile Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "organization-profile",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/support-case-files": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_support_case_files_post",
-        "summary": "support-case-files Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "support-case-files",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/ui-resource-download": {
-      "get": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_ui_resource_download_get",
-        "summary": "ui-resource-download Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "ui-resource-download",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
+      "x-masarx-surface": "public"
     },
     "/functions/v1/api-gateway": {
       "get": {
@@ -1111,6 +923,1007 @@
         "operationId": "edge_api_gateway_get",
         "summary": "api-gateway Edge Function",
         "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "head": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_head",
+        "summary": "api-gateway Edge Function",
+        "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "delete": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_delete",
+        "summary": "api-gateway Edge Function",
+        "description": "Published compatibility adapter. New integrations should use the canonical versioned API. Compatibility behavior is policy-driven and may be retired under the sunset policy. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "x-masarx-surface": "compatibility"
+    },
+    "/functions/v1/api-gateway/{upstream_path}": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_upstream_get",
+        "summary": "api-gateway upstream Edge Function",
+        "description": "Compatibility gateway path using a header or query token. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "head": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_upstream_head",
+        "summary": "api-gateway upstream Edge Function",
+        "description": "Compatibility gateway path using a header or query token. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "delete": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_upstream_delete",
+        "summary": "api-gateway upstream Edge Function",
+        "description": "Compatibility gateway path using a header or query token. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "x-masarx-surface": "compatibility"
+    },
+    "/functions/v1/api-gateway/{gateway_token}/{upstream_path}": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_legacy_token_path_get",
+        "summary": "api-gateway legacy-token-path Edge Function",
+        "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          },
+          {
+            "GatewayPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gateway_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "head": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_legacy_token_path_head",
+        "summary": "api-gateway legacy-token-path Edge Function",
+        "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          },
+          {
+            "GatewayPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gateway_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "delete": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_legacy_token_path_delete",
+        "summary": "api-gateway legacy-token-path Edge Function",
+        "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          },
+          {
+            "GatewayPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gateway_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "x-masarx-surface": "compatibility"
+    },
+    "/functions/v1/api-gateway/t/{gateway_token}/{upstream_path}": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_legacy_token_prefixed_path_get",
+        "summary": "api-gateway legacy-token-prefixed-path Edge Function",
+        "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          },
+          {
+            "GatewayPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gateway_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "head": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_legacy_token_prefixed_path_head",
+        "summary": "api-gateway legacy-token-prefixed-path Edge Function",
+        "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          },
+          {
+            "GatewayPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gateway_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "compatibility",
+        "x-masarx-edge-function": "api-gateway",
+        "x-masarx-api-version": "v1"
+      },
+      "delete": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "edge_api_gateway_legacy_token_prefixed_path_delete",
+        "summary": "api-gateway legacy-token-prefixed-path Edge Function",
+        "description": "Legacy compatibility gateway token path. Prefer Authorization bearer authentication. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "security": [
+          {
+            "GatewayBearer": []
+          },
+          {
+            "GatewayHeader": []
+          },
+          {
+            "GatewayQueryToken": []
+          },
+          {
+            "GatewayPathToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gateway_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upstream_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Request accepted or completed.",
@@ -1189,6 +2002,73 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "public",
+        "x-masarx-edge-function": "marketing-lead-intake",
+        "x-masarx-api-version": "v1"
+      },
+      "x-masarx-surface": "public"
+    },
+    "/functions/v1/marketing-lead-intake/clients": {
+      "get": {
+        "tags": [
+          "Edge API"
+        ],
+        "operationId": "edge_marketing_lead_intake_clients_get",
+        "summary": "marketing-lead-intake clients Edge Function",
+        "description": "Published client directory feed. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
         "responses": {
           "200": {
             "description": "Request accepted or completed.",
@@ -1469,16 +2349,13 @@
         "x-masarx-edge-function": "driver-application-status",
         "x-masarx-api-version": "v1"
       },
-      "x-masarx-surface": "public"
-    },
-    "/functions/v1/marketplace-participant-review": {
       "post": {
         "tags": [
-          "Browser and mobile"
+          "Edge API"
         ],
-        "operationId": "edge_marketplace_participant_review_post",
-        "summary": "marketplace-participant-review Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "operationId": "edge_driver_application_status_post",
+        "summary": "driver-application-status Edge Function",
+        "description": "Published partner or customer API surface. Tenant and role authorization is enforced by the Edge Function and downstream RLS. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
         "requestBody": {
           "required": false,
           "content": {
@@ -1543,11 +2420,11 @@
             }
           }
         },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "marketplace-participant-review",
+        "x-masarx-surface": "public",
+        "x-masarx-edge-function": "driver-application-status",
         "x-masarx-api-version": "v1"
       },
-      "x-masarx-surface": "browser-only"
+      "x-masarx-surface": "public"
     },
     "/functions/v1/public-shipment-tracking/{action}": {
       "post": {
@@ -1637,14 +2514,14 @@
       },
       "x-masarx-surface": "public"
     },
-    "/functions/v1/resource-import-studio": {
+    "/functions/v1/public-shipment-tracking/proof": {
       "post": {
         "tags": [
-          "Browser and mobile"
+          "Edge API"
         ],
-        "operationId": "edge_resource_import_studio_post",
-        "summary": "resource-import-studio Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "operationId": "edge_public_shipment_tracking_proof_post",
+        "summary": "public-shipment-tracking proof Edge Function",
+        "description": "Published tracking proof metadata route. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
         "requestBody": {
           "required": false,
           "content": {
@@ -1709,11 +2586,89 @@
             }
           }
         },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "resource-import-studio",
+        "x-masarx-surface": "public",
+        "x-masarx-edge-function": "public-shipment-tracking",
         "x-masarx-api-version": "v1"
       },
-      "x-masarx-surface": "browser-only"
+      "x-masarx-surface": "public"
+    },
+    "/functions/v1/public-shipment-tracking/proof/file": {
+      "post": {
+        "tags": [
+          "Edge API"
+        ],
+        "operationId": "edge_public_shipment_tracking_proof_file_post",
+        "summary": "public-shipment-tracking proof-file Edge Function",
+        "description": "Published signed tracking proof file route. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request accepted or completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not allowed to use this tenant-scoped operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-masarx-surface": "public",
+        "x-masarx-edge-function": "public-shipment-tracking",
+        "x-masarx-api-version": "v1"
+      },
+      "x-masarx-surface": "public"
     },
     "/functions/v1/tenant-signup-intake": {
       "post": {
@@ -1792,796 +2747,6 @@
         "x-masarx-api-version": "v1"
       },
       "x-masarx-surface": "public"
-    },
-    "/functions/v1/tenant-signup-review": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_tenant_signup_review_post",
-        "summary": "tenant-signup-review Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "tenant-signup-review",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/fieldops-reassignment-request": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_fieldops_reassignment_request_post",
-        "summary": "fieldops-reassignment-request Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "fieldops-reassignment-request",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/fieldops-android-integrity-submit": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_fieldops_android_integrity_submit_post",
-        "summary": "fieldops-android-integrity-submit Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "fieldops-android-integrity-submit",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/fieldops-android-integrity-verify": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_fieldops_android_integrity_verify_post",
-        "summary": "fieldops-android-integrity-verify Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "fieldops-android-integrity-verify",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/contactless-pod-intake": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_contactless_pod_intake_post",
-        "summary": "contactless-pod-intake Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "contactless-pod-intake",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/tenant-signup-console-request": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_tenant_signup_console_request_post",
-        "summary": "tenant-signup-console-request Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "tenant-signup-console-request",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/tenant-user-invite": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_tenant_user_invite_post",
-        "summary": "tenant-user-invite Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "tenant-user-invite",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/user-password-reset": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_user_password_reset_post",
-        "summary": "user-password-reset Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "user-password-reset",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/integration-plugin-studio": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_integration_plugin_studio_post",
-        "summary": "integration-plugin-studio Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "security": [
-          {
-            "SupabaseJWT": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "integration-plugin-studio",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
-    },
-    "/functions/v1/integration-connection-oauth": {
-      "post": {
-        "tags": [
-          "Browser and mobile"
-        ],
-        "operationId": "edge_integration_connection_oauth_post",
-        "summary": "integration-connection-oauth Edge Function",
-        "description": "Browser or mobile application entry point. This route requires an allowed application origin and is excluded from server-to-server SDK examples. English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.",
-        "security": [
-          {
-            "SupabaseJWT": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Request accepted or completed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request is invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication is missing or invalid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-masarx-surface": "browser-only",
-        "x-masarx-edge-function": "integration-connection-oauth",
-        "x-masarx-api-version": "v1"
-      },
-      "x-masarx-surface": "browser-only"
     }
   },
   "components": {
@@ -3362,19 +3527,19 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "webhook_source_token",
-        "description": "Token issued per webhook source. Pass it as Authorization: Bearer <token>. URL-only token forms are documented in the OpenAPI `servers` list."
+        "description": "Webhook source bearer token."
       },
       "WebhookHeader": {
         "type": "apiKey",
         "name": "x-webhook-token",
         "in": "header",
-        "description": "Token issued per webhook source. Pass it using the x-webhook-token header. URL-only token forms are documented in the OpenAPI `servers` list."
+        "description": "Webhook source token header."
       },
       "WebhookQueryToken": {
         "type": "apiKey",
         "name": "token",
         "in": "query",
-        "description": "Deprecated migration-only form. Pass ?token=<token> for systems that cannot send headers or include the token in the base path. Prefer Authorization: Bearer <token> or https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/... ."
+        "description": "Migration-only webhook token query parameter."
       },
       "ClientApiKey": {
         "type": "http",
@@ -3386,8 +3551,38 @@
         "scheme": "bearer",
         "bearerFormat": "JWT",
         "description": "Supabase access token. Authorization and tenant isolation are enforced server-side."
+      },
+      "GatewayBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "client_api_key",
+        "description": "Client API key in an Authorization bearer header."
+      },
+      "GatewayHeader": {
+        "type": "apiKey",
+        "name": "x-webhook-token",
+        "in": "header",
+        "description": "Client API key header accepted by the compatibility gateway."
+      },
+      "GatewayQueryToken": {
+        "type": "apiKey",
+        "name": "token",
+        "in": "query",
+        "description": "Migration-only gateway token query parameter."
+      },
+      "GatewayPathToken": {
+        "type": "apiKey",
+        "name": "gateway_token",
+        "in": "path",
+        "description": "Legacy gateway path token. Header bearer authentication is preferred."
+      },
+      "WebhookPathToken": {
+        "type": "apiKey",
+        "name": "token",
+        "in": "path",
+        "description": "Legacy webhook token path. Header bearer authentication is preferred."
       }
     }
   },
-  "x-masarx-catalog-digest": "40de63ba55dee7b3"
+  "x-masarx-catalog-digest": "351d6ce6715867f5"
 }

@@ -6,9 +6,9 @@ This folder contains the public API contract for partners/clients.
   - webhook intake (`POST /v1/webhook`, async event ingestion only)
   - client API keys (`POST /api/v1/shipments`, `GET /api/v1/shipments/{reference}`)
   - compatibility mirror routes (`/api/...`, DB-driven via `api_route_packs` + `api_routes`)
-- `operation-manifest.json` - machine-readable inventory of every Edge Function operation, including its public-surface classification and tenant boundary.
+- `operation-manifest.json` - machine-readable inventory of published public and compatibility Edge operations.
 - `llms.txt` - concise AI and documentation context with links to the canonical contracts.
-- `public-surface.md` - generated English and Arabic classification of public, compatibility, browser-only, and internal routes.
+- `public-surface.md` - generated English and Arabic classification of published public and compatibility routes. Browser-only and internal entries remain in the private audit artifact at `../../config/edge/public-surface-audit.json`.
 - `../../config/api/sdk-generation.json` - typed TypeScript SDK generation inputs and security constraints.
 - `index.html` - lightweight API reference viewer (loads `openapi.json` via Scalar).
 

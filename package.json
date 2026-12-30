@@ -158,7 +158,9 @@
     "dev:console:legacy": "npm --prefix apps/console run dev --",
     "runtime:registry:reconcile": "node scripts/ops/workspace/runtime-registry-reconcile.js",
     "local:proof-auth": "node scripts/ops/workspace/local-proof-auth.js",
-    "ci:upgrade-hygiene:rehearsal": "node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static"
+    "ci:upgrade-hygiene:rehearsal": "node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static",
+    "api:sdk:generate": "node scripts/api/generate-sdk.cjs",
+    "api:sdk:check": "node scripts/api/generate-sdk.cjs --check"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
