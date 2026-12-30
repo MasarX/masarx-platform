@@ -138,15 +138,17 @@ describeIfDatabase("SCIM mutation concurrency regressions", () => {
          VALUES ($1::uuid, $2::uuid, $3, 'SCIM concurrency role')`,
         [fixture.roleId, fixture.organizationId, fixture.roleKey],
       );
-      await connection.query(
+      const { rows: scimUsers } = await connection.query(
         `INSERT INTO public.enterprise_scim_users (organization_id, user_id, external_id, active)
-         VALUES ($1::uuid, $2::uuid, $3, true)`,
+         VALUES ($1::uuid, $2::uuid, $3, true)
+         RETURNING id`,
         [
           fixture.organizationId,
           fixture.userId,
           `scim-concurrency-user-${fixture.userId}`,
         ],
       );
+      fixture.scimUserId = scimUsers[0].id;
       await connection.query("COMMIT");
     } catch (error) {
       await connection.query("ROLLBACK");
@@ -211,6 +213,72 @@ describeIfDatabase("SCIM mutation concurrency regressions", () => {
       ],
     );
     expect(rows[0]).toEqual({ groups: 1, audits: 1, assignments: 1 });
+  });
+
+  test("replaying user.delete returns 204 without repeating deprovisioning side effects", async () => {
+    const connection = await pool.connect();
+    try {
+      await connection.query(
+        `INSERT INTO public.rbac_user_role_assignments
+           (organization_id, user_id, role_id, metadata)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::jsonb)`,
+        [
+          fixture.organizationId,
+          fixture.userId,
+          fixture.roleId,
+          JSON.stringify({ source: "scim", reason: "replay_fixture" }),
+        ],
+      );
+    } finally {
+      connection.release();
+    }
+
+    const mutation = {
+      key: "scim-user-delete-replay",
+      digest: "d".repeat(64),
+      operation: "user.delete",
+      resourceId: fixture.scimUserId,
+      payload: { reason: "user_deleted" },
+    };
+    const first = await callMutation(mutation);
+    const replay = await callMutation(mutation);
+
+    expect(first).toEqual({ status: 204, body: {} });
+    expect(replay).toEqual(first);
+
+    const { rows } = await pool.query(
+      `SELECT
+         (SELECT status FROM public.users
+           WHERE organization_id = $1::uuid AND id = $2::uuid) AS user_status,
+         (SELECT active FROM public.enterprise_scim_users
+           WHERE organization_id = $1::uuid AND id = $3::uuid) AS scim_active,
+         (SELECT count(*)::int FROM public.rbac_user_role_assignments
+           WHERE organization_id = $1::uuid AND user_id = $2::uuid
+             AND role_id = $4::uuid AND revoked_at IS NULL) AS active_assignments,
+         (SELECT count(*)::int FROM public.rbac_user_role_assignments
+           WHERE organization_id = $1::uuid AND user_id = $2::uuid
+             AND role_id = $4::uuid AND revoked_at IS NOT NULL) AS revoked_assignments,
+         (SELECT count(*)::int FROM public.enterprise_scim_audit
+           WHERE organization_id = $1::uuid AND operation = 'user.delete'
+             AND idempotency_key = $5) AS audits,
+         (SELECT count(*)::int FROM public.enterprise_scim_idempotency
+           WHERE organization_id = $1::uuid AND idempotency_key = $5) AS claims`,
+      [
+        fixture.organizationId,
+        fixture.userId,
+        fixture.scimUserId,
+        fixture.roleId,
+        mutation.key,
+      ],
+    );
+    expect(rows[0]).toEqual({
+      user_status: "suspended",
+      scim_active: false,
+      active_assignments: 0,
+      revoked_assignments: 1,
+      audits: 1,
+      claims: 1,
+    });
   });
 
   test("concurrent removal of the last same-role groups revokes the assignment", async () => {
