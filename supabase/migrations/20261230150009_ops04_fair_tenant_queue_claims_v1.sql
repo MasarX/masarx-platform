@@ -8,6 +8,41 @@ SELECT pg_advisory_lock(hashtext('20261230150009_ops04_fair_tenant_queue_claims_
 SET search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
+-- PR #3029 owns the authoritative organization_id materialization and write
+-- guards for the outbound and webhook queues. Fail closed if that dependency
+-- is not installed instead of reading an unscoped queue.
+DO $dependency$
+BEGIN
+  IF to_regclass('public.outbound_calls') IS NULL
+     OR to_regclass('public.webhook_inbox') IS NULL
+     OR to_regclass('public.organizations') IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_attribute
+       WHERE attrelid = to_regclass('public.outbound_calls')
+         AND attname = 'organization_id' AND NOT attisdropped
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_attribute
+       WHERE attrelid = to_regclass('public.webhook_inbox')
+         AND attname = 'organization_id' AND NOT attisdropped
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_trigger
+       WHERE tgrelid = to_regclass('public.outbound_calls')
+         AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_trigger
+       WHERE tgrelid = to_regclass('public.webhook_inbox')
+         AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
+     ) THEN
+    RAISE EXCEPTION
+      'OPS-04 queue fairness requires PR #3029 tenant materialization for outbound_calls and webhook_inbox'
+      USING ERRCODE = '55000';
+  END IF;
+END;
+$dependency$;
+
 -- These additive lease columns make webhook and import claims idempotent across
 -- worker retries. outbound_calls already has lease_expires_at.
 ALTER TABLE public.outbound_calls
@@ -104,7 +139,6 @@ CREATE TABLE IF NOT EXISTS public.async_queue_fairness_state (
 ALTER TABLE public.async_queue_fairness_state ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.async_queue_fairness_state FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.async_queue_fairness_state TO service_role;
-DROP POLICY IF EXISTS async_queue_fairness_state_service ON public.async_queue_fairness_state;
 CREATE POLICY async_queue_fairness_state_service ON public.async_queue_fairness_state
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 
@@ -160,6 +194,10 @@ BEGIN
 END;
 $function$;
 
+REVOKE ALL ON FUNCTION public.async_queue_policy_v1(UUID, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.async_queue_policy_v1(UUID, TEXT) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.async_queue_active_count_v1(
   p_queue_name TEXT,
   p_organization_id UUID
@@ -190,6 +228,10 @@ BEGIN
   RETURN COALESCE(v_count, 0);
 END;
 $function$;
+
+REVOKE ALL ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.async_queue_claimable_organizations_v1(p_queue_name TEXT)
 RETURNS TABLE (organization_id UUID)
@@ -225,6 +267,10 @@ BEGIN
   END IF;
 END;
 $function$;
+
+REVOKE ALL ON FUNCTION public.async_queue_claimable_organizations_v1(TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.async_queue_claimable_organizations_v1(TEXT) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.claim_fair_tenant_queue_v1(
   p_queue_name TEXT,
@@ -411,6 +457,10 @@ BEGIN
   END LOOP;
 END;
 $function$;
+
+REVOKE ALL ON FUNCTION public.claim_pending_jobs(INT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_pending_jobs(INT) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.claim_next_tabular_import_task_v1(p_worker_id TEXT DEFAULT NULL)
 RETURNS JSONB LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp

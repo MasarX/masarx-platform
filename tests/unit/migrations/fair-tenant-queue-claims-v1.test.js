@@ -54,6 +54,35 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).toContain('(queue_lease_expires_at IS NULL OR queue_lease_expires_at <= now())');
   });
 
+  test('keeps worker-only SECURITY DEFINER functions out of application roles', () => {
+    const workerOnlyFunctions = [
+      'async_queue_policy_v1(UUID, TEXT)',
+      'async_queue_active_count_v1(TEXT, UUID)',
+      'async_queue_claimable_organizations_v1(TEXT)',
+      'claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT)',
+      'claim_pending_jobs(INT)',
+      'claim_next_tabular_import_task_v1(TEXT)',
+      'claim_next_webhook_inbox_v1(TEXT)',
+    ];
+
+    for (const signature of workerOnlyFunctions) {
+      expect(sql).toContain(`REVOKE ALL ON FUNCTION public.${signature}`);
+      expect(sql).toContain(`GRANT EXECUTE ON FUNCTION public.${signature} TO service_role`);
+    }
+    expect(sql).not.toMatch(/DROP\s+(?:POLICY|TRIGGER)/i);
+  });
+
+  test('fails closed when PR #3029 tenant materialization is absent', () => {
+    expect(sql).toContain('requires PR #3029 tenant materialization for outbound_calls and webhook_inbox');
+    expect(sql).toContain("attrelid = to_regclass('public.outbound_calls')");
+    expect(sql).toContain("attrelid = to_regclass('public.webhook_inbox')");
+    expect(sql).toContain("tgrelid = to_regclass('public.outbound_calls')");
+    expect(sql).toContain("tgrelid = to_regclass('public.webhook_inbox')");
+    expect(sql).toContain("attname = 'organization_id' AND NOT attisdropped");
+    expect(sql).toContain("tgname = 'a000_materialize_organization_id' AND NOT tgisinternal");
+    expect(sql).toContain("USING ERRCODE = '55000'");
+  });
+
   test('preserves existing outbound and import worker contracts', () => {
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.claim_pending_jobs(p_batch_size INT)');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.claim_next_tabular_import_task_v1(p_worker_id TEXT DEFAULT NULL)');

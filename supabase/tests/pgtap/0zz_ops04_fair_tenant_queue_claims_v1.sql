@@ -1,6 +1,6 @@
 -- pgTAP: OPS-04 fair tenant queue claim contracts.
 BEGIN;
-SELECT plan(13);
+SELECT plan(16);
 
 SELECT has_function(
   'public', 'async_queue_policy_v1', ARRAY['uuid','text'],
@@ -21,6 +21,56 @@ SELECT has_function(
 SELECT has_function(
   'public', 'claim_next_webhook_inbox_v1', ARRAY['text'],
   'webhook claim wrapper exists'
+);
+SELECT ok(
+  has_function_privilege('service_role', 'public.async_queue_policy_v1(uuid,text)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.async_queue_active_count_v1(text,uuid)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.async_queue_claimable_organizations_v1(text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.async_queue_policy_v1(uuid,text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.async_queue_policy_v1(uuid,text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.async_queue_active_count_v1(text,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.async_queue_active_count_v1(text,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.async_queue_claimable_organizations_v1(text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.async_queue_claimable_organizations_v1(text)', 'EXECUTE'),
+  'queue policy helpers are executable only by service_role'
+);
+SELECT ok(
+  has_function_privilege('service_role', 'public.claim_fair_tenant_queue_v1(text,integer,text)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.claim_pending_jobs(integer)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.claim_next_tabular_import_task_v1(text)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.claim_next_webhook_inbox_v1(text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.claim_fair_tenant_queue_v1(text,integer,text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.claim_pending_jobs(integer)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.claim_next_tabular_import_task_v1(text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.claim_next_webhook_inbox_v1(text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.claim_fair_tenant_queue_v1(text,integer,text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.claim_pending_jobs(integer)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.claim_next_tabular_import_task_v1(text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.claim_next_webhook_inbox_v1(text)', 'EXECUTE'),
+  'queue claim RPCs are executable only by service_role'
+);
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'public.outbound_calls'::regclass
+      AND attname = 'organization_id' AND NOT attisdropped
+  )
+  AND EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'public.webhook_inbox'::regclass
+      AND attname = 'organization_id' AND NOT attisdropped
+  )
+  AND EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.outbound_calls'::regclass
+      AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
+  )
+  AND EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.webhook_inbox'::regclass
+      AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
+  ),
+  'queue claims require PR #3029 materialized tenant scope and write guards'
 );
 SELECT ok(
   to_regclass('public.async_queue_fairness_state') IS NOT NULL,
