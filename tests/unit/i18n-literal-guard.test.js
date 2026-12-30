@@ -54,6 +54,10 @@ describe('i18n literal guard rule', () => {
     expect(texts(source)).toEqual([]);
   });
 
+  test('ignores compact technical identifiers in JSX text', () => {
+    expect(texts(`<Text>{status === 'idle' ? 'idle' : 'lat - lng'}</Text>`)).toEqual([]);
+  });
+
   test('scans calls in .ts files, where JSX cannot appear', () => {
     expect(texts("pushToast('Copied to clipboard', 'info');", 'helper.ts')).toEqual(['toast:Copied to clipboard']);
   });
@@ -63,7 +67,7 @@ describe('i18n literal guard rule', () => {
     const baseline = { entries: new Map([['a.tsx', 1], ['gone.tsx', 2]]), problems: [] };
     const current = new Map([['a.tsx', [...finding, ...finding]], ['new.tsx', finding]]);
     expect(check(current, baseline)).toEqual([
-      'a.tsx: 2 literals, baseline allows 1; move the new ones to the catalogs',
+      'a.tsx: 2 literals, baseline allows 1; move the new ones to the catalogs. New findings: a.tsx:3 jsx-text "Shipments"',
       'new.tsx: 1 new literal(s); move them to the catalogs. First: line 3 "Shipments"',
       'gone.tsx: no literals left; delete its allowance file or row',
     ]);

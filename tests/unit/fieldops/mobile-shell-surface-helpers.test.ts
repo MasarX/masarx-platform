@@ -1522,6 +1522,6 @@ describe("fieldops live projections", () => {
     expect(app).toContain('stableStringify(me?.access_scope ?? null)');
     expect(app).toContain('Array.isArray(data) && data.length < 50');
     expect(app).toContain('Boolean(liveRegistryQuery.data)');
-    expect(app).toContain('returned visible items:');
+    expect(app).toContain('{strings.app.returnedVisibleItems}');
   });
 });

@@ -46,7 +46,7 @@ describe('split i18n literal baseline', () => {
   test('rejects an unlisted screen, an over-count and a leftover allowance across files', () => {
     const current = new Map([[geocoding, [finding, finding]], [marketplace, [finding]]]);
     expect(check(current, readBaseline(dir))).toEqual([
-      `${geocoding}: 2 literals, baseline allows 1; move the new ones to the catalogs`,
+      `${geocoding}: 2 literals, baseline allows 1; move the new ones to the catalogs. New findings: ${geocoding}:3 jsx-text "Shipments"`,
       `${marketplace}: 1 new literal(s); move them to the catalogs. First: line 3 "Shipments"`,
       `${zones}: no literals left; delete its allowance file or row`,
     ]);

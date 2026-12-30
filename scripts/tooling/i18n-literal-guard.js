@@ -35,6 +35,9 @@ const LETTERS = /[A-Za-z]{2,}/;
 // Property and argument values: prose starts with a capital or holds a space.
 // Lowercase single words are usually codes, tones or keys.
 const PROSE = /^\s*[A-Z][a-z]|[A-Za-z]{2,}\s+[A-Za-z]/;
+// Lowercase identifiers and compact status tokens are technical output, not prose.
+// Keep this narrow so title-cased user copy remains enforced.
+const TECHNICAL_IDENTIFIER_TEXT = /^(?:[a-z][a-z0-9_]*(?:\s*[-=]\s*[a-z][a-z0-9_]*)*|[A-Z][A-Z0-9_]{1,})$/;
 
 function textOfLiteral(node) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
@@ -105,6 +108,7 @@ function scanSource(source, fileName = 'file.tsx') {
   const add = (node, text, why, test) => {
     const value = text.replace(/\s+/g, ' ').trim();
     if (!test.test(value)) return;
+    if (why === 'jsx-text' && TECHNICAL_IDENTIFIER_TEXT.test(value)) return;
     if (!lines) lines = source.split(/\r?\n/);
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
     if (lines[line] && lines[line].includes(ALLOW_MARKER)) return;
@@ -216,7 +220,8 @@ function check(current, baseline) {
     if (allowed === undefined) {
       failures.push(`${rel}: ${findings.length} new literal(s); move them to the catalogs. First: line ${findings[0].line} "${findings[0].text}"`);
     } else if (findings.length > allowed) {
-      failures.push(`${rel}: ${findings.length} literals, baseline allows ${allowed}; move the new ones to the catalogs`);
+      const added = findings.slice(allowed).map((finding) => `${rel}:${finding.line} ${finding.kind} ${JSON.stringify(finding.text)}`).join('; ');
+      failures.push(`${rel}: ${findings.length} literals, baseline allows ${allowed}; move the new ones to the catalogs. New findings: ${added}`);
     }
   }
   for (const rel of baseline.entries.keys()) {

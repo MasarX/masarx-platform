@@ -214,6 +214,7 @@ test("actual location capture skips a permanently denied prompt and offers setti
   const capture = evaluate(node.initializer!, {
     captureLocationRef, status: "idle", setStatus,
     trackingPolicyQuery: { isLoading: false }, trackingPolicyUnavailable: false, trackingEnabled: true,
+    strings: getFieldOpsStrings("en"),
     Location: { getForegroundPermissionsAsync: jest.fn(async () => ({ status: "denied", canAskAgain: false })), requestForegroundPermissionsAsync },
     Alert: { alert }, openSystemSettingsSafe,
   });
