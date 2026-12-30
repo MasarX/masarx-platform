@@ -5,8 +5,6 @@ BEGIN;
 SELECT pg_advisory_lock(hashtext('20261230101505_v_web_vitals_rollups'));
 SET search_path TO public, extensions, pg_temp;
 
-DROP VIEW IF EXISTS public.v_web_vitals_rollups;
-
 CREATE VIEW public.v_web_vitals_rollups
 WITH (security_invoker = true)
 AS
