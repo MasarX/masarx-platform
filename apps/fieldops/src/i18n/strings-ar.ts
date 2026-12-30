@@ -631,6 +631,11 @@ export const AR_STRINGS: FieldOpsStrings = {
     tabPendingMany: "{label}، {count} معلّقة",
     tabPendingOther: "{label}، {count} معلّقة",
     appName: "العمليات الميدانية",
+    support: "التواصل مع الدعم",
+    organizationFallback: "مؤسستك",
+    policyNotice: "تنبيه السياسة",
+    policyUnavailable: "سياق السياسة غير متاح. أعد الاتصال لتحديثه.",
+    policyUpdated: "تم تحديث السياسة",
     activeRole: "الدور النشط",
     liveOperations: "العمليات المباشرة · {role}",
     liveSources: {

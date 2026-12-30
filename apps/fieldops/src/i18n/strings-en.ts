@@ -619,6 +619,11 @@ export const EN_STRINGS = {
     tabPendingMany: "{label}, {count} pending",
     tabPendingOther: "{label}, {count} pending",
     appName: "Field Ops",
+    support: "Contact support",
+    organizationFallback: "Your organization",
+    policyNotice: "Policy notice",
+    policyUnavailable: "Policy context is unavailable. Reconnect to refresh it.",
+    policyUpdated: "Policy updated",
     activeRole: "Active Role",
     liveOperations: "Live operations · {role}",
     liveSources: {

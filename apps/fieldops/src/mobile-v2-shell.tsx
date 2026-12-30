@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
-import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { MobileErrorBoundary, resolveErrorBoundaryCopy } from "./mobile-error-boundary";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -34,6 +34,7 @@ import {
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
+  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_RADII,
   MOBILE_V2_SHADOWS,
   MOBILE_V2_SPACING,
@@ -862,8 +863,201 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
 }
 
 // ---------------------------------------------------------------------------
-// ScreenShell — composes AppBar + sync banner + content + bottom tabs
-// inside an FxFrame. Tabs hidden when not provided.
+// MobileV2ContextHeader — compact field-execution context strip showing
+// tenant brand/organization, connectivity state, allow-listed policy notices,
+// and direct support access. Rendered only for field-execution roles (#3006).
+// ---------------------------------------------------------------------------
+
+export type MobileV2PolicyNoticeCode = "policy_updated" | "policy_unavailable";
+
+const MOBILE_V2_DRIVER_CONTEXT_ROLES = new Set(["driver", "rider", "loader"]);
+const MOBILE_V2_CONTEXT_ORG_MAX_LENGTH = 80;
+
+export function isMobileV2DriverContextRole(role: string | null | undefined): boolean {
+  if (typeof role !== "string") return false;
+  return MOBILE_V2_DRIVER_CONTEXT_ROLES.has(role.trim().toLowerCase());
+}
+
+export function resolveMobileV2PolicyNoticeCode(policyRow: unknown): MobileV2PolicyNoticeCode | null {
+  if (typeof policyRow !== "object" || policyRow === null) return null;
+  const record = policyRow as Readonly<Record<string, unknown>>;
+  const nested =
+    typeof record.value === "object" && record.value !== null
+      ? (record.value as Readonly<Record<string, unknown>>)
+      : null;
+  const raw = nested?.notice_code ?? record.notice_code;
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "policy_updated" || normalized === "policy_unavailable") {
+    return normalized;
+  }
+  return null;
+}
+
+export interface MobileV2ContextOrganizationInput {
+  readonly brandName?: string | null;
+  readonly organizationName?: string | null;
+}
+
+export function resolveMobileV2ContextOrganizationName(
+  input: MobileV2ContextOrganizationInput,
+  strings: Pick<FieldOpsStrings, "shell"> = getStrings("en"),
+): string {
+  const brand = typeof input.brandName === "string" ? input.brandName.trim() : "";
+  const org = typeof input.organizationName === "string" ? input.organizationName.trim() : "";
+  const candidate = (brand || org).replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  if (!candidate) return strings.shell.organizationFallback;
+  if (candidate.length <= MOBILE_V2_CONTEXT_ORG_MAX_LENGTH) return candidate;
+  return `${candidate.slice(0, MOBILE_V2_CONTEXT_ORG_MAX_LENGTH - 1)}…`;
+}
+
+export interface MobileV2ContextHeaderProps {
+  readonly theme?: MobileV2Theme;
+  readonly brandName?: string | null;
+  readonly organizationName?: string | null;
+  readonly role?: string | null;
+  readonly online: boolean;
+  readonly policyNoticeCode?: MobileV2PolicyNoticeCode | null;
+  readonly onSupport?: () => void;
+}
+
+export function MobileV2ContextHeader(props: MobileV2ContextHeaderProps): React.ReactElement | null {
+  const ctx = useMobileV2ThemeOrFallback();
+  if (!isMobileV2DriverContextRole(props.role)) return null;
+  const theme = props.theme ?? ctx.theme;
+  const localeCode = resolveLocaleCode(ctx.locale);
+  const strings = getStrings(localeCode);
+  const organizationLabel = resolveMobileV2ContextOrganizationName(
+    { brandName: props.brandName, organizationName: props.organizationName },
+    strings,
+  );
+  const connectivityLabel = props.online ? strings.shell.online : strings.shell.offline;
+  const connectivityTone = props.online ? "success" : "warning";
+  const policyText =
+    props.policyNoticeCode === "policy_unavailable"
+      ? strings.shell.policyUnavailable
+      : props.policyNoticeCode === "policy_updated"
+        ? strings.shell.policyUpdated
+        : null;
+  const policyBg =
+    props.policyNoticeCode === "policy_unavailable" ? theme.warningSoft : theme.infoSoft;
+  const policyFg =
+    props.policyNoticeCode === "policy_unavailable" ? theme.warning : theme.info;
+  const policyIcon: MobileV2IconName =
+    props.policyNoticeCode === "policy_unavailable" ? "alert" : "info";
+
+  return (
+    <View
+      testID="mobile-v2-context-header"
+      {...(typeof Platform !== "undefined" && Platform?.OS === "web"
+        ? ({ dir: ctx.direction } as object)
+        : {})}
+      style={{
+        direction: ctx.direction,
+        backgroundColor: theme.surfaceAlt,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.border,
+        paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+        paddingVertical: MOBILE_V2_SPACING.sm,
+        rowGap: MOBILE_V2_SPACING.sm,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          columnGap: MOBILE_V2_SPACING.lg,
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            columnGap: MOBILE_V2_SPACING.md,
+          }}
+        >
+          <FxIcon name="building" size={14} color={theme.muted} />
+          <Text
+            testID="mobile-v2-context-brand"
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: theme.ink,
+              fontFamily: MOBILE_V2_FONT_SANS,
+              fontSize: MOBILE_V2_TYPE_SIZES.chip,
+              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+            }}
+          >
+            {organizationLabel}
+          </Text>
+        </View>
+
+        <View
+          testID="mobile-v2-context-connectivity"
+          accessible
+          accessibilityLabel={connectivityLabel}
+        >
+          <FxChip
+            theme={theme}
+            tone={connectivityTone}
+            icon={props.online ? "cloud-check" : "wifi-off"}
+            dense
+          >
+            {connectivityLabel}
+          </FxChip>
+        </View>
+
+        {props.onSupport !== undefined ? (
+          <FxIconButton
+            testID="mobile-v2-context-support"
+            icon="message"
+            iconSize={18}
+            slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+            color={theme.ink}
+            accessibilityLabel={strings.shell.support}
+            onPress={props.onSupport}
+          />
+        ) : null}
+      </View>
+
+      {policyText !== null ? (
+        <View
+          testID="mobile-v2-context-policy"
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={`${strings.shell.policyNotice}: ${policyText}`}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            columnGap: MOBILE_V2_SPACING.md,
+            backgroundColor: policyBg,
+            borderRadius: MOBILE_V2_RADII.tile,
+            paddingHorizontal: MOBILE_V2_SPACING.lg,
+            paddingVertical: MOBILE_V2_SPACING.sm,
+          }}
+        >
+          <FxIcon name={policyIcon} size={14} color={policyFg} />
+          <Text
+            style={{
+              flex: 1,
+              color: policyFg,
+              fontFamily: MOBILE_V2_FONT_SANS,
+              fontSize: MOBILE_V2_TYPE_SIZES.chip,
+              fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+            }}
+          >
+            {policyText}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// ScreenShell — composes context header + AppBar + sync banner + content +
+// bottom tabs inside an FxFrame. Tabs hidden when not provided.
 // ---------------------------------------------------------------------------
 
 export interface ScreenShellProps {
@@ -889,6 +1083,8 @@ export interface ScreenShellProps {
   readonly hideAppBar?: boolean;
   /** For a step-by-step screen with its own main button, such as the delivery steps. */
   readonly hideTabs?: boolean;
+  /** Compact driver/rider/loader context strip above the app bar (#3006). */
+  readonly contextHeader?: Omit<MobileV2ContextHeaderProps, "theme"> | null;
 
   readonly online?: boolean;
   readonly syncing?: boolean;
@@ -914,6 +1110,9 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
   const ctx = useMobileV2ThemeOrFallback();
   return (
     <FxFrame theme={ctx.theme}>
+      {props.contextHeader != null ? (
+        <MobileV2ContextHeader theme={ctx.theme} {...props.contextHeader} />
+      ) : null}
       {props.hideAppBar === true ? null : (
         <FxAppBar
           theme={ctx.theme}
