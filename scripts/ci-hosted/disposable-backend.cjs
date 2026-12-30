@@ -180,7 +180,8 @@ async function checkEdgeHealth(url, name, headers, project) {
     phase = 'read-json';
     const body = await result.json();
     phase = 'check-body';
-    assert(body?.[field] === value, 'Unexpected Edge function health response');
+    const actual = field.split('.').reduce((current, key) => current?.[key], body);
+    assert(actual === value, 'Unexpected Edge function health response');
   } catch (error) {
     if (name === labelRenderer) {
       const elapsedMs = Math.round(performance.now() - started);

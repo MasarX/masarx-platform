@@ -90,13 +90,46 @@ describe("registry-wide Edge response contract", () => {
     });
     let observed;
     const handler = shared.withEdgeResponseContext(async (req) => {
-      observed = { bodyUsed: req.bodyUsed, payload: await req.json(), correlation: req.headers.get("x-correlation-id") };
+      observed = { bodyUsed: req.bodyUsed, payload: await req.json(), correlation: req.headers.get("x-correlation-id"), requestId: req.headers.get("x-request-id") };
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     });
     expect(request.bodyUsed).toBe(false);
     await handler(request);
     expect(observed).toMatchObject({ bodyUsed: false, payload: { shipment_id: "synthetic" } });
     expect(observed.correlation).toMatch(/^[0-9a-f-]{36}$/);
+    expect(observed.requestId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  test("passes through binary upstream errors and preserves transport headers", async () => {
+    const request = new Request("https://edge.example.test");
+    const handler = shared.withEdgeResponseContext(async () => new Response(new Uint8Array([1, 2, 3]), {
+      status: 502,
+      headers: { "content-type": "application/octet-stream", "content-length": "3", "x-upstream": "kept" },
+    }));
+    const response = await handler(request);
+    expect(response.status).toBe(502);
+    expect(response.headers.get("content-type")).toBe("application/octet-stream");
+    expect(response.headers.get("content-length")).toBe("3");
+    expect(response.headers.get("x-upstream")).toBe("kept");
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2, 3]);
+  });
+
+  test("passes through JSON arrays without wrapping or dropping headers", async () => {
+    const request = new Request("https://edge.example.test");
+    const handler = shared.withEdgeResponseContext(async () => new Response("[1,2]", {
+      status: 200,
+      headers: { "content-type": "application/json", "content-length": "5", "x-upstream": "kept" },
+    }));
+    const response = await handler(request);
+    expect(response.headers.get("content-length")).toBe("5");
+    expect(response.headers.get("x-upstream")).toBe("kept");
+    expect(await response.json()).toEqual([1, 2]);
+  });
+
+  test("keeps all legacy smoke probes on stable envelope reason codes", () => {
+    for (const name of ["api-caller", "webhook-receiver", "label-renderer", "ui-resource-download", "api-gateway", "fieldops-android-integrity-submit", "fieldops-android-integrity-verify"]) {
+      expect(registry.dev_smoke[name]).toMatchObject({ field: "error.code", value: `http_${registry.dev_smoke[name].status}` });
+    }
   });
 
   test("canonical IDs win over response body IDs and nested exception fields", async () => {
@@ -137,14 +170,13 @@ describe("registry-wide Edge response contract", () => {
     expect(response.status).toBe(500);
     expect(body).toMatchObject({
       ok: false,
-      error: expectedCode === "http_500" && payload.includes("Unauthorized role")
-        ? "Unauthorized role" : { code: expectedCode },
+      error: { code: expectedCode },
       correlation_id: requestId,
       request_id: requestId,
       trace_id: expect.any(String),
     });
     expect(body.error.message).toBeUndefined();
-    expect(JSON.stringify(body)).toContain("Unauthorized role");
+    expect(JSON.stringify(body)).not.toContain("Unauthorized role");
     expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 

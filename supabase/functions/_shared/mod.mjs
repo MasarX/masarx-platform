@@ -446,9 +446,9 @@ export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
     const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
     const envelope = {
       ...source,
-      correlation_id: correlationId,
-      request_id: requestId,
-      trace_id: trace.trace_id || null,
+      correlation_id: source.correlation_id ?? correlationId,
+      request_id: source.request_id ?? requestId,
+      trace_id: source.trace_id ?? (trace.trace_id || null),
     };
     return new Response(JSON.stringify(envelope), { status, headers: new Headers(headers) });
   };
@@ -491,9 +491,8 @@ const sanitizeErrorBody = (body, status) => {
   }
   if (!source.code) source.ok = false;
   if (typeof source.error === "string") {
-    const legacySafe = /^(?:unauthorized(?:\s|$)|missing(?:\s|$)|authentication_required$|cors_allowlist_missing$|inline credentials are not allowed|capability denied$|hmac signature mismatch$|rate_limited$|invalid_token$|failed to process)/i.test(source.error.trim());
-    if (!legacySafe) source.error = { code: safeResponseCode(source.error, status) };
-    if (!legacySafe && typeof source.message === "string") delete source.message;
+    source.error = { code: safeResponseCode(source.error, status) };
+    if (typeof source.message === "string") delete source.message;
   } else if (source.error && typeof source.error === "object" && !Array.isArray(source.error)) {
     delete source.message;
     const code = safeResponseCode(source.error.code, status);
@@ -584,14 +583,11 @@ const withResponseContext = async (response, edge) => {
     const body = await response.clone().json();
     if (response.status >= 400) {
       const source = sanitizeErrorBody(body, response.status);
-      const correlationId = normalizeUuid(source.correlation_id) || edge.correlationId;
-      const requestId = edge.requestId;
-      const traceId = edge.trace.trace_id || null;
-      headers.set("x-correlation-id", correlationId);
-      headers.set("x-request-id", requestId);
-      if (!source.correlation_id) source.correlation_id = correlationId;
-      if (!source.request_id) source.request_id = requestId;
-      if (!source.trace_id) source.trace_id = traceId;
+      headers.set("x-correlation-id", edge.correlationId);
+      headers.set("x-request-id", edge.requestId);
+      if (!source.correlation_id) source.correlation_id = edge.correlationId;
+      if (!source.request_id) source.request_id = edge.requestId;
+      if (!source.trace_id) source.trace_id = edge.trace.trace_id || null;
       headers.delete("content-length");
       return new Response(JSON.stringify(source), {
         status: response.status,
@@ -600,18 +596,14 @@ const withResponseContext = async (response, edge) => {
       });
     }
     if (Array.isArray(body)) {
-      headers.delete("content-length");
       return new Response(JSON.stringify(body), { status: response.status, statusText: response.statusText, headers });
     }
     const source = body && typeof body === "object" ? body : { data: body };
-    const responseCorrelationId = normalizeUuid(source.correlation_id) || normalizeUuid(headers.get("x-correlation-id")) || edge.correlationId;
-    const responseRequestId = edge.requestId;
-    const responseTraceId = edge.trace.trace_id || null;
-    headers.set("x-correlation-id", responseCorrelationId);
-    headers.set("x-request-id", responseRequestId);
-    if (!source.correlation_id) source.correlation_id = responseCorrelationId;
-    if (!source.request_id) source.request_id = responseRequestId;
-    if (!source.trace_id) source.trace_id = responseTraceId;
+    headers.set("x-correlation-id", edge.correlationId);
+    headers.set("x-request-id", edge.requestId);
+    if (!source.correlation_id) source.correlation_id = edge.correlationId;
+    if (!source.request_id) source.request_id = edge.requestId;
+    if (!source.trace_id) source.trace_id = edge.trace.trace_id || null;
     headers.delete("content-length");
     return new Response(JSON.stringify(source), { status: response.status, statusText: response.statusText, headers });
   } catch {

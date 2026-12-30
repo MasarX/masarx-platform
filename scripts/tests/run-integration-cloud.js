@@ -176,7 +176,8 @@ async function checkEdgeReadiness(env, argv) {
     throw new Error('Edge readiness probe could not reach api-gateway.');
   }
   const body = await response.json().catch(() => null);
-  if (response.status !== status || response.headers.has('sb-error-code') || body?.[field] !== value) {
+  const actual = field.split('.').reduce((current, key) => current?.[key], body);
+  if (response.status !== status || response.headers.has('sb-error-code') || actual !== value) {
     throw new Error(`Edge readiness probe received an unexpected api-gateway response (HTTP ${response.status}).`);
   }
 }
