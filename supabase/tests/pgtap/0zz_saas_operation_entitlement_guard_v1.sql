@@ -2,7 +2,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(42);
+SELECT plan(44);
 
 DO $fixture$
 DECLARE
@@ -66,6 +66,7 @@ SELECT ok(
   AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_v1(uuid,text,numeric)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.assert_saas_operation_entitlement_post_meter_v1(uuid,text)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.assert_saas_operation_entitlement_at_v1(uuid,text,numeric,timestamptz)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.record_usage_event_v1(jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.record_usage_event_v1(jsonb)', 'EXECUTE'),
   'SECURITY DEFINER billing helpers keep the service-only execute boundary');
@@ -87,6 +88,9 @@ SELECT ok(position('pg_advisory_xact_lock' IN pg_get_functiondef(
 SELECT ok(position('assert_saas_operation_entitlement_post_meter_v1' IN pg_get_functiondef(
   'public.saas_meter_shipments_v1()'::regprocedure)) > 0,
   'shipment trigger uses the explicit post-meter validation phase');
+SELECT ok(position('assert_saas_operation_entitlement_at_v1' IN pg_get_functiondef(
+  'public.record_usage_event_v1(jsonb)'::regprocedure)) > 0,
+  'usage events check entitlements at their occurred_at instant');
 SELECT is(public.saas_operation_entitlement_v1(
   '00000000-0000-4000-8000-00000000b101', 'shipments.created', 0)->>'reason',
   'invalid_request', 'pre-write checks cannot use zero quantity to bypass reservation');
@@ -112,6 +116,10 @@ SELECT is((SELECT quantity FROM public.saas_usage_counters
              AND metric_key = 'shipments.created'
              AND period_start = '2026-03-08'::date), 3::numeric,
   'repeated counter increments remain exact on the unique key');
+SELECT is((public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-00000000b101', 'shipments.created', 0,
+  '2026-03-08 23:59:30+00') ->> 'used'), '3',
+  'delayed entitlement checks use the supplied occurred_at period');
 
 SELECT ok((public.saas_operation_entitlement_v1('00000000-0000-4000-8000-00000000b101', 'tasks.completed', 1)->>'allowed')::boolean,
   'healthy tenant is allowed within its limit');
