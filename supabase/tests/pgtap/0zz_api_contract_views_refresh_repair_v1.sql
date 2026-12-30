@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(19);
+SELECT plan(21);
 SELECT public.refresh_api_contract_views_v1();
 SELECT has_schema('api', 'api schema exists');
 SELECT has_view('api', 'notification_reads', 'notification_reads API view exists');
@@ -29,6 +29,16 @@ SELECT ok(
   has_table_privilege('ui_rpc_executor', 'api.route_runs', 'SELECT')
   AND NOT has_table_privilege('ui_rpc_executor', 'api.route_runs', 'INSERT'),
   'ui_rpc_executor keeps read-only route view access'
+);
+SELECT ok(
+  (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after')
+    IS NOT DISTINCT FROM (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb) FROM public.ui_rpc_executor_privilege_plan_v1() p),
+  'marketplace receipt epoch matches the complete live executor plan after API view repair'
+);
+SELECT ok(
+  (SELECT value FROM public.webhook_followup_readback_state_v1 WHERE key = 'plan_after')
+    IS NOT DISTINCT FROM (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb) FROM public.ui_rpc_executor_privilege_plan_v1() p),
+  'webhook receipt epoch matches the complete live executor plan after API view repair'
 );
 SELECT * FROM finish();
 ROLLBACK;
