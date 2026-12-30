@@ -279,4 +279,22 @@ describe('objectives-lint POLICY_MISSING', () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toMatch(/Policy Missing summary: baseline=0 net_new=0/);
   });
+
+  test('same-file rename clears findings only when the renamed target is later protected', () => {
+    const migrations = {
+      '202601011000_swap': `CREATE TABLE public.swap_new (id int);
+        ALTER TABLE public.swap_new RENAME TO swap_live;`,
+    };
+    const unprotected = scanHistory(migrations, '202601011000_swap');
+    expect(unprotected.status).toBe(1);
+    expect(unprotected.stderr).toContain('RLS Missing summary: baseline=0 net_new=1');
+    expect(unprotected.stderr).toContain('Policy Missing summary: baseline=0 net_new=1');
+
+    migrations['202601021000_secure'] = `ALTER TABLE public.swap_live ENABLE ROW LEVEL SECURITY;
+      CREATE POLICY swap_live_service_policy ON public.swap_live FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);`;
+    const protectedResult = scanHistory(migrations, '202601011000_swap');
+    expect(protectedResult.status).toBe(0);
+    expect(protectedResult.stderr).toContain('RLS Missing summary: baseline=0 net_new=0');
+    expect(protectedResult.stderr).toContain('Policy Missing summary: baseline=0 net_new=0');
+  });
 });
