@@ -214,6 +214,16 @@ BEGIN
       END IF;
       RETURN format('%I.scope_type = ''tenant'' AND %I.scope_id = $1', p_alias, p_alias);
     WHEN 'json_context' THEN
+      IF p_entry.source_table = 'workflow_runs' THEN
+        RETURN format('(
+          %I.context #>> ''{organization_id}'' = $1::text
+          OR %I.context #>> ''{payload,organization_id}'' = $1::text
+          OR EXISTS (SELECT 1 FROM public.workflow_templates wt WHERE wt.id = %I.workflow_template_id AND (
+            wt.scope_type = ''tenant'' AND wt.scope_id = $1
+            OR wt.scope_type = ''client'' AND wt.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+            OR wt.scope_type = ''sender'' AND wt.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1))))',
+          p_alias, p_alias, p_alias);
+      END IF;
       RETURN format('%I.context #>> %L = $1::text', p_alias, ARRAY[p_entry.json_path]);
     WHEN 'request_org' THEN
       RETURN format('COALESCE(%I.approved_organization_id, %I.requested_organization_id) = $1', p_alias, p_alias);

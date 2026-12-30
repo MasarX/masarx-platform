@@ -248,6 +248,8 @@ BEGIN
   RETURN NEXT ok(length(result ->> 'manifest_checksum') = 64, 'the authenticated manifest binds a SHA-256 checksum');
   RETURN NEXT is((SELECT count(*)::int FROM public.tenant_export_rows_v1(acme, 'workflow_runs', NULL, 100)
     WHERE id IN (acme_run, old_run)), 2, 'workflow export includes direct and legacy payload tenant runs');
+  RETURN NEXT is((SELECT count(*)::int FROM public.tenant_export_rows_v1(other, 'workflow_runs', NULL, 100)
+    WHERE id IN (acme_run, old_run)), 0, 'workflow runs remain isolated from another tenant');
   RETURN NEXT is((SELECT count(*)::int FROM public.tenant_export_rows_v1(other, 'workflow_run_steps', NULL, 100)
     WHERE id = acme_run_step), 0, 'workflow steps remain isolated from another tenant');
   result := api.tenant_export_page_v1('recipients', NULL, 1);
