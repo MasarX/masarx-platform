@@ -10,6 +10,40 @@ import * as tenants from './data-source/tenants';
 
 const KEY = 'tenant_admin';
 
+/**
+ * Reads the complete authorized directory through bounded cursor pages.
+ * Every request keeps the RPC's explicit limit and filters, while the cursor
+ * makes continuation stable as the directory grows.
+ */
+async function fetchAllPlatformTenants(
+  options: Omit<tenants.TenantDirectoryQuery, 'cursor'> = {},
+): Promise<tenants.TenantDirectoryResult> {
+  const rows: tenants.TenantRow[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: tenants.TenantDirectoryCursor | null = null;
+  let generatedAt = new Date().toISOString();
+  const limit = options.limit ?? 50;
+
+  for (;;) {
+    const page = await tenants.ui_platform_tenants_v1({ ...options, cursor, limit });
+    generatedAt = page.generated_at;
+    rows.push(...page.tenants);
+    if (!page.has_more) {
+      return { generated_at: generatedAt, tenants: rows, has_more: false, next_cursor: null };
+    }
+
+    if (!page.next_cursor) {
+      throw new Error('Tenant directory reported more rows without a continuation cursor');
+    }
+    const cursorKey = JSON.stringify(page.next_cursor);
+    if (seenCursors.has(cursorKey)) {
+      throw new Error('Tenant directory returned a repeated continuation cursor');
+    }
+    seenCursors.add(cursorKey);
+    cursor = page.next_cursor;
+  }
+}
+
 async function refreshTenants(client: QueryClient): Promise<void> {
   await Promise.all([
     client.invalidateQueries({ queryKey: [KEY] }),
@@ -25,7 +59,7 @@ export function usePlatformTenants(
   const queryEnabled = typeof optionsOrEnabled === 'boolean' ? optionsOrEnabled : enabled;
   return useQuery({
     queryKey: [KEY, 'list', options],
-    queryFn: () => tenants.ui_platform_tenants_v1(options),
+    queryFn: () => fetchAllPlatformTenants(options),
     enabled: queryEnabled,
   });
 }

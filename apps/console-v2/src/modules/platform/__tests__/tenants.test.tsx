@@ -51,6 +51,53 @@ describe('TenantsModule', () => {
     expect(screen.getByText('Najd Couriers')).toBeInTheDocument();
   });
 
+  it('keeps tenants after the first bounded directory page available for management', async () => {
+    const seedRow = (await tenants.ui_platform_tenants_v1({ limit: 1 })).tenants[0];
+    expect(seedRow).toBeDefined();
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      ...seedRow!,
+      id: `org_many_${String(index + 1).padStart(3, '0')}`,
+      name: `Tenant ${String(index + 1).padStart(3, '0')}`,
+      is_own_organization: false,
+    }));
+    const directory = vi.spyOn(tenants, 'ui_platform_tenants_v1').mockImplementation(async (options = {}) => {
+      const start = options.cursor ? Number(options.cursor.id.replace('cursor-', '')) + 1 : 0;
+      const limit = options.limit ?? 50;
+      const page = rows.slice(start, start + limit);
+      const hasMore = start + page.length < rows.length;
+      return {
+        generated_at: new Date().toISOString(),
+        tenants: page,
+        has_more: hasMore,
+        next_cursor: hasMore
+          ? {
+              sort_key: 'name',
+              sort_direction: 'asc',
+              sort_value: page.at(-1)?.name ?? '',
+              id: `cursor-${start + page.length - 1}`,
+            }
+          : null,
+      };
+    });
+    const detail = vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue({
+      tenant: rows[50]!,
+      allowed_actions: ['support_access'],
+      history: [],
+      sessions: [],
+      support_session_max_minutes: 240,
+      admins: [],
+    });
+
+    renderWithProviders(<TenantsModule />, { identity: staff });
+
+    expect(await screen.findByText('Tenant 051')).toBeInTheDocument();
+    expect(directory).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByText('Tenant 051'));
+    expect(await screen.findByTestId('tenant-panel')).toBeInTheDocument();
+    expect(detail).toHaveBeenCalledWith('org_many_051');
+    expect(screen.getByRole('button', { name: 'Open as support' })).toBeInTheDocument();
+  });
+
   it('shows only the actions the server allows', async () => {
     renderWithProviders(<TenantsModule />, { identity: staff });
     const { panel } = await openTenant('Najd Couriers');
