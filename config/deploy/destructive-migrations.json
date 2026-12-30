@@ -86,5 +86,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:30:00Z",
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
+  },
+  {
+    "file": "migrations/20261229140101_saas_metering_durability_v1.sql",
+    "sha256": "bb30e6802c33d65d9100dcdd60064dd57c65a49c18e60ca65b3b3929a51b3bdc",
+    "issue": 3000,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-30T00:00:00Z",
+    "reason": "Consolidates duplicate usage counters by summing quantities and removes superseded duplicate rows before adding the natural uniqueness constraint. The migration preserves aggregate usage and is approved as a controlled destructive schema/data change for the BILL-03/BILL-04/BILL-05 rollout."
   }
 ]
