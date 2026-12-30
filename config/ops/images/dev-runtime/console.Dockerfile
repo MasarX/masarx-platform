@@ -6,6 +6,7 @@ COPY apps/console-v2/package.json apps/console-v2/
 COPY apps/fieldops/package.json apps/fieldops/
 COPY apps/portal/package.json apps/portal/
 COPY packages/api/package.json packages/api/
+COPY packages/api-sdk/package.json packages/api-sdk/
 COPY packages/auth/package.json packages/auth/
 COPY packages/config/package.json packages/config/
 COPY packages/landing-build/package.json packages/landing-build/

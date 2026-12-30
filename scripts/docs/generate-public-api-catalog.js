@@ -13,7 +13,7 @@ const SURFACE_DOC_PATH = path.join(ROOT, 'docs', 'api', 'public-surface.md');
 const AUDIT_PATH = path.join(ROOT, 'config', 'edge', 'public-surface-audit.json');
 const SURFACES = new Set(['public', 'compatibility', 'browser-only', 'internal']);
 const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'trace']);
-const PUBLIC_SURFACES = new Set(['public', 'compatibility']);
+const PUBLIC_SURFACES = new Set(['public']);
 const VERSIONED_PATH = /(?:^|\/)v[0-9]+(?:\/|$)/;
 
 function readJson(filePath) {
@@ -113,13 +113,18 @@ function responseSchema() {
   return { type: 'object', additionalProperties: true };
 }
 
+function resolvedAuthScheme(entry, route = entry.route) {
+  return route?.auth_scheme || entry.route?.auth_scheme || null;
+}
+
 function securityRequirements(entry, route = entry.route) {
-  if (route?.auth_scheme === 'webhook' || entry.route?.auth_scheme === 'webhook' || entry.name === 'webhook-receiver') {
+  const authScheme = resolvedAuthScheme(entry, route);
+  if (authScheme === 'webhook' || entry.name === 'webhook-receiver') {
     const requirements = [{ WebhookBearer: [] }, { WebhookHeader: [] }, { WebhookQueryToken: [] }];
     if (route?.path?.includes('{token}')) requirements.push({ WebhookPathToken: [] });
     return requirements;
   }
-  if (route?.auth_scheme === 'gateway' || entry.route?.auth_scheme === 'gateway' || entry.name === 'api-gateway') {
+  if (authScheme === 'gateway' || entry.name === 'api-gateway') {
     const requirements = [{ GatewayBearer: [] }, { GatewayHeader: [] }, { GatewayQueryToken: [] }];
     if (route?.path?.includes('{gateway_token}')) requirements.push({ GatewayPathToken: [] });
     return requirements;
@@ -185,7 +190,7 @@ function buildOperations(entries, { includePrivate = false } = {}) {
     surface: entry.surface,
     published: isPublished(entry, route),
     auth_mode: entry.auth_mode,
-    auth_scheme: route.auth_scheme || null,
+    auth_scheme: resolvedAuthScheme(entry, route),
     tenant_boundary: entry.surface === 'internal' ? 'platform-only' : entry.surface === 'browser-only' ? 'browser-origin-and-role-scoped' : 'tenant-and-role-scoped',
     deprecated: route.deprecated,
     sunset: route.deprecated ? route.sunset : null,
@@ -237,10 +242,9 @@ function applyOpenApi(spec, entries, manifest) {
   out.components.securitySchemes.WebhookHeader = { type: 'apiKey', name: 'x-webhook-token', in: 'header', description: 'Webhook source token header.' };
   out.components.securitySchemes.WebhookQueryToken = { type: 'apiKey', name: 'token', in: 'query', description: 'Migration-only webhook token query parameter.' };
   out.components.securitySchemes.WebhookPathToken = { type: 'apiKey', name: 'token', in: 'path', description: 'Legacy webhook token path. Header bearer authentication is preferred.' };
-  out.components.securitySchemes.GatewayBearer = { type: 'http', scheme: 'bearer', bearerFormat: 'client_api_key', description: 'Client API key in an Authorization bearer header.' };
-  out.components.securitySchemes.GatewayHeader = { type: 'apiKey', name: 'x-webhook-token', in: 'header', description: 'Client API key header accepted by the compatibility gateway.' };
-  out.components.securitySchemes.GatewayQueryToken = { type: 'apiKey', name: 'token', in: 'query', description: 'Migration-only gateway token query parameter.' };
-  out.components.securitySchemes.GatewayPathToken = { type: 'apiKey', name: 'gateway_token', in: 'path', description: 'Legacy gateway path token. Header bearer authentication is preferred.' };
+  for (const scheme of ['GatewayBearer', 'GatewayHeader', 'GatewayQueryToken', 'GatewayPathToken']) {
+    delete out.components.securitySchemes[scheme];
+  }
   out.paths = out.paths || {};
   for (const routePath of Object.keys(out.paths)) {
     if (routePath.startsWith('/functions/v1/')) delete out.paths[routePath];
@@ -258,6 +262,10 @@ function applyOpenApi(spec, entries, manifest) {
   }
   const digestInput = JSON.stringify(manifest.operations);
   out['x-masarx-catalog-digest'] = crypto.createHash('sha256').update(digestInput).digest('hex').slice(0, 16);
+  const versionInput = JSON.parse(JSON.stringify(out));
+  versionInput.info = versionInput.info || {};
+  delete versionInput.info.version;
+  out.info.version = `contract-${crypto.createHash('sha256').update(stableStringify(versionInput), 'utf8').digest('hex').slice(0, 12)}`;
   return out;
 }
 
@@ -319,7 +327,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  SURFACES, PUBLIC_SURFACES, METHODS, loadRegistry, listRoutes, isPublished, operationId, securityRequirements,
+  SURFACES, PUBLIC_SURFACES, METHODS, loadRegistry, listRoutes, isPublished, operationId, resolvedAuthScheme, securityRequirements,
   parseUtcDate, validateVersionedLink, writeOrCheck, buildOperation, buildOperations, buildManifest, buildAudit,
   applyOpenApi, buildLlms, buildSurfaceDoc, buildArtifacts, checkSource, main,
 };

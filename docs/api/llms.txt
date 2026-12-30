@@ -14,21 +14,8 @@
 - Arabic and English clients use the same JSON shapes. Set the preferred locale through the existing request or account settings contract.
 
 ## Published operations
-- POST /functions/v1/api-caller — edge_api_caller_post (compatibility)
 - POST /functions/v1/webhook-receiver — edge_webhook_receiver_post (public)
 - POST /functions/v1/webhook-receiver/{token} — edge_webhook_receiver_legacy_token_post (public)
-- GET /functions/v1/api-gateway — edge_api_gateway_get (compatibility)
-- HEAD /functions/v1/api-gateway — edge_api_gateway_head (compatibility)
-- DELETE /functions/v1/api-gateway — edge_api_gateway_delete (compatibility)
-- GET /functions/v1/api-gateway/{upstream_path} — edge_api_gateway_upstream_get (compatibility)
-- HEAD /functions/v1/api-gateway/{upstream_path} — edge_api_gateway_upstream_head (compatibility)
-- DELETE /functions/v1/api-gateway/{upstream_path} — edge_api_gateway_upstream_delete (compatibility)
-- GET /functions/v1/api-gateway/{gateway_token}/{upstream_path} — edge_api_gateway_legacy_token_path_get (compatibility)
-- HEAD /functions/v1/api-gateway/{gateway_token}/{upstream_path} — edge_api_gateway_legacy_token_path_head (compatibility)
-- DELETE /functions/v1/api-gateway/{gateway_token}/{upstream_path} — edge_api_gateway_legacy_token_path_delete (compatibility)
-- GET /functions/v1/api-gateway/t/{gateway_token}/{upstream_path} — edge_api_gateway_legacy_token_prefixed_path_get (compatibility)
-- HEAD /functions/v1/api-gateway/t/{gateway_token}/{upstream_path} — edge_api_gateway_legacy_token_prefixed_path_head (compatibility)
-- DELETE /functions/v1/api-gateway/t/{gateway_token}/{upstream_path} — edge_api_gateway_legacy_token_prefixed_path_delete (compatibility)
 - POST /functions/v1/marketing-lead-intake — edge_marketing_lead_intake_post (public)
 - GET /functions/v1/marketing-lead-intake/clients — edge_marketing_lead_intake_clients_get (public)
 - POST /functions/v1/driver-signup-intake — edge_driver_signup_intake_post (public)

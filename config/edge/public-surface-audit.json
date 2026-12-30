@@ -11,7 +11,7 @@
       "methods": [
         "POST"
       ],
-      "published": true,
+      "published": false,
       "auth_mode": "supabase_jwt"
     },
     {
@@ -137,7 +137,7 @@
         "HEAD",
         "DELETE"
       ],
-      "published": true,
+      "published": false,
       "auth_mode": "public_no_jwt"
     },
     {
@@ -150,7 +150,7 @@
         "HEAD",
         "DELETE"
       ],
-      "published": true,
+      "published": false,
       "auth_mode": "public_no_jwt"
     },
     {
@@ -163,7 +163,7 @@
         "HEAD",
         "DELETE"
       ],
-      "published": true,
+      "published": false,
       "auth_mode": "public_no_jwt"
     },
     {
@@ -176,7 +176,7 @@
         "HEAD",
         "DELETE"
       ],
-      "published": true,
+      "published": false,
       "auth_mode": "public_no_jwt"
     },
     {

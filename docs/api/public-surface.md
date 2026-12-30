@@ -4,13 +4,8 @@
 
 | Edge Function | Surface | Route | Auth | Published | English boundary | الحد العربي |
 | --- | --- | --- | --- | --- | --- | --- |
-| `api-caller` | compatibility | `/functions/v1/api-caller` | supabase_jwt | yes | Compatibility adapter | مسار توافق |
 | `webhook-receiver` | public | `/functions/v1/webhook-receiver` | public_no_jwt | yes | Tenant and role scoped | محدد بالمستأجر والصلاحية |
 | `webhook-receiver` | public | `/functions/v1/webhook-receiver/{token}` | public_no_jwt | yes | Tenant and role scoped | محدد بالمستأجر والصلاحية |
-| `api-gateway` | compatibility | `/functions/v1/api-gateway` | public_no_jwt | yes | Compatibility adapter | مسار توافق |
-| `api-gateway` | compatibility | `/functions/v1/api-gateway/{upstream_path}` | public_no_jwt | yes | Compatibility adapter | مسار توافق |
-| `api-gateway` | compatibility | `/functions/v1/api-gateway/{gateway_token}/{upstream_path}` | public_no_jwt | yes | Compatibility adapter | مسار توافق |
-| `api-gateway` | compatibility | `/functions/v1/api-gateway/t/{gateway_token}/{upstream_path}` | public_no_jwt | yes | Compatibility adapter | مسار توافق |
 | `marketing-lead-intake` | public | `/functions/v1/marketing-lead-intake` | public_no_jwt | yes | Tenant and role scoped | محدد بالمستأجر والصلاحية |
 | `marketing-lead-intake` | public | `/functions/v1/marketing-lead-intake/clients` | public_no_jwt | yes | Tenant and role scoped | محدد بالمستأجر والصلاحية |
 | `driver-signup-intake` | public | `/functions/v1/driver-signup-intake` | public_no_jwt | yes | Tenant and role scoped | محدد بالمستأجر والصلاحية |

@@ -12,7 +12,7 @@ const manifestPath = path.join(root, 'docs', 'api', 'operation-manifest.json');
 const auditPath = path.join(root, 'config', 'edge', 'public-surface-audit.json');
 
 describe('public API catalog', () => {
-  test('publishes only public and compatibility operations while retaining private audit classification', () => {
+  test('publishes only public operations while retaining private audit classification', () => {
     const entries = catalog.loadRegistry(registryPath);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const audit = JSON.parse(fs.readFileSync(auditPath, 'utf8'));
@@ -22,12 +22,13 @@ describe('public API catalog', () => {
     expect(manifest.operations).toHaveLength(publicOperations.length);
     expect(audit.entries).toHaveLength(entries.flatMap((entry) => catalog.listRoutes(entry)).length);
     expect(new Set(audit.entries.map((entry) => entry.surface))).toEqual(new Set(['public', 'compatibility', 'browser-only', 'internal']));
+    expect(manifest.operations.every((operation) => operation.surface === 'public')).toBe(true);
     for (const { entry, route, method } of publicOperations) {
       const operation = manifest.operations.find((item) => item.edge_function === entry.name && item.method === method && item.path === route.path);
       expect(operation).toEqual(expect.objectContaining({ path: route.path, surface: entry.surface, published: true }));
       expect(spec.paths[route.path][String(method).toLowerCase()]).toEqual(expect.objectContaining({ operationId: operation.operation_id, 'x-masarx-surface': entry.surface }));
     }
-    for (const auditEntry of audit.entries.filter((entry) => !['public', 'compatibility'].includes(entry.surface))) {
+    for (const auditEntry of audit.entries.filter((entry) => entry.surface !== 'public')) {
       expect(manifest.operations.some((item) => item.edge_function === auditEntry.edge_function)).toBe(false);
       expect(spec.paths[auditEntry.route]).toBeUndefined();
     }
@@ -45,9 +46,17 @@ describe('public API catalog', () => {
   });
 
   test('maps webhook and gateway token auth to OpenAPI requirements', () => {
+    const entries = catalog.loadRegistry(registryPath);
     const spec = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
     expect(spec.paths['/functions/v1/webhook-receiver'].post.security).toEqual(expect.arrayContaining([{ WebhookBearer: [] }, { WebhookHeader: [] }]));
-    expect(spec.paths['/functions/v1/api-gateway'].get.security).toEqual(expect.arrayContaining([{ GatewayBearer: [] }, { GatewayHeader: [] }]));
+    expect(spec.paths['/functions/v1/api-gateway']).toBeUndefined();
+    expect(spec.components.securitySchemes.GatewayBearer).toBeUndefined();
+    expect(catalog.buildOperations(entries).filter((operation) => operation.edge_function === 'api-gateway')).toHaveLength(0);
+    const webhookSubroute = catalog.buildOperations(entries).find((operation) => operation.operation_id === 'edge_webhook_receiver_legacy_token_post');
+    expect(webhookSubroute).toBeDefined();
+    expect(webhookSubroute.auth_scheme).toBe('webhook');
+    const gatewaySubroute = catalog.buildOperations(entries, { includePrivate: true }).find((operation) => operation.operation_id === 'edge_api_gateway_upstream_get');
+    expect(gatewaySubroute.auth_scheme).toBe('gateway');
   });
 
   test('fails closed on source/catalog drift', () => {
