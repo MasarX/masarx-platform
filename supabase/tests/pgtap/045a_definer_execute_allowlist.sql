@@ -21,6 +21,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.saas_billing_overview_v1()', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_change_plan_v1(uuid,text,integer)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_end_subscription_v1(uuid,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_payment_checkout_v1(uuid,text,text)', '{authenticated}', 'reviewed: saas_billing.write capability on the caller''s own organization', 'postgres'),
   ('api.saas_payment_method_v1(text,uuid,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_plan_change_quote_v1(uuid,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_report_payment_v1(uuid,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),

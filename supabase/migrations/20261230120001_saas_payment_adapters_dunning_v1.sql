@@ -139,21 +139,25 @@ CREATE OR REPLACE FUNCTION api.saas_payment_checkout_v1(
 DECLARE
   v_org UUID := public.current_user_org_id();
   v_provider TEXT := lower(btrim(COALESCE(p_provider, '')));
-  v_key TEXT := left(btrim(COALESCE(p_idempotency_key, '')), 200);
+  v_key TEXT := btrim(COALESCE(p_idempotency_key, ''));
   v_adapter public.saas_payment_adapters%ROWTYPE;
   v_invoice public.saas_invoices%ROWTYPE;
   v_existing public.saas_payment_checkout_sessions%ROWTYPE;
   v_token TEXT;
   v_id UUID;
+  v_provider_session_id TEXT;
   v_expires TIMESTAMPTZ := now() + interval '30 minutes';
 BEGIN
   PERFORM public.assert_capability_v1('saas_billing.write', 'tenant', v_org);
-  IF v_org IS NULL OR v_key = '' OR v_provider = '' THEN
+  IF v_org IS NULL OR v_key = '' OR length(v_key) > 200 OR v_provider = '' THEN
     RAISE EXCEPTION 'payment_request_invalid' USING ERRCODE = '22023';
   END IF;
   SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
     WHERE organization_id = v_org AND idempotency_key = v_key;
   IF FOUND THEN
+    IF v_existing.provider_key <> v_provider THEN
+      RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
+    END IF;
     RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
       'provider_session_id', v_existing.provider_session_id, 'status', v_existing.status,
       'expires_at', v_existing.expires_at, 'replayed', TRUE);
@@ -169,7 +173,19 @@ BEGIN
      amount, currency, expires_at)
   VALUES (v_org, v_invoice.id, v_provider, v_key, v_provider || '_' || gen_random_uuid()::text,
     encode(digest(v_token, 'sha256'), 'hex'), v_invoice.total, v_invoice.currency, v_expires)
+  ON CONFLICT (organization_id, idempotency_key) DO NOTHING
   RETURNING id, provider_session_id INTO v_id, v_provider_session_id;
+  IF NOT FOUND THEN
+    SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
+      WHERE organization_id = v_org AND idempotency_key = v_key
+      FOR UPDATE;
+    IF NOT FOUND OR v_existing.provider_key <> v_provider THEN
+      RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
+    END IF;
+    RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
+      'provider_session_id', v_existing.provider_session_id, 'status', v_existing.status,
+      'expires_at', v_existing.expires_at, 'replayed', TRUE);
+  END IF;
   RETURN jsonb_build_object('id', v_id, 'provider', v_provider,
     'provider_session_id', v_provider_session_id, 'checkout_token', v_token,
     'checkout_url', COALESCE(v_adapter.config->>'checkout_url_prefix', 'payment://checkout/') || v_id::text, 'status', 'pending', 'expires_at', v_expires);
@@ -181,7 +197,9 @@ CREATE OR REPLACE FUNCTION public.saas_payment_ingest_webhook_v1(
 ) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
   v_provider TEXT := lower(btrim(COALESCE(p_provider, '')));
-  v_event_id TEXT := left(btrim(COALESCE(p_event_id, p_payload->>'event_id', '')), 200);
+  v_supplied_event_id TEXT := btrim(COALESCE(p_event_id, ''));
+  v_payload_event_id TEXT := btrim(COALESCE(p_payload->>'event_id', ''));
+  v_event_id TEXT;
   v_event_type TEXT := lower(btrim(COALESCE(p_payload->>'type', p_payload->>'event_type', '')));
   v_hash TEXT := encode(digest(COALESCE(p_payload, '{}'::jsonb)::text, 'sha256'), 'hex');
   v_ledger public.saas_payment_event_ledger%ROWTYPE;
@@ -194,12 +212,18 @@ DECLARE
   v_session_id UUID;
   v_outcome TEXT;
   v_reason TEXT;
+  v_reconciliation_id UUID;
   v_inserted BOOLEAN := FALSE;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.saas_payment_adapters WHERE provider_key = v_provider AND enabled) THEN
     RAISE EXCEPTION 'payment_provider_unknown' USING ERRCODE = '22023';
   END IF;
-  IF v_event_id = '' OR v_event_type = '' THEN RAISE EXCEPTION 'payment_event_invalid' USING ERRCODE = '22023'; END IF;
+  IF v_payload_event_id = '' OR length(v_payload_event_id) > 200
+    OR (v_supplied_event_id <> '' AND v_supplied_event_id <> v_payload_event_id)
+    OR v_event_type = '' THEN
+    RAISE EXCEPTION 'payment_event_invalid' USING ERRCODE = '22023';
+  END IF;
+  v_event_id := v_payload_event_id;
   INSERT INTO public.saas_payment_event_ledger (provider_key, event_id, event_type, payload_hash)
     VALUES (v_provider, v_event_id, v_event_type, v_hash)
     ON CONFLICT (provider_key, event_id) DO NOTHING
@@ -225,7 +249,9 @@ BEGIN
     UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'checkout_session_not_found', processed_at = now() WHERE id = v_ledger.id;
     RETURN jsonb_build_object('accepted', FALSE, 'code', 'checkout_session_not_found');
   END IF;
-  IF v_session.expires_at <= now() OR (p_payload ? 'checkout_token' AND encode(digest(COALESCE(p_payload->>'checkout_token', ''), 'sha256'), 'hex') <> v_session.token_hash) THEN
+  IF v_session.expires_at <= now()
+    OR COALESCE(p_payload->>'checkout_token', '') = ''
+    OR encode(digest(COALESCE(p_payload->>'checkout_token', ''), 'sha256'), 'hex') <> v_session.token_hash THEN
     UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'checkout_token_invalid', processed_at = now() WHERE id = v_ledger.id;
     UPDATE public.saas_payment_checkout_sessions SET status = CASE WHEN expires_at <= now() THEN 'expired' ELSE status END,
       last_error_code = 'checkout_token_invalid', updated_at = now() WHERE id = v_session.id;
@@ -244,11 +270,15 @@ BEGIN
   INSERT INTO public.saas_payment_reconciliation
     (event_ledger_id, organization_id, invoice_id, provider_reference, outcome, expected_amount, received_amount, currency, reason_code)
   VALUES (v_ledger.id, v_session.organization_id, v_session.invoice_id, COALESCE(NULLIF(v_reference, ''), v_event_id), v_outcome,
-    v_invoice.total, v_amount, v_invoice.currency, v_reason);
+    v_invoice.total, v_amount, v_invoice.currency, v_reason)
+  RETURNING id INTO v_reconciliation_id;
   IF v_outcome = 'matched' THEN
     INSERT INTO public.saas_payments (invoice_id, organization_id, kind, status, amount, currency, reference)
       VALUES (v_invoice.id, v_session.organization_id, v_provider, 'confirmed', v_amount, v_currency, v_reference)
       RETURNING id INTO v_payment_id;
+    UPDATE public.saas_payment_reconciliation
+      SET payment_id = v_payment_id
+      WHERE id = v_reconciliation_id;
     UPDATE public.saas_invoices SET status = 'paid', paid_at = now(), updated_at = now() WHERE id = v_invoice.id;
     UPDATE public.saas_payment_checkout_sessions SET status = 'succeeded', consumed_at = now(), updated_at = now() WHERE id = v_session.id;
     INSERT INTO public.saas_payment_dunning (invoice_id, organization_id, provider_key, state, updated_at)

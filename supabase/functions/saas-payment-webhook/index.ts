@@ -121,18 +121,22 @@ Deno.serve(async (req: Request) => {
         error: { code: "payment_signature_invalid" },
       });
     }
-    const eventId =
-      eventHeader ||
-      (typeof payload.event_id === "string" ? payload.event_id.trim() : "");
-    if (!eventId)
+    const payloadEventId =
+      typeof payload.event_id === "string" ? payload.event_id.trim() : "";
+    if (!payloadEventId)
       return reply(400, {
         ok: false,
         error: { code: "payment_event_id_required" },
       });
+    if (eventHeader && eventHeader !== payloadEventId)
+      return reply(400, {
+        ok: false,
+        error: { code: "payment_event_id_mismatch" },
+      });
     const result = objectValue(
       await callRpc("saas_payment_ingest_webhook_v1", {
         p_provider: provider,
-        p_event_id: eventId,
+        p_event_id: payloadEventId,
         p_payload: payload,
       }),
     );
