@@ -13,6 +13,17 @@ describe("AUD-09 audit export contract", () => {
     ),
     "utf8",
   );
+  const fixMigration = fs.readFileSync(
+    path.join(
+      __dirname,
+      "..",
+      "..",
+      "supabase",
+      "migrations",
+      "20261230100514_audit_export_jobs_p0_fixes_v1.sql",
+    ),
+    "utf8",
+  );
 
   test("queues bounded formats with immutable snapshots and expiry", () => {
     expect(migration).toContain("CREATE TABLE public.audit_export_jobs");
@@ -30,5 +41,15 @@ describe("AUD-09 audit export contract", () => {
     );
     expect(migration).toContain("'signature'");
     expect(migration).toContain("audit.export_completed");
+  });
+
+  test("uses the canonical reader and isolates malformed jobs", () => {
+    expect(fixMigration).toContain(
+      "SELECT public.audit_reader_org_v1(p_organization_id)",
+    );
+    expect(fixMigration).toContain("audit_export_validate_filters_v1");
+    expect(fixMigration).toContain("EXCEPTION WHEN OTHERS THEN");
+    expect(fixMigration).toContain("status = 'failed'");
+    expect(fixMigration).toContain("error_code = v_error_code");
   });
 });
