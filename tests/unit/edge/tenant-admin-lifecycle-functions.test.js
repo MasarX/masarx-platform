@@ -252,7 +252,7 @@ describe('tenant admin lifecycle edge functions', () => {
   test('the rollback contract is serialized and seat-preserving at the database boundary', () => {
     const migration = fs.readFileSync(path.join(
       __dirname,
-      '../../../supabase/migrations/20261230140101_tenant_user_invite_finalize_rollback_v1.sql',
+      '../../../supabase/migrations/20261230102101_tenant_user_invite_finalize_rollback_v1.sql',
     ), 'utf8');
     expect(migration).toContain("tenant_user_invite_apply:' || v_org_id::text || ':' || v_email");
     expect(migration).toContain('DELETE FROM public.rbac_user_role_assignments WHERE id = v_assignment_id');
