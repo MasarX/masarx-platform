@@ -147,5 +147,47 @@ SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp
 SELECT lives_ok($$ SELECT saas_billing_run_v1(now() + interval '10 days 1 minute') $$, 'the trial ends');
 SELECT is((SELECT total FROM saas_invoices WHERE organization_id = pg_temp.uid(4)), 115.00, 'and the first invoice is issued');
 
+-- BILL-08: tenant-scoped tax rows, VAT validation and ZATCA lifecycle.
+SELECT is((SELECT count(*) FROM saas_tax_jurisdictions WHERE organization_id = pg_temp.uid(1)), 1::bigint,
+  'organization A has one default tax jurisdiction');
+SELECT is((SELECT count(*) FROM saas_tax_jurisdictions WHERE organization_id = pg_temp.uid(2)), 1::bigint,
+  'organization B has its own tax jurisdiction');
+SELECT is((SELECT count(*) FROM saas_tax_rates r JOIN saas_tax_jurisdictions j ON j.id = r.jurisdiction_id
+  WHERE j.organization_id = pg_temp.uid(1) AND r.rate = 0.15), 1::bigint,
+  'the effective tax rate is a tenant row');
+SELECT pg_temp.act_as(pg_temp.uid(11));
+SELECT throws_ok($$ SELECT api.saas_save_billing_profile_v1('{"legal_name":"A","billing_email":"a@example.test","vat_number":"bad"}') $$,
+  '22023', NULL, 'an invalid VAT number is rejected with a safe code');
+SELECT lives_ok($$ SELECT api.saas_save_billing_profile_v1('{"legal_name":"A","billing_email":"a@example.test","vat_number":"312345678901233"}') $$,
+  'a jurisdiction-valid VAT number is accepted');
+RESET ROLE;
+SELECT throws_ok($$ SELECT public.saas_issue_invoice_tax_v1(pg_temp.uid(1), (SELECT small FROM ver), 'subscription', 10, now(), now() + interval '1 month', now(), 'exempt', NULL, NULL) $$,
+  '22023', NULL, 'an exemption requires a validated exemption code');
+CREATE TEMP TABLE bill08_tax AS
+SELECT public.saas_issue_invoice_tax_v1(pg_temp.uid(1), (SELECT small FROM ver), 'subscription', 10, now(), now() + interval '1 month', now(), 'exempt', 'export', NULL) AS exempt_id,
+       public.saas_issue_invoice_tax_v1(pg_temp.uid(1), (SELECT small FROM ver), 'subscription', 10, now(), now() + interval '1 month', now(), 'reverse_charge', NULL, 'B2B outside place of supply') AS reverse_id;
+SELECT is((SELECT tax_amount FROM saas_invoices WHERE id = exempt_id), 0.00::numeric, 'exempt invoice has zero tax') FROM bill08_tax;
+SELECT is((SELECT tax_amount FROM saas_invoices WHERE id = reverse_id), 0.00::numeric, 'reverse-charge invoice has zero seller tax') FROM bill08_tax;
+SELECT is((SELECT tax_treatment FROM saas_invoices WHERE id = reverse_id), 'reverse_charge', 'reverse-charge treatment is persisted') FROM bill08_tax;
+RESET ROLE;
+SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', NULL, NULL, NULL, NULL, 'bill08-prepare') $$,
+  '22023', NULL, 'ZATCA prepare requires a UUID, QR and XML payload');
+SELECT lives_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), 'qr-data', '<Invoice/>', NULL, 'bill08-prepare') $$,
+  'ZATCA prepare stores a complete lifecycle payload');
+SELECT lives_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), 'qr-data', '<Invoice/>', NULL, 'bill08-prepare') $$,
+  'repeating the same ZATCA state is idempotent');
+SELECT is((SELECT zatca_status FROM saas_invoices WHERE id = (SELECT id FROM inv WHERE n = 1)), 'prepared',
+  'ZATCA prepared state is persisted');
+SELECT lives_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'submit', NULL, NULL, NULL, NULL, 'bill08-submit') $$,
+  'prepared invoice can be submitted');
+SELECT lives_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'accept', NULL, NULL, NULL, NULL, 'bill08-accept') $$,
+  'submitted invoice can be accepted');
+SELECT is((SELECT zatca_status FROM saas_invoices WHERE id = (SELECT id FROM inv WHERE n = 1)), 'accepted',
+  'ZATCA accepted state is persisted');
+SELECT pg_temp.act_as(pg_temp.uid(12));
+SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'reject', NULL, NULL, NULL, 'other-tenant', 'bill08-cross-tenant') $$,
+  'P0002', NULL, 'a tenant cannot transition another tenant invoice');
+RESET ROLE;
+
 SELECT * FROM finish();
 ROLLBACK;
