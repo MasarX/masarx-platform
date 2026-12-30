@@ -79,6 +79,23 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.refresh_api_contract_views_v1() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.refresh_api_contract_views_v1() TO service_role;
+
+CREATE TEMP TABLE api_contract_view_repair_oids (
+  view_name text PRIMARY KEY,
+  old_oid oid NOT NULL
+) ON COMMIT DROP;
+INSERT INTO api_contract_view_repair_oids(view_name, old_oid)
+SELECT view_name, to_regclass(view_name)::oid
+FROM unnest(ARRAY[
+  'api.cod_reconciliation', 'api.geocodes', 'api.marketplace_awards',
+  'api.marketplace_contracts', 'api.marketplace_requests',
+  'api.marketplace_work_packages', 'api.support_case_events',
+  'api.support_cases', 'api.support_messages', 'api.webhook_sources',
+  'api.notification_reads', 'api.notification_read_all',
+  'public.v_route_run_directory', 'public.console_route_run_directory_read_v1'
+]) AS names(view_name)
+WHERE to_regclass(view_name) IS NOT NULL;
+
 DO $$
 DECLARE
   v_name text;
@@ -869,8 +886,25 @@ GRANT SELECT ON api.service_branch_directory, api.service_branch_zone_directory,
   api.service_level_directory, api.service_offering_directory TO service_role;
 DO $grants$ DECLARE r RECORD; BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ui_rpc_executor') THEN FOR r IN SELECT * FROM public.ui_rpc_executor_privilege_plan_v1() LOOP IF r.object_kind = 'relation' THEN EXECUTE format('GRANT %s%s ON TABLE %s TO ui_rpc_executor', r.privilege, CASE WHEN r.column_name IS NULL THEN '' ELSE format(' (%I)', r.column_name) END, r.object_id::regclass); ELSIF r.object_kind = 'function' THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO ui_rpc_executor', r.object_id::regprocedure); ELSIF r.object_kind = 'schema' THEN EXECUTE format('GRANT USAGE ON SCHEMA %I TO ui_rpc_executor', (SELECT nspname FROM pg_namespace WHERE oid = r.object_id)); END IF; END LOOP; END IF; END $grants$;
 DO $receipt$
-DECLARE v_current jsonb; v_after jsonb; v_value jsonb; v_removed jsonb; v_added jsonb; v_key_removed jsonb; v_digest text; v_seal text; v_name text; v_key text; v_short text;
-  v_recreated text[] := ARRAY['cod_reconciliation','geocodes','marketplace_awards','marketplace_contracts','marketplace_requests','marketplace_work_packages','support_case_events','support_cases','support_messages','webhook_sources','v_route_run_directory','console_route_run_directory_read_v1'];
+DECLARE
+  v_current jsonb;
+  v_after jsonb;
+  v_value jsonb;
+  v_removed jsonb;
+  v_added jsonb;
+  v_digest text;
+  v_seal text;
+  v_name text;
+  v_key text;
+  v_short text;
+  v_recreated text[] := ARRAY[
+    'api.cod_reconciliation', 'api.geocodes', 'api.marketplace_awards',
+    'api.marketplace_contracts', 'api.marketplace_requests',
+    'api.marketplace_work_packages', 'api.support_case_events',
+    'api.support_cases', 'api.support_messages', 'api.webhook_sources',
+    'api.notification_reads', 'api.notification_read_all',
+    'public.v_route_run_directory', 'public.console_route_run_directory_read_v1'
+  ];
 BEGIN
   SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind,object_id,privilege,column_name),'[]'::jsonb) INTO v_current FROM public.ui_rpc_executor_privilege_plan_v1() p;
   FOREACH v_name IN ARRAY ARRAY['public.marketplace_review_readback_state_v1','public.webhook_followup_readback_state_v1'] LOOP
@@ -886,16 +920,50 @@ BEGIN
     SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_added
       FROM jsonb_array_elements(v_current) e WHERE NOT v_after @> jsonb_build_array(e)
         AND e->>'object_kind'='relation' AND e->>'privilege'='SELECT' AND e->>'column_name' IS NULL
-        AND EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=(e->>'object_id')::oid AND n.nspname='public' AND c.relname=ANY(v_recreated));
-    IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_removed) e WHERE e->>'object_kind' <> 'relation' OR e->>'privilege' <> 'SELECT' OR e->>'column_name' IS NOT NULL OR EXISTS (SELECT 1 FROM pg_class c WHERE c.oid=(e->>'object_id')::oid))
-      OR jsonb_array_length(v_removed) <> jsonb_array_length(v_added) OR jsonb_array_length(v_added)=0 THEN
+        AND EXISTS (
+          SELECT 1
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE c.oid=(e->>'object_id')::oid
+            AND format('%s.%s', n.nspname, c.relname)=ANY(v_recreated)
+        );
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_removed) e
+      WHERE e->>'object_kind' <> 'relation'
+         OR e->>'privilege' <> 'SELECT'
+         OR e->>'column_name' IS NOT NULL
+         OR NOT EXISTS (
+           SELECT 1 FROM api_contract_view_repair_oids o
+           WHERE o.old_oid=(e->>'object_id')::oid
+         )
+    ) OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_current) e
+      WHERE NOT v_after @> jsonb_build_array(e)
+        AND NOT v_added @> jsonb_build_array(e)
+    ) THEN
       RAISE EXCEPTION 'Unexpected executor receipt relation delta for %',v_name;
+    END IF;
+    IF EXISTS (
+      SELECT 1
+      FROM api_contract_view_repair_oids o
+      WHERE EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_removed) e
+        WHERE (e->>'object_id')::oid=o.old_oid
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_added) e
+        WHERE (e->>'object_id')::oid=to_regclass(o.view_name)::oid
+      )
+    ) THEN
+      RAISE EXCEPTION 'Executor receipt replacement is missing the recreated view grant for %',v_name;
     END IF;
     FOREACH v_key IN ARRAY ARRAY['plan_before','plan_after'] LOOP
       EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_value USING v_key;
-      SELECT COALESCE(jsonb_agg(e),'[]'::jsonb) INTO v_key_removed FROM jsonb_array_elements(v_value) e WHERE v_removed @> jsonb_build_array(e);
-      IF jsonb_array_length(v_key_removed) <> jsonb_array_length(v_added) THEN RAISE EXCEPTION 'Receipt epoch does not contain the complete recreated-view delta for % %',v_name,v_key; END IF;
-      EXECUTE format('UPDATE %s SET value=(SELECT jsonb_agg(e ORDER BY e->>''object_kind'',(e->>''object_id'')::oid,e->>''privilege'',e->>''column_name'') FROM (SELECT e FROM jsonb_array_elements(value) e WHERE NOT $1 @> jsonb_build_array(e) UNION ALL SELECT e FROM jsonb_array_elements($2) e) q) WHERE key=$3',v_name) USING v_removed,v_added,v_key;
+      EXECUTE format('UPDATE %s AS receipt SET value=(SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>''object_kind'',(entry->>''object_id'')::oid,entry->>''privilege'',entry->>''column_name''),''[]''::jsonb) FROM (SELECT entry FROM jsonb_array_elements(receipt.value) AS existing(entry) WHERE NOT $1 @> jsonb_build_array(entry) UNION ALL SELECT entry FROM jsonb_array_elements($2) AS additions(entry)) AS merged) WHERE key=$3',v_name) USING v_removed,v_added,v_key;
+      EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_value USING v_key;
+      IF v_value IS DISTINCT FROM v_current THEN
+        RAISE EXCEPTION 'Executor receipt epoch does not match the live privilege plan for % %',v_name,v_key;
+      END IF;
     END LOOP;
     EXECUTE format('SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,''UTF8'')),''hex'') FROM %s',v_name) INTO v_digest;
     EXECUTE format('COMMENT ON TABLE %s IS %L',v_name,v_short||':sha256:'||v_digest);

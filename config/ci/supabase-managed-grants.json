@@ -316,7 +316,7 @@
     },
     {
       "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
-      "sha256": "3556974ebbdb097c72f50a6c947756d5cabac1127514aa82a50f76c47927a654",
+      "sha256": "c63ba167608111aa860ebb7bc067ea6077bbd371e3f354e2b391953ce48f216b",
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
     }
   ]
