@@ -307,7 +307,7 @@ $function$;
 -- Role assignment rows follow the same hierarchy boundary as branch rows.
 DROP POLICY IF EXISTS rbac_user_role_assignments_select_policy ON public.rbac_user_role_assignments;
 CREATE POLICY rbac_user_role_assignments_select_policy ON public.rbac_user_role_assignments
-  FOR SELECT TO authenticated
+  FOR SELECT TO authenticated, ui_rpc_executor
   USING (
     public.is_platform_user()
     OR (
