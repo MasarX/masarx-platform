@@ -3,7 +3,7 @@
 
 BEGIN;
 
-SELECT pg_advisory_lock(hashtext('20261229000006_acc04_jit_access_windows_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101106_acc04_jit_access_windows_v1'));
 SET search_path TO public, extensions, pg_temp;
 
 ALTER TABLE public.rbac_user_role_assignments
@@ -110,7 +110,7 @@ BEGIN
 END;
 $function$;
 
-REVOKE EXECUTE ON FUNCTION public.user_has_permission_v1(TEXT, UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.user_has_permission_v1(TEXT, UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.user_has_permission_v1(TEXT, UUID) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.user_has_permission_v1(TEXT, UUID)
@@ -159,6 +159,8 @@ BEGIN
          ),
          updated_at = now()
    WHERE id = v_assignment_id
+     AND organization_id = NEW.organization_id
+     AND (NEW.target_user_id IS NULL OR user_id = NEW.target_user_id)
      AND revoked_at IS NULL;
 
   IF NOT FOUND THEN
@@ -274,5 +276,5 @@ GRANT EXECUTE ON FUNCTION public.expire_rbac_user_role_assignments_v1(TIMESTAMPT
 COMMENT ON FUNCTION public.expire_rbac_user_role_assignments_v1(TIMESTAMPTZ, INTEGER)
   IS 'Idempotently revokes expired RBAC assignments in a bounded batch while preserving assignment and audit history.';
 
-SELECT pg_advisory_unlock(hashtext('20261229000006_acc04_jit_access_windows_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101106_acc04_jit_access_windows_v1'));
 COMMIT;

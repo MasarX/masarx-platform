@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(12);
+SELECT plan(14);
 
 DO $$
 DECLARE
@@ -13,6 +13,9 @@ DECLARE
   v_role UUID := '00000064-0400-0000-0000-000000000004';
   v_assignment UUID;
   v_permission UUID;
+  v_other_org UUID := '00000064-0400-0000-0000-00000000000a';
+  v_other_user UUID := '00000064-0400-0000-0000-00000000000b';
+  v_other_role UUID := '00000064-0400-0000-0000-00000000000c';
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -43,6 +46,23 @@ BEGIN
   INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
   VALUES (v_org, v_role, v_permission)
   ON CONFLICT (role_id, permission_id) DO NOTHING;
+
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (v_other_org, 'ACC04 JIT Other Org', 'acc04-jit-other-' || left(v_other_org::text, 8))
+  ON CONFLICT (id) DO NOTHING;
+
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type)
+  VALUES (v_other_user, v_other_org, 'acc04-other-' || left(v_other_user::text, 8) || '@example.com',
+          'ACC04 Other User', 'client_admin', 'tenant')
+  ON CONFLICT (id) DO NOTHING;
+
+  INSERT INTO public.rbac_roles (id, organization_id, key, name, is_active)
+  VALUES (v_other_role, v_other_org, 'acc04_jit_other_role', 'ACC04 Other Role', TRUE)
+  ON CONFLICT (id) DO NOTHING;
+
+  INSERT INTO public.rbac_user_role_assignments (id, organization_id, user_id, role_id)
+  VALUES ('00000064-0400-0000-0000-00000000000d', v_other_org, v_other_user, v_other_role)
+  ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO public.rbac_user_role_assignments (id, organization_id, user_id, role_id)
   VALUES ('00000064-0400-0000-0000-000000000005', v_org, v_user, v_role)
@@ -102,7 +122,34 @@ SELECT is(
   'assignment metadata preserves the approved duration for audit readback'
 );
 
--- 3) Invalid duration is rejected at approval and cannot mutate the request.
+-- 3) Approval cannot cross the tenant boundary through an assignment UUID.
+SET LOCAL ROLE postgres;
+INSERT INTO public.capability_grant_requests (
+  id, organization_id, requested_by, target_user_id, capability_key,
+  reason, status, metadata
+) VALUES (
+  '00000064-0400-0000-0000-000000000008', current_setting('test.acc04_org')::uuid,
+  current_setting('test.acc04_user')::uuid, current_setting('test.acc04_user')::uuid,
+  'shipments.write', 'ACC04 cross-tenant assignment', 'pending',
+  jsonb_build_object('duration_hours', 4,
+    'approved_assignment_id', '00000064-0400-0000-0000-00000000000d')
+) ON CONFLICT (id) DO NOTHING;
+SELECT throws_ok(
+  $$ UPDATE public.capability_grant_requests
+        SET status = 'approved'
+      WHERE id = '00000064-0400-0000-0000-000000000008' $$,
+  '23503', NULL,
+  'approval rejects an assignment UUID from another organization'
+);
+RESET ROLE;
+SELECT is(
+  (SELECT status FROM public.capability_grant_requests
+    WHERE id = '00000064-0400-0000-0000-000000000008'),
+  'pending',
+  'cross-tenant approval leaves the request pending'
+);
+
+-- 4) Invalid duration is rejected at approval and cannot mutate the request.
 SET LOCAL ROLE postgres;
 INSERT INTO public.capability_grant_requests (
   id, organization_id, requested_by, target_user_id, capability_key,
@@ -129,7 +176,7 @@ SELECT is(
   'failed duration approval preserves the pending request history'
 );
 
--- 4) Permission checks enforce both future starts and expired ends.
+-- 5) Permission checks enforce both future starts and expired ends.
 SET LOCAL ROLE postgres;
 UPDATE public.rbac_user_role_assignments
    SET effective_from = now() - interval '1 hour', effective_to = now() + interval '1 hour'
@@ -154,7 +201,7 @@ SELECT ok(
 );
 RESET ROLE;
 
--- 5) The clock-controlled sweep revokes expired rows and is idempotent.
+-- 6) The clock-controlled sweep revokes expired rows and is idempotent.
 SET LOCAL ROLE postgres;
 UPDATE public.rbac_user_role_assignments
    SET assigned_at = '2026-12-28 00:00:00+00',
