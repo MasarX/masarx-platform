@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(27);
+SELECT plan(32);
 
 SELECT ok(to_regclass('public.tenant_export_registry_v1') IS NOT NULL, 'tenant export registry exists');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) > 12,
@@ -32,6 +32,8 @@ SELECT set_config('app.organization_onboarding_source', '', true);
 CREATE TEMP TABLE export_provider_rows (
   organization_id uuid,
   provider_id uuid,
+  auth_id uuid,
+  foreign_auth_id uuid,
   mapping_id uuid,
   unreferenced_mapping_id uuid,
   rate_limit_id uuid,
@@ -40,12 +42,19 @@ CREATE TEMP TABLE export_provider_rows (
   breaker_id uuid
 );
 INSERT INTO export_provider_rows
-SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
 FROM export_orgs;
 INSERT INTO public.providers (id, organization_id, name, provider_type, metadata)
 SELECT provider_id, organization_id, 'Export Provider ' || provider_id, 'delivery',
   '{"nested":{"api_key":"provider-secret","keep":true}}'::jsonb
 FROM export_provider_rows;
+INSERT INTO public.provider_auth_configs (id, provider_id, auth_type, credentials, owner_organization_id)
+SELECT auth_id, provider_id, 'api_key', '{"apiKey":"synthetic-secret"}'::jsonb, organization_id
+FROM export_provider_rows;
+INSERT INTO public.provider_auth_configs (id, provider_id, auth_type, credentials, owner_organization_id)
+SELECT foreign_auth_id, provider_id, 'api_key', '{"apiKey":"foreign-owner-secret"}'::jsonb,
+  (SELECT id FROM export_orgs OFFSET 1 LIMIT 1)
+FROM export_provider_rows LIMIT 1;
 INSERT INTO public.mapping_configs (id, mapping_type, mapping_key, mapping_config)
 SELECT mapping_id, 'provider_response', 'tenant-export-' || mapping_id, '{"rules":[]}'::jsonb
 FROM export_provider_rows
@@ -88,8 +97,8 @@ SELECT is((public.tenant_export_manifest_v1((SELECT id FROM export_orgs LIMIT 1)
 SELECT ok(length((public.tenant_export_manifest_v1((SELECT id FROM export_orgs LIMIT 1))) ->> 'manifest_checksum') = 64,
   'manifest checksum is a deterministic SHA-256 digest');
 SELECT is(public.tenant_export_redact_jsonb_v1(
-  '{"api_key":"secret","nested":{"password":"hidden","keep":1},"items":[{"token":"hidden","keep":true}]}'::jsonb),
-  '{"api_key":"[REDACTED]","nested":{"password":"[REDACTED]","keep":1},"items":[{"token":"[REDACTED]","keep":true}]}'::jsonb,
+  '{"api_key":"secret","apiKey":"secret","api-key":"secret","privateKey":"secret","nested":{"password":"hidden","keep":1},"items":[{"token":"hidden","keep":true}]}'::jsonb),
+  '{"api_key":"[REDACTED]","apiKey":"[REDACTED]","api-key":"[REDACTED]","privateKey":"[REDACTED]","nested":{"password":"[REDACTED]","keep":1},"items":[{"token":"[REDACTED]","keep":true}]}'::jsonb,
   'credential-shaped keys are recursively redacted in JSONB');
 SELECT ok(position('public.artifacts' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'storage_objects'), 't')) > 0
@@ -109,6 +118,11 @@ SELECT ok(position('parent.scope_type = ''client''' IN public.tenant_export_scop
   AND position('parent.scope_type = ''sender''' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_template_steps'), 't')) > 0,
   'workflow step export follows client and sender workflow parents');
+SELECT ok(position('payload,organization_id' IN public.tenant_export_scope_sql_v1(
+  (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_runs'), 't')) > 0
+  AND position('workflow_templates' IN public.tenant_export_scope_sql_v1(
+  (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_runs'), 't')) > 0,
+  'workflow run export follows legacy payload and template ownership');
 SELECT ok(position('public.providers' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'operation_templates'), 't')) > 0,
   'operation template export follows provider integration ownership');
@@ -119,6 +133,18 @@ SELECT is((SELECT r.row_data #>> '{metadata,nested,api_key}'
   FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'providers', NULL, 10) r
   WHERE r.id = (SELECT provider_id FROM export_provider_rows LIMIT 1)), '[REDACTED]',
   'tenant export recursively redacts credential keys in general JSONB columns');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'provider_auth_configs', NULL, 10)
+  WHERE id = (SELECT auth_id FROM export_provider_rows LIMIT 1)), 1::bigint,
+  'provider credentials export for their explicit owner');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'provider_auth_configs', NULL, 10)
+  WHERE id = (SELECT auth_id FROM export_provider_rows LIMIT 1)), 0::bigint,
+  'provider credentials never export to a different provider tenant');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'provider_auth_configs', NULL, 10)
+  WHERE id = (SELECT foreign_auth_id FROM export_provider_rows LIMIT 1)), 0::bigint,
+  'provider credentials owned by another tenant stay out of the provider tenant export');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'provider_auth_configs', NULL, 10)
+  WHERE id = (SELECT foreign_auth_id FROM export_provider_rows LIMIT 1)), 1::bigint,
+  'provider credentials export to their explicit owner tenant');
 SELECT ok(
   (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'rate_limits', NULL, 10)
     WHERE id = (SELECT rate_limit_id FROM export_provider_rows LIMIT 1)) = 1

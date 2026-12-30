@@ -241,7 +241,15 @@ BEGIN
   -- Export stays inside the tenant.
   PERFORM pg_temp.act_as(driver);
   RETURN NEXT throws_like($$SELECT api.tenant_export_page_v1('recipients')$$, 'tenant_user_required%', 'a driver cannot export');
+  RETURN NEXT throws_like($$SELECT api.tenant_export_manifest_v1()$$, 'tenant_user_required%', 'a driver cannot read the export manifest');
   PERFORM pg_temp.act_as(admin);
+  result := api.tenant_export_manifest_v1();
+  RETURN NEXT is(result ->> 'manifest_version', '1', 'the authenticated manifest reports its version');
+  RETURN NEXT ok(length(result ->> 'manifest_checksum') = 64, 'the authenticated manifest binds a SHA-256 checksum');
+  RETURN NEXT is((SELECT count(*)::int FROM public.tenant_export_rows_v1(acme, 'workflow_runs', NULL, 100)
+    WHERE id IN (acme_run, old_run)), 2, 'workflow export includes direct and legacy payload tenant runs');
+  RETURN NEXT is((SELECT count(*)::int FROM public.tenant_export_rows_v1(other, 'workflow_run_steps', NULL, 100)
+    WHERE id = acme_run_step), 0, 'workflow steps remain isolated from another tenant');
   result := api.tenant_export_page_v1('recipients', NULL, 1);
   RETURN NEXT is(jsonb_array_length(result -> 'rows'), 1, 'the export is paged');
   RETURN NEXT is((SELECT count(*)::int FROM jsonb_array_elements(api.tenant_export_page_v1('recipients') -> 'rows') r WHERE r ->> 'organization_id' = acme::text), 2,

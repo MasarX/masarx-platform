@@ -146,7 +146,7 @@ BEGIN
   FOR v_key, v_item IN SELECT key, value FROM jsonb_each(p_value) LOOP
     v_result := v_result || jsonb_build_object(
       v_key,
-      CASE WHEN v_key ~* '(secret|token|password|credential|private_key|access_key|api_key|hmac|authorization)'
+      CASE WHEN regexp_replace(lower(v_key), '[^a-z0-9]', '', 'g') ~ '(secret|token|password|credential|privatekey|accesskey|apikey|hmac|authorization)'
         THEN '[REDACTED]'::jsonb ELSE public.tenant_export_redact_jsonb_v1(v_item) END);
   END LOOP;
   RETURN v_result;
@@ -170,11 +170,17 @@ BEGIN
           OR parent.scope_type = ''sender'' AND parent.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)))',
           p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column);
       ELSIF p_entry.relation_table = 'workflow_runs' THEN
-        RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND parent.context #>> ''{organization_id}'' = $1::text)',
+        RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND (
+          parent.context #>> ''{organization_id}'' = $1::text
+          OR parent.context #>> ''{payload,organization_id}'' = $1::text
+          OR EXISTS (SELECT 1 FROM public.workflow_templates wt WHERE wt.id = parent.workflow_template_id AND (
+            wt.scope_type = ''tenant'' AND wt.scope_id = $1
+            OR wt.scope_type = ''client'' AND wt.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+            OR wt.scope_type = ''sender'' AND wt.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)))))',
           p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column);
       ELSIF p_entry.source_table = 'provider_auth_configs' THEN
-        RETURN format('(%I.owner_organization_id = $1 OR EXISTS (SELECT 1 FROM public.providers parent
-          WHERE parent.id = %I.%I AND parent.organization_id = $1))', p_alias, p_alias, p_entry.relation_fk_column);
+        RETURN format('(%I.owner_organization_id = $1 OR (%I.owner_organization_id IS NULL AND EXISTS (SELECT 1 FROM public.providers parent
+          WHERE parent.id = %I.%I AND parent.organization_id = $1)))', p_alias, p_alias, p_alias, p_entry.relation_fk_column);
       END IF;
       RETURN format('EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND parent.%I = $1)',
         p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column,
