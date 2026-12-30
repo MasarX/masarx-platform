@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(22);
+SELECT plan(27);
 
 SELECT has_function('public', 'enterprise_scim_mutate_v1', ARRAY['uuid', 'uuid', 'text', 'text', 'text', 'uuid', 'jsonb'],
   'the SCIM mutation boundary exists');
@@ -90,6 +90,36 @@ SELECT is((SELECT count(*)::int FROM public.rbac_user_role_assignments a
   JOIN scim_fixture_ids f ON f.organization_id = a.organization_id
   WHERE a.role_id = f.role_id AND a.revoked_at IS NULL), 2,
   'an idempotent retry does not duplicate active assignments');
+
+-- Replaying the same user.delete returns the stored 204 response and does not
+-- repeat its role revocation or append a second audit record.
+SELECT is(
+  (public.enterprise_scim_mutate_v1(
+    (SELECT organization_id FROM scim_fixture_ids), NULL,
+    'scim-user-delete-replay-1', repeat('6', 64), 'user.delete',
+    (SELECT id FROM public.enterprise_scim_users WHERE external_id = 'scim-active-ext'),
+    jsonb_build_object('reason', 'user_deleted')
+  )->>'status'), '204', 'user deletion returns the documented no-content result');
+SELECT is(
+  (public.enterprise_scim_mutate_v1(
+    (SELECT organization_id FROM scim_fixture_ids), NULL,
+    'scim-user-delete-replay-1', repeat('6', 64), 'user.delete',
+    (SELECT id FROM public.enterprise_scim_users WHERE external_id = 'scim-active-ext'),
+    jsonb_build_object('reason', 'user_deleted')
+  )->>'status'), '204', 'replayed user deletion returns the stored no-content result');
+SELECT is((SELECT count(*)::int FROM public.enterprise_scim_audit a
+  JOIN scim_fixture_ids f ON f.organization_id = a.organization_id
+  WHERE a.operation = 'user.delete' AND a.idempotency_key = 'scim-user-delete-replay-1'), 1,
+  'a replayed user deletion does not duplicate its audit row');
+SELECT is((SELECT count(*)::int FROM public.enterprise_scim_idempotency i
+  JOIN scim_fixture_ids f ON f.organization_id = i.organization_id
+  WHERE i.idempotency_key = 'scim-user-delete-replay-1'), 1,
+  'a replayed user deletion keeps one idempotency claim');
+SELECT is((SELECT count(*)::int FROM public.rbac_user_role_assignments a
+  JOIN scim_fixture_ids f ON f.organization_id = a.organization_id
+  WHERE a.user_id = f.active_user_id AND a.role_id = f.role_id
+    AND a.revoked_at IS NOT NULL), 1,
+  'a replayed user deletion does not duplicate role revocation');
 
 -- Deprovisioning a user revokes its assignment. A later group membership sync
 -- may retain the projection but cannot restore the active RBAC assignment.
