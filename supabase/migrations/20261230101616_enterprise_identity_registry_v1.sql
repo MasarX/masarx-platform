@@ -95,40 +95,40 @@ ALTER TABLE public.enterprise_verified_domains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.enterprise_identity_connections ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY enterprise_verified_domains_select_v1
-  ON public.enterprise_verified_domains FOR SELECT TO authenticated
+  ON public.enterprise_verified_domains FOR SELECT TO authenticated, ui_rpc_executor
   USING ((public.is_platform_user() OR organization_id = public.current_user_org_id())
          AND public.user_has_capability_v1('settings.read'));
 CREATE POLICY enterprise_verified_domains_write_v1
-  ON public.enterprise_verified_domains FOR INSERT TO authenticated
+  ON public.enterprise_verified_domains FOR INSERT TO authenticated, ui_rpc_executor
   WITH CHECK (organization_id = public.current_user_org_id()
               AND public.user_has_capability_v1('organizations.write'));
 CREATE POLICY enterprise_verified_domains_update_v1
-  ON public.enterprise_verified_domains FOR UPDATE TO authenticated
+  ON public.enterprise_verified_domains FOR UPDATE TO authenticated, ui_rpc_executor
   USING (organization_id = public.current_user_org_id()
          AND public.user_has_capability_v1('organizations.write'))
   WITH CHECK (organization_id = public.current_user_org_id()
               AND public.user_has_capability_v1('organizations.write'));
 CREATE POLICY enterprise_verified_domains_delete_v1
-  ON public.enterprise_verified_domains FOR DELETE TO authenticated
+  ON public.enterprise_verified_domains FOR DELETE TO authenticated, ui_rpc_executor
   USING (organization_id = public.current_user_org_id()
          AND public.user_has_capability_v1('organizations.write'));
 
 CREATE POLICY enterprise_identity_connections_select_v1
-  ON public.enterprise_identity_connections FOR SELECT TO authenticated
+  ON public.enterprise_identity_connections FOR SELECT TO authenticated, ui_rpc_executor
   USING ((public.is_platform_user() OR organization_id = public.current_user_org_id())
          AND public.user_has_capability_v1('settings.read'));
 CREATE POLICY enterprise_identity_connections_write_v1
-  ON public.enterprise_identity_connections FOR INSERT TO authenticated
+  ON public.enterprise_identity_connections FOR INSERT TO authenticated, ui_rpc_executor
   WITH CHECK (organization_id = public.current_user_org_id()
               AND public.user_has_capability_v1('organizations.write'));
 CREATE POLICY enterprise_identity_connections_update_v1
-  ON public.enterprise_identity_connections FOR UPDATE TO authenticated
+  ON public.enterprise_identity_connections FOR UPDATE TO authenticated, ui_rpc_executor
   USING (organization_id = public.current_user_org_id()
          AND public.user_has_capability_v1('organizations.write'))
   WITH CHECK (organization_id = public.current_user_org_id()
               AND public.user_has_capability_v1('organizations.write'));
 CREATE POLICY enterprise_identity_connections_delete_v1
-  ON public.enterprise_identity_connections FOR DELETE TO authenticated
+  ON public.enterprise_identity_connections FOR DELETE TO authenticated, ui_rpc_executor
   USING (organization_id = public.current_user_org_id()
          AND public.user_has_capability_v1('organizations.write'));
 
