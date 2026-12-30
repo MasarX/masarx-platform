@@ -89,10 +89,10 @@
   },
   {
     "file": "20261230101411_saas_invoice_tax_zatca_lifecycle_v1.sql",
-    "sha256": "c43bd25c9d3fbe439e32697504c3ea054afac144c2fbad316a5aa390f34ab109",
+    "sha256": "a35d0223e331408f68be394e88dd2c49dab491e05b92d0fac68c52a1b2fa8e6f",
     "issue": 3000,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T07:45:19Z",
-    "reason": "Adds tenant-scoped jurisdiction and tax-rate tables, invoice tax snapshots and ZATCA lifecycle columns with validation. The migration is append-only and preserves existing invoice data, with no table, column or row deletion."
+    "reason": "Rejects oversized or malformed ZATCA QR/XML payloads before mutation and requires an Invoice XML root, while preserving tenant tax rows and existing invoice data."
   }
 ]

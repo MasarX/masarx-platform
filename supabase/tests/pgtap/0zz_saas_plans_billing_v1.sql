@@ -172,6 +172,14 @@ SELECT is((SELECT tax_treatment FROM saas_invoices WHERE id = reverse_id), 'reve
 RESET ROLE;
 SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', NULL, NULL, NULL, NULL, 'bill08-prepare') $$,
   '22023', NULL, 'ZATCA prepare requires a UUID, QR and XML payload');
+SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), repeat('q', 4097), '<Invoice/>', NULL, 'bill08-oversize-qr') $$,
+  '22023', NULL, 'ZATCA rejects an oversized QR payload before mutation');
+SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), 'qr-data', '<Invoice>' || repeat('x', 1000000) || '</Invoice>', NULL, 'bill08-oversize-xml') $$,
+  '22023', NULL, 'ZATCA rejects an oversized XML payload before mutation');
+SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), 'qr-data', '<Invoice', NULL, 'bill08-malformed-xml') $$,
+  '22023', NULL, 'ZATCA rejects malformed XML before mutation');
+SELECT is((SELECT zatca_status FROM saas_invoices WHERE id = (SELECT id FROM inv WHERE n = 1)), 'pending',
+  'invalid ZATCA payloads leave the invoice pending');
 SELECT lives_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), 'qr-data', '<Invoice/>', NULL, 'bill08-prepare') $$,
   'ZATCA prepare stores a complete lifecycle payload');
 SELECT lives_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FROM inv WHERE n = 1), 'prepare', gen_random_uuid(), 'qr-data', '<Invoice/>', NULL, 'bill08-prepare') $$,

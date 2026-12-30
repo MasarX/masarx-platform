@@ -575,7 +575,7 @@ CREATE FUNCTION public.saas_invoice_zatca_transition_v1(
   p_invoice_id UUID, p_action TEXT, p_uuid UUID DEFAULT NULL, p_qr_code TEXT DEFAULT NULL,
   p_xml TEXT DEFAULT NULL, p_reason_code TEXT DEFAULT NULL, p_operation_key TEXT DEFAULT NULL
 ) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_invoice public.saas_invoices%ROWTYPE; v_next TEXT; v_key TEXT := NULLIF(btrim(p_operation_key), '');
+DECLARE v_invoice public.saas_invoices%ROWTYPE; v_next TEXT; v_key TEXT := NULLIF(btrim(p_operation_key), ''); v_xml XML;
 BEGIN
   SELECT * INTO v_invoice FROM public.saas_invoices WHERE id = p_invoice_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'saas_invoice:zatca_not_found' USING ERRCODE = 'P0002'; END IF;
@@ -601,11 +601,22 @@ BEGIN
     IF p_uuid IS NULL OR NULLIF(btrim(p_qr_code), '') IS NULL OR NULLIF(btrim(p_xml), '') IS NULL THEN
       RAISE EXCEPTION 'saas_invoice:zatca_payload_required' USING ERRCODE = '22023';
     END IF;
+    IF length(btrim(p_qr_code)) > 4096 OR length(btrim(p_xml)) > 1000000 THEN
+      RAISE EXCEPTION 'saas_invoice:zatca_payload_too_large' USING ERRCODE = '22023';
+    END IF;
+    BEGIN
+      v_xml := xmlparse(document btrim(p_xml));
+    EXCEPTION WHEN OTHERS THEN
+      RAISE EXCEPTION 'saas_invoice:zatca_xml_invalid' USING ERRCODE = '22023';
+    END;
+    IF COALESCE(array_length(xpath('/*[local-name()="Invoice"]', v_xml), 1), 0) <> 1 THEN
+      RAISE EXCEPTION 'saas_invoice:zatca_xml_invalid' USING ERRCODE = '22023';
+    END IF;
     IF EXISTS (SELECT 1 FROM public.saas_invoices WHERE zatca_uuid = p_uuid AND id <> p_invoice_id) THEN
       RAISE EXCEPTION 'saas_invoice:zatca_uuid_conflict' USING ERRCODE = '23505';
     END IF;
-    UPDATE public.saas_invoices SET zatca_uuid = p_uuid, zatca_qr_code = left(btrim(p_qr_code), 4096),
-      zatca_xml = left(btrim(p_xml), 1000000), zatca_status = v_next, zatca_error_code = NULL,
+    UPDATE public.saas_invoices SET zatca_uuid = p_uuid, zatca_qr_code = btrim(p_qr_code),
+      zatca_xml = btrim(p_xml), zatca_status = v_next, zatca_error_code = NULL,
       zatca_prepared_at = COALESCE(zatca_prepared_at, now()), zatca_lifecycle_version = zatca_lifecycle_version + 1
     WHERE id = p_invoice_id;
   ELSIF v_next = 'submitted' THEN
