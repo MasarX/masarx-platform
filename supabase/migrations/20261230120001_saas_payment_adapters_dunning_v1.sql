@@ -273,9 +273,25 @@ BEGIN
     v_invoice.total, v_amount, v_invoice.currency, v_reason)
   RETURNING id INTO v_reconciliation_id;
   IF v_outcome = 'matched' THEN
-    INSERT INTO public.saas_payments (invoice_id, organization_id, kind, status, amount, currency, reference)
-      VALUES (v_invoice.id, v_session.organization_id, v_provider, 'confirmed', v_amount, v_currency, v_reference)
-      RETURNING id INTO v_payment_id;
+    -- A manual bank-transfer report leaves one unreviewed row protected by
+    -- saas_payments_one_waiting_idx. Promote it in place so webhook success
+    -- remains atomic instead of colliding with that pending report.
+    SELECT id INTO v_payment_id
+    FROM public.saas_payments
+    WHERE invoice_id = v_invoice.id AND status = 'reported' AND reviewed_at IS NULL
+    ORDER BY created_at DESC
+    LIMIT 1
+    FOR UPDATE;
+    IF FOUND THEN
+      UPDATE public.saas_payments
+      SET kind = v_provider, status = 'confirmed', amount = v_amount, currency = v_currency,
+        reference = v_reference, reviewed_at = now(), updated_at = now()
+      WHERE id = v_payment_id;
+    ELSE
+      INSERT INTO public.saas_payments (invoice_id, organization_id, kind, status, amount, currency, reference)
+        VALUES (v_invoice.id, v_session.organization_id, v_provider, 'confirmed', v_amount, v_currency, v_reference)
+        RETURNING id INTO v_payment_id;
+    END IF;
     UPDATE public.saas_payment_reconciliation
       SET payment_id = v_payment_id
       WHERE id = v_reconciliation_id;

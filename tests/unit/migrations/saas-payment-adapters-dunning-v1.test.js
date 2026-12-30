@@ -65,6 +65,21 @@ describe("BILL-07 payment adapter migration contracts", () => {
     expect(webhook).not.toContain("eventHeader ||");
   });
 
+  test("promotes an existing reported payment before inserting a new confirmed row", () => {
+    expect(migration).toContain(
+      "WHERE invoice_id = v_invoice.id AND status = 'reported' AND reviewed_at IS NULL",
+    );
+    expect(migration).toContain("FOR UPDATE;");
+    expect(migration).toContain(
+      "SET kind = v_provider, status = 'confirmed', amount = v_amount, currency = v_currency,",
+    );
+    expect(migration).toContain("reviewed_at = now(), updated_at = now()");
+    expect(migration).toContain("IF FOUND THEN");
+    expect(migration).toContain(
+      "INSERT INTO public.saas_payments (invoice_id, organization_id, kind, status, amount, currency, reference)",
+    );
+  });
+
   test("links matched reconciliation to the payment created in the same transaction", () => {
     expect(migration).toContain(
       "UPDATE public.saas_payment_reconciliation\n      SET payment_id = v_payment_id",
