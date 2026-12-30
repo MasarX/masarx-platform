@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(32);
+SELECT plan(35);
 
 SELECT ok(to_regclass('public.tenant_export_registry_v1') IS NOT NULL, 'tenant export registry exists');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) > 12,
@@ -88,6 +88,61 @@ SELECT setting_id, 'tenant_export_redaction', 'tenant', organization_id, version
   '{"nested":{"api_key":"secret","token":"hidden"}}'::jsonb
 FROM export_settings;
 
+-- Workflow runs can identify their tenant in the current context shape, the legacy
+-- payload shape, or only through the tenant/client/sender scope of their template.
+CREATE TEMP TABLE export_workflow_rows (
+  organization_id uuid NOT NULL,
+  client_id uuid NOT NULL,
+  sender_id uuid NOT NULL,
+  direct_template_id uuid NOT NULL,
+  client_template_id uuid NOT NULL,
+  sender_template_id uuid NOT NULL,
+  direct_run_id uuid NOT NULL,
+  legacy_run_id uuid NOT NULL,
+  tenant_template_run_id uuid NOT NULL,
+  client_template_run_id uuid NOT NULL,
+  sender_template_run_id uuid NOT NULL
+);
+INSERT INTO export_workflow_rows
+SELECT o.id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
+  gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+FROM export_orgs o;
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+SELECT client_id, organization_id, 'Workflow Export Client ' || client_id, 'workflow-export-' || client_id, 'active'
+FROM export_workflow_rows;
+INSERT INTO public.senders (id, client_id, name, status)
+SELECT sender_id, client_id, 'Workflow Export Sender ' || sender_id, 'active'
+FROM export_workflow_rows;
+CREATE TEMP TABLE export_workflow_global_template (id uuid PRIMARY KEY);
+INSERT INTO export_workflow_global_template VALUES (gen_random_uuid());
+INSERT INTO public.workflow_templates (id, name, version, status, scope_type, scope_id)
+SELECT id, 'workflow-export-global', 1, 'active', 'global', NULL
+FROM export_workflow_global_template
+UNION ALL
+SELECT direct_template_id, 'workflow-export-tenant-' || organization_id, 1, 'active', 'tenant', organization_id
+FROM export_workflow_rows
+UNION ALL
+SELECT client_template_id, 'workflow-export-client-' || client_id, 1, 'active', 'client', client_id
+FROM export_workflow_rows
+UNION ALL
+SELECT sender_template_id, 'workflow-export-sender-' || sender_id, 1, 'active', 'sender', sender_id
+FROM export_workflow_rows;
+INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+SELECT direct_run_id, (SELECT id FROM export_workflow_global_template), 1, 'manual', 'pending', jsonb_build_object('organization_id', organization_id)
+FROM export_workflow_rows
+UNION ALL
+SELECT legacy_run_id, (SELECT id FROM export_workflow_global_template), 1, 'manual', 'pending', jsonb_build_object('payload', jsonb_build_object('organization_id', organization_id))
+FROM export_workflow_rows
+UNION ALL
+SELECT tenant_template_run_id, direct_template_id, 1, 'manual', 'pending', '{}'::jsonb
+FROM export_workflow_rows
+UNION ALL
+SELECT client_template_run_id, client_template_id, 1, 'manual', 'pending', '{}'::jsonb
+FROM export_workflow_rows
+UNION ALL
+SELECT sender_template_run_id, sender_template_id, 1, 'manual', 'pending', '{}'::jsonb
+FROM export_workflow_rows;
+
 SELECT is((SELECT id FROM public.tenant_export_rows_v1((SELECT id FROM export_orgs LIMIT 1), 'organization', NULL, 10)),
   (SELECT id FROM export_orgs LIMIT 1), 'keyset export returns the requested tenant row');
 SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT id FROM export_orgs OFFSET 1 LIMIT 1), 'organization', NULL, 10)), 1::bigint,
@@ -120,9 +175,27 @@ SELECT ok(position('parent.scope_type = ''client''' IN public.tenant_export_scop
   'workflow step export follows client and sender workflow parents');
 SELECT ok(position('payload,organization_id' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_runs'), 't')) > 0
+  AND position('organization_id' IN public.tenant_export_scope_sql_v1(
+    (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_runs'), 't')) > 0
   AND position('workflow_templates' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'workflow_runs'), 't')) > 0,
   'workflow run export follows legacy payload and template ownership');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_workflow_rows LIMIT 1), 'workflow_runs', NULL, 100)
+  WHERE id IN ((SELECT direct_run_id FROM export_workflow_rows LIMIT 1),
+              (SELECT legacy_run_id FROM export_workflow_rows LIMIT 1))), 2::bigint,
+  'workflow runs with direct and legacy context ownership export for their tenant');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_workflow_rows LIMIT 1), 'workflow_runs', NULL, 100)
+  WHERE id IN ((SELECT tenant_template_run_id FROM export_workflow_rows LIMIT 1),
+              (SELECT client_template_run_id FROM export_workflow_rows LIMIT 1),
+              (SELECT sender_template_run_id FROM export_workflow_rows LIMIT 1))), 3::bigint,
+  'workflow runs with tenant, client and sender template ownership export for their tenant');
+SELECT is((SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_workflow_rows LIMIT 1), 'workflow_runs', NULL, 100)
+  WHERE id IN ((SELECT direct_run_id FROM export_workflow_rows OFFSET 1 LIMIT 1),
+              (SELECT legacy_run_id FROM export_workflow_rows OFFSET 1 LIMIT 1),
+              (SELECT tenant_template_run_id FROM export_workflow_rows OFFSET 1 LIMIT 1),
+              (SELECT client_template_run_id FROM export_workflow_rows OFFSET 1 LIMIT 1),
+              (SELECT sender_template_run_id FROM export_workflow_rows OFFSET 1 LIMIT 1))), 0::bigint,
+  'workflow runs owned by another tenant stay out of the export');
 SELECT ok(position('public.providers' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'operation_templates'), 't')) > 0,
   'operation template export follows provider integration ownership');
