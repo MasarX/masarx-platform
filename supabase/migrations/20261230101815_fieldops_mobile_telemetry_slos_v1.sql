@@ -4,7 +4,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
-SELECT pg_advisory_xact_lock(hashtext('20261230101515_fieldops_mobile_telemetry_slos_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261230101815_fieldops_mobile_telemetry_slos_v1'));
 
 CREATE TABLE IF NOT EXISTS public.fieldops_mobile_telemetry_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -295,5 +295,5 @@ REVOKE ALL ON FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(JSONB) FROM
 GRANT EXECUTE ON FUNCTION api.ingest_fieldops_mobile_telemetry_v1(JSONB) TO authenticated;
 GRANT EXECUTE ON FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(JSONB) TO authenticated;
 
-SELECT pg_advisory_unlock(hashtext('20261230101515_fieldops_mobile_telemetry_slos_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101815_fieldops_mobile_telemetry_slos_v1'));
 COMMIT;
