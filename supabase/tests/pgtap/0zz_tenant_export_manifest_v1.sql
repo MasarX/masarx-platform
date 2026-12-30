@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(18);
+SELECT plan(25);
 
 SELECT ok(to_regclass('public.tenant_export_registry_v1') IS NOT NULL, 'tenant export registry exists');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) > 12,
@@ -18,6 +18,9 @@ SELECT ok((SELECT 'runtime_auth_config_id' <> ALL(redacted_columns)
   'integration connection credential references remain in the export graph');
 SELECT ok((SELECT scope_mode FROM public.tenant_export_registry_v1 WHERE dataset_key = 'operation_templates') = 'relation',
   'operation templates are registered through provider ownership');
+SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1
+  WHERE dataset_key IN ('mapping_configs', 'rate_limits', 'provider_pricing', 'provider_health_metrics', 'circuit_breaker_state')) = 5,
+  'provider-owned configuration and runtime tables are registered');
 
 CREATE TEMP TABLE export_orgs (id uuid PRIMARY KEY);
 INSERT INTO export_orgs VALUES (gen_random_uuid()), (gen_random_uuid());
@@ -25,6 +28,36 @@ SELECT set_config('app.organization_onboarding_source', 'provision_demo_accounts
 INSERT INTO public.organizations (id, name, slug)
 SELECT id, 'Export QA ' || id, 'export-qa-' || id FROM export_orgs;
 SELECT set_config('app.organization_onboarding_source', '', true);
+
+CREATE TEMP TABLE export_provider_rows (
+  organization_id uuid,
+  provider_id uuid,
+  mapping_id uuid,
+  rate_limit_id uuid,
+  pricing_id uuid,
+  health_id uuid,
+  breaker_id uuid
+);
+INSERT INTO export_provider_rows
+SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+FROM export_orgs;
+INSERT INTO public.providers (id, organization_id, name, provider_type)
+SELECT provider_id, organization_id, 'Export Provider ' || provider_id, 'delivery'
+FROM export_provider_rows;
+INSERT INTO public.mapping_configs (id, mapping_type, mapping_key, mapping_config)
+SELECT mapping_id, 'provider_response', 'tenant-export-' || mapping_id, '{"rules":[]}'::jsonb
+FROM export_provider_rows;
+INSERT INTO public.operation_templates (provider_id, operation_name, method, url_template, mapping_config_id)
+SELECT provider_id, 'tenant_export_operation', 'POST', 'https://example.invalid/export', mapping_id
+FROM export_provider_rows;
+INSERT INTO public.rate_limits (id, provider_id, window_type, window_size, max_requests, backoff_strategy)
+SELECT rate_limit_id, provider_id, 'minute', 1, 10, 'linear' FROM export_provider_rows;
+INSERT INTO public.provider_pricing (id, provider_id, operation_name, unit_type, cost_per_unit_sar, effective_from)
+SELECT pricing_id, provider_id, 'tenant_export_operation', 'api_call', 1.0, current_date FROM export_provider_rows;
+INSERT INTO public.provider_health_metrics (id, provider_id, operation_name, time_bucket)
+SELECT health_id, provider_id, 'tenant_export_operation', statement_timestamp() FROM export_provider_rows;
+INSERT INTO public.circuit_breaker_state (id, provider_id, operation_name)
+SELECT breaker_id, provider_id, 'tenant_export_operation' FROM export_provider_rows;
 
 CREATE TEMP TABLE export_settings (organization_id uuid, version_id uuid, setting_id uuid);
 INSERT INTO export_settings VALUES ((SELECT id FROM export_orgs LIMIT 1), gen_random_uuid(), gen_random_uuid());
@@ -70,6 +103,39 @@ SELECT ok(position('parent.scope_type = ''client''' IN public.tenant_export_scop
 SELECT ok(position('public.providers' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'operation_templates'), 't')) > 0,
   'operation template export follows provider integration ownership');
+SELECT ok(position('public.operation_templates' IN public.tenant_export_scope_sql_v1(
+  (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'mapping_configs'), 't')) > 0,
+  'mapping config export follows provider operation ownership');
+SELECT ok(
+  (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'rate_limits', NULL, 10)
+    WHERE id = (SELECT rate_limit_id FROM export_provider_rows LIMIT 1)) = 1
+  AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'rate_limits', NULL, 10)
+    WHERE id = (SELECT rate_limit_id FROM export_provider_rows LIMIT 1)) = 0,
+  'rate limit export is tenant-isolated through providers');
+SELECT ok(
+  (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'provider_pricing', NULL, 10)
+    WHERE id = (SELECT pricing_id FROM export_provider_rows LIMIT 1)) = 1
+  AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'provider_pricing', NULL, 10)
+    WHERE id = (SELECT pricing_id FROM export_provider_rows LIMIT 1)) = 0,
+  'provider pricing export is tenant-isolated through providers');
+SELECT ok(
+  (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'provider_health_metrics', NULL, 10)
+    WHERE id = (SELECT health_id FROM export_provider_rows LIMIT 1)) = 1
+  AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'provider_health_metrics', NULL, 10)
+    WHERE id = (SELECT health_id FROM export_provider_rows LIMIT 1)) = 0,
+  'provider health export is tenant-isolated through providers');
+SELECT ok(
+  (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'circuit_breaker_state', NULL, 10)
+    WHERE id = (SELECT breaker_id FROM export_provider_rows LIMIT 1)) = 1
+  AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'circuit_breaker_state', NULL, 10)
+    WHERE id = (SELECT breaker_id FROM export_provider_rows LIMIT 1)) = 0,
+  'circuit breaker export is tenant-isolated through providers');
+SELECT ok(
+  (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'mapping_configs', NULL, 10)
+    WHERE id = (SELECT mapping_id FROM export_provider_rows LIMIT 1)) = 1
+  AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'mapping_configs', NULL, 10)
+    WHERE id = (SELECT mapping_id FROM export_provider_rows LIMIT 1)) = 0,
+  'mapping config export is tenant-isolated through provider relationships');
 SELECT ok(position('redacted_columns' IN pg_get_functiondef('public.tenant_export_manifest_v1(uuid)'::regprocedure)) > 0
   AND position('transform' IN pg_get_functiondef('public.tenant_export_manifest_v1(uuid)'::regprocedure)) > 0,
   'manifest checksum binds redaction and transform metadata');

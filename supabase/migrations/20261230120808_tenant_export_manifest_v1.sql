@@ -77,8 +77,13 @@ INSERT INTO public.tenant_export_registry_v1
 VALUES
   ('organization', 'organizations', 'id', 'direct', 'id', NULL, NULL, NULL, 'public', 10),
   ('senders', 'senders', 'id', 'relation', NULL, 'clients', 'client_id', NULL, 'public', 40),
+  ('mapping_configs', 'mapping_configs', 'id', 'scope', NULL, NULL, NULL, NULL, 'public', 165),
   ('provider_auth_configs', 'provider_auth_configs', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 170),
   ('operation_templates', 'operation_templates', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 175),
+  ('rate_limits', 'rate_limits', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 176),
+  ('provider_pricing', 'provider_pricing', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 177),
+  ('provider_health_metrics', 'provider_health_metrics', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 178),
+  ('circuit_breaker_state', 'circuit_breaker_state', 'id', 'relation', NULL, 'providers', 'provider_id', NULL, 'public', 179),
   ('marketplace_participant_requests', 'marketplace_participant_requests', 'id', 'request_org', NULL, NULL, NULL, NULL, 'public', 360),
   ('shipment_boxes', 'shipment_boxes', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 75),
   ('shipment_actions', 'shipment_actions', 'id', 'relation', NULL, 'shipments', 'shipment_id', NULL, 'public', 76),
@@ -180,6 +185,17 @@ BEGIN
           OR %I.scope_type = ''client'' AND %I.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
           OR %I.scope_type = ''sender'' AND %I.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1))',
           p_alias, p_alias, p_alias, p_alias, p_alias, p_alias);
+      ELSIF p_entry.source_table = 'mapping_configs' THEN
+        RETURN format('(
+          EXISTS (SELECT 1 FROM public.operation_templates ot
+            JOIN public.providers p ON p.id = ot.provider_id
+            WHERE ot.mapping_config_id = %I.id AND p.organization_id = $1)
+          OR EXISTS (SELECT 1 FROM public.webhook_sources ws
+            WHERE ws.mapping_config_id = %I.id AND ws.organization_id = $1)
+          OR EXISTS (SELECT 1 FROM public.webhook_rules wr
+            JOIN public.webhook_sources ws ON ws.id = wr.webhook_source_id
+            WHERE wr.mapping_config_id = %I.id AND ws.organization_id = $1))',
+          p_alias, p_alias, p_alias);
       ELSIF p_entry.source_table IN ('settings', 'settings_versions', 'feature_flags') THEN
         RETURN format('(%I.scope_type = ''tenant'' AND %I.scope_id = $1
           OR %I.scope_type = ''client'' AND %I.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
