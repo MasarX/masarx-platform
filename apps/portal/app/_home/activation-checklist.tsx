@@ -18,6 +18,41 @@ const PATHS: Record<ActivationChecklistItemKey, string> = {
   connections: "/integrations/mappings",
   labels: "/labels/designer",
 };
+const DISMISSED_EVENT = "masarx:activation-checklist-dismissed";
+const unsavedDismissals = new Set<string>();
+
+function readDismissed(storageKey: string) {
+  if (unsavedDismissals.has(storageKey)) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(storageKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function subscribeToDismissed(storageKey: string, notify: () => void) {
+  if (typeof window === "undefined") return () => {};
+  try {
+    window.localStorage.removeItem("masarx_onboarding_dismissed");
+  } catch {
+    // Storage is optional.
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === storageKey || event.key === null) notify();
+  };
+  const onDismissed = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === storageKey) notify();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(DISMISSED_EVENT, onDismissed);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(DISMISSED_EVENT, onDismissed);
+  };
+}
+
+const getServerDismissed = () => false;
 
 export function ActivationChecklist({
   readiness,
@@ -38,16 +73,14 @@ export function ActivationChecklist({
       ),
     [organizationId, userId],
   );
-  const [dismissed, setDismissed] = React.useState(false);
-
-  React.useEffect(() => {
-    try {
-      localStorage.removeItem("masarx_onboarding_dismissed");
-      setDismissed(localStorage.getItem(storageKey) === "1");
-    } catch {
-      setDismissed(false);
-    }
-  }, [storageKey]);
+  const dismissed = React.useSyncExternalStore(
+    React.useCallback(
+      (notify) => subscribeToDismissed(storageKey, notify),
+      [storageKey],
+    ),
+    React.useCallback(() => readDismissed(storageKey), [storageKey]),
+    getServerDismissed,
+  );
 
   if (
     !organizationId ||
@@ -74,12 +107,15 @@ export function ActivationChecklist({
   if (!items.length || items.every((item) => item.completed)) return null;
   const done = items.filter((item) => item.completed).length;
   const dismiss = () => {
+    unsavedDismissals.add(storageKey);
     try {
       localStorage.setItem(storageKey, "1");
     } catch {
-      // Storage is optional. The checklist remains available for this render.
+      // Storage is optional. The in-memory dismissal still applies this visit.
     }
-    setDismissed(true);
+    window.dispatchEvent(
+      new CustomEvent<string>(DISMISSED_EVENT, { detail: storageKey }),
+    );
   };
 
   return (
