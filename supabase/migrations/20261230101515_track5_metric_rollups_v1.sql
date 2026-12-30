@@ -2,7 +2,7 @@
 -- Raw observations are redacted, append-only inputs. Rollup and alert behavior
 -- is controlled by rows so a tenant can tune thresholds without code changes.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230100515_track5_metric_rollups_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101515_track5_metric_rollups_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -110,14 +110,11 @@ REVOKE ALL ON TABLE public.ops_metric_rollup_config, public.ops_metric_observati
 GRANT ALL ON TABLE public.ops_metric_rollup_config, public.ops_metric_observations,
   public.ops_metric_rollups, public.ops_metric_alerts TO service_role;
 
-DROP POLICY IF EXISTS ops_metric_config_tenant_read ON public.ops_metric_rollup_config;
-CREATE POLICY ops_metric_config_tenant_read ON public.ops_metric_rollup_config FOR SELECT TO authenticated
+CREATE POLICY ops_metric_config_tenant_read ON public.ops_metric_rollup_config FOR SELECT TO authenticated, ui_rpc_executor
   USING (organization_id IS NULL OR organization_id = public.current_user_org_id() OR public.is_platform_user());
-DROP POLICY IF EXISTS ops_metric_rollups_tenant_read ON public.ops_metric_rollups;
-CREATE POLICY ops_metric_rollups_tenant_read ON public.ops_metric_rollups FOR SELECT TO authenticated
+CREATE POLICY ops_metric_rollups_tenant_read ON public.ops_metric_rollups FOR SELECT TO authenticated, ui_rpc_executor
   USING (organization_id = public.current_user_org_id() OR public.is_platform_user());
-DROP POLICY IF EXISTS ops_metric_alerts_tenant_read ON public.ops_metric_alerts;
-CREATE POLICY ops_metric_alerts_tenant_read ON public.ops_metric_alerts FOR SELECT TO authenticated
+CREATE POLICY ops_metric_alerts_tenant_read ON public.ops_metric_alerts FOR SELECT TO authenticated, ui_rpc_executor
   USING (organization_id = public.current_user_org_id() OR public.is_platform_user());
 CREATE POLICY ops_metric_config_service ON public.ops_metric_rollup_config FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY ops_metric_observations_service ON public.ops_metric_observations FOR ALL TO service_role USING (true) WITH CHECK (true);
@@ -342,7 +339,7 @@ BEGIN
       COALESCE(v_value#>'{apps,console,sections,0,items}', '[]'::jsonb) || jsonb_build_array(v_item));
     v_value := jsonb_set(v_value, '{apps,console,sections}', v_sections);
     PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_value,
-      'migration:20261230100515_track5_metric_rollups_v1.sql', v_row.schema_version, 'Expose Track 5 metric health owner drilldown');
+      'migration:20261230101515_track5_metric_rollups_v1.sql', v_row.schema_version, 'Expose Track 5 metric health owner drilldown');
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_navigation:%';
 END $menu$;
@@ -350,5 +347,5 @@ END $menu$;
 COMMENT ON TABLE public.ops_metric_rollup_config IS 'Row-driven metric windows and noisy-neighbor thresholds.';
 COMMENT ON TABLE public.ops_metric_observations IS 'Redacted append-only metric observations. Never store request bodies, URLs, names or contacts.';
 COMMENT ON TABLE public.ops_metric_rollups IS 'Continuous tenant-safe metric projections for owner drilldowns.';
-SELECT pg_advisory_unlock(hashtext('20261230100515_track5_metric_rollups_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101515_track5_metric_rollups_v1'));
 COMMIT;

@@ -3,7 +3,7 @@ const path = require('path');
 
 const migrationPath = path.resolve(
   __dirname,
-  '../../../supabase/migrations/20261230100515_track5_metric_rollups_v1.sql',
+  '../../../supabase/migrations/20261230101515_track5_metric_rollups_v1.sql',
 );
 
 describe('Track 5 metric rollups migration contract', () => {
@@ -41,6 +41,19 @@ describe('Track 5 metric rollups migration contract', () => {
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.run_ops_metric_rollup_worker_v1\(\) TO service_role/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.get_ops_metric_owner_rollups_v1[\s\S]+TO authenticated/);
     expect(sql).toContain('public.current_user_org_id()');
+  });
+
+  test('uses additive policies with UI RPC executor applicability', () => {
+    expect(sql).not.toMatch(/DROP POLICY\s+IF EXISTS\s+ops_metric_/i);
+    for (const policy of [
+      'ops_metric_config_tenant_read',
+      'ops_metric_rollups_tenant_read',
+      'ops_metric_alerts_tenant_read',
+    ]) {
+      expect(sql).toMatch(new RegExp(
+        `CREATE POLICY ${policy}[\\s\\S]+?TO authenticated, ui_rpc_executor\\b`,
+      ));
+    }
   });
 
   test('schedules a bounded continuous worker and registers the Console route', () => {
