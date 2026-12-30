@@ -343,10 +343,36 @@ describe('Next.js Console route inventory', () => {
     '/operate/tracking-map',
     '/platform/labels',
     '/platform/organization-settings',
+    '/platform/tenants',
+    '/platform/feature-flags',
+    '/platform/releases',
+    '/platform/plans',
     '/platform/records',
     '/platform/subscription',
   ])('redirects the V2-only legacy Console alias %s to the V2 host', (path) => {
     expect(findHostRedirect(path)?.destination).toBe(`${legacyOrigin}${path}`);
+  });
+
+  it('redirects support access to the shared tenants surface with its tab preserved', () => {
+    expect(findHostRedirect('/platform/support-access')?.destination).toBe(
+      `${legacyOrigin}/platform/tenants?tab=support`,
+    );
+    expect(resolveLegacyConsoleLocation('/platform/support-access', '?q=active')).toEqual({
+      to: '/platform/tenants',
+      search: '?q=active&tab=support',
+    });
+    expect(existsSync(v2RouteFile('/platform/tenants'))).toBe(true);
+  });
+
+  it.each([
+    ['/platform/tenants', '/platform/tenants'],
+    ['/platform/feature-flags', '/platform/feature-flags'],
+    ['/platform/releases', '/platform/releases'],
+    ['/platform/plans', '/platform/plans'],
+    ['/platform/subscription', '/platform/subscription'],
+  ])('keeps the platform parity route %s backed by V2 %s', (legacyPath, v2Path) => {
+    expect(findHostRedirect(legacyPath)?.destination).toBe(`${legacyOrigin}${v2Path}`);
+    expect(existsSync(v2RouteFile(v2Path))).toBe(true);
   });
 
   it.each([
