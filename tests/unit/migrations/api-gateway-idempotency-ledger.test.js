@@ -16,7 +16,7 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
   );
 
   test("uses the tenant and API-key scoped composite ledger key", () => {
-    expect(migration).toContain("CREATE TABLE public.api_gateway_idempotency_ledger");
+    expect(migration).toContain("CREATE TABLE public.client_api_idempotency_ledger");
     expect(migration).toContain("PRIMARY KEY (organization_id, api_key_id, method, path, idempotency_key)");
     expect(migration).toContain("request_fingerprint TEXT NOT NULL");
     expect(migration).toContain("response_status INTEGER NOT NULL");
