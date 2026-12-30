@@ -73,7 +73,7 @@
   },
   {
     "file": "20261230102616_acc02_scoped_rbac_v1.sql",
-    "sha256": "1e772d2fe6da5d0d432919fd7a700ec477c89ae84ef226a59bbe3c04081e1215",
+    "sha256": "242b6a13a9da87089db310086e021deb8fd3965b445fd1bff630d6535d365362",
     "issue": 3005,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T14:30:30Z",

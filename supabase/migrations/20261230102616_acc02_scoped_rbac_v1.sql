@@ -284,23 +284,54 @@ STABLE
 SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
-  SELECT (
-    (p_user_id IS NULL OR p_user_id = auth.uid() OR COALESCE(public.is_platform_user(), FALSE))
-    AND EXISTS (
+  WITH requested_scope AS (
+    SELECT n.id, n.organization_id
+      FROM public.hierarchy_nodes n
+     WHERE n.id = p_scope_node_id
+       AND n.organization_id IS NOT NULL
+       AND n.node_type <> 'platform'
+       AND n.is_active
+  ),
+  authorized_scope AS (
+    SELECT s.id, s.organization_id
+      FROM requested_scope s
+     WHERE (p_user_id IS NULL OR p_user_id = auth.uid()
+            OR COALESCE(public.is_platform_user(), FALSE))
+       AND (
+         COALESCE(public.is_platform_user(), FALSE)
+         OR (
+           public.organization_membership_is_active_v1(auth.uid(), s.organization_id)
+           AND public.is_in_scope_v1(s.id, auth.uid())
+         )
+       )
+  )
+  SELECT EXISTS (
     SELECT 1
-      FROM public.rbac_scoped_assignments_v1 a
-     WHERE a.role_key = lower(NULLIF(btrim(p_role_key), ''))
+      FROM authorized_scope s
+      JOIN public.rbac_scoped_assignments_v1 a
+        ON a.organization_id = s.organization_id
+       AND a.role_key = lower(NULLIF(btrim(p_role_key), ''))
        AND a.user_id = COALESCE(p_user_id, auth.uid())
-       AND a.revoked_at IS NULL
-       AND (a.scope_node_id IS NULL OR a.scope_node_id = p_scope_node_id
+     WHERE a.revoked_at IS NULL
+       AND EXISTS (
+         SELECT 1
+           FROM public.organization_memberships subject_membership
+          WHERE subject_membership.organization_id = s.organization_id
+            AND subject_membership.user_id = a.user_id
+            AND subject_membership.is_active
+            AND subject_membership.valid_from <= statement_timestamp()
+            AND (subject_membership.valid_to IS NULL
+                 OR subject_membership.valid_to > statement_timestamp())
+       )
+       AND (a.scope_node_id IS NULL OR a.scope_node_id = s.id
          OR EXISTS (
-           SELECT 1 FROM public.hierarchy_closure c
+           SELECT 1
+             FROM public.hierarchy_closure c
             WHERE c.ancestor_node_id = a.scope_node_id
-              AND c.descendant_node_id = p_scope_node_id
+              AND c.descendant_node_id = s.id
          ))
        AND (a.effective_from IS NULL OR a.effective_from <= statement_timestamp())
        AND (a.effective_to IS NULL OR a.effective_to > statement_timestamp())
-  )
   );
 $function$;
 
