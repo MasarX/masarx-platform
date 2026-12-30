@@ -97,7 +97,7 @@
   },
   {
     "file": "20261230120001_saas_payment_adapters_dunning_v1.sql",
-    "sha256": "1e9cd94c7481dd8944d6993cddeeb5abe82b4ba41ddd6cbda0b910c751cfaf6f",
+    "sha256": "024960bac859387a8efbef70f66606ebd917b5fb8e13e59bea169f295fec162b",
     "issue": 3000,
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-30T02:00:00Z",
