@@ -204,6 +204,33 @@ SELECT is((SELECT seller FROM saas_invoices WHERE id = invoice_id), '{}'::jsonb,
   'an invoice without seller VAT keeps a non-null empty seller snapshot') FROM bill08_default_seller;
 SELECT is((SELECT seller_vat_number FROM saas_invoices WHERE id = invoice_id), NULL::text,
   'an invoice without seller VAT preserves the nullable VAT snapshot') FROM bill08_default_seller;
+SELECT is((SELECT (invoice_json->>'total')::numeric FROM (
+  SELECT elem AS invoice_json
+  FROM jsonb_array_elements(public.saas_invoices_json_v1(pg_temp.uid(1), NULL, 200)) elem
+  WHERE (elem->>'id')::uuid = invoice_id
+) AS readback), 11.50::numeric,
+  'invoice JSON readback includes the required total') FROM bill08_default_seller;
+
+CREATE TEMP TABLE bill08_replay AS
+SELECT public.saas_issue_invoice_tax_v1(pg_temp.uid(1), (SELECT small FROM ver), 'replay-idempotency', 10,
+  now(), now() + interval '1 month', now()) AS invoice_id;
+SELECT is((public.saas_invoice_zatca_transition_v1((SELECT invoice_id FROM bill08_replay), 'prepare',
+  gen_random_uuid(), 'qr-data', '<Invoice/>', NULL, 'bill08-replay-key')->>'zatca_status'), 'prepared',
+  'the first ZATCA operation stores its lifecycle state');
+CREATE TEMP TABLE bill08_replay_before AS
+SELECT zatca_status, zatca_lifecycle_version FROM saas_invoices WHERE id = (SELECT invoice_id FROM bill08_replay);
+SELECT is((public.saas_invoice_zatca_transition_v1((SELECT invoice_id FROM bill08_replay), 'submit',
+  NULL, NULL, NULL, NULL, 'bill08-replay-key')->>'zatca_status'), 'prepared',
+  'replaying an operation key returns its original lifecycle result');
+SELECT is((SELECT zatca_status FROM saas_invoices WHERE id = (SELECT invoice_id FROM bill08_replay)),
+  (SELECT zatca_status FROM bill08_replay_before),
+  'replaying an operation key cannot mutate the invoice lifecycle');
+SELECT is((SELECT zatca_lifecycle_version FROM saas_invoices WHERE id = (SELECT invoice_id FROM bill08_replay)),
+  (SELECT zatca_lifecycle_version FROM bill08_replay_before),
+  'replaying an operation key cannot increment the lifecycle version');
+SELECT is((SELECT count(*) FROM saas_invoice_zatca_events
+  WHERE invoice_id = (SELECT invoice_id FROM bill08_replay) AND operation_key = 'bill08-replay-key'), 1::bigint,
+  'a replayed operation key has one audit event');
 
 SELECT * FROM finish();
 ROLLBACK;

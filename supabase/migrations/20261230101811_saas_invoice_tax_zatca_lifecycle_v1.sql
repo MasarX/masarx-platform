@@ -583,13 +583,21 @@ CREATE FUNCTION public.saas_invoice_zatca_transition_v1(
   p_invoice_id UUID, p_action TEXT, p_uuid UUID DEFAULT NULL, p_qr_code TEXT DEFAULT NULL,
   p_xml TEXT DEFAULT NULL, p_reason_code TEXT DEFAULT NULL, p_operation_key TEXT DEFAULT NULL
 ) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_invoice public.saas_invoices%ROWTYPE; v_next TEXT; v_key TEXT := NULLIF(btrim(p_operation_key), ''); v_xml XML;
+DECLARE v_invoice public.saas_invoices%ROWTYPE; v_event public.saas_invoice_zatca_events%ROWTYPE; v_next TEXT; v_key TEXT := NULLIF(btrim(p_operation_key), ''); v_xml XML;
 BEGIN
   SELECT * INTO v_invoice FROM public.saas_invoices WHERE id = p_invoice_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'saas_invoice:zatca_not_found' USING ERRCODE = 'P0002'; END IF;
   IF auth.uid() IS NOT NULL AND NOT public.is_platform_user()
      AND v_invoice.organization_id IS DISTINCT FROM public.current_user_org_id() THEN
     RAISE EXCEPTION 'saas_invoice:zatca_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_key IS NOT NULL THEN
+    SELECT * INTO v_event FROM public.saas_invoice_zatca_events
+    WHERE invoice_id = p_invoice_id AND operation_key = v_key;
+    IF FOUND THEN
+      RETURN jsonb_build_object('ok', TRUE, 'invoice_id', p_invoice_id,
+        'zatca_status', v_event.to_status, 'already_processed', TRUE);
+    END IF;
   END IF;
   IF p_action = 'prepare' THEN v_next := 'prepared';
   ELSIF p_action = 'submit' THEN v_next := 'submitted';
@@ -652,7 +660,7 @@ RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, ex
   SELECT COALESCE(jsonb_agg(row_json ORDER BY issued_at DESC, sequence_no DESC), '[]'::jsonb) FROM (
     SELECT i.issued_at, i.sequence_no, jsonb_build_object('id', i.id, 'organization_id', i.organization_id,
       'organization_name', o.name, 'invoice_number', i.invoice_number, 'status', i.status, 'lines', i.lines,
-      'currency', i.currency, 'subtotal', i.subtotal, 'tax_rate', i.tax_rate, 'tax_amount', i.tax_amount,
+      'currency', i.currency, 'subtotal', i.subtotal, 'tax_rate', i.tax_rate, 'tax_amount', i.tax_amount, 'total', i.total,
       'tax_jurisdiction_code', j.code, 'tax_code', i.tax_code, 'tax_treatment', i.tax_treatment,
       'tax_exemption_code', i.tax_exemption_code, 'reverse_charge_reason', i.reverse_charge_reason,
       'seller_vat_number', i.seller_vat_number, 'buyer_vat_number', i.buyer_vat_number,
