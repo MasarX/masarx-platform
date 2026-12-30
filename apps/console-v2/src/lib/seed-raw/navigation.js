@@ -188,6 +188,7 @@ export const navigation = {
         // CLAIM-INSIGHTS-API-GW (Wave 3, Phase C) — Datadog APM / Honeycomb /
         // Postman observability parity surface.
         { key: 'insights-api-gateway', label: 'API request intake', icon: 'gauge', route: '/insights/api-gateway', capability: 'api_gateway.read' },
+        { key: 'metric-health', label: 'Metric health', icon: 'gauge', route: '/insights/metric-health', capability: 'observability.read' },
       ],
     },
     {
