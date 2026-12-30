@@ -3,7 +3,7 @@
 -- Raw outbound and inbox tables remain closed. These RPCs are the only client-facing boundary.
 
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261229000003_track_3_pr_3g_client_delivery_inspector_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261230100003_track_3_pr_3g_client_delivery_inspector_v1'));
 SET search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -82,10 +82,8 @@ CREATE INDEX IF NOT EXISTS client_delivery_replay_items_job_idx
 ALTER TABLE public.client_delivery_replay_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.client_delivery_replay_job_items ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.client_delivery_replay_jobs, public.client_delivery_replay_job_items FROM PUBLIC, anon, authenticated;
-DROP POLICY IF EXISTS client_delivery_replay_jobs_service ON public.client_delivery_replay_jobs;
 CREATE POLICY client_delivery_replay_jobs_service ON public.client_delivery_replay_jobs
   FOR ALL TO service_role USING (true) WITH CHECK (true);
-DROP POLICY IF EXISTS client_delivery_replay_items_service ON public.client_delivery_replay_job_items;
 CREATE POLICY client_delivery_replay_items_service ON public.client_delivery_replay_job_items
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 
@@ -95,7 +93,12 @@ AS
 WITH outbound AS (
   SELECT oc.id AS delivery_id, 'outbound'::text AS direction, o.organization_id, o.client_id,
     oc.method AS request_method,
-    regexp_replace(COALESCE(oc.url, ''), '([?&](token|secret|key|signature)=[^&]*)', '\\1[redacted]', 'gi') AS request_url,
+    regexp_replace(
+      COALESCE(oc.url, ''),
+      '([?&](?:api[_-]?key|access[_-]?token|auth(?:orization)?|credential|key|password|passwd|pwd|secret|signature|token)=)[^&#]*',
+      '\1[redacted]',
+      'gi'
+    ) AS request_url,
     (SELECT COALESCE(jsonb_object_agg(k, public.client_delivery_redact_json_v1(v)), '{}'::jsonb)
        FROM jsonb_each(COALESCE(oc.headers, '{}'::jsonb)) h(k,v)
       WHERE lower(k) IN ('accept','content-type','user-agent','x-request-id','x-correlation-id','idempotency-key')) AS request_headers,
@@ -252,7 +255,10 @@ BEGIN
   END LOOP;
   INSERT INTO public.decision_log (id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id)
   VALUES (gen_random_uuid(), v_org, 'client_delivery_replay', 'client_delivery_replay_job', v_job, 'client_delivery_replay_enqueue_v1', 'queued',
-    jsonb_build_object('item_count', jsonb_array_length(v_items), 'idempotency_key', v_key), 'client_delivery_replay_enqueue_v1', v_correlation);
+    jsonb_build_object(
+      'item_count', jsonb_array_length(v_items),
+      'idempotency_key_sha256', encode(digest(v_key, 'sha256'), 'hex')
+    ), 'client_delivery_replay_enqueue_v1', v_correlation);
   RETURN jsonb_build_object('ok', true, 'job_id', v_job, 'status', 'queued', 'correlation_id', v_correlation, 'idempotent', false);
 END;
 $function$;
@@ -265,25 +271,98 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE
-  v_item record; v_processed integer := 0; v_outcome text; v_code text;
+  v_item record;
+  v_processed integer := 0;
+  v_outcome text;
+  v_code text;
+  v_status text;
+  v_claimed_id uuid;
+  v_job_status text;
 BEGIN
   IF auth.role() <> 'service_role' OR p_max_items NOT BETWEEN 1 AND 25 THEN
     RAISE EXCEPTION 'service role and max_items 1..25 required' USING ERRCODE = '42501';
   END IF;
-  UPDATE public.client_delivery_replay_jobs SET status='running', started_at=COALESCE(started_at, now())
-   WHERE id=p_job_id AND status IN ('queued','running');
+
+  SELECT status
+    INTO v_job_status
+    FROM public.client_delivery_replay_jobs
+   WHERE id = p_job_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Replay job not found' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_job_status IN ('completed', 'failed', 'cancelled') THEN
+    RETURN jsonb_build_object('ok', true, 'job_id', p_job_id, 'processed', 0, 'status', v_job_status);
+  END IF;
+
+  UPDATE public.client_delivery_replay_jobs
+     SET status = 'running', started_at = COALESCE(started_at, now())
+   WHERE id = p_job_id AND status IN ('queued', 'running');
+
   FOR v_item IN SELECT * FROM public.client_delivery_replay_job_items WHERE job_id=p_job_id AND outcome IS NULL ORDER BY id LIMIT p_max_items FOR UPDATE SKIP LOCKED LOOP
-    v_outcome := NULL; v_code := NULL;
+    v_outcome := NULL;
+    v_code := NULL;
+    v_status := NULL;
+    v_claimed_id := NULL;
     IF v_item.direction = 'outbound' THEN
-      IF NOT EXISTS (SELECT 1 FROM public.outbound_calls WHERE id=v_item.delivery_id AND call_type='client_webhook') THEN v_outcome:='failed'; v_code:='not_found';
-      ELSIF EXISTS (SELECT 1 FROM public.outbound_calls WHERE id=v_item.delivery_id AND status IN ('pending','processing','pending_edge')) THEN v_outcome:='conflict'; v_code:='already_queued';
-      ELSIF EXISTS (SELECT 1 FROM public.outbound_calls WHERE id=v_item.delivery_id AND status IN ('completed','skipped')) THEN v_outcome:='skipped'; v_code:='already_terminal';
-      ELSE UPDATE public.outbound_calls SET status='pending', scheduled_at=now(), lease_expires_at=NULL, completed_at=NULL, error_message=NULL WHERE id=v_item.delivery_id; v_outcome:='success'; v_code:='requeued'; END IF;
+      -- Lock and inspect the raw queue row in the same transaction as the reset.
+      -- A second worker therefore observes the first worker's reset as a conflict.
+      SELECT oc.status
+        INTO v_status
+        FROM public.outbound_calls oc
+       WHERE oc.id = v_item.delivery_id AND oc.call_type = 'client_webhook'
+       FOR UPDATE;
+      IF NOT FOUND THEN
+        v_outcome := 'failed';
+        v_code := 'not_found';
+      ELSIF v_status IN ('pending', 'processing', 'pending_edge') THEN
+        v_outcome := 'conflict';
+        v_code := 'already_queued';
+      ELSIF v_status IN ('completed', 'skipped') THEN
+        v_outcome := 'skipped';
+        v_code := 'already_terminal';
+      ELSE
+        UPDATE public.outbound_calls
+           SET status = 'pending', scheduled_at = now(), lease_expires_at = NULL,
+               completed_at = NULL, error_message = NULL
+         WHERE id = v_item.delivery_id AND call_type = 'client_webhook' AND status = v_status
+         RETURNING id INTO v_claimed_id;
+        IF v_claimed_id IS NULL THEN
+          v_outcome := 'conflict';
+          v_code := 'state_changed';
+        ELSE
+          v_outcome := 'success';
+          v_code := 'requeued';
+        END IF;
+      END IF;
     ELSE
-      IF NOT EXISTS (SELECT 1 FROM public.webhook_inbox WHERE id=v_item.delivery_id) THEN v_outcome:='failed'; v_code:='not_found';
-      ELSIF EXISTS (SELECT 1 FROM public.webhook_inbox WHERE id=v_item.delivery_id AND processing_status IN ('pending','processing')) THEN v_outcome:='conflict'; v_code:='already_queued';
-      ELSIF EXISTS (SELECT 1 FROM public.webhook_inbox WHERE id=v_item.delivery_id AND processing_status IN ('succeeded','processed','skipped')) THEN v_outcome:='skipped'; v_code:='already_terminal';
-      ELSE UPDATE public.webhook_inbox SET processing_status='pending', lease_expires_at=NULL, processed_at=NULL, error_message=NULL WHERE id=v_item.delivery_id; v_outcome:='success'; v_code:='requeued'; END IF;
+      SELECT wi.processing_status
+        INTO v_status
+        FROM public.webhook_inbox wi
+       WHERE wi.id = v_item.delivery_id
+       FOR UPDATE;
+      IF NOT FOUND THEN
+        v_outcome := 'failed';
+        v_code := 'not_found';
+      ELSIF v_status IN ('pending', 'processing', 'in_progress') THEN
+        v_outcome := 'conflict';
+        v_code := 'already_queued';
+      ELSIF v_status IN ('succeeded', 'processed', 'skipped') THEN
+        v_outcome := 'skipped';
+        v_code := 'already_terminal';
+      ELSE
+        UPDATE public.webhook_inbox
+           SET processing_status = 'pending', lease_expires_at = NULL,
+               processed_at = NULL, error_message = NULL
+         WHERE id = v_item.delivery_id AND processing_status = v_status
+         RETURNING id INTO v_claimed_id;
+        IF v_claimed_id IS NULL THEN
+          v_outcome := 'conflict';
+          v_code := 'state_changed';
+        ELSE
+          v_outcome := 'success';
+          v_code := 'requeued';
+        END IF;
+      END IF;
     END IF;
     UPDATE public.client_delivery_replay_job_items SET outcome=v_outcome, outcome_code=v_code, processed_at=now() WHERE id=v_item.id;
     INSERT INTO public.decision_log (id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id)
@@ -292,11 +371,29 @@ BEGIN
       'client_delivery_replay_process_v1', j.correlation_id FROM public.client_delivery_replay_jobs j WHERE j.id = p_job_id;
     v_processed := v_processed + 1;
   END LOOP;
-  UPDATE public.client_delivery_replay_jobs j SET processed_items=x.processed, success_count=x.successes, conflict_count=x.conflicts, skipped_count=x.skipped, failed_count=x.failed,
-    status=CASE WHEN x.processed >= j.total_items THEN 'completed' ELSE 'running' END, completed_at=CASE WHEN x.processed >= j.total_items THEN now() END
-    FROM (SELECT job_id, count(*) FILTER (WHERE outcome IS NOT NULL) processed, count(*) FILTER (WHERE outcome='success') successes,
-      count(*) FILTER (WHERE outcome='conflict') conflicts, count(*) FILTER (WHERE outcome='skipped') skipped, count(*) FILTER (WHERE outcome='failed') failed
-      FROM public.client_delivery_replay_job_items WHERE job_id=p_job_id GROUP BY job_id) x WHERE j.id=p_job_id;
+  -- Serialize only the aggregate readback. Item claims remain concurrent, while
+  -- the final counters and terminal status are derived from every committed item.
+  PERFORM 1 FROM public.client_delivery_replay_jobs WHERE id = p_job_id FOR UPDATE;
+  UPDATE public.client_delivery_replay_jobs j
+     SET processed_items = x.processed,
+         success_count = x.successes,
+         conflict_count = x.conflicts,
+         skipped_count = x.skipped,
+         failed_count = x.failed,
+         status = CASE WHEN x.processed >= j.total_items THEN 'completed' ELSE 'running' END,
+         completed_at = CASE WHEN x.processed >= j.total_items THEN COALESCE(j.completed_at, now()) ELSE NULL END
+    FROM (
+      SELECT job_id,
+        count(*) FILTER (WHERE outcome IS NOT NULL)::integer AS processed,
+        count(*) FILTER (WHERE outcome = 'success')::integer AS successes,
+        count(*) FILTER (WHERE outcome = 'conflict')::integer AS conflicts,
+        count(*) FILTER (WHERE outcome = 'skipped')::integer AS skipped,
+        count(*) FILTER (WHERE outcome = 'failed')::integer AS failed
+      FROM public.client_delivery_replay_job_items
+      WHERE job_id = p_job_id
+      GROUP BY job_id
+    ) x
+   WHERE j.id = p_job_id;
   RETURN jsonb_build_object('ok', true, 'job_id', p_job_id, 'processed', v_processed);
 END;
 $function$;
@@ -337,5 +434,4 @@ ON CONFLICT (table_schema, table_name) DO NOTHING;
 SELECT * FROM public.apply_table_contracts('public');
 SELECT * FROM public.ensure_audit_triggers();
 
-SELECT pg_advisory_unlock(hashtext('20261229000003_track_3_pr_3g_client_delivery_inspector_v1'));
 COMMIT;
