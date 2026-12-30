@@ -179,6 +179,51 @@ describe("registry-wide Edge response contract", () => {
     expect(JSON.stringify(body)).not.toContain("raw nested exception");
   });
 
+  test("preserves validated domain IDs on successful JSON and replaces invalid IDs", async () => {
+    const transportId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const domainId = "550e8400-e29b-41d4-a716-446655440000";
+    const request = new Request("https://edge.example.test", { headers: { "x-request-id": transportId } });
+    const response = await shared.withEdgeResponseContext(async () => new Response(JSON.stringify({
+      ok: true, request_id: domainId, correlation_id: domainId, value: "kept",
+    }), { headers: { "content-type": "application/json" } }))(request);
+    const body = await response.json();
+    expect(body).toMatchObject({ ok: true, request_id: domainId, correlation_id: domainId, value: "kept" });
+    expect(response.headers.get("x-request-id")).toBe(transportId);
+
+    const invalid = await shared.withEdgeResponseContext(async () => new Response(JSON.stringify({
+      ok: true, request_id: "forged", correlation_id: "forged",
+    }), { headers: { "content-type": "application/json" } }))(request);
+    await expect(invalid.json()).resolves.toMatchObject({
+      request_id: transportId, correlation_id: transportId,
+    });
+  });
+
+  test("strips nested diagnostics while retaining safe messages", async () => {
+    const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const request = new Request("https://edge.example.test", { headers: { "x-request-id": requestId } });
+    const response = await shared.withEdgeResponseContext(async () => new Response(JSON.stringify({
+      error: {
+        code: "invalid_image",
+        message: "The uploaded image is invalid",
+        nested: { message: "private database detail", details: "raw details", safe: true },
+      },
+    }), { status: 400, headers: { "content-type": "application/json" } }))(request);
+    const body = await response.json();
+    expect(body.error).toEqual({ code: "invalid_image", message: "The uploaded image is invalid", nested: { safe: true } });
+    expect(JSON.stringify(body)).not.toContain("private database detail");
+    expect(JSON.stringify(body)).not.toContain("raw details");
+  });
+
+  test("sanitizes textual non-JSON failures locally", async () => {
+    const request = new Request("https://edge.example.test");
+    const response = await shared.withEdgeResponseContext(async () => new Response(
+      "private upstream diagnostic", { status: 502, headers: { "content-type": "text/plain" } },
+    ))(request);
+    const body = JSON.parse(await response.text());
+    expect(JSON.stringify(body)).not.toContain("private upstream diagnostic");
+    expect(body).toMatchObject({ ok: false, error: { code: "edge.response.invalid_body" } });
+  });
+
   test.each([
     ["raw auth message", JSON.stringify({ error: "Unauthorized role" }), "http_500"],
     ["nested exception message", JSON.stringify({ error: { message: "private database detail" } }), "http_500"],

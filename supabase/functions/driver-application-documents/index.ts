@@ -205,7 +205,7 @@ const committedResult = (result: JsonRecord | null | undefined) => result?.ok ==
   && result.status === "pending" && result.application_state === "documents_resubmitted"
   && uuidRegex.test(asString(result.attempt_id));
 
-Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
   if (!cors.ok) return json(cors.status, cors.body, cors.headers);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });

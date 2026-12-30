@@ -24,7 +24,7 @@ async function rpc(name: string, input: Record<string, unknown>) {
   return response.json();
 }
 
-Deno.serve(withEdgeResponseContext(async (req: Request) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
   if (req.method !== "POST") return integrityReply(405, "method_not_allowed");
   if (!matchesIntegrityServiceKey(req, serviceKey)) return integrityReply(401, "authentication_required");
   const body = await readIntegrityRequest(req);

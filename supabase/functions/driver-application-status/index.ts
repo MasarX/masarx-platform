@@ -87,7 +87,7 @@ async function readStatusToken(req: Request): Promise<string> {
   return asString(payload?.token) || asString(payload?.status_token);
 }
 
-Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
 
   if (req.method === "OPTIONS") {

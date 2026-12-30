@@ -153,6 +153,12 @@ const isInvalidJwtMessage = (message: string): boolean => {
   );
 };
 
+const isSafePublicFailureMessage = (message: string): boolean => {
+  const normalized = message.trim();
+  if (!normalized || normalized.length > 160 || /[\u0000-\u001F\u007F]/.test(normalized)) return false;
+  return !/(?:exception|stack|traceback|database|postgres|supabase|sqlstate|token|jwt|bearer|password|credential|secret|private|raw|internal error|failed to fetch|cannot read)/i.test(normalized);
+};
+
 const createUserClient = (supabaseUrl: string, token: string) =>
   createClient(supabaseUrl, SUPABASE_ANON_KEY, {
     auth: {
@@ -1657,7 +1663,7 @@ const buildOperationReportPayload = (params: {
   };
 };
 
-Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -2224,9 +2230,11 @@ Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
     }
 
     return studioResponse(status, buildErrorEnvelope({ status, code,
-      // Exception text is for logs and the persisted operation report only.
-      // The public envelope must remain a stable, non-diagnostic contract.
-      message: code === "edge.auth.invalid_token" ? "Invalid authentication token" : "Studio request failed",
+      // Keep explicitly safe domain failures useful while suppressing raw
+      // transport and database diagnostics.
+      message: code === "edge.auth.invalid_token"
+        ? "Invalid authentication token"
+        : isSafePublicFailureMessage(message) ? message : "Studio request failed",
       correlationId, traceId: trace.trace_id ?? null,
       details: getHttpErrorDetails(error, { endpoint }),
     }), policyHeaders, correlationId, trace,

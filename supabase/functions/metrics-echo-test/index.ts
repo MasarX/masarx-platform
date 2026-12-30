@@ -47,4 +47,4 @@ const handler = async (req: Request): Promise<Response> => {
   });
 };
 
-Deno.serve(withEdgeResponseContext(handler));
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(handler));

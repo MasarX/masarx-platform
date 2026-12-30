@@ -57,7 +57,7 @@ const refusal = (code: string | undefined): [number, string] => {
   return [403, "password_reset_forbidden"];
 };
 
-Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const corsPolicy = resolveCorsPolicy(req, {

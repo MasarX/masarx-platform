@@ -6097,7 +6097,7 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
   return new Response(res.body, { status: res.status, headers });
 };
 
-Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsHeaders: Record<string, string> = {};
   let trace: ReturnType<typeof resolveTraceContext> | null = null;
   try {

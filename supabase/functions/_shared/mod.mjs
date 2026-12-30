@@ -456,11 +456,10 @@ export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
     const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
     const envelope = {
       ...source,
-      // Transport identifiers are owned by this boundary. Payload values are untrusted.
-      correlation_id: correlationId,
-      request_id: requestId,
-      trace_id: trace.trace_id || null,
     };
+    // Preserve validated domain identifiers while keeping transport headers
+    // canonical. Invalid or missing payload identifiers fall back to transport.
+    setResponseIdentifiers(envelope, { correlationId, requestId, trace }, { preserveDomainIds: true });
     return new Response(JSON.stringify(envelope), { status, headers: new Headers(headers) });
   };
   const error = (status, code) => json(status, { ok: false, error: { code: safeResponseCode(code, status) } });
@@ -516,11 +515,9 @@ const sanitizeErrorBody = (body, status) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: { code: `http_${status}` } };
   }
-  const source = { ...body };
-  const diagnosticKeys = new Set(["stack", "details", "hint", "raw", "cause", "message"]);
-  for (const key of Object.keys(source)) {
-    if (diagnosticKeys.has(String(key).toLowerCase())) delete source[key];
-  }
+  // Preserve safe, locally-authored messages while recursively removing
+  // diagnostics and unsafe messages from every nested object.
+  const source = sanitizeNestedErrorValue(body);
   if (!source.code) source.ok = false;
   if (typeof source.error === "string") {
     source.error = { code: safeResponseCode(source.error, status) };
@@ -529,7 +526,7 @@ const sanitizeErrorBody = (body, status) => {
     const safeError = { code };
     for (const [key, value] of Object.entries(source.error)) {
       const lowerKey = String(key).toLowerCase();
-      if (["details", "hint", "raw", "stack", "cause", "message"].includes(lowerKey)) continue;
+      if (["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
       safeError[key] = sanitizeNestedErrorValue(value);
     }
     source.error = safeError;
@@ -538,6 +535,15 @@ const sanitizeErrorBody = (body, status) => {
   }
   if (Object.prototype.hasOwnProperty.call(source, "code")) source.code = safeResponseCode(source.code, status);
   if (Array.isArray(source.error)) source.error = { code: `http_${status}` };
+  return source;
+};
+
+const setResponseIdentifiers = (source, edge, { preserveDomainIds = false } = {}) => {
+  const domainCorrelationId = preserveDomainIds ? normalizeUuid(source.correlation_id) : null;
+  const domainRequestId = preserveDomainIds ? normalizeUuid(source.request_id) : null;
+  source.correlation_id = domainCorrelationId || edge.correlationId;
+  source.request_id = domainRequestId || edge.requestId;
+  source.trace_id = edge.trace.trace_id || null;
   return source;
 };
 
@@ -577,6 +583,12 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
   const contentType = response.headers.get("content-type") || "";
   const isJson = /application\/(?:json|problem\+json)/i.test(contentType);
   if (!isJson) {
+    // Textual error bodies are locally-owned ingress failures and must not
+    // expose arbitrary upstream diagnostics. Binary payloads remain byte
+    // stable because they cannot be safely reserialized here.
+    if (response.status >= 400 && /^(?:text\/|application\/(?:xml|html))/i.test(contentType)) {
+      return safeErrorResponse(response.status, edge, "edge.response.invalid_body", headers);
+    }
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 
@@ -586,9 +598,7 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
       const source = sanitizeErrorBody(body, response.status);
       headers.set("x-correlation-id", edge.correlationId);
       headers.set("x-request-id", edge.requestId);
-      source.correlation_id = edge.correlationId;
-      source.request_id = edge.requestId;
-      source.trace_id = edge.trace.trace_id || null;
+      setResponseIdentifiers(source, edge);
       headers.delete("content-length");
       return new Response(JSON.stringify(source), {
         status: response.status,
@@ -597,17 +607,22 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
       });
     }
     if (Array.isArray(body)) {
-      return new Response(JSON.stringify(body), { status: response.status, statusText: response.statusText, headers });
+      // Reuse the original stream so an existing content-length remains true
+      // and array-shaped domain payloads are not rewritten.
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
     if (preserveJsonBody) {
-      return new Response(JSON.stringify(body), { status: response.status, statusText: response.statusText, headers });
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     }
     const source = body && typeof body === "object" ? body : { data: body };
     headers.set("x-correlation-id", edge.correlationId);
     headers.set("x-request-id", edge.requestId);
-    source.correlation_id = edge.correlationId;
-    source.request_id = edge.requestId;
-    source.trace_id = edge.trace.trace_id || null;
+    // A handler that supplied transport headers has already declared these
+    // identifiers as transport-owned. Keep that boundary canonical. Domain
+    // IDs remain available for handlers that returned only a JSON payload.
+    const handlerTransportId = normalizeUuid(response.headers.get("x-correlation-id")) ||
+      normalizeUuid(response.headers.get("x-request-id"));
+    setResponseIdentifiers(source, edge, { preserveDomainIds: !handlerTransportId });
     headers.delete("content-length");
     return new Response(JSON.stringify(source), { status: response.status, statusText: response.statusText, headers });
   } catch {

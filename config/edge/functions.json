@@ -152,7 +152,7 @@
     "api-caller": {"method": "POST", "status": 403, "field": "error.code", "value": "authorization_failed"},
     "outbound-wake": {"excluded": "This relay dispatches work on POST. Other methods only return an empty acknowledgement."},
     "webhook-receiver": {"method": "POST", "status": 401, "field": "error.code", "value": "http_401"},
-    "label-renderer": {"method": "POST", "status": 403, "field": "error.code", "value": "authorization_failed"},
+    "label-renderer": {"method": "POST", "status": 401, "field": "error.code", "value": "authorization_failed"},
     "label-designer-assets": {"method": "POST", "status": 403, "field": "error.code", "value": "auth_required"},
     "organization-profile": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
     "support-case-files": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},

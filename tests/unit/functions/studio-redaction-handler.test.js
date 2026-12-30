@@ -216,7 +216,7 @@ describe('current Studio handler final response boundary', () => {
     expect(response.status).toBe(allowed ? 200 : 400);
     const body = await response.json();
     if (allowed) expect(body.report.status).toBe('succeeded');
-    else expect(body.error).toEqual({ code: 'edge.integration_plugin_studio.failed' });
+    else expect(body.error).toEqual({ code: 'edge.integration_plugin_studio.failed', message: 'Studio request failed' });
     expect(JSON.stringify(body)).not.toContain('sg40-raw');
     expect(rpc.mock.calls.filter(([name]) => name === 'ui_upsert_mapping_artifact_v1')).toHaveLength(1);
     expect(rpc.mock.calls.filter(([name]) => name === 'integration_plugin_redact_projection_v1')).toHaveLength(1);
@@ -247,7 +247,7 @@ describe('current Studio handler final response boundary', () => {
     const { handler, log } = await studio(rpc);
     const response = await handler(request('parse', { source_type: 'token=synthetic-raw' }));
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toEqual({ code: 'edge.integration_plugin_studio.failed' });
+    expect((await response.json()).error).toEqual({ code: 'edge.integration_plugin_studio.failed', message: 'projected-error' });
     expect(JSON.stringify(log.mock.calls)).not.toContain('synthetic-raw');
   });
   test('failed projection returns a constant safe envelope without raw fallback', async () => {
@@ -259,7 +259,7 @@ describe('current Studio handler final response boundary', () => {
     expect(response.status).toBe(500);
     const body = await response.json();
     expect(body.error.code).toBe('edge.integration_plugin_studio.redaction_failed');
-    expect(body.error).toEqual({ code: 'edge.integration_plugin_studio.redaction_failed' });
+    expect(body.error).toEqual({ code: 'edge.integration_plugin_studio.redaction_failed', message: 'Studio response projection failed' });
     expect(JSON.stringify(body)).not.toMatch(/synthetic-raw|synthetic-secret-error/);
     expect(log).toHaveBeenCalledWith('error', 'edge.integration_plugin_studio.redaction_failed', {
       service: 'integration-plugin-studio',

@@ -6,7 +6,7 @@ const anonKey = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
 const serviceKey = readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SECRET_KEY"]) ||
   readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", ["SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY"]);
 
-Deno.serve(withEdgeResponseContext((req: Request) => handleAndroidIntegrityIngress(req, async (token: string) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))((req: Request) => handleAndroidIntegrityIngress(req, async (token: string) => {
   if (!url || !anonKey || !serviceKey) throw new Error("Android integrity service unavailable");
   const headers = { apikey: anonKey, Authorization: `Bearer ${token}` };
   const [user, session] = await Promise.all([

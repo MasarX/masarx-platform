@@ -7,6 +7,7 @@ export declare function toResponseBody(response: Response): Promise<unknown>;
 export declare function redactLogValue(value: unknown, maxDepth?: number): unknown;
 export declare function normalizeUuid(value: unknown): string | null;
 export declare function resolveCorrelationId(req?: Request, fallback?: string): string;
+export declare function markEdgeResponsePassThrough(response: Response): Response;
 export declare function createEdgeResponseContext(
   req: Request,
   options?: { baseHeaders?: HeadersInit },
