@@ -10,10 +10,38 @@ const migrationPath = path.join(
 
 describe("API Gateway DEV-04 idempotency ledger", () => {
   const migration = fs.readFileSync(migrationPath, "utf8");
+  const clientApiKeysMigration = fs.readFileSync(
+    path.join(
+      process.cwd(),
+      "supabase",
+      "migrations",
+      "20261226191000_client_api_keys_v1.sql",
+    ),
+    "utf8",
+  );
+
   const edge = fs.readFileSync(
     path.join(process.cwd(), "supabase", "functions", "api-gateway", "index.ts"),
     "utf8",
   );
+
+  test("replaces the existing gateway signature instead of creating a duplicate", () => {
+    const gatewaySignature = /CREATE(?: OR REPLACE)? FUNCTION public\.client_api_gateway_intake_v1\(([\s\S]*?)\)\s*\nRETURNS/;
+    const normalizeSignature = (source) => source.match(gatewaySignature)?.[1].replace(/\s+/g, " ").trim();
+
+    expect(clientApiKeysMigration).toContain(
+      "CREATE FUNCTION public.client_api_gateway_intake_v1(",
+    );
+    expect(migration).toContain(
+      "CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_v1(",
+    );
+    expect(migration).not.toContain(
+      "CREATE FUNCTION public.client_api_gateway_intake_v1(",
+    );
+    expect(normalizeSignature(clientApiKeysMigration)).toBe(
+      normalizeSignature(migration),
+    );
+  });
 
   test("uses the tenant and API-key scoped composite ledger key", () => {
     expect(migration).toContain("CREATE TABLE public.client_api_idempotency_ledger");

@@ -210,7 +210,7 @@ BEGIN
     'status', v_shipment.status, 'status_updated_at', v_shipment.status_updated_at, 'created_at', v_shipment.created_at)));
 END;
 $function$;
-CREATE FUNCTION public.client_api_gateway_intake_v1(
+CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_v1(
   p_token TEXT,
   p_method TEXT,
   p_path TEXT,
