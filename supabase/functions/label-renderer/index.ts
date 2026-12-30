@@ -56,6 +56,12 @@ import { executeHotpathRpc, hotpathModeEnabled } from "../_shared/db-hotpath.ts"
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 import { AssetCache } from "../_shared/asset-cache.ts";
 
+const LABEL_RPC_TIMEOUT_MS = 10_000;
+const LABEL_STORAGE_TIMEOUT_MS = 15_000;
+const withTimeoutFetch = (timeoutMs: number) =>
+  (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> =>
+    fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });
+
 const logRenderer = (
   level: "warn" | "error",
   event: string,
@@ -461,7 +467,11 @@ if (!SUPABASE_URL || STORAGE_AUTH_CANDIDATES.length === 0) {
   logRenderer("error", "storage_config_missing");
 }
 
-const fetchRendererRpc = createInlineWakeRpcFetch(SUPABASE_URL, "label-renderer");
+const fetchRendererRpc = createInlineWakeRpcFetch(
+  SUPABASE_URL,
+  "label-renderer",
+  withTimeoutFetch(LABEL_RPC_TIMEOUT_MS),
+);
 let supabase = null as ReturnType<typeof createClient> | null;
 if (SUPABASE_URL) {
   if (SUPABASE_ANON_KEY && EDGE_DB_JWT) {
@@ -485,6 +495,7 @@ if (SUPABASE_URL && SUPABASE_SERVICE_OR_EDGE_KEY) {
   serviceSupabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_OR_EDGE_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
+    global: { fetch: withTimeoutFetch(LABEL_RPC_TIMEOUT_MS) },
   });
 }
 
@@ -607,6 +618,7 @@ const callRpcViaPublicRest = async <T>(
           authorization: `Bearer ${candidate.bearer}`,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(LABEL_RPC_TIMEOUT_MS),
       });
       if (!response.ok) {
         lastError = await parseRpcErrorBody(response);
@@ -705,7 +717,11 @@ const storageFetchWithAuthFallback = async (path: string, init: RequestInit): Pr
     headers.set("apikey", candidate.apiKey);
     headers.set("authorization", `Bearer ${candidate.bearer}`);
 
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(url, {
+      ...init,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(LABEL_STORAGE_TIMEOUT_MS),
+    });
     if (response.ok) return response;
 
     const bodyText = await response.text();
@@ -855,7 +871,10 @@ const createUserClient = (token: string) => {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY } },
+    global: {
+      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY },
+      fetch: withTimeoutFetch(LABEL_RPC_TIMEOUT_MS),
+    },
     accessToken: async () => token,
   });
 };
@@ -934,6 +953,7 @@ const emitMetric = async (
           authorization: `Bearer ${candidate.bearer}`,
         },
         body: JSON.stringify(metricRow),
+        signal: AbortSignal.timeout(LABEL_RPC_TIMEOUT_MS),
       });
       if (response.ok) return;
       lastError = await parseRpcErrorBody(response);
@@ -3592,7 +3612,9 @@ const downloadLabelPdfViaSignedUrl = async (
   signedUrl: string,
 ): Promise<Uint8Array | null> => {
   try {
-    const response = await fetch(signedUrl);
+    const response = await fetch(signedUrl, {
+      signal: AbortSignal.timeout(LABEL_STORAGE_TIMEOUT_MS),
+    });
     if (!response.ok) {
       logRenderer("warn", "signed_label_download_failed", { status: response.status });
       return null;

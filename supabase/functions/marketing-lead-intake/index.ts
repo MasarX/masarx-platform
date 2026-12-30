@@ -169,6 +169,7 @@ const invokeRpcWithAuthFallback = async (
         prefer: "tx=commit",
         ...attempt.headers,
       },
+      signal: AbortSignal.timeout(10_000),
       body: JSON.stringify(payload),
     });
     const body = await toResponseBody(response);
