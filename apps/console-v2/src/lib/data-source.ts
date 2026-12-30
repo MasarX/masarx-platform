@@ -6006,6 +6006,74 @@ export interface ListResult<T = ResourceRow> {
   page_size?: number;
 }
 
+export interface NotificationRow {
+  id: string;
+  type: string;
+  title: string;
+  title_ar?: string | null;
+  body?: string | null;
+  body_ar?: string | null;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  created_at: string;
+  tone?: string | null;
+  route_console?: string | null;
+  route_portal?: string | null;
+  read_at?: string | null;
+}
+
+export interface NotificationList {
+  items: NotificationRow[];
+  unread_count: number;
+}
+
+const seedNotificationReads = new Set<string>();
+let seedNotificationReadAllAt: string | null = null;
+
+export async function list_notifications_v1(limit = 50): Promise<NotificationList> {
+  const live = await liveRpc<NotificationList>('list_notifications_v1', { p_args: { limit } });
+  if (live) return live.data ?? { items: [], unread_count: 0 };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC list_notifications_v1');
+  const rows: NotificationRow[] = [];
+  const alerts = ((seed as Record<string, unknown>).ops_alerts ?? []) as Array<Record<string, unknown>>;
+  for (const row of alerts) {
+    const id = `ops_alert:${String(row.id ?? '')}`;
+    const created = String(row.opened_at ?? row.created_at ?? new Date().toISOString());
+    rows.push({ id, type: 'ops_alert', title: String(row.message ?? row.alert_type ?? 'Operations alert'), title_ar: 'تنبيه تشغيلي', body: String(row.message ?? ''), body_ar: String(row.message ?? ''), resource_type: 'ops_alerts', resource_id: String(row.id ?? ''), created_at: created, tone: row.acknowledged_at ? 'good' : 'danger', route_console: `/platform/alerts?focus=${encodeURIComponent(String(row.id ?? ''))}`, route_portal: `/resources/ops_alerts?id=${encodeURIComponent(String(row.id ?? ''))}`, read_at: seedNotificationReads.has(id) || Boolean(seedNotificationReadAllAt && created <= seedNotificationReadAllAt) ? seedNotificationReadAllAt ?? new Date().toISOString() : null });
+  }
+  const maintenance = ((seed as Record<string, unknown>).vehicle_maintenance_windows ?? []) as Array<Record<string, unknown>>;
+  for (const row of maintenance) {
+    const id = `maintenance:${String(row.id ?? '')}`;
+    const created = String(row.planned_start ?? row.window_start_at ?? new Date().toISOString());
+    rows.push({ id, type: 'maintenance', title: String(row.reason ?? row.scheduled_kind ?? 'Vehicle maintenance scheduled'), title_ar: 'صيانة مركبة مجدولة', body: String(row.notes ?? row.status ?? 'Maintenance window scheduled'), body_ar: String(row.notes ?? row.status ?? 'تمت جدولة نافذة صيانة'), resource_type: 'vehicle_maintenance_windows', resource_id: String(row.id ?? ''), created_at: created, tone: 'warn', route_console: `/operate/fleet/vehicles?maintenance=${encodeURIComponent(String(row.id ?? ''))}`, route_portal: `/resources/vehicle_maintenance_windows?id=${encodeURIComponent(String(row.id ?? ''))}`, read_at: seedNotificationReads.has(id) || Boolean(seedNotificationReadAllAt && created <= seedNotificationReadAllAt) ? seedNotificationReadAllAt ?? new Date().toISOString() : null });
+  }
+  const releases = ((seed as Record<string, unknown>).platform_releases ?? []) as Array<Record<string, unknown>>;
+  for (const row of releases) {
+    if (row.status !== 'published' || !row.published_at) continue;
+    const id = `upgrade:${String(row.id ?? '')}`;
+    rows.push({ id, type: 'upgrade', title: String(row.title ?? row.version ?? 'Platform update'), title_ar: String(row.title_ar ?? row.title ?? 'تحديث المنصة'), body: String(row.summary ?? ''), body_ar: String(row.summary_ar ?? row.summary ?? ''), resource_type: 'platform_releases', resource_id: String(row.id ?? ''), created_at: String(row.published_at), tone: 'info', route_console: `/platform/releases?focus=${encodeURIComponent(String(row.id ?? ''))}`, route_portal: `/releases?focus=${encodeURIComponent(String(row.id ?? ''))}`, read_at: seedNotificationReads.has(id) || Boolean(seedNotificationReadAllAt && String(row.published_at) <= seedNotificationReadAllAt) ? seedNotificationReadAllAt ?? new Date().toISOString() : null });
+  }
+  rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const items = rows.slice(0, Math.max(1, Math.min(limit, 100)));
+  return { items, unread_count: items.filter((item) => !item.read_at).length };
+}
+
+export async function mark_notification_read_v1(notificationId: string): Promise<{ ok: boolean; notification_id: string }> {
+  const live = await liveRpc<{ ok: boolean; notification_id: string }>('mark_notification_read_v1', { p_notification_id: notificationId });
+  if (live) return live.data ?? { ok: true, notification_id: notificationId };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC mark_notification_read_v1');
+  seedNotificationReads.add(notificationId);
+  return { ok: true, notification_id: notificationId };
+}
+
+export async function mark_all_notifications_read_v1(): Promise<{ ok: boolean; read_at: string }> {
+  const live = await liveRpc<{ ok: boolean; read_at: string }>('mark_all_notifications_read_v1');
+  if (live) return live.data ?? { ok: true, read_at: new Date().toISOString() };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC mark_all_notifications_read_v1');
+  seedNotificationReadAllAt = new Date().toISOString();
+  return { ok: true, read_at: seedNotificationReadAllAt };
+}
+
 type LiveRpcError = { message?: string };
 type LiveRpcResult<T> = { data: T | null; error: LiveRpcError | null };
 type LiveRpcTarget = {

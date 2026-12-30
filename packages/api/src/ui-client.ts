@@ -1079,6 +1079,14 @@ export function createUiClientFromSupabase(
     listReleases: (page: { limit: number; offset: number }) =>
       rpc<UiReleaseList>("list_releases_v1", { p_args: page }),
     markReleasesSeen: () => rpc<{ ok: boolean; seen_at: string }>("mark_releases_seen_v1"),
+    listNotifications: (limit = 50) =>
+      rpc<import("./index").UiNotificationList>("list_notifications_v1", { p_args: { limit } }),
+    markNotificationRead: (notificationId: string) =>
+      mutationRpc<{ ok: boolean; notification_id: string }>("mark_notification_read_v1", {
+        p_notification_id: notificationId,
+      }),
+    markAllNotificationsRead: () =>
+      mutationRpc<{ ok: boolean; read_at: string }>("mark_all_notifications_read_v1"),
     context: async (app: string) => {
       const [me, navigation] = await Promise.all([
         rpc<UiMe>("ui_me_v1"),

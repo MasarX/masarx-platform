@@ -27,6 +27,11 @@ export interface ListOpts {
 }
 export const ui_list_resource_v1 = <T = Record<string, unknown>>(key: string, opts?: ListOpts): Promise<ListResult<T>> =>
   ds.ui_list_resource_v1(key, opts) as Promise<ListResult<T>>;
+export type NotificationRow = import('./data-source').NotificationRow;
+export type NotificationList = import('./data-source').NotificationList;
+export const list_notifications_v1 = (limit = 50): Promise<NotificationList> => ds.list_notifications_v1(limit);
+export const mark_notification_read_v1 = (notificationId: string) => ds.mark_notification_read_v1(notificationId);
+export const mark_all_notifications_read_v1 = () => ds.mark_all_notifications_read_v1();
 export const ui_list_resource_complete = <T = Record<string, unknown>>(
   key: string,
   opts?: ListOpts,

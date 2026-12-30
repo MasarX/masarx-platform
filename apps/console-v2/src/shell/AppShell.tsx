@@ -8,7 +8,7 @@
 //   console-v2.notifs-pinned — notifications panel pinned state.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useRouter } from '@tanstack/react-router';
-import { useIsFetching } from '@tanstack/react-query';
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Topbar } from './Topbar';
 import { Sidenav, SidenavFlyout } from './Sidenav';
 import { Statusbar } from './Statusbar';
@@ -29,8 +29,7 @@ import { useI18n } from '@/lib/i18n';
 import * as api from '@/lib/api';
 import {
   DEFAULT_NOTIFICATIONS,
-  notificationFromOpsAlert,
-  type OpsAlertNotificationRow,
+  notificationFromUnified,
 } from './notifications';
 import {
   canAccessNavItem,
@@ -40,7 +39,6 @@ import {
   navItemAccessLabel,
   type NavSection,
 } from './navigation';
-import { useResourceList } from '@/lib/queries';
 import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
@@ -150,11 +148,13 @@ export function AppShell({
   const [flyoutPersistent, setFlyoutPersistentState] = useState<boolean>(false);
   const flyoutCloseTimer = useRef<number | null>(null);
   const flyoutPersistentRef = useRef<boolean>(false);
-  const opsAlertsQuery = useResourceList<OpsAlertNotificationRow>(
-    'ops_alerts',
-    { page_size: 8, sort: { key: 'opened_at', dir: 'desc' } },
-    { enabled: isAuthenticated && !isAuthLoading, staleTime: 30_000 },
-  );
+  const queryClient = useQueryClient();
+  const notificationsQuery = useQuery({
+    queryKey: ['console-v2-notifications', identity.user?.id, identity.scope?.tenant?.id],
+    queryFn: () => api.list_notifications_v1(50),
+    enabled: isAuthenticated && !isAuthLoading,
+    staleTime: 30_000,
+  });
 
   useEffect(() => {
     const routeLegacyHash = () => {
@@ -483,13 +483,16 @@ export function AppShell({
   // Reflect pinned states on the DOM element so shell.css cascades resolve.
   // We toggle on .app-shell directly via React data-* props below.
   const notifications = useMemo(
-    () =>
-      opsAlertsQuery.data?.rows?.map((row) =>
-        notificationFromOpsAlert(row, (at) => fmtDateTime(at, NOTIFICATION_TIME)),
-      ) ?? DEFAULT_NOTIFICATIONS,
-    [opsAlertsQuery.data?.rows, fmtDateTime],
+    () => notificationsQuery.data?.items.map((row) => notificationFromUnified(row, (at) => fmtDateTime(at, NOTIFICATION_TIME))) ?? DEFAULT_NOTIFICATIONS,
+    [notificationsQuery.data?.items, fmtDateTime],
   );
-  const hasUnreadNotifs = notifications.some((n) => n.unread);
+  const hasUnreadNotifs = (notificationsQuery.data?.unread_count ?? 0) > 0;
+  const markNotificationRead = useCallback((id: string) => {
+    void api.mark_notification_read_v1(id).then(() => queryClient.invalidateQueries({ queryKey: ['console-v2-notifications'] }));
+  }, [queryClient]);
+  const markAllNotificationsRead = useCallback(() => {
+    void api.mark_all_notifications_read_v1().then(() => queryClient.invalidateQueries({ queryKey: ['console-v2-notifications'] }));
+  }, [queryClient]);
 
   // Only reads with nothing to show yet count: a background refetch or poll of shown data never makes main busy.
   const firstLoads = useIsFetching({ predicate: (query) => query.state.data === undefined });
@@ -589,8 +592,14 @@ export function AppShell({
         open={notifsOpen}
         pinned={notifsPinned}
         notifications={notifications}
+        unreadCount={notificationsQuery.data?.unread_count ?? 0}
         onTogglePin={toggleNotifsPin}
         onClose={closeNotifs}
+        onMarkRead={markNotificationRead}
+        onMarkAllRead={markAllNotificationsRead}
+        onItemPick={(notification) => {
+          if (notification.route) void router.navigate({ to: notification.route as never });
+        }}
       />
 
       <UserMenuDrawer
