@@ -172,7 +172,11 @@ function Reference({
       <pre
         dir="ltr"
         className="mt-3 overflow-auto rounded-lg bg-ui-ink p-3 text-sm text-ui-paper"
-      >{`curl -X ${operation === "create" ? "POST" : "GET"} ${host}${path} -H 'Authorization: Bearer mxk_…'`}</pre>
+      >{t("reference.curl", {
+        method: operation === "create" ? "POST" : "GET",
+        host,
+        path,
+      })}</pre>
       <p className="mt-2 text-sm text-ui-muted">{t("reference.safe")}</p>
     </Card>
   );

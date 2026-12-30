@@ -30,6 +30,8 @@ const messages: CatalogShape<typeof English> = {
     },
     operation: 'العملية',
     curlLabel: 'طلب cURL مُنشأ',
+    curlCreate: `curl -X POST {endpoint}{path} \\\n  -H 'Authorization: Bearer $MASARX_API_KEY' \\\n  -H 'Content-Type: application/json' \\\n  --data '{"reference":"order_123","recipient":{"name":"Example"}}'`,
+    curlRead: `curl -X GET {endpoint}{path} \\\n  -H 'Authorization: Bearer $MASARX_API_KEY'`,
     referenceTitle: 'مرجع API تفاعلي',
     referenceHint: 'اختر عملية لفحص الطريقة والمسار وطلب المثال الآمن.',
     referenceSafeHint: 'تُخفى الأسرار في الأمثلة. استخدم مفتاحًا من جهة الخادم ولا تعرضه في كود المتصفح.',
@@ -53,8 +55,13 @@ const messages: CatalogShape<typeof English> = {
         description: 'تتبّع استقبال API ومعرّفات الارتباط والحالة وتفاصيل الطلب المنقحة.',
       },
       quotas: { title: 'الحصص والاستخدام', description: 'افحص حدود المعدل والتشبع وسياسة المصدر النشطة.' },
+      integrations: {
+        title: 'صحّة التكاملات',
+        description: 'افحص اتصال المزوّدين وحالة التكاملات ضمن نطاق المؤسسة.',
+      },
       rotation: { title: 'تدوير الرموز', description: 'دوّر رموز المصدر عبر سير العمل المدقّق الموجود.' },
     },
+    integrationsDenied: 'ليست لديك صلاحية integrations.read لهذه المؤسسة.',
   },
 };
 export default messages;

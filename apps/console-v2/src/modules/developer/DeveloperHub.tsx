@@ -7,9 +7,10 @@ import { ClientApiKeys } from '@/modules/integrations/ClientApiKeys';
 import { CAP } from '@/lib/capabilities';
 import { useCapability } from '@/lib/identity';
 import { useI18n } from '@/lib/i18n';
+import { fill } from '@/lib/i18n-catalog';
 
 type HubView = 'overview' | 'keys' | 'webhooks' | 'reference' | 'logs' | 'quotas';
-type HubCardId = Exclude<HubView, 'overview'> | 'events' | 'delivery';
+type HubCardId = Exclude<HubView, 'overview'> | 'events' | 'delivery' | 'integrations';
 
 type HubCard = {
   id: HubCardId;
@@ -18,10 +19,12 @@ type HubCard = {
   href?: string;
   capability: string;
   icon: string;
+  deniedHint?: string;
 };
 
 const CARD_CAPABILITIES = [
   CAP.API_GATEWAY_READ,
+  CAP.INTEGRATIONS_READ,
   CAP.WEBHOOKS_READ,
   CAP.INTEGRATION_PLUGINS_READ,
   CAP.OBSERVABILITY_READ,
@@ -62,7 +65,7 @@ function LinkCard({ card, onOpen, allowed }: { card: HubCard; onOpen: () => void
           <Button label={t('developerHub.open')} iconName={card.icon} kind="ghost" onClick={onOpen} />
         )
       ) : (
-        <StateView kind="denied" capability={card.capability} />
+        <StateView kind="denied" capability={card.capability} hint={card.deniedHint} />
       )}
     </article>
   );
@@ -88,7 +91,13 @@ function ApiReference({ sandbox }: { sandbox: boolean }) {
   const sandboxEndpoint = String(import.meta.env.VITE_API_GATEWAY_SANDBOX_BASE_URL ?? '').trim();
   const endpoint =
     (sandbox ? sandboxEndpoint || configuredEndpoint : configuredEndpoint) || '/functions/v1/api-gateway';
-  const curl = `curl -X ${selected.method} ${endpoint}${selected.path} \\\n  -H 'Authorization: Bearer mxk_…' \\\n  -H 'Content-Type: application/json'${selected.body ? ` \\\n  --data '${selected.body.replaceAll("'", "\\'")}'` : ''}`;
+  const curl = fill(
+    t(selected.id === 'createShipment' ? 'developerHub.curlCreate' : 'developerHub.curlRead'),
+    {
+      endpoint,
+      path: selected.path,
+    },
+  );
   return (
     <section
       className="card"
@@ -124,6 +133,7 @@ function ApiReference({ sandbox }: { sandbox: boolean }) {
 export function DeveloperHub() {
   const { t } = useI18n();
   const apiGatewayRead = useCapability(CAP.API_GATEWAY_READ);
+  const integrationsRead = useCapability(CAP.INTEGRATIONS_READ);
   const webhooksRead = useCapability(CAP.WEBHOOKS_READ);
   const pluginsRead = useCapability(CAP.INTEGRATION_PLUGINS_READ);
   const observabilityRead = useCapability(CAP.OBSERVABILITY_READ);
@@ -133,6 +143,15 @@ export function DeveloperHub() {
   const [view, setView] = useState<HubView>('overview');
   const [sandbox, setSandbox] = useState(false);
   const cards: HubCard[] = [
+    {
+      id: 'integrations',
+      title: t('developerHub.cards.integrations.title'),
+      description: t('developerHub.cards.integrations.description'),
+      href: '/integrations/health',
+      capability: CAP.INTEGRATIONS_READ,
+      icon: 'cloud',
+      deniedHint: t('developerHub.integrationsDenied'),
+    },
     {
       id: 'keys',
       title: t('developerHub.cards.keys.title'),
@@ -190,6 +209,7 @@ export function DeveloperHub() {
   ];
   const capabilityState: Record<string, boolean> = {
     [CAP.API_GATEWAY_READ]: apiGatewayRead,
+    [CAP.INTEGRATIONS_READ]: integrationsRead,
     [CAP.WEBHOOKS_READ]: webhooksRead,
     [CAP.INTEGRATION_PLUGINS_READ]: pluginsRead,
     [CAP.OBSERVABILITY_READ]: observabilityRead,

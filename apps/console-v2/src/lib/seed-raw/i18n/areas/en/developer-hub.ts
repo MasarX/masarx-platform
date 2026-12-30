@@ -28,6 +28,8 @@ const messages = {
     },
     operation: 'Operation',
     curlLabel: 'Generated cURL request',
+    curlCreate: `curl -X POST {endpoint}{path} \\\n  -H 'Authorization: Bearer $MASARX_API_KEY' \\\n  -H 'Content-Type: application/json' \\\n  --data '{"reference":"order_123","recipient":{"name":"Example"}}'`,
+    curlRead: `curl -X GET {endpoint}{path} \\\n  -H 'Authorization: Bearer $MASARX_API_KEY'`,
     referenceTitle: 'Interactive API reference',
     referenceHint: 'Select an operation to inspect the method, path and safe example request.',
     referenceSafeHint:
@@ -61,11 +63,16 @@ const messages = {
         title: 'Quotas and usage',
         description: 'Inspect rate limits, saturation and the active source policy.',
       },
+      integrations: {
+        title: 'Integration health',
+        description: 'Inspect provider connectivity and tenant-scoped integration status.',
+      },
       rotation: {
         title: 'Token rotation',
         description: 'Rotate source tokens through the existing audited workflow.',
       },
     },
+    integrationsDenied: 'You do not have integrations.read access for this organization.',
   },
 };
 export default messages;

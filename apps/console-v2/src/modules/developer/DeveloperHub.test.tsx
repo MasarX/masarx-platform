@@ -11,9 +11,15 @@ describe('DeveloperHub', () => {
     expect(screen.getByTestId('developer-hub')).toBeInTheDocument();
     expect(screen.getByTestId('developer-card-keys')).toHaveTextContent('Available');
     expect(screen.getByTestId('developer-card-events')).toHaveTextContent('Restricted');
+    expect(screen.getByTestId('developer-card-integrations')).toHaveTextContent('Restricted');
+    expect(screen.getByTestId('developer-card-integrations')).toHaveTextContent(
+      'You do not have integrations.read access for this organization.',
+    );
     await user.click(screen.getByRole('button', { name: 'API reference' }));
     expect(screen.getByTestId('developer-api-reference')).toBeInTheDocument();
     expect(screen.getByLabelText('Generated cURL request')).toHaveTextContent('/api/v1/shipments');
+    expect(screen.getByLabelText('Generated cURL request')).toHaveTextContent('$MASARX_API_KEY');
+    expect(screen.getByLabelText('Generated cURL request')).not.toHaveTextContent('mxk_');
   });
 
   it('fails closed for a role without developer capabilities', () => {

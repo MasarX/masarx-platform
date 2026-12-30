@@ -30,12 +30,14 @@ DECLARE
     'capability', 'api_gateway.read',
     'capabilities', jsonb_build_array(
       'api_gateway.read',
+      'integrations.read',
       'webhooks.read',
       'integration_plugins.read',
       'observability.read'
     ),
     'capability_any', jsonb_build_array(
       'api_gateway.read',
+      'integrations.read',
       'webhooks.read',
       'integration_plugins.read',
       'observability.read'
