@@ -1,0 +1,22 @@
+const fs = require('fs');
+const path = require('path');
+
+const migrationPath = path.join(
+  process.cwd(),
+  'supabase/migrations/20261229150004_aud_07_audit_retention_delivery_v1.sql',
+);
+const sql = fs.readFileSync(migrationPath, 'utf8');
+
+test('AUD-07 migration is append-only, policy-driven, and bounded', () => {
+  expect(sql.startsWith('BEGIN;')).toBe(true);
+  expect(sql.trimEnd().endsWith('COMMIT;')).toBe(true);
+  expect(sql).toMatch(/CREATE TABLE public\.audit_retention_policies/);
+  expect(sql).toMatch(/CREATE TABLE public\.audit_delivery_outbox/);
+  expect(sql).toMatch(/CREATE TABLE public\.audit_delivery_attempts/);
+  expect(sql).toMatch(/UNIQUE \(idempotency_key\)/);
+  expect(sql).toMatch(/FOR UPDATE SKIP LOCKED/);
+  expect(sql).toMatch(/LEAST\(3600/);
+  expect(sql).toMatch(/awaiting_signature/);
+  expect(sql).toMatch(/حالة تسليم سجل التدقيق/);
+  expect(sql).not.toMatch(/INTERVAL\s+'90 days'/i);
+});
