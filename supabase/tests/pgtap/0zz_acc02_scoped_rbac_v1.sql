@@ -1,7 +1,7 @@
 -- ACC-01 part 2 / ACC-02: hierarchical scope and canonical scoped RBAC.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(17);
+SELECT plan(20);
 
 SELECT ok(to_regclass('public.rbac_scoped_assignments_v1') IS NOT NULL,
           'canonical scoped RBAC projection exists');
@@ -29,6 +29,7 @@ DECLARE
   v_user_node UUID := '8a7b1c0d-4400-4440-8440-000000000008';
   v_other_org UUID := '8a7b1c0d-4400-4440-8440-000000000010';
   v_other_node UUID := '8a7b1c0d-4400-4440-8440-000000000011';
+  v_org_role UUID := '8a7b1c0d-4400-4440-8440-000000000012';
   v_branch UUID := '8a7b1c0d-4400-4440-8440-000000000009';
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
@@ -63,6 +64,9 @@ BEGIN
   INSERT INTO public.rbac_roles (id, organization_id, key, name)
   VALUES (v_role, v_org, 'acc02_scoped_operator', 'ACC02 Scoped Operator')
   ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.rbac_roles (id, organization_id, key, name)
+  VALUES (v_org_role, v_org, 'acc02_org_operator', 'ACC02 Organization Operator')
+  ON CONFLICT (id) DO NOTHING;
   SELECT lv.id INTO v_permission
     FROM public.lookup_values lv
     JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
@@ -70,9 +74,12 @@ BEGIN
    LIMIT 1;
   IF v_permission IS NULL THEN RAISE EXCEPTION 'shipments.read seed is required'; END IF;
   INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
-  VALUES (v_org, v_role, v_permission) ON CONFLICT DO NOTHING;
+  VALUES (v_org, v_role, v_permission), (v_org, v_org_role, v_permission)
+  ON CONFLICT DO NOTHING;
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, scope_node_id)
   VALUES (v_org, v_user, v_role, v_region_node) ON CONFLICT DO NOTHING;
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, scope_node_id)
+  VALUES (v_org, v_user, v_org_role, NULL) ON CONFLICT DO NOTHING;
 
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key)
   VALUES (v_branch, v_user, 'acc02_scoped_operator') ON CONFLICT DO NOTHING;
@@ -92,6 +99,12 @@ SELECT ok(public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-
           'ancestor-scoped RBAC grants permission to a descendant branch');
 SELECT ok(public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000007'::uuid),
           'canonical role-key projection includes branch_memberships.role_key');
+SELECT ok(public.user_has_scoped_role_v1('acc02_org_operator', '8a7b1c0d-4400-4440-8440-000000000005'::uuid),
+          'same-tenant organization-wide assignment applies at the organization scope');
+SELECT ok(NOT public.user_has_scoped_role_v1('acc02_org_operator', NULL),
+          'a NULL requested scope is denied instead of inheriting an organization-wide role');
+SELECT ok(NOT public.user_has_scoped_role_v1('acc02_org_operator', '8a7b1c0d-4400-4440-8440-000000000011'::uuid),
+          'an organization-wide role cannot cross the requested tenant boundary');
 SELECT ok(NOT public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000005'::uuid),
           'scope checks fail closed for an org node without an org-scoped assignment');
 RESET ROLE;
