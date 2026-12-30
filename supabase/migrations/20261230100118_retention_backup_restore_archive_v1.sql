@@ -30,11 +30,22 @@ CREATE TABLE IF NOT EXISTS public.retention_restore_sessions (
   replayed_at TIMESTAMPTZ,
   CHECK (isolated AND outbound_disabled)
 );
+CREATE TABLE IF NOT EXISTS public.retention_restore_replays (
+  restore_id UUID NOT NULL REFERENCES public.retention_restore_sessions(restore_id) ON DELETE CASCADE,
+  erasure_id UUID NOT NULL REFERENCES public.retention_erasure_replay(id) ON DELETE RESTRICT,
+  relation_name TEXT NOT NULL,
+  record_id UUID NOT NULL,
+  rows_deleted INTEGER NOT NULL CHECK (rows_deleted BETWEEN 0 AND 1),
+  replayed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (restore_id, erasure_id)
+);
+CREATE INDEX IF NOT EXISTS retention_restore_replays_record_idx
+  ON public.retention_restore_replays (relation_name, record_id, replayed_at);
 
 DO $security$
 DECLARE v_table TEXT;
 BEGIN
-  FOREACH v_table IN ARRAY ARRAY['retention_backup_expiry','retention_restore_sessions'] LOOP
+  FOREACH v_table IN ARRAY ARRAY['retention_backup_expiry','retention_restore_sessions','retention_restore_replays'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', v_table);
     EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated', v_table);
     EXECUTE format('GRANT ALL ON TABLE public.%I TO service_role', v_table);
@@ -201,14 +212,25 @@ BEGIN
   FOR v_event IN
     SELECT e.* FROM public.retention_erasure_replay e
     WHERE e.erased_at > v_restore.snapshot_created_at
+      AND NOT EXISTS (
+        SELECT 1 FROM public.retention_restore_replays rr
+        WHERE rr.restore_id = p_restore_id AND rr.erasure_id = e.id
+      )
     ORDER BY e.erased_at, e.id
   LOOP
     v_seen := v_seen + 1;
+    v_row_deleted := 0;
     IF to_regclass(v_event.relation_name) IS NOT NULL THEN
       EXECUTE format('DELETE FROM %s WHERE id = $1', to_regclass(v_event.relation_name)) USING v_event.record_id;
       GET DIAGNOSTICS v_row_deleted = ROW_COUNT;
       v_deleted := v_deleted + COALESCE(v_row_deleted, 0);
     END IF;
+    INSERT INTO public.retention_restore_replays(
+      restore_id, erasure_id, relation_name, record_id, rows_deleted, replayed_at
+    ) VALUES (
+      p_restore_id, v_event.id, v_event.relation_name, v_event.record_id,
+      LEAST(COALESCE(v_row_deleted, 0), 1), COALESCE(p_now, now())
+    );
     UPDATE public.retention_erasure_replay SET replayed_at = COALESCE(p_now, now()) WHERE id = v_event.id;
   END LOOP;
   UPDATE public.retention_restore_sessions SET replayed_at = COALESCE(p_now, now()) WHERE restore_id = p_restore_id;
@@ -230,6 +252,7 @@ AS $function$
 DECLARE
   v_id UUID := gen_random_uuid();
   v_restore UUID;
+  v_erasure UUID;
   v_result JSONB;
 BEGIN
   CREATE TEMP TABLE retention_restore_fixture (id UUID PRIMARY KEY, organization_id UUID, marker TEXT) ON COMMIT DROP;
@@ -237,14 +260,24 @@ BEGIN
   v_restore := public.start_retention_restore_v1(now() - INTERVAL '1 hour');
   INSERT INTO public.retention_erasure_replay(relation_name, record_id, erased_at)
   VALUES ('pg_temp.retention_restore_fixture', v_id, now())
-  ON CONFLICT (relation_name, record_id) DO UPDATE SET erased_at = EXCLUDED.erased_at, replayed_at = NULL;
+  ON CONFLICT (relation_name, record_id) DO UPDATE SET erased_at = EXCLUDED.erased_at, replayed_at = NULL
+  RETURNING id INTO v_erasure;
   v_result := public.replay_erasure_after_restore_v1(v_restore, now());
+  IF NOT EXISTS (
+    SELECT 1 FROM public.retention_restore_replays rr
+    WHERE rr.restore_id = v_restore AND rr.erasure_id = v_erasure
+      AND rr.relation_name = 'pg_temp.retention_restore_fixture' AND rr.record_id = v_id
+      AND rr.rows_deleted = 1
+  ) THEN
+    RAISE EXCEPTION 'Synthetic restore replay metadata was not persisted' USING ERRCODE = 'XX001';
+  END IF;
   IF EXISTS (SELECT 1 FROM retention_restore_fixture WHERE id = v_id) THEN
     RAISE EXCEPTION 'Synthetic restore replay resurrected erased tenant data' USING ERRCODE = 'XX001';
   END IF;
+  DELETE FROM public.retention_restore_replays WHERE restore_id = v_restore;
   DELETE FROM public.retention_erasure_replay WHERE relation_name = 'pg_temp.retention_restore_fixture' AND record_id = v_id;
   DELETE FROM public.retention_restore_sessions WHERE restore_id = v_restore;
-  RETURN v_result || jsonb_build_object('proof', 'synthetic_restore_erasure_replay');
+  RETURN v_result || jsonb_build_object('proof', 'synthetic_restore_erasure_replay', 'durable_replay_metadata', TRUE);
 END;
 $function$;
 

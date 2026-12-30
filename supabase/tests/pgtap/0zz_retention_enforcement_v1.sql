@@ -1,11 +1,12 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(28);
+SELECT plan(29);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
 SELECT has_table('public', 'retention_backup_expiry', 'backup expiry metadata exists');
+SELECT has_table('public', 'retention_restore_replays', 'durable restore replay metadata exists');
 SELECT has_function('public', 'run_retention_enforcement_v1', ARRAY['integer','timestamp with time zone'], 'retention worker exists');
 SELECT has_function('public', 'expire_backup_metadata_v1', ARRAY['integer','timestamp with time zone'], 'backup expiry worker exists');
 SELECT has_function('public', 'expire_archive_partitions_v1', ARRAY['timestamp with time zone'], 'archive expiry worker exists');
@@ -105,7 +106,10 @@ UPDATE public.retention_legal_holds SET released_at = now() WHERE relation_name 
 SELECT is((SELECT count(*) FROM public.expire_archive_partitions_v1('2026-12-17T12:00:00Z') WHERE partition_name = 'retention_hold_fixture' AND dropped), 1::bigint,
   'archive partition expires after its hold is released');
 
-SELECT ok((public.prove_retention_restore_replay_v1()->>'proof') = 'synthetic_restore_erasure_replay',
+SELECT ok(
+  (SELECT proof->>'proof' = 'synthetic_restore_erasure_replay'
+      AND proof->>'durable_replay_metadata' = 'true'
+   FROM (SELECT public.prove_retention_restore_replay_v1() AS proof) synthetic),
   'synthetic restore replay proves erased tenant rows cannot resurrect');
 SELECT ok((SELECT count(*) = 0 FROM public.retention_legal_holds WHERE released_at IS NULL AND relation_name = 'public.marketing_demo_requests'),
   'released legal hold is no longer active');

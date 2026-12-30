@@ -218,7 +218,7 @@ BEGIN
     END;
     v_query := format($sql$
       WITH doomed AS (
-        SELECT t.ctid, t.id
+        SELECT t.tableoid, t.ctid, t.id
         FROM %1$s t
         WHERE t.%2$I <= $1 - make_interval(days => $4)
           AND (%3$s)
@@ -230,7 +230,7 @@ BEGIN
         FOR UPDATE SKIP LOCKED
       )
       DELETE FROM %1$s t USING doomed d
-      WHERE t.ctid = d.ctid
+      WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
       RETURNING t.id, NULLIF(to_jsonb(t)->>'organization_id', '')::uuid AS organization_id
     $sql$, v_rule.relation_name, v_rule.timestamp_column, v_state);
     FOR v_deleted_row IN EXECUTE v_query
