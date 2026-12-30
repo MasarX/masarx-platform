@@ -100,6 +100,72 @@ describe("registry-wide Edge response contract", () => {
     expect(observed.requestId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  test("runs handlers when the inbound Request headers are immutable", async () => {
+    const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const traceId = requestId.replaceAll("-", "");
+    const incomingTraceparent = `00-${traceId}-00f067aa0ba902b7-01`;
+    const request = new Request("https://edge.example.test/context", {
+      method: "POST",
+      body: JSON.stringify({ shipment_id: "synthetic" }),
+      headers: {
+        "content-type": "application/json",
+        "x-request-id": requestId,
+        traceparent: incomingTraceparent,
+      },
+    });
+    const immutableHeaders = new Headers(request.headers);
+    Object.defineProperty(immutableHeaders, "set", {
+      value: () => { throw new TypeError("immutable request headers"); },
+    });
+    Object.defineProperty(request, "headers", { value: immutableHeaders, configurable: true });
+
+    let observed;
+    const handler = shared.withEdgeResponseContext(async (req) => {
+      const cloned = req.clone();
+      const textClone = req.clone();
+      const arrayBufferClone = req.clone();
+      observed = {
+        body: req.body,
+        method: req.method,
+        url: req.url,
+        payload: await req.json(),
+        clonedPayload: await cloned.json(),
+        textPayload: await textClone.text(),
+        arrayBufferBytes: [...new Uint8Array(await arrayBufferClone.arrayBuffer())],
+        correlation: req.headers.get("x-correlation-id"),
+        traceparent: req.headers.get("traceparent"),
+      };
+      return new Response(JSON.stringify({ ok: true, observed: { shipment_id: observed.payload.shipment_id } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const response = await handler(request);
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(observed).toMatchObject({
+      method: "POST",
+      url: "https://edge.example.test/context",
+      payload: { shipment_id: "synthetic" },
+      clonedPayload: { shipment_id: "synthetic" },
+      textPayload: JSON.stringify({ shipment_id: "synthetic" }),
+      arrayBufferBytes: expect.any(Array),
+      correlation: requestId,
+    });
+    expect(observed.arrayBufferBytes.length).toBeGreaterThan(0);
+    expect(observed.traceparent).toMatch(new RegExp(`^00-${traceId}-[0-9a-f]{16}-01$`));
+    expect(observed.body).toBeTruthy();
+    expect(response.headers.get("x-correlation-id")).toBe(requestId);
+    expect(response.headers.get("traceparent")).toBe(observed.traceparent);
+    expect(body).toMatchObject({
+      ok: true,
+      observed: { shipment_id: "synthetic" },
+      correlation_id: requestId,
+      request_id: requestId,
+    });
+  });
+
   test("passes through binary upstream errors and preserves transport headers", async () => {
     const request = new Request("https://edge.example.test");
     const handler = shared.withEdgeResponseContext(async () => new Response(new Uint8Array([1, 2, 3]), {
@@ -142,9 +208,9 @@ describe("registry-wide Edge response contract", () => {
     await expect(response.json()).resolves.toMatchObject({ message: "provider detail" });
   });
 
-  test("fails closed when request reconstruction cannot inject canonical headers", async () => {
+  test("fails closed when a request has no headers", async () => {
     const handler = shared.withEdgeResponseContext(async () => { throw new Error("must not run"); });
-    const response = await handler({ headers: { get: () => "" } });
+    const response = await handler({});
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toMatchObject({ ok: false, error: { code: "request_context_failed" } });
   });
