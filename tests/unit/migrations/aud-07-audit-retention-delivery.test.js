@@ -15,6 +15,9 @@ test('AUD-07 migration is append-only, policy-driven, and bounded', () => {
   expect(sql).toMatch(/CREATE TABLE public\.audit_delivery_attempts/);
   expect(sql).toMatch(/UNIQUE \(idempotency_key\)/);
   expect(sql).toMatch(/FOR UPDATE SKIP LOCKED/);
+  expect(sql).toMatch(/lease_token = gen_random_uuid\(\)/);
+  expect(sql).toMatch(/lease_token = p_lease_token/);
+  expect(sql).toMatch(/A delivery lease token is required/);
   expect(sql).toMatch(/LEAST\(3600/);
   expect(sql).toMatch(/awaiting_signature/);
   expect(sql).toMatch(/حالة تسليم سجل التدقيق/);

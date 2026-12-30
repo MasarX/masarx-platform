@@ -86,6 +86,7 @@ CREATE TABLE public.audit_delivery_outbox (
   attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
   next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   leased_until TIMESTAMPTZ,
+  lease_token UUID,
   last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   delivered_at TIMESTAMPTZ,
@@ -341,7 +342,7 @@ GRANT EXECUTE ON FUNCTION public.sign_audit_delivery_v1(UUID, TEXT) TO service_r
 
 CREATE OR REPLACE FUNCTION public.claim_audit_delivery_v1(p_limit INTEGER DEFAULT 100, p_lease_seconds INTEGER DEFAULT 60)
 RETURNS TABLE(id UUID, organization_id UUID, destination_id UUID, endpoint_url TEXT, kind TEXT,
-  idempotency_key TEXT, payload JSONB, signature TEXT, timeout_ms INTEGER)
+  idempotency_key TEXT, payload JSONB, signature TEXT, timeout_ms INTEGER, lease_token UUID)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 BEGIN
@@ -355,46 +356,65 @@ BEGIN
        OR (o.status = 'in_flight' AND o.leased_until < now())
     ORDER BY o.next_attempt_at, o.created_at LIMIT p_limit FOR UPDATE SKIP LOCKED
   ), leased AS (
-    UPDATE public.audit_delivery_outbox o SET status = 'in_flight', leased_until = now() + make_interval(secs => p_lease_seconds)
+    UPDATE public.audit_delivery_outbox o SET status = 'in_flight', lease_token = gen_random_uuid(),
+      leased_until = now() + make_interval(secs => p_lease_seconds)
     FROM picked p WHERE o.id = p.id RETURNING o.*
   )
   SELECT l.id, l.organization_id, l.destination_id, d.endpoint_url, d.kind, l.idempotency_key,
-    l.payload, l.signature, d.timeout_ms FROM leased l JOIN public.audit_delivery_destinations d ON d.id = l.destination_id;
+    l.payload, l.signature, d.timeout_ms, l.lease_token FROM leased l JOIN public.audit_delivery_destinations d ON d.id = l.destination_id;
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.claim_audit_delivery_v1(INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_audit_delivery_v1(INTEGER, INTEGER) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.record_audit_delivery_attempt_v1(
-  p_outbox_id UUID, p_status TEXT, p_response_code INTEGER DEFAULT NULL, p_error_code TEXT DEFAULT NULL,
-  p_error_detail TEXT DEFAULT NULL
+  p_outbox_id UUID, p_lease_token UUID, p_status TEXT, p_response_code INTEGER DEFAULT NULL,
+  p_error_code TEXT DEFAULT NULL, p_error_detail TEXT DEFAULT NULL
 ) RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE v_o public.audit_delivery_outbox; v_attempt INTEGER; v_max INTEGER; v_base INTEGER; v_next TEXT;
 BEGIN
-  IF p_status NOT IN ('succeeded', 'retryable', 'dead') THEN RAISE EXCEPTION 'Invalid delivery result' USING ERRCODE = '22023'; END IF;
+  IF p_lease_token IS NULL OR p_status NOT IN ('succeeded', 'retryable', 'dead') THEN
+    RAISE EXCEPTION 'A valid delivery lease token and result are required' USING ERRCODE = '22023';
+  END IF;
   SELECT o, d.max_attempts, d.retry_base_seconds INTO v_o, v_max, v_base
     FROM public.audit_delivery_outbox o JOIN public.audit_delivery_destinations d ON d.id = o.destination_id
-    WHERE o.id = p_outbox_id FOR UPDATE;
-  IF NOT FOUND OR v_o.status <> 'in_flight' THEN RAISE EXCEPTION 'Outbox row is not leased' USING ERRCODE = '42501'; END IF;
+    WHERE o.id = p_outbox_id AND o.lease_token = p_lease_token AND o.status = 'in_flight' FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Outbox lease is missing or stale' USING ERRCODE = '42501'; END IF;
   v_attempt := v_o.attempt_count + 1;
   INSERT INTO public.audit_delivery_attempts(outbox_id, attempt_no, status, response_code, error_code, error_detail)
   VALUES (p_outbox_id, v_attempt, p_status, p_response_code, left(p_error_code, 100), left(p_error_detail, 1000));
   IF p_status = 'succeeded' THEN
     v_next := 'succeeded';
     UPDATE public.audit_delivery_outbox SET status = v_next, attempt_count = v_attempt, leased_until = NULL,
-      delivered_at = now(), last_error = NULL WHERE id = p_outbox_id;
+      lease_token = NULL, delivered_at = now(), last_error = NULL WHERE id = p_outbox_id AND lease_token = p_lease_token;
   ELSIF p_status = 'dead' OR v_attempt >= v_max THEN
     v_next := 'dead';
     UPDATE public.audit_delivery_outbox SET status = v_next, attempt_count = v_attempt, leased_until = NULL,
-      last_error = left(COALESCE(p_error_code, p_error_detail, 'delivery failed'), 1000) WHERE id = p_outbox_id;
+      lease_token = NULL, last_error = left(COALESCE(p_error_code, p_error_detail, 'delivery failed'), 1000)
+      WHERE id = p_outbox_id AND lease_token = p_lease_token;
   ELSE
     v_next := 'pending';
     UPDATE public.audit_delivery_outbox SET status = v_next, attempt_count = v_attempt, leased_until = NULL,
-      next_attempt_at = now() + make_interval(secs => LEAST(3600, v_base * (2 ^ LEAST(v_attempt - 1, 10)))),
-      last_error = left(COALESCE(p_error_code, p_error_detail, 'delivery retryable failure'), 1000) WHERE id = p_outbox_id;
+      lease_token = NULL, next_attempt_at = now() + make_interval(secs => LEAST(3600, v_base * (2 ^ LEAST(v_attempt - 1, 10)))),
+      last_error = left(COALESCE(p_error_code, p_error_detail, 'delivery retryable failure'), 1000)
+      WHERE id = p_outbox_id AND lease_token = p_lease_token;
   END IF;
   RETURN v_next;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.record_audit_delivery_attempt_v1(UUID, UUID, TEXT, INTEGER, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_audit_delivery_attempt_v1(UUID, UUID, TEXT, INTEGER, TEXT, TEXT) TO service_role;
+
+-- Preserve the old callable name as a fail-closed compatibility surface. A completion without
+-- the claim token must never be able to mutate a row reclaimed by another worker.
+CREATE OR REPLACE FUNCTION public.record_audit_delivery_attempt_v1(
+  p_outbox_id UUID, p_status TEXT, p_response_code INTEGER DEFAULT NULL, p_error_code TEXT DEFAULT NULL,
+  p_error_detail TEXT DEFAULT NULL
+) RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+BEGIN
+  RAISE EXCEPTION 'A delivery lease token is required to complete an outbox attempt' USING ERRCODE = '42501';
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.record_audit_delivery_attempt_v1(UUID, TEXT, INTEGER, TEXT, TEXT) FROM PUBLIC, anon, authenticated;

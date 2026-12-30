@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(29);
+SELECT plan(34);
 
 SELECT has_table('public', 'audit_retention_policies', 'tenant retention policy table exists');
 SELECT has_table('public', 'audit_legal_holds', 'legal holds table exists');
@@ -10,7 +10,8 @@ SELECT has_table('public', 'audit_delivery_attempts', 'delivery monitoring table
 SELECT has_function('public', 'audit_retention_policy_v1', ARRAY['uuid'], 'policy resolver exists');
 SELECT has_function('public', 'purge_audit_events_v1', ARRAY[]::text[], 'audit purge exists');
 SELECT has_function('public', 'claim_audit_delivery_v1', ARRAY['integer', 'integer'], 'bounded claim function exists');
-SELECT has_function('public', 'record_audit_delivery_attempt_v1', ARRAY['uuid', 'text', 'integer', 'text', 'text'], 'attempt recorder exists');
+SELECT has_function('public', 'record_audit_delivery_attempt_v1', ARRAY['uuid', 'uuid', 'text', 'integer', 'text', 'text'], 'token-bound attempt recorder exists');
+SELECT has_function('public', 'record_audit_delivery_attempt_v1', ARRAY['uuid', 'text', 'integer', 'text', 'text'], 'tokenless compatibility function exists');
 SELECT has_function('public', 'ui_audit_delivery_health_v1', ARRAY['uuid'], 'delivery health readback exists');
 
 SELECT is((SELECT retention_days FROM public.audit_retention_policy_v1(NULL)), 90,
@@ -37,7 +38,9 @@ SELECT ok((SELECT COALESCE(bool_or(pg_get_constraintdef(oid) LIKE '%awaiting_sig
   'outbox requires signature before pending state');
 SELECT ok(position('FOR UPDATE SKIP LOCKED' IN pg_get_functiondef('public.claim_audit_delivery_v1(integer,integer)'::regprocedure)) > 0,
   'delivery claim uses a concurrent-safe lease');
-SELECT ok(position('LEAST(3600' IN pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,text,integer,text,text)'::regprocedure)) > 0,
+SELECT ok(position('gen_random_uuid' IN pg_get_functiondef('public.claim_audit_delivery_v1(integer,integer)'::regprocedure)) > 0,
+  'delivery claim issues an unguessable lease token');
+SELECT ok(position('LEAST(3600' IN pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,uuid,text,integer,text,text)'::regprocedure)) > 0,
   'retry delay is bounded');
 SELECT ok(position('audit_retention_policy_evidence' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0,
   'purge records policy evidence');
@@ -51,8 +54,16 @@ SELECT ok(position('Audit delivery health' IN pg_get_functiondef('public.ui_audi
   'operator readback includes English copy');
 SELECT ok(position('signing_secret_ref' IN pg_get_functiondef('public.create_audit_delivery_destination_v1(uuid,text,text,text,integer,integer,integer)'::regprocedure)) > 0,
   'destination setup stores only an external signing secret reference');
-SELECT ok(position('max_attempts' IN pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,text,integer,text,text)'::regprocedure)) > 0,
+SELECT ok(position('max_attempts' IN pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,uuid,text,integer,text,text)'::regprocedure)) > 0,
   'retry exhaustion is bounded by destination policy');
+SELECT ok(position('lease_token = p_lease_token' IN pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,uuid,text,integer,text,text)'::regprocedure)) > 0,
+  'completion is fenced to the current lease token');
+SELECT throws_ok(
+  $$SELECT public.record_audit_delivery_attempt_v1(gen_random_uuid(), 'succeeded')$$,
+  '42501', 'A delivery lease token is required to complete an outbox attempt',
+  'tokenless completion is rejected');
+SELECT ok(position('lease token is required' IN lower(pg_get_functiondef('public.record_audit_delivery_attempt_v1(uuid,text,integer,text,text)'::regprocedure))) > 0,
+  'tokenless completion fails closed');
 SELECT ok((SELECT pg_get_constraintdef(oid) LIKE '%retention_days >= 1%' FROM pg_constraint
   WHERE conrelid = 'public.audit_retention_policies'::regclass AND conname = 'audit_retention_policies_retention_days_check'),
   'retention policy validates a positive bounded period');
