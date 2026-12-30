@@ -8,6 +8,13 @@ const migration = fs.readFileSync(
   ),
   "utf8",
 );
+const edgeAdapter = fs.readFileSync(
+  path.resolve(
+    __dirname,
+    "../../../supabase/functions/_shared/payment-adapter.ts",
+  ),
+  "utf8",
+);
 const webhook = fs.readFileSync(
   path.resolve(
     __dirname,
@@ -46,6 +53,11 @@ describe("BILL-07 payment adapter migration contracts", () => {
     expect(migration).toContain("v_supplied_event_id <> v_payload_event_id");
     expect(migration).toContain(
       "COALESCE(p_payload->>'checkout_token', '') = ''",
+    );
+    expect(webhook).toContain('from "./_shared/payment-adapter.ts";');
+    expect(webhook).not.toContain("packages/billing/payment-adapter");
+    expect(edgeAdapter).toContain(
+      "export async function verifyWebhookSignature(",
     );
     expect(webhook).toContain("const payloadEventId =");
     expect(webhook).toContain("eventHeader && eventHeader !== payloadEventId");

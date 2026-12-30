@@ -1,4 +1,4 @@
-import { verifyWebhookSignature } from "../../../packages/billing/payment-adapter.ts";
+import { verifyWebhookSignature } from "./_shared/payment-adapter.ts";
 
 type JsonRecord = Record<string, unknown>;
 const SUPABASE_URL =
