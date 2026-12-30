@@ -837,6 +837,16 @@ export const scope_type_registry = [
     settings_write_requires_platform_user: true,
     ladder_rank: 40,
   },
+  {
+    id: 'scope_user',
+    scope_type: 'user',
+    description: 'Individual user scope',
+    entity_table: 'users',
+    id_column: 'id',
+    is_enabled: true,
+    settings_write_requires_platform_user: false,
+    ladder_rank: 50,
+  },
 ];
 
 // Compose scope tree for a sample tenant

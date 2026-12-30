@@ -1931,6 +1931,13 @@ export function useUpdateFeatureFlag() {
     onSuccess: () => refreshFeatureFlagReadModels(qc),
   });
 }
+export function useSetFeatureFlagOverride() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: Record<string, unknown>) => api.set_feature_flag_override_v1(args),
+    onSuccess: () => refreshFeatureFlagReadModels(qc),
+  });
+}
 export function useEngageKillSwitch() {
   const qc = useQueryClient();
   return useMutation({

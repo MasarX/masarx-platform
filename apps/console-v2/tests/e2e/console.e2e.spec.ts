@@ -616,6 +616,16 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
   await expectToastWithRpc(page, 'Rollout saved');
 });
 
+test('Story 06b · Feature flag — user override editor exposes expiry and reason', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Feature flags/i, '/platform/feature-flags');
+  await page.getByRole('cell', { name: /unified_dispatch_v2/ }).click();
+  const editor = page.getByRole('dialog', { name: 'Unified dispatch v2', exact: true });
+  await editor.getByTestId('ff-tab-targeting').click();
+  await expect(editor.getByTestId('ff-targeting-scope-user')).toBeVisible();
+  await expect(editor.getByLabel('Override reason')).toBeVisible();
+  await expect(editor.getByLabel('Expires at')).toBeVisible();
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 // Story 07 — Approve tenant signup → organization appears
 // ───────────────────────────────────────────────────────────────────────────

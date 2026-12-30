@@ -8407,6 +8407,8 @@ export const create_feature_flag_v1 = (args: Record<string, unknown>) =>
   phaseC6Rpc('create_feature_flag_v1', args, 'feature_flag');
 export const update_feature_flag_v1 = (args: Record<string, unknown>) =>
   phaseC6Rpc('update_feature_flag_v1', args, 'feature_flag');
+export const set_feature_flag_override_v1 = (args: Record<string, unknown>) =>
+  phaseC6Rpc('set_feature_flag_override_v1', args, 'feature_flag');
 export const toggle_feature_flag_v1 = (args: Record<string, unknown>) =>
   phaseC6Rpc('toggle_feature_flag_v1', args, 'feature_flag');
 export const engage_kill_switch_v1 = (args: Record<string, unknown>) =>
