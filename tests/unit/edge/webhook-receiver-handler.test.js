@@ -354,6 +354,17 @@ describe('gateway full entrypoint auth composition', () => {
       expect(JSON.stringify(app.logs) + text).not.toContain(key);
     });
 
+    test('forwards the selected key environment to the database gateway', async () => {
+      const key = clientKey();
+      const app = gateway(() => json({ action: 'error', status: 403, body: { error: 'environment_not_allowed' } }));
+      const response = await app.handler(call('/api/v1/shipments/ORDER-1', {
+        authorization: 'Bearer ' + key,
+        'x-masarx-environment': 'sandbox',
+      }));
+      expect(response.status).toBe(403);
+      expect(app.calls[0].body.p_headers['x-masarx-environment']).toBe('sandbox');
+    });
+
     test.each(['path', 'query'])('refuses a key in the address (%s) before intake', async place => {
       const key = clientKey();
       const app = gateway(() => json({}));

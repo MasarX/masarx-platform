@@ -27,6 +27,10 @@ type ApiKey = {
   name: string;
   prefix: string;
   rights: string[];
+  environment?: "sandbox" | "live";
+  quota_per_hour?: number | null;
+  quota_per_day?: number | null;
+  allowlist_count?: number;
   sender_name: string | null;
   owner_name: string | null;
   created_at: string;
@@ -181,6 +185,12 @@ function Keys() {
               ]}
               columns={[
                 { key: "name", label: t("name"), sortable: true },
+                {
+                  key: "environment",
+                  label: t("environment"),
+                  value: (row) =>
+                    t(`environments.${row.environment ?? "live"}`),
+                },
                 { key: "prefix", label: t("starts"), mono: true },
                 { key: "rights", label: t("rights"), value: rights },
                 {
@@ -287,6 +297,9 @@ function CreateForm({
   const [chosen, setChosen] = React.useState<string[]>([]);
   const [sender, setSender] = React.useState("");
   const [endDate, setEndDate] = React.useState("");
+  const [environment, setEnvironment] = React.useState<"sandbox" | "live">(
+    "live",
+  );
   const [checked, setChecked] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -307,6 +320,7 @@ function CreateForm({
             rights: chosen,
             sender_id: sender || null,
             end_date: endDate || null,
+            environment,
           },
         },
         { retries: 0 },
@@ -350,6 +364,19 @@ function CreateForm({
             value={endDate}
             onChange={(event) => setEndDate(event.target.value)}
           />
+        </Field>
+        <Field htmlFor="key-environment" label={t("environment")}>
+          <select
+            id="key-environment"
+            className={fieldClasses}
+            value={environment}
+            onChange={(event) =>
+              setEnvironment(event.target.value as "sandbox" | "live")
+            }
+          >
+            <option value="live">{t("environments.live")}</option>
+            <option value="sandbox">{t("environments.sandbox")}</option>
+          </select>
         </Field>
         <fieldset>
           <legend className="mb-1 font-medium">{t("rights")}</legend>
@@ -480,6 +507,10 @@ function KeyPanel({
         items={[
           { label: t("starts"), value: row.prefix, mono: true },
           { label: t("rights"), value: rights },
+          {
+            label: t("environment"),
+            value: t(`environments.${row.environment ?? "live"}`),
+          },
           { label: t("sender"), value: row.sender_name ?? t("anySender") },
           {
             label: t("lastUsed"),
@@ -493,6 +524,12 @@ function KeyPanel({
           { label: t("created"), value: format.dateTime(row.created_at) },
           { label: t("by"), value: row.owner_name },
           { label: t("limit"), value: format.number(row.rate_limit_per_hour) },
+          {
+            label: t("quota"),
+            value: row.quota_per_day
+              ? format.number(row.quota_per_day)
+              : undefined,
+          },
         ].filter((fact) => fact.value)}
       />
       {error ? (

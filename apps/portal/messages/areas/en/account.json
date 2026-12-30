@@ -183,6 +183,9 @@
     "client_inactive": "Your company’s account is not active.",
     "name_invalid": "Use a name of up to 80 characters.",
     "rights_invalid": "Choose what the key can do.",
+    "environment_invalid": "Choose a valid environment.",
+    "cidr_invalid": "Enter valid network ranges.",
+    "quota_invalid": "Enter a positive quota.",
     "right_not_held": "You cannot give a key a right you do not have.",
     "end_date_invalid": "Choose today or a later day, within five years.",
     "too_many": "You have the most keys allowed. Stop one first.",
@@ -200,6 +203,8 @@
     "name": "Name",
     "nameHint": "For example, the system that will use it.",
     "rights": "What it can do",
+    "environment": "Environment",
+    "environments": { "live": "Live", "sandbox": "Sandbox" },
     "rightNames": {
       "shipments_create": "Create shipments",
       "shipments_read": "Read shipment status"
@@ -250,6 +255,7 @@
     "until": "Works until",
     "stoppedAt": "Stopped",
     "limit": "Requests per hour",
+    "quota": "Daily quota",
     "replace": "Replace",
     "replaceAsk": "You get a new key with the same rights. When should the old one stop?",
     "overlaps": {

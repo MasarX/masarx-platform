@@ -32,6 +32,7 @@ const API_GATEWAY_CORS_HEADERS = [
   "x-client-info",
   "x-correlation-id",
   "x-masarx-replay-of",
+  "x-masarx-environment",
   "x-request-id",
   "x-webhook-token",
 ];
