@@ -458,9 +458,40 @@ export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
   return { correlationId, requestId, trace, headers, json, error, empty };
 };
 
+const safeResponseCode = (value, status) => {
+  const candidate = typeof value === "string" ? value.trim().toLowerCase() : "";
+  // Only preserve an already-coded reason. Human-readable messages and
+  // arbitrary upstream values must never become public error codes.
+  if (candidate && candidate.length <= 96 && /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(candidate)) {
+    return normalizeErrorCode(candidate, `http_${status}`);
+  }
+  return `http_${status}`;
+};
+
+const safeErrorResponse = (status, edge, code = `http_${status}`, headers = edge.headers) => {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("content-type", "application/json");
+  return new Response(JSON.stringify({
+    ok: false,
+    error: { code: safeResponseCode(code, status) },
+    correlation_id: edge.correlationId,
+    request_id: edge.requestId,
+    trace_id: edge.trace.trace_id || null,
+  }), { status, headers: responseHeaders });
+};
+
+const errorCodeFromBody = (body, status) => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return `http_${status}`;
+  const source = body;
+  const nested = source.error && typeof source.error === "object" && !Array.isArray(source.error)
+    ? source.error.code
+    : undefined;
+  return safeResponseCode(source.code ?? nested, status);
+};
+
 const withResponseContext = async (response, edge) => {
   if (!(response instanceof Response)) {
-    return edge.json(500, { ok: false, error: { code: "invalid_edge_response" } });
+    return safeErrorResponse(500, edge, "invalid_edge_response");
   }
 
   const headers = new Headers(response.headers);
@@ -474,32 +505,30 @@ const withResponseContext = async (response, edge) => {
   }
 
   const contentType = response.headers.get("content-type") || "";
-  if (!/application\/(?:json|problem\+json)/i.test(contentType)) {
+  const isJson = /application\/(?:json|problem\+json)/i.test(contentType);
+  if (!isJson && response.status < 400) {
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 
   try {
     const body = await response.clone().json();
+    if (response.status >= 400) {
+      return safeErrorResponse(response.status, edge, errorCodeFromBody(body, response.status), headers);
+    }
     const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
-    const correlationId = typeof source.correlation_id === "string" && source.correlation_id
-      ? source.correlation_id
-      : headers.get("x-correlation-id") || edge.correlationId;
-    const requestId = typeof source.request_id === "string" && source.request_id
-      ? source.request_id
-      : headers.get("x-request-id") || edge.requestId;
-    const traceId = typeof source.trace_id === "string" && source.trace_id
-      ? source.trace_id
-      : edge.trace.trace_id || null;
-    headers.set("x-correlation-id", correlationId);
-    headers.set("x-request-id", requestId);
     return new Response(JSON.stringify({
       ...source,
-      correlation_id: correlationId,
-      request_id: requestId,
-      trace_id: traceId,
+      correlation_id: edge.correlationId,
+      request_id: edge.requestId,
+      trace_id: edge.trace.trace_id || null,
     }), { status: response.status, statusText: response.statusText, headers });
   } catch {
-    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    return safeErrorResponse(
+      response.status >= 400 ? response.status : 502,
+      edge,
+      "edge.response.invalid_json",
+      headers,
+    );
   }
 };
 
@@ -509,7 +538,7 @@ export const withEdgeResponseContext = (handler, options = {}) => async (req) =>
   try {
     return await withResponseContext(await handler(req), edge);
   } catch {
-    return edge.json(500, { ok: false, error: { code: "internal_error" } });
+    return safeErrorResponse(500, edge, "internal_error");
   }
 };
 

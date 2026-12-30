@@ -700,7 +700,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   try {
     const auth = await authorizeEdgeRequest(req);
     if (!auth.ok) {
-      return new Response(JSON.stringify({ error: auth.message }), {
+      return new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
         status: auth.status,
         headers: { "content-type": "application/json" },
       });
@@ -709,7 +709,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const invocation = validateInvocationPayload(await parseRequest(req));
     const operationAuth = authorizeApiCallerOperation(auth, invocation.operation);
     if (!operationAuth.ok) {
-      return new Response(JSON.stringify({ error: operationAuth.message }), {
+      return new Response(JSON.stringify({ error: { code: "operation_not_allowed" } }), {
         status: operationAuth.status,
         headers: { "content-type": "application/json" },
       });
@@ -741,7 +741,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     throw new InvocationValidationError("Missing job_id or batch");
   } catch (err) {
     if (err instanceof InvocationValidationError) {
-      return new Response(JSON.stringify({ error: err.message }), {
+      return new Response(JSON.stringify({ error: { code: "invalid_invocation" } }), {
         status: err.status,
         headers: { "content-type": "application/json" },
       });
@@ -752,7 +752,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       headers: {},
       body: null,
       latency_ms: 0,
-      error: err instanceof Error ? err.message : "Unknown error",
+      error: "internal_error",
     };
     return new Response(JSON.stringify(response), {
       status: 500,

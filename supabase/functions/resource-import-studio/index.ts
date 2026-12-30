@@ -521,7 +521,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   try {
     actionPayload = await resolveAction(req);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Invalid request body";
+    const message = error instanceof ImportLimitError ? error.message : "Invalid request body";
     return errorResponse(error instanceof ImportLimitError ? error.status : 400, error instanceof ImportLimitError ? error.code : "invalid_body", message, policyHeaders, correlationId, trace);
   }
 
@@ -536,7 +536,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     userClient = createUserClient(supabaseUrl, token);
     serviceClient = createServiceClient(supabaseUrl);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Supabase client configuration missing";
+    const message = "Supabase client configuration missing";
     return errorResponse(500, "server_misconfigured", message, policyHeaders, correlationId, trace);
   }
 
@@ -713,7 +713,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       trace,
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "resource import request failed";
     const upstreamCode = asRecord(error instanceof Error ? error.cause : error)?.code;
     logStructured("warn", "edge.resource_import_studio.failed", {
       service: SERVICE_NAME,
@@ -725,7 +724,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return errorResponse(
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.status : 400,
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.code : "resource_import_failed",
-      message, policyHeaders, correlationId, trace,
+      "Request failed", policyHeaders, correlationId, trace,
     );
   }
 }));

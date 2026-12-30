@@ -82,6 +82,58 @@ describe("registry-wide Edge response contract", () => {
     expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 
+  test.each([
+    ["raw auth message", JSON.stringify({ error: "Unauthorized role" }), "http_500"],
+    ["nested exception message", JSON.stringify({ error: { message: "private database detail" } }), "http_500"],
+    ["malformed JSON", "{\"error\":\"private database detail\"", "edge.response.invalid_json"],
+    ["raw text", "private database detail", "edge.response.invalid_json"],
+  ])("normalizes %s into the safe error envelope", async (_label, payload, expectedCode) => {
+    const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const request = new Request("https://edge.example.test", {
+      headers: { "x-request-id": requestId },
+    });
+    const handler = shared.withEdgeResponseContext(async () => new Response(payload, {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    }));
+
+    const response = await handler(request);
+    const body = await response.json();
+    expect(response.status).toBe(500);
+    expect(body).toMatchObject({
+      ok: false,
+      error: { code: expectedCode },
+      correlation_id: requestId,
+      request_id: requestId,
+      trace_id: expect.any(String),
+    });
+    expect(body.error.message).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("Unauthorized role");
+    expect(JSON.stringify(body)).not.toContain("private database detail");
+  });
+
+  test("keeps only stable reason codes from legacy error bodies", async () => {
+    const request = new Request("https://edge.example.test", {
+      headers: { "x-request-id": "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41" },
+    });
+    const handler = shared.withEdgeResponseContext(async () => new Response(
+      JSON.stringify({ error: { code: "missing_authorization", message: "private detail" } }),
+      { status: 401, headers: { "content-type": "application/json" } },
+    ));
+    const body = await (await handler(request)).json();
+    expect(body.error).toEqual({ code: "missing_authorization" });
+    expect(body.message).toBeUndefined();
+  });
+
+  test("named entrypoints never interpolate auth or exception messages into responses", () => {
+    const apiCaller = fs.readFileSync(path.join(root, "supabase/functions/api-caller/index.ts"), "utf8");
+    const resourceImport = fs.readFileSync(path.join(root, "supabase/functions/resource-import-studio/index.ts"), "utf8");
+    expect(apiCaller).not.toMatch(/error:\s*auth\.message/);
+    expect(apiCaller).not.toMatch(/error:\s*operationAuth\.message/);
+    expect(apiCaller).not.toMatch(/JSON\.stringify\(\{ error: err\.message/);
+    expect(resourceImport).not.toMatch(/const message = error instanceof Error \? error\.message/);
+  });
+
   test("rate limits at the boundary, isolates origin and IP keys, and remains bounded", () => {
     const limiter = shared.createEdgeRateLimiter({ limit: 2, windowMs: 1_000, maxEntries: 2 });
     const request = (ip, origin) => new Request("https://edge.example.test", {
