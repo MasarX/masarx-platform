@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(25);
+SELECT plan(27);
 
 SELECT ok(to_regclass('public.tenant_export_registry_v1') IS NOT NULL, 'tenant export registry exists');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) > 12,
@@ -33,20 +33,29 @@ CREATE TEMP TABLE export_provider_rows (
   organization_id uuid,
   provider_id uuid,
   mapping_id uuid,
+  unreferenced_mapping_id uuid,
   rate_limit_id uuid,
   pricing_id uuid,
   health_id uuid,
   breaker_id uuid
 );
 INSERT INTO export_provider_rows
-SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
 FROM export_orgs;
-INSERT INTO public.providers (id, organization_id, name, provider_type)
-SELECT provider_id, organization_id, 'Export Provider ' || provider_id, 'delivery'
+INSERT INTO public.providers (id, organization_id, name, provider_type, metadata)
+SELECT provider_id, organization_id, 'Export Provider ' || provider_id, 'delivery',
+  '{"nested":{"api_key":"provider-secret","keep":true}}'::jsonb
 FROM export_provider_rows;
 INSERT INTO public.mapping_configs (id, mapping_type, mapping_key, mapping_config)
 SELECT mapping_id, 'provider_response', 'tenant-export-' || mapping_id, '{"rules":[]}'::jsonb
+FROM export_provider_rows
+UNION ALL
+SELECT unreferenced_mapping_id, 'provider_response', 'tenant-export-unreferenced-' || unreferenced_mapping_id, '{"rules":[]}'::jsonb
 FROM export_provider_rows;
+UPDATE public.mapping_configs mc
+SET organization_id = e.organization_id
+FROM export_provider_rows e
+WHERE mc.id IN (e.mapping_id, e.unreferenced_mapping_id);
 INSERT INTO public.operation_templates (provider_id, operation_name, method, url_template, mapping_config_id)
 SELECT provider_id, 'tenant_export_operation', 'POST', 'https://example.invalid/export', mapping_id
 FROM export_provider_rows;
@@ -106,6 +115,10 @@ SELECT ok(position('public.providers' IN public.tenant_export_scope_sql_v1(
 SELECT ok(position('public.operation_templates' IN public.tenant_export_scope_sql_v1(
   (SELECT e FROM public.tenant_export_registry_v1 e WHERE dataset_key = 'mapping_configs'), 't')) > 0,
   'mapping config export follows provider operation ownership');
+SELECT is((SELECT r.row_data #>> '{metadata,nested,api_key}'
+  FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'providers', NULL, 10) r
+  WHERE r.id = (SELECT provider_id FROM export_provider_rows LIMIT 1)), '[REDACTED]',
+  'tenant export recursively redacts credential keys in general JSONB columns');
 SELECT ok(
   (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'rate_limits', NULL, 10)
     WHERE id = (SELECT rate_limit_id FROM export_provider_rows LIMIT 1)) = 1
@@ -136,6 +149,12 @@ SELECT ok(
   AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'mapping_configs', NULL, 10)
     WHERE id = (SELECT mapping_id FROM export_provider_rows LIMIT 1)) = 0,
   'mapping config export is tenant-isolated through provider relationships');
+SELECT ok(
+  (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows LIMIT 1), 'mapping_configs', NULL, 10)
+    WHERE id = (SELECT unreferenced_mapping_id FROM export_provider_rows LIMIT 1)) = 1
+  AND (SELECT count(*) FROM public.tenant_export_rows_v1((SELECT organization_id FROM export_provider_rows OFFSET 1 LIMIT 1), 'mapping_configs', NULL, 10)
+    WHERE id = (SELECT unreferenced_mapping_id FROM export_provider_rows LIMIT 1)) = 0,
+  'directly owned unreferenced mapping configs remain tenant-isolated');
 SELECT ok(position('redacted_columns' IN pg_get_functiondef('public.tenant_export_manifest_v1(uuid)'::regprocedure)) > 0
   AND position('transform' IN pg_get_functiondef('public.tenant_export_manifest_v1(uuid)'::regprocedure)) > 0,
   'manifest checksum binds redaction and transform metadata');

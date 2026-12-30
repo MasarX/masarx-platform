@@ -187,6 +187,8 @@ BEGIN
           p_alias, p_alias, p_alias, p_alias, p_alias, p_alias);
       ELSIF p_entry.source_table = 'mapping_configs' THEN
         RETURN format('(
+          %I.organization_id = $1
+          OR
           EXISTS (SELECT 1 FROM public.operation_templates ot
             JOIN public.providers p ON p.id = ot.provider_id
             WHERE ot.mapping_config_id = %I.id AND p.organization_id = $1)
@@ -195,7 +197,7 @@ BEGIN
           OR EXISTS (SELECT 1 FROM public.webhook_rules wr
             JOIN public.webhook_sources ws ON ws.id = wr.webhook_source_id
             WHERE wr.mapping_config_id = %I.id AND ws.organization_id = $1))',
-          p_alias, p_alias, p_alias);
+          p_alias, p_alias, p_alias, p_alias);
       ELSIF p_entry.source_table IN ('settings', 'settings_versions', 'feature_flags') THEN
         RETURN format('(%I.scope_type = ''tenant'' AND %I.scope_id = $1
           OR %I.scope_type = ''client'' AND %I.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
@@ -242,13 +244,13 @@ BEGIN
     RAISE EXCEPTION 'export_dataset_unknown' USING ERRCODE = '22023';
   END IF;
   IF v_entry.source_table = 'settings' THEN
-    v_expr := '(to_jsonb(t) - $4::text[]) || jsonb_build_object(''cached_value'', public.tenant_export_redact_jsonb_v1(t.cached_value))';
+    v_expr := '(public.tenant_export_redact_jsonb_v1(to_jsonb(t)) - $4::text[]) || jsonb_build_object(''cached_value'', public.tenant_export_redact_jsonb_v1(t.cached_value))';
   ELSIF v_entry.source_table = 'settings_versions' THEN
-    v_expr := '(to_jsonb(t) - $4::text[]) || jsonb_build_object(''value'', public.tenant_export_redact_jsonb_v1(t.value))';
+    v_expr := '(public.tenant_export_redact_jsonb_v1(to_jsonb(t)) - $4::text[]) || jsonb_build_object(''value'', public.tenant_export_redact_jsonb_v1(t.value))';
   ELSIF v_entry.transform = 'coordinates' THEN
-    v_expr := format('(to_jsonb(t) - ''coordinates'' - $4::text[]) || jsonb_build_object(''latitude'', ST_Y(t.coordinates::geometry), ''longitude'', ST_X(t.coordinates::geometry))');
+    v_expr := format('(public.tenant_export_redact_jsonb_v1(to_jsonb(t)) - ''coordinates'' - $4::text[]) || jsonb_build_object(''latitude'', ST_Y(t.coordinates::geometry), ''longitude'', ST_X(t.coordinates::geometry))');
   ELSE
-    v_expr := 'to_jsonb(t) - $4::text[]';
+    v_expr := 'public.tenant_export_redact_jsonb_v1(to_jsonb(t)) - $4::text[]';
   END IF;
   v_sql := format('SELECT t.%1$I, %2$s FROM %3$I.%4$I t WHERE t.%1$I > $2 AND %5$s ORDER BY t.%1$I LIMIT $3',
     v_entry.id_column, v_expr, v_entry.source_schema, v_entry.source_table,
