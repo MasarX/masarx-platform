@@ -71,9 +71,9 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
-    '../_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
-    '../_shared/label-storage-url.ts': require('../../../supabase/functions/_shared/label-storage-url'),
-    '../_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
+    './_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
+    './_shared/label-storage-url.ts': require('../../../supabase/functions/_shared/label-storage-url'),
+    './_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
     [pdfSpecifier]: pdf,
     'npm:qrcode-generator@1.5.2': { default: jest.fn() },
     [legacyFontSpecifier]: { default: require('@pdf-lib/fontkit') },
@@ -800,6 +800,12 @@ describe('label renderer response privacy', () => {
 });
 
 describe('label renderer lazy dependency startup', () => {
+  test('resolves every shared renderer dependency from the deployable function bundle', () => {
+    const barcodeSource = fs.readFileSync(path.resolve(__dirname, '../../../supabase/functions/label-renderer/barcode.ts'), 'utf8');
+    expect(source).not.toMatch(/from [\"']\.\.\/_shared\//);
+    expect(barcodeSource).not.toMatch(/from [\"']\.\.\/_shared\//);
+  });
+
   test('fails closed during production startup when required settings are absent', () => {
     expect(() => loadRenderer({ env: { EDGE_ENVIRONMENT: 'prod' } })).toThrow(
       '[label-renderer] Invalid production configuration. Set',

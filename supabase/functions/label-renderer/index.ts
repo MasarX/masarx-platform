@@ -53,9 +53,9 @@ import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
 import { RendererConfigurationError, rendererError, rendererInternalErrorBody } from "./error-response.mjs";
-import { executeHotpathRpc, hotpathModeEnabled } from "../_shared/db-hotpath.ts";
-import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
-import { AssetCache } from "../_shared/asset-cache.ts";
+import { executeHotpathRpc, hotpathModeEnabled } from "./_shared/db-hotpath.ts";
+import { projectSignedStorageUrlForResponse } from "./_shared/label-storage-url.ts";
+import { AssetCache } from "./_shared/asset-cache.ts";
 
 const LABEL_RPC_TIMEOUT_MS = 10_000;
 const LABEL_STORAGE_TIMEOUT_MS = 15_000;
