@@ -16,6 +16,7 @@ CREATE TEMP TABLE definer_execute_allowlist (
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
   ('public.user_has_scoped_permission_v1(text,uuid,uuid)', '{authenticated}', 'Scoped RBAC predicate requires active tenant membership and hierarchy reachability before resolving role permissions', 'postgres'),
   ('public.user_has_scoped_role_v1(text,uuid,uuid)', '{authenticated}', 'Scoped RBAC role-key predicate resolves only the caller role through the hierarchy projection', 'postgres'),
+  ('public.user_has_permission_v1(text,uuid,uuid)', '{authenticated}', 'Scoped overload delegates the canonical permission check to the hierarchy-aware predicate', 'postgres'),
   ('api.check_my_plan_entitlement_v1(text)', '{authenticated}', 'reviewed: answers yes or no for the caller''s own organization', 'postgres'),
   ('api.saas_admin_organization_v1(uuid)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_admin_overview_v1()', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),

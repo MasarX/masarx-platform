@@ -15,6 +15,8 @@ const migration = fs.readFileSync(migrationPath, 'utf8');
   expect(migration).toContain("'branch_memberships'::TEXT AS source_table");
   expect(migration).toContain('CREATE OR REPLACE FUNCTION public.user_has_scoped_permission_v1');
   expect(migration).toContain('CREATE OR REPLACE FUNCTION public.user_has_scoped_role_v1');
+  expect(migration).toContain('CREATE OR REPLACE FUNCTION public.user_has_permission_v1');
+  expect(migration).toContain('p_scope_node_id UUID');
   expect(migration).toContain('CREATE OR REPLACE FUNCTION public.is_in_scope_v1');
   expect(migration).toContain('public.organization_membership_is_active_v1');
   expect(migration).toContain('public.hierarchy_closure');
