@@ -29,7 +29,7 @@ liveDescribe('AUD-07 P0 concurrency regressions', () => {
   beforeAll(() => {
     pool = new Pool({
       connectionString: databaseUrl,
-      max: 3,
+      max: 4,
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 5000,
       statement_timeout: 10000,
@@ -135,10 +135,27 @@ liveDescribe('AUD-07 P0 concurrency regressions', () => {
     }
   }
 
+  async function waitForLockWait(observer, pid) {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const { rows } = await observer.query(`
+        SELECT wait_event_type
+        FROM pg_stat_activity
+        WHERE pid = $1
+      `, [pid]);
+      if (rows[0]?.wait_event_type === 'Lock') return;
+      if (Date.now() >= deadline) {
+        throw new Error(`purge backend ${pid} did not wait for the organization head lock`);
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
   test('hold creation serializes with purge and preserves both event and outbox payload', async () => {
     const ids = await makeFixture();
     const holder = await serviceTransaction();
     const purger = await serviceTransaction();
+    const observer = await serviceTransaction();
     try {
       await holder.query(`
         SELECT public.create_audit_legal_hold_v1($1, '{}'::jsonb, 'AUD-07 concurrent hold')
@@ -146,7 +163,9 @@ liveDescribe('AUD-07 P0 concurrency regressions', () => {
       // The hold transaction owns the head lock. Purge cannot pass its FOR UPDATE
       // until this transaction commits, so the two operations are interleaved at
       // the real database boundary rather than mocked in one session.
+      const { rows: [backend] } = await purger.query('SELECT pg_backend_pid() AS pid');
       const purgePromise = purger.query('SELECT public.purge_audit_events_v1()');
+      await waitForLockWait(observer, backend.pid);
       await holder.query('COMMIT');
       await purgePromise;
       const { rows } = await purger.query(`
@@ -159,8 +178,10 @@ liveDescribe('AUD-07 P0 concurrency regressions', () => {
     } finally {
       await holder.query('ROLLBACK').catch(() => {});
       await purger.query('ROLLBACK').catch(() => {});
+      await observer.query('ROLLBACK').catch(() => {});
       holder.release();
       purger.release();
+      observer.release();
       await cleanupFixture(ids);
     }
   }, 30000);

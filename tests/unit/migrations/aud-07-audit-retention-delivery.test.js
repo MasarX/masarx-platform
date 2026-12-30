@@ -46,6 +46,11 @@ test('AUD-07 P0 remediation fences trigger access, holds, and expiry races', () 
   );
   expect(remediation).toMatch(/audit_trail_heads[\s\S]*FOR UPDATE/);
   expect(remediation).toMatch(/v_starts_at := clock_timestamp\(\)/);
+  expect(remediation).toMatch(/audit_event_on_legal_hold_at_v1/);
+  expect(remediation).toMatch(/audit_delivery_on_legal_hold_at_v1/);
+  expect(remediation).toMatch(/p_as_of IS NULL OR EXISTS/);
+  expect(remediation).toMatch(/audit_event_on_legal_hold_at_v1\(e, v_now\)/);
+  expect(remediation).toMatch(/audit_delivery_on_legal_hold_at_v1\(o, v_now\)/);
   expect(remediation).toMatch(/payload_retention_until > clock_timestamp\(\)/);
   expect(remediation).toMatch(/Outbox row is missing, expired, or already signed/);
 });

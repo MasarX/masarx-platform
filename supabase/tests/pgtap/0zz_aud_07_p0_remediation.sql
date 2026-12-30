@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(8);
+SELECT plan(11);
 
 SELECT ok(NOT EXISTS (
     SELECT 1 FROM pg_proc p, LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
@@ -23,6 +23,13 @@ SELECT ok(position('payload_retention_until > clock_timestamp()' IN pg_get_funct
   'delivery signing rejects expired payload retention');
 SELECT ok(position('FROM public.audit_trail_heads' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0,
   'purge retains the organization-head serialization boundary');
+SELECT ok(to_regprocedure('public.audit_event_on_legal_hold_at_v1(public.audit_events,timestamptz)') IS NOT NULL,
+  'audit-event legal-hold predicate accepts an explicit as-of timestamp');
+SELECT ok(to_regprocedure('public.audit_delivery_on_legal_hold_at_v1(public.audit_delivery_outbox,timestamptz)') IS NOT NULL,
+  'delivery legal-hold predicate accepts an explicit as-of timestamp');
+SELECT ok(position('audit_event_on_legal_hold_at_v1' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0
+    AND position('audit_delivery_on_legal_hold_at_v1' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0,
+  'purge evaluates both legal-hold predicates with its post-lock timestamp');
 
 SELECT * FROM finish();
 ROLLBACK;

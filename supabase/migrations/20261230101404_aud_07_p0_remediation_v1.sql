@@ -9,6 +9,64 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 REVOKE ALL ON FUNCTION public.audit_delivery_enqueue_trigger_v1()
   FROM PUBLIC, anon, authenticated, service_role;
 
+-- Hold predicates used by purge receive the server timestamp captured after the
+-- organization head lock. This prevents a transaction that began before a hold
+-- commit from evaluating the hold against its transaction-start timestamp.
+CREATE OR REPLACE FUNCTION public.audit_event_on_legal_hold_at_v1(
+  p_event public.audit_events, p_as_of TIMESTAMPTZ
+) RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT p_as_of IS NULL OR EXISTS (
+    SELECT 1 FROM public.audit_legal_holds h
+    WHERE h.organization_id = p_event.organization_id
+      AND h.starts_at <= p_as_of AND (h.ends_at IS NULL OR h.ends_at > p_as_of)
+      AND (h.scope = '{}'::jsonb OR jsonb_build_object(
+        'resource_type', p_event.resource_type, 'resource_id', p_event.resource_id, 'action', p_event.action
+      ) @> h.scope)
+  );
+$function$;
+REVOKE ALL ON FUNCTION public.audit_event_on_legal_hold_at_v1(public.audit_events, TIMESTAMPTZ)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.audit_event_on_legal_hold_at_v1(public.audit_events, TIMESTAMPTZ)
+  TO service_role;
+
+CREATE OR REPLACE FUNCTION public.audit_delivery_on_legal_hold_at_v1(
+  p_outbox public.audit_delivery_outbox, p_as_of TIMESTAMPTZ
+) RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT p_as_of IS NULL OR EXISTS (
+    SELECT 1 FROM public.audit_legal_holds h
+    WHERE h.organization_id = p_outbox.organization_id
+      AND h.starts_at <= p_as_of AND (h.ends_at IS NULL OR h.ends_at > p_as_of)
+      AND (h.scope = '{}'::jsonb OR (p_outbox.payload IS NOT NULL AND p_outbox.payload @> h.scope))
+  );
+$function$;
+REVOKE ALL ON FUNCTION public.audit_delivery_on_legal_hold_at_v1(public.audit_delivery_outbox, TIMESTAMPTZ)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.audit_delivery_on_legal_hold_at_v1(public.audit_delivery_outbox, TIMESTAMPTZ)
+  TO service_role;
+
+-- Direct trigger/guard callers use the current server clock. Purge passes its
+-- post-lock timestamp through the *_at helpers above so every decision in that
+-- run shares one timestamp that is newer than any hold it had to wait for.
+CREATE OR REPLACE FUNCTION public.audit_event_on_legal_hold_v1(p_event public.audit_events)
+RETURNS BOOLEAN LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT public.audit_event_on_legal_hold_at_v1(p_event, clock_timestamp());
+$function$;
+REVOKE ALL ON FUNCTION public.audit_event_on_legal_hold_v1(public.audit_events)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.audit_event_on_legal_hold_v1(public.audit_events) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.audit_delivery_on_legal_hold_v1(p_outbox public.audit_delivery_outbox)
+RETURNS BOOLEAN LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT public.audit_delivery_on_legal_hold_at_v1(p_outbox, clock_timestamp());
+$function$;
+REVOKE ALL ON FUNCTION public.audit_delivery_on_legal_hold_v1(public.audit_delivery_outbox)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.audit_delivery_on_legal_hold_v1(public.audit_delivery_outbox) TO service_role;
+
 -- Hold creation and purge use the same per-organization head row as their
 -- serialization point. clock_timestamp() makes a hold's effective start time
 -- reflect lock acquisition, even when its transaction waited behind purge.
@@ -76,11 +134,11 @@ BEGIN
     v_cutoff := v_now - make_interval(days => v_policy.retention_days);
     SELECT count(*) INTO v_held FROM public.audit_events e
       WHERE e.organization_id = v_head.organization_id AND e.seq IS NOT NULL
-        AND public.audit_event_on_legal_hold_v1(e);
+        AND public.audit_event_on_legal_hold_at_v1(e, v_now);
     SELECT COALESCE(min(e.seq) - 1, v_head.last_seq) INTO v_through
       FROM public.audit_events e
       WHERE e.organization_id = v_head.organization_id AND e.seq IS NOT NULL
-        AND (e.created_at >= v_cutoff OR public.audit_event_on_legal_hold_v1(e));
+        AND (e.created_at >= v_cutoff OR public.audit_event_on_legal_hold_at_v1(e, v_now));
     v_deleted := 0;
     IF v_through > v_head.purged_through_seq THEN
       UPDATE public.audit_trail_heads h SET purged_through_seq = v_through, purged_hash = e.hash
@@ -104,7 +162,7 @@ BEGIN
       AND o.status IN ('awaiting_signature', 'succeeded', 'dead')
       AND o.payload_retention_until <= clock_timestamp()
       AND o.created_at + make_interval(days => v_policy.retention_days) <= clock_timestamp()
-      AND NOT public.audit_delivery_on_legal_hold_v1(o);
+      AND NOT public.audit_delivery_on_legal_hold_at_v1(o, v_now);
     GET DIAGNOSTICS v_redacted = ROW_COUNT;
     INSERT INTO public.audit_retention_policy_evidence
       (run_id, organization_id, policy_id, resolved_retention_days, cutoff_at,
