@@ -6,7 +6,7 @@ SELECT plan(11);
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
   roles text[] NOT NULL CHECK (
-    cardinality(roles) > 0 AND roles <@ ARRAY['anon', 'authenticated']::text[]
+    cardinality(roles) > 0 AND roles <@ ARRAY['anon', 'authenticated', 'service_role']::text[]
   ),
   reason text NOT NULL CHECK (btrim(reason) <> ''),
   owner text NOT NULL CHECK (btrim(owner) <> '')
@@ -1177,7 +1177,14 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.zone_district_remove_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.zone_districts_enforce_org_match()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.zone_override_requests_sync_manual_review_resolution_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
-  ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres');
+  ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.run_retention_enforcement_v1(integer,timestamp with time zone)', '{service_role}', 'OPS-01 bounded retention worker; service-only execution', 'postgres'),
+  ('public.register_backup_expiry_v1(text,text,text,timestamp with time zone,timestamp with time zone,uuid,jsonb)', '{service_role}', 'OPS-01 backup expiry metadata writer; service-only execution', 'postgres'),
+  ('public.expire_backup_metadata_v1(integer,timestamp with time zone)', '{service_role}', 'OPS-01 backup expiry worker; service-only execution', 'postgres'),
+  ('public.expire_archive_partitions_v1(timestamp with time zone)', '{service_role}', 'OPS-01 archive partition expiry worker; service-only execution', 'postgres'),
+  ('public.start_retention_restore_v1(timestamp with time zone)', '{service_role}', 'OPS-01 isolated restore session initializer; service-only execution', 'postgres'),
+  ('public.replay_erasure_after_restore_v1(uuid,timestamp with time zone)', '{service_role}', 'OPS-01 restricted erasure replay worker; service-only execution', 'postgres'),
+  ('public.prove_retention_restore_replay_v1()', '{service_role}', 'OPS-01 synthetic restore replay proof; service-only execution', 'postgres');
 
 SELECT set_eq(
   $$SELECT entry.signature, caller.role_name
