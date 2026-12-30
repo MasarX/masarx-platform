@@ -659,13 +659,10 @@ export async function callRpc<TParams extends Record<string, unknown>>(
   if (input.supabase === null) {
     throw new Error(`mobile_v2_rpc:${input.name} requires a connected supabase client`);
   }
-  // Trace-context per call. supabase-js v2 has no per-rpc HTTP header hook,
-  // so we publish via two channels:
-  //   - mutation hooks pass p_idempotency_key in the body; the server side
-  //     maps that to decision_log.correlation_id (see
-  //     202605120300_fieldops_mobile_v2_write_rpcs_pack_v1.sql:245).
-  //   - rpc.start / rpc.end events into the local log stream so external
-  //     aggregators can group by traceId across surfaces.
+  // Trace-context per call. The configured mobile Supabase client injects
+  // W3C headers in its global fetch wrapper. Keep the local RPC lifecycle
+  // events correlated with this invocation without mutating the SDK's RPC
+  // builder, which has no per-request setHeader API.
   const trace = newMobileV2TraceContext();
   const startedAt = typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
@@ -694,13 +691,10 @@ export async function callRpc<TParams extends Record<string, unknown>>(
     });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
   }
-  // Supabase's RPC builder supports per-request headers. Set these on the
-  // actual production request so the W3C context reaches PostgREST and the
-  // edge/database trace, rather than only appearing in local debug output.
-  const { data, error, status } = await client
-    .rpc(input.name, params)
-    .setHeader("traceparent", trace.traceparent)
-    .setHeader("x-correlation-id", trace.correlationId);
+  // Do not chain a non-existent `.setHeader()` method here. The mobile
+  // client's configured fetch wrapper adds `traceparent` and
+  // `x-correlation-id` to the real PostgREST request.
+  const { data, error, status } = await client.rpc(input.name, params);
   const durationMs =
     (typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
