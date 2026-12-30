@@ -50,8 +50,8 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).toContain('active_count_v1(p_queue_name, s.organization_id)');
     expect(sql).toContain('tokens_used');
     expect(sql).toContain('queue_lease_token = gen_random_uuid()');
-    expect(sql).toContain('(lease_expires_at IS NULL OR lease_expires_at <= now())');
-    expect(sql).toContain('(queue_lease_expires_at IS NULL OR queue_lease_expires_at <= now())');
+    expect(sql).toContain('(oc.lease_expires_at IS NULL OR oc.lease_expires_at <= now())');
+    expect(sql).toContain('(wi.queue_lease_expires_at IS NULL OR wi.queue_lease_expires_at <= now())');
   });
 
   test('keeps worker-only SECURITY DEFINER functions out of application roles', () => {
@@ -72,15 +72,20 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).not.toMatch(/DROP\s+(?:POLICY|TRIGGER)/i);
   });
 
-  test('fails closed when PR #3029 tenant materialization is absent', () => {
-    expect(sql).toContain('requires PR #3029 tenant materialization for outbound_calls and webhook_inbox');
-    expect(sql).toContain("attrelid = to_regclass('public.outbound_calls')");
-    expect(sql).toContain("attrelid = to_regclass('public.webhook_inbox')");
-    expect(sql).toContain("tgrelid = to_regclass('public.outbound_calls')");
-    expect(sql).toContain("tgrelid = to_regclass('public.webhook_inbox')");
-    expect(sql).toContain("attname = 'organization_id' AND NOT attisdropped");
-    expect(sql).toContain("tgname = 'a000_materialize_organization_id' AND NOT tgisinternal");
-    expect(sql).toContain("USING ERRCODE = '55000'");
+  test('uses an additive tenant-scope path when PR #3029 is absent', () => {
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
+    expect(sql).toContain('WITH candidates AS');
+    expect(sql).toContain('HAVING COUNT(DISTINCT organization_id) = 1');
+    expect(sql).toContain('authoritative organization remain NULL');
+    expect(sql).not.toContain('requires PR #3029 tenant materialization');
+    expect(sql).not.toMatch(/DROP\s+(?:POLICY|TRIGGER)/i);
+  });
+
+  test('keeps renderer-only work out of the generic queue and records import transitions', () => {
+    expect(sql).toContain('renderer_credential_ref IS NULL');
+    expect(sql).toContain("t.status IN ('open', 'queued')");
+    expect(sql).toContain("NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)");
+    expect(sql).toContain('public.tabular_import_transition_task_system_v1(');
   });
 
   test('preserves existing outbound and import worker contracts', () => {

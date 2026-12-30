@@ -1,54 +1,22 @@
 -- Migration: OPS-04 fair multi-tenant queue claims
 -- Purpose: weighted fair claims with tenant-scoped concurrency and token budgets.
--- The tenant materialization migration owns organization_id resolution. This file
--- only consumes that materialized scope and refuses unscoped rows.
+-- PR #3029 adds authoritative write-time organization_id materialization. This
+-- migration remains additive when that PR is not installed yet. It backfills
+-- resolvable rows and every claim path rejects rows without a validated scope.
 
 BEGIN;
 SELECT pg_advisory_lock(hashtext('20261230150009_ops04_fair_tenant_queue_claims_v1'));
 SET search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
--- PR #3029 owns the authoritative organization_id materialization and write
--- guards for the outbound and webhook queues. Fail closed if that dependency
--- is not installed instead of reading an unscoped queue.
-DO $dependency$
-BEGIN
-  IF to_regclass('public.outbound_calls') IS NULL
-     OR to_regclass('public.webhook_inbox') IS NULL
-     OR to_regclass('public.organizations') IS NULL
-     OR NOT EXISTS (
-       SELECT 1 FROM pg_attribute
-       WHERE attrelid = to_regclass('public.outbound_calls')
-         AND attname = 'organization_id' AND NOT attisdropped
-     )
-     OR NOT EXISTS (
-       SELECT 1 FROM pg_attribute
-       WHERE attrelid = to_regclass('public.webhook_inbox')
-         AND attname = 'organization_id' AND NOT attisdropped
-     )
-     OR NOT EXISTS (
-       SELECT 1 FROM pg_trigger
-       WHERE tgrelid = to_regclass('public.outbound_calls')
-         AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
-     )
-     OR NOT EXISTS (
-       SELECT 1 FROM pg_trigger
-       WHERE tgrelid = to_regclass('public.webhook_inbox')
-         AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
-     ) THEN
-    RAISE EXCEPTION
-      'OPS-04 queue fairness requires PR #3029 tenant materialization for outbound_calls and webhook_inbox'
-      USING ERRCODE = '55000';
-  END IF;
-END;
-$dependency$;
-
 -- These additive lease columns make webhook and import claims idempotent across
 -- worker retries. outbound_calls already has lease_expires_at.
 ALTER TABLE public.outbound_calls
+  ADD COLUMN IF NOT EXISTS organization_id UUID,
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
 ALTER TABLE public.webhook_inbox
+  ADD COLUMN IF NOT EXISTS organization_id UUID,
   ADD COLUMN IF NOT EXISTS queue_lease_expires_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
@@ -57,9 +25,49 @@ ALTER TABLE public.tabular_import_runs
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
 
+-- Backfill only unambiguous tenant relationships. Rows without a unique
+-- authoritative organization remain NULL and are excluded by every claimant.
+WITH candidates AS (
+  SELECT oc.id, p.organization_id
+  FROM public.outbound_calls oc
+  JOIN public.providers p ON p.id = oc.target_id
+  WHERE oc.target_type = 'provider'
+  UNION ALL
+  SELECT oc.id, c.organization_id
+  FROM public.outbound_calls oc
+  JOIN public.clients c ON c.id = oc.target_id
+  WHERE oc.target_type = 'client'
+  UNION ALL
+  SELECT oc.id, r.organization_id
+  FROM public.outbound_calls oc
+  JOIN public.recipients r ON r.id = oc.target_id
+  WHERE oc.target_type = 'recipient'
+  UNION ALL
+  SELECT oc.id, s.organization_id
+  FROM public.outbound_calls oc
+  JOIN public.shipments s ON s.id = oc.shipment_id
+), resolved AS (
+  SELECT id, (array_agg(organization_id ORDER BY organization_id))[1] AS organization_id
+  FROM candidates
+  WHERE organization_id IS NOT NULL
+  GROUP BY id
+  HAVING COUNT(DISTINCT organization_id) = 1
+)
+UPDATE public.outbound_calls oc
+SET organization_id = resolved.organization_id
+FROM resolved
+WHERE oc.id = resolved.id
+  AND oc.organization_id IS NULL;
+
+UPDATE public.webhook_inbox wi
+SET organization_id = ws.organization_id
+FROM public.webhook_sources ws
+WHERE wi.webhook_source_id = ws.id
+  AND wi.organization_id IS NULL;
+
 CREATE INDEX IF NOT EXISTS outbound_calls_fair_queue_idx
   ON public.outbound_calls (organization_id, scheduled_at, priority DESC)
-  WHERE status = 'pending';
+  WHERE status = 'pending' AND renderer_credential_ref IS NULL;
 CREATE INDEX IF NOT EXISTS webhook_inbox_fair_queue_idx
   ON public.webhook_inbox (organization_id, created_at, id)
   WHERE processing_status = 'pending';
@@ -213,6 +221,7 @@ BEGIN
   IF p_queue_name = 'outbound_calls' THEN
     SELECT count(*) INTO v_count FROM public.outbound_calls
      WHERE organization_id = p_organization_id AND status = 'pending'
+       AND renderer_credential_ref IS NULL
        AND lease_expires_at > now();
   ELSIF p_queue_name = 'webhook_inbox' THEN
     SELECT count(*) INTO v_count FROM public.webhook_inbox
@@ -246,12 +255,34 @@ BEGIN
   IF p_queue_name = 'outbound_calls' THEN
     RETURN QUERY SELECT DISTINCT q.organization_id FROM public.outbound_calls q
       WHERE q.organization_id IS NOT NULL AND q.status = 'pending'
+        AND q.renderer_credential_ref IS NULL
+        AND EXISTS (
+          SELECT 1 FROM (
+            SELECT p.organization_id FROM public.providers p
+             WHERE q.target_type = 'provider' AND p.id = q.target_id
+            UNION ALL
+            SELECT c.organization_id FROM public.clients c
+             WHERE q.target_type = 'client' AND c.id = q.target_id
+            UNION ALL
+            SELECT r.organization_id FROM public.recipients r
+             WHERE q.target_type = 'recipient' AND r.id = q.target_id
+          ) resolved
+          WHERE resolved.organization_id = q.organization_id
+        )
+        AND (q.shipment_id IS NULL OR EXISTS (
+          SELECT 1 FROM public.shipments s
+          WHERE s.id = q.shipment_id AND s.organization_id = q.organization_id
+        ))
         AND (v_paused IS NULL OR q.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND (public.outbound_placeholder_url_v1(q.url) IS NOT TRUE OR q.context ? 'async_request_id')
         AND q.scheduled_at <= now() AND (q.lease_expires_at IS NULL OR q.lease_expires_at <= now());
   ELSIF p_queue_name = 'webhook_inbox' THEN
     RETURN QUERY SELECT DISTINCT q.organization_id FROM public.webhook_inbox q
       WHERE q.organization_id IS NOT NULL AND q.processing_status = 'pending'
+        AND EXISTS (
+          SELECT 1 FROM public.webhook_sources ws
+          WHERE ws.id = q.webhook_source_id AND ws.organization_id = q.organization_id
+        )
         AND (v_paused IS NULL OR q.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND (q.queue_lease_expires_at IS NULL OR q.queue_lease_expires_at <= now());
   ELSIF p_queue_name = 'tabular_import' THEN
@@ -261,8 +292,9 @@ BEGIN
       WHERE t.organization_id IS NOT NULL AND r.organization_id = t.organization_id
         AND (v_paused IS NULL OR t.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
-        AND t.status IN ('open', 'queued', 'in_progress')
+        AND t.status IN ('open', 'queued')
         AND r.status IN ('queued', 'processing')
+        AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
         AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
   END IF;
 END;
@@ -294,6 +326,9 @@ DECLARE
   v_payload JSONB;
   v_claimed BOOLEAN;
   v_placeholder_id UUID;
+  v_import_task_id UUID;
+  v_import_run_id UUID;
+  v_import_transition JSONB;
   v_i INTEGER := 0;
 BEGIN
   IF p_queue_name NOT IN ('outbound_calls', 'webhook_inbox', 'tabular_import') THEN
@@ -307,6 +342,7 @@ BEGIN
     FOR v_placeholder_id IN
       SELECT q.id FROM public.outbound_calls q
        WHERE q.status = 'pending' AND q.scheduled_at <= now()
+         AND q.renderer_credential_ref IS NULL
          AND public.outbound_placeholder_url_v1(q.url)
          AND NOT COALESCE(q.context ? 'async_request_id', FALSE)
        ORDER BY q.priority DESC, q.scheduled_at, q.id
@@ -362,11 +398,30 @@ BEGIN
     v_claimed := FALSE;
     IF p_queue_name = 'outbound_calls' THEN
       WITH picked AS (
-        SELECT id FROM public.outbound_calls
-         WHERE organization_id = v_org AND status = 'pending' AND scheduled_at <= now()
-           AND (public.outbound_placeholder_url_v1(url) IS NOT TRUE OR context ? 'async_request_id')
-           AND (lease_expires_at IS NULL OR lease_expires_at <= now())
-         ORDER BY priority DESC, scheduled_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+        SELECT oc.id FROM public.outbound_calls oc
+         WHERE oc.organization_id = v_org AND oc.status = 'pending' AND oc.scheduled_at <= now()
+           AND oc.renderer_credential_ref IS NULL
+           AND EXISTS (
+             SELECT 1 FROM (
+               SELECT p.organization_id FROM public.providers p
+                WHERE oc.target_type = 'provider' AND p.id = oc.target_id
+               UNION ALL
+               SELECT c.organization_id FROM public.clients c
+                WHERE oc.target_type = 'client' AND c.id = oc.target_id
+               UNION ALL
+               SELECT r.organization_id FROM public.recipients r
+                WHERE oc.target_type = 'recipient' AND r.id = oc.target_id
+             ) resolved
+             WHERE resolved.organization_id = oc.organization_id
+           )
+           AND (oc.shipment_id IS NULL OR EXISTS (
+             SELECT 1 FROM public.shipments s
+             WHERE s.id = oc.shipment_id
+               AND s.organization_id = oc.organization_id
+           ))
+           AND (public.outbound_placeholder_url_v1(oc.url) IS NOT TRUE OR oc.context ? 'async_request_id')
+           AND (oc.lease_expires_at IS NULL OR oc.lease_expires_at <= now())
+         ORDER BY oc.priority DESC, oc.scheduled_at, oc.id FOR UPDATE SKIP LOCKED LIMIT 1
       )
       UPDATE public.outbound_calls q SET lease_expires_at = now() + interval '30 seconds',
         queue_lease_token = gen_random_uuid(), queue_claimed_by = NULLIF(btrim(p_worker_id), '')
@@ -380,10 +435,14 @@ BEGIN
       v_claimed := v_payload IS NOT NULL;
     ELSIF p_queue_name = 'webhook_inbox' THEN
       WITH picked AS (
-        SELECT id FROM public.webhook_inbox
-         WHERE organization_id = v_org AND processing_status = 'pending'
-           AND (queue_lease_expires_at IS NULL OR queue_lease_expires_at <= now())
-         ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+        SELECT wi.id FROM public.webhook_inbox wi
+         WHERE wi.organization_id = v_org AND wi.processing_status = 'pending'
+           AND EXISTS (
+             SELECT 1 FROM public.webhook_sources ws
+             WHERE ws.id = wi.webhook_source_id AND ws.organization_id = wi.organization_id
+           )
+           AND (wi.queue_lease_expires_at IS NULL OR wi.queue_lease_expires_at <= now())
+         ORDER BY wi.created_at, wi.id FOR UPDATE SKIP LOCKED LIMIT 1
       )
       UPDATE public.webhook_inbox q SET queue_lease_expires_at = now() + interval '30 seconds',
         queue_lease_token = gen_random_uuid(), queue_claimed_by = NULLIF(btrim(p_worker_id), '')
@@ -393,27 +452,47 @@ BEGIN
          'processing_status', q.processing_status, 'correlation_id', q.correlation_id) INTO v_payload;
       v_claimed := v_payload IS NOT NULL;
     ELSE
-      WITH picked AS (
-        SELECT r.id, t.id AS task_id FROM public.tabular_import_runs r
+      v_import_task_id := NULL;
+      v_import_run_id := NULL;
+      SELECT r.id, t.id
+        INTO v_import_run_id, v_import_task_id
+        FROM public.tabular_import_runs r
         JOIN public.tasks t ON t.id = r.task_id
         JOIN public.task_types tt ON tt.id = t.task_type_id
-        WHERE r.organization_id = v_org AND t.organization_id = v_org
-          AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
-          AND t.status IN ('open', 'queued', 'in_progress') AND r.status IN ('queued', 'processing')
-          AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now())
-        ORDER BY t.priority DESC, t.created_at, r.id FOR UPDATE OF r, t SKIP LOCKED LIMIT 1
-      )
-      UPDATE public.tabular_import_runs r SET queue_lease_expires_at = now() + interval '30 seconds',
-        queue_lease_token = gen_random_uuid(), queue_claimed_by = NULLIF(btrim(p_worker_id), ''),
-        status = 'processing', started_at = COALESCE(started_at, now()), updated_at = now()
-       FROM picked WHERE r.id = picked.id
-       RETURNING jsonb_build_object('queue_name', p_queue_name, 'organization_id', r.organization_id,
-         'run_id', r.id, 'task_id', r.task_id, 'lease_token', r.queue_lease_token,
-         'resource_key', r.resource_key, 'write_mode', r.write_mode, 'summary', r.summary) INTO v_payload;
-      v_claimed := v_payload IS NOT NULL;
-      IF v_claimed THEN
-        UPDATE public.tasks t SET status = 'in_progress', started_at = COALESCE(started_at, now()), updated_at = now()
-         WHERE t.id = (v_payload->>'task_id')::UUID AND t.status IN ('open', 'queued');
+       WHERE r.organization_id = v_org AND t.organization_id = v_org
+         AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
+         AND t.status IN ('open', 'queued') AND r.status IN ('queued', 'processing')
+         AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
+         AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now())
+       ORDER BY t.priority DESC, t.created_at, r.id
+       FOR UPDATE OF r, t SKIP LOCKED
+       LIMIT 1;
+
+      IF v_import_task_id IS NOT NULL THEN
+        v_import_transition := public.tabular_import_transition_task_system_v1(
+          v_import_task_id,
+          'in_progress',
+          'tabular_import_claimed',
+          jsonb_strip_nulls(jsonb_build_object('worker_id', NULLIF(btrim(p_worker_id), ''))),
+          'tabular_import_worker'
+        );
+        UPDATE public.tabular_import_runs r
+           SET queue_lease_expires_at = now() + interval '30 seconds',
+               queue_lease_token = gen_random_uuid(),
+               queue_claimed_by = NULLIF(btrim(p_worker_id), ''),
+               status = 'processing',
+               started_at = COALESCE(started_at, now()),
+               updated_at = now()
+         WHERE r.id = v_import_run_id;
+        SELECT jsonb_build_object('queue_name', p_queue_name, 'organization_id', r.organization_id,
+                 'run_id', r.id, 'task_id', r.task_id, 'lease_token', r.queue_lease_token,
+                 'resource_key', r.resource_key, 'write_mode', r.write_mode, 'summary', r.summary)
+          INTO v_payload
+          FROM public.tabular_import_runs r
+         WHERE r.id = v_import_run_id;
+        v_claimed := v_payload IS NOT NULL;
+      ELSE
+        v_claimed := FALSE;
       END IF;
     END IF;
 

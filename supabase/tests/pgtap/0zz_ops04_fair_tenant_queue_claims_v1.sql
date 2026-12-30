@@ -60,17 +60,13 @@ SELECT ok(
     WHERE attrelid = 'public.webhook_inbox'::regclass
       AND attname = 'organization_id' AND NOT attisdropped
   )
-  AND EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgrelid = 'public.outbound_calls'::regclass
-      AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
-  )
-  AND EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgrelid = 'public.webhook_inbox'::regclass
-      AND tgname = 'a000_materialize_organization_id' AND NOT tgisinternal
-  ),
-  'queue claims require PR #3029 materialized tenant scope and write guards'
+  AND pg_get_functiondef('public.async_queue_claimable_organizations_v1(text)'::regprocedure)
+      LIKE '%renderer_credential_ref IS NULL%'
+  AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
+      LIKE '%tabular_import_transition_task_system_v1%'
+  AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
+      LIKE '%NOT (r.status = ''processing'' AND r.queue_lease_expires_at IS NULL)%',
+  'queue claims use additive tenant scope, renderer exclusion, and canonical import transitions'
 );
 SELECT ok(
   to_regclass('public.async_queue_fairness_state') IS NOT NULL,
