@@ -5,6 +5,11 @@ SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT no_plan();
 
+SELECT has_function('public', 'client_api_idempotency_persistence_registry_v1', ARRAY[]::TEXT[], 'client API idempotency persistence registry extension exists');
+SELECT is((public.client_api_idempotency_persistence_registry_v1()->0->>'surface_id'), 'client_api.idempotency_ledger.path', 'idempotency route path is registered');
+SELECT is((public.client_api_idempotency_persistence_registry_v1()->0->>'table'), 'client_api_idempotency_ledger', 'registry points at the ledger table');
+SELECT is((public.client_api_idempotency_persistence_registry_v1()->0->>'column'), 'path', 'registry points at the ledger path column');
+
 SELECT ok(has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE')
   AND NOT has_function_privilege('service_role', f, 'EXECUTE'), f || ' is for signed-in people only')
   FROM unnest(ARRAY['list', 'create', 'replace', 'stop', 'switch']) n,

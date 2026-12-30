@@ -33,6 +33,37 @@ INSERT INTO public.table_contracts (table_schema, table_name, created_at_require
 VALUES ('public', 'client_api_idempotency_ledger', TRUE, TRUE, FALSE,
   'Response ledger for client API-key mutations. Rows are replayed by the gateway and are scoped by organization and key.');
 
+-- Additive extension for the closed durable-persistence registry. The API route
+-- is a control-plane projection, so it is registered separately from the
+-- ingress-owned surfaces in the landed redaction migration.
+CREATE FUNCTION public.client_api_idempotency_persistence_registry_v1()
+RETURNS JSONB
+LANGUAGE sql
+IMMUTABLE
+SECURITY INVOKER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT jsonb_build_array(jsonb_build_object(
+    'surface_id', 'client_api.idempotency_ledger.path',
+    'schema', 'public',
+    'table', 'client_api_idempotency_ledger',
+    'column', 'path',
+    'nested_path', ARRAY[]::TEXT[],
+    'representation', 'text_url_path',
+    'classification', 'route',
+    'sanitizer', 'normalize_api_path',
+    'policy_source', 'client_api_gateway_intake_v1',
+    'writer', 'client_api_gateway_intake_v1',
+    'backfill', 'none',
+    'malformed_semantics', 'reject',
+    'null_semantics', 'not_null',
+    'mode', 'client_api_path',
+    'version', 1
+  ));
+$function$;
+COMMENT ON FUNCTION public.client_api_idempotency_persistence_registry_v1()
+  IS 'Additive persistence-registry extension for the client API idempotency route projection.';
+
 ALTER TABLE public.client_api_idempotency_ledger ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.client_api_idempotency_ledger FROM PUBLIC, anon, authenticated, service_role;
 CREATE POLICY client_api_idempotency_ledger_internal ON public.client_api_idempotency_ledger

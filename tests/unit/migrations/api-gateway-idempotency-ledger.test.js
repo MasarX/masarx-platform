@@ -24,6 +24,14 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
     expect(migration).toContain("response_body JSONB NOT NULL");
   });
 
+  test("registers the control-plane route projection through an additive extension", () => {
+    expect(migration).toContain("CREATE FUNCTION public.client_api_idempotency_persistence_registry_v1()");
+    expect(migration).toContain("'surface_id', 'client_api.idempotency_ledger.path'");
+    expect(migration).toContain("'table', 'client_api_idempotency_ledger'");
+    expect(migration).toContain("'column', 'path'");
+    expect(migration).toContain("'sanitizer', 'normalize_api_path'");
+  });
+
   test("concurrent requests serialize on the unique ledger row", () => {
     expect(migration).toContain("ON CONFLICT (organization_id, api_key_id, method, path, idempotency_key) DO NOTHING");
     expect(migration).toContain("FOR UPDATE");
