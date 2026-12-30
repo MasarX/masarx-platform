@@ -1065,6 +1065,7 @@ BEGIN
       WHERE NOT v_after @> jsonb_build_array(e)
         AND NOT v_added @> jsonb_build_array(e)
     ) THEN
+      RAISE NOTICE 'Receipt delta debug % removed=% added=% current=%',v_name,v_removed,v_added,v_current;
       RAISE EXCEPTION 'Unexpected executor receipt relation delta for %',v_name;
     END IF;
     IF EXISTS (
