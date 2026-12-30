@@ -70,5 +70,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-28T05:22:00Z",
     "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
+  },
+  {
+    "file": "20261230101313_webhook_destination_catalog_v1.sql",
+    "sha256": "33ce7787cd84156dab398eaa151387dc49e985f9a49a93093bb5e61c1e951e2b",
+    "issue": 3002,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T05:52:00Z",
+    "reason": "Creates the tenant-scoped webhook catalog, destination, subscription, circuit-state and idempotent test-event tables with guarded RPC seams, RLS policies, and a validated append-only ingress registry extension."
   }
 ]

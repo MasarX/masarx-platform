@@ -62,6 +62,18 @@ describe('ingress persisted header and query redaction migration', () => {
     return JSON.parse(match[1]);
   }
 
+  // The original registry migration is immutable. Later migrations may add
+  // durable ingress tables, so they publish a validated registry extension in
+  // the same machine-readable format instead of editing that migration.
+  function parseRegistryExtensions(sql) {
+    return [...sql.matchAll(/\$(registry_[a-z0-9_]+)\$([\s\S]*?)\$\1\$::jsonb;/gi)]
+      .flatMap((match) => {
+        const entries = JSON.parse(match[2]);
+        if (!Array.isArray(entries)) throw new Error(`${match[1]} must be an array`);
+        return entries;
+      });
+  }
+
   function discoverDirectPersistenceWrites(sql) {
     const writes = [];
     const add = (table, columns, source) => {
@@ -259,7 +271,10 @@ describe('ingress persisted header and query redaction migration', () => {
     const schemaMutation = `${sql}\nCREATE TABLE public.api_gateway_replay_log (\n  replay_query TEXT\n);`;
     const discoverWithExpandedSensitiveNames = (candidate, options = {}) => {
       const { preParsedRegistry = null } = options;
-      const registry = preParsedRegistry || parseRegistry(candidate);
+      const registry = [
+        ...(preParsedRegistry || parseRegistry(candidate)),
+        ...parseRegistryExtensions(candidate),
+      ];
       const physical = new Set(registry.map((item) => `${item.table}.${item.column}`));
       const unregistered = [];
       const canonicalTable = (value) => value.replaceAll('"', '').toLowerCase();

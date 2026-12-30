@@ -106,6 +106,50 @@ COMMENT ON TABLE public.webhook_destinations IS 'Tenant/client-scoped outbound w
 COMMENT ON TABLE public.webhook_event_schema_catalog IS 'Versioned, searchable webhook event contracts with safe sample payloads in English and Arabic.';
 COMMENT ON TABLE public.webhook_destination_state_transitions IS 'Append-only circuit-breaker audit and idempotency ledger.';
 
+-- This Track 3 extension keeps the append-only ingress registry closed while
+-- registering the new durable destination URL/header projections in this
+-- migration. Endpoint URLs are redacted before persistence and dispatchers
+-- must resolve any protected values through their existing Vault seam.
+CREATE OR REPLACE FUNCTION public.webhook_destination_ingress_surface_registry_v1()
+RETURNS JSONB
+LANGUAGE sql
+IMMUTABLE
+SECURITY INVOKER
+SET search_path TO public, extensions, pg_temp
+AS $registry_extension$
+[
+  {"surface_id":"webhook.destination_endpoint_url","schema":"public","table":"webhook_destinations","column":"endpoint_url","nested_path":[],"representation":"text_url","classification":"both","sanitizer":"redact_sensitive_url","policy_source":"protocol.query-sensitive.v1","writer":"upsert_webhook_destination_v1+table_trigger","backfill":"none_new_table","malformed_semantics":"REDACTED","null_semantics":"reject_not_null","mode":"text","version":2},
+  {"surface_id":"webhook.destination_headers","schema":"public","table":"webhook_destinations","column":"headers","nested_path":[],"representation":"jsonb_object","classification":"header","sanitizer":"rebuild_ingress_headers_v1","policy_source":"protocol.header-policy.v1","writer":"upsert_webhook_destination_v1+table_trigger","backfill":"none_new_table","malformed_semantics":"REDACTED","null_semantics":"preserve_json_null","mode":"headers","version":2}
+]
+$registry_extension$::jsonb;
+
+DO $registry_extension_install$
+DECLARE
+  v_registry JSONB := public.webhook_destination_ingress_surface_registry_v1();
+BEGIN
+  IF jsonb_typeof(v_registry) <> 'array' OR jsonb_array_length(v_registry) <> 2 THEN
+    RAISE EXCEPTION 'webhook destination ingress registry cardinality is invalid';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+      FROM jsonb_array_elements(v_registry) AS entry
+     WHERE entry->>'table' <> 'webhook_destinations'
+        OR entry->>'schema' <> 'public'
+        OR entry->>'version' <> '2'
+        OR entry->>'column' NOT IN ('endpoint_url', 'headers')
+  ) THEN
+    RAISE EXCEPTION 'webhook destination ingress registry entry is invalid';
+  END IF;
+END;
+$registry_extension_install$;
+
+DROP TRIGGER IF EXISTS a00_webhook_destinations_ingress_redaction ON public.webhook_destinations;
+CREATE TRIGGER a00_webhook_destinations_ingress_redaction
+BEFORE INSERT OR UPDATE ON public.webhook_destinations
+FOR EACH ROW EXECUTE FUNCTION public.sanitize_ingress_persisted_projection_v1(
+  'endpoint_url', 'text', 'headers', 'headers'
+);
+
 -- Destination headers are operator metadata only. Authentication is resolved from
 -- the Vault-backed provider_auth_configs reference at dispatch time.
 CREATE OR REPLACE FUNCTION public.webhook_destination_safe_headers_v1(p_headers JSONB)
@@ -372,11 +416,11 @@ ALTER TABLE public.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_destination_state_transitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_test_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.webhook_event_schema_catalog ENABLE ROW LEVEL SECURITY;
-CREATE POLICY webhook_destinations_read ON public.webhook_destinations FOR SELECT TO authenticated USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_subscriptions_read ON public.webhook_subscriptions FOR SELECT TO authenticated USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_destination_transitions_read ON public.webhook_destination_state_transitions FOR SELECT TO authenticated USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_test_events_read ON public.webhook_test_events FOR SELECT TO authenticated USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
-CREATE POLICY webhook_event_schema_catalog_read ON public.webhook_event_schema_catalog FOR SELECT TO authenticated USING (public.user_has_capability_v1('webhooks.read'));
+CREATE POLICY webhook_destinations_read ON public.webhook_destinations FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
+CREATE POLICY webhook_subscriptions_read ON public.webhook_subscriptions FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
+CREATE POLICY webhook_destination_transitions_read ON public.webhook_destination_state_transitions FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
+CREATE POLICY webhook_test_events_read ON public.webhook_test_events FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read') AND public.webhook_destination_scope_allowed_v1(organization_id,client_id));
+CREATE POLICY webhook_event_schema_catalog_read ON public.webhook_event_schema_catalog FOR SELECT TO authenticated, ui_rpc_executor USING (public.user_has_capability_v1('webhooks.read'));
 CREATE POLICY webhook_destinations_service ON public.webhook_destinations FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY webhook_subscriptions_service ON public.webhook_subscriptions FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY webhook_destination_transitions_service ON public.webhook_destination_state_transitions FOR ALL TO service_role USING (true) WITH CHECK (true);
