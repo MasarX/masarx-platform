@@ -161,6 +161,22 @@ BEGIN
   EXCEPTION WHEN SQLSTATE '23514' THEN NULL;
   END;
 
+  EXECUTE 'SET LOCAL session_replication_role = replica';
+  INSERT INTO public.outbound_calls (
+    id, call_type, target_type, target_id, method, url, status, priority, scheduled_at
+  )
+  VALUES ('00000000-0000-0000-0000-00000095b009', 'provider_api', 'provider',
+          '00000000-0000-0000-0000-00000095b099', 'GET', 'https://example.test/w95', 'pending', 10, now());
+  EXECUTE 'SET LOCAL session_replication_role = origin';
+
+  BEGIN
+    UPDATE public.outbound_calls
+    SET status = 'completed'
+    WHERE id = '00000000-0000-0000-0000-00000095b009';
+    RAISE EXCEPTION 'unresolved historical outbound update unexpectedly succeeded';
+  EXCEPTION WHEN SQLSTATE '23503' THEN NULL;
+  END;
+
   EXECUTE 'RESET ROLE';
 END;
 $$;

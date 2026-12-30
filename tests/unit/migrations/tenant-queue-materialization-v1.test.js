@@ -12,8 +12,8 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(path.basename(migrationPath)).toMatch(/^\d+_.+\.sql$/);
     expect(path.basename(migrationPath).slice(0, -4)).toMatch(/08_ops04_tenant_queue_materialization_v1$/);
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
-    expect(sql).toContain('UPDATE public.outbound_calls oc\nSET organization_id = oc.organization_id\nFROM eligible');
-    expect(sql).toContain('UPDATE public.webhook_inbox\nSET organization_id = organization_id\nWHERE organization_id IS NULL');
+    expect(sql).toContain('UPDATE public.outbound_calls oc\nSET organization_id = COALESCE(eligible.context_org, eligible.target_org, eligible.shipment_org)');
+    expect(sql).toContain('UPDATE public.webhook_inbox wi\nSET organization_id = ws.organization_id');
     expect(sql).not.toMatch(/ALTER COLUMN\s+organization_id\s+SET\s+NOT NULL/i);
     expect(sql).not.toMatch(/ADD\s+CONSTRAINT\s+.*FOREIGN KEY/i);
     expect(sql).not.toContain('REFERENCES public.organizations(id)');
@@ -37,11 +37,14 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain('Legacy rows with deleted or unknown');
     expect(sql).toContain('resolvable organization targets were not backfilled');
     expect(sql).toContain('resolvable webhook sources were not backfilled');
+    expect(sql).toContain("TG_OP = 'UPDATE' AND OLD.organization_id IS NULL");
+    expect(sql).toContain('NEW.target_type IS NOT DISTINCT FROM OLD.target_type');
+    expect(sql).toContain('NEW.webhook_source_id IS NOT DISTINCT FROM OLD.webhook_source_id');
   });
 
   test('installs write-maintenance triggers and tenant queue indexes', () => {
-    expect(sql).toContain('BEFORE INSERT OR UPDATE OF target_type, target_id, shipment_id, context, organization_id');
-    expect(sql).toContain('BEFORE INSERT OR UPDATE OF webhook_source_id, organization_id');
+    expect(sql).toContain('BEFORE INSERT OR UPDATE\n  ON public.outbound_calls');
+    expect(sql).toContain('BEFORE INSERT OR UPDATE\n  ON public.webhook_inbox');
     expect(sql).toContain('CREATE TRIGGER a000_materialize_organization_id');
     expect(sql).toContain('outbound_calls_tenant_queue_idx');
     expect(sql).toContain('(organization_id, status, scheduled_at, priority DESC)');

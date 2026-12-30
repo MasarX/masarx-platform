@@ -24,6 +24,20 @@ DECLARE
   v_expected_org UUID;
   v_candidate_count INTEGER;
 BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.organization_id IS NULL THEN
+    RAISE EXCEPTION 'outbound_calls: unresolved historical row cannot be modified %', OLD.id
+      USING ERRCODE = '23503';
+  END IF;
+
+  IF TG_OP = 'UPDATE'
+     AND NEW.target_type IS NOT DISTINCT FROM OLD.target_type
+     AND NEW.target_id IS NOT DISTINCT FROM OLD.target_id
+     AND NEW.shipment_id IS NOT DISTINCT FROM OLD.shipment_id
+     AND NEW.context IS NOT DISTINCT FROM OLD.context
+     AND NEW.organization_id IS NOT DISTINCT FROM OLD.organization_id THEN
+    RETURN NEW;
+  END IF;
+
   IF v_context_text IS NOT NULL THEN
     BEGIN
       v_context_org := v_context_text::UUID;
@@ -118,6 +132,17 @@ AS $$
 DECLARE
   v_source_org UUID;
 BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.organization_id IS NULL THEN
+    RAISE EXCEPTION 'webhook_inbox: unresolved historical row cannot be modified %', OLD.id
+      USING ERRCODE = '23503';
+  END IF;
+
+  IF TG_OP = 'UPDATE'
+     AND NEW.webhook_source_id IS NOT DISTINCT FROM OLD.webhook_source_id
+     AND NEW.organization_id IS NOT DISTINCT FROM OLD.organization_id THEN
+    RETURN NEW;
+  END IF;
+
   SELECT ws.organization_id INTO v_source_org
   FROM public.webhook_sources ws
   WHERE ws.id = NEW.webhook_source_id;
@@ -144,18 +169,6 @@ REVOKE ALL ON FUNCTION public.materialize_outbound_call_organization_v1() FROM P
 GRANT EXECUTE ON FUNCTION public.materialize_outbound_call_organization_v1() TO service_role;
 REVOKE ALL ON FUNCTION public.materialize_webhook_inbox_organization_v1() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.materialize_webhook_inbox_organization_v1() TO service_role;
-
-CREATE TRIGGER a000_materialize_organization_id
-  BEFORE INSERT OR UPDATE OF target_type, target_id, shipment_id, context, organization_id
-  ON public.outbound_calls
-  FOR EACH ROW
-  EXECUTE FUNCTION public.materialize_outbound_call_organization_v1();
-
-CREATE TRIGGER a000_materialize_organization_id
-  BEFORE INSERT OR UPDATE OF webhook_source_id, organization_id
-  ON public.webhook_inbox
-  FOR EACH ROW
-  EXECUTE FUNCTION public.materialize_webhook_inbox_organization_v1();
 
 -- Replay the trigger only for rows whose complete relationship graph is
 -- resolvable and internally consistent. Legacy rows with deleted or unknown
@@ -207,19 +220,16 @@ WITH candidates AS MATERIALIZED (
     ) = 1
 )
 UPDATE public.outbound_calls oc
-SET organization_id = oc.organization_id
+SET organization_id = COALESCE(eligible.context_org, eligible.target_org, eligible.shipment_org)
 FROM eligible
 WHERE oc.id = eligible.id;
 
-UPDATE public.webhook_inbox
-SET organization_id = organization_id
-WHERE organization_id IS NULL
-  AND EXISTS (
-    SELECT 1
-    FROM public.webhook_sources ws
-    WHERE ws.id = public.webhook_inbox.webhook_source_id
-      AND ws.organization_id IS NOT NULL
-  );
+UPDATE public.webhook_inbox wi
+SET organization_id = ws.organization_id
+FROM public.webhook_sources ws
+WHERE wi.webhook_source_id = ws.id
+  AND wi.organization_id IS NULL
+  AND ws.organization_id IS NOT NULL;
 
 DO $$
 BEGIN
@@ -242,6 +252,20 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- Install the write guard after the compatibility backfill. Every subsequent
+-- update is checked, including status, lease, payload, and processing fields.
+CREATE TRIGGER a000_materialize_organization_id
+  BEFORE INSERT OR UPDATE
+  ON public.outbound_calls
+  FOR EACH ROW
+  EXECUTE FUNCTION public.materialize_outbound_call_organization_v1();
+
+CREATE TRIGGER a000_materialize_organization_id
+  BEFORE INSERT OR UPDATE
+  ON public.webhook_inbox
+  FOR EACH ROW
+  EXECUTE FUNCTION public.materialize_webhook_inbox_organization_v1();
 
 CREATE INDEX IF NOT EXISTS outbound_calls_tenant_queue_idx
   ON public.outbound_calls (organization_id, status, scheduled_at, priority DESC);
