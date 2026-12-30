@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.resolve(__dirname, '../../..');
-const migrationName = '20261229120003_track3_rate_limit_headers_v1.sql';
+const migrationName = '20261229140013_track3_rate_limit_headers_v1.sql';
 const migration = fs.readFileSync(path.join(root, 'supabase/migrations', migrationName), 'utf8');
 
 describe('Track 3 rate-limit response contract', () => {
