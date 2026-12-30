@@ -3,7 +3,7 @@
 -- make additional organization memberships and arbitrary configured hierarchy levels
 -- explicit without changing existing shipment, branch, or client contracts.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261229090606_saas_hierarchy_primitives_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101616_saas_hierarchy_primitives_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -182,7 +182,7 @@ CREATE TRIGGER hierarchy_nodes_validate BEFORE INSERT OR UPDATE ON public.hierar
 CREATE OR REPLACE FUNCTION public.hierarchy_rebuild_closure_v1()
 RETURNS VOID LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
-  DELETE FROM public.hierarchy_closure;
+  DELETE FROM public.hierarchy_closure WHERE ancestor_node_id IS NOT NULL;
   INSERT INTO public.hierarchy_closure (ancestor_node_id, descendant_node_id, depth)
   SELECT n.id, n.id, 0 FROM public.hierarchy_nodes n;
   WITH RECURSIVE walk(ancestor_node_id, descendant_node_id, depth) AS (
@@ -336,31 +336,31 @@ ALTER TABLE public.hierarchy_nodes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hierarchy_edges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hierarchy_closure ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges, public.hierarchy_closure FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges TO authenticated;
-GRANT SELECT ON TABLE public.hierarchy_closure TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges TO authenticated, ui_rpc_executor;
+GRANT SELECT ON TABLE public.hierarchy_closure TO authenticated, ui_rpc_executor;
 GRANT ALL ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges, public.hierarchy_closure TO service_role;
 
 CREATE POLICY organization_memberships_service ON public.organization_memberships FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
-CREATE POLICY organization_memberships_read ON public.organization_memberships FOR SELECT TO authenticated
-  USING (public.is_platform_user() OR user_id = auth.uid() OR public.organization_membership_can_manage_v1(organization_id));
-CREATE POLICY organization_memberships_write ON public.organization_memberships FOR ALL TO authenticated
-  USING (public.organization_membership_can_manage_v1(organization_id))
-  WITH CHECK (public.organization_membership_can_manage_v1(organization_id));
+CREATE POLICY organization_memberships_read ON public.organization_memberships FOR SELECT TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR public.is_platform_user() OR user_id = auth.uid() OR public.organization_membership_can_manage_v1(organization_id));
+CREATE POLICY organization_memberships_write ON public.organization_memberships FOR ALL TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR public.organization_membership_can_manage_v1(organization_id))
+  WITH CHECK (public.ui_rpc_request_is_service_v1() OR public.organization_membership_can_manage_v1(organization_id));
 CREATE POLICY hierarchy_nodes_service ON public.hierarchy_nodes FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
-CREATE POLICY hierarchy_nodes_read ON public.hierarchy_nodes FOR SELECT TO authenticated
-  USING (node_type = 'platform' OR public.is_in_scope_v1(id));
-CREATE POLICY hierarchy_nodes_write ON public.hierarchy_nodes FOR ALL TO authenticated
-  USING (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id))
-  WITH CHECK (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id));
+CREATE POLICY hierarchy_nodes_read ON public.hierarchy_nodes FOR SELECT TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR node_type = 'platform' OR public.is_in_scope_v1(id));
+CREATE POLICY hierarchy_nodes_write ON public.hierarchy_nodes FOR ALL TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id)))
+  WITH CHECK (public.ui_rpc_request_is_service_v1() OR (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id)));
 CREATE POLICY hierarchy_edges_service ON public.hierarchy_edges FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
-CREATE POLICY hierarchy_edges_read ON public.hierarchy_edges FOR SELECT TO authenticated
-  USING (EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND (n.node_type = 'platform' OR public.is_in_scope_v1(n.id))));
-CREATE POLICY hierarchy_edges_write ON public.hierarchy_edges FOR ALL TO authenticated
-  USING (EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)))
-  WITH CHECK (EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)));
+CREATE POLICY hierarchy_edges_read ON public.hierarchy_edges FOR SELECT TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND (n.node_type = 'platform' OR public.is_in_scope_v1(n.id))));
+CREATE POLICY hierarchy_edges_write ON public.hierarchy_edges FOR ALL TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)))
+  WITH CHECK (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)));
 CREATE POLICY hierarchy_closure_service ON public.hierarchy_closure FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
-CREATE POLICY hierarchy_closure_read ON public.hierarchy_closure FOR SELECT TO authenticated
-  USING (public.is_in_scope_v1(ancestor_node_id));
+CREATE POLICY hierarchy_closure_read ON public.hierarchy_closure FOR SELECT TO authenticated, ui_rpc_executor
+  USING (public.ui_rpc_request_is_service_v1() OR public.is_in_scope_v1(ancestor_node_id));
 
 -- Legacy fixtures used both spellings. Simple views preserve those read/insert
 -- contracts while the canonical storage remains organization_memberships.
@@ -369,7 +369,7 @@ CREATE VIEW public.user_org_membership WITH (security_invoker = true) AS
          created_by_user_id, updated_by_user_id, created_at, updated_at
     FROM public.organization_memberships;
 CREATE VIEW public.organization_members WITH (security_invoker = true) AS SELECT * FROM public.user_org_membership;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_org_membership, public.organization_members TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_org_membership, public.organization_members TO authenticated, ui_rpc_executor;
 GRANT ALL ON public.user_org_membership, public.organization_members TO service_role;
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
@@ -384,7 +384,7 @@ ON CONFLICT (table_schema, table_name) DO NOTHING;
 
 REVOKE ALL ON FUNCTION public.organization_memberships_set_audit_v1(), public.hierarchy_node_validate_v1(), public.hierarchy_rebuild_closure_v1(), public.hierarchy_edge_validate_v1(), public.hierarchy_edges_rebuild_closure_v1() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.organization_membership_is_active_v1(UUID, UUID), public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.organization_membership_is_active_v1(UUID, UUID), public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.organization_membership_is_active_v1(UUID, UUID), public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) TO authenticated, service_role, ui_rpc_executor;
 
-SELECT pg_advisory_unlock(hashtext('20261229090606_saas_hierarchy_primitives_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101616_saas_hierarchy_primitives_v1'));
 COMMIT;
