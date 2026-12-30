@@ -950,8 +950,6 @@ DO $grants$ DECLARE r RECORD; BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE roln
 DO $receipt$
 DECLARE
   v_current jsonb;
-  v_after jsonb;
-  v_before jsonb;
   v_value jsonb;
   v_removed jsonb;
   v_added jsonb;
@@ -1039,64 +1037,58 @@ BEGIN
     SELECT obj_description(v_name::regclass,'pg_class') INTO v_seal;
     EXECUTE format('SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,''UTF8'')),''hex'') FROM %s',v_name) INTO v_digest;
     IF v_digest IS NULL OR v_seal IS DISTINCT FROM v_short||':sha256:'||v_digest THEN RAISE EXCEPTION 'Executor receipt integrity mismatch for %',v_name; END IF;
-    EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_before USING 'plan_before';
-    EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_after USING 'plan_after';
-    SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_removed
-      FROM (
-        SELECT e FROM jsonb_array_elements(v_before) e
-        UNION
-        SELECT e FROM jsonb_array_elements(v_after) e
-      ) AS epochs(e)
-      WHERE NOT v_current @> jsonb_build_array(e);
-    SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_added
-      FROM jsonb_array_elements(v_current) e
-      WHERE (NOT v_before @> jsonb_build_array(e) OR NOT v_after @> jsonb_build_array(e))
-        AND e->>'object_kind'='relation' AND e->>'privilege'='SELECT' AND e->>'column_name' IS NULL
-        AND EXISTS (
-          SELECT 1
-          FROM pg_class c
-          JOIN pg_namespace n ON n.oid=c.relnamespace
-          WHERE c.oid=(e->>'object_id')::oid
-            AND format('%s.%s', n.nspname, c.relname)=ANY(v_recreated)
-        );
-    IF EXISTS (
-      SELECT 1 FROM jsonb_array_elements(v_removed) e
-      WHERE e->>'object_kind' <> 'relation'
-         OR e->>'privilege' <> 'SELECT'
-         OR e->>'column_name' IS NOT NULL
-         OR (
-           NOT EXISTS (
-             SELECT 1 FROM api_contract_view_repair_oids o
-             WHERE o.old_oid=(e->>'object_id')::oid
-           )
-           AND EXISTS (
-             SELECT 1 FROM pg_class c
-             WHERE c.oid=(e->>'object_id')::oid
-           )
-         )
-    ) OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(v_current) e
-      WHERE NOT v_after @> jsonb_build_array(e)
-        AND NOT v_added @> jsonb_build_array(e)
-    ) THEN
-      RAISE EXCEPTION 'Unexpected executor receipt relation delta for %',v_name;
-    END IF;
-    IF EXISTS (
-      SELECT 1
-      FROM api_contract_view_repair_oids o
-      WHERE EXISTS (
-        SELECT 1 FROM jsonb_array_elements(v_removed) e
-        WHERE (e->>'object_id')::oid=o.old_oid
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM jsonb_array_elements(v_added) e
-        WHERE (e->>'object_id')::oid=to_regclass(o.view_name)::oid
-      )
-    ) THEN
-      RAISE EXCEPTION 'Executor receipt replacement is missing the recreated view grant for %',v_name;
-    END IF;
     FOREACH v_key IN ARRAY ARRAY['plan_before','plan_after'] LOOP
       EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_value USING v_key;
+      SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_removed
+        FROM jsonb_array_elements(v_value) e
+        WHERE NOT v_current @> jsonb_build_array(e);
+      SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_added
+        FROM jsonb_array_elements(v_current) e
+        WHERE NOT v_value @> jsonb_build_array(e)
+          AND e->>'object_kind'='relation' AND e->>'privilege'='SELECT' AND e->>'column_name' IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE c.oid=(e->>'object_id')::oid
+              AND format('%s.%s', n.nspname, c.relname)=ANY(v_recreated)
+          );
+      IF EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_removed) e
+        WHERE e->>'object_kind' <> 'relation'
+           OR e->>'privilege' <> 'SELECT'
+           OR e->>'column_name' IS NOT NULL
+           OR (
+             NOT EXISTS (
+               SELECT 1 FROM api_contract_view_repair_oids o
+               WHERE o.old_oid=(e->>'object_id')::oid
+             )
+             AND EXISTS (
+               SELECT 1 FROM pg_class c
+               WHERE c.oid=(e->>'object_id')::oid
+             )
+           )
+      ) OR EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_current) e
+        WHERE NOT v_value @> jsonb_build_array(e)
+          AND NOT v_added @> jsonb_build_array(e)
+      ) THEN
+        RAISE EXCEPTION 'Unexpected executor receipt relation delta for % %',v_name,v_key;
+      END IF;
+      IF EXISTS (
+        SELECT 1
+        FROM api_contract_view_repair_oids o
+        WHERE EXISTS (
+          SELECT 1 FROM jsonb_array_elements(v_removed) e
+          WHERE (e->>'object_id')::oid=o.old_oid
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(v_added) e
+          WHERE (e->>'object_id')::oid=to_regclass(o.view_name)::oid
+        )
+      ) THEN
+        RAISE EXCEPTION 'Executor receipt replacement is missing the recreated view grant for % %',v_name,v_key;
+      END IF;
       EXECUTE format('UPDATE %s AS receipt SET value=(SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>''object_kind'',(entry->>''object_id'')::oid,entry->>''privilege'',entry->>''column_name''),''[]''::jsonb) FROM (SELECT entry FROM jsonb_array_elements(receipt.value) AS existing(entry) WHERE NOT $1 @> jsonb_build_array(entry) UNION ALL SELECT entry FROM jsonb_array_elements($2) AS additions(entry)) AS merged) WHERE key=$3',v_name) USING v_removed,v_added,v_key;
       EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_value USING v_key;
       IF v_value IS DISTINCT FROM v_current THEN
