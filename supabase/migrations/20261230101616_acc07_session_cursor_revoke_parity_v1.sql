@@ -88,8 +88,8 @@ COMMENT ON FUNCTION public.revoke_all_sessions_v1(jsonb) IS
 CREATE OR REPLACE FUNCTION api.revoke_all_sessions_v1(p_args jsonb)
 RETURNS jsonb
 LANGUAGE sql
-SECURITY INVOKER
-SET search_path TO 'api', 'public', 'extensions'
+SECURITY DEFINER
+SET search_path TO 'api', 'public', 'extensions', 'pg_temp'
 AS $function$
   SELECT public.revoke_all_sessions_v1($1);
 $function$;
@@ -122,6 +122,11 @@ DECLARE
   v_scope_type text := public.current_user_scope_type();
   v_scope_id uuid := public.current_user_scope_id();
   v_platform boolean := public.is_platform_user() IS TRUE;
+  v_claims jsonb := COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb);
+  v_current_session_id text := COALESCE(
+    NULLIF(current_setting('request.jwt.claim.session_id', true), ''),
+    NULLIF(v_claims->>'session_id', '')
+  );
   v_target_org uuid;
   v_limit integer := least(greatest(coalesce(p_limit, 50), 1), 100);
   v_cursor jsonb;
@@ -164,8 +169,7 @@ BEGIN
     SELECT s.id::text AS id, s.user_id, u.organization_id, u.email AS user_email,
            s.user_agent, s.ip::text AS ip, s.aal::text AS aal, s.factor_id,
            s.created_at, s.updated_at, coalesce(s.updated_at, s.created_at) AS last_seen_at,
-           s.not_after, (s.id::text = coalesce(nullif(current_setting('request.jwt.claim.session_id', true), ''),
-             nullif(coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb)->>'session_id', ''))) AS is_current,
+           s.not_after, (s.id::text = v_current_session_id) AS is_current,
            ra.id AS revocation_audit_id, ra.status AS revocation_status, ra.reason AS revocation_reason,
            ra.created_at AS revocation_requested_at, ra.processed_at AS revocation_processed_at,
            ra.correlation_id AS revocation_correlation_id
@@ -178,7 +182,7 @@ BEGIN
       ) ra ON true
     UNION ALL
     SELECT DISTINCT ON (ra.session_id) ra.session_id, ra.target_user_id, u.organization_id, u.email,
-           NULL::text, NULL::text, NULL::text, NULL::uuid, NULL::timestamptz, ra.processed_at,
+           NULL::text, NULL::text, NULL::text, NULL::uuid, ra.created_at, ra.processed_at,
            ra.processed_at, NULL::timestamptz, false, ra.id, ra.status, ra.reason,
            ra.created_at, ra.processed_at, ra.correlation_id
       FROM public.revocation_audit ra JOIN visible_users u ON u.id = ra.target_user_id
@@ -212,12 +216,16 @@ BEGIN
     'page_size', v_limit, 'has_more', v_has_more, 'next_cursor', v_next_cursor);
 END;
 $function$;
-REVOKE EXECUTE ON FUNCTION public.ui_list_user_sessions_v1(uuid, integer, text) FROM PUBLIC, anon, service_role;
+REVOKE ALL ON FUNCTION public.ui_list_user_sessions_v1(uuid, integer) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.ui_list_user_sessions_v1(uuid, integer) TO authenticated;
+REVOKE ALL ON FUNCTION public.ui_list_user_sessions_v1(uuid, integer, text) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.ui_list_user_sessions_v1(uuid, integer, text) TO authenticated;
 
 CREATE OR REPLACE FUNCTION api.ui_list_user_sessions_v1(p_target_user_id uuid, p_limit integer, p_cursor text)
-RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path TO 'api', 'public', 'extensions'
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO 'api', 'public', 'extensions', 'pg_temp'
 AS $function$ SELECT public.ui_list_user_sessions_v1($1, $2, $3); $function$;
+REVOKE ALL ON FUNCTION api.ui_list_user_sessions_v1(uuid, integer) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION api.ui_list_user_sessions_v1(uuid, integer) TO authenticated;
 REVOKE ALL ON FUNCTION api.ui_list_user_sessions_v1(uuid, integer, text) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION api.ui_list_user_sessions_v1(uuid, integer, text) TO authenticated;
 

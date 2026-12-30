@@ -131,7 +131,9 @@ export function useUserSecurityActions(userId: string | undefined, limit = 10) {
 export function useUserSessions(userId: string | undefined | null, limit = 50, enabled = true, cursor?: string | null) {
   return useQuery<ListResult<api.UserSessionRow>>({
     queryKey: [...qk.userSessions(userId, limit), cursor ?? null],
-    queryFn: () => api.ui_list_user_sessions_v1(userId ?? null, limit, cursor),
+    queryFn: () => cursor == null
+      ? api.ui_list_user_sessions_v1(userId ?? null, limit)
+      : api.ui_list_user_sessions_v1(userId ?? null, limit, cursor),
     enabled,
   });
 }

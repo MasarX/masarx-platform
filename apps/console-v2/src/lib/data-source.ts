@@ -6004,6 +6004,8 @@ export interface ListResult<T = ResourceRow> {
   total: number;
   page?: number;
   page_size?: number;
+  has_more?: boolean;
+  next_cursor?: string | null;
 }
 
 export interface NotificationRow {
@@ -6168,6 +6170,10 @@ export function normalizeLiveListResult<T = ResourceRow>(
     total: typeof rec.total === 'number' ? rec.total : rowsSource.length,
     page: typeof rec.page === 'number' ? rec.page : Math.floor(offset / Math.max(limit, 1)),
     page_size: typeof rec.page_size === 'number' ? rec.page_size : limit,
+    ...(typeof rec.has_more === 'boolean' ? { has_more: rec.has_more } : {}),
+    ...(typeof rec.next_cursor === 'string' || rec.next_cursor === null
+      ? { next_cursor: rec.next_cursor as string | null }
+      : {}),
   };
 }
 

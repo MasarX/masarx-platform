@@ -179,6 +179,8 @@ describe('components/SessionsList — revoke flow', () => {
       ok: true,
       target_user_id: OTHER_USER_ID,
       status: 'completed',
+      revocation_audit_id: 'rva_revoke_all',
+      correlation_id: 'corr_revoke_all',
       sessions_ended: 2,
     });
     renderWithProviders(<SessionsList userId={OTHER_USER_ID} />, {

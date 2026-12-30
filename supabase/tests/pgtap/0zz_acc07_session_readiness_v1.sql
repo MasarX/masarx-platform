@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(12);
+SELECT plan(16);
 
 SELECT has_function('public', 'revoke_all_sessions_v1', ARRAY['jsonb'], 'explicit revoke-all RPC exists');
 SELECT has_function('api', 'revoke_all_sessions_v1', ARRAY['jsonb'], 'api revoke-all wrapper exists');
@@ -26,6 +26,22 @@ SELECT ok(
   has_function_privilege('authenticated', 'request_guard.session_access_allowed_v1()', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'request_guard.session_access_allowed_v1()', 'EXECUTE'),
   'parity predicate is closed to anonymous callers'
+);
+SELECT ok(
+  (SELECT prosecdef FROM pg_proc WHERE oid = 'public.revoke_all_sessions_v1(jsonb)'::regprocedure)
+  AND (SELECT prosecdef FROM pg_proc WHERE oid = 'api.revoke_all_sessions_v1(jsonb)'::regprocedure),
+  'revoke-all public and API contracts remain SECURITY DEFINER'
+);
+SELECT ok(
+  has_function_privilege('authenticated', 'api.revoke_all_sessions_v1(jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'api.revoke_all_sessions_v1(jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'api.revoke_all_sessions_v1(jsonb)', 'EXECUTE'),
+  'API revoke-all is authenticated-only'
+);
+SELECT ok(
+  (SELECT prosecdef FROM pg_proc WHERE oid = 'public.ui_list_user_sessions_v1(uuid,integer,text)'::regprocedure)
+  AND (SELECT prosecdef FROM pg_proc WHERE oid = 'api.ui_list_user_sessions_v1(uuid,integer,text)'::regprocedure),
+  'cursor session-list public and API contracts remain SECURITY DEFINER'
 );
 
 SELECT ok(

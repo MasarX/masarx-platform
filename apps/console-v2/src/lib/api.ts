@@ -54,7 +54,9 @@ export const ui_list_user_sessions_v1 = (
   limit?: number,
   cursor?: string | null,
 ): Promise<ListResult<UserSessionRow>> =>
-  ds.ui_list_user_sessions_v1(targetUserId, limit, cursor);
+  cursor == null
+    ? ds.ui_list_user_sessions_v1(targetUserId, limit)
+    : ds.ui_list_user_sessions_v1(targetUserId, limit, cursor);
 
 // ---------- Driver HOS (canonical accessor) ----------
 // W34c — typed facade for the driver HOS map. Modules import this instead

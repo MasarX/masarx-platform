@@ -10208,7 +10208,15 @@ describe('data-source live backend substrate', () => {
 
   it('requires a completed backend response for explicit revoke-all', async () => {
     const args = { target_user_id: '00000000-0000-0000-0000-000000000280', reason: 'Security rotation' };
-    mocks.rpc.mockResolvedValueOnce({ data: { status: 'completed', sessions_ended: 2 }, error: null });
+    mocks.rpc.mockResolvedValueOnce({
+      data: {
+        ok: true,
+        status: 'completed',
+        revocation_audit_id: '00000000-0000-0000-0000-000000000281',
+        sessions_ended: 2,
+      },
+      error: null,
+    });
     const ds = await import('../data-source');
     await expect(ds.revoke_all_sessions_v1(args)).resolves.toMatchObject({ status: 'completed', sessions_ended: 2 });
     expect(mocks.rpc).toHaveBeenCalledWith('revoke_all_sessions_v1', { p_args: args });
