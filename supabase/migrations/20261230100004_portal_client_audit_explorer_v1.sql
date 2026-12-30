@@ -52,7 +52,7 @@ BEGIN
     END IF;
     IF v IS DISTINCT FROM r.value THEN
       PERFORM public.upsert_settings_value_v1('access_control_policy', r.scope_type, r.scope_id, v,
-        'migration:20261229150104_portal_client_audit_explorer_v1.sql', r.schema_version,
+        'migration:20261230100004_portal_client_audit_explorer_v1.sql', r.schema_version,
         'Grant client administrators their own client audit explorer');
     END IF;
   END LOOP;
@@ -211,7 +211,7 @@ BEGIN
     v := jsonb_set(r.value, ARRAY['apps','portal','sections',section_no::text,'items'],
       (sections->section_no->'items') || jsonb_build_array(item), true);
     PERFORM public.upsert_settings_value_v1('ui_navigation', r.scope_type, r.scope_id, v,
-      'migration:20261229150104_portal_client_audit_explorer_v1.sql', r.schema_version,
+      'migration:20261230100004_portal_client_audit_explorer_v1.sql', r.schema_version,
       'Add the client-scoped Audit Explorer to the Portal menu');
   END LOOP;
 END;

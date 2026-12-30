@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 
 const migration =
-  "supabase/migrations/20261229150104_portal_client_audit_explorer_v1.sql";
+  "supabase/migrations/20261230100004_portal_client_audit_explorer_v1.sql";
 const page = "apps/portal/app/audit/_parts/audit-explorer.tsx";
 
 test("client audit contract is server scoped and records exports", () => {
