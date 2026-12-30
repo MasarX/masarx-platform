@@ -6,12 +6,20 @@ SELECT plan(15);
 
 SELECT set_config('masarx.workflow_engine', '1', true);
 
+SELECT gen_random_uuid() AS owner_org, gen_random_uuid() AS owner_provider \gset
+INSERT INTO public.organizations (id, name, slug)
+VALUES (:'owner_org', 'Outbound duration fixture', 'outbound-duration-' || :'owner_org')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.providers (id, organization_id, name, provider_type)
+VALUES (:'owner_provider', :'owner_org', 'Outbound duration provider', 'http')
+ON CONFLICT (id) DO NOTHING;
+
 -- Each insert leaves its step in these settings, and the next call would join it. Clear them so every call gets its own.
 CREATE FUNCTION pg_temp.record_call(p_id uuid, p_status text, p_created timestamptz, p_completed timestamptz) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
   INSERT INTO public.outbound_calls(id, call_type, target_type, target_id, method, url, status, created_at, completed_at)
-    VALUES (p_id, 'provider_api', 'provider', gen_random_uuid(), 'POST', 'https://example.test/span', p_status, p_created, p_completed);
+    VALUES (p_id, 'provider_api', 'provider', :'owner_provider', 'POST', 'https://example.test/span', p_status, p_created, p_completed);
 END;
 $$;
 

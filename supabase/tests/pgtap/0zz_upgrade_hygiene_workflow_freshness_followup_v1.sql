@@ -85,18 +85,26 @@ SELECT throws_ok(
 
 DO $wrapper$
 DECLARE
+  v_org uuid := gen_random_uuid();
+  v_provider uuid := gen_random_uuid();
   v_call uuid := gen_random_uuid();
   v_run uuid;
   v_template_version integer;
 BEGIN
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (v_org, 'Upgrade hygiene fixture', 'upgrade-hygiene-' || v_org)
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.providers (id, organization_id, name, provider_type)
+  VALUES (v_provider, v_org, 'Upgrade hygiene provider', 'http')
+  ON CONFLICT (id) DO NOTHING;
   PERFORM set_config('app.workflow_run_id', '', true);
   PERFORM set_config('app.workflow_run_step_id', '', true);
   INSERT INTO public.outbound_calls (
     id, call_type, target_type, target_id, method, url, status, context
   ) VALUES (
-    v_call, 'provider_api', 'provider', gen_random_uuid(), 'POST',
+    v_call, 'provider_api', 'provider', v_provider, 'POST',
     'https://example.test/freshness-follow-up', 'pending',
-    jsonb_build_object('organization_id', gen_random_uuid())
+    jsonb_build_object('organization_id', v_org)
   );
   SELECT s.workflow_run_id INTO v_run
     FROM public.outbound_calls o
