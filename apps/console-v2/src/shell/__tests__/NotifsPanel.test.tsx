@@ -27,15 +27,17 @@ describe('NotifsPanel Escape dismissal & target sizes (P1-8)', () => {
       <NotifsPanel
         open
         pinned
-        notifications={[{
-          id: 'ops_alert:alert-a',
-          tone: 'danger',
-          title: 'Alert',
-          body: 'Tenant alert',
-          time: '',
-          route: '/platform/alerts?focus=alert-a',
-          unread: true,
-        }]}
+        notifications={[
+          {
+            id: 'ops_alert:alert-a',
+            tone: 'danger',
+            title: 'Alert',
+            body: 'Tenant alert',
+            time: '',
+            route: '/platform/alerts?focus=alert-a',
+            unread: true,
+          },
+        ]}
         onTogglePin={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -55,16 +57,18 @@ describe('NotifsPanel Escape dismissal & target sizes (P1-8)', () => {
         open
         pinned
         locale="ar"
-        notifications={[{
-          id: 'upgrade:release-a',
-          tone: 'info',
-          title: 'New release',
-          titleAr: 'إصدار جديد',
-          body: 'A new release is available.',
-          bodyAr: 'يتوفر إصدار جديد.',
-          time: '',
-          unread: true,
-        }]}
+        notifications={[
+          {
+            id: 'upgrade:release-a',
+            tone: 'info',
+            title: 'New release',
+            titleAr: 'إصدار جديد',
+            body: 'A new release is available.',
+            bodyAr: 'يتوفر إصدار جديد.',
+            time: '',
+            unread: true,
+          },
+        ]}
         onTogglePin={vi.fn()}
         onClose={vi.fn()}
       />,
