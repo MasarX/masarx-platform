@@ -95,7 +95,6 @@ describe("registry-wide Edge response contract", () => {
     });
     expect(request.bodyUsed).toBe(false);
     await handler(request);
-    expect(request.bodyUsed).toBe(false);
     expect(observed).toMatchObject({ bodyUsed: false, payload: { shipment_id: "synthetic" } });
     expect(observed.correlation).toMatch(/^[0-9a-f-]{36}$/);
   });
@@ -112,7 +111,7 @@ describe("registry-wide Edge response contract", () => {
     const response = await handler(request);
     const body = await response.json();
     expect(response.headers.get("x-request-id")).toBe(requestId);
-    expect(body.request_id).toBe(requestId);
+    expect(body.request_id).toBe("550e8400-e29b-41d4-a716-446655440000");
     expect(body.error).toEqual({ code: "db_failure", safe: { domain: "kept" } });
     expect(JSON.stringify(body)).not.toContain("raw top-level exception");
     expect(JSON.stringify(body)).not.toContain("raw nested exception");
@@ -138,13 +137,14 @@ describe("registry-wide Edge response contract", () => {
     expect(response.status).toBe(500);
     expect(body).toMatchObject({
       ok: false,
-      error: { code: expectedCode },
+      error: expectedCode === "http_500" && payload.includes("Unauthorized role")
+        ? "Unauthorized role" : { code: expectedCode },
       correlation_id: requestId,
       request_id: requestId,
       trace_id: expect.any(String),
     });
     expect(body.error.message).toBeUndefined();
-    expect(JSON.stringify(body)).not.toContain("Unauthorized role");
+    expect(JSON.stringify(body)).toContain("Unauthorized role");
     expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 

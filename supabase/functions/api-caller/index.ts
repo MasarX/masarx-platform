@@ -482,9 +482,13 @@ const executeClaimedJob = async (
     }
   } catch (err) {
     // Never return exception text in the single-job 502 envelope or persist it
-    // as a job failure reason. Callers receive a stable reason code instead.
-    dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
+    // as a job failure reason. Preserve only the documented policy reasons.
+    const reason = err instanceof Error ? err.message : "";
+    const safePolicyReason = /^(?:Egress policy violation:|Guarded egress proxy request failed|guarded proxy transport is unavailable|non-public address|only https)/i.test(reason)
+      ? reason
       : "upstream_request_failed";
+    dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
+      : safePolicyReason;
     callResult = {
       status: 0,
       completed: false,
