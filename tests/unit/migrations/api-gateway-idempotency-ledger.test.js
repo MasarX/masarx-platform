@@ -5,7 +5,7 @@ const migrationPath = path.join(
   process.cwd(),
   "supabase",
   "migrations",
-  "20261229221413_api_gateway_idempotency_ledger_v1.sql",
+  "20261230100013_api_gateway_idempotency_ledger_v1.sql",
 );
 
 describe("API Gateway DEV-04 idempotency ledger", () => {
