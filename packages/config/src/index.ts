@@ -8,13 +8,6 @@ import {
   UI_TABLE_DEFAULTS,
 } from "./ui-defaults";
 
-export {
-  DEFAULT_TENANT_BRANDING,
-  resolveTenantBranding,
-  tenantBrandingConfigSchema,
-  validateTenantBrandingConfig,
-} from "./tenant-branding";
-export type { TenantBrandingConfig, TenantBrandingInput } from "./tenant-branding";
 export { AUTH_PASSWORD_MAX_BYTES, AUTH_PASSWORD_MINIMUM_LENGTH } from "./auth-policy";
 
 export type PublicConfig = {

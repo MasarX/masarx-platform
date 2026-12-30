@@ -73,12 +73,13 @@ describe('shell integration — Topbar + TenantPicker', () => {
   });
 
   it('Topbar resolves organization branding through the shared validated contract', () => {
-    expect(TOPBAR_SRC).toMatch(/import\s+\{\s*resolveTenantBranding\s*\}\s+from\s+['"]@masarx\/config['"]/);
+    expect(TOPBAR_SRC).toMatch(/import\s+\{\s*resolveTenantBranding\s*\}\s+from\s+['"]@masarx\/config\/tenant-branding['"]/);
     expect(TOPBAR_SRC).toMatch(/useResource<Record<string, unknown>>\(\s*['"]organizations['"],/);
     expect(TOPBAR_SRC).toMatch(/useResolveSettings\(['"]tenant_currency['"], settingsScope/);
     expect(TOPBAR_SRC).toMatch(/resolveTenantBranding\(/);
     expect(TOPBAR_SRC).toMatch(/'--action': branding\.primaryColor/);
     expect(TOPBAR_SRC).toMatch(/branding\.logoUrl/);
+    expect(TOPBAR_SRC).toMatch(/onError=\{\(\) => setFailedLogoUrl\(branding\.logoUrl\)\}/);
   });
 
   it('gates organization and signed-logo reads by their server capabilities', () => {

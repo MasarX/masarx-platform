@@ -29,6 +29,7 @@ function consoleRuntimeChunk(id: string): string | undefined {
   if (DIALOG_PACKAGES.test(id)) return 'vendor-dialog';
   if (SHELL_COMPONENTS.test(id)) return 'console-components';
   if (id.includes('/node_modules/iceberg-js/')) return 'supabase-storage-js';
+  if (id.includes('/packages/config/src/tenant-branding.ts')) return 'console-tenant-branding';
 
   const supabasePackage = id.match(/\/node_modules\/@supabase\/([^/]+)\//)?.[1];
   if (supabasePackage) {

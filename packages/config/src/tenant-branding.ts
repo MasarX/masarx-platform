@@ -1,8 +1,7 @@
-import { z } from "zod";
-
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const ISO_CURRENCY = /^[A-Z]{3}$/;
 const LOCALE = /^[a-z]{2}(?:-[A-Z]{2})?$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const DEFAULT_PRIMARY = "#2563eb";
 const DEFAULT_ACCENT = "#0f766e";
@@ -69,57 +68,125 @@ export const DEFAULT_TENANT_BRANDING: TenantBrandingConfig = Object.freeze({
   locale: "en",
 });
 
-const tenantBrandingInputSchema = z.object({
-  organizationId: z.string().trim().min(1).max(128).optional(),
-  orgName: z.string().trim().min(1).max(120).optional(),
-  name: z.string().trim().min(1).max(120).optional(),
-  logoUrl: z.string().trim().url().refine(isHttpUrl).optional().nullable(),
-  logo_url: z.string().trim().url().refine(isHttpUrl).optional().nullable(),
-  primaryColor: z.string().trim().regex(HEX_COLOR).optional(),
-  primary_color: z.string().trim().regex(HEX_COLOR).optional(),
-  accentColor: z.string().trim().regex(HEX_COLOR).optional(),
-  secondaryColor: z.string().trim().regex(HEX_COLOR).optional(),
-  secondary_color: z.string().trim().regex(HEX_COLOR).optional(),
-  supportUrl: z.string().trim().url().refine(isHttpUrl).optional().nullable(),
-  support_url: z.string().trim().url().refine(isHttpUrl).optional().nullable(),
-  supportEmail: z.string().trim().email().optional().nullable(),
-  support_email: z.string().trim().email().optional().nullable(),
-  defaultCurrency: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(ISO_CURRENCY)
-    .optional(),
-  default_currency: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(ISO_CURRENCY)
-    .optional(),
-  locale: z.string().trim().regex(LOCALE).optional(),
-});
+type ParsedTenantBrandingInput = {
+  [key in keyof TenantBrandingInput]?: string | null;
+};
 
-/** Full, validated output contract. Inputs are intentionally partial because older tenants may not have every optional row. */
-export const tenantBrandingConfigSchema = z
-  .object({
-    organizationId: z.string().trim().min(1).nullable(),
-    orgName: z.string().min(1).max(120),
-    logoUrl: z.string().url().refine(isHttpUrl).nullable(),
-    primaryColor: z.string().regex(HEX_COLOR),
-    accentColor: z.string().regex(HEX_COLOR),
-    primaryInk: z.string().regex(HEX_COLOR),
-    accentInk: z.string().regex(HEX_COLOR),
-    supportUrl: z.string().url().refine(isHttpUrl).nullable(),
-    supportEmail: z.string().email().nullable(),
-    defaultCurrency: z.string().regex(ISO_CURRENCY),
-    locale: z.string().regex(LOCALE),
-  })
-  .refine(
-    (value) =>
-      contrastRatio(value.primaryColor, value.primaryInk) >= 4.5 &&
-      contrastRatio(value.accentColor, value.accentInk) >= 4.5,
-    { message: "branding colors must have accessible foreground contrast" },
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseOptionalString(
+  record: Record<string, unknown>,
+  key: string,
+  valid: (value: string) => boolean,
+  nullable = false,
+): string | null | undefined {
+  if (!(key in record) || record[key] === undefined) return undefined;
+  if (record[key] === null && nullable) return null;
+  if (typeof record[key] !== "string") return undefined;
+  const value = record[key].trim();
+  return valid(value) ? value : undefined;
+}
+
+function parseTenantBrandingInput(input: unknown): ParsedTenantBrandingInput | null {
+  if (!isRecord(input)) return null;
+  const organizationId = parseOptionalString(input, "organizationId", (value) => value.length > 0 && value.length <= 128);
+  const orgName = parseOptionalString(input, "orgName", (value) => value.length > 0 && value.length <= 120);
+  const name = parseOptionalString(input, "name", (value) => value.length > 0 && value.length <= 120);
+  const logoUrl = parseOptionalString(input, "logoUrl", (value) => isHttpUrl(value), true);
+  const logo_url = parseOptionalString(input, "logo_url", (value) => isHttpUrl(value), true);
+  const primaryColor = parseOptionalString(input, "primaryColor", (value) => HEX_COLOR.test(value));
+  const primary_color = parseOptionalString(input, "primary_color", (value) => HEX_COLOR.test(value));
+  const accentColor = parseOptionalString(input, "accentColor", (value) => HEX_COLOR.test(value));
+  const secondaryColor = parseOptionalString(input, "secondaryColor", (value) => HEX_COLOR.test(value));
+  const secondary_color = parseOptionalString(input, "secondary_color", (value) => HEX_COLOR.test(value));
+  const supportUrl = parseOptionalString(input, "supportUrl", (value) => isHttpUrl(value), true);
+  const support_url = parseOptionalString(input, "support_url", (value) => isHttpUrl(value), true);
+  const supportEmail = parseOptionalString(input, "supportEmail", (value) => EMAIL.test(value), true);
+  const support_email = parseOptionalString(input, "support_email", (value) => EMAIL.test(value), true);
+  const defaultCurrency = parseOptionalString(input, "defaultCurrency", (value) => ISO_CURRENCY.test(value.toUpperCase()));
+  const default_currency = parseOptionalString(input, "default_currency", (value) => ISO_CURRENCY.test(value.toUpperCase()));
+  const locale = parseOptionalString(input, "locale", (value) => LOCALE.test(value));
+
+  const hasInvalidField = Object.entries({
+    organizationId,
+    orgName,
+    name,
+    logoUrl,
+    logo_url,
+    primaryColor,
+    primary_color,
+    accentColor,
+    secondaryColor,
+    secondary_color,
+    supportUrl,
+    support_url,
+    supportEmail,
+    support_email,
+    defaultCurrency,
+    default_currency,
+    locale,
+  }).some(([key, value]) => key in input && input[key] !== undefined && value === undefined);
+  if (hasInvalidField) return null;
+
+  return {
+    organizationId: organizationId === undefined ? undefined : organizationId,
+    orgName: orgName === undefined ? undefined : orgName,
+    name: name === undefined ? undefined : name,
+    logoUrl: logoUrl === undefined ? undefined : logoUrl,
+    logo_url: logo_url === undefined ? undefined : logo_url,
+    primaryColor: primaryColor === undefined ? undefined : primaryColor,
+    primary_color: primary_color === undefined ? undefined : primary_color,
+    accentColor: accentColor === undefined ? undefined : accentColor,
+    secondaryColor: secondaryColor === undefined ? undefined : secondaryColor,
+    secondary_color: secondary_color === undefined ? undefined : secondary_color,
+    supportUrl: supportUrl === undefined ? undefined : supportUrl,
+    support_url: support_url === undefined ? undefined : support_url,
+    supportEmail: supportEmail === undefined ? undefined : supportEmail,
+    support_email: support_email === undefined ? undefined : support_email,
+    defaultCurrency: defaultCurrency?.toUpperCase() ?? undefined,
+    default_currency: default_currency?.toUpperCase() ?? undefined,
+    locale: locale ?? undefined,
+  };
+}
+
+function isTenantBrandingConfig(input: unknown): input is TenantBrandingConfig {
+  if (!isRecord(input)) return false;
+  const value = input as Record<keyof TenantBrandingConfig, unknown>;
+  const logoUrl = value.logoUrl;
+  const supportUrl = value.supportUrl;
+  const supportEmail = value.supportEmail;
+  return (
+    (typeof value.organizationId === "string" || value.organizationId === null) &&
+    typeof value.orgName === "string" && value.orgName.length >= 1 && value.orgName.length <= 120 &&
+    (typeof logoUrl === "string" || logoUrl === null) &&
+    (logoUrl === null || (typeof logoUrl === "string" && isHttpUrl(logoUrl))) &&
+    typeof value.primaryColor === "string" && HEX_COLOR.test(value.primaryColor) &&
+    typeof value.accentColor === "string" && HEX_COLOR.test(value.accentColor) &&
+    typeof value.primaryInk === "string" && HEX_COLOR.test(value.primaryInk) &&
+    typeof value.accentInk === "string" && HEX_COLOR.test(value.accentInk) &&
+    (typeof supportUrl === "string" || supportUrl === null) &&
+    (supportUrl === null || (typeof supportUrl === "string" && isHttpUrl(supportUrl))) &&
+    (typeof supportEmail === "string" || supportEmail === null) &&
+    (supportEmail === null || (typeof supportEmail === "string" && EMAIL.test(supportEmail))) &&
+    typeof value.defaultCurrency === "string" && ISO_CURRENCY.test(value.defaultCurrency) &&
+    typeof value.locale === "string" && LOCALE.test(value.locale) &&
+    contrastRatio(value.primaryColor, value.primaryInk) >= 4.5 &&
+    contrastRatio(value.accentColor, value.accentInk) >= 4.5
   );
+}
+
+/** Full, validated output contract retained without shipping the full Zod runtime to the shell. */
+export const tenantBrandingConfigSchema = {
+  safeParse(input: unknown):
+    | { success: true; data: TenantBrandingConfig }
+    | { success: false; error: Error } {
+    return isTenantBrandingConfig(input)
+      ? { success: true, data: input }
+      : { success: false, error: new Error("invalid tenant branding config") };
+  },
+};
 
 function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -208,7 +275,7 @@ function resolveFallbackBranding(
       : null;
   const supportEmail =
     typeof fallback.supportEmail === "string" &&
-    z.string().email().safeParse(fallback.supportEmail.trim()).success
+    EMAIL.test(fallback.supportEmail.trim())
       ? fallback.supportEmail.trim()
       : null;
 
@@ -237,10 +304,8 @@ export function resolveTenantBranding(
   fallback: Partial<TenantBrandingConfig> = {},
 ): TenantBrandingConfig {
   const safeFallback = resolveFallbackBranding(fallback);
-  const parsed = tenantBrandingInputSchema.safeParse(input ?? {});
-  if (!parsed.success) return safeFallback;
-
-  const value = parsed.data;
+  const value = parseTenantBrandingInput(input ?? {});
+  if (!value) return safeFallback;
   const primary = contrastSafeToken(
     value.primaryColor ?? value.primary_color ?? safeFallback.primaryColor,
   );
