@@ -106,9 +106,9 @@ describe('shell integration — AppShell + UserMenuDrawer (E1)', () => {
 });
 
 describe('shell integration - canonical notifications', () => {
-  it('AppShell sources notifications from ops_alerts instead of a mounted synthetic feed', () => {
-    expect(APP_SHELL_SRC).toMatch(/useResourceList<OpsAlertNotificationRow>\(\s*['"]ops_alerts['"]/);
-    expect(APP_SHELL_SRC).toMatch(/notificationFromOpsAlert/);
+  it('AppShell sources notifications from the unified notification RPC', () => {
+    expect(APP_SHELL_SRC).toMatch(/api\.list_notifications_v1\(50\)/);
+    expect(APP_SHELL_SRC).toMatch(/notificationFromUnified/);
     expect(APP_SHELL_SRC).toMatch(/<NotifsPanel[\s\S]*?notifications=\{notifications\}/);
   });
 

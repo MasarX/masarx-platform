@@ -526,6 +526,7 @@ const messages = {
       cycleAgg: 'Cycle: count → sum → avg',
       groupActions: 'Group actions',
       defaultView: 'Default',
+      markAllRead: 'Mark all as read',
     },
   },
 };
