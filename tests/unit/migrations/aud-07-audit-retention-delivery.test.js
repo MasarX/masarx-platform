@@ -6,6 +6,10 @@ const migrationPath = path.join(
   'supabase/migrations/20261230100014_aud_07_audit_retention_delivery_v1.sql',
 );
 const sql = fs.readFileSync(migrationPath, 'utf8');
+const definerAllowlist = fs.readFileSync(
+  path.join(process.cwd(), 'supabase/tests/pgtap/045a_definer_execute_allowlist.sql'),
+  'utf8',
+);
 
 test('AUD-07 migration is append-only, policy-driven, and bounded', () => {
   expect(sql.startsWith('BEGIN;')).toBe(true);
@@ -18,6 +22,8 @@ test('AUD-07 migration is append-only, policy-driven, and bounded', () => {
   expect(sql).toMatch(/lease_token = gen_random_uuid\(\)/);
   expect(sql).toMatch(/lease_token = p_lease_token/);
   expect(sql).toMatch(/A delivery lease token is required/);
+  expect(sql).toMatch(/user_has_capability_v1\('audit_log\.read'\)/);
+  expect(definerAllowlist).toContain("public.ui_audit_delivery_health_v1(uuid)");
   expect(sql).toMatch(/LEAST\(3600/);
   expect(sql).toMatch(/awaiting_signature/);
   expect(sql).toMatch(/حالة تسليم سجل التدقيق/);

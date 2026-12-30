@@ -456,6 +456,10 @@ DECLARE v_org UUID; v_result JSONB;
 BEGIN
   v_org := CASE WHEN public.request_role_is_service_v1() THEN p_organization_id
     ELSE public.audit_reader_org_v1(p_organization_id) END;
+  IF NOT public.request_role_is_service_v1()
+     AND NOT COALESCE(public.user_has_capability_v1('audit_log.read'), FALSE) THEN
+    RAISE EXCEPTION 'Capability denied: audit_log.read' USING ERRCODE = '42501';
+  END IF;
   SELECT jsonb_build_object(
     'organization_id', v_org,
     'counts', jsonb_build_object(
