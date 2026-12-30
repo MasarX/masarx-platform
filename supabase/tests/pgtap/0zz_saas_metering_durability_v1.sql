@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(25);
+SELECT plan(29);
 
 CREATE TEMP TABLE billing_fixture (org_id UUID PRIMARY KEY, plan_version_id UUID);
 INSERT INTO public.organizations (id, name, slug)
@@ -28,6 +28,53 @@ SELECT ok(
   position('ON CONFLICT (organization_id, metric_key, period_start)' IN
     pg_get_functiondef('public.saas_count_usage_v1(uuid,text,timestamptz,numeric)'::regprocedure)) > 0,
   'usage counter writer uses an atomic ON CONFLICT upsert'
+);
+
+WITH internal_definers(signature) AS (
+  SELECT unnest(ARRAY[
+    'public.saas_entitlement_period_start_v1(timestamptz,text)',
+    'public.saas_entitlement_usage_v1(uuid,text,text,timestamptz)',
+    'public.saas_entitlement_usage_v1(uuid,text)',
+    'public.check_plan_entitlement_v1(uuid,text,numeric,timestamptz)',
+    'public.check_plan_entitlement_v1(uuid,text,numeric)',
+    'public.assert_plan_entitlement_v1(uuid,text,numeric)',
+    'public.saas_count_usage_v1(uuid,text,timestamptz,numeric)',
+    'public.saas_meter_shipments_v1()'
+  ]::text[])
+)
+SELECT is(
+  (SELECT count(*) FROM internal_definers
+   WHERE has_function_privilege('anon', signature, 'EXECUTE')
+      OR has_function_privilege('authenticated', signature, 'EXECUTE')),
+  0::bigint,
+  'new metering SECURITY DEFINER functions have no anon or authenticated EXECUTE grant'
+);
+WITH internal_definers(signature) AS (
+  SELECT unnest(ARRAY[
+    'public.saas_entitlement_period_start_v1(timestamptz,text)',
+    'public.saas_entitlement_usage_v1(uuid,text,text,timestamptz)',
+    'public.saas_entitlement_usage_v1(uuid,text)',
+    'public.check_plan_entitlement_v1(uuid,text,numeric,timestamptz)',
+    'public.check_plan_entitlement_v1(uuid,text,numeric)',
+    'public.assert_plan_entitlement_v1(uuid,text,numeric)',
+    'public.saas_count_usage_v1(uuid,text,timestamptz,numeric)',
+    'public.saas_meter_shipments_v1()'
+  ]::text[])
+)
+SELECT is(
+  (SELECT count(*) FROM internal_definers
+   WHERE has_function_privilege('service_role', signature, 'EXECUTE')),
+  3::bigint,
+  'service_role EXECUTE is limited to the three checked entitlement entry points'
+);
+SELECT ok(
+  has_function_privilege('authenticated', 'api.check_my_plan_entitlement_v1(text)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'api.check_my_plan_entitlement_v1(text)', 'EXECUTE'),
+  'the API entitlement contract remains authenticated-only'
+);
+SELECT ok(
+  to_regclass('api.saas_usage_counters') IS NULL,
+  'internal usage counters have no API contract view'
 );
 
 SELECT public.saas_count_usage_v1(
