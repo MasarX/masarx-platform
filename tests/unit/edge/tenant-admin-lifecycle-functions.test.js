@@ -55,7 +55,7 @@ describe('tenant admin lifecycle edge functions', () => {
     const answers = {
       tenant_user_invite_assert_operator_v1: { data: { organization_id: ORG, organization_name: 'Tenant', actor_user_id: ACTOR } },
       tenant_user_invite_reserve_v1: { data: { ok: true } },
-      tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
+      tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
       tenant_user_invite_resend_assert_v1: { data: { ok: true } },
       tenant_user_invite_apply_v1: args => args.p_args.preflight_only
         ? { data: { ok: true, existing_user_id: null } }
@@ -161,7 +161,7 @@ describe('tenant admin lifecycle edge functions', () => {
         tenant_user_invite_apply_v1: args => args.p_args.preflight_only
           ? { data: { ok: true, existing_user_id: null } }
           : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
       },
       auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
     });
@@ -185,7 +185,7 @@ describe('tenant admin lifecycle edge functions', () => {
         tenant_user_invite_apply_v1: args => args.p_args.preflight_only
           ? { data: { ok: true, existing_user_id: null } }
           : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
       },
       auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
     });
@@ -206,7 +206,7 @@ describe('tenant admin lifecycle edge functions', () => {
             created_user: true, created_assignment: true,
           } },
         tenant_user_invite_seat_finalize_v1: { data: { ok: false, code: 'reservation_not_active', status: 'released' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released' } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
       },
     });
     const response = await fn.send(invitation);
@@ -234,7 +234,7 @@ describe('tenant admin lifecycle edge functions', () => {
             created_user: true, created_assignment: true,
           } },
         tenant_user_invite_seat_finalize_v1: { error: { code: '57014', message: 'synthetic timeout' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', deleted_user: true, deleted_assignment: true } },
+        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true, deleted_user: true, deleted_assignment: true } },
       },
       auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
     });
@@ -264,20 +264,25 @@ describe('tenant admin lifecycle edge functions', () => {
   });
 
   test('rollback failures are hard failures and do not report a normal refusal', async () => {
-    const fn = loadFunction('tenant-user-invite', {
-      rpc: {
-        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-4' } },
-        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
-          ? { data: { ok: true, existing_user_id: null } }
-          : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_rollback_v1: { error: { code: '57014', message: 'synthetic rollback outage' } },
-      },
-      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
-    });
-    const response = await fn.send({ ...invitation, send_invite_email: false });
-    expect(response.status).toBe(500);
-    expect(response.body.error.code).toBe('tenant_user_invite_rollback_failed');
-    expect(fn.admin.deleteUser).toHaveBeenCalledWith(INVITEE);
+    for (const rollback of [
+      { error: { code: '57014', message: 'synthetic rollback outage' } },
+      { data: { ok: false, code: 'rollback_ownership_conflict', ownership_attested: false } },
+    ]) {
+      const fn = loadFunction('tenant-user-invite', {
+        rpc: {
+          tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-4' } },
+          tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+            ? { data: { ok: true, existing_user_id: null } }
+            : { error: { code: '23505', message: 'synthetic apply failure' } },
+          tenant_user_invite_rollback_v1: rollback,
+        },
+        auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
+      });
+      const response = await fn.send({ ...invitation, send_invite_email: false });
+      expect(response.status).toBe(500);
+      expect(response.body.error.code).toBe('tenant_user_invite_rollback_failed');
+      expect(fn.admin.deleteUser).not.toHaveBeenCalled();
+    }
   });
 
   test('a finalized idempotency retry returns the stored result without calling Auth or apply', async () => {

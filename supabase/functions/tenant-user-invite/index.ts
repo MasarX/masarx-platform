@@ -430,14 +430,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       });
       const result = data && typeof data === "object" ? data as JsonRecord : {};
       databaseRollbackOk = !error && result.ok === true &&
+        result.ownership_attested === true &&
         (!reservationId || result.status === "released");
     } catch {
       databaseRollbackOk = false;
     }
-    // A sent invitation must remain usable for support recovery. Password-created
-    // Auth users are deleted only when this request owns them and sent no email.
-    const authRollbackOk = authUser ? await deleteOwnedAuthUser(serviceClient, authUser) : true;
-    return databaseRollbackOk && authRollbackOk;
+    // A sent invitation must remain usable for support recovery. Auth deletion is
+    // allowed only after the database confirms ownership-attested compensation.
+    if (!databaseRollbackOk) return false;
+    return authUser ? await deleteOwnedAuthUser(serviceClient, authUser) : true;
   };
   const refusalAfterRollback = async (
     releaseCode: string,

@@ -99,7 +99,7 @@ BEGIN
   END IF;
   IF v_org_id IS NULL OR v_email IS NULL
      OR (v_user_id IS NULL AND (v_created_user OR v_created_assignment)) THEN
-    RETURN jsonb_build_object('ok', FALSE, 'code', 'rollback_input_invalid');
+      RETURN jsonb_build_object('ok', FALSE, 'code', 'rollback_input_invalid', 'ownership_attested', FALSE);
   END IF;
 
   PERFORM pg_advisory_xact_lock(hashtextextended(
@@ -113,7 +113,7 @@ BEGIN
     IF NOT FOUND OR v_reservation.organization_id IS DISTINCT FROM v_org_id
        OR lower(v_reservation.email) IS DISTINCT FROM v_email
        OR (v_reservation.auth_user_id IS NOT NULL AND v_reservation.auth_user_id IS DISTINCT FROM v_user_id) THEN
-      RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_ownership_mismatch');
+      RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_ownership_mismatch', 'ownership_attested', FALSE);
     END IF;
   END IF;
 
@@ -127,7 +127,7 @@ BEGIN
       DELETE FROM public.rbac_user_role_assignments WHERE id = v_assignment_id;
       v_deleted_assignment := TRUE;
     ELSIF FOUND THEN
-      RETURN jsonb_build_object('ok', FALSE, 'code', 'rollback_ownership_conflict');
+      RETURN jsonb_build_object('ok', FALSE, 'code', 'rollback_ownership_conflict', 'ownership_attested', FALSE);
     END IF;
   END IF;
 
@@ -140,7 +140,7 @@ BEGIN
         SELECT 1 FROM public.rbac_user_role_assignments a
          WHERE a.organization_id = v_org_id AND a.user_id = v_user_id AND a.revoked_at IS NULL
       ) THEN
-        RETURN jsonb_build_object('ok', FALSE, 'code', 'rollback_ownership_conflict');
+        RETURN jsonb_build_object('ok', FALSE, 'code', 'rollback_ownership_conflict', 'ownership_attested', FALSE);
       END IF;
       DELETE FROM public.users WHERE id = v_user_id;
     END IF;
@@ -153,11 +153,12 @@ BEGIN
              expires_at = clock_timestamp(), updated_at = clock_timestamp()
        WHERE id = v_reservation_id;
     ELSIF v_reservation.status <> 'released' THEN
-      RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_not_active', 'status', v_reservation.status);
+      RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_not_active', 'status', v_reservation.status,
+        'ownership_attested', FALSE);
     END IF;
   END IF;
 
-  RETURN jsonb_build_object('ok', TRUE, 'status', 'released',
+  RETURN jsonb_build_object('ok', TRUE, 'status', 'released', 'ownership_attested', TRUE,
     'reservation_id', v_reservation_id, 'deleted_assignment', v_deleted_assignment,
     'deleted_user', v_created_user);
 END;

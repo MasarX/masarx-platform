@@ -97,7 +97,7 @@
   },
   {
     "file": "20261230102101_tenant_user_invite_finalize_rollback_v1.sql",
-    "sha256": "8b9d7f4e4ba806b413f1b5af677b0e9c6c2446aac95f389f37d30b01b42fbad3",
+    "sha256": "6e8a4374ef390db933d4be7fcaecd4615fead89373a614c4b387a1b99b29ff3f",
     "issue": 3000,
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-30T07:14:50Z",
