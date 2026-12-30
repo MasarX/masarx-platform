@@ -1222,7 +1222,12 @@ export function useMobileV2OutboxDrainer(params: {
             rpc: "ingest_fieldops_mobile_telemetry_v1",
             message: readRpcErrorFields(error).message ?? String(error),
           });
-          onTelemetryFlushErrorRef.current?.(error);
+          try {
+            onTelemetryFlushErrorRef.current?.(error);
+          } catch {
+            // Observability callbacks cannot turn a successful reconnect
+            // drain into an unhandled rejection.
+          }
         }
       };
       try {

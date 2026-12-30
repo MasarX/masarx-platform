@@ -288,9 +288,14 @@ export function flushFieldOpsMobileTelemetryEvents(params: {
   supabase: FieldOpsTelemetryRpcClient;
   traceContext?: MobileV2TraceContext;
 }): Promise<number> {
-  const traceparent = requireValidMobileV2Traceparent(
-    (params.traceContext ?? newMobileV2TraceContext()).traceparent,
-  );
+  let traceparent: string;
+  try {
+    traceparent = requireValidMobileV2Traceparent(
+      (params.traceContext ?? newMobileV2TraceContext()).traceparent,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
   const client = typeof params.supabase.schema === "function"
     ? params.supabase.schema("api")
     : params.supabase;

@@ -1,5 +1,7 @@
 type TelemetryModule = typeof import("../../../apps/fieldops/src/mobile-telemetry");
 
+const TRACEPARENT = "00-11111111111111111111111111111111-2222222222222222-01";
+
 function installWebLocalStorage() {
   const state = new Map<string, string>();
   const localStorage = {
@@ -353,6 +355,41 @@ describe("mobile telemetry storage", () => {
     expect(persisted[0].metadata.reason).toBe("reconnect");
   });
 
+  test("redacts nested and unknown telemetry fields before persistence and outbound enqueue", async () => {
+    const { localStorage } = installWebLocalStorage();
+    const telemetry = loadTelemetryModule();
+    const deeplyNested: Record<string, unknown> = {
+      safe: "kept",
+      unknownSecretField: "customer@example.com",
+    };
+    let cursor = deeplyNested;
+    for (let depth = 0; depth < 10; depth += 1) {
+      const child = { safe: `depth-${depth}`, phoneNumber: "+966500000123" };
+      cursor.child = child;
+      cursor = child;
+    }
+    await telemetry.bufferMobileTelemetryEvent({
+      event_type: "mobile.unknown_payload",
+      captured_at: "2026-03-04T00:00:00.000Z",
+      metadata: {
+        payload: deeplyNested,
+        array: [{ recipientName: "Synthetic Recipient", freeText: "call +966500000123" }],
+      },
+    });
+
+    const persisted = JSON.parse(String(localStorage.getItem("fieldops_telemetry_events_v1"))) as any[];
+    const serialized = JSON.stringify(persisted);
+    expect(serialized).not.toContain("customer@example.com");
+    expect(serialized).not.toContain("+966500000123");
+    expect(serialized).not.toContain("recipientName");
+    expect(persisted[0]?.metadata?.payload?.safe).toBe("kept");
+
+    const enqueue = jest.fn(async (_events: any[]) => undefined);
+    await telemetry.flushMobileTelemetryEvents({ enqueue });
+    expect(JSON.stringify(enqueue.mock.calls[0]?.[0])).not.toContain("customer@example.com");
+    expect(JSON.stringify(enqueue.mock.calls[0]?.[0])).not.toContain("+966500000123");
+  });
+
   test("flushFieldOpsMobileTelemetryEvents uses the authenticated ingestion RPC", async () => {
     const { localStorage } = installWebLocalStorage();
     const telemetry = loadTelemetryModule();
@@ -361,6 +398,47 @@ describe("mobile telemetry storage", () => {
     expect(await telemetry.flushFieldOpsMobileTelemetryEvents({ supabase: { rpc } })).toBe(1);
     expect(rpc).toHaveBeenCalledWith("ingest_fieldops_mobile_telemetry_v1", { p_events: [expect.objectContaining({ event_type: "mobile.outbox", idempotency_key: expect.stringMatching(UUID_RE) })] });
     expect(localStorage.getItem("fieldops_telemetry_events_v1")).toBeNull();
+  });
+
+  test("routes ingestion through schema(api) and propagates a validated traceparent", async () => {
+    const { localStorage } = installWebLocalStorage();
+    const telemetry = loadTelemetryModule();
+    await telemetry.bufferMobileTelemetryEvent({
+      event_type: "mobile.reconnect",
+      captured_at: "2026-03-04T00:00:00.000Z",
+      metadata: { source: "reconnect" },
+    });
+    const rpc = jest.fn(async (_name: string, _params: Record<string, unknown>) => ({ data: {}, error: null }));
+    const schema = jest.fn(() => ({ rpc }));
+    await telemetry.flushFieldOpsMobileTelemetryEvents({
+      supabase: { rpc, schema },
+      traceContext: {
+        correlationId: "00000000-0000-4000-8000-000000000001",
+        traceId: "00000000000000000000000000000001",
+        parentId: "0000000000000001",
+        traceparent: TRACEPARENT,
+      },
+    });
+    expect(schema).toHaveBeenCalledWith("api");
+    expect(rpc).toHaveBeenCalledWith("ingest_fieldops_mobile_telemetry_v1", {
+      p_events: [expect.objectContaining({ traceparent: TRACEPARENT })],
+    });
+    expect(localStorage.getItem("fieldops_telemetry_events_v1")).toBeNull();
+  });
+
+  test("does not send an invalid traceparent to ingestion", async () => {
+    const telemetry = loadTelemetryModule();
+    const rpc = jest.fn(async (_name: string, _params: Record<string, unknown>) => ({ data: {}, error: null }));
+    await expect(telemetry.flushFieldOpsMobileTelemetryEvents({
+      supabase: { rpc },
+      traceContext: {
+        correlationId: "00000000-0000-4000-8000-000000000001",
+        traceId: "00000000000000000000000000000001",
+        parentId: "0000000000000001",
+        traceparent: "invalid",
+      },
+    })).rejects.toThrow("Invalid mobile traceparent");
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
 

@@ -7,6 +7,7 @@ import {
   emitMobileV2TraceEvent,
   injectMobileV2TraceHeaders,
   isValidMobileV2Traceparent,
+  requireValidMobileV2Uuid,
   newMobileV2TraceContext,
   newMobileV2Uuid,
   newSpanId,
@@ -106,6 +107,29 @@ describe("per-call W3C trace headers", () => {
     const request = withMobileV2TraceHeaders({ method: "POST", headers: { traceparent: "stale" } }, context);
     expect(request.method).toBe("POST");
     expect(request.headers).toEqual(expect.objectContaining({ traceparent: context.traceparent, "x-correlation-id": context.correlationId }));
+  });
+
+  test("removes case-variant caller trace headers before injecting validated values", () => {
+    const context = newMobileV2TraceContext();
+    const headers = injectMobileV2TraceHeaders({
+      Traceparent: "stale",
+      "X-Correlation-ID": "stale",
+      "x-client": "fieldops",
+    }, context);
+    expect(Object.keys(headers).filter(key => /^(traceparent|x-correlation-id)$/i.test(key))).toEqual([
+      "traceparent",
+      "x-correlation-id",
+    ]);
+    expect(headers.traceparent).toBe(context.traceparent);
+    expect(headers["x-correlation-id"]).toBe(context.correlationId);
+  });
+
+  test("rejects an invalid correlation id before headers cross the transport boundary", () => {
+    expect(() => requireValidMobileV2Uuid("correlation-from-user-input")).toThrow(/correlation id/);
+    expect(() => injectMobileV2TraceHeaders(undefined, {
+      ...newMobileV2TraceContext(),
+      correlationId: "correlation-from-user-input",
+    })).toThrow(/correlation id/);
   });
 });
 
