@@ -81,7 +81,7 @@
   },
   {
     "file": "20261230101717_api_contract_views_repair_v1.sql",
-    "sha256": "1e315a6b47d8194ccccd85d77647373bf66c857fd78036764cd857e58bbb2c82",
+    "sha256": "39fbd1f1ead0e99b672cbf31fb8365d96410d562987dbb99996bf4c553470092",
     "issue": 3006,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:30:00Z",
