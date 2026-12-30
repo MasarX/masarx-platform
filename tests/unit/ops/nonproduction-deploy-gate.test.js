@@ -98,6 +98,15 @@ test('permits the settings read capability migration without an approval', () =>
   expect(sqlRisk(source('supabase/migrations/20261204054710_console_settings_read_v1.sql'))).toBe('');
 });
 
+test('permits the audit integrity migration without a destructive approval', () => {
+  const migration = source('supabase/migrations/20261229140404_audit_table_changes_integrity_v1.sql');
+
+  expect(sqlRisk(migration)).toBe('');
+  expect(migration).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
+  expect(migration).toContain('CREATE TRIGGER audit_table_changes_guard');
+  expect(migration).toContain('CREATE TRIGGER audit_table_changes_guard_truncate');
+});
+
 test.each([
   ['only an existing column', 'ALTER TABLE fixture ADD CONSTRAINT positive CHECK (existing_col > 0);'],
   ['mixed new and existing columns', 'ALTER TABLE fixture ADD c int DEFAULT 0, ADD CHECK (c > existing_col);'],

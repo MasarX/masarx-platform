@@ -88,7 +88,6 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS audit_table_changes_chain_before_insert ON public.audit_table_changes;
 CREATE TRIGGER audit_table_changes_chain_before_insert
   BEFORE INSERT ON public.audit_table_changes
   FOR EACH ROW EXECUTE FUNCTION public.audit_table_change_chain_before_insert_v1();
@@ -106,11 +105,9 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS audit_table_changes_guard ON public.audit_table_changes;
 CREATE TRIGGER audit_table_changes_guard
   BEFORE UPDATE OR DELETE ON public.audit_table_changes
   FOR EACH ROW EXECUTE FUNCTION public.audit_table_changes_guard_v1();
-DROP TRIGGER IF EXISTS audit_table_changes_guard_truncate ON public.audit_table_changes;
 CREATE TRIGGER audit_table_changes_guard_truncate
   BEFORE TRUNCATE ON public.audit_table_changes
   FOR EACH STATEMENT EXECUTE FUNCTION public.audit_table_changes_guard_v1();
