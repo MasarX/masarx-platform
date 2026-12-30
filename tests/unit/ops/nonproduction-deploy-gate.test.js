@@ -99,7 +99,7 @@ test('permits the settings read capability migration without an approval', () =>
 });
 
 test('permits the audit integrity migration without a destructive approval', () => {
-  const migration = source('supabase/migrations/20261229140404_audit_table_changes_integrity_v1.sql');
+  const migration = source('supabase/migrations/20261229151404_audit_table_changes_integrity_v1.sql');
 
   expect(sqlRisk(migration)).toBe('');
   expect(migration).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
