@@ -9,6 +9,7 @@ describe('GoTrue Auth audit ingestion', () => {
   let orgA;
   let orgB;
   let userA;
+  let committed = false;
 
   beforeEach(async () => {
     client = await pool.connect();
@@ -29,7 +30,14 @@ describe('GoTrue Auth audit ingestion', () => {
   });
 
   afterEach(async () => {
-    await client.query('ROLLBACK');
+    if (committed) {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM public.users WHERE organization_id IN ($1, $2)', [orgA, orgB]);
+      await client.query('DELETE FROM public.organizations WHERE id IN ($1, $2)', [orgA, orgB]);
+      await client.query('COMMIT');
+    } else {
+      await client.query('ROLLBACK');
+    }
     client.release();
   });
 
@@ -37,19 +45,42 @@ describe('GoTrue Auth audit ingestion', () => {
     await pool.end();
   });
 
-  test('feeds a representative GoTrue row through the service-only capture boundary', async () => {
+  test('feeds a representative GoTrue row through the Database Webhook HTTP boundary', async () => {
+    const { SUPABASE_URL, SUPABASE_ANON_KEY, WEBHOOK_DB_JWT, AUTH_AUDIT_INGEST_TOKEN } = process.env;
+    if (!SUPABASE_URL || !(AUTH_AUDIT_INGEST_TOKEN || WEBHOOK_DB_JWT)) {
+      throw new Error('Auth audit HTTP integration requires SUPABASE_URL and the webhook token');
+    }
     const authAuditId = randomUUID();
-    await client.query(
-      `SELECT public.record_auth_audit_event_v1($1::jsonb, NULL, NULL, clock_timestamp(), '192.0.2.44'::inet)`,
-      [JSON.stringify({
-        auth_audit_id: authAuditId,
-        action: 'login',
-        actor_id: userA,
-        actor_username: `auth-audit-${userA.slice(0, 8)}@example.test`,
-        provider: 'password',
-        session_id: 'integration-session-fixture',
-      })],
-    );
+    await client.query('COMMIT');
+    committed = true;
+    const response = await fetch(new URL('/functions/v1/auth-audit-ingest', SUPABASE_URL), {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        ...(SUPABASE_ANON_KEY ? { apikey: SUPABASE_ANON_KEY } : {}),
+        authorization: `Bearer ${AUTH_AUDIT_INGEST_TOKEN || WEBHOOK_DB_JWT}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        type: 'INSERT',
+        table: 'audit_log_entries',
+        schema: 'auth',
+        record: {
+          id: authAuditId,
+          payload: {
+            action: 'login',
+            actor_id: userA,
+            actor_username: `auth-audit-${userA.slice(0, 8)}@example.test`,
+            provider: 'password',
+            session_id: 'integration-session-fixture',
+          },
+          created_at: '2026-12-30T00:00:00.000Z',
+          ip_address: '192.0.2.44',
+        },
+      }),
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ ok: true });
 
     const { rows } = await client.query(
       `SELECT organization_id, actor_user_id, action, metadata
