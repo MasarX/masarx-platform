@@ -1,7 +1,7 @@
 -- pgTAP: Track 5H FieldOps mobile telemetry ingestion and SLO contracts.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(20);
+SELECT plan(21);
 
 SELECT has_table('public', 'fieldops_mobile_telemetry_events', 'mobile telemetry event ledger exists');
 SELECT has_table('public', 'fieldops_mobile_telemetry_rollups', 'mobile telemetry rollup ledger exists');
@@ -23,6 +23,17 @@ SELECT ok(NOT has_table_privilege('authenticated', 'public.fieldops_mobile_telem
 SELECT ok(NOT has_table_privilege('authenticated', 'public.fieldops_mobile_telemetry_rollups', 'SELECT'), 'authenticated has no direct rollup table read');
 SELECT ok(EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'api' AND p.proname = 'ingest_fieldops_mobile_telemetry_v1' AND p.prosecdef), 'ingestion is a reviewed security definer');
 SELECT ok(EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'api' AND p.proname = 'read_fieldops_mobile_telemetry_rollups_v1' AND p.prosecdef), 'rollup read is a reviewed security definer');
+SELECT is(
+  public.redact_fieldops_mobile_telemetry_metadata_v1(jsonb_build_object(
+    'source', 'rpc',
+    'status', 'queued',
+    'reason', 'Synthetic Customer +966500000123',
+    'email', 'customer@example.test',
+    'nested', jsonb_build_object('phone', '+966500000123')
+  )),
+  '{"source":"rpc","status":"queued"}'::jsonb,
+  'telemetry metadata drops arbitrary and PII-like values server-side'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

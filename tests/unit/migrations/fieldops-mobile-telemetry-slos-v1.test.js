@@ -22,7 +22,8 @@ describe('Track 5H FieldOps mobile telemetry migration', () => {
   test('keeps ingestion authenticated, redacts metadata, and grants no direct table access', () => {
     expect(migration).toContain('api.ingest_fieldops_mobile_telemetry_v1');
     expect(migration).toContain('REVOKE ALL ON TABLE public.fieldops_mobile_telemetry_events, public.fieldops_mobile_telemetry_rollups FROM PUBLIC, anon, authenticated');
-    expect(migration).toContain("key ~ '^(reason|transport|error_code|screen|source|status)$'");
+    expect(migration).toContain('public.redact_fieldops_mobile_telemetry_metadata_v1');
+    expect(migration).toContain('Unknown keys and every arbitrary value are dropped');
     expect(migration).toContain("traceparent is invalid");
     expect(allowlist).toContain("('api.ingest_fieldops_mobile_telemetry_v1(jsonb)'");
     expect(allowlist).toContain("('api.read_fieldops_mobile_telemetry_rollups_v1(jsonb)'");

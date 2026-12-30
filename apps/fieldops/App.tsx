@@ -163,7 +163,7 @@ import { EmptyState } from "./src/components/EmptyState";
 import { MOBILE_TEST_IDS } from "./src/mobile-test-ids";
 import { useRowDirection, useTextStart } from "./src/mobile-shell-rtl";
 import { LocationScreen as LocationCaptureControls } from "./src/screens/LocationScreen";
-import { clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
+import { clearMobileTelemetryEvents, flushFieldOpsMobileTelemetryEvents } from "./src/mobile-telemetry";
 import { sanitizeMobileUiEventsForEnqueue } from "./src/mobile-ui-event-log";
 import {
   type MobileAddressPolicy,
@@ -4764,14 +4764,17 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       telemetryFlushActiveRef.current = true;
       telemetryFlushLastAtRef.current = now;
       try {
-        await flushMobileTelemetryEvents({ enqueue: enqueueUiEvents });
+        // Telemetry has its own authenticated ingestion RPC. Keeping it on the
+        // UI-event outbox would route diagnostics through a different contract
+        // and leave the telemetry ledger empty in production.
+        await flushFieldOpsMobileTelemetryEvents({ supabase: client });
       } catch (error) {
         logDebugFailure(`failed to flush telemetry (${reason})`, error);
       } finally {
         telemetryFlushActiveRef.current = false;
       }
     },
-    [enqueueUiEvents, outboxInitSuccess]
+    [client, outboxInitSuccess]
   );
 
   React.useEffect(() => {

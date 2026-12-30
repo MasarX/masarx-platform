@@ -694,7 +694,13 @@ export async function callRpc<TParams extends Record<string, unknown>>(
     });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
   }
-  const { data, error, status } = await client.rpc(input.name, params);
+  // Supabase's RPC builder supports per-request headers. Set these on the
+  // actual production request so the W3C context reaches PostgREST and the
+  // edge/database trace, rather than only appearing in local debug output.
+  const { data, error, status } = await client
+    .rpc(input.name, params)
+    .setHeader("traceparent", trace.traceparent)
+    .setHeader("x-correlation-id", trace.correlationId);
   const durationMs =
     (typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()

@@ -73,6 +73,34 @@ VALUES
   ('public', 'fieldops_mobile_telemetry_rollups', FALSE, TRUE, FALSE, 'Hourly tenant-scoped FieldOps mobile sync and outbox SLO rollups.')
 ON CONFLICT (table_schema, table_name) DO NOTHING;
 
+-- Metadata is diagnostic-only. It is deliberately reduced to a closed set of
+-- server-owned states here, because client-side redaction cannot be trusted at
+-- this boundary. Unknown keys and every arbitrary value are dropped before the
+-- event ledger is written, so a caller cannot smuggle PII under an allowed key.
+CREATE OR REPLACE FUNCTION public.redact_fieldops_mobile_telemetry_metadata_v1(p_metadata JSONB)
+RETURNS JSONB
+LANGUAGE SQL
+IMMUTABLE
+SET search_path TO public, extensions, pg_temp
+AS $function$
+  SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb)
+    FROM jsonb_each(CASE WHEN jsonb_typeof(p_metadata) = 'object' THEN p_metadata ELSE '{}'::jsonb END)
+   WHERE (key, value) IN (
+     ('source', '"rpc"'::jsonb),
+     ('source', '"drain"'::jsonb),
+     ('status', '"queued"'::jsonb),
+     ('status', '"complete"'::jsonb),
+     ('status', '"error"'::jsonb),
+     ('status', '"success"'::jsonb),
+     ('status', '"failure"'::jsonb),
+     ('status', '"pending"'::jsonb),
+     ('transport', '"rpc"'::jsonb),
+     ('transport', '"rest"'::jsonb)
+   );
+$function$;
+REVOKE ALL ON FUNCTION public.redact_fieldops_mobile_telemetry_metadata_v1(JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.redact_fieldops_mobile_telemetry_metadata_v1(JSONB) TO postgres;
+
 CREATE OR REPLACE FUNCTION api.ingest_fieldops_mobile_telemetry_v1(p_events JSONB)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -153,12 +181,7 @@ BEGIN
     ) THEN
       RAISE EXCEPTION 'FieldOps telemetry traceparent is invalid' USING ERRCODE = '22023';
     END IF;
-    SELECT COALESCE(jsonb_object_agg(left(key, 64), value), '{}'::jsonb)
-      INTO v_metadata
-      FROM jsonb_each(COALESCE(v_event->'metadata', '{}'::jsonb))
-     WHERE key ~ '^(reason|transport|error_code|screen|source|status)$'
-       AND jsonb_typeof(value) IN ('string', 'number', 'boolean')
-       AND length(value::TEXT) <= 512;
+    v_metadata := public.redact_fieldops_mobile_telemetry_metadata_v1(v_event->'metadata');
 
     v_event_id := NULL;
     INSERT INTO public.fieldops_mobile_telemetry_events (

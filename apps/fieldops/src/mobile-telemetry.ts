@@ -253,7 +253,7 @@ export function flushMobileTelemetryEvents(params: {
 }
 
 export type FieldOpsTelemetryRpcClient = {
-  rpc: (name: string, params: Record<string, unknown>) => Promise<{
+  rpc: (name: string, params: Record<string, unknown>) => PromiseLike<{
     data: unknown;
     error: { message?: string } | null;
   }>;
