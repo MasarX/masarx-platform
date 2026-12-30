@@ -1049,7 +1049,8 @@ BEGIN
       ) AS epochs(e)
       WHERE NOT v_current @> jsonb_build_array(e);
     SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_added
-      FROM jsonb_array_elements(v_current) e WHERE NOT v_after @> jsonb_build_array(e)
+      FROM jsonb_array_elements(v_current) e
+      WHERE (NOT v_before @> jsonb_build_array(e) OR NOT v_after @> jsonb_build_array(e))
         AND e->>'object_kind'='relation' AND e->>'privilege'='SELECT' AND e->>'column_name' IS NULL
         AND EXISTS (
           SELECT 1
