@@ -2,7 +2,7 @@
 // one scope control, density/lang/theme/bell/user buttons (display settings move
 // to the account drawer on phones). Pure presentation; behaviour
 // is delegated through props/context (theme, i18n, identity).
-import { useEffect, useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Icon } from '@/components/Icon';
 import { Kbd } from '@/components/Kbd';
 import { fill, useI18n } from '@/lib/i18n';
@@ -12,7 +12,7 @@ import { useResource, useResolveSettings } from '@/lib/queries';
 import { buildRouteBreadcrumbs, type RouteBreadcrumb } from '@/lib/route-meta';
 import { useLocation } from '@tanstack/react-router';
 import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from '@masarx/ui/role-label';
-import { resolveTenantBranding } from '@masarx/config';
+import { resolveTenantBranding } from '@masarx/config/tenant-branding';
 import * as api from '@/lib/api';
 import { TenantPicker } from './TenantPicker';
 import { useOrganizationLogoUrl } from '@/modules/platform/_organization-settings-queries';
@@ -68,6 +68,7 @@ export function Topbar({
   const { theme, density, cycleTheme, cycleDensity } = useTheme();
   const location = useLocation();
   const themeLabel = t(`app.themeCycle.${theme}`);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
 
   // These reads are keyed by the active organization. The API/RLS boundary
   // remains authoritative for which organization the session may read.
@@ -124,6 +125,8 @@ export function Topbar({
     );
   }, [currencyQuery.data?.value, locale, logoQuery.data, organization, organizationBrandingRecord, scope?.tenant?.label, t, tenantId]);
 
+  const logoLoadFailed = branding.logoUrl !== null && failedLogoUrl === branding.logoUrl;
+
   const initials = useMemo(() => initialsOf(user?.name ?? ''), [user?.name]);
   const roleLabel = resolveUiRoleLabel(user?.role, { locale, lookupRows: api.getLookups(ROLE_LOOKUP_CATEGORY) });
   // With no tenant row the pill shows neutral catalog labels ("Active tenant", "Tenant scope"), never a seeded tenant.
@@ -179,22 +182,28 @@ export function Topbar({
         </button>
       ) : null}
       <div className="topbar__brand" aria-label={branding.orgName || t('shell.topbar.brandLabel')}>
-        <span className="brand-mark" aria-hidden={branding.logoUrl ? undefined : true}>
-          {branding.logoUrl ? (
-            <img src={branding.logoUrl} alt="" width={24} height={24} />
+        <span className="brand-mark" aria-hidden={branding.logoUrl && !logoLoadFailed ? undefined : true}>
+          {branding.logoUrl && !logoLoadFailed ? (
+            <img
+              src={branding.logoUrl}
+              alt=""
+              width={24}
+              height={24}
+              onError={() => setFailedLogoUrl(branding.logoUrl)}
+            />
           ) : (
             <svg viewBox="0 0 20 20" width={24} height={24}>
               {/* The M is a route between two stops. */}
-              <rect x="0" y="0" width="20" height="20" rx="5.5" fill="var(--action)" />
+              <rect x="0" y="0" width="20" height="20" rx="5.5" fill="rgb(var(--ui-action))" />
               <path
                 d="M5 14.5 L5 6.5 L10 11.5 L15 6.5 L15 14.5"
-                stroke="var(--action-ink)"
+                stroke="rgb(var(--ui-action-ink))"
                 strokeWidth="2.3"
                 fill="none"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-              <circle cx="15" cy="14.5" r="2.3" fill="var(--action)" stroke="var(--action-ink)" strokeWidth="1.5" />
+              <circle cx="15" cy="14.5" r="2.3" fill="rgb(var(--ui-action))" stroke="rgb(var(--ui-action-ink))" strokeWidth="1.5" />
             </svg>
           )}
         </span>
