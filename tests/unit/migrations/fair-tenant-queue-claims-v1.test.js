@@ -86,19 +86,20 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).toContain('renderer_credential_ref IS NULL');
     expect(sql).toContain("t.status IN ('open', 'queued')");
     expect(sql).toContain("r.status = 'queued'");
-    expect(sql).toContain("t.status = 'in_progress'");
+    expect(sql).toContain("t.status IN ('open', 'queued', 'in_progress')");
     expect(sql).toContain("r.status = 'processing'");
     expect(sql).toContain('r.task_id = t.id');
     expect(sql).toContain('r.queue_lease_expires_at IS NOT NULL');
-    expect(sql).toContain("NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)");
+    expect(sql).toContain("t.status IN ('open', 'queued') AND r.queue_lease_expires_at IS NULL");
     expect(sql).toContain('public.tabular_import_transition_task_system_v1(');
     expect(sql).toContain("claim_fair_tenant_queue_v1('tabular_import', 1, p_worker_id, p_run_id)");
   });
 
-  test('tabular candidate fixture excludes unlinked and active leases while recovering expired processing', () => {
+  test('tabular candidate fixture preserves initial processing and recovers only safe leases', () => {
     const now = Date.now();
     const fixture = [
       { taskId: 'task-queued', resourceTaskId: 'task-queued', taskStatus: 'queued', runStatus: 'queued', lease: null },
+      { taskId: 'task-initial', resourceTaskId: 'task-initial', taskStatus: 'open', runStatus: 'processing', lease: null },
       { taskId: 'task-expired', resourceTaskId: 'task-expired', taskStatus: 'in_progress', runStatus: 'processing', lease: now - 1 },
       { taskId: 'task-active', resourceTaskId: 'task-active', taskStatus: 'in_progress', runStatus: 'processing', lease: now + 30_000 },
       { taskId: 'task-null', resourceTaskId: 'task-null', taskStatus: 'in_progress', runStatus: 'processing', lease: null },
@@ -106,9 +107,11 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     ];
     const claimable = fixture.filter((row) => row.taskId === row.resourceTaskId
       && ((['open', 'queued'].includes(row.taskStatus) && row.runStatus === 'queued')
-        || (row.taskStatus === 'in_progress' && row.runStatus === 'processing'
-          && row.lease !== null && row.lease <= now)));
-    expect(claimable.map((row) => row.taskId)).toEqual(['task-queued', 'task-expired']);
+        || (row.runStatus === 'processing'
+          && ((['open', 'queued'].includes(row.taskStatus) && row.lease === null)
+            || (['open', 'queued', 'in_progress'].includes(row.taskStatus)
+              && row.lease !== null && row.lease <= now)))));
+    expect(claimable.map((row) => row.taskId)).toEqual(['task-queued', 'task-initial', 'task-expired']);
   });
 
   test('preserves existing outbound and import worker contracts', () => {

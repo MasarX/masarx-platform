@@ -68,13 +68,13 @@ SELECT ok(
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
       LIKE '%tabular_import_transition_task_system_v1%'
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
-      LIKE '%NOT (r.status = ''processing'' AND r.queue_lease_expires_at IS NULL)%'
+      LIKE '%t.status IN (''open'', ''queued'') AND r.queue_lease_expires_at IS NULL%'
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
       LIKE '%r.status = ''queued''%'
   AND pg_get_functiondef('public.async_queue_claimable_organizations_v1(text)'::regprocedure)
       LIKE '%r.task_id = t.id%'
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
-      LIKE '%t.status = ''in_progress''%'
+      LIKE '%t.status IN (''open'', ''queued'', ''in_progress'')%'
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
       LIKE '%r.queue_lease_expires_at IS NOT NULL%'
   AND pg_get_functiondef('public.claim_tabular_import_task_v1(uuid,text)'::regprocedure)

@@ -294,12 +294,15 @@ BEGIN
         AND (v_paused IS NULL OR t.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
         AND (
-          (t.status IN ('open', 'queued') AND r.status = 'queued')
-          OR (t.status = 'in_progress' AND r.status = 'processing'
-              AND r.queue_lease_expires_at IS NOT NULL)
-        )
-        AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
-        AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
+          (r.status = 'queued' AND t.status IN ('open', 'queued')
+           AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now()))
+          OR (r.status = 'processing' AND (
+            (t.status IN ('open', 'queued') AND r.queue_lease_expires_at IS NULL)
+            OR (t.status IN ('open', 'queued', 'in_progress')
+                AND r.queue_lease_expires_at IS NOT NULL
+                AND r.queue_lease_expires_at <= now())
+          ))
+        );
   END IF;
 END;
 $function$;
@@ -360,12 +363,15 @@ BEGIN
        AND r.task_id = t.id
        AND r.organization_id = t.organization_id
        AND (
-         (t.status IN ('open', 'queued') AND r.status = 'queued')
-         OR (t.status = 'in_progress' AND r.status = 'processing'
-             AND r.queue_lease_expires_at IS NOT NULL)
-       )
-       AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
-       AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
+         (r.status = 'queued' AND t.status IN ('open', 'queued')
+          AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now()))
+         OR (r.status = 'processing' AND (
+           (t.status IN ('open', 'queued') AND r.queue_lease_expires_at IS NULL)
+           OR (t.status IN ('open', 'queued', 'in_progress')
+               AND r.queue_lease_expires_at IS NOT NULL
+               AND r.queue_lease_expires_at <= now())
+         ))
+       );
     IF v_target_org IS NULL THEN
       RETURN;
     END IF;
@@ -498,13 +504,16 @@ BEGIN
          AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
          AND r.task_id = t.id
          AND (
-           (t.status IN ('open', 'queued') AND r.status = 'queued')
-           OR (t.status = 'in_progress' AND r.status = 'processing'
-               AND r.queue_lease_expires_at IS NOT NULL)
+           (r.status = 'queued' AND t.status IN ('open', 'queued')
+            AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now()))
+           OR (r.status = 'processing' AND (
+             (t.status IN ('open', 'queued') AND r.queue_lease_expires_at IS NULL)
+             OR (t.status IN ('open', 'queued', 'in_progress')
+                 AND r.queue_lease_expires_at IS NOT NULL
+                 AND r.queue_lease_expires_at <= now())
+           ))
          )
          AND (v_target_run_id IS NULL OR r.id = v_target_run_id)
-         AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
-         AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now())
        ORDER BY t.priority DESC, t.created_at, r.id
        FOR UPDATE OF r, t SKIP LOCKED
        LIMIT 1;
