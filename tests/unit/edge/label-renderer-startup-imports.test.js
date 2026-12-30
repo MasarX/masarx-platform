@@ -41,7 +41,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
   const logStructured = jest.fn();
   let handler;
   const sandbox = vm.createContext({
-    Request, Response, Headers, URL, TextEncoder, TextDecoder, Uint8Array, Error, crypto, File, fetch,
+    Request, Response, Headers, URL, TextEncoder, TextDecoder, Uint8Array, Error, crypto, AbortSignal, File, fetch,
     console, performance, setTimeout: schedule, clearTimeout, atob, btoa,
     Deno: { env: { get: () => undefined }, serve: fn => { handler = fn; } },
   });

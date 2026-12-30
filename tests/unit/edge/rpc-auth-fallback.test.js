@@ -118,7 +118,7 @@ describe("edge rpc auth fallback", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const url = "https://example.test/rest/v1/rpc/workflow_intake_webhook";
     const body = { p_token: "fixture-token" };
-    const result = await shared.invokeSupabaseRpcWithAuthFallback({ url, body, authAttempts: attempts });
+    const result = await shared.invokeSupabaseRpcWithAuthFallback({ url, body, authAttempts: attempts, timeoutMs: 1000 });
     expect(result.ok).toBe(true);
     expect(global.fetch).toHaveBeenCalledTimes(2);
     for (const [calledUrl, init] of global.fetch.mock.calls) {
@@ -139,6 +139,7 @@ describe("edge rpc auth fallback", () => {
     global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify(denied), { status }));
     const result = await shared.invokeSupabaseRpcWithAuthFallback({
       url: "https://example.test/rest/v1/rpc/operation", body: {}, authAttempts: attempts,
+      timeoutMs: 1000,
     });
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(false);
@@ -152,6 +153,7 @@ describe("edge rpc auth fallback", () => {
     global.fetch = jest.fn().mockImplementation(async () => new Response(JSON.stringify({ code: "PGRST302" }), { status: 401 }));
     const result = await shared.invokeSupabaseRpcWithAuthFallback({
       url: "https://example.test/rest/v1/rpc/operation", body: {}, authAttempts: attempts,
+      timeoutMs: 1000,
     });
     expect(global.fetch).toHaveBeenCalledTimes(attempts.length);
     expect(result.ok).toBe(false);
@@ -212,6 +214,7 @@ describe("edge rpc auth fallback", () => {
       url: "https://example.test/rest/v1/rpc/workflow_intake_webhook",
       body: { p_token: "token-123" },
       authAttempts: attempts,
+      timeoutMs: 1000,
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -283,6 +286,7 @@ describe("edge rpc auth fallback", () => {
         url: "https://example.test/rest/v1/rpc/workflow_intake_webhook",
         body: { p_token: "token-123" },
         authAttempts: attempts,
+        timeoutMs: 1000,
       });
 
       expect(result.ok).toBe(true);
@@ -292,4 +296,16 @@ describe("edge rpc auth fallback", () => {
       expect(headers.get("content-profile")).toBe("api");
     }
   });
+
+  test.each([undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, "not-a-number"])(
+    "rejects invalid timeout budget %p with a safe code",
+    async (timeoutMs) => {
+      await expect(shared.invokeSupabaseRpcWithAuthFallback({
+        url: "https://example.test/rest/v1/rpc/operation",
+        body: {},
+        authAttempts: [{ label: "db", headers: {} }],
+        timeoutMs,
+      })).rejects.toMatchObject({ code: "edge_invalid_timeout" });
+    },
+  );
 });

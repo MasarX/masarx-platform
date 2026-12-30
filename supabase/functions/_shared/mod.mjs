@@ -951,8 +951,14 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
   authAttempts = [],
   fetchInit = {},
   schema = "api",
-  timeoutMs = 0,
+  timeoutMs,
 } = {}) => {
+  const numericTimeoutMs = Number(timeoutMs);
+  if (!Number.isFinite(numericTimeoutMs) || numericTimeoutMs <= 0) {
+    const error = new RangeError("invokeSupabaseRpcWithAuthFallback requires a finite timeoutMs greater than 0");
+    error.code = "edge_invalid_timeout";
+    throw error;
+  }
   const rpcUrl = trimToEmpty(url);
   const attempts = Array.isArray(authAttempts) ? authAttempts.filter(Boolean) : [];
   const rpcSchema = trimToEmpty(schema);
@@ -976,28 +982,31 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
       }
     }
 
-    const numericTimeoutMs = Number(timeoutMs || 0);
-    const shouldTimeout = Number.isFinite(numericTimeoutMs) && numericTimeoutMs > 0 && !fetchInit.signal;
-    const controller = shouldTimeout ? new AbortController() : null;
-    const timer = controller
-      ? setTimeout(() => controller.abort(), numericTimeoutMs)
-      : null;
+    let deadlineExpired = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      deadlineExpired = true;
+      controller.abort();
+    }, numericTimeoutMs);
+    const requestSignal = fetchInit.signal
+      ? AbortSignal.any([fetchInit.signal, controller.signal])
+      : controller.signal;
     let response;
     try {
       response = await fetch(rpcUrl, {
         ...fetchInit,
-        ...(controller ? { signal: controller.signal } : {}),
+        signal: requestSignal,
         method: "POST",
         headers,
         body: JSON.stringify(body ?? {}),
       });
     } catch (error) {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       const isAbort =
-        controller?.signal?.aborted ||
+        deadlineExpired ||
         error?.name === "AbortError" ||
         /abort/i.test(String(error?.message ?? ""));
-      if (isAbort) {
+      if (deadlineExpired && isAbort) {
         return {
           ok: false,
           attempted: attempt,
@@ -1012,7 +1021,7 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
       }
       throw error;
     }
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
     const responseBody = await toResponseBody(response);
     lastResult = { attempt, response, body: responseBody };
     if (response.ok) {

@@ -335,6 +335,7 @@ const progressApiGatewayWorkflow = async ({
         p_workflow_run_id: workflowRunId,
         p_input: {},
       },
+      timeoutMs: RPC_TIMEOUT_MS,
     });
     logStructured(result.ok ? "info" : "warn", "edge.workflow.progress", {
       service: SERVICE_NAME,
@@ -371,6 +372,7 @@ const resolveApiGatewayEdgeDispatchJobs = async (
     url: `${SUPABASE_URL}/rest/v1/rpc/get_api_gateway_edge_dispatch_jobs_v1`,
     authAttempts,
     body: { p_api_gateway_request_id: apiGatewayRequestId },
+    timeoutMs: RPC_TIMEOUT_MS,
   });
   if (!result.ok || !Array.isArray(result.body)) return [];
   return result.body as Array<{ job_id?: string; timeout_seconds?: number | null }>;
