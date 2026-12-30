@@ -622,7 +622,7 @@ export const EN_STRINGS = {
     backgroundTracking: "Background tracking",
     backgroundWebMessage: "Location capture works while the app is open; background tracking requires the native app.",
     latestCapture: "Latest capture",
-    locationReadback: (lat: number, lng: number, accuracy: number | null | undefined, speed: number) => `lat=${lat} lng=${lng} acc=${accuracy ?? "?"} speed_kph=${speed}`,
+    locationReadback: (lat: number, lng: number, accuracy: number | null | undefined, speed: number) => `lat=${lat} lng=${lng} acc=${accuracy ?? "?"} speed=${speed}`,
     speedUnit: "kph",
     offRuntime: "off (runtime)",
     deviceLabel: "Device:",
