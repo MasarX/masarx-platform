@@ -92,6 +92,11 @@ describe('TenantsModule', () => {
 
     expect(await screen.findByText('Tenant 051')).toBeInTheDocument();
     expect(directory).toHaveBeenCalledTimes(2);
+    expect(directory.mock.calls[0]?.[0]).toMatchObject({ limit: 50, cursor: null });
+    expect(directory.mock.calls[1]?.[0]).toMatchObject({
+      limit: 50,
+      cursor: expect.objectContaining({ id: 'cursor-49' }),
+    });
     await userEvent.click(screen.getByText('Tenant 051'));
     expect(await screen.findByTestId('tenant-panel')).toBeInTheDocument();
     expect(detail).toHaveBeenCalledWith('org_many_051');
