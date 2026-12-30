@@ -12,34 +12,46 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 -- lock is held through the unique-constraint install and transaction commit.
 LOCK TABLE public.saas_usage_counters IN ACCESS EXCLUSIVE MODE;
 
+-- The original counter table stored only a DATE. Add the policy period as a
+-- validated dimension before consolidation so day, month, and year rows that
+-- share a boundary date remain distinct. Existing counters are monthly by the
+-- original contract and receive that explicit period value.
+ALTER TABLE public.saas_usage_counters
+  ADD COLUMN period TEXT NOT NULL DEFAULT 'month',
+  ADD CONSTRAINT saas_usage_counters_period_ck
+    CHECK (period IN ('day', 'month', 'year'));
+
 -- Preserve all usage while making the counter key unique.
 WITH duplicate_totals AS (
-  SELECT organization_id, metric_key, period_start, sum(quantity) AS quantity
+  SELECT organization_id, metric_key, period, period_start, sum(quantity) AS quantity
   FROM public.saas_usage_counters
-  GROUP BY organization_id, metric_key, period_start
+  GROUP BY organization_id, metric_key, period, period_start
   HAVING count(*) > 1
 ), winners AS (
-  SELECT DISTINCT ON (organization_id, metric_key, period_start)
-    id, organization_id, metric_key, period_start
+  SELECT DISTINCT ON (organization_id, metric_key, period, period_start)
+    id, organization_id, metric_key, period, period_start
   FROM public.saas_usage_counters
-  ORDER BY organization_id, metric_key, period_start, id
+  ORDER BY organization_id, metric_key, period, period_start, id
 )
 UPDATE public.saas_usage_counters AS c
 SET quantity = d.quantity
 FROM duplicate_totals AS d
-JOIN winners AS w USING (organization_id, metric_key, period_start)
+JOIN winners AS w USING (organization_id, metric_key, period, period_start)
 WHERE c.id = w.id;
 
 DELETE FROM public.saas_usage_counters AS c
 USING public.saas_usage_counters AS keep
 WHERE c.organization_id = keep.organization_id
   AND c.metric_key = keep.metric_key
+  AND c.period = keep.period
   AND c.period_start = keep.period_start
   AND c.id > keep.id;
 
 ALTER TABLE public.saas_usage_counters
-  ADD CONSTRAINT saas_usage_counters_org_metric_period_key
-  UNIQUE (organization_id, metric_key, period_start);
+  ADD CONSTRAINT saas_usage_counters_org_metric_period_start_key
+  UNIQUE (organization_id, metric_key, period, period_start);
+CREATE INDEX saas_usage_counters_period_idx
+  ON public.saas_usage_counters (organization_id, metric_key, period, period_start);
 
 -- The shipment meter writes now, so keep the current and future monthly ledger
 -- partitions available before enabling the fail-closed trigger below.
@@ -94,6 +106,7 @@ BEGIN
       FROM public.saas_usage_counters
       WHERE organization_id = p_organization_id
         AND metric_key = p_key
+        AND period = p_period
         AND period_start = public.saas_entitlement_period_start_v1(p_at, p_period)
     );
   END IF;
@@ -290,10 +303,11 @@ BEGIN
   ORDER BY CASE item->>'period' WHEN 'day' THEN 1 WHEN 'month' THEN 2 WHEN 'year' THEN 3 ELSE 4 END
   LIMIT 1;
 
-  INSERT INTO public.saas_usage_counters (organization_id, metric_key, period_start, quantity)
-  VALUES (p_organization_id, p_metric,
-    public.saas_entitlement_period_start_v1(p_at, COALESCE(v_period, 'month')), p_quantity)
-  ON CONFLICT (organization_id, metric_key, period_start)
+  v_period := COALESCE(v_period, 'month');
+  INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
+  VALUES (p_organization_id, p_metric, v_period,
+    public.saas_entitlement_period_start_v1(p_at, v_period), p_quantity)
+  ON CONFLICT (organization_id, metric_key, period, period_start)
   DO UPDATE SET quantity = public.saas_usage_counters.quantity + EXCLUDED.quantity;
 END;
 $function$;

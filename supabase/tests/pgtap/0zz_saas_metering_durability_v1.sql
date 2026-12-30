@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(35);
+SELECT plan(38);
 
 CREATE TEMP TABLE billing_fixture (org_id UUID PRIMARY KEY, plan_version_id UUID);
 INSERT INTO public.organizations (id, name, slug)
@@ -24,16 +24,25 @@ SELECT ok(
   EXISTS (
     SELECT 1 FROM pg_constraint
     WHERE conrelid = 'public.saas_usage_counters'::regclass
-      AND conname = 'saas_usage_counters_org_metric_period_key'
+      AND conname = 'saas_usage_counters_org_metric_period_start_key'
       AND contype = 'u'
   ),
   'usage counters have a unique organization/metric/period key'
 );
 
 SELECT ok(
-  position('ON CONFLICT (organization_id, metric_key, period_start)' IN
+  position('ON CONFLICT (organization_id, metric_key, period, period_start)' IN
     pg_get_functiondef('public.saas_count_usage_v1(uuid,text,timestamptz,numeric)'::regprocedure)) > 0,
   'usage counter writer uses an atomic ON CONFLICT upsert'
+);
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.saas_usage_counters'::regclass
+      AND conname = 'saas_usage_counters_period_ck'
+      AND pg_get_constraintdef(oid) LIKE '%period%day%month%year%'
+  ),
+  'usage counter periods are validated as day, month, or year'
 );
 
 WITH internal_definers(signature) AS (
@@ -134,10 +143,10 @@ SELECT is(
 
 -- Rows created before the durable trigger are already represented by the counter.
 -- A later statement-level insert must add only its own usage event once.
-INSERT INTO public.saas_usage_counters (organization_id, metric_key, period_start, quantity)
+INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
 VALUES (
   '00000000-0000-4000-8000-5aa500003001', 'shipments.created',
-  date_trunc('month', now() AT TIME ZONE 'UTC')::date, 2
+  'month', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 2
 );
 ALTER TABLE public.shipments DISABLE TRIGGER saas_meter_shipments;
 INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status, created_at)
@@ -155,6 +164,7 @@ SELECT is(
   (SELECT quantity FROM public.saas_usage_counters
    WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
      AND metric_key = 'shipments.created'
+     AND period = 'month'
      AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date),
   4::numeric,
   'pre-existing shipments plus a new batch are counted exactly once'
@@ -215,10 +225,27 @@ VALUES (
   '00000000-0000-4000-8000-5aa500003001', '00000000-0000-4000-8000-5aa500003012',
   'active', 'month', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-04-01 00:00:00+00'
 );
-INSERT INTO public.saas_usage_counters (organization_id, metric_key, period_start, quantity)
+INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
 VALUES
-  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', '2026-03-08', 1),
-  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', '2026-01-01', 9);
+  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'day', '2026-03-08', 1),
+  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'year', '2026-01-01', 9);
+
+SELECT is(
+  (SELECT count(*) FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created'
+     AND period_start = '2026-03-08'),
+  1::bigint,
+  'period identity keeps a day boundary separate from month and year counters'
+);
+SELECT is(
+  (SELECT quantity FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created' AND period = 'day'
+     AND period_start = '2026-03-08'),
+  1::numeric,
+  'day counter quantity is read by its explicit period dimension'
+);
 
 SELECT * FROM public.upsert_settings_value_v1(
   'saas_entitlements_policy', 'tenant', '00000000-0000-4000-8000-5aa500003001',
@@ -328,6 +355,7 @@ SELECT is(
   (SELECT quantity FROM public.saas_usage_counters
    WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
      AND metric_key = 'shipments.created'
+     AND period = 'month'
      AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date),
   15::numeric,
   'an increment remains exact while the consolidation table lock is held'
