@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(8);
+SELECT plan(9);
 
 CREATE TEMP VIEW public_execute_functions AS
 SELECT p.oid AS function_oid,
@@ -28,6 +28,18 @@ WHERE n.nspname IN ('public', 'api')
 SELECT is_empty(
   'SELECT signature FROM pg_temp.public_execute_functions ORDER BY signature',
   'Application functions in public and api have no PUBLIC EXECUTE grant'
+);
+
+SELECT ok(
+  NOT EXISTS (
+    SELECT 1
+    FROM pg_proc AS p
+    CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) AS acl
+    WHERE p.oid = 'public.client_api_idempotency_persistence_registry_v1()'::regprocedure
+      AND acl.grantee = 0
+      AND acl.privilege_type = 'EXECUTE'
+  ),
+  'client API idempotency persistence registry has no PUBLIC EXECUTE grant'
 );
 
 CREATE FUNCTION public.public_execute_guard_fixture_v1()

@@ -30,6 +30,9 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
     expect(migration).toContain("'table', 'client_api_idempotency_ledger'");
     expect(migration).toContain("'column', 'path'");
     expect(migration).toContain("'sanitizer', 'normalize_api_path'");
+    expect(migration).toMatch(
+      /COMMENT ON FUNCTION public\.client_api_idempotency_persistence_registry_v1\(\)[\s\S]*REVOKE EXECUTE ON FUNCTION public\.client_api_idempotency_persistence_registry_v1\(\) FROM PUBLIC;/,
+    );
   });
 
   test("concurrent requests serialize on the unique ledger row", () => {

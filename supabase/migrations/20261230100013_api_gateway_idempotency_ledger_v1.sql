@@ -63,6 +63,7 @@ AS $function$
 $function$;
 COMMENT ON FUNCTION public.client_api_idempotency_persistence_registry_v1()
   IS 'Additive persistence-registry extension for the client API idempotency route projection.';
+REVOKE EXECUTE ON FUNCTION public.client_api_idempotency_persistence_registry_v1() FROM PUBLIC;
 
 ALTER TABLE public.client_api_idempotency_ledger ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.client_api_idempotency_ledger FROM PUBLIC, anon, authenticated, service_role;
