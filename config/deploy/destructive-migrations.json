@@ -88,7 +88,7 @@
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
   },
   {
-    "file": "20261230101616_acc05_mfa_governance_v1.sql",
+    "file": "20261230101818_acc05_mfa_governance_v1.sql",
     "sha256": "1335d81a02626b584dd2cdde1781a0d99781a36924cd5d3c259fe2db7938b6bf",
     "issue": 3005,
     "actor": "tree-publisher[bot]",
