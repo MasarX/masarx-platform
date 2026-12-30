@@ -200,12 +200,12 @@ BEGIN
   END IF;
   FOR v_event IN
     SELECT e.* FROM public.retention_erasure_replay e
-    WHERE e.replayed_at IS NULL AND e.erased_at > v_restore.snapshot_created_at
+    WHERE e.erased_at > v_restore.snapshot_created_at
     ORDER BY e.erased_at, e.id
   LOOP
     v_seen := v_seen + 1;
     IF to_regclass(v_event.relation_name) IS NOT NULL THEN
-      EXECUTE format('DELETE FROM %s WHERE id = $1', v_event.relation_name) USING v_event.record_id;
+      EXECUTE format('DELETE FROM %s WHERE id = $1', to_regclass(v_event.relation_name)) USING v_event.record_id;
       GET DIAGNOSTICS v_row_deleted = ROW_COUNT;
       v_deleted := v_deleted + COALESCE(v_row_deleted, 0);
     END IF;

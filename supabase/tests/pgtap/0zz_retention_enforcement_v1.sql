@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(27);
+SELECT plan(28);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
@@ -70,6 +70,9 @@ SELECT is((SELECT count(*) FROM public.marketing_demo_requests r JOIN retention_
 UPDATE public.retention_legal_holds SET released_at = '2026-12-17T12:01:00Z' WHERE relation_name = 'public.marketing_demo_requests';
 SELECT is((SELECT count(*) FROM public.retention_erasure_replay e JOIN retention_demo_ids i ON i.id = e.record_id WHERE i.kind = 'due'), 1::bigint,
   'erasure replay ledger records the erased tenant row');
+SELECT ok(
+  (SELECT position('replayed_at IS NULL' IN pg_get_functiondef('public.replay_erasure_after_restore_v1(uuid,timestamptz)'::regprocedure)) = 0),
+  'restore replay remains repeatable for every isolated restore');
 
 SELECT throws_ok(
   $$SELECT public.register_backup_expiry_v1('synthetic','database_snapshot','too-long','2026-12-01T00:00:00Z','2026-12-31T00:00:01Z')$$,

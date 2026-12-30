@@ -197,6 +197,7 @@ DECLARE
   v_deleted BIGINT := 0;
   v_rule_deleted BIGINT;
   v_address BIGINT := 0;
+  v_address_row RECORD;
   v_query TEXT;
   v_state TEXT;
   v_counts JSONB := '{}'::jsonb;
@@ -246,15 +247,25 @@ BEGIN
   END LOOP;
 
   IF to_regprocedure('public.cleanup_expired_address_code_registry_v1(integer,timestamptz)') IS NOT NULL THEN
-    WITH due AS (
+    FOR v_address_row IN
       SELECT r.id
       FROM public.address_code_registry r
       WHERE r.expires_at IS NOT NULL AND r.expires_at <= v_now
         AND NOT public.retention_is_held_v1('public.address_code_registry', r.id, NULL)
-      ORDER BY r.expires_at, r.id LIMIT p_limit
-    )
-    DELETE FROM public.address_code_registry r USING due d WHERE r.id = d.id;
-    GET DIAGNOSTICS v_address = ROW_COUNT;
+        AND NOT public.retention_is_shared_v1('public.address_code_registry'::regclass, r.id)
+      ORDER BY r.expires_at, r.id
+      LIMIT p_limit
+      FOR UPDATE SKIP LOCKED
+    LOOP
+      DELETE FROM public.address_code_registry WHERE id = v_address_row.id;
+      IF FOUND THEN
+        INSERT INTO public.retention_erasure_replay(relation_name, record_id, erased_at)
+        VALUES ('public.address_code_registry', v_address_row.id, v_now)
+        ON CONFLICT (relation_name, record_id) DO UPDATE
+          SET erased_at = EXCLUDED.erased_at, replayed_at = NULL;
+        v_address := v_address + 1;
+      END IF;
+    END LOOP;
     v_counts := v_counts || jsonb_build_object('address_code_registry', v_address);
   END IF;
 
