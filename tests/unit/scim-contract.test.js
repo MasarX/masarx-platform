@@ -1,9 +1,9 @@
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import test from "node:test";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 
-const migration = fs.readFileSync("supabase/migrations/20261230102616_enterprise_scim_v1.sql", "utf8");
-const edge = fs.readFileSync("supabase/functions/scim/index.ts", "utf8");
+const migration = fs.readFileSync(path.resolve(__dirname, "../../supabase/migrations/20261230102616_enterprise_scim_v1.sql"), "utf8");
+const edge = fs.readFileSync(path.resolve(__dirname, "../../supabase/functions/scim/index.ts"), "utf8");
 
 test("SCIM storage keeps bearer values hashed and tenant scoped", () => {
   assert.match(migration, /token_digest TEXT NOT NULL CHECK \(token_digest ~ '\^\[0-9a-f\]\{64\}\$'\)/);

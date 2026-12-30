@@ -31,6 +31,7 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
       });
     }
     if (url.endsWith('/api-gateway')) throw new Error('discard');
+    if (url.endsWith('/scim')) return Response.json({ scimType: 'invalidToken' }, { status: 401 });
     return Response.json({ ok: true });
   });
   const results = await verifySmoke(ref, anonKey, origins, probe);
@@ -44,6 +45,7 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
     expect.objectContaining({ method: 'POST', headers: { origin: origins.tracking } }));
   expect(results).toEqual(expect.arrayContaining([
     { name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'PASS' },
+    { name: 'scim', status: 401, durationMs: expect.any(Number), outcome: 'PASS' },
     { name: 'outbound-probe-ack', status: 200, durationMs: expect.any(Number), outcome: 'PASS' },
     { name: 'webhook-receiver', status: 401, durationMs: expect.any(Number), outcome: 'FAIL', reason: 'platform-error' },
     { name: 'api-gateway', status: 'unavailable', durationMs: expect.any(Number), outcome: 'FAIL', reason: 'request-failed' },
