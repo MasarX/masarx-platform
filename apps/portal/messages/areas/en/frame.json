@@ -82,6 +82,7 @@
   },
   "titles": {
     "home": "Home",
+    "developer": "Developer Hub",
     "signIn": "Sign in",
     "notFound": "Page not found",
     "records": "Records",

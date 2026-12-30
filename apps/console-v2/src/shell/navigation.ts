@@ -37,6 +37,7 @@ export interface Navigation {
 
 // Domain icons mirror the demo's collapsed-sidenav iconography (one per group).
 export const DOMAIN_ICONS: Record<string, string> = {
+  developer: 'cmd',
   home: 'home',
   today: 'home',
   operate: 'truck',
@@ -65,6 +66,7 @@ export const DOMAIN_ICONS: Record<string, string> = {
 
 export const ROUTE_ICONS = {
   '/': 'dashboard',
+  '/developer': 'cmd',
   '/operate/route-plans': 'workflow',
   '/operate/dispatch': 'route',
   '/operate/shipments': 'pkg',
@@ -147,6 +149,7 @@ export const ROUTE_ICONS = {
 
 const NAV_GROUP_ORDER = [
   'home',
+  'developer',
   'operate',
   'workflows',
   'network',
@@ -232,6 +235,7 @@ const CANONICAL_ROUTE_LABELS = new Set<RoutePath>([
 
 // Where a stored menu may still name another capability than the page checks.
 const CANONICAL_ROUTE_CAPABILITIES: Partial<Record<RoutePath, string>> = {
+  '/developer': 'integrations.read',
   '/operate/shipments': 'shipments.read',
   '/operate/route-plans': 'route_plans.read',
   '/operate/returned-to-branch': 'shipments.read',

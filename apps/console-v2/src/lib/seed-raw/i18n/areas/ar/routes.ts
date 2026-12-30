@@ -25,6 +25,7 @@ const messages: CatalogShape<typeof English> = {
     },
     titles: {
       '/': 'لوحة المتابعة',
+      '/developer': 'مركز المطوّرين',
       '/operate/route-plans': 'خطط المسارات',
       '/operate/dispatch': 'الإيفاد',
       '/operate/shipments': 'الشحنات',

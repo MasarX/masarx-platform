@@ -6,6 +6,13 @@ export const navigation = {
   app: 'console',
   groups: [
     {
+      id: 'developer',
+      label: 'developer',
+      items: [
+        { key: 'developer-hub', label: 'Developer Hub', icon: 'cmd', route: '/developer', capability: 'integrations.read' },
+      ],
+    },
+    {
       id: 'today',
       label: 'today',
       items: [
