@@ -67,7 +67,7 @@ function signingOrigin(): string | null {
   }
 }
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (request) => {
+Deno.serve(withEdgeResponseContext(async (request) => {
   const origin = signingOrigin();
   const requestOrigin = request.headers.get("Origin");
   const corsHeaders = origin && requestOrigin === origin

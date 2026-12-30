@@ -199,7 +199,7 @@ const rpcInputFields = (action: string, payload: JsonRecord): JsonRecord => {
   return payload;
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
 
   if (req.method === "OPTIONS") {

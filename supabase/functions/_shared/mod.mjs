@@ -432,7 +432,9 @@ export const resolveCorrelationId = (req, fallback = "") => {
  */
 export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
   const correlationId = resolveCorrelationId(req);
-  const requestId = normalizeUuid(readRequestHeader(req, "x-request-id")) || correlationId;
+  // A single validated transport identifier joins correlation, request, and trace
+  // headers. Domain payload identifiers are preserved by the response normalizer.
+  const requestId = correlationId;
   const trace = resolveTraceContext(req, correlationId);
   const headers = new Headers(baseHeaders);
   headers.set("content-type", headers.get("content-type") || "application/json");
@@ -480,6 +482,27 @@ const safeErrorResponse = (status, edge, code = `http_${status}`, headers = edge
   }), { status, headers: responseHeaders });
 };
 
+const isStableReasonCode = (value) =>
+  typeof value === "string" && value.trim().length <= 96 && /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i.test(value.trim());
+
+const isUnsafeErrorMessage = (value) => {
+  if (typeof value !== "string") return true;
+  return /(?:exception|stack|traceback|private|raw|database|postgres|supabase|sqlstate|unauthori[sz]ed|authentication|authorization|token|jwt|bearer|password|credential|secret|internal error|failed to fetch|cannot read|undefined|null)/i.test(value);
+};
+
+const sanitizeNestedErrorValue = (value) => {
+  if (Array.isArray(value)) return value.map(sanitizeNestedErrorValue);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, nestedValue] of Object.entries(value)) {
+    const lowerKey = String(key).toLowerCase();
+    if (["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
+    if (lowerKey === "message" && isUnsafeErrorMessage(nestedValue)) continue;
+    out[key] = sanitizeNestedErrorValue(nestedValue);
+  }
+  return out;
+};
+
 const sanitizeErrorBody = (body, status) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: { code: `http_${status}` } };
@@ -491,31 +514,19 @@ const sanitizeErrorBody = (body, status) => {
   }
   if (!source.code) source.ok = false;
   if (typeof source.error === "string") {
-    source.error = { code: safeResponseCode(source.error, status) };
-    if (typeof source.message === "string") delete source.message;
+    if (!isStableReasonCode(source.error) || isUnsafeErrorMessage(source.error)) {
+      source.error = { code: safeResponseCode(source.error, status) };
+    }
+    if (typeof source.message === "string" && isUnsafeErrorMessage(source.message)) delete source.message;
   } else if (source.error && typeof source.error === "object" && !Array.isArray(source.error)) {
-    delete source.message;
+    if (typeof source.message === "string" && isUnsafeErrorMessage(source.message)) delete source.message;
     const code = safeResponseCode(source.error.code, status);
     const safeError = { code };
     for (const [key, value] of Object.entries(source.error)) {
       const lowerKey = String(key).toLowerCase();
       if (["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
-      if (lowerKey === "message" && !/^(?:inline credentials are not allowed|projected-error|studio response projection failed|invalid authentication token|capability denied)$/i.test(String(value))) continue;
-      if (value && typeof value === "object") {
-        const scrub = (current) => {
-          if (Array.isArray(current)) return current.map(scrub);
-          if (!current || typeof current !== "object") return current;
-          const out = {};
-          for (const [nestedKey, nestedValue] of Object.entries(current)) {
-            const lowerNestedKey = String(nestedKey).toLowerCase();
-            if (["details", "hint", "raw", "stack"].includes(lowerNestedKey)) continue;
-            if (lowerNestedKey === "message" && !/^(?:inline credentials are not allowed|projected-error|studio response projection failed|invalid authentication token|capability denied)$/i.test(String(nestedValue))) continue;
-            out[nestedKey] = nestedValue && typeof nestedValue === "object" ? scrub(nestedValue) : nestedValue;
-          }
-          return out;
-        };
-        safeError[key] = scrub(value);
-      } else safeError[key] = value;
+      if (lowerKey === "message" && isUnsafeErrorMessage(value)) continue;
+      safeError[key] = sanitizeNestedErrorValue(value);
     }
     source.error = safeError;
   } else if (!source.code) {
@@ -532,33 +543,19 @@ const requestWithResponseContext = (req, edge) => {
     // whose header access itself throws. The outer catch still emits the safe
     // internal envelope.
     req?.headers?.get?.("x-request-id");
-    const requestHeaders = new Headers(req.headers);
-    requestHeaders.set("x-correlation-id", edge.correlationId);
-    if (edge.trace.traceparent) requestHeaders.set("traceparent", edge.trace.traceparent);
-    if (edge.trace.tracestate) requestHeaders.set("tracestate", edge.trace.tracestate);
-    // Constructing from the original Request can consume its streaming body in
-    // some Edge runtimes. Clone first so the handler receives an unread body
-    // and the caller's bodyUsed state remains unchanged.
-    requestHeaders.set("x-request-id", edge.requestId);
-    const init = {
-      method: req.method,
-      headers: requestHeaders,
-      redirect: req.redirect,
-      credentials: req.credentials,
-      cache: req.cache,
-      mode: req.mode,
-    };
-    if (req?.body) {
-      init.body = req.body;
-      init.duplex = "half";
-    }
-    return new Request(req.url, init);
+    // Request headers are mutable. Updating them in place keeps the original
+    // body stream intact and avoids clone/tee buffering on large uploads.
+    req.headers.set("x-correlation-id", edge.correlationId);
+    if (edge.trace.traceparent) req.headers.set("traceparent", edge.trace.traceparent);
+    if (edge.trace.tracestate) req.headers.set("tracestate", edge.trace.tracestate);
+    req.headers.set("x-request-id", edge.requestId);
+    return req;
   } catch {
     return req;
   }
 };
 
-const withResponseContext = async (response, edge) => {
+const withResponseContext = async (response, edge, { preserveJsonBody = false } = {}) => {
   if (!(response instanceof Response)) {
     return safeErrorResponse(500, edge, "invalid_edge_response");
   }
@@ -598,6 +595,9 @@ const withResponseContext = async (response, edge) => {
     if (Array.isArray(body)) {
       return new Response(JSON.stringify(body), { status: response.status, statusText: response.statusText, headers });
     }
+    if (preserveJsonBody) {
+      return new Response(JSON.stringify(body), { status: response.status, statusText: response.statusText, headers });
+    }
     const source = body && typeof body === "object" ? body : { data: body };
     headers.set("x-correlation-id", edge.correlationId);
     headers.set("x-request-id", edge.requestId);
@@ -623,7 +623,7 @@ const withResponseContext = async (response, edge) => {
 export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
   const edge = createEdgeResponseContext(req, options);
   try {
-    return await withResponseContext(await handler(requestWithResponseContext(req, edge)), edge);
+    return await withResponseContext(await handler(requestWithResponseContext(req, edge)), edge, options);
   } catch {
     return safeErrorResponse(500, edge, "internal_error");
   }

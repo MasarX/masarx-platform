@@ -211,7 +211,7 @@ const invokeApiCaller = async (
   }
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: CONSOLE_WEBHOOK_TESTER_ORIGIN,

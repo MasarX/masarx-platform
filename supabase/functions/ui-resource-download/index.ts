@@ -145,7 +145,7 @@ const asRecord = (value: unknown): JsonRecord | null => {
 const getString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
+Deno.serve(withEdgeResponseContext(async (req: Request) => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const cors = resolveCorsPolicy(req, {

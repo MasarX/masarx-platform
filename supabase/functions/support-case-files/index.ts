@@ -63,7 +63,7 @@ async function readBounded(req: Request): Promise<Uint8Array | null> {
   return bytes;
 }
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),

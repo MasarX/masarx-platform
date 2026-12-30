@@ -63,7 +63,7 @@ function loadWorker({
   const deps = {
     ...modules,
     [supabaseImport]: { createClient: () => ({ rpc }) },
-    './_shared/mod.mjs': { readEnv: key => config[key]?.trim() ?? '' },
+    './_shared/mod.mjs': { readEnv: key => config[key]?.trim() ?? '', withEdgeResponseContext: handler => handler },
   };
   const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
     now += callMs;

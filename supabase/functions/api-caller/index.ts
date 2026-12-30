@@ -694,7 +694,7 @@ const processBatch = async (batch: number, concurrency: number) => {
   return buildCompactBatchResponse(results);
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: { code: "method_not_allowed" } }), {
       status: 405,
@@ -764,4 +764,4 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       headers: { "content-type": "application/json" },
     });
   }
-}));
+}, { preserveJsonBody: true }));

@@ -273,7 +273,7 @@ type IntakePayload = {
   turnstile_token?: unknown;
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const cors = buildCorsHeaders(req);

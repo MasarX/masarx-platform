@@ -37,7 +37,7 @@ const createUserClient = (token: string) => {
   });
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
   if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {

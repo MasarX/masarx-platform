@@ -84,7 +84,7 @@ const createServiceClient = () => {
   });
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const edge = createEdgeResponseContext(req);
   const json = (status: number, body: JsonRecord) => edge.json(status, body);
   if (req.method !== "POST") {

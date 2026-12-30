@@ -11,7 +11,7 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === "string" ? value : "";
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   // Bearer-only API, matching existing authenticated browser Edge transports.
   // Browser requests must match the configured origin allowlist; cookies are never accepted.
   const cors = resolveCorsPolicy(req, {

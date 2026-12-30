@@ -226,7 +226,7 @@ const resendHostedInviteEmail = async (
   return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
   const edge = createEdgeResponseContext(req, { baseHeaders: cors });
