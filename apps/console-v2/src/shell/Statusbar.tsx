@@ -11,7 +11,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
 import { decisionCategoryLabel, decisionScopeName } from '@/lib/decision-labels';
 import type { Locale } from '@/lib/i18n-catalog';
-import { useResourceList, useTasks } from '@/lib/queries';
+import { useComponentHealthRegistry, useResourceList, useTasks } from '@/lib/queries';
 import { useLiveStatus, type LiveState } from '@/lib/live-connection';
 import type { DecisionLogEntry, ScopeType } from '@/types/domain';
 
@@ -26,6 +26,7 @@ const LIVE_TONE: Record<LiveState, string | undefined> = {
   polling: undefined,
   'not-configured': 'danger',
 };
+const HEALTH_ORDER: Record<string, number> = { unknown: 0, operational: 1, degraded: 2, down: 3 };
 
 // SCHEMA-DRIFT NOTE (Wave 11 / W11-5 — see __audit__/SCHEMA-DRIFT/INSIGHTS.md §6):
 // `resolved_from` is NOT a direct column on `public.decision_log`. It is
@@ -282,6 +283,7 @@ export function Statusbar({
   const { t, tCount, fmtTime, fmtRelative } = useI18n();
   const { scope } = useIdentity();
   const canReadProviderHealth = useCapability(CAP.INTEGRATIONS_READ);
+  const canReadComponentHealth = useCapability(CAP.OBSERVABILITY_READ);
   const [state, setState] = useState<StatusState>(INITIAL_STATE);
   const [expanded, setExpanded] = useState(false);
   const providerHealth = useResourceList<ProviderHealthRow>(
@@ -297,6 +299,7 @@ export function Statusbar({
   );
   const ndrTasks = useTasks({ task_type: 'dispatch_exception_review' });
   const atRiskTasks = useTasks({ at_risk: true });
+  const componentHealth = useComponentHealthRegistry(canReadComponentHealth);
 
   // Subscribe to evidence stream; status counters below come from registry-backed reads.
   useEffect(() => {
@@ -319,6 +322,7 @@ export function Statusbar({
     queuedComms.dataUpdatedAt,
     ndrTasks.dataUpdatedAt,
     atRiskTasks.dataUpdatedAt,
+    componentHealth.dataUpdatedAt,
   );
 
   useEffect(() => {
@@ -357,6 +361,7 @@ export function Statusbar({
       queuedComms.refetch(),
       ndrTasks.refetch(),
       atRiskTasks.refetch(),
+      ...(canReadComponentHealth ? [componentHealth.refetch()] : []),
     ]).then(() => {
       setState((prev) => ({ ...prev, lastSync: Date.now() }));
       onToast?.(t('shell.status.refreshed'), 'good');
@@ -465,6 +470,17 @@ export function Statusbar({
             )}
           </span>
         </button>
+
+        {canReadComponentHealth && componentHealth.data?.components.length ? (() => {
+          const status = componentHealth.data.components.reduce((worst, component) =>
+            (HEALTH_ORDER[component.status ?? 'unknown'] ?? 0) > (HEALTH_ORDER[worst] ?? 0) ? (component.status ?? 'unknown') : worst,
+          'unknown');
+          const tone = status === 'down' ? 'danger' : status === 'degraded' ? 'warn' : status === 'operational' ? 'good' : undefined;
+          return <button className="status-seg statusbar__extra" type="button" title={t('componentHealth.title')} onClick={() => navigateTo('/platform/component-health')}>
+            <span className="status-seg__dot" aria-hidden="true" data-tone={tone} />
+            <span className="status-seg__value">{t(`componentHealth.statuses.${status}`)}</span>
+          </button>;
+        })() : null}
 
         <button
           className="status-seg statusbar__extra"

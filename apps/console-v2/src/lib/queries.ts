@@ -85,7 +85,25 @@ export const qk = {
     ['user_security_actions', userId ?? null, limit ?? 10] as const,
   userSessions: (userId?: string | null, limit?: number) =>
     ['user_sessions', userId ?? null, limit ?? 50] as const,
+  componentHealth: () => ['component_health_registry'] as const,
 } as const;
+
+export function useComponentHealthRegistry(enabled = true) {
+  return useQuery({ queryKey: qk.componentHealth(), queryFn: () => api.component_health_registry_list_v1(), enabled });
+}
+
+export function useComponentHealthMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { action: 'component' | 'observation' | 'incident' | 'maintenance'; payload: Record<string, unknown> }) => {
+      if (args.action === 'component') return api.component_health_registry_upsert_v1(args.payload);
+      if (args.action === 'observation') return api.component_health_observation_append_v1(args.payload);
+      if (args.action === 'incident') return api.component_health_incident_upsert_v1(args.payload);
+      return api.component_health_maintenance_upsert_v1(args.payload);
+    },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.componentHealth() }); },
+  });
+}
 
 // ---------- Generic resource hooks ----------
 export function useResourceList<T = Record<string, unknown>>(

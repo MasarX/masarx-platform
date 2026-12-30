@@ -100,6 +100,7 @@ const messages: CatalogShape<typeof English> = {
       '/platform/records': 'كل السجلات',
       '/platform/alerts': 'التنبيهات',
       '/platform/feature-flags': 'أعلام الميزات',
+      '/platform/component-health': 'صحّة المكوّنات',
       '/platform/releases': 'الإصدارات',
       '/support/cases': 'حالات الدعم',
       '/platform/users': 'المستخدمون',

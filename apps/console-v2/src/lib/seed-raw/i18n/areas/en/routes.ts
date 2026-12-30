@@ -100,6 +100,7 @@ const messages = {
       '/platform/records': 'All records',
       '/platform/alerts': 'Alerts',
       '/platform/feature-flags': 'Feature flags',
+      '/platform/component-health': 'Component health',
       '/platform/releases': 'Releases',
       '/support/cases': 'Support cases',
       '/platform/users': 'Users',

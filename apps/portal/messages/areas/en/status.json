@@ -1,0 +1,17 @@
+{
+  "title": "System status",
+  "subtitle": "Live service health, active incidents, and planned maintenance.",
+  "overall": "Overall status",
+  "components": "Components",
+  "incidents": "Active incidents",
+  "maintenance": "Scheduled maintenance",
+  "noIncidents": "No active incidents.",
+  "noMaintenance": "No scheduled maintenance.",
+  "updated": "Updated {time}",
+  "statuses": {
+    "unknown": "Unknown",
+    "operational": "Operational",
+    "degraded": "Degraded",
+    "down": "Down"
+  }
+}

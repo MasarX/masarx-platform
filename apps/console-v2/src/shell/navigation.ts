@@ -140,6 +140,7 @@ export const ROUTE_ICONS = {
   '/platform/records': 'database',
   '/platform/alerts': 'bell',
   '/platform/feature-flags': 'flag',
+  '/platform/component-health': 'gauge',
   '/platform/releases': 'history',
   '/support/cases': 'message',
   '/platform/users': 'user',

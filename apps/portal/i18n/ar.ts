@@ -31,6 +31,7 @@ import * as cashArea from "../messages/areas/ar/cash.json";
 import * as moneyArea from "../messages/areas/ar/money.json";
 import * as accountArea from "../messages/areas/ar/account.json";
 import * as timeArea from "../messages/areas/ar/personal-time.json";
+import * as statusArea from "../messages/areas/ar/status.json";
 import { portalMessages } from "./compose";
 
 export const messages = portalMessages("ar", app, {
@@ -65,4 +66,5 @@ export const messages = portalMessages("ar", app, {
   money: moneyArea,
   account: accountArea,
   time: timeArea,
+  status: statusArea,
 });
