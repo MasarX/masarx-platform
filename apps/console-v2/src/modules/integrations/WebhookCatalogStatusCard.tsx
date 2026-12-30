@@ -21,7 +21,9 @@ export function WebhookCatalogStatusCard({ circuitState = 'closed' }: Props) {
         <strong>{t('integrationsWebhookCatalog.title')}</strong>
         <Chip label={t(stateKey)} kind={circuitState === 'closed' ? 'good' : 'warn'} size="xs" />
       </div>
-      <p className="state__hint" style={{ margin: 0 }}>{t('integrationsWebhookCatalog.summary')}</p>
+      <p className="state__hint" style={{ margin: 0 }}>
+        {t('integrationsWebhookCatalog.summary')}
+      </p>
       <div className="dt-toolbar" style={{ margin: 0 }}>
         <span>{t('integrationsWebhookCatalog.eventSchemas')}</span>
         <span>{t('integrationsWebhookCatalog.testEvent')}</span>

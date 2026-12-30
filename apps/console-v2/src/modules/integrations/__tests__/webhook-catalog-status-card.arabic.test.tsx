@@ -8,11 +8,14 @@ import en from '@/lib/seed-raw/i18n/areas/en/integrations-webhook-catalog';
 
 if (!globalThis.localStorage) {
   const values = new Map<string, string>();
-  Object.defineProperty(globalThis, 'localStorage', { value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
-    removeItem: (key: string) => values.delete(key),
-  }, configurable: true });
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    },
+    configurable: true,
+  });
 }
 
 describe('WebhookCatalogStatusCard localization', () => {
