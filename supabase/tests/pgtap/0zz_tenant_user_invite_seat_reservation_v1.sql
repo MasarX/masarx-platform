@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(15);
+SELECT plan(21);
 
 CREATE FUNCTION pg_temp.uid(n INTEGER) RETURNS UUID LANGUAGE sql IMMUTABLE AS $$
   SELECT ('00000000-0000-4000-8000-5bb500000' || lpad(n::text, 3, '0'))::uuid
@@ -116,7 +116,46 @@ SELECT is(
   (public.tenant_user_invite_seat_release_v1(jsonb_build_object(
     'reservation_id', (SELECT id FROM reservation_ids), 'release_code', 'auth_failure'
   ))->>'status'),
-  'released', 'release is safe and reports the terminal state'
+  'finalized', 'release does not rewrite a committed reservation'
+);
+SELECT is(
+  (public.tenant_user_invite_seat_release_v1(jsonb_build_object(
+    'reservation_id', (SELECT id FROM reservation_ids), 'release_code', 'auth_failure'
+  ))->>'ok')::boolean,
+  false, 'a committed seat cannot be released'
+);
+SELECT is(
+  (public.saas_entitlement_usage_v1(pg_temp.uid(1), 'users.active'))::numeric,
+  1::numeric, 'committed users keep consuming their seat after a release attempt'
+);
+
+INSERT INTO public.saas_plan_versions (id, plan_id, version, currency, price_month, entitlements, published_at)
+VALUES (pg_temp.uid(6), pg_temp.uid(3), 2, 'SAR', 0, '{"users.active":2}'::jsonb, now())
+ON CONFLICT (plan_id, version) DO UPDATE SET entitlements = EXCLUDED.entitlements;
+UPDATE public.saas_subscriptions SET plan_version_id = pg_temp.uid(6) WHERE organization_id = pg_temp.uid(1);
+
+SELECT is(
+  (public.tenant_user_invite_reserve_v1(jsonb_build_object(
+    'actor_user_id', pg_temp.uid(2), 'organization_id', pg_temp.uid(1),
+    'email', 'third@example.test', 'send_invite_email', true,
+    'requires_seat', true, 'entitlement_key', 'users.active', 'idempotency_key', 'invite-seat-3'
+  ))->>'ok')::boolean,
+  true, 'capacity left after the committed seat accepts a new reservation'
+);
+CREATE TEMP TABLE released_reservation_ids AS
+SELECT id FROM public.tenant_user_invite_seat_reservations
+WHERE organization_id = pg_temp.uid(1) AND idempotency_key = 'invite-seat-3';
+SELECT is(
+  (public.tenant_user_invite_seat_release_v1(jsonb_build_object(
+    'reservation_id', (SELECT id FROM released_reservation_ids), 'release_code', 'auth_failure'
+  ))->>'status'),
+  'released', 'an active reservation transitions to released'
+);
+SELECT is(
+  (public.tenant_user_invite_seat_release_v1(jsonb_build_object(
+    'reservation_id', (SELECT id FROM released_reservation_ids), 'release_code', 'auth_failure'
+  ))->>'idempotent')::boolean,
+  true, 'release retries are idempotent'
 );
 SELECT is(
   (public.tenant_user_invite_reserve_v1(jsonb_build_object(

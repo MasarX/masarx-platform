@@ -88,6 +88,12 @@ const findAuthUserIdByEmail = async (
   return "";
 };
 
+type AuthUserResult = {
+  authUserId: string;
+  inviteEmailSent: boolean;
+  ownedByRequest: boolean;
+};
+
 const createUserClient = (token: string) => {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
     throw new Error("missing_supabase_public_configuration");
@@ -139,11 +145,12 @@ const replaceUnprovenPassword = async (
 const replaceStrangerPassword = async (
   serviceClient: ReturnType<typeof createClient>,
   email: string,
-): Promise<void> => {
+): Promise<string> => {
   const { data, error } = await serviceClient.rpc("tenant_user_invite_unproven_login_v1", { p_email: email });
   if (error) throw new Error("invite_login_lookup_failed");
   const authUserId = asString(data);
   if (authUserId) await replaceUnprovenPassword(serviceClient, authUserId);
+  return authUserId;
 };
 
 const ensureAuthUser = async (
@@ -156,7 +163,7 @@ const ensureAuthUser = async (
     inviteRedirectTo: string | null;
     sendInviteEmail: boolean;
   },
-): Promise<{ authUserId: string; inviteEmailSent: boolean }> => {
+): Promise<AuthUserResult> => {
   const metadata = {
     full_name: params.fullName,
     organization_name: params.organizationName,
@@ -165,6 +172,7 @@ const ensureAuthUser = async (
   };
 
   if (params.sendInviteEmail) {
+    const existingAuthUserId = await findAuthUserIdByEmail(serviceClient, params.email);
     await replaceStrangerPassword(serviceClient, params.email);
     const { data, error } = await serviceClient.auth.admin.inviteUserByEmail(
       params.email,
@@ -174,7 +182,7 @@ const ensureAuthUser = async (
       },
     );
     if (!error && data?.user?.id) {
-      return { authUserId: asString(data.user.id), inviteEmailSent: true };
+      return { authUserId: asString(data.user.id), inviteEmailSent: true, ownedByRequest: !existingAuthUserId };
     }
     throw new Error("invite_user_failed");
   }
@@ -186,14 +194,14 @@ const ensureAuthUser = async (
   });
 
   if (!createError && created?.user?.id) {
-    return { authUserId: asString(created.user.id), inviteEmailSent: false };
+    return { authUserId: asString(created.user.id), inviteEmailSent: false, ownedByRequest: true };
   }
 
   if (createError && isUserAlreadyRegisteredError(createError.message || "")) {
     const existing = await findAuthUserIdByEmail(serviceClient, params.email);
     if (existing) {
       await replaceUnprovenPassword(serviceClient, existing);
-      return { authUserId: existing, inviteEmailSent: false };
+      return { authUserId: existing, inviteEmailSent: false, ownedByRequest: false };
     }
   }
 
@@ -210,7 +218,7 @@ const resendHostedInviteEmail = async (
     inviteRedirectTo: string | null;
     existingUserId: string;
   },
-): Promise<{ authUserId: string; inviteEmailSent: boolean }> => {
+): Promise<AuthUserResult> => {
   const metadata = {
     full_name: params.fullName,
     organization_name: params.organizationName,
@@ -229,7 +237,24 @@ const resendHostedInviteEmail = async (
   );
   if (error) throw new Error("invite_user_resend_failed");
 
-  return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
+  return {
+    authUserId: asString(data?.user?.id) || params.existingUserId,
+    inviteEmailSent: true,
+    ownedByRequest: false,
+  };
+};
+
+const deleteOwnedAuthUser = async (
+  serviceClient: ReturnType<typeof createClient>,
+  authUser: AuthUserResult | undefined,
+): Promise<boolean> => {
+  if (!authUser?.ownedByRequest || authUser.inviteEmailSent || !authUser.authUserId) return true;
+  try {
+    const { error } = await serviceClient.auth.admin.deleteUser(authUser.authUserId);
+    return !error;
+  } catch {
+    return false;
+  }
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -346,30 +371,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
       : {},
   };
 
-  const { data: preflightData, error: preflightError } = await serviceClient.rpc(
-    "tenant_user_invite_apply_v1",
-    { p_args: { ...inviteArgsBase, preflight_only: true } },
-  );
-  if (preflightError) {
-    return unavailable(cors);
-  }
-  const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
-  const existingUserId = asString(preflight.existing_user_id);
-  const existingAccessScopeType = asString(preflight.existing_access_scope_type).toLowerCase();
-  const effectiveAccessScopeType = existingUserId && existingAccessScopeType
-    ? existingAccessScopeType
-    : accessScopeType;
-  const effectiveInviteRedirectTo = sendInviteEmail
-    ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
-    : "";
-  if (sendInviteEmail && !effectiveInviteRedirectTo) {
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
-  }
-
   const idempotencyKey = asString(payload.idempotency_key) || crypto.randomUUID();
-  const preflightUserType = asString(preflight.user_type) || asString(payload.user_type) || roleKey;
-  const requiresSeat = !existingUserId && accessScopeType === "tenant";
-  const entitlementKey = ["driver", "fieldops_money_driver"].includes(preflightUserType)
+  const requestedUserType = asString(payload.user_type) || roleKey;
+  const requiresSeat = accessScopeType === "tenant";
+  const entitlementKey = ["driver", "fieldops_money_driver"].includes(requestedUserType)
     ? "drivers.active"
     : "users.active";
   const { data: reserveData, error: reserveError } = await serviceClient.rpc("tenant_user_invite_reserve_v1", {
@@ -381,6 +386,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       idempotency_key: idempotencyKey,
       requires_seat: requiresSeat,
       entitlement_key: entitlementKey,
+      access_scope_type: accessScopeType,
     },
   });
   const reserve = reserveData && typeof reserveData === "object" ? reserveData as JsonRecord : {};
@@ -397,6 +403,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return unavailable(cors);
   }
   const reservationId = asString(reserve.reservation_id);
+  const releaseReservation = async (releaseCode: string): Promise<boolean> => {
+    if (!reservationId) return true;
+    try {
+      const { data, error } = await serviceClient.rpc("tenant_user_invite_seat_release_v1", {
+        p_args: { reservation_id: reservationId, release_code: releaseCode },
+      });
+      const result = data && typeof data === "object" ? data as JsonRecord : {};
+      return !error && result.ok === true && result.status === "released";
+    } catch {
+      return false;
+    }
+  };
   if (reserve.status === "finalized" && reserve.result && typeof reserve.result === "object") {
     const finalized = reserve.result as JsonRecord;
     return json(200, {
@@ -408,12 +426,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (reserve.idempotent === true && reserve.status === "reserved") {
     return json(409, { ok: false, error: { code: "invite_in_progress" } }, cors);
   }
-  const releaseReservation = async (releaseCode: string): Promise<void> => {
-    if (!reservationId) return;
-    await serviceClient.rpc("tenant_user_invite_seat_release_v1", {
-      p_args: { reservation_id: reservationId, release_code: releaseCode },
-    });
-  };
+
+  const { data: preflightData, error: preflightError } = await serviceClient.rpc(
+    "tenant_user_invite_apply_v1",
+    { p_args: { ...inviteArgsBase, preflight_only: true } },
+  );
+  if (preflightError) {
+    await releaseReservation("preflight_failure");
+    return unavailable(cors);
+  }
+  const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
+  if (preflight.ok !== true) {
+    await releaseReservation("preflight_failure");
+    return unavailable(cors);
+  }
+  const existingUserId = asString(preflight.existing_user_id);
+  const existingAccessScopeType = asString(preflight.existing_access_scope_type).toLowerCase();
+  const effectiveAccessScopeType = existingUserId && existingAccessScopeType
+    ? existingAccessScopeType
+    : accessScopeType;
+  const effectiveInviteRedirectTo = sendInviteEmail
+    ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
+    : "";
+  if (sendInviteEmail && !effectiveInviteRedirectTo) {
+    await releaseReservation("configuration_failure");
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
+  }
 
   let authUser;
   if (existingUserId) {
@@ -447,7 +485,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return unavailable(cors);
       }
     } else {
-      authUser = { authUserId: existingUserId, inviteEmailSent: false };
+      authUser = { authUserId: existingUserId, inviteEmailSent: false, ownedByRequest: false };
     }
   } else {
     try {
@@ -477,20 +515,33 @@ Deno.serve(async (req: Request): Promise<Response> => {
     },
   );
 
-  if (applyError) {
+  const result = applyData && typeof applyData === "object" ? applyData as JsonRecord : {};
+  if (applyError || result.ok !== true) {
+    await deleteOwnedAuthUser(authUser);
     await releaseReservation("apply_failure");
     return unavailable(cors);
   }
 
-  const result = applyData && typeof applyData === "object" ? applyData as JsonRecord : {};
   if (reservationId) {
-    await serviceClient.rpc("tenant_user_invite_seat_finalize_v1", {
-      p_args: { reservation_id: reservationId, auth_user_id: authUser.authUserId, result: {
-        ok: true,
-        invite_email_sent: authUser.inviteEmailSent,
-        result,
-      } },
-    });
+    let finalized = false;
+    try {
+      const { data, error } = await serviceClient.rpc("tenant_user_invite_seat_finalize_v1", {
+        p_args: { reservation_id: reservationId, auth_user_id: authUser.authUserId, result: {
+          ok: true,
+          invite_email_sent: authUser.inviteEmailSent,
+          result,
+        } },
+      });
+      const finalizeResult = data && typeof data === "object" ? data as JsonRecord : {};
+      finalized = !error && finalizeResult.ok === true && finalizeResult.status === "finalized";
+    } catch {
+      finalized = false;
+    }
+    if (!finalized) {
+      await deleteOwnedAuthUser(authUser);
+      await releaseReservation("finalize_failure");
+      return unavailable(cors);
+    }
   }
 
   return json(200, {

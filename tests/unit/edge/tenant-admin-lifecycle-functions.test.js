@@ -47,7 +47,7 @@ describe('tenant admin lifecycle edge functions', () => {
       EDGE_SUPABASE_SECRET_KEY: 'sb_secret_fixture', CONSOLE_V2_ORIGIN: 'https://console-v2.example.test', ...env,
     };
     const calls = [];
-    const admin = Object.fromEntries(['inviteUserByEmail', 'createUser', 'updateUserById', 'listUsers'].map(name => [name,
+    const admin = Object.fromEntries(['inviteUserByEmail', 'createUser', 'updateUserById', 'listUsers', 'deleteUser'].map(name => [name,
       jest.fn(async (...args) => {
         calls.push(name);
         return auth[name] ? auth[name](...args) : { data: { user: { id: INVITEE } }, error: null };
@@ -150,6 +150,61 @@ describe('tenant admin lifecycle edge functions', () => {
       expect(fn.calls).not.toContain('createUser');
       expect(fn.calls).not.toContain('inviteUserByEmail');
     }
+  });
+
+  test('apply failure deletes only a newly created password login and releases its seat', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-1' } },
+        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+          ? { data: { ok: true, existing_user_id: null } }
+          : { error: { code: '23505', message: 'synthetic apply failure' } },
+        tenant_user_invite_seat_release_v1: { data: { ok: true, status: 'released' } },
+      },
+      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
+    });
+    const response = await fn.send({ ...invitation, send_invite_email: false });
+    expect(response.status).toBe(400);
+    expect(userInvite).toContain('ownedByRequest: true');
+    expect(userInvite).toMatch(/serviceClient\.auth\.admin\.deleteUser\(\s*authUser\.authUserId,?\s*\)/);
+    expect(fn.rpcs).toContainEqual(expect.objectContaining({
+      name: 'tenant_user_invite_seat_release_v1',
+      args: { p_args: { reservation_id: 'reservation-1', release_code: 'apply_failure' } },
+    }));
+  });
+
+  test('apply failure never deletes an Auth user after an invitation email was sent', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-2' } },
+        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+          ? { data: { ok: true, existing_user_id: null } }
+          : { error: { code: '23505', message: 'synthetic apply failure' } },
+        tenant_user_invite_seat_release_v1: { data: { ok: true, status: 'released' } },
+      },
+      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
+    });
+    const response = await fn.send(invitation);
+    expect(response.status).toBe(400);
+    expect(fn.admin.deleteUser).not.toHaveBeenCalled();
+    expect(fn.rpcs).toContainEqual(expect.objectContaining({ name: 'tenant_user_invite_seat_release_v1' }));
+  });
+
+  test('finalize errors are hard failures and release the active reservation', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-3' } },
+        tenant_user_invite_seat_finalize_v1: { data: { ok: false, code: 'reservation_not_active', status: 'released' } },
+        tenant_user_invite_seat_release_v1: { data: { ok: true, status: 'released' } },
+      },
+    });
+    const response = await fn.send(invitation);
+    expect(response.status).toBe(400);
+    expect(response.body.ok).toBe(false);
+    expect(fn.rpcs).toContainEqual(expect.objectContaining({
+      name: 'tenant_user_invite_seat_release_v1',
+      args: { p_args: { reservation_id: 'reservation-3', release_code: 'finalize_failure' } },
+    }));
   });
 
   test('every refusal reads the same, so it does not reveal another organization or an existing login', async () => {
