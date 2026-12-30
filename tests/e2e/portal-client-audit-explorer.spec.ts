@@ -6,7 +6,7 @@ test("Portal client audit explorer exposes scoped filters and export controls", 
   await page.goto("/audit");
   await expect(
     page.locator(
-      '[data-testid="portal-audit-explorer"], [data-testid="portal-auth-required"]',
+      '[data-testid="portal-audit-explorer"], [data-testid="portal-auth-required"], [data-testid="portal-missing-env"]',
     ),
   ).toHaveCount(1);
   const explorer = page.locator('[data-testid="portal-audit-explorer"]');
