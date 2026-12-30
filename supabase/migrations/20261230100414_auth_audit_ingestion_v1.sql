@@ -241,11 +241,6 @@ REVOKE ALL ON FUNCTION api.record_auth_audit_event_v1(JSONB, UUID, UUID, TIMESTA
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION api.record_auth_audit_event_v1(JSONB, UUID, UUID, TIMESTAMPTZ, INET) TO service_role;
 
--- Supabase Auth owns auth.audit_log_entries, but its insert is the supported
--- managed-Auth handoff available in every GoTrue deployment. The trigger keeps
--- the row payload at the service-only boundary. The Edge auth-audit-ingest
--- function below is the equivalent webhook caller for hosted database-webhook
--- delivery and for replay/backfill tooling.
 CREATE OR REPLACE FUNCTION public.audit_auth_user_transition_capture_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -265,43 +260,14 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.audit_auth_user_transition_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
-DROP TRIGGER IF EXISTS audit_auth_user_transition_capture ON public.users;
 CREATE TRIGGER audit_auth_user_transition_capture
   AFTER UPDATE OF status, last_login_at ON public.users
   FOR EACH ROW EXECUTE FUNCTION public.audit_auth_user_transition_capture_v1();
 
-CREATE OR REPLACE FUNCTION public.audit_auth_log_entry_capture_v1()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
-DECLARE
-  v_row JSONB := to_jsonb(NEW);
-  v_payload JSONB := COALESCE(v_row->'payload', v_row);
-BEGIN
-  PERFORM public.record_auth_audit_event_v1(
-    jsonb_strip_nulls(v_payload || jsonb_build_object('auth_audit_id', v_row->>'id')),
-    NULL,
-    NULL,
-    NULLIF(v_row->>'created_at', '')::timestamptz,
-    NULLIF(v_row->>'ip_address', '')::inet
-  );
-  RETURN NEW;
-END;
-$function$;
-REVOKE ALL ON FUNCTION public.audit_auth_log_entry_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
-
-DO $do$
-BEGIN
-  IF to_regclass('auth.audit_log_entries') IS NOT NULL THEN
-    DROP TRIGGER IF EXISTS audit_auth_log_entry_capture ON auth.audit_log_entries;
-    CREATE TRIGGER audit_auth_log_entry_capture
-      AFTER INSERT ON auth.audit_log_entries
-      FOR EACH ROW EXECUTE FUNCTION public.audit_auth_log_entry_capture_v1();
-  END IF;
-END;
-$do$;
+-- Supabase Auth owns auth.audit_log_entries. Managed GoTrue rows are delivered to the
+-- auth-audit-ingest Edge function through the hosted Database Webhook boundary,
+-- which calls the service-only RPC above. No trigger is installed on the managed
+-- relation, so the migration cannot alter GoTrue-owned schema objects.
 
 SELECT pg_advisory_unlock(hashtext('20261230100414_auth_audit_ingestion_v1'));
 COMMIT;

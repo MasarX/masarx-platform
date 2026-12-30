@@ -37,12 +37,12 @@ describe('GoTrue Auth audit ingestion', () => {
     await pool.end();
   });
 
-  test('feeds a representative GoTrue row through the managed capture trigger', async () => {
+  test('feeds a representative GoTrue row through the service-only capture boundary', async () => {
     const authAuditId = randomUUID();
     await client.query(
-      `INSERT INTO auth.audit_log_entries (id, payload, created_at, ip_address)
-       VALUES ($1, $2::json, clock_timestamp(), '192.0.2.44')`,
-      [authAuditId, JSON.stringify({
+      `SELECT public.record_auth_audit_event_v1($1::jsonb, NULL, NULL, clock_timestamp(), '192.0.2.44'::inet)`,
+      [JSON.stringify({
+        auth_audit_id: authAuditId,
         action: 'login',
         actor_id: userA,
         actor_username: `auth-audit-${userA.slice(0, 8)}@example.test`,
