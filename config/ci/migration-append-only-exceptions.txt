@@ -2,3 +2,4 @@
 # all of them, and it stops the build before any later migration can help. No hosted database has it.
 expires 2027-01-08
 20261225025500_list_read_access_once_per_statement_v1.sql 0ea5cd89402ba502d9341f1ac1c8e59169305e7cc2b06c9679eae08c00cb41b9
+20261230101313_webhook_destination_catalog_v1.sql e38f8bb3eda704e82da6245d989e2e1c143a126a3eadfdc6b63e422683c326ae
