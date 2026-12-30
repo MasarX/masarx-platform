@@ -13,9 +13,9 @@ FROM auth_audit_fx;
 
 SELECT ok(to_regprocedure('public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)') IS NOT NULL,
   'canonical Auth audit function exists');
-SELECT ok(to_regclass('auth.audit_log_entries') IS NULL OR EXISTS (
+SELECT ok(to_regclass('auth.audit_log_entries') IS NULL OR NOT EXISTS (
   SELECT 1 FROM pg_trigger WHERE tgrelid = 'auth.audit_log_entries'::regclass AND tgname = 'audit_auth_log_entry_capture'
-), 'GoTrue audit rows have a managed-table capture caller');
+), 'GoTrue audit rows use the service-only webhook boundary instead of a managed-table trigger');
 SELECT ok(NOT has_function_privilege('anon', 'public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)', 'EXECUTE'),
   'anonymous callers cannot emit Auth audit events');
 SELECT ok(NOT has_function_privilege('authenticated', 'public.record_auth_audit_event_v1(jsonb,uuid,uuid,timestamptz,inet)', 'EXECUTE'),
@@ -98,24 +98,15 @@ SELECT throws_ok(
   '42501', 'Auth audit actor and organization do not match',
   'cross-tenant actor attribution is rejected');
 
-DO $do$
-BEGIN
-  IF to_regclass('auth.audit_log_entries') IS NOT NULL THEN
-    INSERT INTO auth.audit_log_entries (id, payload, created_at, ip_address)
-    VALUES (
-      gen_random_uuid(),
-      json_build_object(
-        'action', 'login',
-        'actor_id', (SELECT user_id FROM auth_audit_fx),
-        'actor_username', 'auth-audit@example.test',
-        'provider', 'password',
-        'session_id', 'gotrue-session-fixture'
-      ),
-      clock_timestamp(), '192.0.2.10'
-    );
-  END IF;
-END;
-$do$;
+SELECT public.record_auth_audit_event_v1(
+  jsonb_build_object(
+    'auth_audit_id', gen_random_uuid()::text,
+    'action', 'login',
+    'actor_id', (SELECT user_id FROM auth_audit_fx),
+    'actor_username', 'auth-audit@example.test',
+    'provider', 'password',
+    'session_id', 'gotrue-session-fixture'
+  ), NULL, NULL, clock_timestamp(), '192.0.2.10'::inet);
 SELECT ok(
   to_regclass('auth.audit_log_entries') IS NULL OR EXISTS (
     SELECT 1 FROM public.audit_events
