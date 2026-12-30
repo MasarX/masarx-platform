@@ -228,23 +228,26 @@ VALUES (
 INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
 VALUES
   ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'day', '2026-03-08', 1),
-  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'year', '2026-01-01', 9);
+  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'year', '2026-01-01', 9),
+  ('00000000-0000-4000-8000-5aa500003001', 'period_boundary', 'day', '2026-01-01', 1),
+  ('00000000-0000-4000-8000-5aa500003001', 'period_boundary', 'month', '2026-01-01', 2),
+  ('00000000-0000-4000-8000-5aa500003001', 'period_boundary', 'year', '2026-01-01', 3);
 
+SELECT is(
+  (SELECT sum(quantity) FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'period_boundary'
+     AND period_start = '2026-01-01'),
+  6::numeric,
+  'period boundary totals preserve each period quantity'
+);
 SELECT is(
   (SELECT count(*) FROM public.saas_usage_counters
    WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
-     AND metric_key = 'shipments.created'
-     AND period_start = '2026-03-08'),
-  1::bigint,
-  'period identity keeps a day boundary separate from month and year counters'
-);
-SELECT is(
-  (SELECT quantity FROM public.saas_usage_counters
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
-     AND metric_key = 'shipments.created' AND period = 'day'
-     AND period_start = '2026-03-08'),
-  1::numeric,
-  'day counter quantity is read by its explicit period dimension'
+     AND metric_key = 'period_boundary'
+     AND period_start = '2026-01-01'),
+  3::bigint,
+  'day, month, and year counters sharing a boundary date remain distinct rows'
 );
 
 SELECT * FROM public.upsert_settings_value_v1(
