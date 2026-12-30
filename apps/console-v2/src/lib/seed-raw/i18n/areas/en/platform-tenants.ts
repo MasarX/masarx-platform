@@ -24,6 +24,8 @@ const messages = {
       status: 'Status',
       health: 'Health',
       billing: 'Billing',
+      plan: 'Plan',
+      entitlement: 'Entitlement',
       users: 'Active users',
       shipments: 'Shipments, 30 days',
       lastActivity: 'Last activity',

@@ -1,0 +1,37 @@
+{
+  "title": "Plan and usage",
+  "subtitle": "Your tenant's current plan and limits",
+  "recovery": "Review billing",
+  "errorTitle": "Billing status is unavailable",
+  "errorBody": "We could not read the billing status. Try again later.",
+  "errorCode": "Reference code: {code}",
+  "state": {
+    "healthy": {
+      "title": "Your plan is active",
+      "body": "Plan access is available."
+    },
+    "soft_limit": {
+      "title": "You are close to a plan limit",
+      "body": "Review usage before the limit is enforced."
+    },
+    "hard_limit": {
+      "title": "A plan limit has been reached",
+      "body": "The tenant is read-only until usage or billing is resolved."
+    },
+    "trial": {
+      "title": "Your trial is active",
+      "body": "Review plan usage before the trial ends."
+    },
+    "past_due": {
+      "title": "Payment is past due",
+      "body": "The tenant is read-only until payment is updated."
+    },
+    "suspended": {
+      "title": "Your plan is suspended",
+      "body": "The tenant is read-only until billing is restored."
+    }
+  },
+  "usage": "Usage",
+  "used": "{used} used",
+  "limit": "of {limit}"
+}

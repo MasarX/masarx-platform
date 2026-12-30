@@ -2,6 +2,7 @@
 // Each call is one api.saas_* function in supabase/migrations/20261225140200_saas_billing_api_v1.sql.
 import { liveBackendUnavailableError, liveRpc } from '../data-source';
 import { SEED_MODE_ENABLED } from '../seed-loader';
+import type { EntitlementSummary } from '@masarx/api';
 
 export type BillingInterval = 'month' | 'year';
 export type Entitlements = Record<string, number | boolean | null>;
@@ -184,6 +185,7 @@ async function call<T>(rpc: string, args?: Record<string, unknown>): Promise<T> 
 type Done = Record<string, unknown>;
 
 export const saas_billing_overview_v1 = () => call<BillingOverview>('saas_billing_overview_v1');
+export const ui_entitlement_summary_v1 = () => call<EntitlementSummary>('ui_entitlement_summary_v1');
 export const saas_plan_change_quote_v1 = (planVersionId: string, interval: BillingInterval) =>
   call<PlanChangeQuote>('saas_plan_change_quote_v1', {
     p_plan_version_id: planVersionId,

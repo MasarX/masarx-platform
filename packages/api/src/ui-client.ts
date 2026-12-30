@@ -11,6 +11,7 @@ import {
   type UiListResourceOptions,
 } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
+import type { EntitlementSummary } from "./entitlements";
 import {
   requestAccessPolicyChangeWithCompat,
   requestSettingsChangeWithCompat,
@@ -364,6 +365,7 @@ export function createUiClientFromSupabase(
         }),
     },
     me: () => rpc<UiMe>("ui_me_v1"),
+    entitlementSummary: () => rpc<EntitlementSummary>("ui_entitlement_summary_v1"),
     onboardingReadiness: (scopeType?: string | null, scopeId?: string | null) =>
       rpc<UiOnboardingReadiness>("ui_get_onboarding_readiness_v1", {
         p_scope_type: normalizeUiScopeType(scopeType),

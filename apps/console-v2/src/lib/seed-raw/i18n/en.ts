@@ -252,6 +252,24 @@ export const en = {
     metadataDeniedTitle: 'Console access is limited',
     metadataDeniedHint:
       'Your account can sign in, but it does not have the operator permissions required to load Console navigation, registries, lookups, and settings.',
+    entitlement: {
+      healthy: { title: 'Your plan is active', body: 'Plan access is available.' },
+      soft_limit: {
+        title: 'You are close to a plan limit',
+        body: 'Review usage before the limit is enforced.',
+      },
+      hard_limit: {
+        title: 'A plan limit has been reached',
+        body: 'The console is read-only until usage or billing is resolved.',
+      },
+      trial: { title: 'Your trial is active', body: 'Review plan usage before the trial ends.' },
+      past_due: { title: 'Payment is past due', body: 'The console is read-only until payment is updated.' },
+      suspended: {
+        title: 'Your plan is suspended',
+        body: 'The console is read-only until billing is restored.',
+      },
+      recovery: 'Review billing',
+    },
   },
   login: {
     sectionLabel: 'Console sign in',

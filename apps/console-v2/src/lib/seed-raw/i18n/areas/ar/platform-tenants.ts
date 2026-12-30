@@ -26,6 +26,8 @@ const messages: CatalogShape<typeof English> = {
       status: 'الحالة',
       health: 'السلامة',
       billing: 'الفوترة',
+      plan: 'الباقة',
+      entitlement: 'الاستحقاق',
       users: 'المستخدمون النشطون',
       shipments: 'الشحنات خلال 30 يومًا',
       lastActivity: 'آخر نشاط',
