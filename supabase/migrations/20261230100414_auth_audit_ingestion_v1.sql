@@ -5,7 +5,7 @@
 -- Both paths use this function so action names, tenant attribution and redaction stay
 -- consistent across Console, Portal, FieldOps and Edge code.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230000414_auth_audit_ingestion_v1'));
+SELECT pg_advisory_lock(hashtext('20261230100414_auth_audit_ingestion_v1'));
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
@@ -296,5 +296,5 @@ BEGIN
 END;
 $do$;
 
-SELECT pg_advisory_unlock(hashtext('20261230000414_auth_audit_ingestion_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230100414_auth_audit_ingestion_v1'));
 COMMIT;
