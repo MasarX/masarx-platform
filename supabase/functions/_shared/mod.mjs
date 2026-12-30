@@ -485,20 +485,38 @@ const sanitizeErrorBody = (body, status) => {
     return { ok: false, error: { code: `http_${status}` } };
   }
   const source = { ...body };
+  delete source.message;
   if (!source.code) source.ok = false;
   if (typeof source.error === "string") {
     const code = safeResponseCode(source.error, status);
-    if (!source.code && code === `http_${status}` && source.error.trim().toLowerCase() !== code) {
-      source.error = { code };
-    }
+    source.error = { code };
   } else if (source.error && typeof source.error === "object" && !Array.isArray(source.error)) {
     const code = safeResponseCode(source.error.code, status);
-    source.error = source.error.code
-      ? { ...source.error, code }
-      : { code };
+    const safeError = { code };
+    for (const [key, value] of Object.entries(source.error)) {
+      if (["code", "message", "details", "hint", "raw"].includes(String(key).toLowerCase())) continue;
+      if (value && typeof value === "object") {
+        const scrub = (current) => {
+          if (Array.isArray(current)) return current.map(scrub);
+          if (!current || typeof current !== "object") return current;
+          const out = {};
+          for (const [nestedKey, nestedValue] of Object.entries(current)) {
+            if (["message", "details", "hint", "raw", "stack"].includes(String(nestedKey).toLowerCase())) continue;
+            out[nestedKey] = nestedValue && typeof nestedValue === "object" ? scrub(nestedValue) : nestedValue;
+          }
+          return out;
+        };
+        safeError[key] = scrub(value);
+      } else safeError[key] = value;
+    }
+    source.error = safeError;
   } else if (!source.code) {
-    delete source.message;
     source.error = { code: `http_${status}` };
+  }
+  // A source code does not make sibling diagnostic fields safe. Preserve
+  // structured domain fields while removing exception-shaped text everywhere.
+  for (const key of ["details", "hint", "raw"]) {
+    if (typeof source[key] === "string") delete source[key];
   }
   return source;
 };
@@ -513,7 +531,11 @@ const requestWithResponseContext = (req, edge) => {
     requestHeaders.set("x-correlation-id", edge.correlationId);
     if (edge.trace.traceparent) requestHeaders.set("traceparent", edge.trace.traceparent);
     if (edge.trace.tracestate) requestHeaders.set("tracestate", edge.trace.tracestate);
-    return new Request(req, { headers: requestHeaders });
+    // Constructing from the original Request can consume its streaming body in
+    // some Edge runtimes. Clone first so the handler receives an unread body
+    // and the caller's bodyUsed state remains unchanged.
+    const source = typeof req?.clone === "function" ? req.clone() : req;
+    return new Request(source, { headers: requestHeaders });
   } catch {
     return req;
   }
@@ -544,15 +566,9 @@ const withResponseContext = async (response, edge) => {
     const body = await response.clone().json();
     if (response.status >= 400) {
       const source = sanitizeErrorBody(body, response.status);
-      const correlationId = typeof source.correlation_id === "string" && source.correlation_id
-        ? source.correlation_id
-        : edge.correlationId;
-      const requestId = typeof source.request_id === "string" && source.request_id
-        ? source.request_id
-        : edge.requestId;
-      const traceId = typeof source.trace_id === "string" && source.trace_id
-        ? source.trace_id
-        : edge.trace.trace_id || null;
+      const correlationId = edge.correlationId;
+      const requestId = edge.requestId;
+      const traceId = edge.trace.trace_id || null;
       headers.set("x-correlation-id", correlationId);
       headers.set("x-request-id", requestId);
       source.correlation_id = correlationId;
@@ -565,15 +581,9 @@ const withResponseContext = async (response, edge) => {
       });
     }
     const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
-    const responseCorrelationId = typeof source.correlation_id === "string" && source.correlation_id
-      ? source.correlation_id
-      : edge.correlationId;
-    const responseRequestId = typeof source.request_id === "string" && source.request_id
-      ? source.request_id
-      : edge.requestId;
-    const responseTraceId = typeof source.trace_id === "string" && source.trace_id
-      ? source.trace_id
-      : edge.trace.trace_id || null;
+    const responseCorrelationId = edge.correlationId;
+    const responseRequestId = edge.requestId;
+    const responseTraceId = edge.trace.trace_id || null;
     headers.set("x-correlation-id", responseCorrelationId);
     headers.set("x-request-id", responseRequestId);
     return new Response(JSON.stringify({

@@ -481,8 +481,10 @@ const executeClaimedJob = async (
       };
     }
   } catch (err) {
+    // Never return exception text in the single-job 502 envelope or persist it
+    // as a job failure reason. Callers receive a stable reason code instead.
     dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
-      : err instanceof Error ? err.message : "Unknown error";
+      : "upstream_request_failed";
     callResult = {
       status: 0,
       completed: false,

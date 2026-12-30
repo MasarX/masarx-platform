@@ -2223,7 +2223,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       reportPersisted = reportOutcome.persisted;
     }
 
-    return studioResponse(status, buildErrorEnvelope({ status, code, message,
+    return studioResponse(status, buildErrorEnvelope({ status, code,
+      // Exception text is for logs and the persisted operation report only.
+      // The public envelope must remain a stable, non-diagnostic contract.
+      message: code === "edge.auth.invalid_token" ? "Invalid authentication token" : "Studio request failed",
       correlationId, traceId: trace.trace_id ?? null,
       details: getHttpErrorDetails(error, { endpoint }),
     }), policyHeaders, correlationId, trace,

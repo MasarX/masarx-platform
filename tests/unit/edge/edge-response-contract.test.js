@@ -82,6 +82,42 @@ describe("registry-wide Edge response contract", () => {
     expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 
+  test("injects context without consuming the inbound body", async () => {
+    const request = new Request("https://edge.example.test", {
+      method: "POST",
+      body: JSON.stringify({ shipment_id: "synthetic" }),
+      headers: { "content-type": "application/json" },
+    });
+    let observed;
+    const handler = shared.withEdgeResponseContext(async (req) => {
+      observed = { bodyUsed: req.bodyUsed, payload: await req.json(), correlation: req.headers.get("x-correlation-id") };
+      return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+    });
+    expect(request.bodyUsed).toBe(false);
+    await handler(request);
+    expect(request.bodyUsed).toBe(false);
+    expect(observed).toMatchObject({ bodyUsed: false, payload: { shipment_id: "synthetic" } });
+    expect(observed.correlation).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  test("canonical IDs win over response body IDs and nested exception fields", async () => {
+    const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+    const request = new Request("https://edge.example.test", { headers: { "x-request-id": requestId } });
+    const handler = shared.withEdgeResponseContext(async () => new Response(JSON.stringify({
+      code: "db_failure",
+      message: "raw top-level exception",
+      error: { code: "db_failure", message: "raw nested exception", details: "raw details", hint: "raw hint", safe: { domain: "kept" } },
+      request_id: "550e8400-e29b-41d4-a716-446655440000",
+    }), { status: 502, headers: { "content-type": "application/json" } }));
+    const response = await handler(request);
+    const body = await response.json();
+    expect(response.headers.get("x-request-id")).toBe(requestId);
+    expect(body.request_id).toBe(requestId);
+    expect(body.error).toEqual({ code: "db_failure", safe: { domain: "kept" } });
+    expect(JSON.stringify(body)).not.toContain("raw top-level exception");
+    expect(JSON.stringify(body)).not.toContain("raw nested exception");
+  });
+
   test.each([
     ["raw auth message", JSON.stringify({ error: "Unauthorized role" }), "http_500"],
     ["nested exception message", JSON.stringify({ error: { message: "private database detail" } }), "http_500"],
