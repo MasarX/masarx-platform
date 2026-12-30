@@ -149,6 +149,11 @@ BEGIN
   v_idem_first := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-correlation-id', gen_random_uuid()));
   v_idem_retry := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-correlation-id', gen_random_uuid()));
   RETURN NEXT is(v_idem_retry, v_idem_first, 'a matching retry replays the exact status, headers and body');
+  SELECT cached_value INTO v_policy FROM public.settings WHERE category = 'access_control_policy' AND scope_type = 'global';
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'client', v_client, jsonb_build_object('denies', jsonb_build_array(jsonb_build_object('capability_key', 'shipments.create'))) || (v_policy - 'denies'), 'test', 1, 'fixture');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'))), '403 right_not_held', 'a replay is denied after its mutation capability is revoked');
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'client', v_client, v_policy, 'test', 1, 'fixture');
+  RETURN NEXT is(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay')), v_idem_first, 'the exact replay resumes after the capability is restored');
   v_idem_conflict := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-DIFFERENT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'));
   RETURN NEXT is(v_idem_conflict->>'status', '409', 'a different body under one key is rejected');
   RETURN NEXT is(v_idem_conflict->'headers'->>'content-type', 'application/problem+json', 'the mismatch uses RFC 9457 media type');

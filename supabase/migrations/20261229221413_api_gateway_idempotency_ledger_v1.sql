@@ -196,6 +196,8 @@ DECLARE
   v_method TEXT := upper(COALESCE(p_method, ''));
   v_path TEXT := public.normalize_api_path(p_path);
   v_headers JSONB := COALESCE(p_headers, '{}'::jsonb);
+  v_corr UUID := COALESCE(public.mapping_studio_try_uuid_v1(COALESCE(NULLIF(v_headers->>'x-correlation-id', ''), NULLIF(v_headers->>'x-request-id', ''))), public.current_correlation_id(), gen_random_uuid());
+  v_right TEXT;
   v_idempotency_key TEXT := NULLIF(btrim(COALESCE(p_headers->>'idempotency-key', p_headers->>'Idempotency-Key', '')), '');
   v_fingerprint TEXT;
   v_result JSONB;
@@ -218,6 +220,21 @@ BEGIN
   -- that are unknown, disabled, expired, or outside the supported mutation set.
   IF v_key.source_id IS NULL OR public.client_api_keys_problem_v1(v_key) IS NOT NULL THEN
     RETURN public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body);
+  END IF;
+
+  -- Re-evaluate the route capability before both the first write and every replay.
+  -- A stored response never outlives a capability revocation on its mutation route.
+  IF v_method = 'POST' AND v_path = '/api/v1/shipments' THEN
+    v_right := 'shipments.create';
+  END IF;
+  IF v_right IS NOT NULL
+     AND (NOT v_right = ANY (v_key.rights)
+       OR NOT public.client_api_keys_person_may_v1(v_key.owner_user_id, v_key.client_id, v_right)) THEN
+    RETURN jsonb_build_object(
+      'action', 'error', 'status', 403,
+      'body', jsonb_build_object('error', 'right_not_held', 'right', v_right),
+      'correlation_id', v_corr
+    );
   END IF;
 
   -- The key remains optional for backwards compatibility. Once supplied, every

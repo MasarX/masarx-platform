@@ -42,6 +42,14 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
     expect(migration).toContain("client_api_gateway_intake_without_idempotency_v1");
   });
 
+  test("rechecks the mutation capability before replaying a stored response", () => {
+    expect(migration).toContain("IF v_method = 'POST' AND v_path = '/api/v1/shipments' THEN");
+    expect(migration).toContain("v_right := 'shipments.create';");
+    expect(migration).toContain("public.client_api_keys_person_may_v1(v_key.owner_user_id, v_key.client_id, v_right)");
+    expect(migration).toContain("'error', 'right_not_held'");
+    expect(migration).toContain("'correlation_id', v_corr");
+  });
+
   test("mismatched request bodies return deterministic RFC 9457 409 details", () => {
     expect(migration).toContain("application/problem+json");
     expect(migration).toContain("https://masarx.dev/problems/idempotency-key-reused");
