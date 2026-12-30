@@ -107,18 +107,18 @@ async function handleUser(request: Request, authn: { organizationId: string; tok
   }
   if (!id) return error(405, "Method is not supported for this collection");
   const { data: mapped } = await client.from("enterprise_scim_users").select("id,user_id,external_id,active").eq("organization_id", org).eq("id", id).maybeSingle(); if (!mapped) return error(404, "User not found", "invalidPath");
-  if (request.method === "DELETE") {
-    await client.from("enterprise_scim_users").update({ active: false }).eq("organization_id", org).eq("id", id);
-    await client.from("users").update({ status: "suspended" }).eq("organization_id", org).eq("id", mapped.user_id);
-    const response = new Response(null, { status: 204, headers }); await audited(org, authn.tokenId, "user.delete", "User", id, key, digest); return response;
-  }
-  if (request.method !== "PUT" && request.method !== "PATCH") return error(405, "Only PUT, PATCH or DELETE is supported for a user");
+  if (request.method !== "DELETE" && request.method !== "PUT" && request.method !== "PATCH") return error(405, "Only PUT, PATCH or DELETE is supported for a user");
   const patchActive = request.method === "PATCH" ? (Array.isArray(body.Operations) ? (body.Operations as Json[]).find((op) => text(op.path).toLowerCase() === "active")?.value : undefined) : undefined;
-  const active = request.method === "PATCH" ? patchActive !== false : body.active !== false; const displayName = text(body.displayName);
-  await client.from("enterprise_scim_users").update({ active }).eq("organization_id", org).eq("id", id);
-  await client.from("users").update({ status: active ? "active" : "suspended", ...(displayName ? { full_name: displayName } : {}) }).eq("organization_id", org).eq("id", mapped.user_id);
-  const { data: current } = await client.from("enterprise_scim_users").select("id,external_id,active,created_at,updated_at,user:users!inner(email,full_name)").eq("organization_id", org).eq("id", id).single();
-  const response = json(200, scimUser({ ...current, ...current?.user })); await rememberIdempotency(org, key, digest, response); await audited(org, authn.tokenId, "user.update", "User", id, key, digest); return response;
+  const active = request.method === "DELETE" ? false : (request.method === "PATCH" ? patchActive !== false : body.active !== false);
+  const displayName = text(body.displayName);
+  const { data: mutation, error: mutationError } = await client.rpc("enterprise_scim_user_mutate_v1", {
+    p_organization_id: org, p_token_id: authn.tokenId || null, p_scim_user_id: id,
+    p_operation: request.method === "DELETE" ? "delete" : "update", p_active: active,
+    p_display_name: displayName || null, p_idempotency_key: key, p_request_digest: digest,
+  });
+  if (mutationError || !mutation) return error(500, "SCIM user mutation failed");
+  const status = Number((mutation as Json).status); const responseBody = ((mutation as Json).body ?? {}) as Json;
+  return status === 204 ? new Response(null, { status, headers }) : json(status, responseBody);
 }
 
 async function handleGroup(request: Request, authn: { organizationId: string; tokenId: string }, id: string | null) {
@@ -141,25 +141,20 @@ async function handleGroup(request: Request, authn: { organizationId: string; to
   if (!id || (request.method !== "PATCH" && request.method !== "DELETE")) return error(405, "Only PATCH or DELETE is supported for a group");
   const { data: group } = await client.from("enterprise_scim_groups").select("id,role_id,active").eq("organization_id", org).eq("id", id).maybeSingle(); if (!group) return error(404, "Group not found", "invalidPath");
   if (request.method === "DELETE") {
-    const { data: members } = await client.from("enterprise_scim_group_members").select("user_id").eq("organization_id", org).eq("group_id", id);
-    await client.from("enterprise_scim_groups").update({ active: false }).eq("organization_id", org).eq("id", id);
-    await client.from("enterprise_scim_group_members").delete().eq("organization_id", org).eq("group_id", id);
-    for (const member of (members ?? []) as Json[]) {
-      const { count } = await client.from("enterprise_scim_group_members").select("group_id", { count: "exact", head: true }).eq("organization_id", org).eq("user_id", member.user_id);
-      if (!count) await client.from("rbac_user_role_assignments").update({ revoked_at: new Date().toISOString() }).eq("organization_id", org).eq("user_id", member.user_id).eq("role_id", group.role_id).is("revoked_at", null);
-    }
-    const response = new Response(null, { status: 204, headers }); await rememberIdempotency(org, key, digest, response); await audited(org, authn.tokenId, "group.delete", "Group", id, key, digest); return response;
+    const { data: mutation, error: mutationError } = await client.rpc("enterprise_scim_group_mutate_v1", {
+      p_organization_id: org, p_token_id: authn.tokenId || null, p_group_id: id,
+      p_operations: [], p_delete: true, p_idempotency_key: key, p_request_digest: digest,
+    });
+    if (mutationError || !mutation) return error(500, "SCIM group mutation failed");
+    const status = Number((mutation as Json).status); return status === 204 ? new Response(null, { status, headers }) : json(status, ((mutation as Json).body ?? {}) as Json);
   }
-  const operations = Array.isArray(body.Operations) ? body.Operations as Json[] : []; for (const operation of operations) {
-    const op = text(operation.op).toLowerCase(); const path = text(operation.path).toLowerCase(); const value = operation.value;
-    if (path === "active" || path === "") { if (typeof value === "boolean" && (op === "replace" || op === "add")) await client.from("enterprise_scim_groups").update({ active: value }).eq("organization_id", org).eq("id", id); }
-    if ((path === "members" || (path === "" && value && typeof value === "object" && Array.isArray((value as Json).members))) && (op === "add" || op === "remove")) {
-      const memberValue = path === "" ? (value as Json).members : value;
-      const values = (Array.isArray(memberValue) ? memberValue : [memberValue]).filter((v): v is Json => !!v && typeof v === "object") as Json[];
-      for (const member of values) { const userId = text(member.value); if (!uuid(userId)) continue; if (op === "add") { await client.from("enterprise_scim_group_members").upsert({ organization_id: org, group_id: id, user_id: userId }); const { data: assignment } = await client.from("rbac_user_role_assignments").select("id").eq("organization_id", org).eq("user_id", userId).eq("role_id", group.role_id).is("revoked_at", null).maybeSingle(); if (!assignment) await client.from("rbac_user_role_assignments").insert({ organization_id: org, user_id: userId, role_id: group.role_id }); } else { await client.from("enterprise_scim_group_members").delete().eq("organization_id", org).eq("group_id", id).eq("user_id", userId); const { count } = await client.from("enterprise_scim_group_members").select("user_id", { count: "exact", head: true }).eq("organization_id", org).eq("user_id", userId); if (!count) await client.from("rbac_user_role_assignments").update({ revoked_at: new Date().toISOString() }).eq("organization_id", org).eq("user_id", userId).eq("role_id", group.role_id).is("revoked_at", null); } }
-    }
-  }
-  const response = json(200, { ...(await (async () => { const { data: row } = await client.from("enterprise_scim_groups").select("id,external_id,display_name,active,created_at,updated_at,role:rbac_roles!inner(key)").eq("organization_id", org).eq("id", id).single(); const { data: members } = await client.from("enterprise_scim_group_members").select("user:users!inner(id,email)").eq("organization_id", org).eq("group_id", id); return scimGroup({ ...row, role_key: (row?.role as Json)?.key }, (members ?? []).map((m: Json) => m.user as Json)); })()) }); await rememberIdempotency(org, key, digest, response); await audited(org, authn.tokenId, "group.update", "Group", id, key, digest); return response;
+  const { data: mutation, error: mutationError } = await client.rpc("enterprise_scim_group_mutate_v1", {
+    p_organization_id: org, p_token_id: authn.tokenId || null, p_group_id: id,
+    p_operations: Array.isArray(body.Operations) ? body.Operations : [], p_delete: false,
+    p_idempotency_key: key, p_request_digest: digest,
+  });
+  if (mutationError || !mutation) return error(500, "SCIM group mutation failed");
+  const status = Number((mutation as Json).status); return json(status, ((mutation as Json).body ?? {}) as Json);
 }
 
 export async function handleRequest(request: Request): Promise<Response> {

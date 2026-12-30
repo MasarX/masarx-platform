@@ -27,3 +27,16 @@ test("SCIM function never returns a bearer token except at rotation", () => {
   assert.match(edge, /const raw = newBearerToken\(\)/);
   assert.equal((edge.match(/token: raw/g) ?? []).length, 1);
 });
+
+test("SCIM mutations use transactional row locks and persist DELETE idempotency", () => {
+  const atomic = fs.readFileSync(path.resolve(__dirname, "../../supabase/migrations/20261230143000_enterprise_scim_atomic_mutations_v1.sql"), "utf8");
+  assert.match(atomic, /enterprise_scim_user_mutate_v1/);
+  assert.match(atomic, /enterprise_scim_group_mutate_v1/);
+  assert.match(atomic, /FOR UPDATE/);
+  assert.match(atomic, /enterprise_scim_idempotency/);
+  assert.match(atomic, /user_deactivated/);
+  assert.match(atomic, /group_member_removed/);
+  assert.match(atomic, /pg_advisory_xact_lock/);
+  assert.match(edge, /enterprise_scim_user_mutate_v1/);
+  assert.match(edge, /enterprise_scim_group_mutate_v1/);
+});
