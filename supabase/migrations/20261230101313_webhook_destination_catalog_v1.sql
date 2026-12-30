@@ -108,8 +108,8 @@ COMMENT ON TABLE public.webhook_destination_state_transitions IS 'Append-only ci
 
 -- This Track 3 extension keeps the append-only ingress registry closed while
 -- registering the new durable destination URL/header projections in this
--- migration. Endpoint URLs are redacted before persistence and dispatchers
--- must resolve any protected values through their existing Vault seam.
+-- migration. Endpoint URLs and headers are validated before persistence and
+-- dispatchers must resolve any protected values through their existing Vault seam.
 CREATE OR REPLACE FUNCTION public.webhook_destination_ingress_surface_registry_v1()
 RETURNS JSONB
 LANGUAGE sql
@@ -117,11 +117,11 @@ IMMUTABLE
 SECURITY INVOKER
 SET search_path TO public, extensions, pg_temp
 AS $registry_extension$
-[
-  {"surface_id":"webhook.destination_endpoint_url","schema":"public","table":"webhook_destinations","column":"endpoint_url","nested_path":[],"representation":"text_url","classification":"both","sanitizer":"redact_sensitive_url","policy_source":"protocol.query-sensitive.v1","writer":"upsert_webhook_destination_v1+table_trigger","backfill":"none_new_table","malformed_semantics":"REDACTED","null_semantics":"reject_not_null","mode":"text","version":2},
-  {"surface_id":"webhook.destination_headers","schema":"public","table":"webhook_destinations","column":"headers","nested_path":[],"representation":"jsonb_object","classification":"header","sanitizer":"rebuild_ingress_headers_v1","policy_source":"protocol.header-policy.v1","writer":"upsert_webhook_destination_v1+table_trigger","backfill":"none_new_table","malformed_semantics":"REDACTED","null_semantics":"preserve_json_null","mode":"headers","version":2}
+SELECT $registry_json$[
+  {"surface_id":"webhook.destination_endpoint_url","schema":"public","table":"webhook_destinations","column":"endpoint_url","nested_path":[],"representation":"text_url","classification":"both","sanitizer":"redact_sensitive_url","policy_source":"protocol.query-sensitive.v1","writer":"upsert_webhook_destination_v1+validate_trigger","backfill":"none_new_table","malformed_semantics":"REJECT","null_semantics":"reject_not_null","mode":"text","version":2},
+  {"surface_id":"webhook.destination_headers","schema":"public","table":"webhook_destinations","column":"headers","nested_path":[],"representation":"jsonb_object","classification":"header","sanitizer":"rebuild_ingress_headers_v1","policy_source":"protocol.header-policy.v1","writer":"upsert_webhook_destination_v1+validate_trigger","backfill":"none_new_table","malformed_semantics":"REJECT","null_semantics":"preserve_json_null","mode":"headers","version":2}
 ]
-$registry_extension$::jsonb;
+$registry_json$::jsonb;
 
 DO $registry_extension_install$
 DECLARE
@@ -143,12 +143,10 @@ BEGIN
 END;
 $registry_extension_install$;
 
+-- Do not install a persistence redaction trigger here. Destination URLs and
+-- operator headers are validated as submitted so safe query parameters remain
+-- byte-for-byte intact, while credential-bearing values fail closed below.
 DROP TRIGGER IF EXISTS a00_webhook_destinations_ingress_redaction ON public.webhook_destinations;
-CREATE TRIGGER a00_webhook_destinations_ingress_redaction
-BEFORE INSERT OR UPDATE ON public.webhook_destinations
-FOR EACH ROW EXECUTE FUNCTION public.sanitize_ingress_persisted_projection_v1(
-  'endpoint_url', 'text', 'headers', 'headers'
-);
 
 -- Destination headers are operator metadata only. Authentication is resolved from
 -- the Vault-backed provider_auth_configs reference at dispatch time.
@@ -187,23 +185,34 @@ RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, 
   SELECT public.request_role_is_service_v1()
       OR public.is_platform_user()
       OR (public.current_user_scope_type() = 'tenant' AND p_org = public.current_user_org_id())
-      OR (public.current_user_scope_type() = 'client' AND p_client = public.current_user_client_id());
+      OR (public.current_user_scope_type() = 'client'
+          AND p_client = public.current_user_client_id()
+          AND EXISTS (
+            SELECT 1 FROM public.clients c
+             WHERE c.id = p_client AND c.organization_id = p_org
+          ));
 $function$;
 
 CREATE OR REPLACE FUNCTION public.validate_webhook_destination_v1()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_client_org UUID;
+DECLARE v_client_org UUID; v_auth_type TEXT; v_auth_vault_id UUID; v_auth_owner_org UUID; v_provider_org UUID;
 BEGIN
   SELECT organization_id INTO v_client_org FROM public.clients WHERE id = NEW.client_id;
   IF v_client_org IS NULL OR v_client_org IS DISTINCT FROM NEW.organization_id THEN
     RAISE EXCEPTION 'webhook_destination_scope_invalid' USING ERRCODE = '23514';
   END IF;
-  IF NEW.auth_config_id IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM public.provider_auth_configs pac
-    JOIN public.providers p ON p.id = pac.provider_id
-    WHERE pac.id = NEW.auth_config_id AND p.organization_id = NEW.organization_id
-  ) THEN
-    RAISE EXCEPTION 'webhook_destination_auth_scope_invalid' USING ERRCODE = '42501';
+  IF NEW.auth_config_id IS NOT NULL THEN
+    SELECT pac.auth_type, pac.credentials_vault_id, pac.owner_organization_id, p.organization_id
+      INTO v_auth_type, v_auth_vault_id, v_auth_owner_org, v_provider_org
+      FROM public.provider_auth_configs pac
+      JOIN public.providers p ON p.id = pac.provider_id
+     WHERE pac.id = NEW.auth_config_id;
+    IF v_auth_type IS NULL
+       OR COALESCE(v_auth_owner_org, v_provider_org) IS DISTINCT FROM NEW.organization_id
+       OR v_auth_vault_id IS NULL
+       OR lower(v_auth_type) NOT IN ('api_key', 'bearer_token', 'oauth2', 'basic_auth') THEN
+      RAISE EXCEPTION 'webhook_destination_auth_scope_invalid' USING ERRCODE = '42501';
+    END IF;
   END IF;
   IF NEW.endpoint_url !~* '^https://' THEN
     RAISE EXCEPTION 'webhook_destination_https_required' USING ERRCODE = '22023';
@@ -341,7 +350,7 @@ BEGIN
     IF v_auth_type IS NULL THEN
       RAISE EXCEPTION 'webhook_destination_auth_config_missing' USING ERRCODE = '42501';
     END IF;
-    v_auth_context := jsonb_build_object('auth_config_id', v_dest.auth_config_id, 'auth_type', v_auth_type)
+    v_auth_context := jsonb_build_object('auth_config_id', v_dest.auth_config_id, 'auth_type', lower(v_auth_type))
       || CASE lower(v_auth_type)
         WHEN 'api_key' THEN jsonb_build_object(
           'mode', 'api_key_header', 'header', 'x-api-key', 'credential_key', 'api_key'
@@ -435,7 +444,21 @@ END;
 $function$;
 
 -- No table writes are exposed directly. RPCs are the audited write seams.
-REVOKE ALL ON TABLE public.webhook_destinations, public.webhook_subscriptions, public.webhook_destination_state_transitions, public.webhook_test_events FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION
+  public.webhook_destination_ingress_surface_registry_v1(),
+  public.webhook_destination_safe_headers_v1(JSONB),
+  public.webhook_destination_scope_allowed_v1(UUID,UUID),
+  public.validate_webhook_destination_v1(),
+  public.webhook_destination_transition_guard_v1(),
+  public.upsert_webhook_destination_v1(JSONB),
+  public.upsert_webhook_subscription_v1(JSONB),
+  public.resolve_webhook_destinations_v1(UUID,UUID,TEXT),
+  public.search_webhook_event_schemas_v1(TEXT,INTEGER),
+  public.send_webhook_test_event_v1(UUID,TEXT,JSONB,TEXT),
+  public.claim_webhook_destination_probe_v1(UUID),
+  public.record_webhook_delivery_result_v1(UUID,BOOLEAN,TEXT,TEXT)
+FROM PUBLIC, anon;
+REVOKE ALL ON TABLE public.webhook_destinations, public.webhook_subscriptions, public.webhook_destination_state_transitions, public.webhook_test_events, public.webhook_event_schema_catalog FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.webhook_destinations, public.webhook_subscriptions, public.webhook_destination_state_transitions, public.webhook_test_events TO authenticated;
 GRANT SELECT ON public.webhook_event_schema_catalog TO authenticated;
 GRANT ALL ON public.webhook_destinations, public.webhook_subscriptions, public.webhook_destination_state_transitions, public.webhook_test_events, public.webhook_event_schema_catalog TO service_role;
@@ -477,5 +500,10 @@ VALUES
  ('public','webhook_destination_state_transitions',true,false,true,'Append-only circuit breaker state transition ledger.'),
  ('public','webhook_test_events',true,false,true,'Idempotent test-event send ledger.')
 ON CONFLICT (table_schema, table_name) DO NOTHING;
+
+-- Reconcile timestamp and audit trigger contracts immediately so this migration
+-- is valid before the next contract-refresh migration runs.
+SELECT * FROM public.apply_table_contracts('public');
+SELECT * FROM public.ensure_audit_triggers();
 
 COMMIT;
