@@ -1,6 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import { describe, expect, it } from "@jest/globals";
+const fs = require("node:fs");
+const path = require("node:path");
+const { describe, expect, it } = require("@jest/globals");
 
 const file = path.join(
   process.cwd(),

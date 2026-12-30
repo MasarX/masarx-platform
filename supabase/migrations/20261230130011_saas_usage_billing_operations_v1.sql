@@ -151,15 +151,15 @@ REVOKE ALL ON TABLE public.saas_entitlement_catalog, public.saas_entitlement_ove
   public.saas_billing_operation_metrics, public.saas_billing_renewal_queue,
   public.saas_billing_dunning_replays FROM PUBLIC, anon, authenticated;
 
-CREATE POLICY saas_entitlement_catalog_read ON public.saas_entitlement_catalog FOR SELECT TO authenticated
+CREATE POLICY saas_entitlement_catalog_read ON public.saas_entitlement_catalog FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR (user_has_permission_v1('usage.read', current_user_org_id()) OR user_has_permission_v1('saas_billing.read', current_user_org_id())));
-CREATE POLICY saas_entitlement_overrides_read ON public.saas_entitlement_overrides FOR SELECT TO authenticated
+CREATE POLICY saas_entitlement_overrides_read ON public.saas_entitlement_overrides FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR organization_id IS NULL OR organization_id = current_user_org_id());
-CREATE POLICY saas_billing_operation_metrics_read ON public.saas_billing_operation_metrics FOR SELECT TO authenticated
+CREATE POLICY saas_billing_operation_metrics_read ON public.saas_billing_operation_metrics FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR (organization_id = current_user_org_id() AND (user_has_permission_v1('usage.read', organization_id) OR user_has_permission_v1('saas_billing.read', organization_id))));
-CREATE POLICY saas_billing_renewal_queue_read ON public.saas_billing_renewal_queue FOR SELECT TO authenticated
+CREATE POLICY saas_billing_renewal_queue_read ON public.saas_billing_renewal_queue FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR (organization_id = current_user_org_id() AND user_has_permission_v1('saas_billing.read', organization_id)));
-CREATE POLICY saas_billing_dunning_replays_read ON public.saas_billing_dunning_replays FOR SELECT TO authenticated
+CREATE POLICY saas_billing_dunning_replays_read ON public.saas_billing_dunning_replays FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_platform_user() OR (organization_id = current_user_org_id() AND user_has_permission_v1('saas_billing.read', organization_id)));
 
 CREATE POLICY saas_entitlement_catalog_service ON public.saas_entitlement_catalog FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
