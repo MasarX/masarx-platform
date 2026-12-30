@@ -1,4 +1,8 @@
 -- ACC-03 part 1: effective settings over the canonical hierarchy.
+-- Dependency: PR #3017 (t3/track-6-pr-6a-hierarchy-primitives) must land first.
+-- This migration intentionally uses a later unique timestamp so the migration
+-- runner applies hierarchy primitives before these settings tables. Rebase this
+-- branch on main after #3017 lands and retain this ordering.
 -- The platform node is the system layer. Values are append-only and the current
 -- projection keeps reads set-based while preserving every prior version.
 BEGIN;
@@ -39,7 +43,8 @@ CREATE TABLE public.effective_settings (
   version INTEGER NOT NULL,
   schema_version INTEGER NOT NULL,
   is_locked BOOLEAN NOT NULL DEFAULT FALSE,
-  last_updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT effective_settings_category_ck CHECK (btrim(category) <> ''),
   CONSTRAINT effective_settings_version_ck CHECK (version > 0 AND schema_version > 0),
   CONSTRAINT effective_settings_value_ck CHECK (cached_value IS NOT NULL),
@@ -186,7 +191,7 @@ DECLARE
   v_lock_depth INTEGER;
   v_target_node_id UUID := p_target_node_id;
   v_winner RECORD;
-  v_is_service BOOLEAN := current_user IN ('service_role', 'postgres');
+  v_is_service BOOLEAN := COALESCE(auth.role(), '') = 'service_role';
 BEGIN
   IF NULLIF(btrim(p_category), '') IS NULL OR p_target_node_id IS NULL THEN
     RAISE EXCEPTION 'resolve_effective_settings_v1 requires category and target node'
@@ -302,9 +307,10 @@ DECLARE
   v_version INTEGER;
   v_version_id UUID := gen_random_uuid();
   v_settings_id UUID;
+  v_auth_role TEXT := COALESCE(auth.role(), '');
   v_actor UUID := auth.uid();
 BEGIN
-  IF current_user NOT IN ('service_role', 'postgres') THEN
+  IF v_auth_role <> 'service_role' THEN
     RAISE EXCEPTION 'effective settings writes require service role' USING ERRCODE = '42501';
   END IF;
   IF NULLIF(btrim(p_category), '') IS NULL OR p_target_node_id IS NULL OR p_value IS NULL THEN
@@ -316,7 +322,7 @@ BEGIN
   SELECT * INTO STRICT v_node FROM public.hierarchy_nodes
    WHERE id = p_target_node_id AND is_active;
   v_org_id := v_node.organization_id;
-  IF current_user = 'service_role' AND v_actor IS NULL THEN
+  IF v_auth_role = 'service_role' AND v_actor IS NULL THEN
     NULL;
   ELSIF v_org_id IS NULL OR NOT public.organization_membership_can_manage_v1(v_org_id) THEN
     RAISE EXCEPTION 'effective settings write is outside the caller organization' USING ERRCODE = '42501';
@@ -344,7 +350,7 @@ BEGIN
     version = EXCLUDED.version,
     schema_version = EXCLUDED.schema_version,
     is_locked = EXCLUDED.is_locked,
-    last_updated = now()
+    updated_at = now()
   RETURNING id INTO v_settings_id;
   settings_id := v_settings_id;
   settings_version_id := v_version_id;
@@ -377,6 +383,14 @@ INSERT INTO public.table_contracts (table_schema, table_name, created_at_require
 VALUES
   ('public', 'effective_settings_versions', TRUE, FALSE, TRUE, 'Append-only hierarchical settings versions with parent lock state.'),
   ('public', 'effective_settings', TRUE, TRUE, TRUE, 'Current hierarchical settings projection resolved through hierarchy closure.')
-ON CONFLICT (table_schema, table_name) DO NOTHING;
+ON CONFLICT (table_schema, table_name) DO UPDATE
+SET created_at_required = EXCLUDED.created_at_required,
+    updated_at_required = EXCLUDED.updated_at_required,
+    audit_enabled = EXCLUDED.audit_enabled,
+    notes = EXCLUDED.notes,
+    updated_at = now();
+
+SELECT * FROM public.apply_table_contracts('public');
+SELECT * FROM public.ensure_audit_triggers();
 
 COMMIT;
