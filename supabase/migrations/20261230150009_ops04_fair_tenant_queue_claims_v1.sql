@@ -1,8 +1,8 @@
 -- Migration: OPS-04 fair multi-tenant queue claims
 -- Purpose: weighted fair claims with tenant-scoped concurrency and token budgets.
--- PR #3029 adds authoritative write-time organization_id materialization. This
--- migration remains additive when that PR is not installed yet. It backfills
--- resolvable rows and every claim path rejects rows without a validated scope.
+-- A prior migration may materialize authoritative organization_id values. This
+-- migration remains independently deployable by adding the scope columns when
+-- absent, backfilling resolvable rows, and rejecting rows without validated scope.
 
 BEGIN;
 SELECT pg_advisory_lock(hashtext('20261230150009_ops04_fair_tenant_queue_claims_v1'));
@@ -293,7 +293,7 @@ BEGIN
         AND (v_paused IS NULL OR t.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
         AND t.status IN ('open', 'queued')
-        AND r.status IN ('queued', 'processing')
+        AND r.status = 'queued'
         AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
         AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
   END IF;
@@ -329,6 +329,8 @@ DECLARE
   v_import_task_id UUID;
   v_import_run_id UUID;
   v_import_transition JSONB;
+  v_target_run_id UUID;
+  v_target_org UUID;
   v_i INTEGER := 0;
 BEGIN
   IF p_queue_name NOT IN ('outbound_calls', 'webhook_inbox', 'tabular_import') THEN
@@ -336,6 +338,28 @@ BEGIN
   END IF;
   IF p_batch_size IS NULL OR p_batch_size < 1 OR p_batch_size > 1000 THEN
     RAISE EXCEPTION 'batch size must be between 1 and 1000' USING ERRCODE = '22023';
+  END IF;
+
+  BEGIN
+    v_target_run_id := NULLIF(current_setting('ops.fair_target_run_id', TRUE), '')::UUID;
+  EXCEPTION WHEN OTHERS THEN
+    v_target_run_id := NULL;
+  END;
+  IF v_target_run_id IS NOT NULL THEN
+    IF p_queue_name <> 'tabular_import' THEN
+      RAISE EXCEPTION 'target run IDs are valid only for tabular_import' USING ERRCODE = '22023';
+    END IF;
+    SELECT r.organization_id INTO v_target_org
+      FROM public.tabular_import_runs r
+      JOIN public.tasks t ON t.id = r.task_id
+     WHERE r.id = v_target_run_id
+       AND r.organization_id = t.organization_id
+       AND t.status IN ('open', 'queued')
+       AND r.status = 'queued'
+       AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now());
+    IF v_target_org IS NULL THEN
+      RETURN;
+    END IF;
   END IF;
 
   IF p_queue_name = 'outbound_calls' THEN
@@ -356,6 +380,7 @@ BEGIN
   SELECT c.organization_id, p_queue_name
   FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
   WHERE public.async_queue_policy_v1(c.organization_id, p_queue_name) IS NOT NULL
+    AND (v_target_org IS NULL OR c.organization_id = v_target_org)
   ON CONFLICT (organization_id, queue_name) DO NOTHING;
 
   WHILE v_i < v_limit LOOP
@@ -366,6 +391,7 @@ BEGIN
       AND EXISTS (
         SELECT 1 FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
         WHERE c.organization_id = s.organization_id
+          AND (v_target_org IS NULL OR c.organization_id = v_target_org)
       )
       AND public.async_queue_policy_v1(s.organization_id, p_queue_name) IS NOT NULL
       AND public.async_queue_active_count_v1(p_queue_name, s.organization_id) <
@@ -461,7 +487,8 @@ BEGIN
         JOIN public.task_types tt ON tt.id = t.task_type_id
        WHERE r.organization_id = v_org AND t.organization_id = v_org
          AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
-         AND t.status IN ('open', 'queued') AND r.status IN ('queued', 'processing')
+         AND t.status IN ('open', 'queued') AND r.status = 'queued'
+         AND (v_target_run_id IS NULL OR r.id = v_target_run_id)
          AND NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)
          AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now())
        ORDER BY t.priority DESC, t.created_at, r.id
@@ -516,6 +543,44 @@ COMMENT ON FUNCTION public.claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT) IS
 REVOKE ALL ON FUNCTION public.claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT) TO service_role;
 
+-- Targeted workers use the same fair scheduler while constraining selection to
+-- the requested queued run. The transaction-local setting is typed at this
+-- boundary and is consumed only by the worker-only three-argument claimant.
+CREATE OR REPLACE FUNCTION public.claim_fair_tenant_queue_v1(
+  p_queue_name TEXT,
+  p_batch_size INTEGER,
+  p_worker_id TEXT,
+  p_target_run_id UUID
+)
+RETURNS SETOF JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_previous_target TEXT := current_setting('ops.fair_target_run_id', TRUE);
+BEGIN
+  IF p_target_run_id IS NULL THEN
+    RETURN QUERY SELECT *
+      FROM public.claim_fair_tenant_queue_v1(p_queue_name, p_batch_size, p_worker_id);
+    RETURN;
+  END IF;
+  PERFORM set_config('ops.fair_target_run_id', p_target_run_id::TEXT, TRUE);
+  BEGIN
+    RETURN QUERY SELECT *
+      FROM public.claim_fair_tenant_queue_v1(p_queue_name, p_batch_size, p_worker_id);
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('ops.fair_target_run_id', COALESCE(v_previous_target, ''), TRUE);
+    RAISE;
+  END;
+  PERFORM set_config('ops.fair_target_run_id', COALESCE(v_previous_target, ''), TRUE);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT, UUID)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT, UUID) TO service_role;
+
 -- Preserve existing worker contracts while routing outbound claims through the
 -- fair scheduler. The wrapper keeps its historical row shape.
 CREATE OR REPLACE FUNCTION public.claim_pending_jobs(p_batch_size INT)
@@ -548,6 +613,29 @@ AS $function$
 $function$;
 REVOKE ALL ON FUNCTION public.claim_next_tabular_import_task_v1(TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_next_tabular_import_task_v1(TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_tabular_import_task_v1(p_run_id UUID, p_worker_id TEXT DEFAULT NULL)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_claim JSONB;
+BEGIN
+  IF p_run_id IS NULL THEN
+    RAISE EXCEPTION 'A run ID is required' USING ERRCODE = '22004';
+  END IF;
+  SELECT q INTO v_claim
+    FROM public.claim_fair_tenant_queue_v1('tabular_import', 1, p_worker_id, p_run_id) q
+   LIMIT 1;
+  RETURN v_claim;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.claim_tabular_import_task_v1(UUID, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_tabular_import_task_v1(UUID, TEXT) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.claim_next_webhook_inbox_v1(p_worker_id TEXT DEFAULT NULL)
 RETURNS JSONB LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp

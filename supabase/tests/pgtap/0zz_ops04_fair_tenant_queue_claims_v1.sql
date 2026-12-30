@@ -36,14 +36,17 @@ SELECT ok(
 );
 SELECT ok(
   has_function_privilege('service_role', 'public.claim_fair_tenant_queue_v1(text,integer,text)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.claim_fair_tenant_queue_v1(text,integer,text,uuid)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.claim_pending_jobs(integer)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.claim_next_tabular_import_task_v1(text)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.claim_next_webhook_inbox_v1(text)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.claim_fair_tenant_queue_v1(text,integer,text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.claim_fair_tenant_queue_v1(text,integer,text,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.claim_pending_jobs(integer)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.claim_next_tabular_import_task_v1(text)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.claim_next_webhook_inbox_v1(text)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.claim_fair_tenant_queue_v1(text,integer,text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.claim_fair_tenant_queue_v1(text,integer,text,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.claim_pending_jobs(integer)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.claim_next_tabular_import_task_v1(text)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.claim_next_webhook_inbox_v1(text)', 'EXECUTE'),
@@ -65,7 +68,11 @@ SELECT ok(
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
       LIKE '%tabular_import_transition_task_system_v1%'
   AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
-      LIKE '%NOT (r.status = ''processing'' AND r.queue_lease_expires_at IS NULL)%',
+      LIKE '%NOT (r.status = ''processing'' AND r.queue_lease_expires_at IS NULL)%'
+  AND pg_get_functiondef('public.claim_fair_tenant_queue_v1(text,integer,text)'::regprocedure)
+      LIKE '%r.status = ''queued''%'
+  AND pg_get_functiondef('public.claim_tabular_import_task_v1(uuid,text)'::regprocedure)
+      LIKE '%claim_fair_tenant_queue_v1(%',
   'queue claims use additive tenant scope, renderer exclusion, and canonical import transitions'
 );
 SELECT ok(

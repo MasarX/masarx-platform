@@ -1182,6 +1182,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.async_queue_active_count_v1(text,uuid)', '{service_role}', 'worker-only queue active-count resolver; no application-role execution', 'postgres'),
   ('public.async_queue_claimable_organizations_v1(text)', '{service_role}', 'worker-only queue tenant resolver; no application-role execution', 'postgres'),
   ('public.claim_fair_tenant_queue_v1(text,integer,text)', '{service_role}', 'worker-only fair queue claimant; no application-role execution', 'postgres'),
+  ('public.claim_fair_tenant_queue_v1(text,integer,text,uuid)', '{service_role}', 'worker-only targeted fair queue claimant; no application-role execution', 'postgres'),
   ('public.claim_pending_jobs(integer)', '{service_role}', 'worker-only outbound compatibility claimant; no application-role execution', 'postgres'),
   ('public.claim_next_tabular_import_task_v1(text)', '{service_role}', 'worker-only tabular import claimant; no application-role execution', 'postgres'),
   ('public.claim_next_webhook_inbox_v1(text)', '{service_role}', 'worker-only webhook claimant; no application-role execution', 'postgres');

@@ -60,6 +60,7 @@ describe('OPS-04 fair tenant queue claims migration', () => {
       'async_queue_active_count_v1(TEXT, UUID)',
       'async_queue_claimable_organizations_v1(TEXT)',
       'claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT)',
+      'claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT, UUID)',
       'claim_pending_jobs(INT)',
       'claim_next_tabular_import_task_v1(TEXT)',
       'claim_next_webhook_inbox_v1(TEXT)',
@@ -84,8 +85,10 @@ describe('OPS-04 fair tenant queue claims migration', () => {
   test('keeps renderer-only work out of the generic queue and records import transitions', () => {
     expect(sql).toContain('renderer_credential_ref IS NULL');
     expect(sql).toContain("t.status IN ('open', 'queued')");
+    expect(sql).toContain("r.status = 'queued'");
     expect(sql).toContain("NOT (r.status = 'processing' AND r.queue_lease_expires_at IS NULL)");
     expect(sql).toContain('public.tabular_import_transition_task_system_v1(');
+    expect(sql).toContain("claim_fair_tenant_queue_v1('tabular_import', 1, p_worker_id, p_run_id)");
   });
 
   test('preserves existing outbound and import worker contracts', () => {
