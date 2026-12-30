@@ -1,5 +1,11 @@
 // tenant-queries.ts: query hooks for the Tenants and Account pages.
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import * as tenants from './data-source/tenants';
 
 const KEY = 'tenant_admin';

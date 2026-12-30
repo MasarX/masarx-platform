@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  resetTenantSeed,
-  ui_platform_tenants_v1,
-} from '../data-source/tenants';
+import { resetTenantSeed, ui_platform_tenants_v1 } from '../data-source/tenants';
 
 describe('tenant directory adapter', () => {
   beforeEach(() => resetTenantSeed());
