@@ -100,7 +100,7 @@ SELECT is(
     (SELECT id FROM public.enterprise_scim_users WHERE external_id = 'scim-later-ext'),
     jsonb_build_object('active', false, 'reason', 'fixture_deprovision')
   )->>'status'), '200', 'user deprovisioning executes through the mutation boundary');
-SELECT ok((SELECT count(*) = 1 FROM public.rbac_user_role_assignments a
+SELECT ok((SELECT count(*) = 0 FROM public.rbac_user_role_assignments a
   JOIN scim_fixture_ids f ON f.organization_id = a.organization_id
   WHERE a.user_id = f.later_deprovisioned_user_id AND a.revoked_at IS NULL),
   'deprovisioning removes the user''s active assignment');
