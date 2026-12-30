@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
-import { DeveloperHubModule } from './developer-hub';
+import { authorizedScopes, DeveloperHubModule, subscriptionIdentifier } from './developer-hub';
 
 describe('DeveloperHubModule', () => {
+  it('normalizes consent scopes and keeps webhook identifiers tenant-unique', () => {
+    expect(
+      authorizedScopes({ id: 'connection', oauth_metadata: { scope: 'shipments.read shipments.write' } }),
+    ).toBe('shipments.read, shipments.write');
+    expect(subscriptionIdentifier('tenant-a', 'shipment.delivered')).toBe(
+      'developer-tenant-a-shipment-delivered',
+    );
+    expect(subscriptionIdentifier('tenant-b', 'shipment.delivered')).not.toBe(
+      subscriptionIdentifier('tenant-a', 'shipment.delivered'),
+    );
+  });
+
   it('renders safe sandbox samples and capability sections', async () => {
     renderWithProviders(<DeveloperHubModule />, { capabilities: ['all'] });
     expect(await screen.findByRole('heading', { name: 'Developer Hub' })).toBeInTheDocument();

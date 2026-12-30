@@ -19,7 +19,7 @@ type Connection = {
   secret_storage_mode?: string | null;
   owner_scope_type?: string | null;
   owner_scope_id?: string | null;
-  oauth_metadata?: { scopes?: string[] | null } | null;
+  oauth_metadata?: { scopes?: string[] | null; scope?: string | null } | null;
   metadata?: Record<string, unknown> | null;
 };
 
@@ -28,13 +28,16 @@ type MappingProfile = { id: string; mapping_key?: string | null; mapping_label?:
 
 const samplePath = '/api/v1/shipments';
 
-function subscriptionIdentifier(tenantId: string, eventName: string) {
+export function subscriptionIdentifier(tenantId: string, eventName: string) {
   return `developer-${tenantId}-${eventName}`.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
 }
 
-function authorizedScopes(connection: Connection | undefined) {
-  const scopes = connection?.oauth_metadata?.scopes;
-  return Array.isArray(scopes) && scopes.length > 0 ? scopes.join(', ') : '—';
+export function authorizedScopes(connection: Connection | undefined) {
+  const metadata = connection?.oauth_metadata;
+  if (Array.isArray(metadata?.scopes) && metadata.scopes.length > 0) return metadata.scopes.join(', ');
+  if (typeof metadata?.scope === 'string' && metadata.scope.trim())
+    return metadata.scope.trim().split(/\s+/).join(', ');
+  return '—';
 }
 
 function secretStorageLabel(t: (key: string) => string, mode: string | null | undefined) {
