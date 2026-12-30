@@ -72,7 +72,16 @@ const messages = {
     identity: {
       methods: { dns_txt: 'DNS TXT', http_well_known: 'HTTP well-known' },
       protocols: { saml_2_0: 'SAML 2.0', oidc: 'OIDC' },
-      statuses: { pending: 'Pending', verified: 'Verified', failed: 'Failed', revoked: 'Revoked', draft: 'Draft', active: 'Active', disabled: 'Disabled', error: 'Error' },
+      statuses: {
+        pending: 'Pending',
+        verified: 'Verified',
+        failed: 'Failed',
+        revoked: 'Revoked',
+        draft: 'Draft',
+        active: 'Active',
+        disabled: 'Disabled',
+        error: 'Error',
+      },
     },
     anyDomain: 'Staff can be invited from any email address.',
     on: 'On',

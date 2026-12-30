@@ -99,8 +99,14 @@ describe('OrganizationSettingsModule', () => {
     expect(screen.getByText('Enterprise SSO connections')).toBeInTheDocument();
     expect(screen.getByText('No verified domains yet.')).toBeInTheDocument();
     expect(screen.getByText('No Enterprise SSO connections yet.')).toBeInTheDocument();
-    expect(LIST).toHaveBeenCalledWith('verified_domains', expect.objectContaining({ filter: expect.any(Object) }));
-    expect(LIST).toHaveBeenCalledWith('enterprise_identity_connections', expect.objectContaining({ filter: expect.any(Object) }));
+    expect(LIST).toHaveBeenCalledWith(
+      'verified_domains',
+      expect.objectContaining({ filter: expect.any(Object) }),
+    );
+    expect(LIST).toHaveBeenCalledWith(
+      'enterprise_identity_connections',
+      expect.objectContaining({ filter: expect.any(Object) }),
+    );
   });
 
   it('keeps the form open with a plain reason when the server refuses', async () => {

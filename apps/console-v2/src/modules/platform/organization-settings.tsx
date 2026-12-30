@@ -247,7 +247,13 @@ function SectionBody({ section, organizationId }: { section: Section; organizati
             renderRow={(row) => ({
               name: String(row.domain ?? ''),
               note: identityLabel('methods', row.verification_method),
-              status: <Chip size="xs" kind={row.status === 'verified' ? 'good' : 'neutral'} label={identityLabel('statuses', row.status)} />,
+              status: (
+                <Chip
+                  size="xs"
+                  kind={row.status === 'verified' ? 'good' : 'neutral'}
+                  label={identityLabel('statuses', row.status)}
+                />
+              ),
             })}
           />
           <ListSummary
@@ -261,7 +267,13 @@ function SectionBody({ section, organizationId }: { section: Section; organizati
             renderRow={(row) => ({
               name: String(row.display_name ?? ''),
               note: identityLabel('protocols', row.protocol),
-              status: <Chip size="xs" kind={row.enabled === true ? 'good' : 'neutral'} label={identityLabel('statuses', row.status)} />,
+              status: (
+                <Chip
+                  size="xs"
+                  kind={row.enabled === true ? 'good' : 'neutral'}
+                  label={identityLabel('statuses', row.status)}
+                />
+              ),
             })}
           />
         </>
