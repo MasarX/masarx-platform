@@ -33,6 +33,7 @@ const { navigation: defaults, layout } = getUiDefaults();
 
 export type FrameProps = {
   appName: string;
+  locale: string;
   basePath: string;
   sections: UiNavigationSection[];
   capabilities: string[];
@@ -62,7 +63,7 @@ export function Frame(props: FrameProps) {
   );
 }
 
-function FrameBody({ appName, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
+function FrameBody({ appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
   const t = useTranslations("portal.frame");
   const pathname = usePathname() ?? "/";
   const router = useRouter();
@@ -195,6 +196,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           unreadCount={notificationsQuery.data?.unread_count ?? 0}
           onMarkRead={markNotificationRead}
           onMarkAllRead={markAllNotificationsRead}
+          locale={locale}
           onNotificationClick={(notification) => {
             if (notification.route) router.push(notification.route);
           }}

@@ -7,18 +7,79 @@ import { fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { NotifsPanel } from '@/shell/NotifsPanel';
 
+const routerNavigate = vi.hoisted(() => vi.fn());
+
 vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router');
-  return { ...actual, useRouter: () => ({ navigate: vi.fn() }) };
+  return { ...actual, useRouter: () => ({ navigate: routerNavigate }) };
 });
 
 const STYLES = resolve(dirname(fileURLToPath(import.meta.url)), '../../styles');
 
 afterEach(() => {
   vi.restoreAllMocks();
+  routerNavigate.mockClear();
 });
 
 describe('NotifsPanel Escape dismissal & target sizes (P1-8)', () => {
+  it('keeps notification deep-link search params when navigating in Console V2', () => {
+    renderWithProviders(
+      <NotifsPanel
+        open
+        pinned
+        notifications={[
+          {
+            id: 'ops_alert:alert-a',
+            tone: 'danger',
+            title: 'Alert',
+            body: 'Tenant alert',
+            time: '',
+            route: '/platform/alerts?focus=alert-a',
+            unread: true,
+          },
+        ]}
+        onTogglePin={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      { locale: 'en' },
+    );
+
+    fireEvent.click(screen.getByText('Alert'));
+    expect(routerNavigate).toHaveBeenCalledWith({
+      to: '/platform/alerts',
+      search: { focus: 'alert-a' },
+    });
+  });
+
+  it('renders the Arabic notification projection when the shell locale is Arabic', () => {
+    renderWithProviders(
+      <NotifsPanel
+        open
+        pinned
+        locale="ar"
+        notifications={[
+          {
+            id: 'upgrade:release-a',
+            tone: 'info',
+            title: 'New release',
+            titleAr: 'إصدار جديد',
+            body: 'A new release is available.',
+            bodyAr: 'يتوفر إصدار جديد.',
+            time: '',
+            unread: true,
+          },
+        ]}
+        onTogglePin={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      { locale: 'ar' },
+    );
+
+    expect(screen.getByText('إصدار جديد')).toBeInTheDocument();
+    expect(screen.getByText('يتوفر إصدار جديد.')).toBeInTheDocument();
+    expect(screen.queryByText('New release')).not.toBeInTheDocument();
+  });
+
   it('closes on Escape when open and unpinned, restoring focus to the notifications trigger', () => {
     const onClose = vi.fn();
     renderWithProviders(
