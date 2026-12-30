@@ -351,5 +351,6 @@ RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp
 AS $$ SELECT public.tenant_export_page_v1(p_dataset, p_after, p_limit); $$;
 REVOKE ALL ON FUNCTION api.tenant_export_manifest_v1(), api.tenant_export_page_v1(text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION api.tenant_export_manifest_v1(), api.tenant_export_page_v1(text, uuid, integer) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) TO authenticated;
 
 COMMIT;
