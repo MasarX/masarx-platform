@@ -16,6 +16,7 @@ export type Notification = {
   resourceId?: string | null;
   readAt?: string | null;
   createdAt: string;
+  route?: string | null;
 };
 
 type NotificationCenterProps = {
