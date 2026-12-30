@@ -44,6 +44,28 @@ export type MobileV2TraceHeaders = Readonly<{
 }>;
 
 const UUID_CANONICAL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/i;
+
+export function isValidMobileV2Uuid(value: unknown): value is MobileV2Uuid {
+  return typeof value === "string" && UUID_CANONICAL_RE.test(value.trim());
+}
+
+export function requireValidMobileV2Uuid(value: unknown): MobileV2Uuid {
+  if (!isValidMobileV2Uuid(value)) throw new Error("Invalid mobile correlation id");
+  return value.trim().toLowerCase();
+}
+
+/** Validate a W3C traceparent before it crosses a transport boundary. */
+export function isValidMobileV2Traceparent(value: unknown): value is MobileV2Traceparent {
+  if (typeof value !== "string") return false;
+  const match = TRACEPARENT_RE.exec(value.trim());
+  return match !== null && !/^0+$/.test(match[1]!) && !/^0+$/.test(match[2]!);
+}
+
+export function requireValidMobileV2Traceparent(value: unknown): MobileV2Traceparent {
+  if (!isValidMobileV2Traceparent(value)) throw new Error("Invalid mobile traceparent");
+  return value.trim().toLowerCase();
+}
 
 /** Generate a random RFC 4122 v4 UUID. Hermes (RN 0.74+) ships
  *  crypto.randomUUID; we fall back to a getRandomValues path for older
@@ -103,9 +125,11 @@ export function newMobileV2TraceContext(): MobileV2TraceContext {
 export function createMobileV2TraceHeaders(
   context: MobileV2TraceContext = newMobileV2TraceContext(),
 ): MobileV2TraceHeaders {
+  const traceparent = requireValidMobileV2Traceparent(context.traceparent);
+  const correlationId = requireValidMobileV2Uuid(context.correlationId);
   return Object.freeze({
-    traceparent: context.traceparent,
-    "x-correlation-id": context.correlationId,
+    traceparent,
+    "x-correlation-id": correlationId,
   });
 }
 
@@ -123,6 +147,10 @@ export function injectMobileV2TraceHeaders(
     } else {
       for (const [key, value] of Object.entries(headers)) merged[key] = String(value);
     }
+  }
+  for (const key of Object.keys(merged)) {
+    const normalized = key.toLowerCase();
+    if (normalized === "traceparent" || normalized === "x-correlation-id") delete merged[key];
   }
   const traceHeaders = createMobileV2TraceHeaders(context);
   merged.traceparent = traceHeaders.traceparent;

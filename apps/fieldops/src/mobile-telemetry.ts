@@ -1,4 +1,9 @@
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
+import {
+  newMobileV2TraceContext,
+  requireValidMobileV2Traceparent,
+  type MobileV2TraceContext,
+} from "./mobile-v2-trace-context";
 
 export type MobileTelemetryEvent = {
   event_type: string;
@@ -20,6 +25,7 @@ export type MobileTelemetryEvent = {
 const TELEMETRY_KEY = "fieldops_telemetry_events_v1";
 const MAX_EVENTS = 50;
 const MAX_STRING_CHARS = 4000;
+const TELEMETRY_REDACTION_DEPTH = 32;
 
 type SecureStoreModule = {
   getItemAsync: (key: string) => Promise<string | null>;
@@ -102,22 +108,39 @@ function normalizeEvent(
   if (!eventType) return null;
   const metadata = asRecord(input.metadata);
   const safeMetadata = sanitizeMobileLogRecord(metadata, {
-    depth: 3,
+    // Telemetry is the durable and outbound trust boundary. Walk unknown
+    // nested values deeply enough to redact their keys and free text instead
+    // of relying on the server's smaller allowlist as a second scrubber.
+    depth: TELEMETRY_REDACTION_DEPTH,
     maxStringChars: MAX_STRING_CHARS,
     maxKeyChars: 120,
-    ...(options.preSanitizedKeys ? { skipRedactionKeys: options.preSanitizedKeys } : {}),
   });
-  const output: MobileTelemetryEvent = {
-    event_type: eventType,
-    captured_at: capturedAt,
-    metadata: safeMetadata,
-    idempotency_key: truncateString(input.idempotency_key, 160) ?? newTelemetryIdempotencyKey(),
+  const safeScalar = (value: string): string => {
+    const sanitized = sanitizeMobileLogRecord({ value }).value;
+    return typeof sanitized === "string" && sanitized ? sanitized : value;
   };
-  const dimensions = ["device_cohort", "app_version", "network_state", "sync_state", "outbox_state", "traceparent"] as const;
+  const requestedTraceparent = truncateString(input.traceparent, 160);
+  let traceparent: string | undefined;
+  if (requestedTraceparent) {
+    try {
+      traceparent = requireValidMobileV2Traceparent(requestedTraceparent);
+    } catch {
+      // Invalid caller-supplied trace context is never persisted or sent.
+    }
+  }
+  const rawIdempotencyKey = truncateString(input.idempotency_key, 160);
+  const output: MobileTelemetryEvent = {
+    event_type: safeScalar(eventType),
+    captured_at: safeScalar(capturedAt),
+    metadata: safeMetadata,
+    idempotency_key: rawIdempotencyKey ? safeScalar(rawIdempotencyKey) : newTelemetryIdempotencyKey(),
+  };
+  const dimensions = ["device_cohort", "app_version", "network_state", "sync_state", "outbox_state"] as const;
   for (const key of dimensions) {
     const value = truncateString(input[key], 160);
-    if (value) (output as Record<string, unknown>)[key] = value;
+    if (value) (output as Record<string, unknown>)[key] = safeScalar(value);
   }
+  if (traceparent) output.traceparent = traceparent;
   const boundedNumbers = ["retry_count", "sync_duration_ms", "outbox_depth"] as const;
   for (const key of boundedNumbers) {
     const value = input[key];
@@ -253,20 +276,28 @@ export function flushMobileTelemetryEvents(params: {
 }
 
 export type FieldOpsTelemetryRpcClient = {
-  rpc: (name: string, params: Record<string, unknown>) => Promise<{
+  rpc: (name: string, params: Record<string, unknown>) => PromiseLike<{
     data: unknown;
     error: { message?: string } | null;
   }>;
+  schema?: (schema: "api") => FieldOpsTelemetryRpcClient;
 };
 
 /** Flushes the durable local queue through the authenticated, idempotent RPC. */
 export function flushFieldOpsMobileTelemetryEvents(params: {
   supabase: FieldOpsTelemetryRpcClient;
+  traceContext?: MobileV2TraceContext;
 }): Promise<number> {
+  const traceparent = requireValidMobileV2Traceparent(
+    (params.traceContext ?? newMobileV2TraceContext()).traceparent,
+  );
+  const client = typeof params.supabase.schema === "function"
+    ? params.supabase.schema("api")
+    : params.supabase;
   return flushMobileTelemetryEvents({
     enqueue: async events => {
-      const { error } = await params.supabase.rpc("ingest_fieldops_mobile_telemetry_v1", {
-        p_events: events,
+      const { error } = await client.rpc("ingest_fieldops_mobile_telemetry_v1", {
+        p_events: events.map(event => ({ ...event, traceparent })),
       });
       if (error) throw new Error(error.message || "FieldOps mobile telemetry ingestion failed");
     },

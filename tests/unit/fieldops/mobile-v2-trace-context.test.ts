@@ -6,6 +6,7 @@
 import {
   emitMobileV2TraceEvent,
   injectMobileV2TraceHeaders,
+  isValidMobileV2Traceparent,
   newMobileV2TraceContext,
   newMobileV2Uuid,
   newSpanId,
@@ -80,6 +81,15 @@ describe("newMobileV2TraceContext", () => {
 });
 
 describe("per-call W3C trace headers", () => {
+  test.each([
+    "",
+    "stale",
+    "00-00000000000000000000000000000000-1111111111111111-01",
+    "00-11111111111111111111111111111111-0000000000000000-01",
+  ])("rejects invalid traceparent %s", value => {
+    expect(isValidMobileV2Traceparent(value)).toBe(false);
+  });
+
   test("injects traceparent and correlation id while retaining existing headers", () => {
     const context = newMobileV2TraceContext();
     const headers = injectMobileV2TraceHeaders({ "content-type": "application/json", "x-client": "fieldops" }, context);

@@ -31,7 +31,7 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { OutboxStore, RpcExecutor } from "@masarx/mobile-core";
 import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 import { createFieldOpsSyncScheduler } from "./mobile-fieldops-sync";
-import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
+import { bufferMobileTelemetryEvent, flushFieldOpsMobileTelemetryEvents } from "./mobile-telemetry";
 import {
   mobileV2BatchScopeFromPolicyContext,
   persistMobileV2BatchSnapshot,
@@ -1180,6 +1180,8 @@ export function useMobileV2OutboxDrainer(params: {
   readonly online?: boolean;
   /** Optional policy reader override; defaults to MobileV2RpcContext.readSyncPolicy. */
   readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
+  /** Receives durable telemetry ingestion failures without masking outbox sync. */
+  readonly onTelemetryFlushError?: (error: unknown) => void;
 }): void {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
@@ -1189,6 +1191,8 @@ export function useMobileV2OutboxDrainer(params: {
   onSucceededRef.current = effectiveOnSucceeded;
   const tickMs = params.tickMs ?? 30_000;
   const readSyncPolicy = params.readSyncPolicy ?? ctx.readSyncPolicy;
+  const onTelemetryFlushErrorRef = React.useRef(params.onTelemetryFlushError);
+  onTelemetryFlushErrorRef.current = params.onTelemetryFlushError;
   const onlineRef = React.useRef<boolean | undefined>(params.online);
   onlineRef.current = params.online;
   const runRef = React.useRef<((trigger: MobileSyncTrigger) => Promise<void>) | null>(null);
@@ -1205,6 +1209,22 @@ export function useMobileV2OutboxDrainer(params: {
       if (trigger === "auto" && onlineRef.current === false) return;
       inFlight = true;
       let loggedEvents = 0;
+      const flushTelemetry = async () => {
+        try {
+          // The schema-scoped client is created from the authenticated
+          // Supabase client above. Keep telemetry independent from outbox
+          // policy and drain failures so reconnect never strands diagnostics.
+          await flushFieldOpsMobileTelemetryEvents({
+            supabase: getMobileV2SupabaseSchemaClient(ctx.supabase!, "api"),
+          });
+        } catch (error) {
+          emitMobileV2TraceEvent("rpc.error", {
+            rpc: "ingest_fieldops_mobile_telemetry_v1",
+            message: readRpcErrorFields(error).message ?? String(error),
+          });
+          onTelemetryFlushErrorRef.current?.(error);
+        }
+      };
       try {
         const result = await drainMobileV2Outbox({
           supabase: ctx.supabase,
@@ -1222,6 +1242,7 @@ export function useMobileV2OutboxDrainer(params: {
       } catch {
         /* drain/policy errors are emitted via trace; fail closed with no re-throw */
       } finally {
+        await flushTelemetry();
         inFlight = false;
       }
     };
