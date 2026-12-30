@@ -135,7 +135,7 @@ AS $function$
         ON e.child_node_id = w.node_id AND e.is_active
       JOIN public.hierarchy_nodes parent_node
         ON parent_node.id = e.parent_node_id AND parent_node.is_active
-     WHERE w.depth < 100 AND NOT (e.parent_node_id = ANY(w.path))
+     WHERE w.depth < 100 AND NOT e.parent_node_id = ANY(w.path)
   ),
   shortest AS (
     SELECT DISTINCT ON (node_id) node_id, depth
@@ -356,16 +356,16 @@ $function$;
 ALTER TABLE public.effective_settings_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.effective_settings ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.effective_settings_versions, public.effective_settings FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON TABLE public.effective_settings_versions, public.effective_settings TO authenticated;
+GRANT SELECT ON TABLE public.effective_settings_versions, public.effective_settings TO authenticated, ui_rpc_executor;
 GRANT ALL ON TABLE public.effective_settings_versions, public.effective_settings TO service_role;
 CREATE POLICY effective_settings_versions_service ON public.effective_settings_versions
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY effective_settings_versions_read ON public.effective_settings_versions
-  FOR SELECT TO authenticated USING (public.is_in_scope_v1(hierarchy_node_id));
+  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_in_scope_v1(hierarchy_node_id));
 CREATE POLICY effective_settings_service ON public.effective_settings
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY effective_settings_read ON public.effective_settings
-  FOR SELECT TO authenticated USING (public.is_in_scope_v1(hierarchy_node_id));
+  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_in_scope_v1(hierarchy_node_id));
 
 REVOKE ALL ON FUNCTION public.effective_settings_validate_v1(), public.effective_settings_projection_validate_v1() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.resolve_effective_settings_lineage_v1(UUID), public.upsert_effective_setting_v1(TEXT, UUID, JSONB, INTEGER, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated;
