@@ -629,8 +629,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         body = parsedBody.json;
       } catch (err) {
         if ((err as { status?: number })?.status === 413) return bodyTooLarge();
-        const message = err instanceof Error ? err.message : "Invalid JSON payload";
-        return jsonResponse(400, { error: message }, "edge.request.invalid_json", "warn");
+        return jsonResponse(400, { error: { code: "invalid_json" } }, "edge.request.invalid_json", "warn");
       }
     } else {
       let raw = "";

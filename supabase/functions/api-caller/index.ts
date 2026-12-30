@@ -672,7 +672,6 @@ const processBatch = async (batch: number, concurrency: number) => {
         await executeClaimedJobById(job.job_id, job.lease_token),
       ));
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown error";
       results.push(compactBatchJobResult({
         job_id: job.job_id,
         success: false,
@@ -680,7 +679,7 @@ const processBatch = async (batch: number, concurrency: number) => {
           status: 500,
           completed: false,
           latency_ms: 0,
-          error: message,
+          error: "internal_error",
         },
       }));
     }
@@ -691,7 +690,7 @@ const processBatch = async (batch: number, concurrency: number) => {
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+    return new Response(JSON.stringify({ error: { code: "method_not_allowed" } }), {
       status: 405,
       headers: { "content-type": "application/json" },
     });

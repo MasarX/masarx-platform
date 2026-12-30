@@ -714,6 +714,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     );
   } catch (error) {
     const upstreamCode = asRecord(error instanceof Error ? error.cause : error)?.code;
+    const message = error instanceof ImportLimitError ? error.message : "Request failed";
     logStructured("warn", "edge.resource_import_studio.failed", {
       service: SERVICE_NAME,
       correlation_id: correlationId,
@@ -724,7 +725,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return errorResponse(
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.status : 400,
       (error instanceof ImportPreparationError || error instanceof ImportLimitError) ? error.code : "resource_import_failed",
-      "Request failed", policyHeaders, correlationId, trace,
+      message, policyHeaders, correlationId, trace,
     );
   }
 }));

@@ -6135,14 +6135,14 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       rendererTokenOnly: true,
     });
     if (!authorization.ok) {
-      return withCors(new Response(JSON.stringify({ error: authorization.message }), {
+      return withCors(new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
         status: authorization.status,
         headers: { "content-type": "application/json" },
       }), corsHeaders);
     }
     const verification = await verifyLabelRendererToken(req, readEnv("LABEL_RENDERER_SIGNING_KEY"));
     if (!verification.ok) {
-      return withCors(new Response(JSON.stringify({ error: verification.message }), {
+      return withCors(new Response(JSON.stringify({ error: { code: "verification_failed" } }), {
         status: verification.status,
         headers: { "content-type": "application/json" },
       }), corsHeaders);

@@ -452,7 +452,7 @@ export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
     };
     return new Response(JSON.stringify(envelope), { status, headers: new Headers(headers) });
   };
-  const error = (status, code) => json(status, { ok: false, error: { code: normalizeErrorCode(code, `http_${status}`) } });
+  const error = (status, code) => json(status, { ok: false, error: { code: safeResponseCode(code, status) } });
   const empty = (status) => new Response(null, { status, headers: new Headers(headers) });
 
   return { correlationId, requestId, trace, headers, json, error, empty };
@@ -480,13 +480,43 @@ const safeErrorResponse = (status, edge, code = `http_${status}`, headers = edge
   }), { status, headers: responseHeaders });
 };
 
-const errorCodeFromBody = (body, status) => {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return `http_${status}`;
-  const source = body;
-  const nested = source.error && typeof source.error === "object" && !Array.isArray(source.error)
-    ? source.error.code
-    : undefined;
-  return safeResponseCode(source.code ?? nested, status);
+const sanitizeErrorBody = (body, status) => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: { code: `http_${status}` } };
+  }
+  const source = { ...body };
+  if (!source.code) source.ok = false;
+  if (typeof source.error === "string") {
+    const code = safeResponseCode(source.error, status);
+    if (!source.code && code === `http_${status}` && source.error.trim().toLowerCase() !== code) {
+      source.error = { code };
+    }
+  } else if (source.error && typeof source.error === "object" && !Array.isArray(source.error)) {
+    const code = safeResponseCode(source.error.code, status);
+    source.error = source.error.code
+      ? { ...source.error, code }
+      : { code };
+  } else if (!source.code) {
+    delete source.message;
+    source.error = { code: `http_${status}` };
+  }
+  return source;
+};
+
+const requestWithResponseContext = (req, edge) => {
+  try {
+    // Preserve fail-closed behavior for test/runtime Request implementations
+    // whose header access itself throws. The outer catch still emits the safe
+    // internal envelope.
+    req?.headers?.get?.("x-request-id");
+    const requestHeaders = new Headers(req.headers);
+    requestHeaders.set("x-correlation-id", edge.correlationId);
+    if (edge.trace.traceparent) requestHeaders.set("traceparent", edge.trace.traceparent);
+    if (edge.trace.tracestate) requestHeaders.set("tracestate", edge.trace.tracestate);
+    return new Request(req, { headers: requestHeaders });
+  } catch {
+    return req;
+  }
 };
 
 const withResponseContext = async (response, edge) => {
@@ -513,16 +543,49 @@ const withResponseContext = async (response, edge) => {
   try {
     const body = await response.clone().json();
     if (response.status >= 400) {
-      return safeErrorResponse(response.status, edge, errorCodeFromBody(body, response.status), headers);
+      const source = sanitizeErrorBody(body, response.status);
+      const correlationId = typeof source.correlation_id === "string" && source.correlation_id
+        ? source.correlation_id
+        : edge.correlationId;
+      const requestId = typeof source.request_id === "string" && source.request_id
+        ? source.request_id
+        : edge.requestId;
+      const traceId = typeof source.trace_id === "string" && source.trace_id
+        ? source.trace_id
+        : edge.trace.trace_id || null;
+      headers.set("x-correlation-id", correlationId);
+      headers.set("x-request-id", requestId);
+      source.correlation_id = correlationId;
+      source.request_id = requestId;
+      source.trace_id = traceId;
+      return new Response(JSON.stringify(source), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
     }
     const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
+    const responseCorrelationId = typeof source.correlation_id === "string" && source.correlation_id
+      ? source.correlation_id
+      : edge.correlationId;
+    const responseRequestId = typeof source.request_id === "string" && source.request_id
+      ? source.request_id
+      : edge.requestId;
+    const responseTraceId = typeof source.trace_id === "string" && source.trace_id
+      ? source.trace_id
+      : edge.trace.trace_id || null;
+    headers.set("x-correlation-id", responseCorrelationId);
+    headers.set("x-request-id", responseRequestId);
     return new Response(JSON.stringify({
       ...source,
-      correlation_id: edge.correlationId,
-      request_id: edge.requestId,
-      trace_id: edge.trace.trace_id || null,
+      correlation_id: responseCorrelationId,
+      request_id: responseRequestId,
+      trace_id: responseTraceId,
     }), { status: response.status, statusText: response.statusText, headers });
   } catch {
+    if (response.status < 400) {
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
     return safeErrorResponse(
       response.status >= 400 ? response.status : 502,
       edge,
@@ -536,7 +599,7 @@ const withResponseContext = async (response, edge) => {
 export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
   const edge = createEdgeResponseContext(req, options);
   try {
-    return await withResponseContext(await handler(req), edge);
+    return await withResponseContext(await handler(requestWithResponseContext(req, edge)), edge);
   } catch {
     return safeErrorResponse(500, edge, "internal_error");
   }

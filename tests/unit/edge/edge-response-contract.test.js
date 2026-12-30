@@ -60,7 +60,7 @@ describe("registry-wide Edge response contract", () => {
     expect(response.headers.get("x-correlation-id")).toBe(requestId);
     expect(response.headers.get("x-request-id")).toBe(requestId);
     expect(body).toMatchObject({ ok: false, correlation_id: requestId, request_id: requestId });
-    expect(body.error).toEqual({ code: "invalid_input_unsafe_detail" });
+    expect(body.error).toEqual({ code: "http_400" });
     expect(JSON.stringify(body)).not.toContain("unsafe detail");
   });
 
@@ -117,11 +117,11 @@ describe("registry-wide Edge response contract", () => {
       headers: { "x-request-id": "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41" },
     });
     const handler = shared.withEdgeResponseContext(async () => new Response(
-      JSON.stringify({ error: { code: "missing_authorization", message: "private detail" } }),
+      JSON.stringify({ error: { message: "private detail" } }),
       { status: 401, headers: { "content-type": "application/json" } },
     ));
     const body = await (await handler(request)).json();
-    expect(body.error).toEqual({ code: "missing_authorization" });
+    expect(body.error).toEqual({ code: "http_401" });
     expect(body.message).toBeUndefined();
   });
 

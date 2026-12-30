@@ -7,14 +7,14 @@ const handler = async (req: Request): Promise<Response> => {
   const token = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
   const role = getJwtRole(token);
   if (!token || !role) {
-    return new Response(JSON.stringify({ error: "Missing or invalid Authorization token" }), {
+    return new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
       status: 401,
       headers: { "content-type": "application/json" },
     });
   }
 
   if (role !== "service_role" && role !== "edge_api_caller_role") {
-    return new Response(JSON.stringify({ error: "Unauthorized role" }), {
+    return new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
       status: 403,
       headers: { "content-type": "application/json" },
     });
@@ -23,7 +23,7 @@ const handler = async (req: Request): Promise<Response> => {
   // Native verify_jwt owns signature verification; this is claim defense only.
   const claimPolicy = validateInternalEdgeClaims(decodeJwtPayload(token), role);
   if (!claimPolicy.ok) {
-    return new Response(JSON.stringify({ error: claimPolicy.message }), {
+    return new Response(JSON.stringify({ error: { code: "claim_policy_rejected" } }), {
       status: claimPolicy.status,
       headers: { "content-type": "application/json" },
     });
@@ -34,7 +34,7 @@ const handler = async (req: Request): Promise<Response> => {
   }
 
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+    return new Response(JSON.stringify({ error: { code: "method_not_allowed" } }), {
       status: 405,
       headers: { "content-type": "application/json" },
     });
