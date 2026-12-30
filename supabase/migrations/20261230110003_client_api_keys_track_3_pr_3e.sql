@@ -119,12 +119,14 @@ $function$;
 REVOKE ALL ON FUNCTION public.client_api_keys_scope_v1(TEXT,TEXT), public.client_api_keys_scope_capability_v1(TEXT)
   FROM PUBLIC, anon, authenticated, service_role;
 
+-- The edge gateway overwrites this field from its server-side connection metadata.
+-- Proxy headers remain available for ordinary upstream forwarding, but are never an
+-- authorization input because callers can supply them directly.
 CREATE OR REPLACE FUNCTION public.client_api_keys_request_ip_v1(p_headers JSONB)
 RETURNS INET LANGUAGE plpgsql IMMUTABLE SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE v_value TEXT;
 BEGIN
-  v_value := NULLIF(btrim(COALESCE(p_headers->>'cf-connecting-ip', p_headers->>'x-real-ip',
-    split_part(p_headers->>'x-forwarded-for', ',', 1))), '');
+  v_value := NULLIF(btrim(p_headers->>'x-masarx-server-client-ip'), '');
   IF v_value IS NULL OR NOT pg_input_is_valid(v_value, 'inet') THEN RETURN NULL; END IF;
   RETURN v_value::inet;
 END;
@@ -141,6 +143,26 @@ RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, ext
   END
 $function$;
 REVOKE ALL ON FUNCTION public.client_api_keys_quota_problem_v1(public.client_api_keys) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Lock the key for the whole intake transaction. The caller performs the quota
+-- read while this lock is held and records the request before the transaction
+-- ends, so concurrent requests cannot all observe the same remaining capacity.
+CREATE OR REPLACE FUNCTION public.client_api_keys_quota_reserve_v1(p_key public.client_api_keys)
+RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE v_hour_used BIGINT; v_day_used BIGINT; v_now TIMESTAMPTZ := clock_timestamp();
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('client_api_key_quota:' || p_key.source_id::text, 0));
+  SELECT COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('hour', v_now)), 0),
+         COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('day', v_now)), 0)
+    INTO v_hour_used, v_day_used
+    FROM public.client_api_key_usage_aggregates a
+   WHERE a.key_id = p_key.source_id AND a.bucket_start >= date_trunc('day', v_now);
+  IF p_key.quota_per_hour IS NOT NULL AND v_hour_used >= p_key.quota_per_hour THEN RETURN 'hour'; END IF;
+  IF p_key.quota_per_day IS NOT NULL AND v_day_used >= p_key.quota_per_day THEN RETURN 'day'; END IF;
+  RETURN NULL;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.client_api_keys_quota_reserve_v1(public.client_api_keys) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.client_api_keys_usage_record_v1(
   p_key public.client_api_keys, p_environment TEXT, p_scope TEXT, p_ip INET, p_allowed BOOLEAN, p_status INTEGER DEFAULT NULL)
@@ -325,7 +347,7 @@ BEGIN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,'*',v_ip,FALSE,403);
     RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','ip_not_allowed'),'correlation_id',v_corr);
   END IF;
-  v_quota := public.client_api_keys_quota_problem_v1(v_key);
+  v_quota := public.client_api_keys_quota_reserve_v1(v_key);
   IF v_quota IS NOT NULL THEN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,'*',v_ip,FALSE,429);
     RETURN jsonb_build_object('action','error','status',429,'body',jsonb_build_object('error','quota_exceeded','quota',v_quota),'correlation_id',v_corr);

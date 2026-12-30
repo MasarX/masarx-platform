@@ -365,6 +365,31 @@ describe('gateway full entrypoint auth composition', () => {
       expect(app.calls[0].body.p_headers['x-masarx-environment']).toBe('sandbox');
     });
 
+    test('uses only the server-derived connection IP for gateway allowlists', async () => {
+      const key = clientKey();
+      const app = gateway(() => json({ action: 'error', status: 403, body: { error: 'ip_not_allowed' } }));
+      const response = await app.handler(call('/api/v1/shipments/ORDER-1', {
+        authorization: 'Bearer ' + key,
+        'cf-connecting-ip': '198.51.100.7',
+        'x-real-ip': '198.51.100.8',
+        'x-forwarded-for': '198.51.100.9',
+        'x-masarx-server-client-ip': '198.51.100.10',
+      }), { remoteAddr: { hostname: '203.0.113.42', port: 443, transport: 'tcp' } });
+      expect(response.status).toBe(403);
+      expect(app.calls[0].body.p_headers['x-masarx-server-client-ip']).toBe('203.0.113.42');
+      expect(app.calls[0].body.p_headers['x-forwarded-for']).toBe('198.51.100.9');
+    });
+
+    test('does not promote a caller-supplied server IP without connection metadata', async () => {
+      const key = clientKey();
+      const app = gateway(() => json({ action: 'error', status: 403, body: { error: 'ip_not_allowed' } }));
+      await app.handler(call('/api/v1/shipments/ORDER-1', {
+        authorization: 'Bearer ' + key,
+        'x-masarx-server-client-ip': '198.51.100.10',
+      }));
+      expect(app.calls[0].body.p_headers['x-masarx-server-client-ip']).toBeUndefined();
+    });
+
     test.each(['path', 'query'])('refuses a key in the address (%s) before intake', async place => {
       const key = clientKey();
       const app = gateway(() => json({}));
