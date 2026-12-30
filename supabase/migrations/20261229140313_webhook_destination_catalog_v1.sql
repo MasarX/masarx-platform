@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS public.webhook_subscriptions (
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (destination_id, event_key),
+  UNIQUE (destination_id, event_key)
 );
 CREATE INDEX IF NOT EXISTS webhook_subscriptions_event_idx
   ON public.webhook_subscriptions (organization_id, client_id, event_key) WHERE enabled;
@@ -106,6 +106,27 @@ COMMENT ON TABLE public.webhook_destinations IS 'Tenant/client-scoped outbound w
 COMMENT ON TABLE public.webhook_event_schema_catalog IS 'Versioned, searchable webhook event contracts with safe sample payloads in English and Arabic.';
 COMMENT ON TABLE public.webhook_destination_state_transitions IS 'Append-only circuit-breaker audit and idempotency ledger.';
 
+-- Destination headers are operator metadata only. Authentication is resolved from
+-- the Vault-backed provider_auth_configs reference at dispatch time.
+CREATE OR REPLACE FUNCTION public.webhook_destination_safe_headers_v1(p_headers JSONB)
+RETURNS JSONB
+LANGUAGE sql
+IMMUTABLE
+SET search_path TO pg_catalog, pg_temp
+AS $function$
+  SELECT COALESCE(jsonb_object_agg(header.name, header.value), '{}'::jsonb)
+    FROM jsonb_each(CASE WHEN jsonb_typeof(p_headers) = 'object' THEN p_headers ELSE '{}'::jsonb END)
+      AS header(name, value)
+   WHERE lower(header.name COLLATE "C") = ANY (ARRAY[
+     'accept', 'accept-language', 'content-type', 'idempotency-key',
+     'user-agent', 'x-correlation-id', 'x-idempotency-key', 'x-request-id',
+     'company-id', 'traceparent', 'tracestate', 'x-client-id'
+   ])
+     AND jsonb_typeof(header.value) = 'string'
+     AND (header.value #>> '{}') !~ '[[:cntrl:]]';
+$function$;
+REVOKE ALL ON FUNCTION public.webhook_destination_safe_headers_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+
 -- Seed one generic contract. Additional contracts are rows, so tenants can add versions without code changes.
 INSERT INTO public.webhook_event_schema_catalog (
   event_key, version, title_en, title_ar, description_en, description_ar, schema, sample_payload
@@ -146,7 +167,10 @@ BEGIN
   IF NOT public.outbound_url_allowed_v1(NEW.endpoint_url, public.outbound_http_allowed_hosts_v1(NEW.organization_id)) THEN
     RAISE EXCEPTION 'webhook_destination_url_invalid' USING ERRCODE = '22023';
   END IF;
-  IF NEW.headers IS DISTINCT FROM public.filter_outbound_headers_v1(NEW.headers)
+  IF NEW.endpoint_url IS DISTINCT FROM public.redact_sensitive_url(NEW.endpoint_url) THEN
+    RAISE EXCEPTION 'webhook_destination_url_contains_secret' USING ERRCODE = '22023';
+  END IF;
+  IF NEW.headers IS DISTINCT FROM public.webhook_destination_safe_headers_v1(NEW.headers)
      OR jsonb_typeof(NEW.headers) <> 'object' THEN
     RAISE EXCEPTION 'webhook_destination_headers_invalid' USING ERRCODE = '22023';
   END IF;
@@ -219,8 +243,12 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.resolve_webhook_destinations_v1(p_organization_id UUID, p_client_id UUID, p_event_key TEXT DEFAULT NULL)
 RETURNS SETOF public.webhook_destinations
-LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-  SELECT d.*
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+BEGIN
+  IF NOT public.request_role_is_service_v1() THEN
+    PERFORM public.assert_capability_v1('webhooks.read');
+  END IF;
+  RETURN QUERY SELECT d.*
     FROM public.webhook_destinations d
     JOIN public.webhook_subscriptions s ON s.destination_id = d.id
    WHERE d.organization_id = p_organization_id
@@ -231,6 +259,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS 
      AND s.enabled
      AND (NULLIF(btrim(p_event_key), '') IS NULL OR s.event_key = lower(btrim(p_event_key)))
    ORDER BY d.created_at, d.id;
+END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.search_webhook_event_schemas_v1(p_query TEXT DEFAULT NULL, p_limit INTEGER DEFAULT 50)
@@ -261,8 +290,24 @@ BEGIN
     IF v_existing.payload_hash IS DISTINCT FROM v_hash THEN RAISE EXCEPTION 'webhook_test_event_idempotency_conflict' USING ERRCODE = '23505'; END IF;
     RETURN jsonb_build_object('id', v_existing.id, 'outbound_call_id', v_existing.outbound_call_id, 'deduplicated', true);
   END IF;
-  INSERT INTO public.outbound_calls (call_type, target_type, target_id, method, url, headers, body, context)
-  VALUES ('client_webhook','client',v_dest.client_id,v_dest.method,v_dest.endpoint_url,v_dest.headers,p_payload,jsonb_build_object('webhook_destination_id',v_dest.id,'event_key',lower(btrim(p_event_key)),'test_event',true,'idempotency_key',p_idempotency_key)) RETURNING id INTO v_call;
+  v_call := public.enqueue_detached_outbound_call_v1(jsonb_build_object(
+    'call_type', 'client_webhook',
+    'target_type', 'client',
+    'target_id', v_dest.client_id,
+    'method', v_dest.method,
+    'url', v_dest.endpoint_url,
+    'headers', v_dest.headers,
+    'body', p_payload,
+    'context', jsonb_strip_nulls(jsonb_build_object(
+      'webhook_destination_id', v_dest.id,
+      'event_key', lower(btrim(p_event_key)),
+      'test_event', true,
+      'idempotency_key', p_idempotency_key,
+      'organization_id', v_dest.organization_id,
+      'client_id', v_dest.client_id,
+      'auth_config_id', v_dest.auth_config_id
+    ))
+  ));
   INSERT INTO public.webhook_test_events (organization_id, client_id, destination_id, event_key, schema_version, idempotency_key, payload_hash, payload, outbound_call_id)
   VALUES (v_dest.organization_id,v_dest.client_id,v_dest.id,v_sub.event_key,v_sub.schema_version,p_idempotency_key,v_hash,p_payload,v_call)
   RETURNING id INTO v_test_id;

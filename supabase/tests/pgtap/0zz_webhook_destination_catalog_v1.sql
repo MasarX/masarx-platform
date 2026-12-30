@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(16);
+SELECT plan(21);
 
 SELECT has_table('public', 'webhook_destinations', 'destination rows exist');
 SELECT has_table('public', 'webhook_subscriptions', 'subscription rows exist');
@@ -15,6 +15,24 @@ SELECT has_function('public', 'resolve_webhook_destinations_v1', ARRAY['uuid', '
 SELECT has_function('public', 'send_webhook_test_event_v1', ARRAY['uuid', 'text', 'jsonb', 'text'], 'test sender write seam exists');
 SELECT has_function('public', 'claim_webhook_destination_probe_v1', ARRAY['uuid'], 'recovery probe seam exists');
 SELECT has_function('public', 'record_webhook_delivery_result_v1', ARRAY['uuid', 'boolean', 'text', 'text'], 'circuit result seam exists');
+SELECT has_function('public', 'webhook_destination_safe_headers_v1', ARRAY['jsonb'], 'destination header sanitizer exists');
+SELECT is(
+  public.webhook_destination_safe_headers_v1('{"content-type":"application/json","authorization":"Bearer secret","x-api-key":"secret"}'::jsonb),
+  '{"content-type":"application/json"}'::jsonb,
+  'credential-bearing headers are excluded from the persisted projection'
+);
+SELECT ok(
+  position('assert_capability_v1(' IN pg_get_functiondef('public.resolve_webhook_destinations_v1(uuid,uuid,text)'::regprocedure)) > 0,
+  'destination resolver asserts the webhooks.read capability'
+);
+SELECT ok(
+  position('enqueue_detached_outbound_call_v1' IN pg_get_functiondef('public.send_webhook_test_event_v1(uuid,text,jsonb,text)'::regprocedure)) > 0,
+  'test sender uses the normal detached outbound enqueue seam'
+);
+SELECT ok(
+  position('INSERT INTO public.outbound_calls' IN pg_get_functiondef('public.send_webhook_test_event_v1(uuid,text,jsonb,text)'::regprocedure)) = 0,
+  'test sender does not bypass outbound workflow guards with a direct insert'
+);
 SELECT ok((SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'webhook_destinations'), 'destination rows require RLS');
 SELECT ok(NOT public.outbound_url_allowed_v1('http://127.0.0.1/callback', NULL), 'private IPv4 webhook target is rejected');
 SELECT ok(EXISTS (SELECT 1 FROM public.webhook_event_schema_catalog WHERE event_key = 'shipment.status_changed' AND version = 1 AND sample_payload ? 'shipment'), 'seed event contract has a sample payload');
