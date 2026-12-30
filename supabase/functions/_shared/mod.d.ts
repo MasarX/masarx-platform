@@ -33,6 +33,12 @@ export declare function createEdgeRateLimiter(options?: {
   size: () => number;
   reset: () => void;
 };
+export declare function resolveTraceContext(req: Request, correlationId?: string): {
+  traceparent: string;
+  tracestate: string | null;
+  trace_id: string;
+  span_id: string;
+};
 export declare function classifyError(error: unknown): string;
 export declare function buildStructuredLogRecord(
   level: "debug" | "info" | "warn" | "error",

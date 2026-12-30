@@ -1,7 +1,7 @@
 import { turnstileHostnameFailure, verifyMarketingTurnstile } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { logStructured, parseRequestBody, readEnv, resolveCorrelationId, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   approveTenantSignupRequest,
   asString,
@@ -130,6 +130,15 @@ const createServiceClient = () => {
 };
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
+  const requestLogContext = {
+    service: "tenant-signup-intake",
+    request_id: correlationId,
+    correlation_id: correlationId,
+    trace_id: trace.trace_id,
+    span_id: trace.span_id,
+  };
   const cors = buildCorsHeaders(req);
 
   if (req.method === "OPTIONS") {
@@ -152,7 +161,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   try {
     payload = (await parseRequestBody(req, { maxBytes: 64 * 1024 })).json as IntakePayload;
   } catch (error) {
-    logStructured("error", "tenant_signup_intake_failed", { stage: "parse_body" });
+    logStructured("error", "tenant_signup_intake_failed", { ...requestLogContext, stage: "parse_body" });
     if ((error as { status?: number })?.status === 413) {
       return json(413, { ok: false, error: { code: "payload_too_large" } }, cors.headers);
     }
@@ -177,7 +186,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   try {
     serviceClient = createServiceClient();
   } catch {
-    logStructured("error", "tenant_signup_intake_failed", { stage: "service_client" });
+    logStructured("error", "tenant_signup_intake_failed", { ...requestLogContext, stage: "service_client" });
     return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
   }
 
@@ -189,8 +198,13 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const emit = (status: "started" | "resolved" | "rejected") => {
       if (!observeStages) return;
       try {
-        console.info(JSON.stringify({ event: "tenant_intake_stage", correlation, stage, status,
-          duration_ms: Math.max(0, Math.round(performance.now() - started)) }));
+        logStructured("info", "tenant_signup_intake.stage", {
+          ...requestLogContext,
+          diagnostic_correlation: correlation,
+          stage,
+          status,
+          duration_ms: Math.max(0, Math.round(performance.now() - started)),
+        });
       } catch (_) { /* Observation must not change intake behavior. */ }
     };
     emit("started");
@@ -202,7 +216,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   try {
     policy = await observe("policy", () => loadTenantSignupPolicy(serviceClient));
   } catch {
-    logStructured("error", "tenant_signup_intake_failed", { stage: "load_policy" });
+    logStructured("error", "tenant_signup_intake_failed", { ...requestLogContext, stage: "load_policy" });
     return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
   }
 
@@ -279,7 +293,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   ));
 
   if (rpcError) {
-    logStructured("error", "tenant_signup_intake_failed", { stage: "intake_rpc" });
+    logStructured("error", "tenant_signup_intake_failed", { ...requestLogContext, stage: "intake_rpc" });
     return json(
       500,
       {
@@ -296,7 +310,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   if (rpcBody.ok === false) {
     const errorObj = (rpcBody.error && typeof rpcBody.error === "object" ? rpcBody.error : {}) as JsonRecord;
     const code = asString(errorObj.code);
-    logStructured("error", "tenant_signup_intake_failed", { stage: "intake_rpc" });
+    logStructured("error", "tenant_signup_intake_failed", { ...requestLogContext, stage: "intake_rpc" });
     return json(
       mapRpcErrorToStatus(code),
       { ok: false, error: code ? { code } : {} },
@@ -312,7 +326,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   let queueStatus = asString(rpcBody.status) || "under_review";
 
   if (autoApprove && requestId && !matchedExisting) {
-    const correlationId = resolveCorrelationId(req);
     // Defer auto-approval past returning the HTTP response so new and matched signups share
     // the same response path and timing; any failure is logged with its code instead of 500ing.
     const backgroundApproval = Promise.resolve().then(async () => {
@@ -333,24 +346,33 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
             ? approvalResult.error
             : {}) as JsonRecord;
           logStructured("error", "tenant_signup_auto_approve_failed", {
+            ...requestLogContext,
             request_id: requestId,
             correlation_id: correlationId,
+            trace_id: trace.trace_id,
+            span_id: trace.span_id,
             code: readSafeErrorCode(errorObj.code) || "auto_approve_failed",
           });
         } else {
           const inviteErrorCode = readSafeErrorCode(approvalResult.last_error_code);
           if (inviteErrorCode) {
             logStructured("error", "tenant_signup_auto_approve_invite_failed", {
+              ...requestLogContext,
               request_id: requestId,
               correlation_id: correlationId,
+              trace_id: trace.trace_id,
+              span_id: trace.span_id,
               code: inviteErrorCode,
             });
           }
         }
       } catch (error) {
         logStructured("error", "tenant_signup_auto_approve_failed", {
+          ...requestLogContext,
           request_id: requestId,
           correlation_id: correlationId,
+          trace_id: trace.trace_id,
+          span_id: trace.span_id,
           code: extractAutoApproveErrorCode(error),
         });
       }

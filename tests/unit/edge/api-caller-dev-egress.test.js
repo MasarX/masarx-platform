@@ -144,7 +144,12 @@ test('checks both DNS families and logs one fixed code before direct dispatch in
     .toEqual([[providerHost, 'A'], [providerHost, 'AAAA']]);
   expect(worker.fetch).toHaveBeenCalledWith(target, expect.objectContaining({ redirect: 'manual' }));
   expect(worker.createHttpClient).not.toHaveBeenCalled();
-  expect(worker.warn.mock.calls).toEqual([[bypassLog]]);
+  expect(worker.warn.mock.calls).toHaveLength(1);
+  expect(JSON.parse(worker.warn.mock.calls[0][0])).toMatchObject({
+    event: 'api_caller.egress_proxy_bypassed_dev',
+    code: bypassLog,
+    service: 'api-caller',
+  });
   expect(worker.warn.mock.invocationCallOrder[0]).toBeLessThan(worker.fetch.mock.invocationCallOrder[0]);
 });
 
@@ -208,7 +213,12 @@ test('never follows redirects during the DEV bypass even when the job policy all
   });
   expect((await worker.invoke()).data.result.status).toBe(302);
   expect(worker.fetch).toHaveBeenCalledTimes(1);
-  expect(worker.warn.mock.calls).toEqual([[bypassLog]]);
+  expect(worker.warn.mock.calls).toHaveLength(1);
+  expect(JSON.parse(worker.warn.mock.calls[0][0])).toMatchObject({
+    event: 'api_caller.egress_proxy_bypassed_dev',
+    code: bypassLog,
+    service: 'api-caller',
+  });
 });
 
 test('ignores environment claims in request headers and server-resolved job fields', async () => {

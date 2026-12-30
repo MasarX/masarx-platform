@@ -240,7 +240,12 @@ describe('outbound wake relay', () => {
       const response = handler(new Request(baseUrl, { method: 'POST' }));
       await Promise.all(tasks);
       expect([response.status, await response.text()]).toEqual([202, '']);
-      expect(warn.mock.calls).toEqual([[`[outbound-wake] ${stage} failed`]]);
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(JSON.parse(warn.mock.calls[0][0])).toMatchObject({
+        event: 'outbound_wake.failed',
+        service: 'outbound-wake',
+        stage,
+      });
     } finally {
       warn.mockRestore();
     }

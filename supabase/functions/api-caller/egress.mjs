@@ -1,3 +1,5 @@
+import { logStructured } from "../_shared/mod.mjs";
+
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const CROSS_ORIGIN_REDIRECT_SAFE_HEADERS = new Set([
   "accept",
@@ -329,6 +331,7 @@ export const executeBoundedEgress = async ({
   clearTimer = clearTimeout,
   // Tells the caller, also after an error, whether the target can have received the request.
   transmission = { possible: false },
+  logContext = {},
 }) => {
   const localRendererUrl = localRendererEndpoint ? new URL(localRendererEndpoint) : null;
   const isLocalRenderer = localRendererUrl?.protocol === "http:" && localRendererUrl.href === url;
@@ -390,7 +393,11 @@ export const executeBoundedEgress = async ({
       if (bypassProxy && !localEndpoint) {
         controller.signal.throwIfAborted();
         // shortcut: fetch resolves again after validation, use a peer-pinning client when Edge supports one.
-        console.warn("egress_proxy_bypassed_dev");
+        logStructured("warn", "api_caller.egress_proxy_bypassed_dev", {
+          service: "api-caller",
+          ...logContext,
+          code: "egress_proxy_bypassed_dev",
+        });
       }
       const sentBefore = transmission.possible;
       transmission.possible = true;
