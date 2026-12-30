@@ -116,6 +116,7 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(fn.admin.inviteUserByEmail.mock.calls[0][1].redirectTo).toBe('https://console-v2.example.test/auth/callback');
     expect(body.result.invite_redirect_to).toBe('https://console-v2.example.test/auth/callback');
     expect(fn.calls.indexOf('tenant_user_invite_reserve_v1')).toBeLessThan(fn.calls.indexOf('tenant_user_invite_apply_v1'));
+    expect(fn.calls.indexOf('tenant_user_invite_reserve_v1')).toBeLessThan(fn.calls.indexOf('inviteUserByEmail'));
     expect(fn.rpcs.find(call => call.name === 'tenant_user_invite_assert_operator_v1').as).toBe('user');
   });
 
@@ -199,12 +200,56 @@ describe('tenant admin lifecycle edge functions', () => {
       },
     });
     const response = await fn.send(invitation);
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(500);
     expect(response.body.ok).toBe(false);
+    expect(response.body.error.code).toBe('tenant_user_invite_finalize_failed');
     expect(fn.rpcs).toContainEqual(expect.objectContaining({
       name: 'tenant_user_invite_seat_release_v1',
       args: { p_args: { reservation_id: 'reservation-3', release_code: 'finalize_failure' } },
     }));
+  });
+
+  test('rollback failures are hard failures and do not report a normal refusal', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-4' } },
+        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+          ? { data: { ok: true, existing_user_id: null } }
+          : { error: { code: '23505', message: 'synthetic apply failure' } },
+        tenant_user_invite_seat_release_v1: { error: { code: '57014', message: 'synthetic release outage' } },
+      },
+      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
+    });
+    const response = await fn.send({ ...invitation, send_invite_email: false });
+    expect(response.status).toBe(500);
+    expect(response.body.error.code).toBe('tenant_user_invite_rollback_failed');
+    expect(fn.admin.deleteUser).toHaveBeenCalledWith(INVITEE);
+  });
+
+  test('a finalized idempotency retry returns the stored result without calling Auth or apply', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: {
+          data: {
+            ok: true,
+            status: 'finalized',
+            idempotent: true,
+            reservation_id: 'reservation-5',
+            invite_email_sent: true,
+            result: { invite_email_sent: true, result: { user_id: INVITEE } },
+          },
+        },
+      },
+    });
+    const response = await fn.send({ ...invitation, idempotency_key: 'retry-key' });
+    expect(response.status).toBe(200);
+    expect(response.body.result).toEqual({ user_id: INVITEE });
+    expect(fn.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    expect(fn.rpcs.map(call => call.name)).toEqual([
+      'tenant_user_invite_assert_operator_v1',
+      'assert_organization_email_allowed_v1',
+      'tenant_user_invite_reserve_v1',
+    ]);
   });
 
   test('every refusal reads the same, so it does not reveal another organization or an existing login', async () => {

@@ -3,6 +3,10 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
+-- Reassert the internal helper ACL after replacing its SECURITY DEFINER body.
+REVOKE ALL ON FUNCTION public.saas_entitlement_usage_v1(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.saas_entitlement_usage_v1(UUID, TEXT) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.tenant_user_invite_reserve_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
@@ -120,14 +124,25 @@ BEGIN
   IF v_row.status <> 'reserved' OR v_auth_user_id IS NULL THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_not_active', 'status', v_row.status, 'reservation_id', v_id);
   END IF;
+  IF v_row.expires_at <= clock_timestamp() THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_expired', 'status', v_row.status, 'reservation_id', v_id);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.users u
+     WHERE u.id = v_auth_user_id
+       AND u.organization_id = v_row.organization_id
+       AND lower(u.email) = lower(v_row.email)
+  ) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'code', 'auth_user_not_applied', 'status', v_row.status, 'reservation_id', v_id);
+  END IF;
   UPDATE public.tenant_user_invite_seat_reservations
      SET status = 'finalized', auth_user_id = v_auth_user_id,
          result = COALESCE(p_args->'result', '{}'::jsonb), expires_at = clock_timestamp(), updated_at = clock_timestamp()
-   WHERE id = v_id AND status = 'reserved';
+   WHERE id = v_id AND status = 'reserved' AND expires_at > clock_timestamp();
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_not_active', 'status', 'unknown', 'reservation_id', v_id);
   END IF;
-  RETURN jsonb_build_object('ok', TRUE, 'status', 'finalized', 'reservation_id', v_id);
+  RETURN jsonb_build_object('ok', TRUE, 'idempotent', FALSE, 'status', 'finalized', 'reservation_id', v_id);
 END;
 $function$;
 
@@ -145,7 +160,8 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_not_found', 'status', 'not_found');
   END IF;
   IF v_row.status = 'released' THEN
-    RETURN jsonb_build_object('ok', TRUE, 'idempotent', TRUE, 'status', 'released', 'reservation_id', v_id);
+    RETURN jsonb_build_object('ok', TRUE, 'idempotent', TRUE, 'status', 'released',
+      'release_code', v_row.release_code, 'reservation_id', v_id);
   END IF;
   IF v_row.status = 'finalized' THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_finalized', 'status', 'finalized', 'reservation_id', v_id);
@@ -157,15 +173,16 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', FALSE, 'code', 'reservation_not_active', 'status', v_row.status, 'reservation_id', v_id);
   END IF;
-  RETURN jsonb_build_object('ok', TRUE, 'status', 'released', 'reservation_id', v_id);
+  RETURN jsonb_build_object('ok', TRUE, 'idempotent', FALSE, 'status', 'released',
+    'release_code', COALESCE(NULLIF(p_args->>'release_code', ''), 'invite_failed'), 'reservation_id', v_id);
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.tenant_user_invite_reserve_v1(jsonb), public.tenant_user_invite_seat_finalize_v1(jsonb), public.tenant_user_invite_seat_release_v1(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.tenant_user_invite_reserve_v1(jsonb), public.tenant_user_invite_seat_finalize_v1(jsonb), public.tenant_user_invite_seat_release_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_user_invite_reserve_v1(jsonb), public.tenant_user_invite_seat_finalize_v1(jsonb), public.tenant_user_invite_seat_release_v1(jsonb) TO service_role;
 CREATE OR REPLACE FUNCTION api.tenant_user_invite_reserve_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.tenant_user_invite_reserve_v1(p_args) $$;
 CREATE OR REPLACE FUNCTION api.tenant_user_invite_seat_finalize_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.tenant_user_invite_seat_finalize_v1(p_args) $$;
 CREATE OR REPLACE FUNCTION api.tenant_user_invite_seat_release_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.tenant_user_invite_seat_release_v1(p_args) $$;
-REVOKE ALL ON FUNCTION api.tenant_user_invite_reserve_v1(jsonb), api.tenant_user_invite_seat_finalize_v1(jsonb), api.tenant_user_invite_seat_release_v1(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION api.tenant_user_invite_reserve_v1(jsonb), api.tenant_user_invite_seat_finalize_v1(jsonb), api.tenant_user_invite_seat_release_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION api.tenant_user_invite_reserve_v1(jsonb), api.tenant_user_invite_seat_finalize_v1(jsonb), api.tenant_user_invite_seat_release_v1(jsonb) TO service_role;
 COMMIT;

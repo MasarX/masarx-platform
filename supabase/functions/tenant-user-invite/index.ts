@@ -415,6 +415,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return false;
     }
   };
+  const rollbackAfterFailure = async (
+    releaseCode: string,
+    authUser?: AuthUserResult,
+  ): Promise<boolean> => {
+    // Attempt both compensations even when the first one fails. A released seat
+    // and an Auth user owned by this request are independent resources.
+    const authRollbackOk = authUser ? await deleteOwnedAuthUser(serviceClient, authUser) : true;
+    const releaseOk = await releaseReservation(releaseCode);
+    return authRollbackOk && releaseOk;
+  };
+  const refusalAfterRollback = async (
+    releaseCode: string,
+    authUser?: AuthUserResult,
+    status = 400,
+  ): Promise<Response> => {
+    const rolledBack = await rollbackAfterFailure(releaseCode, authUser);
+    return json(rolledBack ? status : 500, {
+      ok: false,
+      error: { code: rolledBack ? "tenant_user_invite_unavailable" : "tenant_user_invite_rollback_failed" },
+    }, cors);
+  };
   if (reserve.status === "finalized" && reserve.result && typeof reserve.result === "object") {
     const finalized = reserve.result as JsonRecord;
     return json(200, {
@@ -432,13 +453,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     { p_args: { ...inviteArgsBase, preflight_only: true } },
   );
   if (preflightError) {
-    await releaseReservation("preflight_failure");
-    return unavailable(cors);
+    return await refusalAfterRollback("preflight_failure");
   }
   const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
   if (preflight.ok !== true) {
-    await releaseReservation("preflight_failure");
-    return unavailable(cors);
+    return await refusalAfterRollback("preflight_failure");
   }
   const existingUserId = asString(preflight.existing_user_id);
   const existingAccessScopeType = asString(preflight.existing_access_scope_type).toLowerCase();
@@ -449,7 +468,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
     : "";
   if (sendInviteEmail && !effectiveInviteRedirectTo) {
-    await releaseReservation("configuration_failure");
+    const rolledBack = await rollbackAfterFailure("configuration_failure");
+    if (!rolledBack) {
+      return json(500, { ok: false, error: { code: "tenant_user_invite_rollback_failed" } }, cors);
+    }
     return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
   }
 
@@ -469,7 +491,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         },
       );
       if (resendAssertError) {
-        return unavailable(cors);
+        return await refusalAfterRollback("resend_assert_failure");
       }
       try {
         authUser = await resendHostedInviteEmail(serviceClient, {
@@ -481,8 +503,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           existingUserId,
         });
       } catch {
-        await releaseReservation("auth_failure");
-        return unavailable(cors);
+        return await refusalAfterRollback("auth_failure");
       }
     } else {
       authUser = { authUserId: existingUserId, inviteEmailSent: false, ownedByRequest: false };
@@ -498,8 +519,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         sendInviteEmail,
       });
     } catch {
-      await releaseReservation("auth_failure");
-      return unavailable(cors);
+      return await refusalAfterRollback("auth_failure");
     }
   }
 
@@ -517,9 +537,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const result = applyData && typeof applyData === "object" ? applyData as JsonRecord : {};
   if (applyError || result.ok !== true) {
-    await deleteOwnedAuthUser(authUser);
-    await releaseReservation("apply_failure");
-    return unavailable(cors);
+    return await refusalAfterRollback("apply_failure", authUser);
   }
 
   if (reservationId) {
@@ -538,9 +556,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       finalized = false;
     }
     if (!finalized) {
-      await deleteOwnedAuthUser(authUser);
-      await releaseReservation("finalize_failure");
-      return unavailable(cors);
+      const rolledBack = await rollbackAfterFailure("finalize_failure", authUser);
+      return json(500, {
+        ok: false,
+        error: { code: rolledBack ? "tenant_user_invite_finalize_failed" : "tenant_user_invite_rollback_failed" },
+      }, cors);
     }
   }
 
