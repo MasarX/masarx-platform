@@ -89,7 +89,7 @@
   },
   {
     "file": "20261230101811_saas_invoice_tax_zatca_lifecycle_v1.sql",
-    "sha256": "a35d0223e331408f68be394e88dd2c49dab491e05b92d0fac68c52a1b2fa8e6f",
+    "sha256": "5bf8ee6843e4926b89be31aec0fe530b0572c65507a5fff7c7663228be081bd7",
     "issue": 3000,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T07:45:19Z",

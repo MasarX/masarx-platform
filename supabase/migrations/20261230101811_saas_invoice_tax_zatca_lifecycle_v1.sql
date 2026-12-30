@@ -409,7 +409,7 @@ DECLARE
   v_config JSONB; v_plan RECORD; v_profile public.saas_billing_profiles%ROWTYPE;
   v_seq BIGINT; v_id UUID; v_treatment TEXT := lower(btrim(COALESCE(p_treatment, '')));
   v_seller_vat TEXT := NULLIF(btrim(v_policy->'seller'->>'vat_number'), '');
-  v_buyer_vat TEXT; v_due TIMESTAMPTZ;
+  v_buyer_vat TEXT; v_seller_snapshot JSONB; v_due TIMESTAMPTZ;
 BEGIN
   IF v_subtotal IS NULL OR v_subtotal <= 0 THEN RETURN NULL; END IF;
   SELECT p.name_en, p.name_ar, v.currency INTO v_plan FROM public.saas_plan_versions v
@@ -445,6 +445,14 @@ BEGIN
     v_tax := round(v_subtotal * v_rate, 2);
     p_exemption_code := NULL; p_reverse_charge_reason := NULL;
   END IF;
+  -- NULL seller VAT is a valid jurisdictional snapshot. Avoid passing a SQL NULL
+  -- replacement to jsonb_set, which would null the required seller document.
+  v_seller_snapshot := COALESCE(v_policy->'seller', '{}'::jsonb);
+  IF v_seller_vat IS NULL THEN
+    v_seller_snapshot := v_seller_snapshot - 'vat_number';
+  ELSE
+    v_seller_snapshot := jsonb_set(v_seller_snapshot, '{vat_number}', to_jsonb(v_seller_vat), TRUE);
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('saas_invoice_number', 0));
   SELECT COALESCE(max(sequence_no), 0) + 1 INTO v_seq FROM public.saas_invoices;
   v_due := p_now + make_interval(days => (v_policy->>'payment_terms_days')::integer);
@@ -455,7 +463,7 @@ BEGIN
   SELECT p_org, v_seq, (v_policy->>'invoice_prefix') || '-' || lpad(v_seq::text, 6, '0'), p_plan_version,
     jsonb_build_array(jsonb_build_object('kind', p_line_kind, 'plan_name_en', v_plan.name_en,
       'plan_name_ar', v_plan.name_ar, 'amount', v_subtotal)), v_plan.currency, v_subtotal, v_rate, v_tax,
-    v_subtotal + v_tax, jsonb_set(COALESCE(v_policy->'seller', '{}'::jsonb), '{vat_number}', to_jsonb(v_seller_vat), TRUE),
+    v_subtotal + v_tax, v_seller_snapshot,
     jsonb_strip_nulls(jsonb_build_object('legal_name', COALESCE(v_profile.legal_name, o.name), 'vat_number', v_buyer_vat,
       'address', v_profile.address, 'billing_email', v_profile.billing_email, 'purchase_reference', v_profile.purchase_reference)),
     p_start, p_end, p_now, v_due, (v_config->>'jurisdiction_id')::uuid, v_config->>'tax_code', v_treatment,

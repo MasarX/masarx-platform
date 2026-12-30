@@ -197,5 +197,13 @@ SELECT throws_ok($$ SELECT public.saas_invoice_zatca_transition_v1((SELECT id FR
   'P0002', NULL, 'a tenant cannot transition another tenant invoice');
 RESET ROLE;
 
+CREATE TEMP TABLE bill08_default_seller AS
+SELECT public.saas_issue_invoice_tax_v1(pg_temp.uid(1), (SELECT small FROM ver), 'default-seller-vat', 10,
+  now(), now() + interval '1 month', now()) AS invoice_id;
+SELECT is((SELECT seller FROM saas_invoices WHERE id = invoice_id), '{}'::jsonb,
+  'an invoice without seller VAT keeps a non-null empty seller snapshot') FROM bill08_default_seller;
+SELECT is((SELECT seller_vat_number FROM saas_invoices WHERE id = invoice_id), NULL::text,
+  'an invoice without seller VAT preserves the nullable VAT snapshot') FROM bill08_default_seller;
+
 SELECT * FROM finish();
 ROLLBACK;
