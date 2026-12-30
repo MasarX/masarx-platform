@@ -267,6 +267,7 @@ describe('AppShell at phone width', () => {
   it('defines phone chrome collapse rules and uses only defined CSS custom properties (#2068)', () => {
     const shellCss = readFileSync(resolve(TEST_DIR, '../styles/shell.css'), 'utf8');
     const tokensCss = readFileSync(resolve(TEST_DIR, '../styles/tokens.css'), 'utf8');
+    const sharedTokensCss = readFileSync(resolve(TEST_DIR, '../../../../packages/ui/src/tokens.css'), 'utf8');
     const phone = shellCss.slice(shellCss.indexOf('@media (max-width: 720px)'));
 
     // Desktop preserves inline flex layout and hides the phone disclosure toggle.
@@ -289,9 +290,10 @@ describe('AppShell at phone width', () => {
     );
     expect(phone).toMatch(/\.status-seg--shortcuts\s*\{\s*display:\s*none;\s*\}/);
 
-    // Every var(--...) referenced in shell.css is defined in tokens.css or shell.css.
+    // Every var(--...) referenced in shell.css is defined in the local aliases,
+    // the canonical shared tokens, or shell.css itself.
     const defined = new Set<string>();
-    for (const source of [tokensCss, shellCss]) {
+    for (const source of [tokensCss, sharedTokensCss, shellCss]) {
       for (const match of source.matchAll(/(?:^|[;{\n])\s*(--[a-zA-Z0-9_-]+)\s*:/g)) {
         defined.add(match[1]);
       }
