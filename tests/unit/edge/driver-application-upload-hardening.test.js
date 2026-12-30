@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -143,7 +144,7 @@ describe('driver-application-documents upload byte validation and headers', () =
     const app = load('driver-application-documents');
     const res = await app.send({ token: TOKEN, retry_key: RETRY, documents: [doc] });
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ ok: false, error: { code: 'unsupported_document_file_type' } });
+    expectEdgeError(await res.json(), 'unsupported_document_file_type');
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(app.calls).toEqual([]);
@@ -157,7 +158,7 @@ describe('driver-application-documents upload byte validation and headers', () =
       documents: [{ type: 'license', file_name: 'ok.pdf', content_type: 'application/pdf', base64: VALID_PDF_BASE64, unexpected: true }],
     });
     expect(resDoc.status).toBe(400);
-    expect(await resDoc.json()).toEqual({ ok: false, error: { code: 'invalid_document_manifest' } });
+    expectEdgeError(await resDoc.json(), 'invalid_document_manifest');
     expect(appDoc.calls).toEqual([]);
 
     const appTop = load('driver-application-documents');
@@ -168,7 +169,7 @@ describe('driver-application-documents upload byte validation and headers', () =
       documents: [{ type: 'license', file_name: 'ok.pdf', content_type: 'application/pdf', base64: VALID_PDF_BASE64 }],
     });
     expect(resTop.status).toBe(400);
-    expect(await resTop.json()).toEqual({ ok: false, error: { code: 'invalid_document_manifest' } });
+    expectEdgeError(await resTop.json(), 'invalid_document_manifest');
     expect(appTop.calls).toEqual([]);
   });
 
@@ -249,7 +250,7 @@ describe('driver-application-status error sanitization', () => {
     const res = await app.sendRaw('{"token": PRIVATE_UNQUOTED_SNIPPET');
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body).toEqual({ ok: false, error: { code: 'invalid_json' } });
+    expectEdgeError(body, 'invalid_json');
     expect(JSON.stringify(body)).not.toContain('PRIVATE_UNQUOTED_SNIPPET');
     expect(app.calls).toEqual([]);
   });

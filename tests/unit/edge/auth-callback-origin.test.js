@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -434,7 +435,7 @@ describe('user-password-reset scope-aware callback routing', () => {
       redirect_to: `${PORTAL_ORIGIN}/auth/callback`,
     });
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
+    expectEdgeError(res.body, 'password_reset_configuration_unavailable');
     expect(app.calls).toEqual([]);
   });
 
@@ -449,7 +450,7 @@ describe('user-password-reset scope-aware callback routing', () => {
       redirect_to: `${CONSOLE_ORIGIN}/auth/callback`,
     });
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
+    expectEdgeError(res.body, 'password_reset_configuration_unavailable');
     expect(app.calls).toEqual([]);
   });
 
@@ -462,7 +463,7 @@ describe('user-password-reset scope-aware callback routing', () => {
       });
       const res = await app.send({ target_user_id: TARGET, reason: 'Probe' });
       expect(res.status).toBe(503);
-      expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
+      expectEdgeError(res.body, 'password_reset_configuration_unavailable');
       expect(app.calls).toEqual([]);
     }
   });
@@ -471,7 +472,7 @@ describe('user-password-reset scope-aware callback routing', () => {
     const app = loadReset({ scopeType: '' });
     const res = await app.send({ target_user_id: TARGET, reason: 'Lost device' });
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
+    expectEdgeError(res.body, 'password_reset_configuration_unavailable');
     expect(app.calls).toHaveLength(2);
     expect(app.calls[1][1]).toBe('complete_password_reset_v1');
   });
