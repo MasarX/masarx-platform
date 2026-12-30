@@ -304,8 +304,13 @@ export function ui_tenant_support_alert_v1(): Promise<TenantSupportAlert> {
   return callOrSeed('ui_tenant_support_alert_v1', undefined, () => ({ active: false }));
 }
 
-export function support_access_revoke_v1(organizationId: string): Promise<{ ok: boolean; sessions_ended: number }> {
-  return callOrSeed('support_access_revoke_v1', { p_organization_id: organizationId }, () => ({ ok: true, sessions_ended: 0 }));
+export function support_access_revoke_v1(
+  organizationId: string,
+): Promise<{ ok: boolean; sessions_ended: number }> {
+  return callOrSeed('support_access_revoke_v1', { p_organization_id: organizationId }, () => ({
+    ok: true,
+    sessions_ended: 0,
+  }));
 }
 
 export function ui_platform_tenant_detail_v1(organizationId: string): Promise<TenantDetail> {
