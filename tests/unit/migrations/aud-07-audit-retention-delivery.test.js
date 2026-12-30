@@ -6,6 +6,10 @@ const migrationPath = path.join(
   'supabase/migrations/20261230101114_aud_07_audit_retention_delivery_v1.sql',
 );
 const sql = fs.readFileSync(migrationPath, 'utf8');
+const remediation = fs.readFileSync(
+  path.join(process.cwd(), 'supabase/migrations/20261230101404_aud_07_p0_remediation_v1.sql'),
+  'utf8',
+);
 const definerAllowlist = fs.readFileSync(
   path.join(process.cwd(), 'supabase/tests/pgtap/045a_definer_execute_allowlist.sql'),
   'utf8',
@@ -34,4 +38,14 @@ test('AUD-07 migration is append-only, policy-driven, and bounded', () => {
   expect(sql).toMatch(/awaiting_signature/);
   expect(sql).toMatch(/حالة تسليم سجل التدقيق/);
   expect(sql).not.toMatch(/INTERVAL\s+'90 days'/i);
+});
+
+test('AUD-07 P0 remediation fences trigger access, holds, and expiry races', () => {
+  expect(remediation).toMatch(
+    /REVOKE ALL ON FUNCTION public\.audit_delivery_enqueue_trigger_v1\(\)\s+FROM PUBLIC, anon, authenticated, service_role/,
+  );
+  expect(remediation).toMatch(/audit_trail_heads[\s\S]*FOR UPDATE/);
+  expect(remediation).toMatch(/v_starts_at := clock_timestamp\(\)/);
+  expect(remediation).toMatch(/payload_retention_until > clock_timestamp\(\)/);
+  expect(remediation).toMatch(/Outbox row is missing, expired, or already signed/);
 });
