@@ -41,6 +41,9 @@ describe('Track 5 metric rollups migration contract', () => {
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.run_ops_metric_rollup_worker_v1\(\) TO service_role/);
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.get_ops_metric_owner_rollups_v1[\s\S]+TO authenticated/);
     expect(sql).toContain('public.current_user_org_id()');
+    expect(sql).toContain("public.user_has_capability_v1('observability.read')");
+    expect(sql).toContain("RAISE EXCEPTION 'Capability denied: observability.read'");
+    expect(sql).toMatch(/CREATE OR REPLACE FUNCTION api\.get_ops_metric_owner_rollups_v1[\s\S]+?LANGUAGE plpgsql/);
   });
 
   test('uses additive policies with UI RPC executor applicability', () => {
@@ -62,5 +65,7 @@ describe('Track 5 metric rollups migration contract', () => {
     expect(sql).toContain('observability.read');
     expect(sql).toContain('saas_entitlement_usage_v1');
     expect(sql).toContain("jsonb_build_object('resource_key', item.key)");
+    expect(sql).toContain("coalesce(r.dimensions->>'resource_key', '')");
+    expect(sql).toContain('r.dimensions::text');
   });
 });

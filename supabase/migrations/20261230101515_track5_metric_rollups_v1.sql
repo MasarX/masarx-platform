@@ -257,7 +257,17 @@ BEGIN
         v_threshold := CASE WHEN c.critical_threshold IS NOT NULL AND v_value >= c.critical_threshold THEN c.critical_threshold ELSE c.warn_threshold END;
         v_severity := CASE WHEN c.critical_threshold IS NOT NULL AND v_value >= c.critical_threshold THEN 'critical' ELSE 'warning' END;
         INSERT INTO public.ops_metric_alerts(organization_id, metric_key, severity, observed_value, threshold, window_end, dedupe_key)
-        VALUES (r.organization_id, r.metric_key, v_severity, v_value, v_threshold, v_end, format('%s:%s:%s', coalesce(r.organization_id::text,'global'), r.metric_key, to_char(v_end,'YYYYMMDDHH24MI')))
+        VALUES (
+          r.organization_id, r.metric_key, v_severity, v_value, v_threshold, v_end,
+          format(
+            '%s:%s:%s:%s:%s',
+            coalesce(r.organization_id::text, 'global'),
+            r.metric_key,
+            coalesce(r.dimensions->>'resource_key', ''),
+            to_char(v_end, 'YYYYMMDDHH24MI'),
+            r.dimensions::text
+          )
+        )
         ON CONFLICT (dedupe_key) DO UPDATE SET observed_value=EXCLUDED.observed_value, severity=EXCLUDED.severity, status='open', resolved_at=NULL;
         v_alerts := v_alerts + 1;
       END IF;
@@ -273,9 +283,23 @@ $$;
 REVOKE ALL ON FUNCTION public.run_ops_metric_rollup_worker_v1() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.run_ops_metric_rollup_worker_v1() TO service_role;
 
-CREATE OR REPLACE FUNCTION public.get_ops_metric_owner_rollups_v1(p_metric_key text DEFAULT NULL, p_organization_id uuid DEFAULT NULL, p_window_minutes integer DEFAULT 60)
-RETURNS TABLE (organization_id uuid, metric_key text, window_start timestamptz, window_end timestamptz, sample_count integer, p50 numeric, p95 numeric, p99 numeric, avg_value numeric, max_value numeric, error_rate numeric, alert_severity text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$
+CREATE OR REPLACE FUNCTION public.get_ops_metric_owner_rollups_v1(
+  p_metric_key text DEFAULT NULL,
+  p_organization_id uuid DEFAULT NULL,
+  p_window_minutes integer DEFAULT 60
+)
+RETURNS TABLE (
+  organization_id uuid, metric_key text, window_start timestamptz, window_end timestamptz,
+  sample_count integer, p50 numeric, p95 numeric, p99 numeric, avg_value numeric,
+  max_value numeric, error_rate numeric, alert_severity text
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('observability.read') THEN
+    RAISE EXCEPTION 'Capability denied: observability.read' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
   SELECT r.organization_id, r.metric_key, r.window_start, r.window_end, r.sample_count, r.p50, r.p95, r.p99, r.avg_value, r.max_value, r.error_rate,
     (SELECT a.severity FROM public.ops_metric_alerts a WHERE a.organization_id IS NOT DISTINCT FROM r.organization_id AND a.metric_key = r.metric_key AND a.status = 'open' ORDER BY a.created_at DESC LIMIT 1)
   FROM public.ops_metric_rollups r
@@ -283,6 +307,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_t
     AND (p_metric_key IS NULL OR r.metric_key = lower(trim(p_metric_key)))
     AND (public.is_platform_user() AND (p_organization_id IS NULL OR r.organization_id = p_organization_id)
       OR NOT public.is_platform_user() AND r.organization_id = public.current_user_org_id());
+END;
 $$;
 REVOKE ALL ON FUNCTION public.get_ops_metric_owner_rollups_v1(text,uuid,integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_ops_metric_owner_rollups_v1(text,uuid,integer) TO authenticated;
@@ -300,10 +325,25 @@ $$;
 REVOKE ALL ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION api.get_ops_metric_owner_rollups_v1(p_metric_key text DEFAULT NULL, p_organization_id uuid DEFAULT NULL, p_window_minutes integer DEFAULT 60)
-RETURNS TABLE (organization_id uuid, metric_key text, window_start timestamptz, window_end timestamptz, sample_count integer, p50 numeric, p95 numeric, p99 numeric, avg_value numeric, max_value numeric, error_rate numeric, alert_severity text)
-LANGUAGE sql STABLE SET search_path TO public, extensions, pg_temp AS $$
+CREATE OR REPLACE FUNCTION api.get_ops_metric_owner_rollups_v1(
+  p_metric_key text DEFAULT NULL,
+  p_organization_id uuid DEFAULT NULL,
+  p_window_minutes integer DEFAULT 60
+)
+RETURNS TABLE (
+  organization_id uuid, metric_key text, window_start timestamptz, window_end timestamptz,
+  sample_count integer, p50 numeric, p95 numeric, p99 numeric, avg_value numeric,
+  max_value numeric, error_rate numeric, alert_severity text
+)
+LANGUAGE plpgsql STABLE SET search_path TO public, extensions, pg_temp AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('observability.read') THEN
+    RAISE EXCEPTION 'Capability denied: observability.read' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
   SELECT * FROM public.get_ops_metric_owner_rollups_v1(p_metric_key, p_organization_id, p_window_minutes);
+END;
 $$;
 REVOKE ALL ON FUNCTION api.get_ops_metric_owner_rollups_v1(text,uuid,integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.get_ops_metric_owner_rollups_v1(text,uuid,integer) TO authenticated;
