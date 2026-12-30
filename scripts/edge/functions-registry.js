@@ -5,7 +5,7 @@ const path = require('path');
 
 const DEFAULT_REGISTRY_PATH = path.join(__dirname, '..', '..', 'config', 'edge', 'functions.json');
 
-function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } = {}) {
+function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false, includeCatalogMetadata = false } = {}) {
   const resolved = path.resolve(registryPath);
   if (!fs.existsSync(resolved)) {
     throw new Error(`[edge/functions-registry] Registry file not found at ${resolved}`);
@@ -21,8 +21,14 @@ function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } =
   if (!items) {
     throw new Error('[edge/functions-registry] Expected an array or { functions: [...] }');
   }
+  const catalogByName = new Map(
+    Array.isArray(data.public_api_catalog)
+      ? data.public_api_catalog.map((entry) => [entry.name, entry])
+      : [],
+  );
   const names = new Set();
   return items.map((item) => {
+    const catalog = catalogByName.get(item?.name) || item;
     if (strict) {
       if (typeof item?.name !== 'string' || !/^[a-z0-9-]+$/.test(item.name) || names.has(item.name)) {
         throw new Error('[edge/functions-registry] Invalid or duplicate function name');
@@ -30,10 +36,10 @@ function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } =
       if (item.auth_mode !== 'supabase_jwt' && item.auth_mode !== 'public_no_jwt') {
         throw new Error(`[edge/functions-registry] Invalid auth_mode for ${item.name}`);
       }
-      if (!['public', 'compatibility', 'browser-only', 'internal'].includes(item.surface)) {
+      if (!['public', 'compatibility', 'browser-only', 'internal'].includes(catalog.surface)) {
         throw new Error(`[edge/functions-registry] Invalid surface for ${item.name}`);
       }
-      if (!item.route || typeof item.route.path !== 'string' || !Array.isArray(item.route.methods)) {
+      if (!catalog.route || typeof catalog.route.path !== 'string' || !Array.isArray(catalog.route.methods)) {
         throw new Error(`[edge/functions-registry] Missing route metadata for ${item.name}`);
       }
       names.add(item.name);
@@ -44,14 +50,17 @@ function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH, { strict = false } =
     }
     const authMode = String(item.auth_mode || item.authMode || 'supabase_jwt').trim().toLowerCase();
     const enabled = item.enabled !== false;
-    return {
+    const entry = {
       name,
       authMode,
       enabled,
       ...('environments' in item && { environments: item.environments }),
-      ...('surface' in item && { surface: item.surface }),
-      ...('route' in item && { route: item.route }),
     };
+    if (includeCatalogMetadata) {
+      if (catalog.surface !== undefined) entry.surface = catalog.surface;
+      if (catalog.route !== undefined) entry.route = catalog.route;
+    }
+    return entry;
   });
 }
 

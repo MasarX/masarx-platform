@@ -38,8 +38,14 @@ function writeOrCheck(filePath, content, check) {
 function loadRegistry(registryPath = REGISTRY_PATH) {
   const registry = readJson(registryPath);
   if (!Array.isArray(registry.functions)) throw new Error('config/edge/functions.json must contain functions[]');
+  const catalogByName = new Map(
+    Array.isArray(registry.public_api_catalog)
+      ? registry.public_api_catalog.map((entry) => [entry.name, entry])
+      : [],
+  );
   const names = new Set();
-  for (const entry of registry.functions) {
+  for (const sourceEntry of registry.functions) {
+    const entry = { ...sourceEntry, ...(catalogByName.get(sourceEntry.name) || {}) };
     if (!entry || typeof entry.name !== 'string' || !entry.name) throw new Error('Every Edge Function needs a name');
     if (names.has(entry.name)) throw new Error(`Duplicate Edge Function: ${entry.name}`);
     names.add(entry.name);
@@ -54,7 +60,10 @@ function loadRegistry(registryPath = REGISTRY_PATH) {
     if (typeof route.deprecated !== 'boolean') throw new Error(`${entry.name}: route.deprecated must be boolean`);
     if (route.deprecated && typeof route.sunset !== 'string') throw new Error(`${entry.name}: deprecated routes need a sunset date`);
   }
-  return registry.functions;
+  return registry.functions.map((sourceEntry) => ({
+    ...sourceEntry,
+    ...(catalogByName.get(sourceEntry.name) || {}),
+  }));
 }
 
 function operationId(entry, method) {
