@@ -37,17 +37,17 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION request_guard.session_access_allowed_v1() FROM PUBLIC, anon, service_role;
-GRANT EXECUTE ON FUNCTION request_guard.session_access_allowed_v1() TO authenticated;
+GRANT EXECUTE ON FUNCTION request_guard.session_access_allowed_v1() TO authenticated, ui_rpc_executor;
 
 DO $policies$
 BEGIN
   IF to_regclass('storage.objects') IS NOT NULL THEN
     EXECUTE 'DROP POLICY IF EXISTS session_revocation_parity_storage ON storage.objects';
-    EXECUTE 'CREATE POLICY session_revocation_parity_storage ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated USING (request_guard.session_access_allowed_v1()) WITH CHECK (request_guard.session_access_allowed_v1())';
+    EXECUTE 'CREATE POLICY session_revocation_parity_storage ON storage.objects AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (request_guard.session_access_allowed_v1()) WITH CHECK (request_guard.session_access_allowed_v1())';
   END IF;
   IF to_regclass('realtime.messages') IS NOT NULL THEN
     EXECUTE 'DROP POLICY IF EXISTS session_revocation_parity_realtime ON realtime.messages';
-    EXECUTE 'CREATE POLICY session_revocation_parity_realtime ON realtime.messages AS RESTRICTIVE FOR ALL TO authenticated USING (request_guard.session_access_allowed_v1()) WITH CHECK (request_guard.session_access_allowed_v1())';
+    EXECUTE 'CREATE POLICY session_revocation_parity_realtime ON realtime.messages AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (request_guard.session_access_allowed_v1()) WITH CHECK (request_guard.session_access_allowed_v1())';
   END IF;
 END;
 $policies$;

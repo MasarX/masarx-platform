@@ -318,10 +318,11 @@
       "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
       "sha256": "60ba2d18f465eb0829aab00521759c729b4d5bf862a6b0127ce1fc5d47412053",
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
-=======
-      "file": "supabase/migrations/20261230101616_acc07_session_cursor_revoke_parity_v1.sql",
-      "sha256": "19fbccaee286ad7326a99750442944ced6ee4939a6f0b978672fe1b3f14279be",
-      "reason": "Policies on storage.objects and realtime.messages only, for authenticated. They apply the session expiry and revocation predicate without changing managed-schema grants or ownership."
+    },
+    {
+      "file": "supabase/migrations/20261230101906_acc07_session_cursor_revoke_parity_v1.sql",
+      "sha256": "9f41b4ab3f9aafda1719cae68526e44b1689629d9cd4cada4b08749993250a90",
+      "reason": "Policies on storage.objects and realtime.messages for authenticated and ui_rpc_executor, with the session expiry and revocation predicate. The migration adds only the predicate EXECUTE grant to ui_rpc_executor and changes no managed-schema ownership or table grants."
     }
   ]
 }
