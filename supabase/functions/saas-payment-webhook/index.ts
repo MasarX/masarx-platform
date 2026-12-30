@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { verifyWebhookSignature } from "./_shared/payment-adapter.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -60,7 +61,7 @@ function objectValue(value: unknown): JsonRecord | null {
   return value && typeof value === "object" ? (value as JsonRecord) : null;
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
   if (req.method !== "POST")
     return reply(405, { ok: false, error: { code: "method_not_allowed" } });
   const provider = (req.headers.get("x-payment-provider") || "")
@@ -164,4 +165,4 @@ Deno.serve(async (req: Request) => {
       error: { code },
     });
   }
-});
+}));
