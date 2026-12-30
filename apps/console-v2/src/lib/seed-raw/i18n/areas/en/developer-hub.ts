@@ -27,6 +27,12 @@ const messages = {
     webhooks: 'Webhook subscriptions',
     webhooksHint: 'Subscribe this tenant to delivery events without exposing signing secrets.',
     event: 'Event',
+    mappingProfile: 'Mapping profile',
+    noMappingProfiles: 'No mapping profiles available',
+    noMappingProfilesHint: 'Activate an approved Plugin Studio mapping before creating a subscription.',
+    eventShipmentCreated: 'Shipment created',
+    eventShipmentDelivered: 'Shipment delivered',
+    eventShipmentFailed: 'Shipment failed',
     subscriptionName: 'Subscription name',
     subscriptionNamePlaceholder: 'e.g. Operations events',
     vaultHint:

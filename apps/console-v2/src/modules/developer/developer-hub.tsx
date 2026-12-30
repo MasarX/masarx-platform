@@ -22,6 +22,7 @@ type Connection = {
 };
 
 type Plugin = { id: string; name?: string | null; plugin_kind?: string | null; status?: string | null };
+type MappingProfile = { id: string; mapping_key?: string | null; mapping_label?: string | null };
 
 const samplePath = '/api/v1/shipments';
 
@@ -51,20 +52,30 @@ export function DeveloperHubModule() {
   const canRead = useCapability(CAP.INTEGRATIONS_READ);
   const canConnections = useCapability(CAP.AUTOMATION_MARKETPLACE_MANAGE_CONNECTIONS);
   const canWebhooks = useCapability(CAP.WEBHOOKS_WRITE);
-  const connections = useCompleteResourceList<Connection>('integration_connections', undefined, {
+  const canMappings = useCapability(CAP.MAPPINGS_READ);
+  const tenantFilter = useMemo(
+    () => (tenantId ? { filter: { organization_id: tenantId } } : undefined),
+    [tenantId],
+  );
+  const connections = useCompleteResourceList<Connection>('integration_connections', tenantFilter, {
     enabled: canConnections,
   });
-  const plugins = useCompleteResourceList<Plugin>('integration_plugins', undefined, {
+  const plugins = useCompleteResourceList<Plugin>('integration_plugins', tenantFilter, {
     enabled: useCapability(CAP.INTEGRATION_PLUGINS_READ),
+  });
+  const mappingProfiles = useCompleteResourceList<MappingProfile>('mapping_config_directory', tenantFilter, {
+    enabled: canWebhooks && canMappings,
   });
   const upsertWebhook = useUpsertWebhookSource();
   const [sandbox, setSandbox] = useState(true);
   const [selectedConnection, setSelectedConnection] = useState('');
   const [eventName, setEventName] = useState('shipment.delivered');
   const [subscriptionName, setSubscriptionName] = useState('');
+  const [mappingConfigId, setMappingConfigId] = useState('');
   const [verified, setVerified] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const rows = connections.data?.rows ?? [];
+  const mappingRows = mappingProfiles.data?.rows ?? [];
   const selected = useMemo(
     () => rows.find((row) => row.id === selectedConnection) ?? rows[0],
     [rows, selectedConnection],
@@ -96,13 +107,15 @@ export function DeveloperHubModule() {
   function createSubscription(event: FormEvent) {
     event.preventDefault();
     const name = subscriptionName.trim() || eventName;
-    if (!tenantId || !name) return;
+    const selectedMappingConfigId = mappingConfigId || mappingRows[0]?.id;
+    if (!tenantId || !name || !selectedMappingConfigId) return;
     upsertWebhook.mutate(
       {
         organization_id: tenantId,
         source_identifier: `developer-${eventName.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
         name,
         provider_type: 'custom',
+        mapping_config_id: selectedMappingConfigId,
         enabled: true,
         hmac_enabled: false,
       },
@@ -233,14 +246,35 @@ export function DeveloperHubModule() {
           </div>
           {!canWebhooks ? (
             <StateView kind="denied" capability={CAP.WEBHOOKS_WRITE} />
+          ) : !canMappings ? (
+            <StateView kind="denied" capability={CAP.MAPPINGS_READ} />
+          ) : mappingRows.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={t('developerHub.noMappingProfiles')}
+              hint={t('developerHub.noMappingProfilesHint')}
+            />
           ) : (
             <form onSubmit={createSubscription} style={{ display: 'grid', gap: 8 }}>
               <label className="field">
                 <span className="field__label">{t('developerHub.event')}</span>
                 <select value={eventName} onChange={(event) => setEventName(event.target.value)}>
-                  <option value="shipment.created">shipment.created</option>
-                  <option value="shipment.delivered">shipment.delivered</option>
-                  <option value="shipment.failed">shipment.failed</option>
+                  <option value="shipment.created">{t('developerHub.eventShipmentCreated')}</option>
+                  <option value="shipment.delivered">{t('developerHub.eventShipmentDelivered')}</option>
+                  <option value="shipment.failed">{t('developerHub.eventShipmentFailed')}</option>
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">{t('developerHub.mappingProfile')}</span>
+                <select
+                  value={mappingConfigId || mappingRows[0]?.id || ''}
+                  onChange={(event) => setMappingConfigId(event.target.value)}
+                >
+                  {mappingRows.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.mapping_label ?? row.mapping_key ?? row.id}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="field">
