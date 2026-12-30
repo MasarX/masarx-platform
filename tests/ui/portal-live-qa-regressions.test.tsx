@@ -189,13 +189,15 @@ describe("P2-1: Portal header brand and title localize in Arabic RTL mode", () =
     };
 
     const { unmount } = render(
-      <NextIntlClientProvider locale="ar" messages={arMessages}>
-        <ToastHost>
-          <PortalFrame context={baseContext as never}>
-            <div>content</div>
-          </PortalFrame>
-        </ToastHost>
-      </NextIntlClientProvider>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NextIntlClientProvider locale="ar" messages={arMessages}>
+          <ToastHost>
+            <PortalFrame context={baseContext as never}>
+              <div>content</div>
+            </PortalFrame>
+          </ToastHost>
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
     );
     const signedOutHeader = screen.getByRole("banner");
     expect(signedOutHeader).toHaveTextContent("بوابة MasarX");
@@ -203,13 +205,15 @@ describe("P2-1: Portal header brand and title localize in Arabic RTL mode", () =
     unmount();
 
     render(
-      <NextIntlClientProvider locale="ar" messages={arMessages}>
-        <ToastHost>
-          <PortalFrame context={{ ...baseContext, hasSession: true } as never}>
-            <div>content</div>
-          </PortalFrame>
-        </ToastHost>
-      </NextIntlClientProvider>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NextIntlClientProvider locale="ar" messages={arMessages}>
+          <ToastHost>
+            <PortalFrame context={{ ...baseContext, hasSession: true } as never}>
+              <div>content</div>
+            </PortalFrame>
+          </ToastHost>
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
     );
     const signedInHeader = screen.getByTestId("portal-app-shell-toolbar");
     expect(signedInHeader).toHaveTextContent("بوابة MasarX");

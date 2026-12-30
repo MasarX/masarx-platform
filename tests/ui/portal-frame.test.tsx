@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UiNavigationSection, UiReadRegistry } from "@masarx/api";
 import ar from "../../apps/portal/messages/areas/ar/frame.json";
 import en from "../../apps/portal/messages/areas/en/frame.json";
@@ -22,6 +23,7 @@ const sections: UiNavigationSection[] = [
 ];
 const props: FrameProps = {
   appName: "Portal",
+  locale: "en",
   basePath: "",
   sections,
   capabilities: ["shipments.read"],
@@ -40,12 +42,16 @@ const props: FrameProps = {
   children: <h1>Track</h1>,
 };
 
-const show = (node: React.ReactNode, locale: "en" | "ar" = "en") =>
-  render(
-    <NextIntlClientProvider locale={locale} messages={{ portal: { frame: locale === "ar" ? ar : en } }}>
-      <ToastHost>{node}</ToastHost>
-    </NextIntlClientProvider>
+const show = (node: React.ReactNode, locale: "en" | "ar" = "en") => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <NextIntlClientProvider locale={locale} messages={{ portal: { frame: locale === "ar" ? ar : en } }}>
+        <ToastHost>{node}</ToastHost>
+      </NextIntlClientProvider>
+    </QueryClientProvider>
   );
+};
 
 beforeEach(() => {
   window.localStorage.clear();
