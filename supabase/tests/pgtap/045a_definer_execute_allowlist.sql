@@ -32,6 +32,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.saas_set_cancellation_v1(boolean,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_set_plan_state_v1(uuid,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.acknowledge_ops_alert_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
+  ('api.acknowledge_upgrade_notice_v1(jsonb)', '{authenticated}', 'reviewed: capability-gated acknowledgement for the caller''s scoped upgrade notice', 'postgres'),
   ('api.add_support_tag_v1(jsonb)', '{authenticated}', 'reviewed: Console V2 tag editor via apps/console-v2/src/modules/support/cases.tsx (support.write)', 'unverified'),
   ('api.adjust_api_gateway_rate_limit_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.apply_settlement_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
@@ -141,6 +142,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.reactivate_user_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.read_fieldops_break_v1(uuid)', '{authenticated}', 'tasks.complete and the caller''s own driver shift', 'postgres'),
   ('api.read_fieldops_inbox_v1()', '{authenticated}', 'tasks.complete; reads only the caller''s own inbox', 'postgres'),
+  ('api.read_upgrade_notice_dashboard_v1(jsonb)', '{authenticated}', 'reviewed: scoped upgrade notices and remediation state for the caller', 'postgres'),
   ('api.recipient_create_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.recipient_delete_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.recipient_update_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
@@ -541,6 +543,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.list_lookup_values_catalog_json_v1(boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.list_lookup_values_catalog_v1(boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.list_lookup_values_v1(text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.read_upgrade_notice_dashboard_v1(integer)', '{authenticated}', 'reviewed: returns only the caller''s scoped upgrade notices and remediation state', 'postgres'),
+  ('public.acknowledge_upgrade_notice_v1(jsonb)', '{authenticated}', 'reviewed: capability-gated acknowledgement for the caller''s scoped upgrade notice', 'postgres'),
   ('public.list_upgrade_notices_v1(integer)', '{authenticated}', 'reviewed: caller checks user_has_capability_v1(workflow_runs.read) and user_has_resource_capability_v1(label_template_validation, read) with tenant/client/sender RLS scope', 'postgres'),
   ('public.list_usage_events_v1(uuid, text, timestamp with time zone, timestamp with time zone, integer, integer)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.log_decision(uuid,text,text,uuid,text,text,text,uuid,jsonb,text,uuid)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
@@ -1193,7 +1197,11 @@ SELECT set_eq(
      'public.marketplace_private_pool_contains_v1(jsonb,uuid)',
      'public.marketplace_profile_network_visible_v1(text,text)',
      'public.resolve_webhook_ingest_policy(uuid)',
-     'public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)'
+     'public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)',
+     'public.read_upgrade_notice_dashboard_v1(integer)',
+     'public.acknowledge_upgrade_notice_v1(jsonb)',
+     'api.read_upgrade_notice_dashboard_v1(jsonb)',
+     'api.acknowledge_upgrade_notice_v1(jsonb)'
    )
       AND has_function_privilege(caller.role_name, to_regprocedure(entry.signature), 'EXECUTE')$$,
   $$VALUES
@@ -1208,8 +1216,12 @@ SELECT set_eq(
     ('public.marketplace_private_pool_contains_v1(jsonb,uuid)', 'authenticated'),
     ('public.marketplace_profile_network_visible_v1(text,text)', 'authenticated'),
     ('public.resolve_webhook_ingest_policy(uuid)', 'authenticated'),
-    ('public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)', 'authenticated')$$,
-  'verified direct callers retain only their exact supported roles'
+    ('public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)', 'authenticated'),
+    ('public.read_upgrade_notice_dashboard_v1(integer)', 'authenticated'),
+    ('public.acknowledge_upgrade_notice_v1(jsonb)', 'authenticated'),
+    ('api.read_upgrade_notice_dashboard_v1(jsonb)', 'authenticated'),
+    ('api.acknowledge_upgrade_notice_v1(jsonb)', 'authenticated')$$,
+  'verified direct callers and upgrade notice functions retain only their exact supported roles'
 );
 
 -- Extension members are out of scope and are reviewed with their extensions.
