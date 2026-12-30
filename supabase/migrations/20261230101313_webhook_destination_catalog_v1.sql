@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS public.webhook_event_schema_catalog (
 );
 CREATE INDEX IF NOT EXISTS webhook_event_schema_catalog_search_idx
   ON public.webhook_event_schema_catalog
-  USING GIN (to_tsvector('simple', concat_ws(' ', event_key, title_en, title_ar, description_en, description_ar)));
+  USING GIN (to_tsvector('simple', COALESCE(event_key, '') || ' ' || COALESCE(title_en, '') || ' ' || COALESCE(title_ar, '') || ' ' || COALESCE(description_en, '') || ' ' || COALESCE(description_ar, '')));
 CREATE INDEX IF NOT EXISTS webhook_event_schema_catalog_active_idx
   ON public.webhook_event_schema_catalog (event_key, version DESC) WHERE is_active;
 
