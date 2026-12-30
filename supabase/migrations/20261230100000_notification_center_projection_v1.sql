@@ -29,11 +29,11 @@ ALTER TABLE public.notification_read_all ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.notification_reads, public.notification_read_all FROM PUBLIC, anon;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.notification_reads, public.notification_read_all TO authenticated;
 CREATE POLICY notification_reads_own_row ON public.notification_reads
-  FOR ALL TO authenticated
+  FOR ALL TO authenticated, ui_rpc_executor
   USING (user_id = auth.uid() AND organization_id = public.current_user_org_id())
   WITH CHECK (user_id = auth.uid() AND organization_id = public.current_user_org_id());
 CREATE POLICY notification_read_all_own_row ON public.notification_read_all
-  FOR ALL TO authenticated
+  FOR ALL TO authenticated, ui_rpc_executor
   USING (user_id = auth.uid() AND organization_id = public.current_user_org_id())
   WITH CHECK (user_id = auth.uid() AND organization_id = public.current_user_org_id());
 
