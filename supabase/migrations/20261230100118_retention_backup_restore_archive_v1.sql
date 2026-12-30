@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS public.retention_restore_replays (
   erasure_id UUID NOT NULL REFERENCES public.retention_erasure_replay(id) ON DELETE RESTRICT,
   relation_name TEXT NOT NULL,
   record_id UUID NOT NULL,
-  rows_deleted INTEGER NOT NULL CHECK (rows_deleted BETWEEN 0 AND 1),
+  rows_deleted INTEGER NOT NULL CHECK (rows_deleted >= 0),
   replayed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (restore_id, erasure_id)
 );
@@ -229,7 +229,7 @@ BEGIN
       restore_id, erasure_id, relation_name, record_id, rows_deleted, replayed_at
     ) VALUES (
       p_restore_id, v_event.id, v_event.relation_name, v_event.record_id,
-      LEAST(COALESCE(v_row_deleted, 0), 1), COALESCE(p_now, now())
+      COALESCE(v_row_deleted, 0), COALESCE(p_now, now())
     );
     UPDATE public.retention_erasure_replay SET replayed_at = COALESCE(p_now, now()) WHERE id = v_event.id;
   END LOOP;
