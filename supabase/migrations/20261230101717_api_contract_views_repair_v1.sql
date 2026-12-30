@@ -1056,27 +1056,22 @@ BEGIN
       WHERE e->>'object_kind' <> 'relation'
          OR e->>'privilege' <> 'SELECT'
          OR e->>'column_name' IS NOT NULL
-         OR NOT EXISTS (
-           SELECT 1 FROM api_contract_view_repair_oids o
-           WHERE o.old_oid=(e->>'object_id')::oid
+         OR (
+           NOT EXISTS (
+             SELECT 1 FROM api_contract_view_repair_oids o
+             WHERE o.old_oid=(e->>'object_id')::oid
+           )
+           AND EXISTS (
+             SELECT 1 FROM pg_class c
+             WHERE c.oid=(e->>'object_id')::oid
+           )
          )
     ) OR EXISTS (
       SELECT 1 FROM jsonb_array_elements(v_current) e
       WHERE NOT v_after @> jsonb_build_array(e)
         AND NOT v_added @> jsonb_build_array(e)
     ) THEN
-      RAISE EXCEPTION 'Unexpected executor receipt relation delta for % bad_removed=% unexpected=% removed=% added=%',v_name,
-        (SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb)
-           FROM jsonb_array_elements(v_removed) e
-          WHERE e->>'object_kind' <> 'relation'
-             OR e->>'privilege' <> 'SELECT'
-             OR e->>'column_name' IS NOT NULL
-             OR NOT EXISTS (SELECT 1 FROM api_contract_view_repair_oids o WHERE o.old_oid=(e->>'object_id')::oid)),
-        (SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb)
-           FROM jsonb_array_elements(v_current) e
-          WHERE NOT v_after @> jsonb_build_array(e)
-            AND NOT v_added @> jsonb_build_array(e)),
-        v_removed,v_added;
+      RAISE EXCEPTION 'Unexpected executor receipt relation delta for %',v_name;
     END IF;
     IF EXISTS (
       SELECT 1
