@@ -7,8 +7,42 @@ CREATE FUNCTION pg_temp.act_as(p_user uuid, p_role text DEFAULT 'authenticated')
     set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', p_role, 'aal', 'aal2')::text, true);
 $$;
 SELECT ok(NOT has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE'), r || ' has no direct access to ' || t)
-FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r,
-     unnest(ARRAY['public.platform_export_jobs', 'public.platform_export_job_tenants', 'public.platform_export_job_datasets', 'public.platform_export_job_events']) t;
+FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'ui_rpc_executor']) r,
+     unnest(ARRAY['public.platform_export_redaction_policies', 'public.platform_export_jobs', 'public.platform_export_job_tenants', 'public.platform_export_job_datasets', 'public.platform_export_job_events']) t;
+SELECT ok(
+  (SELECT count(*) = 5 FROM pg_policy WHERE polname IN (
+    'platform_export_policies_platform_read',
+    'platform_export_jobs_platform_read',
+    'platform_export_job_tenants_platform_read',
+    'platform_export_job_datasets_platform_read',
+    'platform_export_job_events_platform_read'
+  )) AND NOT EXISTS (
+    SELECT 1
+    FROM pg_policy p
+    WHERE p.polname IN (
+      'platform_export_policies_platform_read',
+      'platform_export_jobs_platform_read',
+      'platform_export_job_tenants_platform_read',
+      'platform_export_job_datasets_platform_read',
+      'platform_export_job_events_platform_read'
+    )
+    AND NOT (
+      'authenticated'::regrole::oid = ANY (p.polroles)
+      AND 'ui_rpc_executor'::regrole::oid = ANY (p.polroles)
+    )
+  ),
+  'export read policies include both authenticated and ui_rpc_executor'
+);
+SELECT ok(
+  (SELECT ARRAY[
+    'raw_input','normalized_line1','normalized_line2','line1','line2',
+    'district','city','province','postal_code','country','building_number','additional_directions',
+    'coordinates','latitude','longitude','lat','lng','lon'
+  ]::text[] <@ removed_fields
+   FROM public.platform_export_redaction_policies
+   WHERE policy_key = 'standard'),
+  'standard redaction policy covers address and derived coordinate fields'
+);
 SELECT ok(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND has_function_privilege('authenticated', p.oid, 'EXECUTE'), p.oid::regprocedure || ' is staff API only')
 FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace AND p.proname IN ('ui_platform_export_jobs_v1', 'platform_export_enqueue_v1', 'platform_export_cancel_v1', 'platform_export_download_v1');
 SELECT ok(NOT has_function_privilege('authenticated', p.oid, 'EXECUTE') AND has_function_privilege('service_role', p.oid, 'EXECUTE'), p.oid::regprocedure || ' is worker API only')
@@ -16,7 +50,8 @@ FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace AND p.proname IN ('pla
 CREATE FUNCTION pg_temp.test_cross_tenant_export() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
   home uuid := gen_random_uuid(); target uuid := gen_random_uuid(); outsider uuid := gen_random_uuid();
-  staff uuid := gen_random_uuid(); admin uuid := gen_random_uuid(); job uuid; result jsonb;
+  staff uuid := gen_random_uuid(); admin uuid := gen_random_uuid(); target_client uuid := gen_random_uuid(); address uuid := gen_random_uuid();
+  job uuid; redaction_job uuid; result jsonb; redacted jsonb;
 BEGIN
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug) VALUES (home, 'Export Home', 'export-' || home), (target, 'Export Target', 'export-' || target), (outsider, 'Export Outsider', 'export-' || outsider);
@@ -26,6 +61,17 @@ BEGIN
     VALUES (staff, home, staff || '@example.test', 'Export Staff', 'ops_admin', 'active', 'platform'),
            (admin, target, admin || '@example.test', 'Export Admin', 'ops_admin', 'active', 'tenant')
     ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
+  INSERT INTO public.clients (id, organization_id, name, slug, status)
+    VALUES (target_client, target, 'Export Client', 'export-' || target_client, 'active');
+  INSERT INTO public.addresses (
+    id, organization_id, client_id, raw_input, normalized_line1, normalized_line2, line1, line2,
+    district, city, province, postal_code, country, building_number, additional_directions,
+    validation_status, coordinates
+  ) VALUES (
+    address, target, target_client, 'Synthetic raw address', 'Synthetic normalized line 1', 'Synthetic normalized line 2',
+    'Synthetic line 1', 'Synthetic line 2', 'Synthetic district', 'Riyadh', 'Riyadh', '12345', 'SA', '42',
+    'Synthetic directions', 'valid', ST_SetSRID(ST_MakePoint(46.6753, 24.7136), 4326)::geography
+  );
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT throws_like(format('SELECT api.platform_export_enqueue_v1(%L::jsonb)', jsonb_build_object('tenant_ids', jsonb_build_array(target), 'datasets', jsonb_build_array('users'), 'redaction_policy', 'standard', 'ticket_reference', 'T-1', 'reason', 'support')), 'platform_staff_required%', 'tenant users cannot enqueue a cross-tenant export');
@@ -38,6 +84,18 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_datasets WHERE job_id = job), 2, 'only selected datasets are attached');
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_events WHERE job_id = job AND event_type = 'requested'), 1, 'the request is audited once');
   RETURN NEXT is(jsonb_array_length(api.ui_platform_export_jobs_v1() -> 'jobs'), 1, 'staff can list their export jobs');
+  result := api.platform_export_enqueue_v1(jsonb_build_object('tenant_ids', jsonb_build_array(target), 'datasets', jsonb_build_array('addresses'), 'redaction_policy', 'standard', 'ticket_reference', 'T-43', 'reason', 'Redaction regression'));
+  redaction_job := (result ->> 'id')::uuid;
+  PERFORM pg_temp.act_as(staff, 'service_role');
+  PERFORM api.platform_export_claim_v1(redaction_job);
+  result := api.platform_export_read_page_v1(redaction_job, target, 'addresses');
+  redacted := result -> 'rows' -> 0;
+  RETURN NEXT ok(NOT (redacted ?| ARRAY[
+    'raw_input','normalized_line1','normalized_line2','line1','line2',
+    'district','city','province','postal_code','country','building_number','additional_directions',
+    'coordinates','latitude','longitude','lat','lng','lon'
+  ]), 'address exports remove address and derived coordinate keys');
+  PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format('SELECT api.platform_export_enqueue_v1(%L::jsonb)', jsonb_build_object('tenant_ids', jsonb_build_array(gen_random_uuid()), 'datasets', jsonb_build_array('users'), 'redaction_policy', 'standard', 'ticket_reference', 'T-2', 'reason', 'x')), 'tenant_selection_out_of_scope%', 'unknown tenant ids are refused');
   result := api.platform_export_cancel_v1(jsonb_build_object('job_id', job, 'reason', 'No longer needed'));
   RETURN NEXT is(result ->> 'status', 'cancelled', 'staff can cancel a queued job');

@@ -7,6 +7,21 @@ BEGIN
   END IF;
 END;
 $function$;
+CREATE OR REPLACE FUNCTION public.platform_export_redact_json_v1(p_value jsonb, p_removed_fields text[])
+RETURNS jsonb LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path TO pg_catalog, pg_temp AS $function$
+  SELECT CASE jsonb_typeof(p_value)
+    WHEN 'object' THEN COALESCE((
+      SELECT jsonb_object_agg(key, public.platform_export_redact_json_v1(value, p_removed_fields) ORDER BY key)
+      FROM jsonb_each(p_value)
+      WHERE key <> ALL (p_removed_fields)
+    ), '{}'::jsonb)
+    WHEN 'array' THEN COALESCE((
+      SELECT jsonb_agg(public.platform_export_redact_json_v1(value, p_removed_fields) ORDER BY ordinal)
+      FROM jsonb_array_elements(p_value) WITH ORDINALITY AS elements(value, ordinal)
+    ), '[]'::jsonb)
+    ELSE p_value
+  END;
+$function$;
 CREATE OR REPLACE FUNCTION public.platform_export_claim_v1(p_job_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_job public.platform_export_jobs;
@@ -43,7 +58,7 @@ BEGIN
     RAISE EXCEPTION 'export_scope_not_selected' USING ERRCODE = '42501';
   END IF;
   SELECT * INTO v_policy FROM public.platform_export_redaction_policies WHERE policy_key = v_job.redaction_policy AND active;
-  SELECT COALESCE(jsonb_agg(r.row_data - v_policy.removed_fields ORDER BY r.id), '[]'::jsonb), count(*), (array_agg(r.id ORDER BY r.id DESC))[1]
+  SELECT COALESCE(jsonb_agg(public.platform_export_redact_json_v1(r.row_data, v_policy.removed_fields) ORDER BY r.id), '[]'::jsonb), count(*), (array_agg(r.id ORDER BY r.id DESC))[1]
     INTO v_rows, v_count, v_last
     FROM public.tenant_export_rows_v1(p_organization_id, p_dataset, p_after, v_limit) r;
   RETURN jsonb_build_object('rows', v_rows, 'next', CASE WHEN v_count = v_limit THEN v_last END, 'tenant_id', p_organization_id, 'dataset', p_dataset);
@@ -88,7 +103,7 @@ END;
 $function$;
 CREATE FUNCTION api.platform_export_claim_v1(p_job_id uuid) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.platform_export_claim_v1(p_job_id); $$; CREATE FUNCTION api.platform_export_read_page_v1(p_job_id uuid, p_organization_id uuid, p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.platform_export_read_page_v1(p_job_id, p_organization_id, p_dataset, p_after, p_limit); $$;
 CREATE FUNCTION api.platform_export_complete_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.platform_export_complete_v1(p_args); $$; CREATE FUNCTION api.platform_export_fail_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.platform_export_fail_v1(p_args); $$;
-REVOKE ALL ON FUNCTION public.platform_export_assert_worker_v1(), public.platform_export_claim_v1(uuid), public.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), public.platform_export_complete_v1(jsonb), public.platform_export_fail_v1(jsonb), api.platform_export_claim_v1(uuid), api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), api.platform_export_complete_v1(jsonb), api.platform_export_fail_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role; GRANT EXECUTE ON FUNCTION public.platform_export_claim_v1(uuid), public.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), public.platform_export_complete_v1(jsonb), public.platform_export_fail_v1(jsonb), api.platform_export_claim_v1(uuid), api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), api.platform_export_complete_v1(jsonb), api.platform_export_fail_v1(jsonb) TO service_role;
+REVOKE ALL ON FUNCTION public.platform_export_assert_worker_v1(), public.platform_export_redact_json_v1(jsonb, text[]), public.platform_export_claim_v1(uuid), public.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), public.platform_export_complete_v1(jsonb), public.platform_export_fail_v1(jsonb), api.platform_export_claim_v1(uuid), api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), api.platform_export_complete_v1(jsonb), api.platform_export_fail_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role; GRANT EXECUTE ON FUNCTION public.platform_export_claim_v1(uuid), public.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), public.platform_export_complete_v1(jsonb), public.platform_export_fail_v1(jsonb), api.platform_export_claim_v1(uuid), api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer), api.platform_export_complete_v1(jsonb), api.platform_export_fail_v1(jsonb) TO service_role;
 DO $menu$
 DECLARE v_row record;
   v_item constant jsonb := '{"id":"platform-exports","key":"platform-exports","label":"Cross-tenant exports","label_ar":"تصدير متعدد المستأجرين","icon":"download","href":"/platform/exports","route":"/platform/exports","capability":"organizations.read","required_scope_type":"platform"}';

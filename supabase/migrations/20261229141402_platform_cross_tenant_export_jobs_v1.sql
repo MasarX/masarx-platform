@@ -8,8 +8,21 @@ CREATE TABLE public.platform_export_redaction_policies (
 );
 INSERT INTO public.platform_export_redaction_policies (policy_key, description, removed_fields)
 VALUES
-  ('standard', 'Remove direct contact and free-form address fields.', ARRAY['email','phone','phone_number','raw_input']),
-  ('strict', 'Standard redaction plus personal names.', ARRAY['email','phone','phone_number','raw_input','name','full_name','recipient_name'])
+  ('standard', 'Remove direct contact and free-form address fields.', ARRAY[
+    'email','phone','phone_number',
+    'raw_input','normalized_line1','normalized_line2','line1','line2',
+    'district','city','province','postal_code','country','building_number','additional_directions',
+    'address','address_line_1','address_line1','street','building','unit','short_national_address',
+    'coordinates','latitude','longitude','lat','lng','lon'
+  ]),
+  ('strict', 'Standard redaction plus personal names.', ARRAY[
+    'email','phone','phone_number',
+    'raw_input','normalized_line1','normalized_line2','line1','line2',
+    'district','city','province','postal_code','country','building_number','additional_directions',
+    'address','address_line_1','address_line1','street','building','unit','short_national_address',
+    'coordinates','latitude','longitude','lat','lng','lon',
+    'name','full_name','recipient_name'
+  ])
 ON CONFLICT (policy_key) DO NOTHING;
 CREATE TABLE public.platform_export_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -55,10 +68,10 @@ CREATE TABLE public.platform_export_job_events (
 CREATE INDEX platform_export_jobs_created_idx ON public.platform_export_jobs (created_at DESC); CREATE INDEX platform_export_jobs_status_idx ON public.platform_export_jobs (status, created_at DESC);
 CREATE INDEX platform_export_job_tenants_org_idx ON public.platform_export_job_tenants (organization_id, job_id); CREATE INDEX platform_export_job_events_job_idx ON public.platform_export_job_events (job_id, created_at DESC);
 ALTER TABLE public.platform_export_redaction_policies ENABLE ROW LEVEL SECURITY; ALTER TABLE public.platform_export_jobs ENABLE ROW LEVEL SECURITY; ALTER TABLE public.platform_export_job_tenants ENABLE ROW LEVEL SECURITY; ALTER TABLE public.platform_export_job_datasets ENABLE ROW LEVEL SECURITY; ALTER TABLE public.platform_export_job_events ENABLE ROW LEVEL SECURITY;
-CREATE POLICY platform_export_policies_platform_read ON public.platform_export_redaction_policies FOR SELECT TO authenticated USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read')); CREATE POLICY platform_export_jobs_platform_read ON public.platform_export_jobs FOR SELECT TO authenticated USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_job_tenants_platform_read ON public.platform_export_job_tenants FOR SELECT TO authenticated USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_job_datasets_platform_read ON public.platform_export_job_datasets FOR SELECT TO authenticated USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_job_events_platform_read ON public.platform_export_job_events FOR SELECT TO authenticated USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
+CREATE POLICY platform_export_policies_platform_read ON public.platform_export_redaction_policies FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read')); CREATE POLICY platform_export_jobs_platform_read ON public.platform_export_jobs FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
+CREATE POLICY platform_export_job_tenants_platform_read ON public.platform_export_job_tenants FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
+CREATE POLICY platform_export_job_datasets_platform_read ON public.platform_export_job_datasets FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
+CREATE POLICY platform_export_job_events_platform_read ON public.platform_export_job_events FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
 CREATE OR REPLACE FUNCTION public.platform_export_assert_staff_v1()
 RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 BEGIN
