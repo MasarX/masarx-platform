@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-const migration = fs.readFileSync("supabase/migrations/20261230101606_enterprise_scim_v1.sql", "utf8");
+const migration = fs.readFileSync("supabase/migrations/20261230102616_enterprise_scim_v1.sql", "utf8");
 const edge = fs.readFileSync("supabase/functions/scim/index.ts", "utf8");
 
 test("SCIM storage keeps bearer values hashed and tenant scoped", () => {
