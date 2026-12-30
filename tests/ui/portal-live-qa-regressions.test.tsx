@@ -25,6 +25,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createTranslator, NextIntlClientProvider } from "next-intl";
 import { createUiClient } from "@masarx/api";
+import { resolveTenantBranding } from "@masarx/config/tenant-branding";
 import { resolvePortalAppName } from "../../apps/portal/app/_frame/app-name";
 import { PortalFrame } from "../../apps/portal/app/_frame/portal-frame";
 import {
@@ -218,6 +219,90 @@ describe("P2-1: Portal header brand and title localize in Arabic RTL mode", () =
     const signedInHeader = screen.getByTestId("portal-app-shell-toolbar");
     expect(signedInHeader).toHaveTextContent("بوابة MasarX");
     expect(signedInHeader).not.toHaveTextContent(/\bPortal\b/);
+  });
+});
+
+describe("P2-1b: Portal tenant branding stays scoped across org switches and RTL", () => {
+  it("renders each organization mark and validated tokens after an Arabic org switch", async () => {
+    const messages = (await loadMessages("ar")) as Record<string, unknown>;
+    const t = createTranslator({ locale: "ar", messages: messages as never });
+    const brandingA = resolveTenantBranding({
+      organizationId: "org-a",
+      name: "A Logistics",
+      logoUrl: "https://cdn.example.test/a.svg",
+      primaryColor: "#123456",
+      accentColor: "#0f766e",
+      locale: "en",
+    });
+    const brandingB = resolveTenantBranding({
+      organizationId: "org-b",
+      name: "شركة باء",
+      logoUrl: "https://cdn.example.test/b.svg",
+      primaryColor: "#1d4ed8",
+      accentColor: "#ffffff",
+      locale: "ar",
+    });
+    const context = (branding: ReturnType<typeof resolveTenantBranding>) => ({
+      appKey: "portal" as const,
+      appBasePath: "",
+      appName: "Portal",
+      config: {
+        appName: "Portal",
+        supabaseUrl: "http://127.0.0.1:55421",
+        supabaseAnonKey: "synthetic-key",
+        authMethods: ["password"],
+        locale: "ar",
+      },
+      configError: null,
+      locale: "ar",
+      isRtl: true,
+      messages,
+      t,
+      me: {
+        user: { id: "user-1", email: "sender@example.test" },
+        org: { id: branding.organizationId, name: branding.orgName },
+        access_scope: { scope_type: "sender", scope_id: "sender-1", scope_label: "متجر باء" },
+        capabilities: ["shipments.read"],
+      },
+      navigation: { sections: [{ id: "home", label: "الرئيسية", items: [{ id: "portal-home", label: "الرئيسية", href: "/" }] }] },
+      contextError: null,
+      hasSession: true,
+      accessToken: null,
+      sessionUserId: "user-1",
+      safeBasePath: "",
+      scopeRequestHref: null,
+      scopeRequestId: null,
+      signOutHref: null,
+      signOutRequestId: null,
+      uiDefaults: {} as never,
+      landingHref: "/",
+      tenantBranding: branding,
+    });
+
+    const view = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NextIntlClientProvider locale="ar" messages={messages}>
+          <ToastHost><PortalFrame context={context(brandingA) as never}><div>content</div></PortalFrame></ToastHost>
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    const firstShell = screen.getByTestId("portal-app-shell-toolbar").parentElement!;
+    expect(firstShell).toHaveAttribute("data-tenant-branding", "org-a");
+    expect(firstShell).toHaveStyle({ "--action": brandingA.primaryColor });
+    expect(firstShell.querySelector(`img[src="${brandingA.logoUrl}"]`)).toBeInTheDocument();
+
+    view.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NextIntlClientProvider locale="ar" messages={messages}>
+          <ToastHost><PortalFrame context={context(brandingB) as never}><div>content</div></PortalFrame></ToastHost>
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    const switchedShell = screen.getByTestId("portal-app-shell-toolbar").parentElement!;
+    expect(switchedShell).toHaveAttribute("data-tenant-branding", "org-b");
+    expect(switchedShell).toHaveStyle({ "--action": brandingB.primaryColor });
+    expect(switchedShell.querySelector(`img[src="${brandingB.logoUrl}"]`)).toBeInTheDocument();
+    expect(switchedShell).toHaveTextContent("شركة باء");
   });
 });
 

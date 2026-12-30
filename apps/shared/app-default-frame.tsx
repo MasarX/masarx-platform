@@ -120,6 +120,7 @@ export const DefaultAppFrame: AppFrame = ({ context, children }) => {
   return (
     <AppShell
       appName={context.config.appName}
+      branding={context.tenantBranding}
       appKey={context.appKey}
       userId={sessionUserId}
       layout={context.uiDefaults.layout.mode}

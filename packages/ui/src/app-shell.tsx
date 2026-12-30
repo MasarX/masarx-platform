@@ -18,6 +18,7 @@ import {
 import { reportUiEvent } from "./reporting";
 import { clearFormDrafts } from "./use-form-draft";
 import { cn } from "./utils";
+import type { TenantBrandingConfig } from "@masarx/config/tenant-branding";
 
 const uiDefaults = getUiDefaults();
 
@@ -37,6 +38,7 @@ type AppShellProps = {
   layoutMaxWidth?: string;
   appKey?: string;
   userId?: string | null;
+  branding?: TenantBrandingConfig;
 };
 
 type AppShellLayoutProps = Omit<
@@ -105,6 +107,7 @@ function AppShellLayout({
   layout,
   layoutMaxWidth,
   appKey,
+  branding,
 }: AppShellLayoutProps) {
   const t = createUiTranslator("ui.appShell");
   const navT = createUiTranslator("ui.navigation");
@@ -139,6 +142,10 @@ function AppShellLayout({
   const layoutStyle = {
     "--ui-layout-max-width":
       activeLayout === "contained" ? layoutMaxWidth : "100%",
+    "--action": branding?.primaryColor,
+    "--action-ink": branding?.primaryInk,
+    "--accent": branding?.accentColor,
+    "--accent-ink": branding?.accentInk,
   } as React.CSSProperties;
   const navToggleLabel = sidebarCollapsed
     ? navT("expandLabel")
@@ -179,7 +186,7 @@ function AppShellLayout({
     sidebar
   ) : (
     <>
-      <div className="text-lg font-semibold">{appName}</div>
+      <div className="flex items-center gap-2 text-lg font-semibold"><ShellBrandMark branding={branding} />{appName}</div>
       <div className="mt-3 text-sm text-ui-muted">{t("sidebarHint")}</div>
     </>
   );
@@ -196,7 +203,7 @@ function AppShellLayout({
       <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <DrawerContent side="left" className="max-w-xs">
           <div className="flex items-center justify-between gap-3">
-            <div className="text-base font-semibold text-ui-ink">{appName}</div>
+            <div className="flex items-center gap-2 text-base font-semibold text-ui-ink"><ShellBrandMark branding={branding} />{appName}</div>
             <DrawerClose asChild>
               <button
                 type="button"
@@ -221,7 +228,7 @@ function AppShellLayout({
         )}
       >
         <div className="ui-chrome-surface flex items-center justify-between gap-3 rounded-lg px-3 py-1 lg:hidden">
-          <div className="text-sm font-semibold text-ui-ink">{appName}</div>
+          <div className="flex items-center gap-2 text-sm font-semibold text-ui-ink"><ShellBrandMark branding={branding} />{appName}</div>
           <button
             type="button"
             disabled={!clientHydrated}
@@ -256,7 +263,7 @@ function AppShellLayout({
                 id={`${testIdPrefix}-app-shell-name`}
                 className="text-sm font-semibold text-ui-ink"
               >
-                {appName}
+                <span className="flex items-center gap-2"><ShellBrandMark branding={branding} />{appName}</span>
               </div>
             </div>
             <div className="space-y-4 px-4 py-4">{sidebarContent}</div>
@@ -337,6 +344,7 @@ export function AppShell({
   layoutMaxWidth,
   appKey = "app",
   userId,
+  branding,
 }: AppShellProps) {
   const navigationDefaults = uiDefaults.navigation;
   const resolvedLayout = layout ?? uiDefaults.layout.mode;
@@ -373,7 +381,12 @@ export function AppShell({
         layout={resolvedLayout}
         layoutMaxWidth={resolvedLayoutMaxWidth}
         appKey={appKey}
+        branding={branding}
       />
     </NavigationStateProvider>
   );
+}
+
+function ShellBrandMark({ branding, size = 24 }: { branding?: TenantBrandingConfig; size?: number }) {
+  return branding?.logoUrl ? <img src={branding.logoUrl} alt="" width={size} height={size} className="shrink-0 rounded-[5px] object-contain" /> : <svg aria-hidden="true" viewBox="0 0 20 20" width={size} height={size} className="shrink-0"><rect width="20" height="20" rx="5.5" fill="var(--action, #2563eb)" /><path d="M5 14.5V6.5l5 5 5-5v8" fill="none" stroke="var(--action-ink, #fff)" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }

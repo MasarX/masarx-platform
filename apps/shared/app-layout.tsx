@@ -34,6 +34,7 @@ import { appFontClassName } from "./fonts";
 import { resolveSafeAppBasePath } from "../../packages/ui/src/url-guard";
 import { resolveAppBasePath } from "./app-base-path";
 import { pointAppHomeNavigationAt, resolveAppLandingHref } from "../../packages/ui/src/app-landing";
+import { DEFAULT_TENANT_BRANDING, resolveTenantBranding, type TenantBrandingConfig } from "@masarx/config/tenant-branding";
 
 export type AppKey = "console" | "portal";
 export type AppAuthMode = "required" | "optional";
@@ -96,6 +97,7 @@ export type AppViewContextWithConfig = AppContextWithConfig & {
   signOutRequestId: string | null;
   uiDefaults: ReturnType<typeof getUiDefaults>;
   landingHref: string | null;
+  tenantBranding: TenantBrandingConfig;
 };
 
 export type AppGate = React.ComponentType<React.ComponentProps<typeof AuthGate>>;
@@ -283,6 +285,7 @@ export async function createAppViewContext({
   let accessToken: string | null = null;
   let sessionUserId: string | null = null;
   let landingHref: string | null = null;
+  let tenantBranding = resolveTenantBranding(null, { ...DEFAULT_TENANT_BRANDING, orgName: baseContext.appName, locale: baseContext.locale });
 
   try {
     const { user, accessToken: verifiedAccessToken, error } =
@@ -315,6 +318,14 @@ export async function createAppViewContext({
         : await ui.context(appKey);
       me = context.me;
       navigation = localizeNavigation(normalizeNavigation(context.navigation), baseContext.locale);
+      const organizationId = me?.org?.id ?? null;
+      if (organizationId) {
+        const organization = await ui.getResource("organizations", organizationId).catch(() => null);
+        const record = organization && typeof organization === "object" && !Array.isArray(organization) ? organization as Record<string, unknown> : {};
+        const defaults = record.default_settings;
+        const branding = defaults && typeof defaults === "object" && !Array.isArray(defaults) ? (defaults as Record<string, unknown>).branding : undefined;
+        tenantBranding = resolveTenantBranding({ ...record, ...(branding && typeof branding === "object" && !Array.isArray(branding) ? branding : {}), organizationId, orgName: record.name ?? me?.org?.name }, { organizationId, orgName: me?.org?.name ?? baseContext.appName, locale: baseContext.locale });
+      }
       if (appKey === "portal" && me?.user?.user_type) {
         const dashboardConfig = await ui.dashboardConfig().catch(() => null);
         landingHref = resolveAppLandingHref(dashboardConfig, {
@@ -364,6 +375,7 @@ export async function createAppViewContext({
     signOutRequestId: signOutHref ? createServerRequestId() : null,
     uiDefaults,
     landingHref,
+    tenantBranding,
   };
 }
 

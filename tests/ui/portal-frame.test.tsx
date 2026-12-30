@@ -8,6 +8,7 @@ import en from "../../apps/portal/messages/areas/en/frame.json";
 import { Frame, type FrameProps } from "../../apps/portal/app/_frame/frame";
 import { PageError } from "../../apps/portal/app/_frame/page-error";
 import { ToastHost } from "../../packages/ui/src/use-toast";
+import { resolveTenantBranding } from "@masarx/config/tenant-branding";
 
 let mockRegistry: UiReadRegistry = { resources: [], scopes: null };
 const mockRefresh = jest.fn();
@@ -63,6 +64,22 @@ test("the menu marks the open page and leaves out pages the person cannot open",
   const menu = screen.getByTestId("navigation-list");
   expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Home", "Track"]);
   expect(within(menu).getByRole("link", { name: "Track" })).toHaveAttribute("aria-current", "page");
+});
+
+test("switching organizations replaces the Portal mark and validated color tokens", () => {
+  const orgA = resolveTenantBranding({ organizationId: "org-a", name: "A Logistics", logoUrl: "https://cdn.example.test/a.svg", primaryColor: "#123456", accentColor: "#0f766e" });
+  const orgB = resolveTenantBranding({ organizationId: "org-b", name: "B Express", logoUrl: "https://cdn.example.test/b.svg", primaryColor: "#1d4ed8", accentColor: "#ffffff", locale: "ar" });
+  const view = show(<Frame {...props} branding={orgA} />);
+  const shell = screen.getByTestId("portal-app-shell-toolbar").parentElement!;
+  expect(shell).toHaveAttribute("data-tenant-branding", "org-a");
+  expect(shell.querySelector("img")).toHaveAttribute("src", orgA.logoUrl);
+  expect(shell.style.getPropertyValue("--action")).toBe(orgA.primaryColor);
+  view.rerender(<NextIntlClientProvider locale="ar" messages={{ portal: { frame: ar } }}><QueryClientProvider client={new QueryClient()}><ToastHost><Frame {...props} organizationId="org-b" branding={orgB} /></ToastHost></QueryClientProvider></NextIntlClientProvider>);
+  const switchedShell = screen.getByTestId("portal-app-shell-toolbar").parentElement!;
+  expect(switchedShell).toHaveAttribute("data-tenant-branding", "org-b");
+  expect(switchedShell.querySelector("img")).toHaveAttribute("src", orgB.logoUrl);
+  expect(switchedShell.style.getPropertyValue("--action")).toBe(orgB.primaryColor);
+  expect(screen.getByTestId("portal-app-shell-toolbar")).toHaveTextContent("B Express");
 });
 
 test("the icon menu keeps the names for screen readers and is remembered per person", async () => {
