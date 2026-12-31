@@ -1006,6 +1006,7 @@ export function WebhookTesterModule() {
           eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
           titlePlain={t('routes.titles./integrations/webhook-tester')}
         />
+        <WebhookCatalogStatusCard />
         <StateView
           kind={pluginPermissionDenied ? 'denied' : 'error'}
           capability={pluginPermissionDenied ? CAP.INTEGRATION_PLUGINS_READ : undefined}
@@ -1027,6 +1028,7 @@ export function WebhookTesterModule() {
           eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
           titlePlain={t('routes.titles./integrations/webhook-tester')}
         />
+        <WebhookCatalogStatusCard />
         <StateView
           kind="empty"
           title={t('integrationsWebhookTester.webhookTesterModule.noWebhookTestPlugins')}
