@@ -119,7 +119,7 @@ BEGIN
       v_manifest := v_manifest || jsonb_build_object('chain_hash', v_chain_hash);
       v_signature := public.audit_export_signature_v1(v_manifest::text, v_chain_hash);
       v_manifest := v_manifest || jsonb_build_object('signature', v_signature,
-        'signature_algorithm', CASE WHEN NULLIF(current_setting('app.audit_export_signing_key', true), '') IS NULL THEN 'SHA-256-chain' ELSE 'HMAC-SHA256' END);
+        'signature_algorithm', 'HMAC-SHA256');
       UPDATE public.audit_export_jobs SET status = 'ready', row_count = v_rows, content = v_content, checksum_sha256 = v_checksum,
         manifest = v_manifest, completed_at = now(), error_code = NULL WHERE id = v_job.id;
       PERFORM public.audit_append_v1(v_job.organization_id, 'audit.export_completed', 'success', 'audit_export', v_job.id::text, NULL, NULL,
@@ -128,6 +128,7 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
       -- Never expose SQL details or poison the remaining queue. Stable codes are safe for clients and logs.
       v_error_code := CASE
+        WHEN SQLSTATE = 'PAX01' THEN 'signing_unavailable'
         WHEN SQLSTATE LIKE '22%' THEN 'invalid_filter'
         WHEN SQLSTATE = '54000' THEN 'export_row_limit'
         ELSE 'export_failed'

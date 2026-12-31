@@ -125,6 +125,7 @@ SELECT pg_temp.act((SELECT staff FROM fx));
 SELECT throws_ok($$SELECT public.ui_get_audit_export_v1((SELECT id FROM requested), (SELECT org_a FROM fx))$$, '22023', NULL,
   'even an authorized reader cannot retrieve another requester’s export');
 SELECT pg_temp.act(NULL, 'service_role');
+SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'audit_export_signing_key') IS NOT NULL;
 SELECT is(public.process_audit_export_jobs_v1(1), 1, 'the filtered export completes');
 SELECT pg_temp.act((SELECT admin_a FROM fx));
 SELECT is(public.ui_get_audit_export_v1((SELECT id FROM requested))->>'row_count', '4', 'the requester gets the four filtered events');

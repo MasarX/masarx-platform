@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(24);
+SELECT plan(30);
 SELECT has_table('public', 'audit_export_jobs', 'audit export jobs table exists');
 SELECT has_column('public', 'audit_export_jobs', 'filters_snapshot', 'jobs keep the exact filter snapshot');
 SELECT has_column('public', 'audit_export_jobs', 'manifest', 'jobs keep the signed manifest');
@@ -23,13 +23,30 @@ INSERT INTO public.organizations (id, name, slug)
   SELECT org_id, 'Audit export worker fixture', 'pgt-audit-export-' || org_id FROM export_fx;
 INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
   SELECT user_id, org_id, user_id || '@example.test', 'Audit export worker', 'ops_admin', 'active', 'tenant' FROM export_fx;
+SELECT throws_ok($$SELECT public.audit_export_signature_v1('fixture')$$, 'PAX01',
+  'Audit export signing unavailable', 'an absent key cannot fall back to a plain digest');
+-- A session setting must not substitute for the operator-controlled Vault secret.
+SELECT set_config('app.audit_export_signing_key', encode(extensions.gen_random_bytes(32), 'hex'), true) IS NOT NULL;
+INSERT INTO public.audit_export_jobs (organization_id, requested_by, format)
+  SELECT org_id, user_id, 'jsonl' FROM export_fx;
+SELECT is(public.process_audit_export_jobs_v1(1), 0, 'a missing signing key cannot produce a ready job');
+SELECT is(status, 'failed', 'unsigned export fails') FROM public.audit_export_jobs, export_fx WHERE organization_id = org_id;
+SELECT is(error_code, 'signing_unavailable', 'missing key returns only a safe code')
+  FROM public.audit_export_jobs, export_fx WHERE organization_id = org_id;
+SELECT ok(content IS NULL AND manifest IS NULL AND checksum_sha256 IS NULL, 'no unsigned artifact survives')
+  FROM public.audit_export_jobs, export_fx WHERE organization_id = org_id;
+
+CREATE TEMP TABLE signing_fx AS SELECT extensions.gen_random_bytes(32) AS key_bytes,
+  vault.create_secret(encode(extensions.gen_random_bytes(16), 'hex'), 'audit_export_signing_key') AS key_id;
+SELECT throws_ok($$SELECT public.audit_export_signature_v1('fixture')$$, 'PAX01',
+  'Audit export signing unavailable', 'a malformed Vault key cannot sign exports');
+SELECT vault.update_secret(key_id, encode(key_bytes, 'hex')) FROM signing_fx;
 INSERT INTO public.audit_export_jobs (id, organization_id, requested_by, format, filters_snapshot, created_at)
   SELECT malformed_id, org_id, user_id, 'jsonl', '[1]'::jsonb, now() - interval '1 minute' FROM export_fx
   UNION ALL
   SELECT valid_id, org_id, user_id, 'jsonl', '{}'::jsonb, now() FROM export_fx;
 SELECT ok(NOT has_function_privilege('authenticated', 'public.process_audit_export_jobs_v1(integer)', 'EXECUTE'),
   'a reader cannot process the queue');
-SELECT set_config('app.audit_export_signing_key', gen_random_uuid()::text, true) IS NOT NULL;
 SET LOCAL ROLE service_role;
 SELECT is(public.process_audit_export_jobs_v1(2), 1, 'one malformed job fails while the following job completes');
 RESET ROLE;
@@ -44,7 +61,7 @@ SELECT is(manifest->>'signature_algorithm', 'HMAC-SHA256', 'the configured signi
   FROM public.audit_export_jobs, export_fx WHERE id = valid_id;
 SELECT is(manifest->>'signature',
   encode(extensions.hmac(convert_to((manifest - 'signature' - 'signature_algorithm')::text || '|' ||
-    (manifest->>'chain_hash'), 'UTF8'), convert_to(current_setting('app.audit_export_signing_key'), 'UTF8'), 'sha256'), 'hex'),
+    (manifest->>'chain_hash'), 'UTF8'), (SELECT key_bytes FROM signing_fx), 'sha256'), 'hex'),
   'the signature can be checked after the chain advances') FROM public.audit_export_jobs, export_fx WHERE id = valid_id;
 INSERT INTO public.audit_events (organization_id, category, action, outcome, actor_type, resource_type, resource_label)
   SELECT org_id, 'fixture', 'fixture.csv', 'success', 'service', 'test', '=unsafe' FROM export_fx;

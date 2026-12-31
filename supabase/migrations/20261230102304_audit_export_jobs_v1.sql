@@ -43,15 +43,18 @@ CREATE FUNCTION public.audit_export_signature_v1(p_payload TEXT, p_chain_hash TE
 RETURNS TEXT LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_key TEXT := NULLIF(current_setting('app.audit_export_signing_key', true), '');
+  v_key TEXT;
 BEGIN
-  IF v_key IS NOT NULL THEN
-    RETURN encode(extensions.hmac(convert_to(p_payload || '|' || p_chain_hash, 'UTF8'), convert_to(v_key, 'UTF8'), 'sha256'), 'hex');
+  SELECT decrypted_secret INTO v_key FROM vault.decrypted_secrets WHERE name = 'audit_export_signing_key';
+  IF v_key IS NULL OR v_key !~ '^[0-9a-fA-F]{64}$' THEN
+    RAISE EXCEPTION 'Audit export signing unavailable' USING ERRCODE = 'PAX01';
   END IF;
-  RETURN encode(extensions.digest(convert_to(p_payload || '|' || p_chain_hash, 'UTF8'), 'sha256'), 'hex');
+  RETURN encode(extensions.hmac(convert_to(p_payload || '|' || p_chain_hash, 'UTF8'),
+    decode(v_key, 'hex'), 'sha256'), 'hex');
 END;
 $function$;
-COMMENT ON FUNCTION public.audit_export_signature_v1(TEXT, TEXT) IS 'Signs an export manifest with the runtime key, falling back to the audit chain digest when no key is configured.';
+COMMENT ON FUNCTION public.audit_export_signature_v1(TEXT, TEXT) IS
+  'HMAC-SHA256 requires a random 32-byte key stored as 64 hex digits in Vault under audit_export_signing_key.';
 REVOKE ALL ON FUNCTION public.audit_export_signature_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION public.audit_export_validate_filters_v1(p_filters JSONB DEFAULT '{}'::jsonb)
