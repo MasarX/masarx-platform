@@ -6,9 +6,9 @@ SELECT has_table('public', 'feature_flag_overrides', 'durable feature-flag overr
 SELECT has_table('public', 'feature_flag_override_audit', 'override audit rows exist');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.feature_flag_overrides'::regclass), 'override rows have RLS');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.feature_flag_override_audit'::regclass), 'override audit has RLS');
-SELECT ok(has_function('public', 'feature_flag_matches_v1', ARRAY['public.feature_flags', 'uuid', 'uuid', 'uuid', 'uuid']), 'resolver signature remains stable');
+SELECT has_function('public', 'feature_flag_matches_v1', ARRAY['public.feature_flags', 'uuid', 'uuid', 'uuid', 'uuid']::name[], 'resolver signature remains stable');
 SELECT is((SELECT ladder_rank FROM public.scope_type_registry WHERE scope_type = 'user'), 50, 'user is the highest ladder tier');
-SELECT ok(has_function('api', 'set_feature_flag_override_v1', ARRAY['jsonb']), 'browser API wrapper has the exact jsonb contract');
+SELECT has_function('api', 'set_feature_flag_override_v1', ARRAY['jsonb']::name[], 'browser API wrapper has the exact jsonb contract');
 
 DO $fixture$
 DECLARE
