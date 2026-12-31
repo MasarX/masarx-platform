@@ -137,6 +137,7 @@ const messages: CatalogShape<typeof English> = {
       signOutOthersFailed: 'تعذّر إنهاء جلساتك الأخرى. حاول مرة أخرى.',
     },
     notifs: {
+      markAllRead: 'تحديد الكل كمقروء',
       unpin: 'إلغاء التثبيت',
       pinOpen: 'تثبيت مفتوحًا',
       pin: 'تثبيت',
@@ -524,7 +525,6 @@ const messages: CatalogShape<typeof English> = {
       cycleAgg: 'تبديل: العدد ← المجموع ← المتوسط',
       groupActions: 'إجراءات المجموعة',
       defaultView: 'الافتراضي',
-      markAllRead: 'تحديد الكل كمقروء',
     },
   },
 };

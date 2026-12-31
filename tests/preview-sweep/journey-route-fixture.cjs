@@ -139,6 +139,10 @@ function createJourneyRouteFixture() {
     const { identity, mode } = entry;
     const hasCap = (cap) => identity.capabilities.includes(cap);
 
+    if (entry.rpcs && Object.hasOwn(entry.rpcs, rpc)) {
+      return reply(200, entry.rpcs[rpc](await readJsonBody(request), identity));
+    }
+
     switch (rpc) {
       case 'ui_me_v1':
         return reply(200, identity);
@@ -258,7 +262,7 @@ function createJourneyRouteFixture() {
       capabilities: [...required, ...optional],
     };
     const authorization = 'Bearer ' + authSession.access_token;
-    sessions.set(authorization, { session: authSession, identity, mode, listErrorResource });
+    sessions.set(authorization, { session: authSession, identity, mode, listErrorResource, rpcs: options.rpcs });
     return {
       session: authSession,
       dispose: () => sessions.delete(authorization),
@@ -276,9 +280,11 @@ async function startJourneyRouteFixture() {
       response.end();
     });
   });
-  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
+  await /** @type {Promise<void>} */ (new Promise((ready, reject) =>
+    server.once('error', reject).listen(ports.fixture, loopback, ready)));
   return {
     session,
+    /** @returns {Promise<void>} */
     close: () => {
       server.closeAllConnections();
       return new Promise((done, reject) => server.close((error) => (error ? reject(error) : done())));
