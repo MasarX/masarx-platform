@@ -72,6 +72,14 @@
     "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
   },
   {
+    "file": "20261230112612_system_work_runtime_controls_v1.sql",
+    "sha256": "c695a7edadcac599f22311fe79b273336c87763e5f3cc06523e74a30de851d6a",
+    "issue": 3001,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T04:58:14Z",
+    "reason": "Adds nullable canonical source bindings and a scoped uniqueness/check constraint for SystemWork projection rows. Existing rows remain valid and no rows are deleted."
+  },
+  {
     "file": "20261230101313_webhook_destination_catalog_v1.sql",
     "sha256": "e38f8bb3eda704e82da6245d989e2e1c143a126a3eadfdc6b63e422683c326ae",
     "issue": 3002,
