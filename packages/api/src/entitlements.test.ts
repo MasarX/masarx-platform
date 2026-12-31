@@ -6,6 +6,11 @@ import {
 } from "./entitlements";
 
 describe("resolveEntitlementState", () => {
+  const active = {
+    subscription_status: "active",
+    billing_status: "active",
+    usage: [],
+  };
   it.each([
     ["healthy", { subscription_status: "active" }],
     ["trial", { subscription_status: "trialing" }],
@@ -14,7 +19,7 @@ describe("resolveEntitlementState", () => {
     ["soft_limit", { usage: [{ within_plan: false, enforced: false }] }],
     ["hard_limit", { usage: [{ within_plan: false, enforced: true }] }],
   ] as const)("returns %s", (expected, input) =>
-    expect(resolveEntitlementState(input)).toBe(expected),
+    expect(resolveEntitlementState({ ...active, ...input })).toBe(expected),
   );
 
   it.each([
@@ -35,12 +40,27 @@ describe("resolveEntitlementState", () => {
     [undefined, "unknown"],
     [{ subscription_status: null }, "unknown"],
     [{ subscription_status: "canceled" }, "unknown"],
-    [
-      { subscription_status: "active", usage: [{ within_plan: true }] },
-      "unknown",
-    ],
+    [{ ...active, billing_status: undefined }, "unknown"],
+    [{ ...active, subscription_status: undefined }, "unknown"],
+    [{ ...active, usage: undefined }, "unknown"],
+    [{ ...active, usage: null }, "unknown"],
   ] as const)("resolves %j to fail-closed %s", (input, expected) => {
     expect(resolveEntitlementState(input)).toBe(expected);
+  });
+
+  it.each([
+    { within_plan: true },
+    { enforced: true },
+    { within_plan: "true", enforced: false },
+    { within_plan: true, enforced: null },
+    null,
+  ])("rejects malformed usage %j even on trial", (row) => {
+    const input = { ...active, billing_status: "trial", usage: [row] };
+    expect(
+      resolveEntitlementState(
+        input as unknown as Parameters<typeof resolveEntitlementState>[0],
+      ),
+    ).toBe("unknown");
   });
 
   it.each([undefined, null, "", "canceled", "UNKNOWN"] as const)(

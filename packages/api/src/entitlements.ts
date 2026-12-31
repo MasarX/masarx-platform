@@ -90,27 +90,21 @@ export function resolveEntitlementState(
   }
   const subscription = normalizeEntitlementStatus(input.subscription_status);
   const billing = normalizeEntitlementStatus(input.billing_status);
+  const usage = input.usage;
   if (
-    input.subscription_status !== undefined &&
-    input.subscription_status !== null &&
-    subscription === null
-  ) {
-    return "unknown";
-  }
-  if (
-    input.billing_status !== undefined &&
-    input.billing_status !== null &&
-    billing === null
-  ) {
-    return "unknown";
-  }
-  if (input.subscription_status === null || input.billing_status === null) {
-    return "unknown";
-  }
-
-  if (
-    (subscription !== null && !KNOWN_SUBSCRIPTION_STATUSES.has(subscription)) ||
-    (billing !== null && !KNOWN_BILLING_STATUSES.has(billing))
+    !subscription ||
+    !KNOWN_SUBSCRIPTION_STATUSES.has(subscription) ||
+    !billing ||
+    !KNOWN_BILLING_STATUSES.has(billing) ||
+    !Array.isArray(usage) ||
+    usage.some(
+      (item) =>
+        typeof item !== "object" ||
+        item === null ||
+        Array.isArray(item) ||
+        typeof item.within_plan !== "boolean" ||
+        typeof item.enforced !== "boolean",
+    )
   ) {
     return "unknown";
   }
@@ -118,29 +112,9 @@ export function resolveEntitlementState(
     return "suspended";
   if (subscription === "past_due") return "past_due";
   if (subscription === "trialing" || billing === "trial") return "trial";
-  if (
-    input.usage !== undefined &&
-    input.usage !== null &&
-    !Array.isArray(input.usage)
-  ) {
-    return "unknown";
-  }
-  const usage = input.usage ?? [];
-  if (
-    usage.some(
-      (item) =>
-        typeof item !== "object" ||
-        item === null ||
-        typeof item.within_plan !== "boolean" ||
-        typeof item.enforced !== "boolean",
-    )
-  ) {
-    return "unknown";
-  }
   if (usage.some((item) => !item.within_plan && item.enforced))
     return "hard_limit";
   if (usage.some((item) => !item.within_plan)) return "soft_limit";
-  if (subscription === null) return "unknown";
   return "healthy";
 }
 
