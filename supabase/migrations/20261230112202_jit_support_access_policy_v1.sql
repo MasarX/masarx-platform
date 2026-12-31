@@ -37,7 +37,7 @@ ON CONFLICT (category, version) DO NOTHING;
 SELECT public.upsert_settings_value_v1(
   'tenant_support_access_policy', 'global', NULL,
   '{"version":1,"max_minutes":240,"default_resource_scopes":["support.read"],"denied_resource_scopes":["tenant.export","tenant.closure","cross_tenant"]}'::jsonb,
-  'migration:20261229140202_jit_support_access_policy_v1.sql', 1,
+  'migration:20261230112202_jit_support_access_policy_v1.sql', 1,
   'Default JIT support access policy'
 );
 
