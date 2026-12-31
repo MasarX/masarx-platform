@@ -321,7 +321,7 @@
     },
     {
       "file": "supabase/migrations/20261231184618_retention_backup_restore_archive_v1.sql",
-      "sha256": "f2aa85e2210d29ee1a3c6646cc5f27bffaf9da70a761c281e9316c4001b5e9db",
+      "sha256": "ffb9cf42c496a25ba0e13baf635ed9505d13582b30cfa318dc7727974d5a21e7",
       "reason": "Archive expiry drops only catalog-screened detached regular tables in the literal archive schema using quoted identifiers. It has no dynamic grants and cannot target a managed schema."
     }
   ]

@@ -72,9 +72,9 @@ CREATE INDEX IF NOT EXISTS retention_erasure_replay_cutoff_idx
   ON public.retention_erasure_replay (erased_at)
   INCLUDE (id);
 
-SELECT public.enforce_service_only_rls_v1('public.retention_policy_rules');
-SELECT public.enforce_service_only_rls_v1('public.retention_legal_holds');
-SELECT public.enforce_service_only_rls_v1('public.retention_erasure_replay');
+SELECT public.enforce_service_only_rls_v1('public.retention_policy_rules'::regclass);
+SELECT public.enforce_service_only_rls_v1('public.retention_legal_holds'::regclass);
+SELECT public.enforce_service_only_rls_v1('public.retention_erasure_replay'::regclass);
 
 CREATE OR REPLACE FUNCTION public.validate_retention_policy_rule_v1()
 RETURNS trigger

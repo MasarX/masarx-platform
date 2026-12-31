@@ -51,10 +51,10 @@ CREATE TABLE IF NOT EXISTS public.retention_restore_replays (
 CREATE INDEX IF NOT EXISTS retention_restore_replays_record_idx
   ON public.retention_restore_replays (relation_name, record_id, replayed_at);
 
-SELECT public.enforce_service_only_rls_v1('public.retention_backup_expiry');
-SELECT public.enforce_service_only_rls_v1('public.retention_backup_inventory');
-SELECT public.enforce_service_only_rls_v1('public.retention_restore_sessions');
-SELECT public.enforce_service_only_rls_v1('public.retention_restore_replays');
+SELECT public.enforce_service_only_rls_v1('public.retention_backup_expiry'::regclass);
+SELECT public.enforce_service_only_rls_v1('public.retention_backup_inventory'::regclass);
+SELECT public.enforce_service_only_rls_v1('public.retention_restore_sessions'::regclass);
+SELECT public.enforce_service_only_rls_v1('public.retention_restore_replays'::regclass);
 
 CREATE OR REPLACE FUNCTION public.register_backup_expiry_v1(
   p_provider TEXT,
