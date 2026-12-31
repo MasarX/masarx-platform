@@ -116,7 +116,12 @@ function formatRevocation(row: UserSessionRow, t: Translate, fmtDateTime: (iso: 
   return line;
 }
 
-export function SessionsList({
+export function SessionsList(props: SessionsListProps) {
+  // A new target must never inherit another account's cursor or pending confirmation.
+  return <SessionRoster key={props.userId ?? 'all'} {...props} />;
+}
+
+function SessionRoster({
   userId,
   readCapability = 'users.read',
   writeCapability = 'users.manage',
@@ -131,12 +136,10 @@ export function SessionsList({
   const ownUserId = useIdentity().user?.id;
   const canRevoke = (row: UserSessionRow) => canManage || row.user_id === ownUserId;
 
-  // Fetch the full list and filter client-side when `userId` is set. The
-  // resource registry already gates the read on `users.read`, so when
-  // canRead=false we don't even mount the query — fail-closed, matches the
-  // backend posture for `revoke_session_v1`.
   const canQuery = canRead && (Boolean(userId) || canManage);
-  const list = useUserSessions(userId ?? null, 50, canQuery);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const list = useUserSessions(userId ?? null, 50, canQuery, cursors.at(-1));
+  const nextCursor = list.data?.next_cursor;
 
   const revoke = useRevokeSession();
   const revokeAll = useRevokeAllSessions();
@@ -144,6 +147,12 @@ export function SessionsList({
   const [revokeFormId, setRevokeFormId] = useState<string | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeAllFormOpen, setRevokeAllFormOpen] = useState(false);
+  const changePage = (page: string[]) => {
+    setRevokeFormId(null);
+    setRevokeAllFormOpen(false);
+    setRevokeReason('');
+    setCursors(page);
+  };
   const revokeReasonValid = revokeReason.trim().length > 0;
 
   const classes = ['sessions-list', className].filter(Boolean).join(' ');
@@ -223,8 +232,7 @@ export function SessionsList({
     try {
       await revokeAll.mutateAsync({ target_user_id: userId, reason: trimmedReason });
       pushToast(t('shell.sessions.revokeAllDone'), 'good');
-      setRevokeAllFormOpen(false);
-      setRevokeReason('');
+      changePage([]);
     } catch (e) {
       pushToast(fill(t('shell.sessions.revokeAllFailed'), { reason: (e as Error)?.message ?? t('shell.unknown') }), 'danger');
     }
@@ -240,7 +248,7 @@ export function SessionsList({
             label={t('shell.sessions.revokeAll')}
             kind="danger"
             size="sm"
-            onClick={() => { setRevokeAllFormOpen(true); setRevokeReason(''); }}
+            onClick={() => { setRevokeFormId(null); setRevokeAllFormOpen(true); setRevokeReason(''); }}
             disabled={revoke.isPending || revokeAll.isPending}
             ariaLabel={t('shell.sessions.revokeAllLabel')}
           />
@@ -403,11 +411,12 @@ export function SessionsList({
                       kind="danger"
                       size="sm"
                       onClick={() => {
+                        setRevokeAllFormOpen(false);
                         setRevokeFormId(row.id);
                         setRevokeReason('');
                       }}
                       ariaLabel={fill(t('shell.sessions.revokeLabel'), { id: row.id })}
-                      disabled={isPending || revoke.isPending}
+                      disabled={isPending || revoke.isPending || revokeAll.isPending}
                     />
                   ) : canRevoke(row) ? (
                     <Button
@@ -425,6 +434,16 @@ export function SessionsList({
           })}
         </ul>
       )}
+      {cursors.length || nextCursor ? (
+        <div className="row">
+          <Button label={t('shell.sessions.previous')} size="sm" kind="ghost"
+            disabled={!cursors.length || revoke.isPending || revokeAll.isPending}
+            onClick={() => changePage(cursors.slice(0, -1))} />
+          <Button label={t('shell.sessions.next')} size="sm" kind="ghost"
+            disabled={!nextCursor || revoke.isPending || revokeAll.isPending}
+            onClick={() => { if (nextCursor) changePage([...cursors, nextCursor]); }} />
+        </div>
+      ) : null}
     </section>
   );
 }

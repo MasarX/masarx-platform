@@ -211,6 +211,8 @@ const messages: CatalogShape<typeof English> = {
       reasonPlaceholder: 'فقدان الحاسوب، أو مغادرة المستخدم، أو مراجعة أمنية',
       reasonRequired: 'يجب إدخال سبب الإلغاء قبل إلغاء هذه الجلسة.',
       revokeLabel: 'إلغاء الجلسة {id}',
+      previous: 'الجلسات السابقة',
+      next: 'الجلسات التالية',
       revokeAll: 'إلغاء جميع الجلسات',
       revokeAllLabel: 'إلغاء جميع جلسات هذا المستخدم',
       revokeAllConfirm: 'تأكيد إلغاء الكل',

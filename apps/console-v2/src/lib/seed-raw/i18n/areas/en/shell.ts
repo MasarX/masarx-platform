@@ -212,6 +212,8 @@ const messages = {
       reasonPlaceholder: 'Lost laptop, user left, or security review',
       reasonRequired: 'Revocation reason is required before this session can be revoked.',
       revokeLabel: 'Revoke session {id}',
+      previous: 'Previous sessions',
+      next: 'Next sessions',
       revokeAll: 'Revoke all sessions',
       revokeAllLabel: 'Revoke all sessions for this user',
       revokeAllConfirm: 'Confirm revoke all',

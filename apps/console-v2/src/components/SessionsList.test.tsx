@@ -64,6 +64,23 @@ afterEach(() => {
 });
 
 describe('components/SessionsList — render contract', () => {
+  it('follows the server cursor and returns to the first page', async () => {
+    const user = userEvent.setup();
+    const list = mockSessionList().mockImplementation(async (_, __, cursor) => ({
+      rows: [DEFAULT_SESSION_ROWS[cursor ? 1 : 0]],
+      total: 2,
+      has_more: !cursor,
+      next_cursor: cursor ? null : 'page-2',
+    }));
+    renderWithProviders(<SessionsList />, { capabilities: ['users.read', 'users.manage'] });
+    await user.click(await screen.findByRole('button', { name: 'Next sessions' }));
+    expect(await screen.findByTestId(`sessions-list-item-${DEFAULT_SESSION_ROWS[1].id}`)).toBeVisible();
+    expect(list).toHaveBeenCalledWith(null, 50, 'page-2');
+    expect(screen.getByRole('button', { name: 'Next sessions' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Previous sessions' }));
+    expect(await screen.findByTestId(`sessions-list-item-${DEFAULT_SESSION_ROWS[0].id}`)).toBeVisible();
+  });
+
   it('mounts and renders rows for the supplied userId (own-sessions tab)', async () => {
     mockSessionList();
     renderWithProviders(<SessionsList userId={TEST_USER_ID} />, {

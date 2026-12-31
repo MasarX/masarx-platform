@@ -97,7 +97,7 @@
   },
   {
     "file": "20261230101906_acc07_session_cursor_revoke_parity_v1.sql",
-    "sha256": "9f41b4ab3f9aafda1719cae68526e44b1689629d9cd4cada4b08749993250a90",
+    "sha256": "08bc67500254783eeda9b75d08fb60c62de053391ea64b654fddccd7b7c5dc0a",
     "issue": 3005,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:33:20Z",
