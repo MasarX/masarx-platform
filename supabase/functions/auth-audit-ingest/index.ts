@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
+import { createEdgeResponseContext, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -32,50 +32,37 @@ const equalSecret = async (provided: string, expected: string): Promise<boolean>
   return mismatch === 0;
 };
 
-const response = (status: number, body: JsonRecord, correlationId: string, trace: ReturnType<typeof resolveTraceContext>) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "x-correlation-id": correlationId,
-      ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
-      ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
-    },
-  });
-
-Deno.serve(async (req: Request): Promise<Response> => {
-  const correlationId = resolveCorrelationId(req);
-  const trace = resolveTraceContext(req, correlationId);
-  if (req.method !== "POST") return response(405, { ok: false, error: { code: "method_not_allowed" } }, correlationId, trace);
+Deno.serve(withEdgeResponseContext(async (req: Request): Promise<Response> => {
+  const edge = createEdgeResponseContext(req);
+  if (req.method !== "POST") return edge.error(405, "method_not_allowed");
   const authorization = asText(req.headers.get("authorization"));
   const suppliedToken = authorization.replace(/^Bearer\s+/i, "").trim()
     || asText(req.headers.get("x-auth-audit-token"));
   if (!INGEST_TOKEN || !(await equalSecret(suppliedToken, INGEST_TOKEN))) {
-    return response(401, { ok: false, error: { code: "invalid_authorization" } }, correlationId, trace);
+    return edge.error(401, "invalid_authorization");
   }
   if (!SUPABASE_URL || !SERVICE_KEY) {
-    return response(503, { ok: false, error: { code: "server_misconfigured" } }, correlationId, trace);
+    return edge.error(503, "server_misconfigured");
   }
 
   let body: JsonRecord;
   try {
     body = asRecord((await parseRequestBody(req, { maxBytes: 128 * 1024 })).json);
   } catch (error) {
-    return response((error as { status?: number })?.status === 413 ? 413 : 400,
-      { ok: false, error: { code: (error as { status?: number })?.status === 413 ? "payload_too_large" : "invalid_json" } },
-      correlationId, trace);
+    return (error as { status?: number })?.status === 413
+      ? edge.error(413, "payload_too_large")
+      : edge.error(400, "invalid_json");
   }
 
   // Supabase Database Webhooks use record, while replay tools commonly pass the
   // row directly. GoTrue's payload remains the source of the normalized action.
   const row = asRecord(body.record ?? body.new ?? body);
   const payload = asRecord(row.payload);
-  const event = Object.keys(payload).length > 0
+  const event: JsonRecord = Object.keys(payload).length > 0
     ? { ...payload, auth_audit_id: asText(row.id) || undefined }
     : row;
   const action = asText(event.action ?? event.event ?? event.type);
-  if (!action) return response(422, { ok: false, error: { code: "auth_action_required" } }, correlationId, trace);
+  if (!action) return edge.error(422, "auth_action_required");
 
   const service = createClient(SUPABASE_URL, SERVICE_KEY, {
     db: { schema: "api" },
@@ -91,7 +78,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   });
   if (result.error) {
     const status = result.error.code === "42501" ? 409 : result.error.code === "22023" ? 422 : 503;
-    return response(status, { ok: false, error: { code: "auth_audit_not_recorded" } }, correlationId, trace);
+    return edge.error(status, "auth_audit_not_recorded");
   }
-  return response(200, { ok: true, audit_event_id: result.data ?? null, correlation_id: correlationId }, correlationId, trace);
-});
+  return edge.json(200, { ok: true, audit_event_id: result.data ?? null });
+}));
