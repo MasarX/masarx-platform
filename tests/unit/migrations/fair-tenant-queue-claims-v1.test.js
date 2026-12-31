@@ -3,28 +3,9 @@ const path = require('node:path');
 
 const migrationPath = path.join(
   process.cwd(),
-  'supabase/migrations/20261230150009_ops04_fair_tenant_queue_claims_v1.sql',
+  'supabase/migrations/20261230150018_ops04_fair_tenant_queue_claims_v1.sql',
 );
 const sql = fs.readFileSync(migrationPath, 'utf8').replace(/\r\n/g, '\n');
-
-function syntheticWeightedClaims({ tenants, rounds, budget = 100, concurrency = 1 }) {
-  const state = Object.fromEntries(tenants.map((tenant) => [tenant, { finish: 0, used: 0, active: 0, claims: 0 }]));
-  const pending = Object.fromEntries(tenants.map((tenant) => [tenant, true]));
-  const claimed = [];
-  for (let round = 0; round < rounds; round += 1) {
-    const eligible = tenants.filter((tenant) => pending[tenant] && state[tenant].used < budget && state[tenant].active < concurrency);
-    if (!eligible.length) break;
-    eligible.sort((left, right) => state[left].finish - state[right].finish || left.localeCompare(right));
-    const tenant = eligible[0];
-    state[tenant].finish += 1;
-    state[tenant].used += 1;
-    state[tenant].active += 1;
-    state[tenant].claims += 1;
-    claimed.push(tenant);
-    state[tenant].active = 0;
-  }
-  return { claimed, state };
-}
 
 describe('OPS-04 fair tenant queue claims migration', () => {
   test('defines all three queues, row-driven policy, and durable weighted state', () => {
@@ -37,11 +18,12 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).toContain('FOR UPDATE SKIP LOCKED');
   });
 
-  test('a bursting tenant cannot starve a smaller tenant under synthetic load', () => {
-    const result = syntheticWeightedClaims({ tenants: ['bursting', 'small'], rounds: 20 });
-    expect(result.state.bursting.claims).toBeGreaterThan(0);
-    expect(result.state.small.claims).toBeGreaterThan(0);
-    expect(result.claimed.slice(0, 6)).toEqual(['bursting', 'small', 'bursting', 'small', 'bursting', 'small']);
+  test('orders the migration after materialization and uses a consistent advisory lock', () => {
+    const name = path.basename(migrationPath, '.sql');
+    expect(name.slice(0, 14)).toBe('20261230150018');
+    for (const operation of ['lock', 'unlock']) {
+      expect(sql).toContain(`pg_advisory_${operation}(hashtext('${name}'))`);
+    }
   });
 
   test('policy and claim boundaries are fail-closed and idempotent', () => {
@@ -76,8 +58,9 @@ describe('OPS-04 fair tenant queue claims migration', () => {
   test('uses an additive tenant-scope path when PR #3029 is absent', () => {
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
     expect(sql).toContain('WITH candidates AS');
-    expect(sql).toContain('HAVING COUNT(DISTINCT organization_id) = 1');
-    expect(sql).toContain('authoritative organization remain NULL');
+    expect(sql).toContain("tgname = 'a000_materialize_organization_id'");
+    expect(sql).toContain('c.shipment_org = c.target_org');
+    expect(sql).toContain('public.mapping_studio_try_uuid_v1(c.context_org) = c.target_org');
     expect(sql).not.toContain('requires PR #3029 tenant materialization');
     expect(sql).not.toMatch(/DROP\s+(?:POLICY|TRIGGER)/i);
   });
@@ -96,7 +79,7 @@ describe('OPS-04 fair tenant queue claims migration', () => {
   });
 
   test('tabular candidate fixture preserves initial processing and recovers only safe leases', () => {
-    const now = Date.now();
+    const now = 1_800_000_000_000;
     const fixture = [
       { taskId: 'task-queued', resourceTaskId: 'task-queued', taskStatus: 'queued', runStatus: 'queued', lease: null },
       { taskId: 'task-initial', resourceTaskId: 'task-initial', taskStatus: 'open', runStatus: 'processing', lease: null },
@@ -139,5 +122,8 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.claim_next_tabular_import_task_v1(p_worker_id TEXT DEFAULT NULL)');
     expect(sql).toContain("claim_fair_tenant_queue_v1('outbound_calls', p_batch_size, NULL)");
     expect(sql).toContain("claim_fair_tenant_queue_v1('tabular_import', 1, p_worker_id)");
+    expect(sql).toContain('public.outbound_job_matches_organization_v1(oc.id, v_caller_org)');
+    expect(sql).toContain("t.resource_id = r.id");
+    expect(sql).toContain("'queue_key', t.queue_key, 'worker_id', r.queue_claimed_by");
   });
 });

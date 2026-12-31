@@ -5,7 +5,7 @@
 -- absent, backfilling resolvable rows, and rejecting rows without validated scope.
 
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230150009_ops04_fair_tenant_queue_claims_v1'));
+SELECT pg_advisory_lock(hashtext('20261230150018_ops04_fair_tenant_queue_claims_v1'));
 SET search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -25,39 +25,30 @@ ALTER TABLE public.tabular_import_runs
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
 
--- Backfill only unambiguous tenant relationships. Rows without a unique
--- authoritative organization remain NULL and are excluded by every claimant.
+-- With the materialization guard installed, unresolved history must stay
+-- untouched. On standalone replay require the same target, context and shipment.
 WITH candidates AS (
-  SELECT oc.id, p.organization_id
+  SELECT oc.id, oc.shipment_id, s.organization_id AS shipment_org,
+         NULLIF(btrim(oc.context->>'organization_id'), '') AS context_org,
+         COALESCE(o.id, p.organization_id, c.organization_id, r.organization_id) AS target_org
   FROM public.outbound_calls oc
-  JOIN public.providers p ON p.id = oc.target_id
-  WHERE oc.target_type = 'provider'
-  UNION ALL
-  SELECT oc.id, c.organization_id
-  FROM public.outbound_calls oc
-  JOIN public.clients c ON c.id = oc.target_id
-  WHERE oc.target_type = 'client'
-  UNION ALL
-  SELECT oc.id, r.organization_id
-  FROM public.outbound_calls oc
-  JOIN public.recipients r ON r.id = oc.target_id
-  WHERE oc.target_type = 'recipient'
-  UNION ALL
-  SELECT oc.id, s.organization_id
-  FROM public.outbound_calls oc
-  JOIN public.shipments s ON s.id = oc.shipment_id
-), resolved AS (
-  SELECT id, (array_agg(organization_id ORDER BY organization_id))[1] AS organization_id
-  FROM candidates
-  WHERE organization_id IS NOT NULL
-  GROUP BY id
-  HAVING COUNT(DISTINCT organization_id) = 1
+  LEFT JOIN public.organizations o ON oc.target_type = 'organization' AND o.id = oc.target_id
+  LEFT JOIN public.providers p ON oc.target_type = 'provider' AND p.id = oc.target_id
+  LEFT JOIN public.clients c ON oc.target_type = 'client' AND c.id = oc.target_id
+  LEFT JOIN public.recipients r ON oc.target_type = 'recipient' AND r.id = oc.target_id
+  LEFT JOIN public.shipments s ON s.id = oc.shipment_id
+  WHERE oc.organization_id IS NULL
+    AND NOT EXISTS (
+      SELECT FROM pg_trigger WHERE tgrelid = 'public.outbound_calls'::regclass
+        AND tgname = 'a000_materialize_organization_id'
+    )
 )
 UPDATE public.outbound_calls oc
-SET organization_id = resolved.organization_id
-FROM resolved
-WHERE oc.id = resolved.id
-  AND oc.organization_id IS NULL;
+SET organization_id = c.target_org
+FROM candidates c
+WHERE oc.id = c.id AND c.target_org IS NOT NULL
+  AND (c.shipment_id IS NULL OR c.shipment_org = c.target_org)
+  AND (c.context_org IS NULL OR public.mapping_studio_try_uuid_v1(c.context_org) = c.target_org);
 
 UPDATE public.webhook_inbox wi
 SET organization_id = ws.organization_id
@@ -107,8 +98,7 @@ ON CONFLICT (category, version) DO UPDATE SET
   schema = EXCLUDED.schema,
   description = EXCLUDED.description,
   examples = EXCLUDED.examples,
-  is_active = TRUE,
-  updated_at = now();
+  is_active = TRUE;
 
 WITH default_policy AS (
   SELECT '{"queues":{"outbound_calls":{"weight":1,"max_concurrency":4,"token_budget":{"tokens":100,"window_seconds":60}},"webhook_inbox":{"weight":1,"max_concurrency":4,"token_budget":{"tokens":100,"window_seconds":60}},"tabular_import":{"weight":1,"max_concurrency":1,"token_budget":{"tokens":20,"window_seconds":60}}}}'::jsonb AS value
@@ -132,7 +122,7 @@ INSERT INTO public.settings (
 )
 SELECT 'async_queue_fairness_policy', 'global', NULL, id, value, now()
 FROM inserted
-ON CONFLICT (category, scope_type, scope_id) DO NOTHING;
+ON CONFLICT (category, scope_type, scope_hash) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS public.async_queue_fairness_state (
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
@@ -258,6 +248,9 @@ BEGIN
         AND q.renderer_credential_ref IS NULL
         AND EXISTS (
           SELECT 1 FROM (
+            SELECT o.id AS organization_id FROM public.organizations o
+             WHERE q.target_type = 'organization' AND o.id = q.target_id
+            UNION ALL
             SELECT p.organization_id FROM public.providers p
              WHERE q.target_type = 'provider' AND p.id = q.target_id
             UNION ALL
@@ -333,6 +326,9 @@ DECLARE
   v_payload JSONB;
   v_claimed BOOLEAN;
   v_placeholder_id UUID;
+  v_scope_to_caller BOOLEAN := current_setting('role', TRUE) = 'authenticated'
+    AND NOT COALESCE(public.is_platform_user(), FALSE);
+  v_caller_org UUID := CASE WHEN v_scope_to_caller THEN public.current_user_org_id() END;
   v_import_task_id UUID;
   v_import_run_id UUID;
   v_import_transition JSONB;
@@ -359,7 +355,7 @@ BEGIN
     END IF;
     SELECT r.organization_id INTO v_target_org
       FROM public.tabular_import_runs r
-      JOIN public.tasks t ON t.id = r.task_id
+      JOIN public.tasks t ON t.id = r.task_id AND t.resource_id = r.id
      WHERE r.id = v_target_run_id
        AND r.task_id = t.id
        AND r.organization_id = t.organization_id
@@ -379,10 +375,16 @@ BEGIN
   END IF;
 
   IF p_queue_name = 'outbound_calls' THEN
+    PERFORM public.resolve_edge_dispatch_enabled_v1();
+    IF v_scope_to_caller AND v_caller_org IS NULL THEN RETURN; END IF;
+    v_target_org := v_caller_org;
     FOR v_placeholder_id IN
       SELECT q.id FROM public.outbound_calls q
        WHERE q.status = 'pending' AND q.scheduled_at <= now()
          AND q.renderer_credential_ref IS NULL
+         AND q.organization_id IS NOT NULL
+         AND (q.lease_expires_at IS NULL OR q.lease_expires_at <= now())
+         AND (NOT v_scope_to_caller OR public.outbound_job_matches_organization_v1(q.id, v_caller_org))
          AND public.outbound_placeholder_url_v1(q.url)
          AND NOT COALESCE(q.context ? 'async_request_id', FALSE)
        ORDER BY q.priority DESC, q.scheduled_at, q.id
@@ -448,8 +450,12 @@ BEGIN
         SELECT oc.id FROM public.outbound_calls oc
          WHERE oc.organization_id = v_org AND oc.status = 'pending' AND oc.scheduled_at <= now()
            AND oc.renderer_credential_ref IS NULL
+           AND (NOT v_scope_to_caller OR public.outbound_job_matches_organization_v1(oc.id, v_caller_org))
            AND EXISTS (
              SELECT 1 FROM (
+               SELECT o.id AS organization_id FROM public.organizations o
+                WHERE oc.target_type = 'organization' AND o.id = oc.target_id
+               UNION ALL
                SELECT p.organization_id FROM public.providers p
                 WHERE oc.target_type = 'provider' AND p.id = oc.target_id
                UNION ALL
@@ -504,7 +510,7 @@ BEGIN
       SELECT r.id, t.id
         INTO v_import_run_id, v_import_task_id
         FROM public.tabular_import_runs r
-        JOIN public.tasks t ON t.id = r.task_id
+        JOIN public.tasks t ON t.id = r.task_id AND t.resource_id = r.id
         JOIN public.task_types tt ON tt.id = t.task_type_id
        WHERE r.organization_id = v_org AND t.organization_id = v_org
          AND tt.key = 'tabular_import.process' AND t.resource_type = 'tabular_import_run'
@@ -542,9 +548,10 @@ BEGIN
          WHERE r.id = v_import_run_id;
         SELECT jsonb_build_object('queue_name', p_queue_name, 'organization_id', r.organization_id,
                  'run_id', r.id, 'task_id', r.task_id, 'lease_token', r.queue_lease_token,
-                 'resource_key', r.resource_key, 'write_mode', r.write_mode, 'summary', r.summary)
+                 'resource_key', r.resource_key, 'write_mode', r.write_mode, 'summary', COALESCE(r.summary, '{}'::jsonb),
+                 'queue_key', t.queue_key, 'worker_id', r.queue_claimed_by)
           INTO v_payload
-          FROM public.tabular_import_runs r
+          FROM public.tabular_import_runs r JOIN public.tasks t ON t.id = r.task_id
          WHERE r.id = v_import_run_id;
         v_claimed := v_payload IS NOT NULL;
       ELSE
@@ -675,5 +682,5 @@ $function$;
 REVOKE ALL ON FUNCTION public.claim_next_webhook_inbox_v1(TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_next_webhook_inbox_v1(TEXT) TO service_role;
 
-SELECT pg_advisory_unlock(hashtext('20261230150009_ops04_fair_tenant_queue_claims_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230150018_ops04_fair_tenant_queue_claims_v1'));
 COMMIT;
