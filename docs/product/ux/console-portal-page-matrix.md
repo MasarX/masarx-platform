@@ -172,7 +172,6 @@ Sources:
 | What's new | `/releases` | loading, empty, error | Published versions and what changed, through `list_releases_v1`. The server shows only the areas clients and senders use, and leaves out changes behind a feature flag that is off for the reader. |
 | Mapping | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |
 | New mapping | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
-| Developer Hub | `/developer` | loading, empty, error, denied | Tenant-scoped API onboarding with sandbox/live cURL and TypeScript samples, approved Plugin Studio and OAuth marketplace links, and webhook subscription setup. |
 | Universal import | `/imports/new` | loading, error, denied, submitted, stale | Senders and client admins upload shipments: choose a file, fix rows, create, download failed rows. Staff import any allowed table with a matching step, saved profiles, and import reports. The run id stays in the address (`run`), so a reload returns to the same upload. |
 | Access: my access | `/access` | loading, empty, error, denied | What this person can do, in plain words with search. |
 | Access: who can do what | `/access-policy` | loading, empty, error, denied | Roles and permissions as a searchable table, with exceptions and the role of each account type. |

@@ -67,7 +67,6 @@ const TITLES: Record<string, string> = {
   "/integrations/mappings/new": "newConnection",
   "/observability/trace/*": "activity",
   "/commands": "actions",
-  "/developer": "developer",
 };
 
 const OPEN_TO_ALL = new Set(["/help"]);
