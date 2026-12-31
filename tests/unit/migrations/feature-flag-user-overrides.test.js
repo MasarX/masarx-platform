@@ -4,8 +4,8 @@ const { join } = require('node:path');
 const read = (name) => readFileSync(join(__dirname, '../../..', name), 'utf8');
 
 test('SYS-04 migrations keep durable override precedence, expiry and kill-switch guards together', () => {
-  const foundation = read('supabase/migrations/20261229140002_feature_flag_user_overrides_v1.sql');
-  const resolver = read('supabase/migrations/20261229140012_feature_flag_user_overrides_v1.sql');
+  const foundation = read('supabase/migrations/20261230112302_feature_flag_user_overrides_v1.sql');
+  const resolver = read('supabase/migrations/20261230112312_feature_flag_user_overrides_v1.sql');
   const followUp = read('supabase/migrations/20261230140002_feature_flag_override_api_tenant_guard_v1.sql');
   const api = read('apps/console-v2/src/lib/api.ts');
   const dataSource = read('apps/console-v2/src/lib/data-source.ts');
