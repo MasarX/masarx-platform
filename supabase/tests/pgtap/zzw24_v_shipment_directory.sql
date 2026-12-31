@@ -166,7 +166,7 @@ BEGIN
   )
   VALUES (
     v_shipment, v_org, v_client, 'shipping', 'W24DLX100024:1', 'CODE128',
-    'https://example.invalid/labels/w24.pdf', 1024
+    v_org || '/labels/w24.pdf', 1024
   )
   ON CONFLICT DO NOTHING;
 

@@ -85,7 +85,7 @@ BEGIN
     v_artifact,
     v_org,
     'vehicle-documents-test',
-    'vehicles/secondary-denied.pdf',
+    v_org || '/vehicles/secondary-denied.pdf',
     'application/pdf',
     1024,
     'fleetsecondarydeniedsha256',

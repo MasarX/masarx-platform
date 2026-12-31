@@ -82,7 +82,7 @@ INSERT INTO wrs_review SELECT 'mixed', t.task_id FROM create_task_system_v1(json
   'context', jsonb_build_object('organization_id', pg_temp.i('org_a')))) t;
 UPDATE wrs SET id = r.task_id FROM wrs_review r WHERE wrs.key = 'review_' || r.o;
 INSERT INTO shipment_boxes(id, shipment_id, organization_id, client_id, box_number, barcode) VALUES (pg_temp.i('box_b'), pg_temp.i('shipment_b'), pg_temp.i('org_b'), pg_temp.i('client_b'), 1, 'WRS-' || pg_temp.i('box_b') || ':1');
-INSERT INTO artifacts(id, organization_id, storage_bucket, storage_key) VALUES (pg_temp.i('file_b'), pg_temp.i('org_b'), 'artifacts', 'wrs/' || pg_temp.i('file_b'));
+INSERT INTO artifacts(id, organization_id, storage_bucket, storage_key) VALUES (pg_temp.i('file_b'), pg_temp.i('org_b'), 'artifacts', pg_temp.i('org_b') || '/wrs/' || pg_temp.i('file_b'));
 INSERT INTO shipment_actions(shipment_id, organization_id, client_id, action_type, action_category, canonical_status, "timestamp", action_data)
 VALUES (pg_temp.i('shipment_b'), pg_temp.i('org_b'), pg_temp.i('client_b'), 'status_update', 'operational', 'out_for_delivery', now(), jsonb_build_object('task_event_id', pg_temp.i('event_b')));
 -- What the driver of each tenant wrote about its stop.

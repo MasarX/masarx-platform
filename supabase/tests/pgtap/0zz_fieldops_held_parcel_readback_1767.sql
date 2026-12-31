@@ -129,10 +129,10 @@ BEGIN
   VALUES (other_org, first_box, foreign_driver, 'wet', 'open', now() + INTERVAL '5 seconds');
 
   INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
-  VALUES (org, 'fieldops-evidence', 'damage-hold/1767.jpg', driver, 'fieldops_mobile_v2',
+  VALUES (org, 'fieldops-evidence', org || '/damage-hold/1767.jpg', driver, 'fieldops_mobile_v2',
     jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'parcel_id', second_box, 'route_stop_id', stop));
   INSERT INTO storage.objects (bucket_id, name, owner)
-  VALUES ('fieldops-evidence', 'damage-hold/1767.jpg', driver);
+  VALUES ('fieldops-evidence', org || '/damage-hold/1767.jpg', driver);
 
   -- Submit a real damage hold on second_box as the assigned driver (with mixed case + padding).
   PERFORM set_config('request.jwt.claim.sub', driver::text, true);
@@ -143,7 +143,7 @@ BEGIN
 
   SET LOCAL ROLE authenticated;
   hold_write := api.submit_fieldops_damage_hold_v1(
-    second_box, ' Crushed ', 'Crushed corner', 'damage-hold/1767.jpg', gen_random_uuid()
+    second_box, ' Crushed ', 'Crushed corner', org || '/damage-hold/1767.jpg', gen_random_uuid()
   );
   hold_id := (hold_write->>'hold_id')::uuid;
 

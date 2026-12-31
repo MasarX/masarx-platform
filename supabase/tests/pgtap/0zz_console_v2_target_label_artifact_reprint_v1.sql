@@ -98,7 +98,7 @@ BEGIN
     'pgtap-target-artifact-source',
     'pgtap',
     '[]'::jsonb,
-    'labels/route-original.pdf'
+    v_org || '/labels/route-original.pdf'
   )
   ON CONFLICT DO NOTHING;
 
@@ -129,7 +129,7 @@ BEGIN
     'RTE-REPRINT',
     'CODE128',
     v_template,
-    'labels/route-original.pdf',
+    v_org || '/labels/route-original.pdf',
     128,
     now() - interval '55 minutes',
     1,
@@ -179,7 +179,7 @@ BEGIN
   PERFORM complete_label_job(
     v_reprint_job,
     'succeeded',
-    'labels/route-reprint.pdf',
+    v_org || '/labels/route-reprint.pdf',
     256,
     jsonb_build_object('barcode', 'RTE-REPRINT', 'renderer', 'pgtap'),
     NULL
@@ -200,7 +200,7 @@ BEGIN
       WHERE id = v_completed_artifact
         AND target_type = 'route_run'
         AND target_id = v_route
-        AND file_url = 'labels/route-reprint.pdf'
+        AND file_url = v_org || '/labels/route-reprint.pdf'
         AND metadata->>'reprint_reason' = v_reason
     ),
     'reprinted artifact keeps target lineage and reason metadata'
@@ -213,7 +213,7 @@ BEGIN
       WHERE id = v_reprint_job
         AND status = 'succeeded'
         AND label_id = v_completed_artifact
-        AND output_file_url = 'labels/route-reprint.pdf'
+        AND output_file_url = v_org || '/labels/route-reprint.pdf'
     ),
     'reprint job readback points to the completed target-neutral artifact'
   );

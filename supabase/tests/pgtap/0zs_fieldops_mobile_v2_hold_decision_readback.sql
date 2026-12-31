@@ -105,8 +105,8 @@ BEGIN
     id, organization_id, parcel_id, reported_by_user_id, severity_id, status, note, photo_storage_path
   )
   VALUES
-    (v_hold, v_org, v_ship, v_user, 'crushed', 'open', 'hold decision reinduct readback', 'hold/reinduct.jpg'),
-    (v_discard_hold, v_org, v_discard_ship, v_user, 'destroyed', 'open', 'hold decision discard readback', 'hold/discard.jpg');
+    (v_hold, v_org, v_ship, v_user, 'crushed', 'open', 'hold decision reinduct readback', v_org || '/hold/reinduct.jpg'),
+    (v_discard_hold, v_org, v_discard_ship, v_user, 'destroyed', 'open', 'hold decision discard readback', v_org || '/hold/discard.jpg');
 
   -- Hold decisions need hold.write and a hold on a route assigned to the
   -- caller. Parcels already on a route keep their stop.

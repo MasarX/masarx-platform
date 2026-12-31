@@ -95,9 +95,9 @@ BEGIN
   SELECT status,version INTO v_status,v_version FROM public.tasks WHERE id=v_source;
   SELECT count(*) INTO v_actions FROM public.shipment_actions WHERE shipment_id=v_shipment;
   INSERT INTO public.artifacts(id,organization_id,storage_bucket,storage_key,created_by_user_id) VALUES
-    (v_owned,v_org,'fieldops-evidence','f619/'||v_owned,v_driver),
-    (v_other_artifact,v_org,'fieldops-evidence','f619/'||v_other_artifact,v_other),
-    (v_foreign_artifact,v_other_org,'fieldops-evidence','f619/'||v_foreign_artifact,v_foreign);
+    (v_owned,v_org,'fieldops-evidence',v_org || '/f619/'||v_owned,v_driver),
+    (v_other_artifact,v_org,'fieldops-evidence',v_org || '/f619/'||v_other_artifact,v_other),
+    (v_foreign_artifact,v_other_org,'fieldops-evidence',v_other_org || '/f619/'||v_foreign_artifact,v_foreign);
 
   RETURN NEXT ok(
     public.is_active_lookup_value_v1('route_stop_incident_type','incident',TRUE)

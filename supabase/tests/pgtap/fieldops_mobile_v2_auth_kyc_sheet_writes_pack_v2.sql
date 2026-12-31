@@ -377,12 +377,12 @@ BEGIN
 
   INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
   VALUES
-    (v_org, 'fieldops-evidence', 'incidents/p1.jpg', v_driver, 'fieldops_mobile_v2',
+    (v_org, 'fieldops-evidence', v_org || '/incidents/p1.jpg', v_driver, 'fieldops_mobile_v2',
       jsonb_build_object('surface', 'mobile_v2_incident', 'artifact_kind', 'photo', 'route_stop_id', v_stop)),
-    (v_org, 'fieldops-evidence', 'dh/photo.jpg', v_driver, 'fieldops_mobile_v2',
+    (v_org, 'fieldops-evidence', v_org || '/dh/photo.jpg', v_driver, 'fieldops_mobile_v2',
       jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'route_stop_id', v_stop, 'parcel_id', v_parcel));
   INSERT INTO storage.objects (bucket_id, name, owner) VALUES
-    ('fieldops-evidence', 'incidents/p1.jpg', v_driver), ('fieldops-evidence', 'dh/photo.jpg', v_driver);
+    ('fieldops-evidence', v_org || '/incidents/p1.jpg', v_driver), ('fieldops-evidence', v_org || '/dh/photo.jpg', v_driver);
 
   INSERT INTO public.clients (id, organization_id, name, slug)
   VALUES
@@ -920,13 +920,13 @@ BEGIN
   ----------------------------------------------------------------------------
   -- 7) submit_fieldops_incident_v1
   ----------------------------------------------------------------------------
-  v_resp := public.submit_fieldops_incident_v1('collision', v_stop, 'high', 'Side impact at intersection', 'incidents/p1.jpg', v_k_incident);
+  v_resp := public.submit_fieldops_incident_v1('collision', v_stop, 'high', 'Side impact at intersection', v_org || '/incidents/p1.jpg', v_k_incident);
   RETURN NEXT ok(
     (v_resp->>'state') = 'high' AND (v_resp ? 'incident_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_incident_v1: happy path returns state=high'
   );
 
-  v_resp2 := public.submit_fieldops_incident_v1('collision', v_stop, 'high', 'Side impact at intersection', 'incidents/p1.jpg', v_k_incident);
+  v_resp2 := public.submit_fieldops_incident_v1('collision', v_stop, 'high', 'Side impact at intersection', v_org || '/incidents/p1.jpg', v_k_incident);
   RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_incident_v1: idempotent replay returns same decision_log_id'
@@ -1028,13 +1028,13 @@ BEGIN
   ----------------------------------------------------------------------------
   -- 10) submit_fieldops_damage_hold_v1
   ----------------------------------------------------------------------------
-  v_resp := public.submit_fieldops_damage_hold_v1(v_parcel, 'severe', 'Crushed packaging, contents shifted', 'dh/photo.jpg', v_k_damage);
+  v_resp := public.submit_fieldops_damage_hold_v1(v_parcel, 'severe', 'Crushed packaging, contents shifted', v_org || '/dh/photo.jpg', v_k_damage);
   RETURN NEXT ok(
     (v_resp->>'state') = 'open' AND (v_resp ? 'hold_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_damage_hold_v1: happy path returns state=open'
   );
 
-  v_resp2 := public.submit_fieldops_damage_hold_v1(v_parcel, 'severe', 'Crushed packaging, contents shifted', 'dh/photo.jpg', v_k_damage);
+  v_resp2 := public.submit_fieldops_damage_hold_v1(v_parcel, 'severe', 'Crushed packaging, contents shifted', v_org || '/dh/photo.jpg', v_k_damage);
   RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_damage_hold_v1: idempotent replay returns same decision_log_id'

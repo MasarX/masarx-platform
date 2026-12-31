@@ -206,7 +206,7 @@ BEGIN
       'SELECT public.complete_label_job(%L::uuid, %L, %L, %s, %L::jsonb, NULL)',
       v_job,
       'succeeded',
-      'labels/PGPLUGINBOX001-1.pdf',
+      v_org || '/labels/PGPLUGINBOX001-1.pdf',
       4096,
       jsonb_build_object('barcode', 'PGPLUGINBOX001:1', 'engine', 'pgtap')::text
     ),
@@ -245,7 +245,7 @@ BEGIN
     PERFORM public.complete_label_job(
       v_job_multi,
       'succeeded',
-      'labels/PGPLUGINBOXMUL001-1.pdf',
+      v_org || '/labels/PGPLUGINBOXMUL001-1.pdf',
       4096,
       jsonb_build_object('barcode', 'PGPLUGINBOXMUL001:1', 'engine', 'pgtap'),
       NULL

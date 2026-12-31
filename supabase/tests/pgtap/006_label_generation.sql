@@ -343,7 +343,7 @@ SELECT lives_ok(
     $$SELECT complete_label_job(
         (SELECT id FROM label_jobs WHERE shipment_id = 'eeee0000-0000-4000-8000-00000000aa05' LIMIT 1),
         'failed',
-        'labels/LBLTEST0001.pdf',
+        'aaaaaaaa-0000-4000-8000-00000000aa01'::uuid || '/labels/LBLTEST0001.pdf',
         2048,
         jsonb_build_object('engine', 'pgtap'), 'render_failure'
     );$$,
@@ -375,7 +375,7 @@ SELECT lives_ok(
     $$SELECT complete_label_job(
         (SELECT id FROM label_jobs WHERE shipment_id = 'eeee0000-0000-4000-8000-00000000aa05' LIMIT 1),
         'succeeded',
-        'labels/LBLTEST0001.pdf',
+        'aaaaaaaa-0000-4000-8000-00000000aa01'::uuid || '/labels/LBLTEST0001.pdf',
         4096,
         jsonb_build_object('engine', 'pgtap', 'attempts', 1),
         NULL
@@ -396,13 +396,13 @@ SELECT ok(
 
 SELECT is(
     (SELECT output_file_url FROM label_jobs WHERE shipment_id = 'eeee0000-0000-4000-8000-00000000aa05' LIMIT 1),
-    'labels/LBLTEST0001.pdf',
+    'aaaaaaaa-0000-4000-8000-00000000aa01'::uuid || '/labels/LBLTEST0001.pdf',
     'label job output_file_url stored'
 );
 
 SELECT is(
     (SELECT file_url FROM labels WHERE shipment_id = 'eeee0000-0000-4000-8000-00000000aa05' LIMIT 1),
-    'labels/LBLTEST0001.pdf',
+    'aaaaaaaa-0000-4000-8000-00000000aa01'::uuid || '/labels/LBLTEST0001.pdf',
     'labels table populated on success'
 );
 

@@ -564,27 +564,27 @@ BEGIN
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   )
   VALUES
-    (v_artifact_pod, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_pod::text || '.jpg',
+    (v_artifact_pod, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_pod::text || '.jpg',
      'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', v_stop::text)),
-    (v_artifact_pod_sig, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_pod_sig::text || '.png',
+    (v_artifact_pod_sig, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_pod_sig::text || '.png',
      'image/png', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', v_stop::text)),
-    (v_artifact_cod, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_cod::text || '.jpg',
+    (v_artifact_cod, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_cod::text || '.jpg',
      'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'cod_receipt', 'route_stop_id', v_stop_cod::text)),
-    (v_artifact_cod_sig, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_cod_sig::text || '.png',
+    (v_artifact_cod_sig, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_cod_sig::text || '.png',
      'image/png', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', v_stop_cod::text)),
-    (v_artifact_partial, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_partial::text || '.jpg',
+    (v_artifact_partial, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_partial::text || '.jpg',
      'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', v_stop_partial::text)),
-    (v_artifact_partial_sig, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_partial_sig::text || '.png',
+    (v_artifact_partial_sig, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_partial_sig::text || '.png',
      'image/png', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', v_stop_partial::text)),
-    (v_artifact_single, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_single::text || '.jpg',
+    (v_artifact_single, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_single::text || '.jpg',
      'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', v_stop_single::text)),
-    (v_artifact_single_sig, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_single_sig::text || '.png',
+    (v_artifact_single_sig, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_single_sig::text || '.png',
      'image/png', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', v_stop_single::text)),
-    (v_artifact_missing_photo, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_missing_photo::text || '.jpg',
+    (v_artifact_missing_photo, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_missing_photo::text || '.jpg',
      'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', v_stop_missing_artifact::text)),
-    (v_artifact_autosync, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_autosync::text || '.jpg',
+    (v_artifact_autosync, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_autosync::text || '.jpg',
      'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', v_stop_autosync::text)),
-    (v_artifact_autosync_sig, v_org, 'fieldops-pod', 'pgtap/' || v_artifact_autosync_sig::text || '.png',
+    (v_artifact_autosync_sig, v_org, 'fieldops-pod', v_org || '/pgtap/' || v_artifact_autosync_sig::text || '.png',
      'image/png', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', v_stop_autosync::text))
   ON CONFLICT DO NOTHING;
 
@@ -592,7 +592,7 @@ BEGIN
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   )
   VALUES (
-    v_artifact_foreign, v_other_org, 'fieldops-pod', 'pgtap/' || v_artifact_foreign::text || '.jpg',
+    v_artifact_foreign, v_other_org, 'fieldops-pod', v_other_org || '/pgtap/' || v_artifact_foreign::text || '.jpg',
     'image/jpeg', 128, NULL, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', v_stop_foreign_artifact::text)
   )
   ON CONFLICT DO NOTHING;
@@ -619,7 +619,7 @@ BEGIN
     'crushed',
     'open',
     'pgTAP Mobile V2 hold decision readback',
-    'pgtap/hold-decision.jpg',
+    v_org || '/pgtap/hold-decision.jpg',
     jsonb_build_object('source', '0zr_fieldops_mobile_v2_write_rpcs_pack')
   )
   ON CONFLICT DO NOTHING;

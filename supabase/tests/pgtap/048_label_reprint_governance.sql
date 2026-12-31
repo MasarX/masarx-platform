@@ -154,7 +154,7 @@ BEGIN
         'PG184' || upper(substring(v_shipment_id::text, 1, 8)) || ':1',
         'CODE128',
         v_template_id,
-        'labels/original.pdf',
+        v_org_id || '/labels/original.pdf',
         100,
         NULL,
         now() - interval '1 day',
@@ -203,7 +203,7 @@ BEGIN
     PERFORM complete_label_job(
         v_job_id,
         'succeeded',
-        'labels/reprint.pdf',
+        v_org_id || '/labels/reprint.pdf',
         256,
         jsonb_build_object('renderer', 'pgtap'),
         NULL

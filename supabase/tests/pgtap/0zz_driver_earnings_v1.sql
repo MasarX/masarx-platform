@@ -66,7 +66,7 @@ INSERT INTO public.tasks(id, organization_id, client_id, sender_id, task_type_id
     jsonb_build_object('route_stop_id', stop, 'shipment_id', shipment)
   FROM f, s, public.task_types tt WHERE tt.organization_id = org AND tt.key = 'route_stop_execute' AND n NOT IN (6, 7, 8);
 INSERT INTO public.artifacts(id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata)
-  SELECT shipment, org, 'fieldops-pod', 'pgtap/' || shipment || '.jpg', 'image/jpeg', 128, CASE n WHEN 4 THEN driver_b ELSE driver_a END, 'fieldops_mobile_v2',
+  SELECT shipment, org, 'fieldops-pod', org || '/pgtap/' || shipment || '.jpg', 'image/jpeg', 128, CASE n WHEN 4 THEN driver_b ELSE driver_a END, 'fieldops_mobile_v2',
     jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', stop) FROM f, s;
 
 -- The driver's own app call, start to finish.

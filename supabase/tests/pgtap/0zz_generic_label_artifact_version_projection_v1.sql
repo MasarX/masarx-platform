@@ -43,7 +43,7 @@ BEGIN
     ) VALUES(j,o,NULL,NULL,public.default_label_type_for_target_type(kind),t,1,
       '{"label_config":{"fallback_barcode":"F774","barcode_format":"CODE128"}}',
       'f774-'||j,kind,target,'primary','preserved reason');
-    PERFORM public.complete_label_job(j,'succeeded','labels/f774-'||j||'.pdf',123,
+    PERFORM public.complete_label_job(j,'succeeded',o || '/labels/f774-'||j||'.pdf',123,
       '{"barcode":"F774","fixture":"native"}',NULL);
     SELECT * INTO STRICT a FROM public.label_artifacts
       WHERE source_label_job_id=j AND organization_id=o;
@@ -72,7 +72,7 @@ BEGIN
     (SELECT print_count=v.print_count AND file_url=v.file_url FROM public.label_versions WHERE id=v.id));
   rejected:=false;
   BEGIN
-    UPDATE public.label_artifacts SET file_url='forbidden-rewrite.pdf'
+    UPDATE public.label_artifacts SET file_url=o || '/forbidden-rewrite.pdf'
       WHERE id=a.id AND organization_id=o;
   EXCEPTION WHEN check_violation THEN
     rejected := SQLERRM='label_artifact_render_is_immutable';
@@ -105,7 +105,7 @@ BEGIN
   ) VALUES(j,o,c,NULL,'container',t,1,
     '{"label_config":{"fallback_barcode":"F774-BOX","barcode_format":"CODE128"}}',
     'f774-'||j,kind,target,box);
-  PERFORM public.complete_label_job(j,'succeeded','labels/f774-box.pdf',123,
+  PERFORM public.complete_label_job(j,'succeeded',o || '/labels/f774-box.pdf',123,
     '{"barcode":"F774-BOX"}',NULL);
   SELECT * INTO STRICT a FROM public.label_artifacts WHERE source_label_job_id=j AND organization_id=o;
   SELECT * INTO STRICT v FROM public.label_versions WHERE label_job_id=j;

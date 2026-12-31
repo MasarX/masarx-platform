@@ -94,7 +94,7 @@ BEGIN
     v_artifact1,
     v_org1,
     'vehicle-documents-test',
-    'vehicles/registration.pdf',
+    v_org1 || '/vehicles/registration.pdf',
     'application/pdf',
     1024,
     'vehicledocsha256',

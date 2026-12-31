@@ -81,6 +81,8 @@ BEGIN
     #>> '{proof,state}', 'unavailable', 'another shipment token cannot select a shipment or artifact');
   RESET ROLE;
 
+  -- Seed pre-guard rows to exercise the independent legacy read checks.
+  ALTER TABLE public.artifacts DISABLE TRIGGER trg_artifacts_storage_ownership_v1;
   FOR v_case IN
     SELECT * FROM (VALUES
       ('/../' || v_other_org || '/test-photo.png', 'dot-dot segments'),
@@ -93,6 +95,7 @@ BEGIN
     RETURN NEXT is(v_proof->'artifacts' @> jsonb_build_array(jsonb_build_object('id', v_photo)), false,
       'proof excludes storage keys with ' || v_case.label);
   END LOOP;
+  ALTER TABLE public.artifacts ENABLE TRIGGER trg_artifacts_storage_ownership_v1;
   UPDATE public.artifacts SET storage_key = v_org::text || '/proof/test-photo.png', size_bytes = NULL
   WHERE id = v_photo;
   v_proof := api.public_tracking_proof_v1(v_input)->'proof';
