@@ -83,6 +83,11 @@ const messages: CatalogShape<typeof English> = {
       support_access: 'سترى هذا المستأجر فقط حتى انتهاء الوقت. يمكن للمستأجر رؤية هذه الزيارة.',
     },
     form: {
+      ticket: 'مرجع التذكرة',
+      request: 'طلب الوصول',
+      approve: 'موافقة',
+      waiting: 'بانتظار موافقة موظف آخر',
+      loading: 'جارٍ تحميل الطلبات…',
       reason: 'السبب',
       duration: 'المدة',
       minutes: {
@@ -117,7 +122,7 @@ const messages: CatalogShape<typeof English> = {
     label: 'وصول الدعم',
     text: 'وصول الدعم إلى {name} حتى {time}',
     end: 'إنهاء',
-    tenantText: 'دعم مَسار إكس يدخل إلى منظّمتك حاليًا. يمكنك إنهاء هذا الوصول فورًا.',
+    tenantText: 'دعم مَسار إكس ({name}) يدخل إلى منظّمتك حاليًا. يمكنك إنهاء هذا الوصول فورًا.',
     supportTeam: 'فريق الدعم',
     revoke: 'إنهاء وصول الدعم',
   },

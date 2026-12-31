@@ -155,9 +155,10 @@
     "other": "English"
   },
   "supportAccess": {
-    "text": "وصول الدعم مفعّل بواسطة {staff}. السبب: {reason}.",
+    "text": "وصول الدعم مفعّل بواسطة {name}. السبب: {reason}.",
     "supportTeam": "فريق الدعم",
     "reason": "طلب دعم",
+    "revokeFailed": "تعذّر إنهاء وصول الدعم. حاول مرة أخرى.",
     "revoke": "إنهاء وصول الدعم"
   }
 }

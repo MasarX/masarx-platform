@@ -71,24 +71,35 @@ describe('SupportBanner', () => {
     expect(normalizeUiMePayload(payload).supportSession).toBeNull();
   });
 
-  it('shows a tenant alert and revokes active support access', async () => {
-    vi.spyOn(tenants, 'ui_tenant_support_alert_v1').mockResolvedValue({
-      active: true,
-      staff_name: 'Support operator',
-    });
+  it.each([
+    ['en', 'MasarX support (Support operator)', 'End support access'],
+    ['ar', 'دعم مَسار إكس (Support operator)', 'إنهاء وصول الدعم'],
+  ] as const)('names the operator and revokes access in %s', async (locale, message, button) => {
+    vi.spyOn(tenants, 'ui_tenant_support_alert_v1')
+      .mockResolvedValue({ active: false })
+      .mockResolvedValueOnce({
+        active: true,
+        staff_name: 'Support operator',
+      });
     const revoke = vi
       .spyOn(tenants, 'support_access_revoke_v1')
       .mockResolvedValue({ ok: true, sessions_ended: 1 });
     const refreshSession = vi.fn(async () => {});
     renderWithProviders(<SupportBanner />, {
+      locale,
       identity: {
         user: { access_scope_type: 'tenant', organization_id: 'org_1' },
+        scope: {},
         refreshSession,
       },
     });
-    expect(await screen.findByTestId('support-access-tenant-alert')).toHaveTextContent('Support operator');
-    await userEvent.click(screen.getByRole('button', { name: 'End support access' }));
-    await waitFor(() => expect(revoke).toHaveBeenCalledWith('org_1'));
+    const alert = await screen.findByTestId('support-access-tenant-alert');
+    expect(alert).toHaveTextContent(message);
+    expect(alert.querySelector('bdi')).toHaveTextContent('Support operator');
+    expect(alert).not.toHaveTextContent('{name}');
+    await userEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(alert).not.toBeInTheDocument());
+    expect(revoke).toHaveBeenCalledWith('org_1');
   });
 
   it('renders the tenant alert in Arabic with RTL direction', async () => {
@@ -99,6 +110,7 @@ describe('SupportBanner', () => {
     });
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('دعم مَسار إكس');
+    expect(alert).toHaveTextContent('فريق الدعم');
     expect(alert.closest('[dir="rtl"]') ?? document.documentElement).toHaveAttribute('dir', 'rtl');
   });
 });

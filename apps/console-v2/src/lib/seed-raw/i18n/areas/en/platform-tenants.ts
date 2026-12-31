@@ -81,6 +81,11 @@ const messages = {
       support_access: 'You will see only this tenant until the time ends. The tenant can see this visit.',
     },
     form: {
+      ticket: 'Ticket reference',
+      request: 'Request access',
+      approve: 'Approve',
+      waiting: 'Waiting for another staff member to approve',
+      loading: 'Loading requests…',
       reason: 'Reason',
       duration: 'Time',
       minutes: {
@@ -115,7 +120,8 @@ const messages = {
     label: 'Support access',
     text: 'Support access to {name} until {time}',
     end: 'End',
-    tenantText: 'MasarX support is currently accessing {name}. You can end this access immediately.',
+    tenantText:
+      'MasarX support ({name}) is accessing your organization. You can end this access immediately.',
     supportTeam: 'the support team',
     revoke: 'End support access',
   },

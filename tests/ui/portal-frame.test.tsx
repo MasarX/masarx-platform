@@ -11,6 +11,16 @@ import { ToastHost } from "../../packages/ui/src/use-toast";
 
 let mockRegistry: UiReadRegistry = { resources: [], scopes: null };
 const mockRefresh = jest.fn();
+const mockAlert = jest.fn();
+const mockRevoke = jest.fn();
+jest.mock("@masarx/api", () => ({
+  ...jest.requireActual("@masarx/api"),
+  createUiClient: () => ({
+    listNotifications: async () => ({ items: [] }),
+    tenantSupportAlert: mockAlert,
+    revokeTenantSupport: mockRevoke,
+  }),
+}));
 jest.mock("next/navigation", () => ({ usePathname: () => "/tracking", useRouter: () => ({ push: jest.fn(), refresh: mockRefresh }) }));
 jest.mock("../../packages/ui/src/read-registry-client", () => ({ useReadRegistry: () => ({ data: mockRegistry, isError: false }) }));
 
@@ -136,4 +146,22 @@ test("a failed page offers another try, keeps raw text out of reference, and a r
   show(<PageError error={Object.assign(new Error("permission denied"), { code: "42501" })} reset={reset} />);
   expect(screen.getByTestId("portal-no-access")).toBeInTheDocument();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test.each([
+  ["en", "Support access is active for Noor. Reason: Case 17.", en.supportAccess],
+  ["ar", "وصول الدعم مفعّل بواسطة Noor. السبب: Case 17.", ar.supportAccess],
+] as const)("tenant support alert interpolates staff and reason and revokes in %s", async (locale, message, labels) => {
+  mockAlert.mockResolvedValueOnce({ active: true, staff_name: "Noor", reason: "Case 17" }).mockResolvedValue({ active: false });
+  mockRevoke.mockRejectedValueOnce(new Error("failed")).mockResolvedValue({ ok: true });
+  show(<Frame {...props} locale={locale} account={{ ...props.account, scopeType: "tenant" }} />, locale);
+  const alert = await screen.findByTestId("portal-support-access-alert");
+  expect(alert).toHaveTextContent(message);
+  expect(alert.textContent).not.toMatch(/\{(staff|name|reason)\}/);
+  const end = within(alert).getByRole("button", { name: labels.revoke });
+  fireEvent.click(end);
+  expect(await within(alert).findByText(labels.revokeFailed)).toBeInTheDocument();
+  fireEvent.click(end);
+  await waitFor(() => expect(alert).not.toBeInTheDocument());
+  expect(mockRevoke).toHaveBeenCalledWith("org-1");
 });

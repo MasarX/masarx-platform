@@ -1,5 +1,6 @@
 // SupportBanner.tsx: shows staff that they are inside one organization, until when, and lets them leave.
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { pushToast } from '@/components/toastStore';
 import { HOUR_MINUTE, fillNodes, useI18n } from '@/lib/i18n';
@@ -11,20 +12,23 @@ import * as tenants from '@/lib/data-source/tenants';
 const RETRY_MS = 30_000;
 
 export function SupportBanner() {
-  const { supportSession, currentTenantId, isTenantUser } = useIdentity();
+  const { user, supportSession, currentTenantId, isTenantUser } = useIdentity();
   const { t, fmtTime } = useI18n();
   const end = useSupportAccessEnd();
   const refreshScope = useScopeRefresh();
   const expiresAt = supportSession?.expires_at;
-  const [tenantAlert, setTenantAlert] = useState<tenants.TenantSupportAlert | null>(null);
-
-  useEffect(() => {
-    if (!isTenantUser()) return;
-    void tenants
-      .ui_tenant_support_alert_v1()
-      .then(setTenantAlert)
-      .catch(() => setTenantAlert(null));
-  }, [isTenantUser]);
+  const tenantId = !supportSession && isTenantUser() ? currentTenantId() : '';
+  const { data: tenantAlert } = useQuery({
+    queryKey: ['tenant_admin', 'support-alert', user.id, tenantId],
+    queryFn: tenants.ui_tenant_support_alert_v1,
+    enabled: Boolean(tenantId),
+    refetchInterval: RETRY_MS,
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => tenants.support_access_revoke_v1(id),
+    onSuccess: refreshScope,
+    onError: () => pushToast(t('platformTenants.endFailed'), 'danger'),
+  });
 
   useEffect(() => {
     if (!expiresAt) return undefined;
@@ -34,20 +38,21 @@ export function SupportBanner() {
     return () => window.clearTimeout(timer);
   }, [expiresAt, refreshScope]);
 
-  if (!supportSession && !tenantAlert?.active) return null;
-
-  if (!supportSession && tenantAlert?.active) {
-    const revoke = async () => {
-      await tenants.support_access_revoke_v1(currentTenantId());
-      await refreshScope();
-      setTenantAlert({ active: false });
-    };
+  if (!supportSession) {
+    if (!tenantId || !tenantAlert?.active) return null;
     return (
       <div className="support-banner" role="alert" data-testid="support-access-tenant-alert">
         <span className="support-banner__text">
-          {t('supportBanner.tenantText', { name: tenantAlert.staff_name ?? t('supportBanner.supportTeam') })}
+          {fillNodes(t('supportBanner.tenantText'), {
+            name: <bdi>{tenantAlert.staff_name?.trim() || t('supportBanner.supportTeam')}</bdi>,
+          })}
         </span>
-        <Button label={t('supportBanner.revoke')} size="sm" onClick={() => void revoke()} />
+        <Button
+          label={t('supportBanner.revoke')}
+          size="sm"
+          disabled={revoke.isPending}
+          onClick={() => revoke.mutate(tenantId)}
+        />
       </div>
     );
   }

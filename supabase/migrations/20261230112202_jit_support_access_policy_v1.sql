@@ -23,7 +23,7 @@ VALUES (
     "properties":{
       "version":{"const":1},
       "max_minutes":{"type":"integer","minimum":5,"maximum":1440},
-      "default_resource_scopes":{"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+      "default_resource_scopes":{"type":"array","minItems":1,"items":{"enum":["support.read","support.write"]},"uniqueItems":true},
       "denied_resource_scopes":{"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true}
     },
     "required":["version","max_minutes","default_resource_scopes","denied_resource_scopes"]
@@ -49,7 +49,8 @@ SELECT d.id, v.value, v.label, v.description, v.sort_order, v.value = 'pending',
 FROM public.lookup_definitions d
 CROSS JOIN (VALUES
   ('pending', 'Pending', 'Waiting for approval', 10),
-  ('approved', 'Approved', 'Approved and active or ready to start', 20),
+  ('approved', 'Approved', 'Ready to start', 20),
+  ('started', 'Started', 'Approval consumed', 25),
   ('rejected', 'Rejected', 'Rejected by an approver', 30),
   ('revoked', 'Revoked', 'Ended by the tenant or platform', 40),
   ('expired', 'Expired', 'No longer usable', 50)
@@ -62,9 +63,9 @@ CREATE TABLE public.tenant_support_access_requests (
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   requested_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
   reason text NOT NULL CHECK (btrim(reason) <> ''),
-  ticket_reference text,
+  ticket_reference text NOT NULL,
   support_case_id uuid REFERENCES public.support_cases(id) ON DELETE SET NULL,
-  requested_resource_scopes jsonb NOT NULL DEFAULT '["support.read"]'::jsonb,
+  requested_resource_scopes jsonb NOT NULL,
   allow_changes boolean NOT NULL DEFAULT false,
   minutes integer NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
   status text NOT NULL DEFAULT 'pending',
@@ -75,7 +76,7 @@ CREATE TABLE public.tenant_support_access_requests (
   created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   CONSTRAINT tenant_support_access_requests_link_ck CHECK (
-    ticket_reference IS NULL OR btrim(ticket_reference) <> ''
+    btrim(ticket_reference) <> ''
   ),
   CONSTRAINT tenant_support_access_requests_scopes_ck CHECK (jsonb_typeof(requested_resource_scopes) = 'array'),
   CONSTRAINT tenant_support_access_requests_status_ck CHECK (status = lower(status))
@@ -85,7 +86,7 @@ ALTER TABLE public.tenant_support_sessions
     REFERENCES public.tenant_support_access_requests(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS requested_resource_scopes jsonb
     NOT NULL DEFAULT '["support.read"]'::jsonb;
-CREATE INDEX IF NOT EXISTS tenant_support_sessions_request_idx
+CREATE UNIQUE INDEX IF NOT EXISTS tenant_support_sessions_request_idx
   ON public.tenant_support_sessions (support_access_request_id)
   WHERE support_access_request_id IS NOT NULL;
 CREATE INDEX tenant_support_access_requests_org_idx
@@ -94,7 +95,7 @@ CREATE INDEX tenant_support_access_requests_case_idx
   ON public.tenant_support_access_requests (support_case_id) WHERE support_case_id IS NOT NULL;
 CREATE UNIQUE INDEX tenant_support_access_requests_pending_idx
   ON public.tenant_support_access_requests (organization_id, requested_by)
-  WHERE status = 'pending';
+  WHERE status IN ('pending', 'approved');
 
 ALTER TABLE public.tenant_support_access_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.tenant_support_access_requests FROM PUBLIC, anon, authenticated, service_role;
@@ -103,7 +104,7 @@ CREATE POLICY tenant_support_access_requests_internal ON public.tenant_support_a
   AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
-VALUES ('public', 'tenant_support_access_requests', TRUE, TRUE, TRUE,
+VALUES ('public', 'tenant_support_access_requests', TRUE, TRUE, FALSE,
   'JIT support access request and approval ledger. Mutations use RPCs and decision_log.')
 ON CONFLICT (table_schema, table_name) DO NOTHING;
 
@@ -115,34 +116,25 @@ $$;
 REVOKE ALL ON FUNCTION public.tenant_support_access_policy_v1(text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_support_access_policy_v1(text) TO postgres;
 
-CREATE OR REPLACE FUNCTION public.support_access_requested_scopes_v1(p_scopes jsonb)
-RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SET search_path TO pg_catalog, pg_temp
+-- Omission selects the configured default. An explicit malformed or empty grant never widens access.
+CREATE FUNCTION public.support_access_requested_scopes_v1(p_scopes jsonb)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp
 AS $function$
+DECLARE
+  scopes jsonb := COALESCE(p_scopes, public.tenant_support_access_policy_v1('default_resource_scopes'));
+  denied jsonb := public.tenant_support_access_policy_v1('denied_resource_scopes');
 BEGIN
-  IF p_scopes IS NULL OR jsonb_typeof(p_scopes) <> 'array' OR jsonb_array_length(p_scopes) = 0 THEN
-    RETURN '["support.read"]'::jsonb;
+  IF jsonb_typeof(scopes) IS DISTINCT FROM 'array' OR scopes = '[]'::jsonb
+     OR jsonb_typeof(denied) IS DISTINCT FROM 'array'
+     OR NOT (scopes <@ '["support.read","support.write"]'::jsonb)
+     OR denied ?| ARRAY(SELECT jsonb_array_elements_text(scopes)) THEN
+    RAISE EXCEPTION 'support_access_scope_denied' USING ERRCODE = '42501';
   END IF;
-  RETURN COALESCE((SELECT jsonb_agg(to_jsonb(value) ORDER BY value)
-    FROM (SELECT DISTINCT btrim(value) AS value FROM jsonb_array_elements_text(p_scopes)
-          WHERE btrim(value) <> '') s), '["support.read"]'::jsonb);
+  RETURN scopes;
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.support_access_requested_scopes_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.support_access_requested_scopes_v1(jsonb) TO postgres;
-
-CREATE OR REPLACE FUNCTION public.support_access_resource_allowed_v1(p_resource_scope text)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.support_session_for_user_v1(auth.uid()) s
-    WHERE s.id IS NOT NULL
-      AND public.support_access_requested_scopes_v1(s.requested_resource_scopes) ? p_resource_scope
-      AND NOT (public.tenant_support_access_policy_v1('denied_resource_scopes') ? p_resource_scope)
-  )
-$$;
-REVOKE ALL ON FUNCTION public.support_access_resource_allowed_v1(text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.support_access_resource_allowed_v1(text) TO postgres;
 
 CREATE OR REPLACE FUNCTION public.support_access_request_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
@@ -157,18 +149,22 @@ DECLARE
   v_scopes jsonb := public.support_access_requested_scopes_v1(p_args -> 'resource_scopes');
   v_id uuid;
 BEGIN
-  IF v_org IS NULL OR v_reason IS NULL THEN RAISE EXCEPTION 'support_access_request_invalid' USING ERRCODE = '22023'; END IF;
-  IF v_ticket IS NULL THEN RAISE EXCEPTION 'support_access_ticket_required' USING ERRCODE = '22023'; END IF;
+  IF v_org IS NULL OR v_reason IS NULL OR jsonb_typeof(p_args -> 'reason') <> 'string'
+     OR (p_args ? 'allow_changes' AND jsonb_typeof(p_args -> 'allow_changes') <> 'boolean') THEN RAISE EXCEPTION 'support_access_request_invalid' USING ERRCODE = '22023'; END IF;
+  IF v_ticket IS NULL OR jsonb_typeof(p_args -> 'ticket_reference') <> 'string' THEN RAISE EXCEPTION 'support_access_ticket_required' USING ERRCODE = '22023'; END IF;
   IF v_case IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.support_cases c WHERE c.id = v_case AND c.organization_id = v_org) THEN
     RAISE EXCEPTION 'support_access_case_not_found' USING ERRCODE = '42501';
   END IF;
-  IF v_minutes < 1 OR v_minutes > (public.tenant_support_access_policy_v1('max_minutes') #>> '{}')::integer THEN
+  IF v_minutes < 1 OR v_minutes > COALESCE((public.tenant_support_access_policy_v1('max_minutes') #>> '{}')::integer, 0)
+     OR v_minutes > public.tenant_lifecycle_policy_v1('support_session_max_minutes') THEN
     RAISE EXCEPTION 'support_access_length_not_allowed' USING ERRCODE = '22023';
   END IF;
-  IF EXISTS (SELECT 1 FROM jsonb_array_elements_text(v_scopes) s
-             WHERE public.tenant_support_access_policy_v1('denied_resource_scopes') ? s) THEN
+  IF NOT (v_scopes ? 'support.read') OR (v_scopes ? 'support.write') IS DISTINCT FROM COALESCE((p_args ->> 'allow_changes')::boolean, false) THEN
     RAISE EXCEPTION 'support_access_scope_denied' USING ERRCODE = '42501';
   END IF;
+  UPDATE public.tenant_support_access_requests SET status = 'expired', updated_at = statement_timestamp()
+  WHERE requested_by = v_actor AND organization_id = v_org AND status IN ('pending', 'approved')
+    AND created_at + make_interval(mins => minutes) <= statement_timestamp();
   INSERT INTO public.tenant_support_access_requests
     (organization_id, requested_by, reason, ticket_reference, support_case_id, requested_resource_scopes, allow_changes, minutes)
   VALUES (v_org, v_actor, v_reason, v_ticket, v_case, v_scopes, COALESCE((p_args ->> 'allow_changes')::boolean, false), v_minutes)
@@ -188,7 +184,8 @@ DECLARE
   v_request public.tenant_support_access_requests;
 BEGIN
   SELECT * INTO v_request FROM public.tenant_support_access_requests WHERE id = p_request_id FOR UPDATE;
-  IF v_request.id IS NULL OR v_request.status <> 'pending' THEN RAISE EXCEPTION 'support_access_request_not_pending' USING ERRCODE = '42501'; END IF;
+  IF v_request.id IS NULL OR v_request.status <> 'pending'
+     OR v_request.requested_by = v_actor OR v_request.created_at + make_interval(mins => v_request.minutes) <= statement_timestamp() THEN RAISE EXCEPTION 'support_access_request_not_pending' USING ERRCODE = '42501'; END IF;
   UPDATE public.tenant_support_access_requests
   SET status = 'approved', approved_by = v_actor, approved_at = statement_timestamp(), updated_at = statement_timestamp()
   WHERE id = p_request_id RETURNING * INTO v_request;
@@ -206,18 +203,19 @@ DECLARE
   v_actor uuid := auth.uid();
   v_count integer;
 BEGIN
-  IF v_actor IS NULL OR public.current_user_scope_type() IS DISTINCT FROM 'tenant'
-     OR public.current_user_org_id() IS DISTINCT FROM p_organization_id
-     OR NOT public.user_has_capability_v1('organizations.write') THEN
+  IF public.assert_own_tenant_v1('organizations.write') IS DISTINCT FROM p_organization_id THEN
     RAISE EXCEPTION 'support_access_revoke_denied' USING ERRCODE = '42501';
   END IF;
-  UPDATE public.tenant_support_sessions
-  SET ended_at = LEAST(statement_timestamp(), expires_at), ended_by = v_actor
-  WHERE organization_id = p_organization_id AND ended_at IS NULL;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
+  -- Take the request lock before the session lock, in the same order as start.
   UPDATE public.tenant_support_access_requests
   SET status = 'revoked', revoked_at = statement_timestamp(), updated_at = statement_timestamp()
-  WHERE organization_id = p_organization_id AND status = 'approved';
+  WHERE organization_id = p_organization_id AND (status IN ('pending', 'approved') OR
+    (status = 'started' AND id IN (SELECT support_access_request_id FROM public.tenant_support_sessions
+      WHERE organization_id = p_organization_id AND ended_at IS NULL AND expires_at > statement_timestamp())));
+  UPDATE public.tenant_support_sessions
+  SET ended_at = LEAST(statement_timestamp(), expires_at), ended_by = v_actor
+  WHERE organization_id = p_organization_id AND ended_at IS NULL AND expires_at > statement_timestamp();
+  GET DIAGNOSTICS v_count = ROW_COUNT;
   PERFORM public.log_decision(p_organization_id, 'tenant_support_access', 'tenant_support_session', p_organization_id,
     'revoke', 'revoked', 'support_access_revoke_v1', public.current_correlation_id(),
     jsonb_build_object('actor_user_id', v_actor, 'sessions_ended', v_count));
