@@ -2725,7 +2725,6 @@ button.activity-row:hover { background: var(--paper-2); }
 .export-request legend { font-size: var(--text-sm); font-weight: 600; margin-bottom: 6px; }
 .export-checklist { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .export-checklist label { align-items: center; display: flex; gap: 7px; min-height: 30px; }
-.export-checklist--datasets { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .export-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .export-job { display: grid; gap: 6px; }
 .export-job__head, .export-job__meta { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }

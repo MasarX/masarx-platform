@@ -19,8 +19,7 @@ export function useEnqueueCrossTenantExport() {
 export function useCancelCrossTenantExport() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ jobId, reason }: { jobId: string; reason?: string }) =>
-      exportsApi.cancelCrossTenantExport(jobId, reason),
+    mutationFn: exportsApi.cancelCrossTenantExport,
     onSuccess: () => client.invalidateQueries({ queryKey: KEY }),
   });
 }

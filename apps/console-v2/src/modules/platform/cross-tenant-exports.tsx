@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
@@ -12,7 +12,7 @@ import {
 } from '@/lib/cross-tenant-export-queries';
 import {
   EXPORT_DATASETS,
-  getCrossTenantExportArtifact,
+  getCrossTenantExportUrl,
   type CrossTenantExportJob,
   type ExportDataset,
   type RedactionPolicy,
@@ -28,23 +28,7 @@ const STATUS_KIND: Record<string, ChipKind> = {
   failed: 'danger',
   expired: 'neutral',
 };
-function JobStatus({ status }: { status: string }) {
-  const { t } = useI18n();
-  return (
-    <Chip
-      size="xs"
-      kind={STATUS_KIND[status] ?? 'neutral'}
-      label={t(`platformExports.status.${status}`, status)}
-    />
-  );
-}
-function ExportRequestForm({
-  tenantRows,
-  onCreated,
-}: {
-  tenantRows: Array<{ id: string; name: string }>;
-  onCreated: () => void;
-}) {
+function ExportRequestForm({ tenantRows }: { tenantRows: Array<{ id: string; name: string }> }) {
   const { t } = useI18n();
   const [tenantIds, setTenantIds] = useState<string[]>([]);
   const [datasets, setDatasets] = useState<ExportDataset[]>([]);
@@ -52,8 +36,28 @@ function ExportRequestForm({
   const [ticket, setTicket] = useState('');
   const [reason, setReason] = useState('');
   const enqueue = useEnqueueCrossTenantExport();
-  const toggle = <T extends string>(value: T, values: T[], setValues: (next: T[]) => void) =>
-    setValues(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
+  const checklist = <T extends string>(
+    label: string,
+    options: readonly { id: T; name: string }[],
+    selected: T[],
+    update: (values: T[]) => void,
+  ) => (
+    <fieldset>
+      <legend>{label}</legend>
+      <div className="export-checklist">
+        {options.map(({ id, name }) => (
+          <label key={id}>
+            <input
+              type="checkbox"
+              checked={selected.includes(id)}
+              onChange={({ target }) => update(target.checked ? [...selected, id] : selected.filter((v) => v !== id))}
+            />
+            <bdi>{name}</bdi>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
   const ready = tenantIds.length > 0 && datasets.length > 0 && ticket.trim() !== '' && reason.trim() !== '';
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -71,7 +75,6 @@ function ExportRequestForm({
       setTicket('');
       setReason('');
       pushToast(t('platformExports.created'), 'good');
-      onCreated();
     } catch {
       pushToast(t('platformExports.createFailed'), 'danger');
     }
@@ -86,36 +89,13 @@ function ExportRequestForm({
         <h2 className="tenant-card__title">{t('platformExports.newTitle')}</h2>
         <span className="tenant-note">{t('platformExports.asyncHint')}</span>
       </div>
-      <fieldset>
-        <legend>{t('platformExports.tenants')}</legend>
-        <div className="export-checklist">
-          {tenantRows.map((tenant) => (
-            <label key={tenant.id}>
-              <input
-                type="checkbox"
-                checked={tenantIds.includes(tenant.id)}
-                onChange={() => toggle(tenant.id, tenantIds, setTenantIds)}
-              />{' '}
-              <bdi>{tenant.name}</bdi>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>{t('platformExports.datasets')}</legend>
-        <div className="export-checklist export-checklist--datasets">
-          {EXPORT_DATASETS.map((dataset) => (
-            <label key={dataset}>
-              <input
-                type="checkbox"
-                checked={datasets.includes(dataset)}
-                onChange={() => toggle(dataset, datasets, setDatasets)}
-              />{' '}
-              {t(`platformExports.dataset.${dataset}`, dataset)}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {checklist(t('platformExports.tenants'), tenantRows, tenantIds, setTenantIds)}
+      {checklist(
+        t('platformExports.datasets'),
+        EXPORT_DATASETS.map((id) => ({ id, name: t(`platformExports.dataset.${id}`, id) })),
+        datasets,
+        setDatasets,
+      )}
       <div className="export-fields">
         <label className="field">
           <span className="field__label">{t('platformExports.policy')}</span>
@@ -155,14 +135,12 @@ function JobRow({ job }: { job: CrossTenantExportJob }) {
   const canCancel = job.status === 'queued' || job.status === 'processing';
   const download = async () => {
     try {
-      const artifact = await getCrossTenantExportArtifact(job.id);
-      if (artifact.signed_url) {
-        const link = document.createElement('a');
-        link.href = artifact.signed_url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.click();
-      }
+      setDownloadError(false);
+      const link = document.createElement('a');
+      link.href = await getCrossTenantExportUrl(job.id);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.click();
     } catch {
       setDownloadError(true);
     }
@@ -171,7 +149,11 @@ function JobRow({ job }: { job: CrossTenantExportJob }) {
     <li className="export-job" data-testid={`export-job-${job.id}`}>
       <div className="export-job__head">
         <strong>{job.ticket_reference}</strong>
-        <JobStatus status={job.status} />
+        <Chip
+          size="xs"
+          kind={STATUS_KIND[job.status] ?? 'neutral'}
+          label={t(`platformExports.status.${job.status}`, job.status)}
+        />
       </div>
       <div className="export-job__meta">
         <bdi>{job.tenant_names.join(' · ')}</bdi>
@@ -216,7 +198,7 @@ function JobRow({ job }: { job: CrossTenantExportJob }) {
             kind="danger"
             label={t('platformExports.cancel')}
             disabled={cancel.isPending}
-            onClick={() => void cancel.mutateAsync({ jobId: job.id })}
+            onClick={() => cancel.mutate(job.id)}
             capability={CAP.ORGANIZATIONS_READ}
           />
         ) : null}
@@ -231,10 +213,6 @@ export function CrossTenantExportsModule() {
   const allowed = canRead && isPlatformUser();
   const tenants = usePlatformTenants(allowed);
   const jobs = useCrossTenantExportJobs(allowed);
-  const tenantRows = useMemo(
-    () => (tenants.data?.tenants ?? []).map((row) => ({ id: row.id, name: row.name })),
-    [tenants.data],
-  );
   return (
     <div className="page export-page" data-testid="cross-tenant-exports-page">
       <PageHeader
@@ -261,7 +239,7 @@ export function CrossTenantExportsModule() {
         />
       ) : (
         <>
-          <ExportRequestForm tenantRows={tenantRows} onCreated={() => void jobs.refetch()} />
+          <ExportRequestForm tenantRows={tenants.data?.tenants ?? []} />
           <section className="card export-jobs" aria-labelledby="export-jobs-heading">
             <div className="tenant-card__head">
               <h2 className="tenant-card__title" id="export-jobs-heading">
