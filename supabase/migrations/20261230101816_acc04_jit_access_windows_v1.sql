@@ -3,7 +3,7 @@
 
 BEGIN;
 
-SELECT pg_advisory_lock(hashtext('20261230101106_acc04_jit_access_windows_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101816_acc04_jit_access_windows_v1'));
 SET search_path TO public, extensions, pg_temp;
 
 ALTER TABLE public.rbac_user_role_assignments
@@ -276,5 +276,5 @@ GRANT EXECUTE ON FUNCTION public.expire_rbac_user_role_assignments_v1(TIMESTAMPT
 COMMENT ON FUNCTION public.expire_rbac_user_role_assignments_v1(TIMESTAMPTZ, INTEGER)
   IS 'Idempotently revokes expired RBAC assignments in a bounded batch while preserving assignment and audit history.';
 
-SELECT pg_advisory_unlock(hashtext('20261230101106_acc04_jit_access_windows_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101816_acc04_jit_access_windows_v1'));
 COMMIT;
