@@ -279,8 +279,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return true;
   };
 
-  const denyWithoutAudit = async (resourceType: string, organizationId: string) => {
-    const recorded = await emitDownloadAudit(resourceType, id || workflowRunId, organizationId, {});
+  const denyWithoutAudit = async (resourceType: string, resourceId: string, organizationId: string) => {
+    const recorded = await emitDownloadAudit(resourceType, resourceId, organizationId);
     return recorded ? null : withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
   };
 
@@ -305,7 +305,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       if (!trustedReadyUrl) {
         return withCorsJson(403, { error: "Workflow output URL is not allowed." }, corsHeaders);
       }
-      const auditFailure = await denyWithoutAudit("workflow_output", getString(statusRecord?.organization_id));
+      const auditFailure = await denyWithoutAudit("workflow_output", workflowRunId, getString(statusRecord?.organization_id));
       if (auditFailure) return auditFailure;
       return withCorsJson(200, {
         url: trustedReadyUrl,
@@ -341,7 +341,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
     }
 
-    const auditFailure = await denyWithoutAudit("workflow_output", getString(statusRecord?.organization_id));
+    const auditFailure = await denyWithoutAudit("workflow_output", workflowRunId, getString(statusRecord?.organization_id));
     if (auditFailure) return auditFailure;
 
     return withCorsJson(200, {
@@ -428,7 +428,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (signedError || !signedUrl) {
       return withCorsJson(502, { error: checkedFile.failed }, corsHeaders);
     }
-    const auditFailure = await denyWithoutAudit(resource, getString(fileRecord?.organization_id));
+    const auditFailure = await denyWithoutAudit(resource, id, getString(fileRecord?.organization_id));
     if (auditFailure) return auditFailure;
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
@@ -511,7 +511,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
   }
 
-  const auditFailure = await denyWithoutAudit(resource, getString(recordData?.organization_id));
+  const auditFailure = await denyWithoutAudit(resource, id, getString(recordData?.organization_id));
   if (auditFailure) return auditFailure;
 
   return withCorsJson(200, {

@@ -56,12 +56,17 @@ SELECT throws_ok(
   '42501', NULL, 'direct authenticated invocation of the API wrapper is denied');
 RESET ROLE;
 
-SELECT is((SELECT prosrc LIKE '%operations.shipment_status_overridden%' FROM pg_proc
-  WHERE oid = 'public.audit_domain_write_capture_v1()'::regprocedure), true,
-  'shipment status overrides use a structured action');
-SELECT is((SELECT prosrc LIKE '%operations.shipment_pod_changed%' FROM pg_proc
-  WHERE oid = 'public.audit_domain_write_capture_v1()'::regprocedure), true,
-  'POD changes use a structured action');
+-- Exercise the trigger rather than matching its dynamically composed action names.
+CREATE TEMP TABLE shipment_actions (id uuid DEFAULT gen_random_uuid(), organization_id uuid DEFAULT gen_random_uuid(), action_type text);
+CREATE TRIGGER capture AFTER INSERT ON pg_temp.shipment_actions
+  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
+INSERT INTO pg_temp.shipment_actions (action_type) VALUES ('status_override'), ('pod');
+SELECT is((SELECT e.action FROM public.audit_events e JOIN pg_temp.shipment_actions a
+  ON e.organization_id = a.organization_id AND e.resource_id = a.id::text WHERE a.action_type = 'status_override'),
+  'operations.shipment_status_overridden', 'shipment status overrides use a structured action');
+SELECT is((SELECT e.action FROM public.audit_events e JOIN pg_temp.shipment_actions a
+  ON e.organization_id = a.organization_id AND e.resource_id = a.id::text WHERE a.action_type = 'pod'),
+  'operations.shipment_pod_changed', 'POD changes use a structured action');
 SELECT is((SELECT prosrc LIKE '%correlation_id%' FROM pg_proc
   WHERE oid = 'public.audit_domain_write_capture_v1()'::regprocedure), true,
   'domain events retain correlation metadata');
@@ -71,9 +76,9 @@ SELECT is((SELECT prosrc LIKE '%v_org UUID := p_organization_id%' AND prosrc LIK
 SELECT is((SELECT prosrc LIKE '%audit_sensitive_access_v1%' FROM pg_proc
   WHERE oid = 'public.ui_get_shipment_pod_asset_download_v1(uuid,uuid)'::regprocedure), true,
   'POD download records a sensitive access event');
-SELECT is((SELECT prosrc LIKE '%public.current_user_org_id()%' FROM pg_proc
-  WHERE oid = 'public.ui_get_shipment_pod_asset_download_v1(uuid,uuid)'::regprocedure), true,
-  'POD download passes its tenant to the audit boundary');
+SELECT is((SELECT provolatile::text FROM pg_proc
+  WHERE oid = 'api.ui_get_shipment_pod_asset_download_v1(uuid,uuid)'::regprocedure), 'v',
+  'PostgREST must execute the POD API POST in a read-write transaction');
 
 SELECT * FROM finish();
 ROLLBACK;

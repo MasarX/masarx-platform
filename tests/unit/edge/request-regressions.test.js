@@ -547,6 +547,28 @@ describe('UI resource download storage paths', () => {
     expect(createSignedUrls).toHaveBeenCalledWith([key], 900);
   });
 
+  test.each([
+    ['ready URL', { output_url: 'https://api.example.test/report.pdf' }],
+    ['signed object', { output_file_path: `${organizationId}/report.pdf`, output_bucket: 'reports' }],
+  ])('audits the authorized workflow run despite a conflicting resource id for a %s', async (_case, output) => {
+    const workflowRunId = randomUUID();
+    const { handler, userRpc, serviceRpc } = downloadHandler();
+    userRpc.mockResolvedValueOnce({ data: { organization_id: organizationId, ...output }, error: null });
+    const response = await handler(new Request(`https://api.example.test/functions/v1/ui-resource-download?id=${randomUUID()}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer user', 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow_run_id: workflowRunId }),
+    }));
+    expect(response.status).toBe(200);
+    expect(userRpc).toHaveBeenCalledWith('ui_get_workflow_run_output_status_v1', expect.objectContaining({
+      p_workflow_run_id: workflowRunId,
+    }));
+    expect(serviceRpc).toHaveBeenCalledTimes(1);
+    expect(serviceRpc).toHaveBeenCalledWith('audit_sensitive_access_v1', expect.objectContaining({
+      p_resource_type: 'workflow_output', p_resource_id: workflowRunId, p_organization_id: organizationId,
+    }));
+  });
+
   test('forwards canonical correlation and target tenant to the audit RPC', async () => {
     const correlationId = randomUUID();
     const actorUserId = randomUUID();

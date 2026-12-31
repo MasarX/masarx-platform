@@ -67,7 +67,7 @@ BEGIN
     NULL,
     public.audit_scrub_v1(COALESCE(p_metadata, '{}'::jsonb) || jsonb_build_object(
       'correlation_id', public.current_correlation_id(),
-      'access_kind', CASE WHEN p_action LIKE '%.downloaded' THEN 'download' ELSE 'export' END
+      'access_kind', CASE WHEN p_action = 'security.sensitive_downloaded' THEN 'download' ELSE 'export' END
     )),
     NULL,
     v_actor
@@ -293,25 +293,39 @@ RETURNS TABLE (storage_bucket TEXT, storage_key TEXT, file_name TEXT, mime_type 
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp SET row_security = on
 AS $function$
+DECLARE
+  v_shipment JSONB := NULL;
+  v_shipment_org UUID := NULL;
 BEGIN
   IF p_shipment_id IS NULL OR p_artifact_id IS NULL THEN
     RAISE EXCEPTION 'ui_get_shipment_pod_asset_download_v1 requires shipment_id and artifact_id';
   END IF;
+
+  v_shipment := public.ui_get_resource_v1('shipments', p_shipment_id);
+  IF v_shipment IS NULL THEN
+    RAISE EXCEPTION 'ui_get_shipment_pod_asset_download_v1 artifact % is not available for shipment %', p_artifact_id, p_shipment_id
+      USING ERRCODE = 'P0002';
+  END IF;
+  v_shipment_org := (v_shipment->>'organization_id')::uuid;
+
   RETURN QUERY
   SELECT a.storage_bucket, a.storage_key, assets.file_name, assets.mime_type, assets.asset_kind
     FROM public.ui_list_shipment_pod_assets_v1(p_shipment_id) assets
-    JOIN public.artifacts a ON a.id = assets.artifact_id AND a.organization_id = public.current_user_org_id()
+    JOIN public.artifacts a ON a.id = assets.artifact_id AND a.organization_id = v_shipment_org
    WHERE assets.artifact_id = p_artifact_id LIMIT 1;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'ui_get_shipment_pod_asset_download_v1 artifact % is not available for shipment %', p_artifact_id, p_shipment_id
       USING ERRCODE = 'P0002';
   END IF;
   PERFORM public.audit_sensitive_access_v1('security.sensitive_downloaded', 'pod_artifact', p_artifact_id::text,
-    jsonb_build_object('shipment_id', p_shipment_id), public.current_user_org_id());
+    jsonb_build_object('shipment_id', p_shipment_id), v_shipment_org);
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.ui_get_shipment_pod_asset_download_v1(UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ui_get_shipment_pod_asset_download_v1(UUID, UUID) TO authenticated, service_role;
+
+-- PostgREST runs STABLE RPCs read-only even on POST. The audit insert needs a writable transaction.
+ALTER FUNCTION api.ui_get_shipment_pod_asset_download_v1(UUID, UUID) VOLATILE;
 
 SELECT pg_advisory_unlock(hashtext('20261230102104_domain_write_audit_v1'));
 COMMIT;
