@@ -373,6 +373,59 @@ describe('gateway full entrypoint auth composition', () => {
       expect(app.calls).toHaveLength(1);
     });
 
+    test('replays the original shipment and correlation ID with an accurate UTF-8 byte length', async () => {
+      const body = { shipment: { client_reference_number: 'طلب-1' } };
+      const app = gateway(() => json({ action: 'respond', status: 201, body, correlation_id: CANONICAL_ID }));
+      const key = clientKey();
+      const replies = [];
+      for (const id of [CANONICAL_ID, REQUEST_ID]) {
+        const response = await app.handler(new Request(base + '/api/v1/shipments', {
+          method: 'POST', headers: {
+            authorization: 'Bearer ' + key, 'Idempotency-Key': 'same-order', 'x-correlation-id': id,
+            'content-type': 'application/json',
+          }, body: JSON.stringify(body.shipment),
+        }));
+        const text = await response.text();
+        expect(response.status).toBe(201);
+        expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+        expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(text)));
+        expect(JSON.parse(text)).toEqual({ ...body, correlation_id: CANONICAL_ID });
+        replies.push(text);
+      }
+      expect(replies[1]).toBe(replies[0]);
+      expect(app.calls.map(c => c.body.p_headers['idempotency-key'])).toEqual(['same-order', 'same-order']);
+    });
+
+    test('passes only the five documented mismatch fields through response context', async () => {
+      const problem = {
+        type: 'https://masarx.dev/problems/idempotency-key-reused', title: 'Idempotency key reused with a different request',
+        status: 409, detail: 'The Idempotency-Key was already used with a different request fingerprint.',
+        code: 'idempotency_key_mismatch',
+      };
+      const app = gateway(() => json({
+        action: 'error', status: 409, headers: { 'content-type': 'application/problem+json' },
+        body: { ...problem, stack: 'private diagnostics' },
+      }));
+      const response = await app.handler(gatewayRequest());
+      expect(response.status).toBe(409);
+      expect(response.headers.get('content-type')).toBe('application/problem+json');
+      const text = await response.text();
+      expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(text)));
+      expect(JSON.parse(text)).toEqual(problem);
+    });
+
+    test('a problem media type alone cannot bypass error sanitization', async () => {
+      const app = gateway(() => json({
+        action: 'error', status: 409, headers: { 'content-type': 'application/problem+json' },
+        body: { error: 'client_reference_in_use', stack: 'private diagnostics', message: 'private database failure' },
+      }));
+      const response = await app.handler(gatewayRequest());
+      expect(response.status).toBe(409);
+      const text = await response.text();
+      expect(text).not.toContain('private');
+      expect(JSON.parse(text).error.code).toBe('client_reference_in_use');
+    });
+
     test('passes a refusal through', async () => {
       const app = gateway(() => json({ action: 'error', status: 401, body: { error: 'invalid_token' } }));
       const response = await app.handler(call('/api/v1/shipments/ORDER-1', { authorization: 'Bearer ' + clientKey() }));

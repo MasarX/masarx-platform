@@ -237,7 +237,9 @@ DECLARE
 BEGIN
   -- Provider tokens and read-only client-key calls keep their existing path.
   IF p_token IS NULL OR p_token !~ '^mxk_[0-9a-f]{64}$'
-     OR v_method NOT IN ('POST', 'PUT', 'PATCH', 'DELETE') THEN
+     OR v_idempotency_key IS NULL
+     OR v_method <> 'POST' OR v_path IS DISTINCT FROM '/api/v1/shipments'
+     OR v_headers->>'x-masarx-auth-source' IN ('path', 'query') THEN
     RETURN public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body);
   END IF;
 
@@ -269,24 +271,18 @@ BEGIN
     );
   END IF;
 
-  -- The key remains optional for backwards compatibility. Once supplied, every
-  -- retry is checked against this canonical method/path/query/body fingerprint.
-  IF v_idempotency_key IS NULL THEN
-    RETURN public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body);
-  END IF;
   IF char_length(v_idempotency_key) > 255 THEN
     RETURN jsonb_build_object(
       'action', 'error', 'status', 400,
       'headers', jsonb_build_object('content-type', 'application/json'),
       'body', jsonb_build_object('error', 'idempotency_key_invalid'),
-      'correlation_id', COALESCE(public.mapping_studio_try_uuid_v1(COALESCE(NULLIF(v_headers->>'x-correlation-id', ''), NULLIF(v_headers->>'x-request-id', ''))), gen_random_uuid())
+      'correlation_id', v_corr
     );
   END IF;
 
   v_fingerprint := encode(extensions.digest(convert_to(jsonb_build_object(
     'method', v_method,
     'path', v_path,
-    'query_string', '',
     'body', COALESCE(p_body, '{}'::jsonb)
   )::text, 'UTF8'), 'sha256'), 'hex');
 
@@ -310,6 +306,14 @@ BEGIN
        AND path = v_path
        AND idempotency_key = v_idempotency_key
      FOR UPDATE;
+    -- Authorization may have changed while the first request held the row.
+    SELECT k.* INTO v_key FROM public.client_api_keys k WHERE k.source_id = v_source.id;
+    IF v_key.source_id IS NULL OR public.client_api_keys_problem_v1(v_key) IS NOT NULL THEN
+      RETURN jsonb_build_object('action', 'error', 'status', 401, 'body', jsonb_build_object('error', 'invalid_token'), 'correlation_id', v_corr);
+    END IF;
+    IF NOT v_right = ANY (v_key.rights) OR NOT public.client_api_keys_person_may_v1(v_key.owner_user_id, v_key.client_id, v_right) THEN
+      RETURN jsonb_build_object('action', 'error', 'status', 403, 'body', jsonb_build_object('error', 'right_not_held', 'right', v_right), 'correlation_id', v_corr);
+    END IF;
     IF v_ledger.request_fingerprint IS DISTINCT FROM v_fingerprint THEN
       RETURN jsonb_build_object(
         'action', 'error',
@@ -333,6 +337,13 @@ BEGIN
   -- retry waits on the unique row until this response is committed, then
   -- replays it without executing the mutation a second time.
   v_result := public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body);
+  -- A transient rejection must not prevent a later, authorized attempt.
+  IF (v_result->>'status')::integer IN (401, 403, 429) THEN
+    DELETE FROM public.client_api_idempotency_ledger
+     WHERE organization_id = v_key.organization_id AND api_key_id = v_key.source_id
+       AND method = v_method AND path = v_path AND idempotency_key = v_idempotency_key;
+    RETURN v_result;
+  END IF;
   v_result := v_result || jsonb_build_object(
     'headers', COALESCE(v_result->'headers', jsonb_build_object('content-type', 'application/json'))
   );

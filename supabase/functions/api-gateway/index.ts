@@ -769,7 +769,11 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         intakeWakeReserved: hasReservedInlineOutboundWake(rpcResult.response),
       });
     }
-    const problemJson = responseHeaders.get("content-type")?.toLowerCase().startsWith("application/problem+json") ?? false;
+    // Only the gateway's typed conflict can bypass the shared error envelope.
+    const problemJson = action === "error" && status === 409 &&
+      responseHeaders.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/problem+json" &&
+      bodyValue?.code === "idempotency_key_mismatch" && bodyValue.status === status &&
+      typeof bodyValue.type === "string" && typeof bodyValue.title === "string" && typeof bodyValue.detail === "string";
     const normalizedBody = action === "error" && !problemJson
       ? toErrorBody(
         status,
@@ -780,7 +784,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       )
       : bodyValue;
     const responseBodyValue = problemJson
-      ? normalizedBody
+      ? { type: bodyValue.type, title: bodyValue.title, status, detail: bodyValue.detail, code: bodyValue.code }
       : normalizedBody && typeof normalizedBody === "object" && !Array.isArray(normalizedBody)
       ? { ...(normalizedBody as JsonRecord), correlation_id: intakeCorrelationId }
       : normalizedBody;
@@ -798,7 +802,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       status,
     });
     const response = new Response(responseBody, { status, headers: responseHeaders });
-    return action === "error" ? response : markEdgeResponsePassThrough(response);
+    return action === "error" && !problemJson ? response : markEdgeResponsePassThrough(response);
   }
 
   if (action !== "proxy") {

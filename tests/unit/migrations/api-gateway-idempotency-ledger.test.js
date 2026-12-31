@@ -5,7 +5,7 @@ const migrationPath = path.join(
   process.cwd(),
   "supabase",
   "migrations",
-  "20261230101113_api_gateway_idempotency_ledger_v1.sql",
+  "20261230101813_api_gateway_idempotency_ledger_v1.sql",
 );
 
 describe("API Gateway DEV-04 idempotency ledger", () => {
@@ -122,8 +122,8 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
   });
 
   test("preserves problem responses at the edge", () => {
-    expect(edge).toContain("const problemJson = responseHeaders.get(\"content-type\")?.toLowerCase().startsWith(\"application/problem+json\")");
-    expect(edge).toContain("const normalizedBody = action === \"error\" && !problemJson");
-    expect(edge).toContain("const responseBodyValue = problemJson");
+    expect(edge).toContain('bodyValue?.code === "idempotency_key_mismatch"');
+    expect(edge).toContain('action === "error" && !problemJson');
+    expect(edge).toContain('markEdgeResponsePassThrough(response)');
   });
 });

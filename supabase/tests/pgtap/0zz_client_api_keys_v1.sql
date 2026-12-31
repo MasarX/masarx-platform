@@ -16,9 +16,11 @@ SELECT ok(has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_func
        LATERAL (VALUES ('api.client_api_keys_' || n || '_v1(jsonb)'), ('public.client_api_keys_' || n || '_v1(jsonb)')) x(f);
 SELECT ok(NOT has_function_privilege(r, f::regprocedure, 'EXECUTE'), r || ' cannot run ' || f::regprocedure)
   FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'edge_api_gateway_role', 'edge_webhook_role']) r,
-       (SELECT oid AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('client_api_gateway_intake_v1',
+       (SELECT oid AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('client_api_gateway_intake_v1', 'client_api_gateway_intake_without_idempotency_v1',
          'client_api_keys_client_v1', 'client_api_keys_end_date_v1', 'client_api_keys_end_v1', 'client_api_keys_json_v1', 'client_api_keys_log_v1',
          'client_api_keys_make_v1', 'client_api_keys_person_may_v1', 'client_api_keys_policy_v1', 'client_api_keys_problem_v1')) p;
+SELECT ok(NOT has_table_privilege(r, 'public.client_api_idempotency_ledger', 'SELECT,INSERT,UPDATE,DELETE'), r || ' cannot access stored responses')
+  FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'edge_api_gateway_role', 'ui_rpc_executor']) r;
 SELECT ok(NOT has_table_privilege(r, 'public.client_api_keys', 'SELECT,INSERT,UPDATE,DELETE'), r || ' cannot reach the key table')
   FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'edge_api_gateway_role', 'ui_rpc_executor']) r;
 SELECT is((SELECT array_agg(DISTINCT r->>'key') FROM public.settings s, jsonb_array_elements(s.cached_value->'roles') r
@@ -152,8 +154,14 @@ BEGIN
   RETURN NEXT ok(EXISTS (SELECT 1 FROM public.decision_log WHERE decision_category = 'client_api_keys' AND resource_id = v_ship.id AND decision_inputs->>'client_api_key_id' = v_id::text), 'and the record names the key');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('key-1'))), '200 KEY-1', 'the same reference answers with the first shipment');
   v_idem_first := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-correlation-id', gen_random_uuid()));
+  RETURN NEXT is(pg_temp.answer(v_idem_first), '201 IDEMP-EXACT', 'the original keyed request creates the shipment');
   v_idem_retry := pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-correlation-id', gen_random_uuid()));
   RETURN NEXT is(v_idem_retry, v_idem_first, 'a matching retry replays the exact status, headers and body');
+  RETURN QUERY SELECT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'),
+    jsonb_build_object('idempotency-key', 'pgtap-exact-replay', 'x-masarx-auth-source', s))), '401 invalid_token', 'a stored response cannot be retrieved with a key in the ' || s)
+    FROM unnest(ARRAY['path', 'query']) s;
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_read_only, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'),
+    jsonb_build_object('idempotency-key', 'pgtap-exact-replay'))), '403 right_not_held', 'a read-only key cannot replay a create');
   SELECT cached_value INTO v_policy FROM public.settings WHERE category = 'access_control_policy' AND scope_type = 'global';
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'client', v_client, jsonb_build_object('denies', jsonb_build_array(jsonb_build_object('capability_key', 'shipments.create'))) || (v_policy - 'denies'), 'test', 1, 'fixture');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'))), '403 right_not_held', 'a replay is denied after its mutation capability is revoked');
@@ -163,7 +171,9 @@ BEGIN
   RETURN NEXT is(v_idem_conflict->>'status', '409', 'a different body under one key is rejected');
   RETURN NEXT is(v_idem_conflict->'headers'->>'content-type', 'application/problem+json', 'the mismatch uses RFC 9457 media type');
   RETURN NEXT is(v_idem_conflict#>>'{body,code}', 'idempotency_key_mismatch', 'the mismatch code is deterministic');
-  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'))), '201 IDEMP-EXACT', 'the same key is isolated across API keys');
+  v_idem_retry := pg_temp.call(v_peer_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'), jsonb_build_object('idempotency-key', 'pgtap-exact-replay'));
+  RETURN NEXT is(pg_temp.answer(v_idem_retry), '201 IDEMP-EXACT', 'the same key is isolated across API keys');
+  RETURN NEXT isnt(v_idem_retry#>>'{body,shipment,id}', v_idem_first#>>'{body,shipment,id}', 'a peer client gets its own shipment');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('KEY-S', jsonb_build_object('sender_id', v_sender_b)), '{}', 'service_role')), '201 KEY-S',
     'the older service sign-in of the gateway works the same');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('KEY-S', jsonb_build_object('sender_id', v_sender)), '{}', 'service_role')), '409 client_reference_in_use',
@@ -278,6 +288,8 @@ BEGIN
   RETURN QUERY SELECT is(pg_temp.answer(pg_temp.call(k, 'GET', '/api/v1/shipments/KEY-1')), '200 KEY-1', 'during the overlap both work') FROM unnest(ARRAY[v_key, v_new]) k;
   RETURN NEXT throws_ok(format('SELECT public.client_api_keys_replace_v1(%L)', jsonb_build_object('key_id', v_id, 'overlap_hours', 24)), '55000', 'client_api_keys:not_replaceable', 'a key is replaced once');
   UPDATE public.client_api_keys SET expires_at = now() - interval '1 second' WHERE source_id = v_id;
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('IDEMP-EXACT'),
+    jsonb_build_object('idempotency-key', 'pgtap-exact-replay'))), '401 invalid_token', 'an expired key cannot retrieve a stored response');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'GET', '/api/v1/shipments/KEY-1')), '401 invalid_token', 'after it the old key has ended');
   UPDATE public.client_api_keys SET expires_at = now() + interval '1 hour' WHERE source_id = v_id;
   v_third := public.client_api_keys_replace_v1(jsonb_build_object('key_id', v_new_id, 'overlap_hours', 0))->>'secret';
