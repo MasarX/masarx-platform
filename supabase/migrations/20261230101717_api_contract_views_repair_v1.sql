@@ -82,7 +82,7 @@ GRANT EXECUTE ON FUNCTION public.refresh_api_contract_views_v1() TO service_role
 
 CREATE TEMP TABLE api_contract_view_repair_oids (
   view_name text PRIMARY KEY,
-  old_oid oid NOT NULL
+  old_oid oid
 ) ON COMMIT DROP;
 INSERT INTO api_contract_view_repair_oids(view_name, old_oid)
 SELECT view_name, to_regclass(view_name)::oid
@@ -155,8 +155,7 @@ FROM unnest(ARRAY[
   'api.zones',
   'public.v_route_run_directory',
   'public.console_route_run_directory_read_v1'
-]) AS names(view_name)
-WHERE to_regclass(view_name) IS NOT NULL;
+]) AS names(view_name);
 
 DO $$
 DECLARE
@@ -950,153 +949,107 @@ DO $grants$ DECLARE r RECORD; BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE roln
 DO $receipt$
 DECLARE
   v_current jsonb;
-  v_value jsonb;
+  v_before jsonb;
+  v_after jsonb;
+  v_delta jsonb;
+  v_expected jsonb;
   v_removed jsonb;
   v_added jsonb;
+  v_swap jsonb;
   v_digest text;
   v_seal text;
   v_name text;
-  v_key text;
   v_short text;
-  v_recreated text[] := ARRAY[
-  'api.notification_reads',
-  'api.notification_read_all',
-  'api.webhook_sources',
-  'api.automation_asset_install_bindings',
-  'api.automation_asset_install_variables',
-  'api.automation_asset_installs',
-  'api.automation_asset_listing_versions',
-  'api.automation_asset_listings',
-  'api.automation_asset_reviews',
-  'api.basket_items',
-  'api.basket_transitions',
-  'api.baskets',
-  'api.cod_reconciliation',
-  'api.dispatch_exception_review_backlog_v',
-  'api.dispatch_exception_review_sla_breaches_v',
-  'api.driver_self_kyc',
-  'api.geocodes',
-  'api.intake_auth_rejections',
-  'api.inventory_balances_v1',
-  'api.label_design_drafts',
-  'api.logistics_migration_items',
-  'api.logistics_migration_profiles',
-  'api.logistics_migration_requests',
-  'api.logistics_migration_sources',
-  'api.mapping_configs',
-  'api.marketplace_awards',
-  'api.marketplace_contracts',
-  'api.marketplace_requests',
-  'api.marketplace_work_packages',
-  'api.metrics_webhook_events',
-  'api.mis_sort_exceptions',
-  'api.operation_templates',
-  'api.ops_alerts',
-  'api.pickup_failures',
-  'api.pickup_requests',
-  'api.pickup_waves',
-  'api.planning_os_execution_cards',
-  'api.planning_os_project_items',
-  'api.return_to_branch_shipments_v1',
-  'api.route_plans',
-  'api.route_runs',
-  'api.route_stops',
-  'api.service_branch_directory',
-  'api.service_branch_zone_directory',
-  'api.service_level_directory',
-  'api.service_offering_directory',
-  'api.settings',
-  'api.shipment_actions',
-  'api.support_case_events',
-  'api.support_cases',
-  'api.support_messages',
-  'api.support_user_roster_policy',
-  'api.tasks_controls_v1',
-  'api.user_devices',
-  'api.vehicle_documents',
-  'api.wave_catalog',
-  'api.workflow_binding_dispatches',
-  'api.workflow_binding_registry',
-  'api.workflow_binding_stage_registry',
-  'api.workflow_business_action_inventory_v1',
-  'api.workflow_template_revisions',
-  'api.workflow_template_steps',
-  'api.workflow_templates',
-  'api.zone_districts',
-  'api.zone_override_requests',
-  'api.zones',
-  'public.v_route_run_directory',
-  'public.console_route_run_directory_read_v1'
-  ];
+  v_marketplace boolean;
 BEGIN
-  SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind,object_id,privilege,column_name),'[]'::jsonb) INTO v_current FROM public.ui_rpc_executor_privilege_plan_v1() p;
+  SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+    INTO v_current FROM public.ui_rpc_executor_privilege_plan_v1() p;
   FOREACH v_name IN ARRAY ARRAY['public.marketplace_review_readback_state_v1','public.webhook_followup_readback_state_v1'] LOOP
-    v_short := split_part(v_name,'.',2);
-    EXECUTE format('LOCK TABLE %s IN EXCLUSIVE MODE',v_name);
-    IF (SELECT relowner FROM pg_class WHERE oid=v_name::regclass) IS DISTINCT FROM current_user::regrole::oid THEN RAISE EXCEPTION 'Executor receipt owner mismatch for %',v_name; END IF;
-    SELECT obj_description(v_name::regclass,'pg_class') INTO v_seal;
+    v_short := split_part(v_name, '.', 2);
+    v_marketplace := v_name = 'public.marketplace_review_readback_state_v1';
+    EXECUTE format('LOCK TABLE %s IN EXCLUSIVE MODE', v_name);
+    IF (SELECT relowner FROM pg_class WHERE oid = v_name::regclass) IS DISTINCT FROM current_user::regrole::oid THEN
+      RAISE EXCEPTION 'Executor receipt owner mismatch for %', v_name;
+    END IF;
+    v_seal := obj_description(v_name::regclass, 'pg_class');
     EXECUTE format('SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,''UTF8'')),''hex'') FROM %s',v_name) INTO v_digest;
-    IF v_digest IS NULL OR v_seal IS DISTINCT FROM v_short||':sha256:'||v_digest THEN RAISE EXCEPTION 'Executor receipt integrity mismatch for %',v_name; END IF;
-    FOREACH v_key IN ARRAY ARRAY['plan_before','plan_after'] LOOP
-      EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_value USING v_key;
-      SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_removed
-        FROM jsonb_array_elements(v_value) e
-        WHERE NOT v_current @> jsonb_build_array(e);
-      SELECT COALESCE(jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name'),'[]'::jsonb) INTO v_added
-        FROM jsonb_array_elements(v_current) e
-        WHERE NOT v_value @> jsonb_build_array(e)
-          AND e->>'object_kind'='relation' AND e->>'privilege'='SELECT' AND e->>'column_name' IS NULL
-          AND EXISTS (
-            SELECT 1
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid=c.relnamespace
-            WHERE c.oid=(e->>'object_id')::oid
-              AND format('%s.%s', n.nspname, c.relname)=ANY(v_recreated)
-          );
-      IF EXISTS (
-        SELECT 1 FROM jsonb_array_elements(v_removed) e
-        WHERE e->>'object_kind' <> 'relation'
-           OR e->>'privilege' <> 'SELECT'
-           OR e->>'column_name' IS NOT NULL
-           OR (
-             NOT EXISTS (
-               SELECT 1 FROM api_contract_view_repair_oids o
-               WHERE o.old_oid=(e->>'object_id')::oid
-             )
-             AND EXISTS (
-               SELECT 1 FROM pg_class c
-               JOIN pg_namespace n ON n.oid=c.relnamespace
-               WHERE c.oid=(e->>'object_id')::oid
-                 AND format('%s.%s', n.nspname, c.relname) <> ALL(v_recreated)
-             )
-           )
-      ) OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(v_current) e
-        WHERE NOT v_value @> jsonb_build_array(e)
-          AND NOT v_added @> jsonb_build_array(e)
-      ) THEN
-        RAISE EXCEPTION 'Unexpected executor receipt relation delta for % %',v_name,v_key;
+    IF v_digest IS NULL OR v_seal IS DISTINCT FROM v_short||':sha256:'||v_digest THEN
+      RAISE EXCEPTION 'Executor receipt integrity mismatch for %', v_name;
+    END IF;
+
+    -- Both snapshots share the same view replacements. The original additive
+    -- grant belongs only to plan_after, including any webhook helper grants.
+    EXECUTE format('SELECT value FROM %s WHERE key=''plan_before''', v_name) INTO STRICT v_before;
+    EXECUTE format('SELECT value FROM %s WHERE key=''plan_after''', v_name) INTO STRICT v_after;
+    EXECUTE format('SELECT value FROM %s WHERE key=''plan_delta''', v_name) INTO STRICT v_delta;
+    SELECT jsonb_agg(e ORDER BY e->>'object_kind', (e->>'object_id')::oid, e->>'privilege', e->>'column_name')
+      INTO v_expected FROM jsonb_array_elements(v_before || v_delta) e;
+    IF v_expected IS DISTINCT FROM v_after OR NOT v_current @> v_delta
+       OR EXISTS (SELECT FROM jsonb_array_elements(v_delta) e WHERE v_before @> jsonb_build_array(e))
+       OR (v_marketplace AND v_delta IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+         'object_kind','relation','object_id','public.marketplace_participant_request_review_read_v1'::regclass::oid,
+         'privilege','SELECT','column_name',NULL)))
+       OR (NOT v_marketplace AND NOT v_delta @> jsonb_build_array(jsonb_build_object(
+         'object_kind','relation','object_id','public.webhook_inbox_followup_read_v1'::regclass::oid,
+         'privilege','SELECT','column_name',NULL))) THEN
+      RAISE EXCEPTION 'Executor receipt epoch mismatch for %', v_name;
+    END IF;
+
+    IF v_marketplace THEN
+      -- The latest sealed epoch must account for every change to the live plan.
+      SELECT COALESCE(jsonb_agg(e), '[]'::jsonb) INTO v_removed
+        FROM jsonb_array_elements(v_after) e WHERE NOT v_current @> jsonb_build_array(e);
+      SELECT COALESCE(jsonb_agg(e), '[]'::jsonb) INTO v_added
+        FROM jsonb_array_elements(v_current) e WHERE NOT v_after @> jsonb_build_array(e);
+      -- Some old OIDs vanished before this repair. Require a one-for-one
+      -- replacement with whole-view SELECTs, matching every known old name.
+      IF jsonb_array_length(v_removed) <> jsonb_array_length(v_added)
+         OR EXISTS (
+           SELECT FROM jsonb_array_elements(v_removed || v_added) e
+           WHERE e IS DISTINCT FROM jsonb_build_object('object_kind','relation',
+             'object_id',(e->>'object_id')::oid,'privilege','SELECT','column_name',NULL)
+         ) OR EXISTS (
+           SELECT FROM jsonb_array_elements(v_added) e
+           WHERE NOT EXISTS (SELECT FROM pg_temp.api_contract_view_repair_oids o
+             WHERE to_regclass(o.view_name)::oid = (e->>'object_id')::oid)
+         ) OR EXISTS (
+           SELECT FROM jsonb_array_elements(v_removed) e
+           LEFT JOIN pg_temp.api_contract_view_repair_oids o ON o.old_oid = (e->>'object_id')::oid
+           WHERE EXISTS (SELECT FROM pg_class WHERE oid = (e->>'object_id')::oid)
+              OR (o.old_oid IS NOT NULL AND NOT EXISTS (
+                SELECT FROM jsonb_array_elements(v_added) a
+                WHERE (a->>'object_id')::oid = to_regclass(o.view_name)::oid))
+         ) THEN
+        RAISE EXCEPTION 'Unexpected executor receipt relation delta for %', v_name;
       END IF;
-      IF EXISTS (
-        SELECT 1
-        FROM api_contract_view_repair_oids o
-        WHERE EXISTS (
-          SELECT 1 FROM jsonb_array_elements(v_removed) e
-          WHERE (e->>'object_id')::oid=o.old_oid
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM jsonb_array_elements(v_added) e
-          WHERE (e->>'object_id')::oid=to_regclass(o.view_name)::oid
-        )
-      ) THEN
-        RAISE EXCEPTION 'Executor receipt replacement is missing the recreated view grant for % %',v_name,v_key;
+    ELSE
+      -- The earlier webhook snapshot predates the policy helper replacement.
+      -- Carry only the exact swap authenticated by the marketplace seal.
+      SELECT value INTO STRICT v_swap FROM public.marketplace_review_readback_state_v1
+        WHERE key = 'route_run_stop_totals_extension_v1';
+      IF v_before @> (v_swap->'removed') THEN
+        IF v_swap->'removed' IS DISTINCT FROM jsonb_build_array(jsonb_build_object('object_kind','function',
+             'object_id','public.marketplace_org_match_v1(uuid)'::regprocedure::oid,'privilege','EXECUTE','column_name',NULL))
+           OR v_swap->'added' IS DISTINCT FROM jsonb_build_array(jsonb_build_object('object_kind','function',
+             'object_id','public.route_run_stop_totals_v1(uuid)'::regprocedure::oid,'privilege','EXECUTE','column_name',NULL)) THEN
+          RAISE EXCEPTION 'Unexpected executor dependency replacement for %', v_name;
+        END IF;
+        v_removed := v_removed || (v_swap->'removed');
+        v_added := v_added || (v_swap->'added');
       END IF;
-      EXECUTE format('UPDATE %s AS receipt SET value=(SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>''object_kind'',(entry->>''object_id'')::oid,entry->>''privilege'',entry->>''column_name''),''[]''::jsonb) FROM (SELECT entry FROM jsonb_array_elements(receipt.value) AS existing(entry) WHERE NOT $1 @> jsonb_build_array(entry) UNION ALL SELECT entry FROM jsonb_array_elements($2) AS additions(entry)) AS merged) WHERE key=$3',v_name) USING v_removed,v_added,v_key;
-      EXECUTE format('SELECT value FROM %s WHERE key=$1',v_name) INTO v_value USING v_key;
-      IF v_value IS DISTINCT FROM v_current THEN
-        RAISE EXCEPTION 'Executor receipt epoch does not match the live privilege plan for % %',v_name,v_key;
-      END IF;
-    END LOOP;
+    END IF;
+
+    SELECT jsonb_agg(e ORDER BY e->>'object_kind', (e->>'object_id')::oid, e->>'privilege', e->>'column_name')
+      INTO v_before FROM jsonb_array_elements(v_before || v_added) e
+      WHERE NOT v_removed @> jsonb_build_array(e);
+    SELECT jsonb_agg(e ORDER BY e->>'object_kind', (e->>'object_id')::oid, e->>'privilege', e->>'column_name')
+      INTO v_after FROM jsonb_array_elements(v_before || v_delta) e;
+    IF (v_marketplace AND v_after IS DISTINCT FROM v_current)
+       OR (v_current @> v_after) IS NOT TRUE THEN
+      RAISE EXCEPTION 'Executor receipt does not match the live privilege plan for %', v_name;
+    END IF;
+    EXECUTE format('UPDATE %s SET value = CASE key WHEN ''plan_before'' THEN $1 ELSE $2 END
+      WHERE key IN (''plan_before'', ''plan_after'')', v_name) USING v_before, v_after;
     EXECUTE format('SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,''UTF8'')),''hex'') FROM %s',v_name) INTO v_digest;
     EXECUTE format('COMMENT ON TABLE %s IS %L',v_name,v_short||':sha256:'||v_digest);
   END LOOP;
