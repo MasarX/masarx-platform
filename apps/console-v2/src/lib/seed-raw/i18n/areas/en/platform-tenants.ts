@@ -42,7 +42,12 @@ const messages = {
       erased: 'Erased',
     },
     health: { good: 'Good', attention: 'Needs attention', blocked: 'Blocked' },
-    dimension: { access: 'Access', volume: 'Shipment volume', failed_work: 'Failed work', exceptions: 'Open exceptions' },
+    dimension: {
+      access: 'Access',
+      volume: 'Shipment volume',
+      failed_work: 'Failed work',
+      exceptions: 'Open exceptions',
+    },
     policy: { global: 'Global default', tenant: 'Tenant override' },
     access: { view: 'View only', changes: 'Can make changes' },
     session: { active: 'Active', ended: 'Ended', expired: 'Expired' },

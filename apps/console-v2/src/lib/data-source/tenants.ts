@@ -144,25 +144,65 @@ function healthPolicy(): HealthPolicy {
   const row = (seed.settings_versions as Array<Record<string, unknown>> | undefined)?.find(
     (candidate) => candidate.category === 'tenant_health_score_policy' && candidate.scope_type === 'global',
   );
-  if (!row || !row.value || typeof row.value !== 'object') throw new Error('tenant_health_score_policy_missing');
+  if (!row || !row.value || typeof row.value !== 'object')
+    throw new Error('tenant_health_score_policy_missing');
   return row.value as HealthPolicy;
 }
 
-function scoreHealth(metrics: { lifecycle_status: TenantStatus; recent: number; previous: number; failed: number; exceptions: number }) {
+function scoreHealth(metrics: {
+  lifecycle_status: TenantStatus;
+  recent: number;
+  previous: number;
+  failed: number;
+  exceptions: number;
+}) {
   const policy = healthPolicy();
   const values: Record<string, number> = {
     access: metrics.lifecycle_status === 'active' || metrics.lifecycle_status === 'closing' ? 100 : 0,
-    volume: metrics.previous === 0 || metrics.recent >= metrics.previous * (policy.dimensions.volume.ratio_min ?? 0.5) ? 100 : 0,
-    failed_work: Math.max(0, 100 - metrics.failed * 100 / Math.max(policy.dimensions.failed_work.count_limit ?? 10, 1)),
-    exceptions: Math.max(0, 100 - metrics.exceptions * 100 / Math.max(policy.dimensions.exceptions.count_limit ?? 10, 1)),
+    volume:
+      metrics.previous === 0 ||
+      metrics.recent >= metrics.previous * (policy.dimensions.volume.ratio_min ?? 0.5)
+        ? 100
+        : 0,
+    failed_work: Math.max(
+      0,
+      100 - (metrics.failed * 100) / Math.max(policy.dimensions.failed_work.count_limit ?? 10, 1),
+    ),
+    exceptions: Math.max(
+      0,
+      100 - (metrics.exceptions * 100) / Math.max(policy.dimensions.exceptions.count_limit ?? 10, 1),
+    ),
   };
-  const dimensions = Object.entries(policy.dimensions).filter(([, config]) => (config as { enabled?: boolean }).enabled !== false).map(([key, config]) => ({
-    key, score: Math.round(values[key] ?? 100), weight: config.weight, reason_code: config.reason_code, triggered: (values[key] ?? 100) < 100,
-  }));
+  const dimensions = Object.entries(policy.dimensions)
+    .filter(([, config]) => (config as { enabled?: boolean }).enabled !== false)
+    .map(([key, config]) => ({
+      key,
+      score: Math.round(values[key] ?? 100),
+      weight: config.weight,
+      reason_code: config.reason_code,
+      triggered: (values[key] ?? 100) < 100,
+    }));
   const totalWeight = dimensions.reduce((sum, dimension) => sum + dimension.weight, 0);
-  const score = totalWeight ? Math.round(dimensions.reduce((sum, dimension) => sum + dimension.score * dimension.weight, 0) / totalWeight) : 0;
-  const health: TenantHealth = score >= policy.thresholds.good_min ? 'good' : score >= policy.thresholds.attention_min ? 'attention' : 'blocked';
-  return { health, health_score: score, health_reason_codes: dimensions.filter((dimension) => dimension.triggered).map((dimension) => dimension.reason_code), health_dimensions: dimensions, health_policy_scope: 'global' as const };
+  const score = totalWeight
+    ? Math.round(
+        dimensions.reduce((sum, dimension) => sum + dimension.score * dimension.weight, 0) / totalWeight,
+      )
+    : 0;
+  const health: TenantHealth =
+    score >= policy.thresholds.good_min
+      ? 'good'
+      : score >= policy.thresholds.attention_min
+        ? 'attention'
+        : 'blocked';
+  return {
+    health,
+    health_score: score,
+    health_reason_codes: dimensions
+      .filter((dimension) => dimension.triggered)
+      .map((dimension) => dimension.reason_code),
+    health_dimensions: dimensions,
+    health_policy_scope: 'global' as const,
+  };
 }
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
@@ -197,7 +237,13 @@ function buildSeed(): SeedState {
       open_exceptions: index * 12,
       failed_webhooks_7d: failed,
       failed_runs_7d: index,
-      ...scoreHealth({ lifecycle_status: 'active', recent: 4820 - index * 1900, previous: 4510 - index * 1200, failed: failed + index, exceptions: index * 12 }),
+      ...scoreHealth({
+        lifecycle_status: 'active',
+        recent: 4820 - index * 1900,
+        previous: 4510 - index * 1200,
+        failed: failed + index,
+        exceptions: index * 12,
+      }),
       support_session_active: false,
     };
   });
@@ -356,7 +402,16 @@ export function tenant_lifecycle_change_v1(args: TenantLifecycleArgs): Promise<T
     tenant.lifecycle_reason = args.reason;
     tenant.lifecycle_changed_at = new Date().toISOString();
     tenant.closure_scheduled_for = args.action === 'schedule_closure' ? ahead(NOTICE_DAYS * DAY) : null;
-    Object.assign(tenant, scoreHealth({ lifecycle_status: tenant.lifecycle_status, recent: tenant.shipments_30d, previous: tenant.shipments_prev_30d, failed: tenant.failed_webhooks_7d + tenant.failed_runs_7d, exceptions: tenant.open_exceptions }));
+    Object.assign(
+      tenant,
+      scoreHealth({
+        lifecycle_status: tenant.lifecycle_status,
+        recent: tenant.shipments_30d,
+        previous: tenant.shipments_prev_30d,
+        failed: tenant.failed_webhooks_7d + tenant.failed_runs_7d,
+        exceptions: tenant.open_exceptions,
+      }),
+    );
     const history = (demo().history[tenant.id] ??= []);
     history.unshift({
       id: `his_${history.length + 1}_${tenant.id}`,

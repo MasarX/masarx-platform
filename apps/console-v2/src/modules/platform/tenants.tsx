@@ -97,7 +97,11 @@ function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
       filterable: true,
       searchText: (row) => t(`platformTenants.health.${row.health}`),
       render: (_raw, row) => (
-        <Chip size="xs" kind={HEALTH_KIND[row.health]} label={`${t(`platformTenants.health.${row.health}`)} · ${row.health_score}`} />
+        <Chip
+          size="xs"
+          kind={HEALTH_KIND[row.health]}
+          label={`${t(`platformTenants.health.${row.health}`)} · ${row.health_score}`}
+        />
       ),
     },
     {
@@ -337,8 +341,14 @@ function TenantPanel({
       </PanelSection>
       <PanelSection title={panel('healthDetails')}>
         <div className="tenant-health-summary" role="status">
-          <Chip size="xs" kind={HEALTH_KIND[tenant.health]} label={`${t(`platformTenants.health.${tenant.health}`)} · ${tenant.health_score}`} />
-          <span className="tenant-note">{panel('policyScope')}: {t(`platformTenants.policy.${tenant.health_policy_scope}`)}</span>
+          <Chip
+            size="xs"
+            kind={HEALTH_KIND[tenant.health]}
+            label={`${t(`platformTenants.health.${tenant.health}`)} · ${tenant.health_score}`}
+          />
+          <span className="tenant-note">
+            {panel('policyScope')}: {t(`platformTenants.policy.${tenant.health_policy_scope}`)}
+          </span>
         </div>
         <details>
           <summary>{panel('showDimensions')}</summary>
@@ -349,7 +359,9 @@ function TenantPanel({
                   <bdi>{t(`platformTenants.dimension.${dimension.key}`, dimension.key)}</bdi>
                   {dimension.triggered ? <span className="tenant-note">{dimension.reason_code}</span> : null}
                 </div>
-                <span className="mono">{dimension.score} · {dimension.weight}%</span>
+                <span className="mono">
+                  {dimension.score} · {dimension.weight}%
+                </span>
               </li>
             ))}
           </ul>

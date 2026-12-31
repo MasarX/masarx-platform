@@ -44,7 +44,12 @@ const messages: CatalogShape<typeof English> = {
       erased: 'محذوف البيانات',
     },
     health: { good: 'جيدة', attention: 'تحتاج إلى انتباه', blocked: 'متوقّفة' },
-    dimension: { access: 'الوصول', volume: 'حجم الشحنات', failed_work: 'الأعمال الفاشلة', exceptions: 'الاستثناءات المفتوحة' },
+    dimension: {
+      access: 'الوصول',
+      volume: 'حجم الشحنات',
+      failed_work: 'الأعمال الفاشلة',
+      exceptions: 'الاستثناءات المفتوحة',
+    },
     policy: { global: 'الإعداد العام', tenant: 'تجاوز المستأجر' },
     access: { view: 'عرض فقط', changes: 'يمكن إجراء تغييرات' },
     session: { active: 'نشط', ended: 'منتهٍ', expired: 'انتهى وقته' },
