@@ -1,4 +1,4 @@
-const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
+const { expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -11,6 +11,8 @@ const ORIGIN = 'https://landing.example.test';
 const TOKEN = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const RETRY = '22222222-2222-4222-8222-222222222222';
 const ATTEMPT = '33333333-3333-4333-8333-333333333333';
+const ORG = '00000000-0000-0000-0000-000000000000';
+const REQUEST_ID = '55555555-5555-4555-8555-555555555555';
 const compiled = new Map();
 
 // Minimal valid 1x1 PNG container (signature + IHDR + IDAT + IEND).
@@ -61,9 +63,9 @@ function load(name) {
         const manifest = args.p_documents.map((d, i) => ({
           ...d,
           storage_bucket: 'fieldops-evidence',
-          storage_key: `driver-applications/request/${ATTEMPT}/${i}`,
+          storage_key: `${ORG}/driver-applications/${REQUEST_ID}/${ATTEMPT}/${i + 1}-${d.sha256}`,
         }));
-        return { data: { ok: true, new_attempt: true, attempt_id: ATTEMPT, manifest }, error: null };
+        return { data: { ok: true, new_attempt: true, attempt_id: ATTEMPT, organization_id: ORG, request_id: REQUEST_ID, manifest }, error: null };
       }
       if (rpcName === 'driver_application_document_apply_v1') {
         return { data: { ok: true, status: 'pending', attempt_id: ATTEMPT, application_state: 'documents_resubmitted' }, error: null };

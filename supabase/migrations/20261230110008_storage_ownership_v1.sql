@@ -290,7 +290,8 @@ BEGIN
     INTO v_docs FROM jsonb_array_elements(v_docs) WITH ORDINALITY t(d,n);
   INSERT INTO public.driver_application_document_attempts(id,request_id,retry_key,reviewed_at,requested_types,manifest,manifest_hash,note,review_revision)
     VALUES(v_id,r.id,p_retry_key,r.reviewed_at,v_requested,v_docs,v_hash,NULLIF(p_note,''),r.document_review_revision);
-  RETURN jsonb_build_object('ok',TRUE,'attempt_id',v_id,'state','reserved','new_attempt',TRUE,'manifest',v_docs);
+  RETURN jsonb_build_object('ok',TRUE,'attempt_id',v_id,'state','reserved','new_attempt',TRUE,
+    'organization_id',v_organization_id,'request_id',r.id,'manifest',v_docs);
 END; $$;
 REVOKE ALL ON FUNCTION public.driver_application_document_reserve_v1(UUID, UUID, JSONB, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.driver_application_document_reserve_v1(UUID, UUID, JSONB, TEXT, TEXT) TO service_role;

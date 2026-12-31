@@ -79,7 +79,10 @@ BEGIN
       '{"request_additional_docs":true,"requested_documents":["license"]}') RETURNING public_status_token INTO token;
   reservation := api.driver_application_document_reserve_v1(token,gen_random_uuid(),
     jsonb_build_array(jsonb_build_object('type','license','sha256',repeat('a',64),'size_bytes',1,'content_type','image/png')));
-  RETURN NEXT ok((reservation#>>'{manifest,0,storage_key}') LIKE a || '/driver-applications/%',
+  RETURN NEXT ok((reservation->>'organization_id')::uuid = a
+    AND (reservation->>'request_id')::uuid = (SELECT id FROM marketplace_participant_requests WHERE public_status_token = token)
+    AND reservation#>>'{manifest,0,storage_key}' = a || '/driver-applications/' || (reservation->>'request_id')
+        || '/' || (reservation->>'attempt_id') || '/1-' || repeat('a',64),
     'driver reservation uses the server-resolved tenant');
   RETURN NEXT is((SELECT organization_id FROM storage_object_ownership_v1
     WHERE object_name=reservation#>>'{manifest,0,storage_key}' AND source_id=(reservation->>'attempt_id')::uuid),
