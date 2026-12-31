@@ -2,17 +2,20 @@
 // one scope control, density/lang/theme/bell/user buttons (display settings move
 // to the account drawer on phones). Pure presentation; behaviour
 // is delegated through props/context (theme, i18n, identity).
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Icon } from '@/components/Icon';
 import { Kbd } from '@/components/Kbd';
 import { fill, useI18n } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { useIdentity } from '@/lib/identity';
+import { useResource, useResolveSettings } from '@/lib/queries';
 import { buildRouteBreadcrumbs, type RouteBreadcrumb } from '@/lib/route-meta';
 import { useLocation } from '@tanstack/react-router';
 import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from '@masarx/ui/role-label';
+import { resolveTenantBranding } from '@masarx/config/tenant-branding';
 import * as api from '@/lib/api';
 import { TenantPicker } from './TenantPicker';
+import { useOrganizationLogoUrl } from '@/modules/platform/_organization-settings-queries';
 
 export interface TopbarProps {
   /** Open command palette (⌘K). Provided by AppShell. */
@@ -53,16 +56,81 @@ export function Topbar({
   hasUnreadNotifs = false,
   crumbs,
 }: TopbarProps) {
-  const { user, scope, isPlatformUser } = useIdentity();
+  const {
+    user,
+    scope,
+    isPlatformUser,
+    isAuthenticated,
+    currentTenantId,
+    hasCapability,
+  } = useIdentity();
   const { locale, toggleLocale, t } = useI18n();
   const { theme, density, cycleTheme, cycleDensity } = useTheme();
   const location = useLocation();
   const themeLabel = t(`app.themeCycle.${theme}`);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+
+  // These reads are keyed by the active organization. The API/RLS boundary
+  // remains authoritative for which organization the session may read.
+  const tenantId = scope?.tenant?.id ?? currentTenantId() ?? '';
+  // Organization rows and signed logos are privileged resources. Keep users
+  // without the matching capability on the local safe fallback path instead
+  // of issuing requests that the server must reject.
+  const canReadOrganization =
+    isAuthenticated && Boolean(tenantId) && hasCapability('organizations.read');
+  const canReadOrganizationLogo =
+    canReadOrganization && hasCapability('organizations.write');
+  const organizationQuery = useResource<Record<string, unknown>>(
+    'organizations',
+    canReadOrganization ? tenantId : undefined,
+  );
+  const organization = organizationQuery.data;
+  const organizationDefaults = organization?.default_settings;
+  const organizationBrandingRecord = useMemo(() => {
+    const organizationBranding = organizationDefaults && typeof organizationDefaults === 'object' && !Array.isArray(organizationDefaults)
+      ? (organizationDefaults as Record<string, unknown>).branding
+      : undefined;
+    return organizationBranding && typeof organizationBranding === 'object' && !Array.isArray(organizationBranding)
+      ? (organizationBranding as Record<string, unknown>)
+      : {};
+  }, [organizationDefaults]);
+  const logoArtifactId = typeof organizationBrandingRecord.logo_artifact_id === 'string'
+    ? organizationBrandingRecord.logo_artifact_id
+    : undefined;
+  const logoQuery = useOrganizationLogoUrl(
+    tenantId,
+    canReadOrganizationLogo ? logoArtifactId : undefined,
+  );
+  const settingsScope = useMemo(() => (tenantId ? { organization_id: tenantId } : undefined), [tenantId]);
+  const currencyQuery = useResolveSettings('tenant_currency', settingsScope, {
+    enabled: isAuthenticated && Boolean(tenantId),
+  });
+
+  const branding = useMemo(() => {
+    const defaults = { orgName: t('app.name'), locale };
+    const currencyValue = currencyQuery.data?.value;
+    const currency = currencyValue && typeof currencyValue === 'object' && !Array.isArray(currencyValue)
+      ? (currencyValue as Record<string, unknown>).iso_code
+      : undefined;
+    return resolveTenantBranding(
+      {
+        organizationId: tenantId,
+        orgName: organization?.name ?? scope?.tenant?.label,
+        locale: organization?.locale,
+        ...organizationBrandingRecord,
+        logoUrl: logoQuery.data ?? organizationBrandingRecord.logo_url,
+        defaultCurrency: currency,
+      },
+      defaults,
+    );
+  }, [currencyQuery.data?.value, locale, logoQuery.data, organization, organizationBrandingRecord, scope?.tenant?.label, t, tenantId]);
+
+  const logoLoadFailed = branding.logoUrl !== null && failedLogoUrl === branding.logoUrl;
 
   const initials = useMemo(() => initialsOf(user?.name ?? ''), [user?.name]);
   const roleLabel = resolveUiRoleLabel(user?.role, { locale, lookupRows: api.getLookups(ROLE_LOOKUP_CATEGORY) });
   // With no tenant row the pill shows neutral catalog labels ("Active tenant", "Tenant scope"), never a seeded tenant.
-  const tenantLabel = scope?.tenant?.label?.trim() || t('shell.topbar.activeTenant');
+  const tenantLabel = branding.orgName.trim() || t('shell.topbar.activeTenant');
   const subLabel =
     scope?.client?.label?.trim() ||
     (user?.access_scope_type === 'platform'
@@ -89,7 +157,18 @@ export function Topbar({
   );
 
   return (
-    <header className="topbar" role="banner">
+    <header
+      className="topbar"
+      role="banner"
+      style={
+        {
+          '--action': branding.primaryColor,
+          '--action-ink': branding.primaryInk,
+          '--accent': branding.accentColor,
+          '--accent-ink': branding.accentInk,
+        } as CSSProperties
+      }
+    >
       {onToggleNav ? (
         <button
           className="icon-btn topbar__nav-toggle"
@@ -102,21 +181,31 @@ export function Topbar({
           <Icon name="list" size={16} />
         </button>
       ) : null}
-      <div className="topbar__brand" aria-label={t('shell.topbar.brandLabel')}>
-        <span className="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 20 20" width={24} height={24}>
-            {/* The M is a route between two stops. */}
-            <rect x="0" y="0" width="20" height="20" rx="5.5" fill="var(--action)" />
-            <path
-              d="M5 14.5 L5 6.5 L10 11.5 L15 6.5 L15 14.5"
-              stroke="var(--action-ink)"
-              strokeWidth="2.3"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+      <div className="topbar__brand" aria-label={branding.orgName || t('shell.topbar.brandLabel')}>
+        <span className="brand-mark" aria-hidden={branding.logoUrl && !logoLoadFailed ? undefined : true}>
+          {branding.logoUrl && !logoLoadFailed ? (
+            <img
+              src={branding.logoUrl}
+              alt=""
+              width={24}
+              height={24}
+              onError={() => setFailedLogoUrl(branding.logoUrl)}
             />
-            <circle cx="15" cy="14.5" r="2.3" fill="var(--action)" stroke="var(--action-ink)" strokeWidth="1.5" />
-          </svg>
+          ) : (
+            <svg viewBox="0 0 20 20" width={24} height={24}>
+              {/* The M is a route between two stops. */}
+              <rect x="0" y="0" width="20" height="20" rx="5.5" fill="rgb(var(--ui-action))" />
+              <path
+                d="M5 14.5 L5 6.5 L10 11.5 L15 6.5 L15 14.5"
+                stroke="rgb(var(--ui-action-ink))"
+                strokeWidth="2.3"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="15" cy="14.5" r="2.3" fill="rgb(var(--ui-action))" stroke="rgb(var(--ui-action-ink))" strokeWidth="1.5" />
+            </svg>
+          )}
         </span>
         <span className="brand-name">{t('app.name')}</span>
         <span className="brand-sep">/</span>

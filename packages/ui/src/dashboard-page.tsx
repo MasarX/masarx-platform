@@ -76,7 +76,7 @@ type DashboardPageProps = {
   /** Getting started steps; the page offers only those the role can act on (#2259). */
   onboarding?: {
     steps: OnboardingStepDefinition[];
-    render: (steps: ResolvedOnboardingStep[]) => ReactNode;
+    render: (steps: ResolvedOnboardingStep[], scope: { userId: string; organizationId: string }) => ReactNode;
   };
 };
 
@@ -651,6 +651,7 @@ export async function DashboardPage({
       {onboarding && onboardingSteps.length > 0
         ? onboarding.render(
             resolveOnboardingSteps(onboardingSteps, onboardingCounts),
+            { userId: String(me.user?.id ?? ""), organizationId: String(me.org?.id ?? "") },
           )
         : null}
       <Section

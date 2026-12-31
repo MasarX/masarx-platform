@@ -64,6 +64,7 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
   vm.runInContext(`(function(require,exports){${compiled}\n})`, sandbox)((specifier) => {
     if (specifier.startsWith('npm:')) return { createClient };
     if (specifier === './_shared/mod.mjs') return {
+      withEdgeResponseContext: (handler) => handler,
       logStructured: (level, event, context) => { logs.push({ level, event, context }); },
       resolveCorrelationId: (req) => req.headers.get('x-correlation-id') || '550e8400-e29b-41d4-a716-446655440000',
       resolveTraceContext: (_req, correlationId) => {

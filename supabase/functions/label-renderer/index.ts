@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
 import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
@@ -52,9 +53,15 @@ import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
 import { RendererConfigurationError, rendererError, rendererInternalErrorBody } from "./error-response.mjs";
-import { executeHotpathRpc, hotpathModeEnabled } from "../_shared/db-hotpath.ts";
-import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
-import { AssetCache } from "../_shared/asset-cache.ts";
+import { executeHotpathRpc, hotpathModeEnabled } from "./_shared/db-hotpath.ts";
+import { projectSignedStorageUrlForResponse } from "./_shared/label-storage-url.ts";
+import { AssetCache } from "./_shared/asset-cache.ts";
+
+const LABEL_RPC_TIMEOUT_MS = 10_000;
+const LABEL_STORAGE_TIMEOUT_MS = 15_000;
+const withTimeoutFetch = (timeoutMs: number) =>
+  (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> =>
+    fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });
 
 const logRenderer = (
   level: "warn" | "error",
@@ -461,7 +468,11 @@ if (!SUPABASE_URL || STORAGE_AUTH_CANDIDATES.length === 0) {
   logRenderer("error", "storage_config_missing");
 }
 
-const fetchRendererRpc = createInlineWakeRpcFetch(SUPABASE_URL, "label-renderer");
+const fetchRendererRpc = createInlineWakeRpcFetch(
+  SUPABASE_URL,
+  "label-renderer",
+  withTimeoutFetch(LABEL_RPC_TIMEOUT_MS),
+);
 let supabase = null as ReturnType<typeof createClient> | null;
 if (SUPABASE_URL) {
   if (SUPABASE_ANON_KEY && EDGE_DB_JWT) {
@@ -485,6 +496,7 @@ if (SUPABASE_URL && SUPABASE_SERVICE_OR_EDGE_KEY) {
   serviceSupabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_OR_EDGE_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
+    global: { fetch: withTimeoutFetch(LABEL_RPC_TIMEOUT_MS) },
   });
 }
 
@@ -607,6 +619,7 @@ const callRpcViaPublicRest = async <T>(
           authorization: `Bearer ${candidate.bearer}`,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(LABEL_RPC_TIMEOUT_MS),
       });
       if (!response.ok) {
         lastError = await parseRpcErrorBody(response);
@@ -705,7 +718,11 @@ const storageFetchWithAuthFallback = async (path: string, init: RequestInit): Pr
     headers.set("apikey", candidate.apiKey);
     headers.set("authorization", `Bearer ${candidate.bearer}`);
 
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(url, {
+      ...init,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(LABEL_STORAGE_TIMEOUT_MS),
+    });
     if (response.ok) return response;
 
     const bodyText = await response.text();
@@ -855,7 +872,10 @@ const createUserClient = (token: string) => {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY } },
+    global: {
+      headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY },
+      fetch: withTimeoutFetch(LABEL_RPC_TIMEOUT_MS),
+    },
     accessToken: async () => token,
   });
 };
@@ -934,6 +954,7 @@ const emitMetric = async (
           authorization: `Bearer ${candidate.bearer}`,
         },
         body: JSON.stringify(metricRow),
+        signal: AbortSignal.timeout(LABEL_RPC_TIMEOUT_MS),
       });
       if (response.ok) return;
       lastError = await parseRpcErrorBody(response);
@@ -3592,7 +3613,9 @@ const downloadLabelPdfViaSignedUrl = async (
   signedUrl: string,
 ): Promise<Uint8Array | null> => {
   try {
-    const response = await fetch(signedUrl);
+    const response = await fetch(signedUrl, {
+      signal: AbortSignal.timeout(LABEL_STORAGE_TIMEOUT_MS),
+    });
     if (!response.ok) {
       logRenderer("warn", "signed_label_download_failed", { status: response.status });
       return null;
@@ -6074,7 +6097,7 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
   return new Response(res.body, { status: res.status, headers });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsHeaders: Record<string, string> = {};
   let trace: ReturnType<typeof resolveTraceContext> | null = null;
   try {
@@ -6112,14 +6135,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
       rendererTokenOnly: true,
     });
     if (!authorization.ok) {
-      return withCors(new Response(JSON.stringify({ error: authorization.message }), {
+      return withCors(new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
         status: authorization.status,
         headers: { "content-type": "application/json" },
       }), corsHeaders);
     }
     const verification = await verifyLabelRendererToken(req, readEnv("LABEL_RENDERER_SIGNING_KEY"));
     if (!verification.ok) {
-      return withCors(new Response(JSON.stringify({ error: verification.message }), {
+      return withCors(new Response(JSON.stringify({ error: { code: "verification_failed" } }), {
         status: verification.status,
         headers: { "content-type": "application/json" },
       }), corsHeaders);
@@ -6356,4 +6379,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     }), corsHeaders);
   }
-});
+}));

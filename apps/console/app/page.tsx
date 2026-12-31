@@ -14,8 +14,8 @@ export default withConsoleConfig<{ searchParams?: Record<string, string | string
     searchParams={searchParams}
     onboarding={{
       steps: CONSOLE_ONBOARDING_STEPS,
-      render: (steps) => (
-        <OnboardingBanner appBasePath={appBasePath} steps={steps} />
+      render: (steps, scope) => (
+        <OnboardingBanner appBasePath={appBasePath} steps={steps} userId={scope.userId} organizationId={scope.organizationId} />
       ),
     }}
   />

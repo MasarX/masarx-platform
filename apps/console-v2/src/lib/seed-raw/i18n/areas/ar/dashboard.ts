@@ -28,6 +28,15 @@ const messages: CatalogShape<typeof English> = {
         shipment: 'أنشئ شحنة',
       },
     },
+    activation: {
+      title: 'قائمة تفعيل المؤسسة',
+      progress: 'اكتمل {done} من {total}',
+      hide: 'إخفاء',
+      done: '(مكتملة)',
+      details: 'تفاصيل التفعيل',
+      unavailable: 'تعذّر تحميل الجاهزية.',
+      steps: { settings: 'راجع إعدادات المؤسسة', workflows: 'أكمل ربط سير العمل', connections: 'أصلح الاتصالات المطلوبة', labels: 'جهّز تصميم الملصقات' },
+    },
     views: {
       my_day: 'يومي',
       ops_focus: 'العمليات',

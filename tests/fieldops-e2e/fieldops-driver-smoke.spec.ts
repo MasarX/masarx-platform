@@ -2724,8 +2724,10 @@ test.describe('Arabic COD closeout', () => {
                 await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
                 await expect(page.getByRole('tablist')).toHaveCSS('background-color',
                   tabBarColor(colorScheme));
+                const contextBrand = (await page.getByTestId('mobile-v2-context-brand').innerText()).trim();
+                expect(contextBrand, `${screen} tenant context is visible`).not.toBe('');
                 const identifiers = [driver.trackingNumber, routeStopId, `RT-${routeRunId.slice(0, 8)}`,
-                  drop.decision_log_id.slice(0, 8), currency];
+                  drop.decision_log_id.slice(0, 8), currency, contextBrand];
                 const copy = identifiers.reduce((value, token) => value.replaceAll(token, ''), await page.locator('body').innerText());
                 expect(copy, `${screen} visible copy in Arabic`).not.toMatch(/\p{Script=Latin}/u);
                 await page.screenshot({

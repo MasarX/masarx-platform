@@ -70,5 +70,21 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-28T05:22:00Z",
     "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
+  },
+  {
+    "file": "20261230101313_webhook_destination_catalog_v1.sql",
+    "sha256": "e38f8bb3eda704e82da6245d989e2e1c143a126a3eadfdc6b63e422683c326ae",
+    "issue": 3002,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T05:52:00Z",
+    "reason": "Creates the tenant-scoped webhook catalog, destination, subscription, circuit-state and idempotent test-event tables with guarded RPC seams, RLS policies, and a validated append-only ingress registry extension."
+  },
+  {
+    "file": "20261230101717_api_contract_views_repair_v1.sql",
+    "sha256": "c63ba167608111aa860ebb7bc067ea6077bbd371e3f354e2b391953ce48f216b",
+    "issue": 3006,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T08:30:00Z",
+    "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
   }
 ]

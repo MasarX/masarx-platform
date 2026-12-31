@@ -3,17 +3,20 @@
 import * as React from "react";
 import { cn } from "./utils";
 import { Badge } from "./badge";
-import { createUiTranslator, formatUiRelativeTime } from "./i18n";
+import { createUiTranslator, formatUiRelativeTime, resolveUiLocale } from "./i18n";
 
 export type Notification = {
   id: string;
   type: string;
   title: string;
+  titleAr?: string | null;
   body?: string | null;
+  bodyAr?: string | null;
   resourceType?: string | null;
   resourceId?: string | null;
   readAt?: string | null;
   createdAt: string;
+  route?: string | null;
 };
 
 type NotificationCenterProps = {
@@ -25,6 +28,7 @@ type NotificationCenterProps = {
   className?: string;
   /** Display time zone (IANA) for notification dates 7 days and older. */
   timeZone: string;
+  locale?: string;
 };
 
 const typeIcons: Record<string, string> = {
@@ -46,8 +50,11 @@ export function NotificationCenter({
   onNotificationClick,
   className,
   timeZone,
+  locale,
 }: NotificationCenterProps) {
-  const t = createUiTranslator("ui.notificationCenter");
+  const resolvedLocale = resolveUiLocale(locale);
+  const t = createUiTranslator("ui.notificationCenter", { locale: resolvedLocale });
+  const isArabic = resolvedLocale.toLowerCase().split("-")[0] === "ar";
   const [open, setOpen] = React.useState(false);
   const panelRef = React.useRef<HTMLDivElement>(null);
 
@@ -125,7 +132,7 @@ export function NotificationCenter({
                     key={notif.id}
                     type="button"
                     className={cn(
-                      "flex w-full gap-3 px-4 py-3 text-left transition hover:bg-ui-highlight/50",
+                      "flex w-full gap-3 px-4 py-3 text-start transition hover:bg-ui-highlight/50",
                       isUnread && "bg-ui-accent/5"
                     )}
                     onClick={() => {
@@ -140,14 +147,16 @@ export function NotificationCenter({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className={cn("text-sm", isUnread ? "font-medium text-ui-ink" : "text-ui-muted")}>
-                          {notif.title}
+                          {isArabic && notif.titleAr ? notif.titleAr : notif.title}
                         </span>
                         {isUnread ? (
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ui-accent" />
                         ) : null}
                       </div>
-                      {notif.body ? (
-                        <p className="mt-0.5 text-xs text-ui-muted line-clamp-2">{notif.body}</p>
+                      {(isArabic && notif.bodyAr ? notif.bodyAr : notif.body) ? (
+                        <p className="mt-0.5 text-xs text-ui-muted line-clamp-2">
+                          {isArabic && notif.bodyAr ? notif.bodyAr : notif.body}
+                        </p>
                       ) : null}
                       <time className="mt-1 text-xs text-ui-muted">
                         {formatUiRelativeTime(notif.createdAt, timeZone)}

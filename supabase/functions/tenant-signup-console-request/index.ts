@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { asString, type JsonRecord } from "./_shared/tenant_signup.ts";
 
@@ -37,7 +37,7 @@ const createUserClient = (token: string) => {
   });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
   if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
@@ -128,4 +128,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   return json(200, { ok: true, result }, cors);
-});
+}));

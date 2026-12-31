@@ -500,6 +500,7 @@ function buildHeaders({
   isDev,
   contactEndpoint,
   tenantSignupEndpoint,
+  tenantSignupStatusEndpoint,
   driverSignupEndpoint,
   driverApplicationStatusEndpoint,
   driverApplicationDocumentsEndpoint,
@@ -511,6 +512,7 @@ function buildHeaders({
   const connectCandidates = [
     contactEndpoint,
     tenantSignupEndpoint,
+    tenantSignupStatusEndpoint,
     driverSignupEndpoint,
     driverApplicationStatusEndpoint,
     driverApplicationDocumentsEndpoint,
@@ -729,6 +731,7 @@ function main() {
   const intakeEndpoints = {
     LANDING_CONTACT_ENDPOINT: process.env.LANDING_CONTACT_ENDPOINT,
     LANDING_TENANT_SIGNUP_ENDPOINT: process.env.LANDING_TENANT_SIGNUP_ENDPOINT,
+    LANDING_TENANT_SIGNUP_STATUS_ENDPOINT: process.env.LANDING_TENANT_SIGNUP_STATUS_ENDPOINT,
     LANDING_DRIVER_SIGNUP_ENDPOINT: process.env.LANDING_DRIVER_SIGNUP_ENDPOINT,
     LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: process.env.LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT ||
       process.env.LANDING_DRIVER_STATUS_ENDPOINT,
@@ -749,6 +752,9 @@ function main() {
   const contactEndpoint = normalizeContactEndpoint(intakeEndpoints.LANDING_CONTACT_ENDPOINT);
   const tenantSignupEndpoint = normalizeContactEndpoint(
     intakeEndpoints.LANDING_TENANT_SIGNUP_ENDPOINT
+  );
+  const tenantSignupStatusEndpoint = normalizeContactEndpoint(
+    intakeEndpoints.LANDING_TENANT_SIGNUP_STATUS_ENDPOINT
   );
   const driverSignupEntryKey = String(process.env.LANDING_DRIVER_SIGNUP_ENTRY_ID || "").trim();
   const driverSignupEndpoint = normalizeContactEndpoint(
@@ -846,8 +852,10 @@ function main() {
       siteUrl,
       docsUrl,
       appUrl,
+      portalUrl: normalizeAbsoluteUrl(process.env.LANDING_PORTAL_URL),
       contactEndpoint,
       tenantSignupEndpoint,
+      tenantSignupStatusEndpoint,
       driverSignupEndpoint,
       driverSignupEntryKey,
       driverApplicationStatusEndpoint,
@@ -926,6 +934,7 @@ function main() {
       isDev,
       contactEndpoint,
       tenantSignupEndpoint,
+      tenantSignupStatusEndpoint,
       driverSignupEndpoint,
       driverApplicationStatusEndpoint,
       driverApplicationDocumentsEndpoint,

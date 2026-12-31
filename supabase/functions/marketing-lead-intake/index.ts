@@ -1,5 +1,5 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
-import { decodeJwtPayload, logStructured, parseRequestBody, readClientIp, readEnv, resolveCorrelationId, resolveTraceContext, toResponseBody } from "./_shared/mod.mjs";
+import { decodeJwtPayload, logStructured, parseRequestBody, readClientIp, readEnv, resolveCorrelationId, resolveTraceContext, toResponseBody, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { selectRpcAuthAttempts } from "./rpc-auth.mjs";
 import {
   LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
@@ -169,6 +169,7 @@ const invokeRpcWithAuthFallback = async (
         prefer: "tx=commit",
         ...attempt.headers,
       },
+      signal: AbortSignal.timeout(10_000),
       body: JSON.stringify(payload),
     });
     const body = await toResponseBody(response);
@@ -272,7 +273,7 @@ type IntakePayload = {
   turnstile_token?: unknown;
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const cors = buildCorsHeaders(req);
@@ -496,4 +497,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   return json(200, { ok: true, id: publicId }, responseHeaders);
-});
+}));

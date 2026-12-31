@@ -160,6 +160,7 @@ function buildMigrationSecurityIndex(migrationFiles) {
   const activePolicy = new Map();
   const retired = new Map();
   const parents = new Map();
+  const renames = new Map();
   const setPolicy = (table, name, file) => {
     if (!table || !name) return;
     if (!activePolicy.has(table)) activePolicy.set(table, new Map());
@@ -215,44 +216,57 @@ function buildMigrationSecurityIndex(migrationFiles) {
         activeRls.delete(dropTable);
         activePolicy.delete(dropTable);
         parents.delete(dropTable);
+        renames.delete(dropTable);
         retired.set(dropTable, file);
       }
       const renameTable = statement.match(new RegExp(
         `\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${qualifiedSqlIdentifierSource})\\s+RENAME\\s+TO\\s+(${sqlIdentifier})`, 'i'
       ));
       if (renameTable) {
-        const oldTable = indexTableName(qualifiedTableName(renameTable[1]));
+        const qualifiedOld = qualifiedTableName(renameTable[1]);
+        const oldTable = indexTableName(qualifiedOld);
+        const oldParts = qualifiedOld.split('.');
+        const oldSchema = oldParts.length === 2 ? oldParts[0] : '';
+        const newShort = normalizeSqlIdentifier(renameTable[2]);
+        const newTable = indexTableName(oldSchema ? `${oldSchema}.${newShort}` : newShort);
+        if (parents.has(oldTable) && newTable) parents.set(newTable, parents.get(oldTable));
         activeRls.delete(oldTable);
         activePolicy.delete(oldTable);
         parents.delete(oldTable);
         retired.set(oldTable, file);
+        if (newTable && newTable !== oldTable) renames.set(oldTable, { target: newTable, file });
       }
       const createTable = statement.match(new RegExp(
         `\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${qualifiedSqlIdentifierSource})`, 'i'
       ));
-      if (createTable) retired.delete(indexTableName(qualifiedTableName(createTable[1])));
+      if (createTable) {
+        const created = indexTableName(qualifiedTableName(createTable[1]));
+        retired.delete(created);
+        renames.delete(created);
+      }
     }
   }
-  return { rls: activeRls, policy: activePolicy, retired, parents,
+  return { rls: activeRls, policy: activePolicy, retired, parents, renames,
     partitionSecurityHardeningFile: 'supabase/migrations/202512271000_partition_security_hardening.sql' };
 }
 
 function hasHistoricalProtection(table, kind, securityIndex, findingFile) {
-  let candidate = indexTableName(table);
-  const seen = new Set();
-  const isPartition = securityIndex.parents.has(candidate);
-  const mayInheritParent = isPartition
-    && /^supabase\/migrations\/[^/]+\.sql$/i.test(findingFile)
+  const mayInheritParent = /^supabase\/migrations\/[^/]+\.sql$/i.test(findingFile)
     && findingFile.localeCompare(securityIndex.partitionSecurityHardeningFile) < 0;
-  while (candidate && !seen.has(candidate)) {
+  const queue = [indexTableName(table)];
+  const seen = new Set();
+  while (queue.length) {
+    const candidate = queue.shift();
+    if (!candidate || seen.has(candidate)) continue;
     seen.add(candidate);
     const protection = securityIndex[kind].get(candidate);
     const protectionFile = protection instanceof Map ? Array.from(protection.values()).sort().at(-1) : protection;
     const retiredFile = securityIndex.retired.get(candidate);
     if (protectionFile && protectionFile.localeCompare(findingFile) > 0) return true;
     if (retiredFile && retiredFile.localeCompare(findingFile) > 0) return true;
-    if (!mayInheritParent) break;
-    candidate = securityIndex.parents.get(candidate);
+    const rename = securityIndex.renames.get(candidate);
+    if (rename && rename.file.localeCompare(findingFile) >= 0) queue.push(rename.target);
+    if (mayInheritParent && securityIndex.parents.has(candidate)) queue.push(securityIndex.parents.get(candidate));
   }
   return false;
 }

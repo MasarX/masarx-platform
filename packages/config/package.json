@@ -8,6 +8,7 @@
   "keywords": [],
   "exports": {
     ".": "./src/index.ts",
+    "./tenant-branding": "./src/tenant-branding.ts",
     "./open-map-policy": "./src/open-map-policy.ts",
     "./public-assets": "./src/public-assets.ts",
     "./public-assets.json": "./public-assets.json",

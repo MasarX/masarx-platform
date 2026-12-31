@@ -10,6 +10,7 @@ import {
   resolveResourceKeysForUser,
 } from "./utils/core-resource";
 import { ensureBulkActionVisible, selectFirstTableRow } from "./utils/table-actions";
+import { removePortalSavedView } from "./utils/portal-list";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -112,10 +113,15 @@ test.describe("portal wildcard surfaces", () => {
     const list = page.locator('[data-testid="portal-resource-table"]');
     const viewName = `E2E Wildcard View ${Date.now()}`;
     await list.locator('input[type="search"]').fill("e2e");
-    await list.getByRole("button", { name: "Save view" }).click();
+    const saveButton = list.getByRole("button", { name: "Save view" });
+    await expect(saveButton).toBeVisible();
+    await saveButton.click();
     await list.getByRole("textbox", { name: "View name" }).fill(viewName);
     await list.getByRole("textbox", { name: "View name" }).press("Enter");
-    await expect(list.getByText(viewName, { exact: true })).toBeVisible();
+    const savedView = list.getByRole("button", { name: viewName, exact: true });
+    await expect(savedView).toHaveAttribute("aria-pressed", "true");
+    await removePortalSavedView(page, "portal-resource-table", viewName);
+    await expect(savedView).toHaveCount(0);
 
     let downloadResourceKey: string | null = null;
     const downloadBasePath = `${portalBasePath}/api/resource-download`;

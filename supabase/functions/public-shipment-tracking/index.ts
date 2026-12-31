@@ -1,7 +1,7 @@
 import { isTurnstileTestSecret, sanitizeTurnstileErrorCodes, turnstileHostnameFailure } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { classifyError, databaseErrorCodeForLog, logStructured, parseRequestBody, readClientIp, readEnv } from "./_shared/mod.mjs";
+import { classifyError, databaseErrorCodeForLog, logStructured, parseRequestBody, readClientIp, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 
 import { serveTrackingProof } from "./proof.ts";
 
@@ -199,7 +199,7 @@ const rpcInputFields = (action: string, payload: JsonRecord): JsonRecord => {
   return payload;
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
 
   if (req.method === "OPTIONS") {
@@ -373,4 +373,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     },
     cors.headers,
   );
-});
+}));

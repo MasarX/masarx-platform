@@ -55,5 +55,19 @@
   "setup": "Settings",
   "recipients": "Recipients",
   "cashList": "Cash on delivery",
-  "money": "Money and invoices"
+  "money": "Money and invoices",
+  "activation": {
+    "title": "Activate your organization",
+    "progress": "{done} of {total} done",
+    "hide": "Hide",
+    "open": "Open",
+    "details": "Activation details",
+    "unavailable": "Readiness is unavailable. Try again later.",
+    "steps": {
+      "settings": "Review organization settings",
+      "workflows": "Complete workflow bindings",
+      "connections": "Fix required connections",
+      "labels": "Prepare label design"
+    }
+  }
 }

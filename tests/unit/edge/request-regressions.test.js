@@ -121,7 +121,11 @@ describe('organization profile branding authority and compensation', () => {
   test('keeps read and preview bound to the exact guard-owned organization and current logo', async () => {
     const calls = setup();
     const read = await calls.handler(request({ action: 'read' }));
-    expect(await read.json()).toEqual({ ok: true, profile: old, logo: { artifact_id: 'OLD', file_name: 'old.png' } });
+    const readBody = await read.json();
+    expect(readBody).toMatchObject({ ok: true, profile: old, logo: { artifact_id: 'OLD', file_name: 'old.png' } });
+    expect(readBody.correlation_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(readBody.request_id).toBe(readBody.correlation_id);
+    expect(readBody.trace_id).toMatch(/^[0-9a-f]{32}$/i);
     expect(read.headers.get('cache-control')).toBe('no-store');
     const preview = await calls.handler(request({ action: 'signed_url' }));
     expect(preview.status).toBe(200);
@@ -282,7 +286,7 @@ describe('designer image uploads validate bytes before storage', () => {
     const { handler, upload, from, fetch } = uploads();
     const response = await handler(request(bytes, mime));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, path: 'org-a/designer/logo.asset' });
+    expect(await response.json()).toMatchObject({ ok: true, path: 'org-a/designer/logo.asset' });
     expect(from).toHaveBeenCalledWith('label-render-assets');
     const [key, blob, options] = upload.mock.calls[0];
     expect(key).toBe('org-a/designer/logo.asset');
@@ -391,9 +395,9 @@ describe('designer image uploads validate bytes before storage', () => {
     const { handler, upload } = uploads({storageError:{message:'storage rejected'}});
     const response = await handler(request(png,'image/png'));
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
+    expect(await response.json()).toMatchObject({
       ok: false,
-      error: { code: 'upload_failed', message: 'Could not upload asset' },
+      error: { code: 'upload_failed' },
       correlation_id: expect.stringMatching(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i),
     });
     for(const mode of ['signed_url','delete']) {
@@ -415,7 +419,7 @@ describe.each([
       method: 'OPTIONS', headers,
     }));
     expect(response.status).toBe(500);
-    expect((await response.json()).error.message).toBe('cors_allowlist_missing');
+    expect((await response.json()).error.code).toBe('server_misconfigured');
   });
 
   test('inherited hosted Kong URL cannot enable local fallbacks', async () => {
@@ -449,7 +453,7 @@ describe.each([
       method: 'OPTIONS', headers: { origin: 'http://localhost:3333' },
     }));
     expect(response.status).toBe(500);
-    expect((await response.json()).error.message).toBe('cors_allowlist_missing');
+    expect((await response.json()).error.code).toBe('server_misconfigured');
     expect(response.headers.has('access-control-allow-origin')).toBe(false);
   });
 

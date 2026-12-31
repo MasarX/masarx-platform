@@ -643,6 +643,27 @@ export type UiReleaseList = {
   releases: UiRelease[];
 };
 
+export type UiNotification = {
+  id: string;
+  type: "ops_alert" | "maintenance" | "upgrade" | "user_event" | string;
+  title: string;
+  title_ar?: string | null;
+  body?: string | null;
+  body_ar?: string | null;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  created_at: string;
+  tone?: "good" | "warn" | "danger" | "info" | string | null;
+  route_console?: string | null;
+  route_portal?: string | null;
+  read_at?: string | null;
+};
+
+export type UiNotificationList = {
+  items: UiNotification[];
+  unread_count: number;
+};
+
 export type UiShipmentChangeRequestType = "reschedule_date" | "location_change" | "cancel" | "return";
 
 /** What a client or sender may ask to change on one of their shipments, and what was asked before. */
@@ -1447,3 +1468,13 @@ export async function requestUiWorkflowRunOutputDownload(params: {
 export type StudioTestSubmission = { ok?: boolean; accepted?: boolean; pending?: boolean; source_id?: string; external_id?: string };
 export type StudioTestStatus = { ok?: boolean; state: "pending" | "failed" | "succeeded"; source_id: string; external_id: string;
   inbox_id?: string | null; shipment_id?: string | null; workflow_run_id?: string | null; workflow_run_step_id?: string | null; decision_log_ids?: string[] };
+
+export {
+  canSendWebhook,
+  decideWebhookCircuit,
+  normalizeWebhookCatalogSearch,
+  webhookCircuitLabelKey,
+  type WebhookCircuitDecision,
+  type WebhookCircuitInput,
+  type WebhookCircuitState,
+} from './webhook-catalog';

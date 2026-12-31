@@ -44,6 +44,7 @@ import {
   FxFrame,
   ScreenShell,
   ToastDescriptor,
+  type MobileV2PolicyNoticeCode,
 } from "./mobile-v2-shell";
 import {
   collectMobileV2Capabilities,
@@ -925,6 +926,12 @@ interface PreviewBodyProps {
   readonly deviceId?: string | null;
   /** Persistent key-value store backing actor-scoped stop incident receipts (#991). */
   readonly incidentCacheStore?: KeyValueStore | null;
+  /** Tenant display name shown in the production driver context header (#3006). */
+  readonly tenantName?: string | null;
+  /** Optional tenant brand override for the production driver context header (#3006). */
+  readonly brandName?: string | null;
+  /** Allow-listed policy notice code from mobile_shell_policy (#3006). */
+  readonly policyNoticeCode?: MobileV2PolicyNoticeCode | null;
 }
 
 function PreviewBody(props: PreviewBodyProps): React.ReactElement {
@@ -5974,6 +5981,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             )
           ) : activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null
         }
+        contextHeader={
+          !isShowcase && activeRoleSettled
+            ? {
+                brandName: props.brandName,
+                organizationName: props.tenantName,
+                role: activeRole,
+                online,
+                policyNoticeCode: props.policyNoticeCode,
+                onSupport: comms.openSupport,
+              }
+            : null
+        }
         online={online}
         // B3 fix: the sync banner's transient "Syncing N…" state must
         // reflect the REAL drain-in-flight flag. The native shell sets
@@ -9511,6 +9530,12 @@ export interface MobileV2NativeShellProps {
   readonly outbox?: MobileV2OutboxDrainBundle;
   /** Optional policy context (correlation_id, organization_id, etc.). */
   readonly policyContext?: Record<string, unknown>;
+  /** Tenant display name shown in the production driver context header (#3006). */
+  readonly tenantName?: string | null;
+  /** Optional tenant brand override for the production driver context header (#3006). */
+  readonly brandName?: string | null;
+  /** Allow-listed policy notice code from mobile_shell_policy (#3006). */
+  readonly policyNoticeCode?: MobileV2PolicyNoticeCode | null;
   /**
    * Optional QueryClient. Production callers (App.tsx) own the V1
    * QueryClient; the V2 shell needs its own client so cache keys do
@@ -9584,6 +9609,9 @@ function MobileV2NativeShellBody(props: {
   readonly onActiveRoleResolved: (resolved: boolean) => void;
   readonly localStores: MobileV2LocalStores;
   readonly incidentCacheStore: KeyValueStore | null;
+  readonly tenantName?: string | null;
+  readonly brandName?: string | null;
+  readonly policyNoticeCode?: MobileV2PolicyNoticeCode | null;
 }): React.ReactElement {
   const rpcCtx = useMobileV2Rpc();
   const queryClient = useQueryClient();
@@ -10202,6 +10230,9 @@ function MobileV2NativeShellBody(props: {
       driverShift={driverShift}
       deviceId={deviceId}
       incidentCacheStore={props.incidentCacheStore}
+      tenantName={props.tenantName}
+      brandName={props.brandName}
+      policyNoticeCode={props.policyNoticeCode}
       onNotificationsAllowed={handleNotificationsAllowed}
     />
   );
@@ -10342,6 +10373,9 @@ export function MobileV2NativeShell(
               onActiveRoleResolved={setActiveRoleResolved}
               localStores={props.localStores}
               incidentCacheStore={incidentCacheStore}
+              tenantName={props.tenantName}
+              brandName={props.brandName}
+              policyNoticeCode={props.policyNoticeCode}
             />
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>

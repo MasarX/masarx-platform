@@ -19,6 +19,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const APP_SRC = readFileSync(path.join(here, '..', 'App.tsx'), 'utf8');
 const APP_SHELL_SRC = readFileSync(path.join(here, 'AppShell.tsx'), 'utf8');
 const TOPBAR_SRC = readFileSync(path.join(here, 'Topbar.tsx'), 'utf8');
+const SHELL_CSS_SRC = readFileSync(path.join(here, '..', 'styles', 'shell.css'), 'utf8');
 const NOTIFICATIONS_SRC = readFileSync(path.join(here, 'notifications.ts'), 'utf8');
 const SIDENAV_SRC = readFileSync(path.join(here, 'Sidenav.tsx'), 'utf8');
 const USER_MENU_CONTENT_SRC = readFileSync(path.join(here, 'UserMenuContent.tsx'), 'utf8');
@@ -71,6 +72,30 @@ describe('shell integration — Topbar + TenantPicker', () => {
     expect(TOPBAR_SRC).toMatch(/Active tenant/);
     expect(TOPBAR_SRC).toMatch(/Tenant scope/);
   });
+
+  it('Topbar resolves organization branding through the shared validated contract', () => {
+    expect(TOPBAR_SRC).toMatch(/import\s+\{\s*resolveTenantBranding\s*\}\s+from\s+['"]@masarx\/config\/tenant-branding['"]/);
+    expect(TOPBAR_SRC).toMatch(/useResource<Record<string, unknown>>\(\s*['"]organizations['"],/);
+    expect(TOPBAR_SRC).toMatch(/useResolveSettings\(['"]tenant_currency['"], settingsScope/);
+    expect(TOPBAR_SRC).toMatch(/resolveTenantBranding\(/);
+    expect(TOPBAR_SRC).toMatch(/'--action': branding\.primaryColor/);
+    expect(TOPBAR_SRC).toMatch(/branding\.logoUrl/);
+    expect(TOPBAR_SRC).toMatch(/onError=\{\(\) => setFailedLogoUrl\(branding\.logoUrl\)\}/);
+  });
+
+  it('gates organization and signed-logo reads by their server capabilities', () => {
+    expect(TOPBAR_SRC).toMatch(/hasCapability\(['"]organizations\.read['"]\)/);
+    expect(TOPBAR_SRC).toMatch(/canReadOrganization \? tenantId : undefined/);
+    expect(TOPBAR_SRC).toMatch(/hasCapability\(['"]organizations\.write['"]\)/);
+    expect(TOPBAR_SRC).toMatch(/canReadOrganizationLogo \? logoArtifactId : undefined/);
+  });
+
+  it('keeps avatar contrast on shared light and dark soft tokens', () => {
+    const avatarRule = SHELL_CSS_SRC.match(/\.avatar\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(avatarRule).toContain('background: rgb(var(--ui-accent-soft));');
+    expect(avatarRule).toContain('color: rgb(var(--ui-accent-soft-ink));');
+    expect(avatarRule).not.toContain('var(--accent-ink)');
+  });
 });
 
 describe('shell integration — AppShell + UserMenuDrawer (E1)', () => {
@@ -106,10 +131,12 @@ describe('shell integration — AppShell + UserMenuDrawer (E1)', () => {
 });
 
 describe('shell integration - canonical notifications', () => {
-  it('AppShell sources notifications from ops_alerts instead of a mounted synthetic feed', () => {
-    expect(APP_SHELL_SRC).toMatch(/useResourceList<OpsAlertNotificationRow>\(\s*['"]ops_alerts['"]/);
-    expect(APP_SHELL_SRC).toMatch(/notificationFromOpsAlert/);
+  it('AppShell sources notifications from the unified notification RPC', () => {
+    expect(APP_SHELL_SRC).toMatch(/api\.list_notifications_v1\(50\)/);
+    expect(APP_SHELL_SRC).toMatch(/notificationFromUnified/);
     expect(APP_SHELL_SRC).toMatch(/<NotifsPanel[\s\S]*?notifications=\{notifications\}/);
+    expect(APP_SHELL_SRC).not.toMatch(/onItemPick=\{\(notification\) =>/);
+    expect(readFileSync(path.join(here, 'NotifsPanel.tsx'), 'utf8')).toMatch(/URLSearchParams/);
   });
 
   it('default notifications are empty so live shell data must come from resources', () => {

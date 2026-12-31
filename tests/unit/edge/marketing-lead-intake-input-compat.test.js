@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -297,7 +298,7 @@ describe('marketing database credential boundary', () => {
       method, headers: { origin: hosted, 'x-forwarded-host': 'localhost', 'x-forwarded-for': '127.0.0.1' },
     }));
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'server_misconfigured' } });
+    expectEdgeError(await response.json(), 'server_misconfigured');
     expect(net).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalled();
   });
@@ -309,7 +310,7 @@ describe('marketing database credential boundary', () => {
       headers: { origin: hosted },
     }));
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'server_misconfigured' } });
+    expectEdgeError(await response.json(), 'server_misconfigured');
     expect(net).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalled();
   });

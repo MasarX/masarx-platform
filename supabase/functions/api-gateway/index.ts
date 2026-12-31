@@ -1,3 +1,4 @@
+import { markEdgeResponsePassThrough, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   buildErrorEnvelope,
   deriveChildTraceparent,
@@ -212,7 +213,6 @@ const parseGatewayUrl = (
 const stripHopByHopResponseHeaders = (headers: Headers): Headers => {
   const forbidden = new Set([
     "connection",
-    "content-length",
     "keep-alive",
     "proxy-authenticate",
     "proxy-authorization",
@@ -335,6 +335,7 @@ const progressApiGatewayWorkflow = async ({
         p_workflow_run_id: workflowRunId,
         p_input: {},
       },
+      timeoutMs: RPC_TIMEOUT_MS,
     });
     logStructured(result.ok ? "info" : "warn", "edge.workflow.progress", {
       service: SERVICE_NAME,
@@ -371,6 +372,7 @@ const resolveApiGatewayEdgeDispatchJobs = async (
     url: `${SUPABASE_URL}/rest/v1/rpc/get_api_gateway_edge_dispatch_jobs_v1`,
     authAttempts,
     body: { p_api_gateway_request_id: apiGatewayRequestId },
+    timeoutMs: RPC_TIMEOUT_MS,
   });
   if (!result.ok || !Array.isArray(result.body)) return [];
   return result.body as Array<{ job_id?: string; timeout_seconds?: number | null }>;
@@ -488,7 +490,7 @@ const runAcceptedAsyncDispatch = ({
   return task;
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: API_GATEWAY_CORS_ALLOW_ORIGINS,
@@ -626,8 +628,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         body = parsedBody.json;
       } catch (err) {
         if ((err as { status?: number })?.status === 413) return bodyTooLarge();
-        const message = err instanceof Error ? err.message : "Invalid JSON payload";
-        return jsonResponse(400, { error: message }, "edge.request.invalid_json", "warn");
+        return jsonResponse(400, { error: { code: "invalid_json" } }, "edge.request.invalid_json", "warn");
       }
     } else {
       let raw = "";
@@ -781,6 +782,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ? { ...(normalizedBody as JsonRecord), correlation_id: intakeCorrelationId }
       : normalizedBody;
     const responseBody = stringifyBody(responseBodyValue);
+    if (responseBodyValue !== null && responseBodyValue !== undefined) {
+      responseHeaders.set("content-length", String(new TextEncoder().encode(responseBody).byteLength));
+    }
     logStructured(action === "error" ? "warn" : "info", "edge.response.immediate", {
       service: SERVICE_NAME,
       correlation_id: intakeCorrelationId,
@@ -790,7 +794,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       action,
       status,
     });
-    return new Response(responseBody, { status, headers: responseHeaders });
+    const response = new Response(responseBody, { status, headers: responseHeaders });
+    return action === "error" ? response : markEdgeResponsePassThrough(response);
   }
 
   if (action !== "proxy") {
@@ -831,7 +836,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       if (!responseHeaders.has("content-type")) {
         responseHeaders.set("content-type", "application/octet-stream");
       }
-      responseHeaders.delete("content-length");
+      responseHeaders.set("content-length", String(bytes.byteLength));
       logStructured("info", "edge.dispatch.completed", {
         service: SERVICE_NAME,
         correlation_id: intakeCorrelationId,
@@ -842,13 +847,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
         status: dispatchResult.status,
         body_encoding: "base64",
       });
-      return new Response(bytes, { status: dispatchResult.status, headers: responseHeaders });
+      return markEdgeResponsePassThrough(new Response(bytes, { status: dispatchResult.status, headers: responseHeaders }));
     }
 
     if (!responseHeaders.has("content-type")) {
       responseHeaders.set("content-type", "application/json");
     }
 
+    const serializedBody = stringifyBody(dispatchResult.body);
+    responseHeaders.set("content-length", String(new TextEncoder().encode(serializedBody).byteLength));
     logStructured("info", "edge.dispatch.completed", {
       service: SERVICE_NAME,
       correlation_id: intakeCorrelationId,
@@ -858,11 +865,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       outbound_call_id: jobId,
       status: dispatchResult.status,
     });
-    return new Response(stringifyBody(dispatchResult.body), { status: dispatchResult.status, headers: responseHeaders });
+    return markEdgeResponsePassThrough(new Response(serializedBody, { status: dispatchResult.status, headers: responseHeaders }));
   } catch (err) {
     return jsonResponse(502, { error: "Upstream dispatch error" }, "edge.dispatch.exception", "error", {
       outbound_call_id: jobId,
       error: err,
     });
   }
-});
+}));

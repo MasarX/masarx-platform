@@ -524,6 +524,7 @@ const messages: CatalogShape<typeof English> = {
       cycleAgg: 'تبديل: العدد ← المجموع ← المتوسط',
       groupActions: 'إجراءات المجموعة',
       defaultView: 'الافتراضي',
+      markAllRead: 'تحديد الكل كمقروء',
     },
   },
 };

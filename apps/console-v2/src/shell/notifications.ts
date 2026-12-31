@@ -5,10 +5,39 @@ export interface NotifItem {
   id: string;
   tone: 'good' | 'warn' | 'danger' | 'info';
   title: string;
+  titleAr?: string | null;
   body: string;
+  bodyAr?: string | null;
   time: string;
   route?: string;
   unread?: boolean;
+}
+
+export function notificationFromUnified(row: {
+  id: string;
+  type: string;
+  title: string;
+  title_ar?: string | null;
+  body?: string | null;
+  body_ar?: string | null;
+  created_at: string;
+  tone?: string | null;
+  route_console?: string | null;
+  read_at?: string | null;
+}, format: (at: Date) => string): NotifItem {
+  const allowedTone: NotifItem['tone'][] = ['good', 'warn', 'danger', 'info'];
+  const tone = allowedTone.includes(row.tone as NotifItem['tone']) ? row.tone as NotifItem['tone'] : 'info';
+  return {
+    id: row.id,
+    tone,
+    title: row.title,
+    titleAr: row.title_ar,
+    body: row.body ?? '',
+    bodyAr: row.body_ar,
+    time: displayTime(row.created_at, format),
+    route: row.route_console ?? undefined,
+    unread: !row.read_at,
+  };
 }
 
 export interface OpsAlertNotificationRow extends Record<string, unknown> {

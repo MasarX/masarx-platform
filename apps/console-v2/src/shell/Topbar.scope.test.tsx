@@ -1,5 +1,5 @@
 // Topbar.scope.test.tsx: the top bar shows one scope control, whoever is signed in.
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', async () => {
@@ -39,5 +39,20 @@ describe('Topbar scope control', () => {
     });
     expect(screen.getAllByText('Test Logistics')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /Test Logistics/ })).not.toBeInTheDocument();
+  });
+
+  it('uses the deterministic brand mark in seed mode without requesting an external logo', async () => {
+    renderWithProviders(<Topbar />, {
+      identity: {
+        user: { access_scope_type: 'tenant', access_scope_id: null },
+        capabilities: ['all'],
+        scope: { tenant: { id: 'org_rashed', label: 'Rashed Logistics', rank: 2 } },
+      },
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.brand-mark img')).not.toBeInTheDocument();
+      expect(document.querySelector('.brand-mark svg')).toBeInTheDocument();
+    });
   });
 });

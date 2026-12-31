@@ -19,8 +19,7 @@ import {
   readEnv,
   resolveCorrelationId,
   resolveSupabaseUrl,
-  resolveTraceContext,
-} from "./_shared/mod.mjs";
+  resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
@@ -480,7 +479,7 @@ const uploadSourceArtifact = async (params: {
   };
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -522,7 +521,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     actionPayload = await resolveAction(req);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Invalid request body";
+    const message = error instanceof ImportLimitError ? error.message : "Invalid request body";
     return errorResponse(error instanceof ImportLimitError ? error.status : 400, error instanceof ImportLimitError ? error.code : "invalid_body", message, policyHeaders, correlationId, trace);
   }
 
@@ -537,7 +536,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     userClient = createUserClient(supabaseUrl, token);
     serviceClient = createServiceClient(supabaseUrl);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Supabase client configuration missing";
+    const message = "Supabase client configuration missing";
     return errorResponse(500, "server_misconfigured", message, policyHeaders, correlationId, trace);
   }
 
@@ -714,8 +713,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       trace,
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "resource import request failed";
     const upstreamCode = asRecord(error instanceof Error ? error.cause : error)?.code;
+    const message = error instanceof ImportLimitError ? error.message : "Request failed";
     logStructured("warn", "edge.resource_import_studio.failed", {
       service: SERVICE_NAME,
       correlation_id: correlationId,
@@ -729,4 +728,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
       message, policyHeaders, correlationId, trace,
     );
   }
-});
+}));

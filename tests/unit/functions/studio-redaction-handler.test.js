@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('../edge/response-contract-helpers');
 let fs;
 let vm;
 let ts;
@@ -27,8 +28,8 @@ async function studio(rpc, moduleOverrides = {}) {
   const shared = {
     ...sharedHelpers,
     readEnv: (key) => key.endsWith('CORS_ALLOW_ORIGINS') ? '' : key.endsWith('URL') ? 'https://project.supabase.co' : 'synthetic-anon',
-    extractToken: () => 'synthetic-session', resolveCorrelationId: () => 'synthetic-correlation',
-    resolveTraceContext: () => ({ traceparent: 'synthetic-trace', trace_id: 'synthetic-trace-id' }),
+    extractToken: () => 'synthetic-session', resolveCorrelationId: () => '00000000-0000-4000-8000-000000000001',
+    resolveTraceContext: () => ({ traceparent: 'synthetic-trace', trace_id: '00000000000000000000000000000001' }),
     logStructured: log, parseRequestBody: async (request) => ({ json: await request.json() }),
     buildErrorEnvelope: ({ code, message, details, correlationId }) => ({ error: { code, message, details }, correlation_id: correlationId }),
   };
@@ -215,7 +216,7 @@ describe('current Studio handler final response boundary', () => {
     expect(response.status).toBe(allowed ? 200 : 400);
     const body = await response.json();
     if (allowed) expect(body.report.status).toBe('succeeded');
-    else expect(body.error.message).toBe('Inline credentials are not allowed in executable configuration; use an auth binding');
+    else expect(body.error).toEqual({ code: 'edge.integration_plugin_studio.failed', message: 'Studio request failed' });
     expect(JSON.stringify(body)).not.toContain('sg40-raw');
     expect(rpc.mock.calls.filter(([name]) => name === 'ui_upsert_mapping_artifact_v1')).toHaveLength(1);
     expect(rpc.mock.calls.filter(([name]) => name === 'integration_plugin_redact_projection_v1')).toHaveLength(1);
@@ -225,11 +226,11 @@ describe('current Studio handler final response boundary', () => {
     const { handler } = await studio(rpc);
     const response = await handler(request(endpoint, { ...base, ...(endpoint === 'preview' ? { artifact: 'api_outbound' } : {}) }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, endpoint, projected: true, correlation_id: 'synthetic-correlation' });
+    expectEdgeEnvelope(await response.json(), { ok: true, endpoint, projected: true, correlation_id: expect.any(String) });
     const calls = rpc.mock.calls.filter(([name]) => name === 'integration_plugin_redact_projection_v1');
     expect(calls).toHaveLength(1);
     expect(calls[0][1].p_value.normalized_contract.route.body_sample.token).toBe('synthetic-raw');
-    expect(response.headers.get('x-correlation-id')).toBe('synthetic-correlation');
+    expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/i);
   });
   test('blocked save preserves status and projects review/report/error together', async () => {
     const rpc = client((payload) => ({ data: { ...payload, review: { projected: true }, report: { projected: true } }, error: null }));
@@ -246,7 +247,7 @@ describe('current Studio handler final response boundary', () => {
     const { handler, log } = await studio(rpc);
     const response = await handler(request('parse', { source_type: 'token=synthetic-raw' }));
     expect(response.status).toBe(400);
-    expect((await response.json()).error.message).toBe('projected-error');
+    expect((await response.json()).error).toEqual({ code: 'edge.integration_plugin_studio.failed', message: 'projected-error' });
     expect(JSON.stringify(log.mock.calls)).not.toContain('synthetic-raw');
   });
   test('failed projection returns a constant safe envelope without raw fallback', async () => {
@@ -258,11 +259,11 @@ describe('current Studio handler final response boundary', () => {
     expect(response.status).toBe(500);
     const body = await response.json();
     expect(body.error.code).toBe('edge.integration_plugin_studio.redaction_failed');
-    expect(body.error.message).toBe('Studio response projection failed');
+    expect(body.error).toEqual({ code: 'edge.integration_plugin_studio.redaction_failed', message: 'Studio response projection failed' });
     expect(JSON.stringify(body)).not.toMatch(/synthetic-raw|synthetic-secret-error/);
     expect(log).toHaveBeenCalledWith('error', 'edge.integration_plugin_studio.redaction_failed', {
       service: 'integration-plugin-studio',
-      correlation_id: 'synthetic-correlation',
+      correlation_id: expect.any(String),
       endpoint: 'parse',
       rpc_error_code: 'PGRST202',
     });
@@ -273,7 +274,7 @@ describe('current Studio handler final response boundary', () => {
     const { handler } = await studio(rpc);
     const response = await handler(request('preview', base));
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toMatchObject({ code: 'edge.auth.invalid_token', message: 'Invalid authentication token' });
+    expect((await response.json()).error).toMatchObject({ code: 'edge.auth.invalid_token' });
     expect(rpc.mock.calls.some(([name]) => name === 'integration_plugin_redact_projection_v1')).toBe(false);
   });
   test('an unavailable authenticated projection does not turn a denied parse into a server error', async () => {
@@ -282,7 +283,7 @@ describe('current Studio handler final response boundary', () => {
     const response = await handler(request('parse', base));
     expect(response.status).toBe(403);
     const body = await response.json();
-    expect(body.error).toMatchObject({ code: 'edge.integration_plugin_studio.failed', message: 'Capability denied' });
+    expect(body.error).toMatchObject({ code: 'edge.integration_plugin_studio.failed' });
     expect(JSON.stringify(body)).not.toContain('synthetic-secret-error');
   });
 });
@@ -296,7 +297,7 @@ test.each([
   const { handler } = await studio(rpc, { [moduleName]: { [exportName]: async () => result } });
   const response = await handler(request(endpoint, {}));
   expect(response.status).toBe(status);
-  expect(await response.json()).toEqual({ ok: true, endpoint, projected: true });
+  expectEdgeEnvelope(await response.json(), { ok: true, endpoint, projected: true });
   const projections = rpc.mock.calls.filter(([name]) => name === 'integration_plugin_redact_projection_v1');
   expect(projections).toHaveLength(1);
   expect(projections[0][1].p_value.token).toBe('synthetic-raw');

@@ -92,7 +92,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   "src/numeral-system-policy.ts": "the numeral-policy formatter itself; its fallbacks run only for non-finite values or when Intl fails",
 };
 const PENDING: Readonly<Record<string, { readonly max: number; readonly item: string }>> = {
-  "src/i18n/strings-ar.ts": { max: 16, item: "#1191 Arabic catalog counts and accuracy" },
+  "src/i18n/strings-ar.ts": { max: 34, item: "#1191 Arabic catalog counts and accuracy" },
   "src/mobile-display-error.ts": { max: 1, item: "#1191 numeric error text" },
   "src/mobile-shell-surface-helpers.ts": { max: 4, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },

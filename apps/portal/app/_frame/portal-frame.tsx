@@ -52,6 +52,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
   return (
     <Frame
       appName={appName}
+      locale={locale}
       basePath={context.safeBasePath ?? ""}
       sections={context.navigation.sections}
       capabilities={capabilities}

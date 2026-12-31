@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -72,7 +73,7 @@ describe('public shipment tracking contact route', () => {
     }));
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ...receipt, turnstile_error_codes: null });
+    expectEdgeEnvelope(await response.json(), { ...receipt, turnstile_error_codes: null });
     expect(app.fetch).not.toHaveBeenCalled();
     expect(app.rpc).toHaveBeenCalledTimes(1);
     const [name, { p_input: input }] = app.rpc.mock.calls[0];
@@ -94,7 +95,7 @@ describe('public shipment tracking contact route', () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({ ...receipt, turnstile_error_codes: null });
+    expectEdgeEnvelope(body, { ...receipt, turnstile_error_codes: null });
     expect(JSON.stringify(body)).not.toMatch(/phone|driver|route_run/i);
   });
 
@@ -106,7 +107,7 @@ describe('public shipment tracking contact route', () => {
     const response = await app.handler(submit({ session_token: sessionToken, target: 'support', message: 'Hello' }));
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'rpc_failed' } });
+    expectEdgeError(await response.json(), 'rpc_failed');
     expect(app.log).toHaveBeenCalled();
     expect(JSON.stringify(app.log.mock.calls).includes(sessionToken)).toBe(false);
   });
@@ -122,7 +123,7 @@ describe('public shipment tracking contact route', () => {
     const response = await app.handler(submit({ session_token: randomUUID(), target: 'courier', message: 'Hello' }));
 
     expect(response.status).toBe(status);
-    expect(await response.json()).toEqual({ ok: false, error: { code }, turnstile_error_codes: null });
+    expectEdgeError(await response.json(), code, { turnstile_error_codes: null });
     expect(app.rpc.mock.calls[0][0]).toBe('public_tracking_submit_contact_v1');
   });
 });

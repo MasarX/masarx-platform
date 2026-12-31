@@ -313,6 +313,11 @@
       "file": "supabase/migrations/20261226152400_storage_direct_write_scope_v1.sql",
       "sha256": "f366ec2841302995c70f315028f77f684ce32cfd60c72b960a30ee5456fec602",
       "reason": "Policies on storage.objects only, for authenticated. Drops the three label designer write policies and limits direct fieldops-evidence uploads to tenant and platform accounts. No role grants, ownership or managed schema change."
+    },
+    {
+      "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
+      "sha256": "c63ba167608111aa860ebb7bc067ea6077bbd371e3f354e2b391953ce48f216b",
+      "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
     }
   ]
 }

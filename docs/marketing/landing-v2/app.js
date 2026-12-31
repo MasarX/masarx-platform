@@ -219,6 +219,13 @@
   const contactStatus = document.querySelector('[data-contact-status]');
   const tenantSignupStatus = document.querySelector('[data-tenant-signup-status]');
   const tenantSignupBtn = contactForm?.querySelector('[data-tenant-signup-submit]');
+  const tenantActivation = document.querySelector('[data-tenant-activation]');
+  const tenantStatusBadge = document.querySelector('[data-tenant-status-badge]');
+  const tenantStatusMessage = document.querySelector('[data-tenant-status-message]');
+  const tenantStatusRefresh = document.querySelector('[data-tenant-status-refresh]');
+  const tenantFunnel = document.querySelector('[data-tenant-funnel]');
+  const tenantActivationActions = document.querySelector('[data-tenant-activation-actions]');
+  const tenantActivationLinks = [...document.querySelectorAll('[data-tenant-link]')];
   const turnstileHost = document.querySelector('[data-turnstile]');
   const contactSubmitBtn = contactForm ? contactForm.querySelector('button[type="submit"]') : null;
   const driverForm = document.querySelector('[data-driver-form]');
@@ -418,6 +425,12 @@
     driverReceiptReference: '',
     driverStatusLookupGeneration: 0,
     driverReviewNote: '',
+    tenantStatusToken: '',
+    tenantStatusReference: '',
+    tenantStatusPayload: null,
+    tenantStatusInFlight: false,
+    tenantStatusTimer: 0,
+    tenantStatusGeneration: 0,
     trackingStage: 'lookup',
     trackingReference: '',
     trackingSessionToken: '',
@@ -898,6 +911,264 @@
     if (status === 'provisioning') return 'form_status_provisioning';
     if (status === 'approved') return 'form_status_approved';
     return 'form_status_under_review';
+  }
+
+  const TENANT_STATUS_STORAGE_KEY = 'masarx_tenant_signup_status_v1';
+  const TENANT_STATUS_POLL_MS = 30_000;
+  const TENANT_STATUS_TERMINAL = new Set(['approved', 'rejected', 'declined']);
+  const TENANT_STEP_KEYS = ['signup', 'approval', 'team', 'integration', 'shipment', 'readiness'];
+  const TENANT_STEP_ALIASES = {
+    team: ['team', 'team_invite', 'invite', 'team_invitation'],
+    integration: ['integration', 'api_webhook', 'api_key_webhook', 'connections', 'webhook'],
+    shipment: ['shipment', 'first_shipment', 'firstShipment'],
+    readiness: ['readiness', 'tenant_readiness', 'onboarding_readiness'],
+  };
+
+  function tenantStatusEndpoint() {
+    return typeof runtime.tenantSignupStatusEndpoint === 'string'
+      ? runtime.tenantSignupStatusEndpoint.trim() : '';
+  }
+
+  function tenantStatusTokenFrom(data) {
+    for (const entry of [data, data?.result, data?.status, data?.status_result]) {
+      for (const key of ['status_token', 'tenant_status_token', 'request_status_token', 'token']) {
+        if (typeof entry?.[key] === 'string' && entry[key].trim()) return entry[key].trim();
+      }
+    }
+    return '';
+  }
+
+  function saveTenantStatusSession() {
+    if (!state.tenantStatusToken && !state.tenantStatusReference) return;
+    writeStorageValue('sessionStorage', TENANT_STATUS_STORAGE_KEY, JSON.stringify({
+      token: state.tenantStatusToken,
+      reference: state.tenantStatusReference,
+    }));
+  }
+
+  function readTenantStatusSession() {
+    const queryToken = String(query.get('tenant_status_token') || query.get('status_token') || '').trim();
+    const queryReference = String(query.get('tenant_signup') || query.get('signup') || query.get('request_id') || '').trim();
+    if (queryToken || queryReference) return { token: queryToken, reference: queryReference };
+    const stored = readStorageValue('sessionStorage', TENANT_STATUS_STORAGE_KEY);
+    try {
+      const parsed = JSON.parse(stored);
+      return {
+        token: typeof parsed?.token === 'string' ? parsed.token.trim() : '',
+        reference: typeof parsed?.reference === 'string' ? parsed.reference.trim() : '',
+      };
+    } catch {
+      return { token: '', reference: '' };
+    }
+  }
+
+  function tenantStatusRecord(data) {
+    if (!data || typeof data !== 'object') return {};
+    if (data.status && typeof data.status === 'object') return data.status;
+    if (data.result && typeof data.result === 'object' && data.result.status && typeof data.result.status === 'object') return data.result.status;
+    return data;
+  }
+
+  function tenantStatusValue(data, keys) {
+    const record = tenantStatusRecord(data);
+    for (const key of keys) {
+      if (record[key] !== undefined && record[key] !== null) return record[key];
+      if (data?.[key] !== undefined && data?.[key] !== null) return data[key];
+      if (data?.result?.[key] !== undefined && data?.result?.[key] !== null) return data.result[key];
+    }
+    return undefined;
+  }
+
+  function normalizeTenantStatus(data) {
+    const raw = String(tenantStatusValue(data, ['queue_status', 'status', 'lifecycle_status']) || '').trim().toLowerCase();
+    if (raw === 'declined') return 'rejected';
+    if (raw === 'approved' || raw === 'rejected' || raw === 'pending' || raw === 'provisioning') return raw;
+    if (data?.approved === true || data?.is_approved === true) return 'approved';
+    return 'pending';
+  }
+
+  function tenantActivationRecord(data) {
+    const value = tenantStatusValue(data, ['activation', 'activation_progress', 'onboarding', 'readiness']);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  }
+
+  function normalizeTenantStep(value) {
+    if (value === true) return 'done';
+    const raw = typeof value === 'object' && value ? value.status ?? value.state : value;
+    const normalized = String(raw || '').trim().toLowerCase();
+    if (['done', 'complete', 'completed', 'ready', 'healthy', 'active', 'sent'].includes(normalized)) return 'done';
+    if (['current', 'in_progress', 'in-progress', 'started', 'pending'].includes(normalized)) return 'current';
+    if (['blocked', 'failed', 'error', 'rejected'].includes(normalized)) return 'blocked';
+    return '';
+  }
+
+  function tenantServerStepState(data, key) {
+    const activation = tenantActivationRecord(data);
+    const steps = Array.isArray(activation.steps) ? activation.steps : Array.isArray(data?.activation_steps) ? data.activation_steps : [];
+    const aliases = TENANT_STEP_ALIASES[key] || [key];
+    const entry = steps.find((step) => aliases.includes(String(step?.key || step?.name || step?.id || '').trim()));
+    const direct = entry || aliases.reduce((value, alias) => value === undefined ? activation[alias] : value, undefined);
+    return normalizeTenantStep(direct);
+  }
+
+  function tenantActivationLink(data, key, fallbackPath) {
+    const activation = tenantActivationRecord(data);
+    const links = activation.links && typeof activation.links === 'object' ? activation.links : data?.links;
+    const candidate = links && typeof links === 'object' ? links[key] : '';
+    const raw = typeof candidate === 'string' ? candidate.trim() : '';
+    const configuredBase = typeof runtime.portalUrl === 'string' && runtime.portalUrl.trim()
+      ? runtime.portalUrl.trim() : (typeof runtime.appUrl === 'string' ? runtime.appUrl.trim() : '');
+    if (!configuredBase) return '';
+    try {
+      const base = new URL(configuredBase, window.location.href);
+      if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) return '';
+      const href = raw || fallbackPath;
+      const parsed = new URL(href, base);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return '';
+      if (parsed.origin !== base.origin) return '';
+      return parsed.href;
+    } catch {
+      return '';
+    }
+  }
+
+  function scrubTenantStatusParamsFromUrl() {
+    const keys = ['tenant_status_token', 'status_token', 'tenant_signup', 'signup', 'request_id'];
+    if (!keys.some((key) => query.has(key))) return;
+    try {
+      const next = new URL(window.location.href);
+      keys.forEach((key) => next.searchParams.delete(key));
+      const search = next.searchParams.toString();
+      window.history?.replaceState?.(window.history.state, '', `${next.pathname}${search ? `?${search}` : ''}${next.hash}`);
+    } catch {
+      // Keep the in-memory session when the browser history API is unavailable.
+    }
+  }
+
+  function setTenantStatusMessage(key, tone = '') {
+    if (!tenantStatusMessage) return;
+    tenantStatusMessage.dataset.tenantStatusKey = key || '';
+    tenantStatusMessage.textContent = key ? (getText(key, root.lang || 'en') || '') : '';
+    tenantStatusMessage.classList.toggle('is-success', tone === 'success');
+    tenantStatusMessage.classList.toggle('is-error', tone === 'error');
+  }
+
+  function tenantStatusText(status) {
+    return getText(`tenant_status_${status}`, root.lang || 'en') || getText('tenant_status_pending', root.lang || 'en');
+  }
+
+  function renderTenantStatus(data, { checkedAt = new Date() } = {}) {
+    if (!tenantActivation) return;
+    const status = normalizeTenantStatus(data);
+    const tone = status === 'approved' ? 'success' : status === 'rejected' ? 'error' : '';
+    if (tenantStatusBadge) {
+      tenantStatusBadge.textContent = tenantStatusText(status);
+      tenantStatusBadge.dataset.tone = tone;
+    }
+    if (tenantStatusMessage) {
+      const reference = state.tenantStatusReference;
+      const referenceText = reference ? getText('tenant_status_reference', root.lang || 'en').replace('{reference}', reference) : '';
+      const checkedText = getText('tenant_status_last_checked', root.lang || 'en').replace('{time}', new Intl.DateTimeFormat(intlLocale(root.lang || 'en'), { dateStyle: 'medium', timeStyle: 'short' }).format(checkedAt));
+      tenantStatusMessage.textContent = [tenantStatusText(status), referenceText, checkedText].filter(Boolean).join(' · ');
+      tenantStatusMessage.classList.toggle('is-success', status === 'approved');
+      tenantStatusMessage.classList.toggle('is-error', status === 'rejected');
+      delete tenantStatusMessage.dataset.tenantStatusKey;
+    }
+    const states = {};
+    states.signup = data?.ok === true || Boolean(state.tenantStatusReference) ? 'done' : '';
+    states.approval = status === 'approved' ? 'done' : status === 'rejected' ? 'blocked' : 'current';
+    TENANT_STEP_KEYS.slice(2).forEach((key) => { states[key] = tenantServerStepState(data, key); });
+    if (status === 'approved') {
+      const firstPending = TENANT_STEP_KEYS.slice(2).find((key) => !states[key]);
+      if (firstPending) states[firstPending] = 'current';
+    }
+    tenantFunnel?.querySelectorAll('[data-tenant-step]').forEach((step) => {
+      const key = step.dataset.tenantStep;
+      if (key) step.dataset.state = states[key] || '';
+    });
+    if (tenantActivationActions) {
+      tenantActivationActions.hidden = status !== 'approved';
+      const fallbackPaths = { team: '/account/team', integration: '/integrations', shipment: '/resources/shipments/new', readiness: '/settings/readiness' };
+      tenantActivationLinks.forEach((link) => {
+        const key = link.dataset.tenantLink;
+        const href = key ? tenantActivationLink(data, key, fallbackPaths[key]) : '';
+        link.hidden = !href;
+        if (href) link.setAttribute('href', href);
+      });
+    }
+    state.tenantStatusPayload = data;
+    if (TENANT_STATUS_TERMINAL.has(status)) {
+      window.clearTimeout(state.tenantStatusTimer);
+      state.tenantStatusTimer = 0;
+    }
+  }
+
+  function showTenantActivation() {
+    if (!tenantActivation) return;
+    tenantActivation.hidden = false;
+  }
+
+  function scheduleTenantStatusRefresh() {
+    window.clearTimeout(state.tenantStatusTimer);
+    if (!tenantStatusEndpoint() || !state.tenantStatusToken || TENANT_STATUS_TERMINAL.has(normalizeTenantStatus(state.tenantStatusPayload))) return;
+    state.tenantStatusTimer = window.setTimeout(() => { submitTenantStatus({ silent: true }); }, TENANT_STATUS_POLL_MS);
+  }
+
+  async function submitTenantStatus({ silent = false } = {}) {
+    if (!tenantActivation || state.tenantStatusInFlight) return;
+    showTenantActivation();
+    const endpoint = tenantStatusEndpoint();
+    if (!endpoint) {
+      setTenantStatusMessage('tenant_status_unavailable');
+      return;
+    }
+    if (!state.tenantStatusToken && !state.tenantStatusReference) {
+      setTenantStatusMessage('tenant_status_unavailable');
+      return;
+    }
+    state.tenantStatusInFlight = true;
+    if (!silent) setTenantStatusMessage('tenant_status_loading');
+    const generation = ++state.tenantStatusGeneration;
+    const ctrl = new AbortController();
+    const timeoutId = window.setTimeout(() => ctrl.abort(), PUBLIC_REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST', mode: 'cors', credentials: 'omit', signal: ctrl.signal,
+        headers: withPublicEdgeHeaders({ accept: 'application/json', 'content-type': 'application/json' }),
+        body: JSON.stringify({ ...(state.tenantStatusToken ? { token: state.tenantStatusToken } : {}), ...(state.tenantStatusReference ? { request_id: state.tenantStatusReference } : {}) }),
+      });
+      const data = await readJsonSafe(response);
+      if (generation !== state.tenantStatusGeneration) return;
+      if (!response.ok || !data || data.ok === false) {
+        setTenantStatusMessage('tenant_status_error', 'error');
+        return;
+      }
+      const responseToken = tenantStatusTokenFrom(data);
+      if (responseToken && responseToken !== state.tenantStatusToken) {
+        state.tenantStatusToken = responseToken;
+        saveTenantStatusSession();
+      }
+      renderTenantStatus(data, { checkedAt: new Date() });
+      scheduleTenantStatusRefresh();
+    } catch {
+      if (generation === state.tenantStatusGeneration) setTenantStatusMessage('tenant_status_error', 'error');
+    } finally {
+      window.clearTimeout(timeoutId);
+      state.tenantStatusInFlight = false;
+    }
+  }
+
+  function hydrateTenantActivation() {
+    if (!tenantActivation) return;
+    const saved = readTenantStatusSession();
+    state.tenantStatusToken = saved.token;
+    state.tenantStatusReference = saved.reference;
+    saveTenantStatusSession();
+    scrubTenantStatusParamsFromUrl();
+    if (!state.tenantStatusToken && !state.tenantStatusReference) return;
+    showTenantActivation();
+    if (tenantStatusEndpoint()) submitTenantStatus();
+    else setTenantStatusMessage('tenant_status_unavailable');
   }
 
 
@@ -1546,6 +1817,14 @@
         return;
       }
 
+      if (action === 'tenant') {
+        state.tenantStatusReference = reference;
+        state.tenantStatusToken = tenantStatusTokenFrom(data) || reference;
+        saveTenantStatusSession();
+        showTenantActivation();
+        renderTenantStatus(data, { checkedAt: new Date() });
+      }
+
       setIntakeStatus(
         action,
         contactReceiptStatus(data),
@@ -1553,6 +1832,7 @@
       );
       appendBackendReference(config.status, reference);
       config.form.reset();
+      if (action === 'tenant') await submitTenantStatus();
     } catch (error) {
       setIntakeStatus(action, error?.name === 'AbortError' ? 'form_status_timeout' : 'form_status_error', 'error');
     } finally {
@@ -4485,6 +4765,8 @@
 
     if (state.phoneDigits && state.phoneDigits !== 3) applyPhoneDigits(next);
     refreshFormStatusesForLang(next);
+    if (state.tenantStatusPayload && tenantActivation) renderTenantStatus(state.tenantStatusPayload);
+    else if (tenantStatusMessage?.dataset.tenantStatusKey) setTenantStatusMessage(tenantStatusMessage.dataset.tenantStatusKey);
     applyTrackLinks();
     applyHomeLinks();
     applyView();
@@ -4632,6 +4914,7 @@
     disableFormWithoutEndpoint(trackVerifyForm, trackVerifyStatus, 'track_status_missing_endpoint');
   }
   setLang(initialLang);
+  hydrateTenantActivation();
 
   applyRuntimeLinks();
 
@@ -4658,6 +4941,8 @@
       setIntakeStatus('tenant', '');
     });
   }
+
+  tenantStatusRefresh?.addEventListener('click', () => submitTenantStatus());
 
   if (driverForm) {
     driverForm.addEventListener('submit', (e) => {

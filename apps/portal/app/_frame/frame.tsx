@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import type { UiNavigationSection } from "@masarx/api";
+import { createUiClient, type UiNavigationSection, type UiNotification } from "@masarx/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getUiDefaults } from "@masarx/config";
 import { cn, reportUiEvent, resolveCapabilitySet } from "@masarx/ui/client";
 import { Drawer, DrawerContent, DrawerTitle } from "../../../../packages/ui/src/drawer";
@@ -23,6 +24,7 @@ import { AccountMenu, useScopeName, type Account } from "./account-menu";
 import { BrandMark } from "./brand";
 import { activeItemId, hasGroups, splitMenu, type MenuSection } from "./menu";
 import { barButton, ThemeMenu } from "./theme-menu";
+import { NotificationCenter, type Notification } from "../../../../packages/ui/src/notification-center";
 
 const loadSearch = () => import("./search").then((mod) => ({ default: mod.Search }));
 const Search = React.lazy(loadSearch);
@@ -31,6 +33,7 @@ const { navigation: defaults, layout } = getUiDefaults();
 
 export type FrameProps = {
   appName: string;
+  locale: string;
   basePath: string;
   sections: UiNavigationSection[];
   capabilities: string[];
@@ -60,9 +63,11 @@ export function Frame(props: FrameProps) {
   );
 }
 
-function FrameBody({ appName, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
+function FrameBody({ appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
   const t = useTranslations("portal.frame");
   const pathname = usePathname() ?? "/";
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const hydrated = useHydrated();
   const scopeName = useScopeName();
   const { recents, recordRecent, sidebarCollapsed: collapsed, toggleSidebarCollapsed } = useNavigationState();
@@ -71,6 +76,13 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const content = React.useRef<HTMLDivElement>(null);
   const { id: userId, scopeType, scopeId } = account;
+  const notificationClient = React.useMemo(() => createUiClient(), []);
+  const notificationsQuery = useQuery({
+    queryKey: ["portal-notifications", userId, organizationId, scopeType, scopeId],
+    queryFn: () => notificationClient.listNotifications(50),
+    enabled: Boolean(userId),
+    staleTime: 30_000,
+  });
 
   const { data: registry, isError } = useReadRegistry({ userId, scopeType, scopeId, organizationId, enabled: Boolean(userId), staleTime: 60_000 });
   const allowed = React.useMemo(() => resolveCapabilitySet(capabilities), [capabilities]);
@@ -79,6 +91,28 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
     [sections, allowed, scopeType, scopeId, organizationId, registry, basePath]
   );
   const active = activeItemId(menu, pathname, basePath);
+  const notifications = React.useMemo<Notification[]>(
+    () => (notificationsQuery.data?.items ?? []).map((row: UiNotification) => ({
+      id: row.id,
+      type: row.type,
+      title: row.title,
+      titleAr: row.title_ar,
+      body: row.body,
+      bodyAr: row.body_ar,
+      resourceType: row.resource_type,
+      resourceId: row.resource_id,
+      readAt: row.read_at,
+      createdAt: row.created_at,
+      route: row.route_portal,
+    })),
+    [notificationsQuery.data?.items],
+  );
+  const markNotificationRead = React.useCallback((id: string) => {
+    void notificationClient.markNotificationRead(id).then(() => queryClient.invalidateQueries({ queryKey: ["portal-notifications"] }));
+  }, [notificationClient, queryClient]);
+  const markAllNotificationsRead = React.useCallback(() => {
+    void notificationClient.markAllNotificationsRead().then(() => queryClient.invalidateQueries({ queryKey: ["portal-notifications"] }));
+  }, [notificationClient, queryClient]);
 
   const toggleMenu = React.useCallback(() => {
     toggleSidebarCollapsed();
@@ -157,6 +191,17 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
         </button>
         <ThemeMenu className="max-sm:hidden" />
         <AccountMenu account={account} capabilities={capabilities} scopes={registry?.scopes ?? []} onShortcuts={() => setShortcutsOpen(true)} />
+        <NotificationCenter
+          notifications={notifications}
+          unreadCount={notificationsQuery.data?.unread_count ?? 0}
+          onMarkRead={markNotificationRead}
+          onMarkAllRead={markAllNotificationsRead}
+          locale={locale}
+          onNotificationClick={(notification) => {
+            if (notification.route) router.push(notification.route);
+          }}
+          timeZone={account.details.find((detail) => /time.?zone/i.test(detail.key))?.value || "UTC"}
+        />
       </header>
 
       <Drawer open={menuOpen} onOpenChange={setMenuOpen}>

@@ -295,6 +295,7 @@ import {
   resolveMobileShellHeaderTitle,
   resolveMobileShellHeaderLines,
 } from "./src/mobile-shell-header";
+import { resolveMobileV2PolicyNoticeCode } from "./src/mobile-v2-shell";
 import { isJwtPrivilegedRole, resolveJwtRole } from "./src/mobile-jwt";
 import { createWebKeyValueStore, createWebOutboxStore } from "./src/mobile-web-store";
 import { createFieldOpsSyncScheduler, withFieldOpsOutboxDedupeId } from "./src/mobile-fieldops-sync";
@@ -446,8 +447,8 @@ async function openSystemSettingsSafe() {
   const openSettings = (Linking as unknown as { openSettings?: () => Promise<void> }).openSettings;
   if (typeof openSettings !== "function") {
     showMobileNotice(
-      "Settings unavailable",
-      "Opening system settings is not supported on this platform."
+      getFieldOpsStrings(activeErrorBoundaryLocale).app.settingsUnavailableTitle,
+      getFieldOpsStrings(activeErrorBoundaryLocale).app.settingsUnsupportedMessage
     );
     return false;
   }
@@ -457,8 +458,8 @@ async function openSystemSettingsSafe() {
   } catch (error) {
     logDebugFailure("failed to open system settings", error);
     showMobileNotice(
-      "Settings unavailable",
-      "Could not open system settings right now."
+      getFieldOpsStrings(activeErrorBoundaryLocale).app.settingsUnavailableTitle,
+      getFieldOpsStrings(activeErrorBoundaryLocale).app.settingsOpenFailedMessage
     );
     return false;
   }
@@ -471,7 +472,7 @@ function confirmMobileAction(input: {
   cancelLabel?: string;
   danger?: boolean;
 }) {
-  const title = String(input.title || "Confirm").trim() || "Confirm";
+  const title = String(input.title || getFieldOpsStrings(bootErrorLocale).app.confirm).trim() || getFieldOpsStrings(bootErrorLocale).app.confirm;
   const message = String(input.message || "").trim();
 
   const webConfirm = (globalThis as unknown as { confirm?: unknown }).confirm;
@@ -486,12 +487,12 @@ function confirmMobileAction(input: {
       message || undefined,
       [
         {
-          text: input.cancelLabel ?? "Cancel",
+          text: input.cancelLabel ?? getFieldOpsStrings(bootErrorLocale).app.cancel,
           style: "cancel",
           onPress: () => resolve(false),
         },
         {
-          text: input.confirmLabel ?? "Confirm",
+          text: input.confirmLabel ?? getFieldOpsStrings(bootErrorLocale).app.confirm,
           style: input.danger ? "destructive" : "default",
           onPress: () => resolve(true),
         },
@@ -580,8 +581,9 @@ function resolvePrimaryModuleOrder(includeSettlements: boolean): PrimaryModuleKe
 
 function resolveDrawerSections(
   sections: UiNavigation["sections"],
-  options?: { includeSettlements?: boolean }
+  options?: { includeSettlements?: boolean; labels?: { tasks: string; modules: string } }
 ): Array<{ id: string; label: string; items: UiNavigationItem[] }> {
+  const labels = options?.labels ?? { tasks: EN_STRINGS.tasks.title, modules: EN_STRINGS.app.modules };
   const allItems = sections.flatMap((section) => flattenNavItems(section.items));
   const byKey = new Map<string, UiNavigationItem>();
   const moduleOrder = resolvePrimaryModuleOrder(Boolean(options?.includeSettlements));
@@ -601,8 +603,8 @@ function resolveDrawerSections(
   const moduleItems = preferred.filter((item) => resolveNavigationKey(item) !== "tasks");
 
   const out: Array<{ id: string; label: string; items: UiNavigationItem[] }> = [];
-  if (tasksItems.length) out.push({ id: "primary_tasks", label: "Tasks", items: tasksItems });
-  if (moduleItems.length) out.push({ id: "primary_modules", label: "Modules", items: moduleItems });
+  if (tasksItems.length) out.push({ id: "primary_tasks", label: labels.tasks, items: tasksItems });
+  if (moduleItems.length) out.push({ id: "primary_modules", label: labels.modules, items: moduleItems });
 
   const extraSections = sections
     .map((section) => {
@@ -1269,7 +1271,7 @@ function pickFirstTextValue(values: unknown[]): string | null {
   return null;
 }
 
-function formatResourceItemTitle(item: Record<string, unknown>, keys?: string[] | null) {
+function formatResourceItemTitle(item: Record<string, unknown>, keys: string[] | null | undefined, emptyLabel: string) {
   const metadata = asRecord(item.metadata);
   const metadataTitle = pickFirstTextValue([
     metadata.title,
@@ -1292,7 +1294,7 @@ function formatResourceItemTitle(item: Record<string, unknown>, keys?: string[] 
     })
     .filter(Boolean) as string[];
 
-  return parts.join(" - ") || "(no display fields)";
+  return parts.join(" - ") || emptyLabel;
 }
 
 function pickResourceId(item: Record<string, unknown>, keys?: string[] | null): string | null {
@@ -1617,7 +1619,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     ready: auth.ready,
     hasSession: Boolean(auth.session),
   });
-	
+
   const outboxStore = React.useMemo<OutboxStore>(
     () =>
       Platform.OS === "web"
@@ -1950,6 +1952,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
+          tenantName={ctxQuery.data.me.org?.name ?? null}
+          policyNoticeCode={mobileShellPolicyQuery.isError && mobileShellPolicyQuery.data === undefined
+            ? "policy_unavailable"
+            : resolveMobileV2PolicyNoticeCode(mobileShellPolicyQuery.data)}
           timeZone={ctxQuery.data.me.timezone ?? null}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
@@ -2218,7 +2224,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     (key: string) => {
       const item = findFirstEnabledNavItemByKey(navigation.sections, key);
       if (!item?.id) {
-        Alert.alert("Module unavailable", "This module is not available for the current driver scope.");
+        Alert.alert(strings.app.moduleUnavailableTitle, strings.app.moduleUnavailableMessage);
         return;
       }
       setSelectedId(item.id);
@@ -2315,7 +2321,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     queryKey: [
       "ui",
       "list",
-      listCacheKey ?? "missing",
+      listCacheKey ?? "",
       resource === "settlements" ? (canReadSettlements ? "settlements:enabled" : "settlements:disabled") : "resource",
     ],
     queryFn: async () => {
@@ -2323,7 +2329,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         return {
           list: createEmptyResourceList("settlements", 50, 0),
           source: "network" as const,
-          warning: "Settlements is not enabled for your access scope yet.",
+          warning: strings.app.settlementsAccessWarning,
         };
       }
       const cachedKey = listCacheKey;
@@ -2338,7 +2344,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           return {
             list: createEmptyResourceList("settlements", 50, 0),
             source: "network" as const,
-            warning: "Settlements data is not configured for this workspace yet.",
+            warning: strings.app.settlementsConfigWarning,
           };
         }
         const retriable = isRetriableNetworkError(error) || isRetriableSupabaseError(error);
@@ -2727,7 +2733,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     setSelectedResourceId(null);
     setSelectedResourceKey(null);
     setSelectedResourceTitle(null);
-    Alert.alert(strings.alerts.drivingLockedTitle, "Navigation is limited while moving.");
+    Alert.alert(strings.alerts.drivingLockedTitle, strings.app.navigationLimitedWhileMoving);
   }, [drivingSafetyState, navBlockedWhileDriving, navigationItems, selectedId, strings.alerts.drivingLockedTitle]);
 
   React.useEffect(() => {
@@ -4883,11 +4889,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     const strings = getFieldOpsStrings(selectedLocaleMode);
     void withDriverShiftLock(async () => {
       if (!effectiveOnline) {
-        Alert.alert("Shift requires connection", "Connect online before starting a driver shift.");
+        Alert.alert(strings.app.shiftRequiresConnectionTitle, strings.app.startShiftConnectionMessage);
         return;
       }
       if (!deviceId) {
-        Alert.alert("Device setup required", "Register the device before starting a shift.");
+        Alert.alert(strings.app.deviceSetupRequiredTitle, strings.app.startShiftDeviceMessage);
         return;
       }
       const openedAt = new Date().toISOString();
@@ -4931,7 +4937,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         return;
       }
       if (!effectiveOnline) {
-        Alert.alert("Shift requires connection", "Connect online before ending a driver shift.");
+        Alert.alert(strings.app.shiftRequiresConnectionTitle, strings.app.endShiftConnectionMessage);
         return;
       }
       const effectiveAt = new Date().toISOString();
@@ -5068,7 +5074,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const resourceHeaderSubtitle = isRouteSurface
     ? `${strings.route.subtitle(routeSummary?.totalStops ?? 0)}${routeSummary?.routeDate ? ` - ${routeSummary.routeDate}` : ""}`
     : isSettlementsSurface
-      ? "settlements (ledger surface)"
+      ? strings.app.settlementsLedgerSurface
       : resource ?? "";
   const canToggleRouteView =
     isRouteSurface && mapPolicy.routeViews.length > 1 && !drivingModeLocked;
@@ -5150,8 +5156,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     Platform.OS === "web" ||
     (typeof globalThis.window !== "undefined" && typeof globalThis.document !== "undefined");
   const drawerSections = React.useMemo(
-    () => resolveDrawerSections(navigation.sections, { includeSettlements: settlementsEnabledForShell }),
-    [navigation.sections, settlementsEnabledForShell]
+    () => resolveDrawerSections(navigation.sections, { includeSettlements: settlementsEnabledForShell, labels: { tasks: strings.tasks.title, modules: strings.app.modules } }),
+    [navigation.sections, settlementsEnabledForShell, strings.tasks.title, strings.app.modules]
   );
   const drawerContent = (
     <View
@@ -5163,7 +5169,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       ]}
     >
       <View style={[styles.drawerHeader, { flexDirection: shellRowDirection, direction: "ltr" }, shellRowOverride]}>
-        <Text style={styles.drawerTitle}>Modules</Text>
+        <Text style={styles.drawerTitle}>{strings.app.modules}</Text>
         <FieldOpsDrawerCloseButton locale={selectedLocaleMode} onClose={() => setNavOpen(false)}
           style={styles.drawerClose} textStyle={styles.drawerCloseText} />
       </View>
@@ -5220,23 +5226,23 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   accessibilityRole="button"
                   accessibilityHint={
                     blockedByDriving
-                      ? "Double tap to learn why this module is locked while moving."
+                      ? strings.app.navigationHintLocked
                       : unsupportedRoute
-                      ? "Double tap to learn why this module is unavailable."
+                      ? strings.app.navigationHintUnavailable
                       : disabledReason
-                      ? "Double tap to learn why you do not have access."
-                      : "Opens module."
+                      ? strings.app.navigationHintNoAccess
+                      : strings.app.navigationHintOpen
                   }
                   testID={`mobile-module-${resolveNavigationKey(item)}`}
 	                  onPress={() => {
 	                    if (blockedByDriving) {
-	                      showMobileNotice(strings.alerts.drivingLockedTitle, "This module is blocked while moving.");
+	                      showMobileNotice(strings.alerts.drivingLockedTitle, strings.app.moduleBlockedWhileMoving);
 	                      return;
 	                    }
 	                    if (unsupportedRoute) {
 	                      showMobileNotice(
-	                        "Unavailable module",
-	                        "This module route is not supported in Field Ops."
+	                        strings.app.unavailableModuleTitle,
+	                        strings.app.moduleRouteUnsupported
 	                      );
 	                      return;
 	                    }
@@ -5256,9 +5262,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 >
                   <Text style={styles.navItemLabel}>{item.label}</Text>
                   {blockedByDriving ? (
-                    <Text style={styles.navItemBadge}>Locked while moving</Text>
+                    <Text style={styles.navItemBadge}>{strings.shell.locked_while_moving}</Text>
                   ) : unsupportedRoute ? (
-                    <Text style={styles.navItemBadge}>Unavailable</Text>
+                    <Text style={styles.navItemBadge}>{strings.app.unavailable}</Text>
                   ) : disabledReason ? (
                     <Text style={styles.navItemBadge}>{disabledReason.badge}</Text>
                   ) : item.badge ? (
@@ -5275,14 +5281,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const viewPickerContent = (
     <View style={[styles.navModal, isWebPreview && styles.navModalWeb, navModalSafeAreaStyle]}>
       <View style={styles.navModalHeader}>
-        <Text style={styles.navModalTitle}>Views</Text>
+        <Text style={styles.navModalTitle}>{strings.app.views}</Text>
         <Pressable
           accessibilityRole="button"
           testID="mobile-view-picker-close"
           onPress={() => setViewPickerOpen(false)}
           style={({ pressed }) => [styles.navClose, pressed && styles.navClosePressed]}
         >
-          <Text style={styles.navCloseText}>Close</Text>
+          <Text style={styles.navCloseText}>{strings.app.close}</Text>
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={styles.navModalContent}>
@@ -5819,7 +5825,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         <View style={[styles.header, headerSafeAreaStyle, { flexDirection: shellRowDirection, direction: "ltr" }, shellRowOverride]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Open modules menu"
+          accessibilityLabel={strings.shell.openMenu}
           testID={Platform.OS === "web" ? MOBILE_TEST_IDS.shell.menuToggle : FIELDOPS_NATIVE_E2E_TEST_IDS.menuToggle}
           onPress={() => setNavOpen(true)}
           style={({ pressed }) => [styles.menuButton, pressed && styles.menuButtonPressed]}
@@ -5939,7 +5945,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   ]}
                 >
                   <Text style={styles.routeStatusBadgeText}>
-                    {routeSummary?.status ?? "idle"}
+                    {routeSummary?.status ?? strings.location.heartbeatIdle}
                   </Text>
                 </View>
               ) : null}
@@ -5964,11 +5970,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           </View>
           {drivingModeLocked ? (
             <View style={styles.drivingLockBanner}>
-              <Text style={styles.drivingLockTitle}>Driving mode lock active</Text>
-              <Text style={styles.drivingLockText}>
-                Speed {Math.round(drivingSafetyState.speedKph)} kph exceeds threshold{" "}
-                {drivingSafetyState.thresholdKph} kph. Stop to open details.
-              </Text>
+              <Text style={styles.drivingLockTitle}>{strings.app.drivingLockActive}</Text>
+              <Text style={styles.drivingLockText}>{strings.app.speedExceedsThreshold(Math.round(drivingSafetyState.speedKph), drivingSafetyState.thresholdKph)}</Text>
             </View>
           ) : null}
           {isRouteSurface && !drivingModeLocked && routeOfferUiMode !== "suppressed" && (pendingRouteOffers.data ?? 0) > 0 ? (
@@ -6282,21 +6285,21 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                       )}
                       {diagnosticsEnabled ? (
                         <View>
-                          <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
-                          <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
-                          <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
-                          <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
-                          <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.diagnosticsWork} {liveOperationsQuery.data.work.state} {strings.app.returnedVisibleItems} {liveOperationsQuery.data.work.visibleCount ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.pickup} {liveOperationsQuery.data.pickup.state}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.pickupIdentity} {liveOperationsQuery.data.pickup.id ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.window} {liveOperationsQuery.data.pickup.windowStartAt ?? strings.app.unavailable} – {liveOperationsQuery.data.pickup.windowEndAt ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.expectedPicked} {liveOperationsQuery.data.pickup.expectedCount ?? strings.app.unavailable} / {liveOperationsQuery.data.pickup.pickedCount ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.pickupSeal} {liveOperationsQuery.data.pickup.seal ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.pickupFailures} {liveOperationsQuery.data.pickup.failureCount ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.trip} {liveOperationsQuery.data.trip.id ?? strings.app.unavailable} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.endpoints} {liveOperationsQuery.data.trip.origin ?? strings.app.unavailable} → {liveOperationsQuery.data.trip.destination ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.timingEta} {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? strings.app.unavailable} / {liveOperationsQuery.data.trip.eta ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.driverVehicle} {liveOperationsQuery.data.trip.driverId ?? strings.app.unavailable} / {liveOperationsQuery.data.trip.vehicleId ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.countSeal} {liveOperationsQuery.data.trip.count ?? strings.app.unavailable} / {liveOperationsQuery.data.trip.seal ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.manifestContext} {liveOperationsQuery.data.trip.manifest == null ? strings.app.unavailable : strings.app.available} / {liveOperationsQuery.data.trip.context == null ? strings.app.unavailable : strings.app.available}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.sortationSummary} {liveOperationsQuery.data.sortation.bays ?? strings.app.unavailable} / {liveOperationsQuery.data.sortation.recent ?? strings.app.unavailable} / {liveOperationsQuery.data.sortation.inducted ?? strings.app.unavailable}</Text>
+                          <Text style={styles.noticeSubtext}>{strings.app.throughputMinutes} {liveOperationsQuery.data.sortation.throughput ?? strings.app.unavailable} / {liveOperationsQuery.data.sortation.minutes ?? strings.app.unavailable}</Text>
                         </View>
                       ) : null}
                     </View>
@@ -6305,9 +6308,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               ) : null}
               {isTasksSurface ? (
                 <View style={styles.noticeCard}>
-                  <Text style={styles.noticeText}>Visibility</Text>
+                  <Text style={styles.noticeText}>{strings.app.visibilityMode}</Text>
                   <Text style={styles.noticeSubtext}>
-                    Scope: {formatKeyLabel(selectedVisibilityMode)}
+                    {strings.app.scope} {formatKeyLabel(selectedVisibilityMode)}
                   </Text>
                 </View>
               ) : null}
@@ -6320,7 +6323,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                       style={({ pressed }) => [styles.chip, pressed && styles.navItemPressed]}
                     >
                       <Text style={styles.chipText}>
-                        {activeView?.label ? `View: ${activeView.label}` : "Views"}
+                        {activeView?.label ? `${strings.app.viewPrefix} ${activeView.label}` : strings.app.views}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -6339,7 +6342,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                                   await cacheStore.set(KV_KEYS.routeView, mode);
                                   queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
                                 } catch {
-                                  Alert.alert("Unable to update view", "Could not save the selected route view. Try again.");
+                                  Alert.alert(strings.app.viewUpdateFailedTitle, strings.app.viewUpdateFailedMessage);
                                 }
                               })();
                             }}
@@ -6379,7 +6382,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   )}
                 />
               ) : listQuery.isLoading ? (
-                <Text style={styles.subtitle}>{resource === "tasks" ? strings.tasks.loading : `Loading ${resource}...`}</Text>
+                <Text style={styles.subtitle}>{resource === "tasks" ? strings.tasks.loading : `${strings.app.loading} ${resource}...`}</Text>
               ) : listQuery.isError ? (
                 <View>
                   <Text style={styles.error}>{strings.listState.errorTitle}</Text>
@@ -6388,7 +6391,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 <>
                   {listQuery.data.warning ? (
                     <View style={styles.noticeCard}>
-                      <Text style={styles.noticeText}>Unavailable in this workspace</Text>
+                      <Text style={styles.noticeText}>{strings.app.unavailableWorkspace}</Text>
                       <Text style={styles.noticeSubtext}>{listQuery.data.warning}</Text>
                     </View>
                   ) : null}
@@ -6420,7 +6423,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                         ? formatOperationalTitle(extractRouteCardSnapshot(item))
                         : isTasksSurface
                           ? formatOperationalTitle(extractTaskCardSnapshot(item))
-                          : formatResourceItemTitle(item, listQuery.data?.list.keys);
+                          : formatResourceItemTitle(item, listQuery.data?.list.keys, strings.app.noDisplayFields);
                       setSelectedResourceKey(resource);
                       setSelectedResourceId(id);
                       setSelectedResourceTitle(nextTitle);
@@ -6430,7 +6433,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   />
                 </>
               ) : (
-                <Text style={styles.subtitle}>No data.</Text>
+                <Text style={styles.subtitle}>{strings.app.noData}</Text>
               )}
             </View>
           )}
@@ -6656,7 +6659,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         </View>
       ) : route.kind === "unknown" ? (
         <View style={[styles.content, contentSafeAreaStyle]}>
-          <Text style={styles.error}>Unsupported navigation route.</Text>
+          <Text style={styles.error}>{strings.app.unsupportedNavigationRoute}</Text>
           <Text style={styles.mono}>{route.href}</Text>
         </View>
       ) : (
@@ -6681,23 +6684,23 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 	                    accessibilityRole="button"
 	                    accessibilityHint={
 	                      blockedByDriving
-	                        ? "Double tap to learn why this module is locked while moving."
+	                        ? strings.app.navigationHintLocked
 	                        : unsupportedRoute
-	                          ? "Double tap to learn why this module is unavailable."
+	                          ? strings.app.navigationHintUnavailable
 	                          : disabledReason
-	                            ? "Double tap to learn why you do not have access."
-	                            : "Opens module."
+	                            ? strings.app.navigationHintNoAccess
+	                            : strings.app.navigationHintOpen
 	                    }
 	                    testID={`mobile-module-${resolveNavigationKey(item)}`}
 	                    onPress={() => {
 	                      if (blockedByDriving) {
-	                        showMobileNotice(strings.alerts.drivingLockedTitle, "This module is blocked while moving.");
+	                        showMobileNotice(strings.alerts.drivingLockedTitle, strings.app.moduleBlockedWhileMoving);
 	                        return;
 	                      }
 	                      if (unsupportedRoute) {
 	                        showMobileNotice(
-	                          "Unavailable module",
-	                          "This module route is not supported in Field Ops."
+	                          strings.app.unavailableModuleTitle,
+	                          strings.app.moduleRouteUnsupported
 	                        );
 	                        return;
 	                      }
@@ -6716,9 +6719,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   >
                     <Text style={styles.navItemLabel}>{item.label}</Text>
                     {blockedByDriving ? (
-                      <Text style={styles.navItemBadge}>Locked while moving</Text>
+                      <Text style={styles.navItemBadge}>{strings.shell.locked_while_moving}</Text>
                     ) : unsupportedRoute ? (
-                      <Text style={styles.navItemBadge}>Unavailable</Text>
+                      <Text style={styles.navItemBadge}>{strings.app.unavailable}</Text>
                     ) : disabledReason ? (
                       <Text style={styles.navItemBadge}>{disabledReason.badge}</Text>
                     ) : item.badge ? (
@@ -6881,7 +6884,7 @@ function OutboxScreen({
       </View>
 
       {entriesQuery.isLoading ? (
-        <Text style={styles.subtitle}>Loading outbox...</Text>
+        <Text style={styles.subtitle}>{strings.app.loadingOutbox}</Text>
       ) : entriesQuery.isError ? (
         <View>
           <Text style={styles.error}>{strings.rpcErrors.outbox}</Text>
@@ -7124,26 +7127,26 @@ function ScanScreen({
 
     try {
       if (!deviceId) {
-        Alert.alert("Device setup required", "Device must be registered before scanning.");
+        Alert.alert(strings.app.deviceSetupRequiredTitle, strings.app.deviceMustBeRegisteredScan);
         return;
       }
       if (drivingModeLocked) {
-        Alert.alert(strings.alerts.drivingLockedTitle, "Stop moving before recording scans.");
+        Alert.alert(strings.alerts.drivingLockedTitle, strings.scan.drivingLocked);
         return;
       }
       if (scanPolicyQuery.isLoading) {
-        Alert.alert("Scan disabled", "Scan policy is still loading. Retry in a moment.");
+        Alert.alert(strings.app.scanPolicyUnavailable, strings.actionAccessibility.policyLoading);
         return;
       }
       if (scanPolicyUnavailable) {
         Alert.alert(
-          "Scan disabled",
-          "Unable to load scan policy. Connect online and sync, or contact your administrator."
+          strings.app.scanPolicyUnavailable,
+          strings.app.scanPolicyUnavailableMessage
         );
         return;
       }
       if (!scanEnabled) {
-        Alert.alert("Scan disabled", "Scan is disabled by policy.");
+        Alert.alert(strings.app.scanPolicyUnavailable, strings.app.disabledByPolicy);
         return;
       }
 
@@ -7270,12 +7273,12 @@ function ScanScreen({
           <Text style={styles.resourceTitle}>{strings.scan.title}</Text>
           <Text style={styles.resourceSubtitle}>
             {scanPolicyQuery.isLoading
-              ? "Loading policy..."
+              ? strings.app.loadingPolicy
               : scanPolicyUnavailable
-                ? "Policy unavailable"
+                ? strings.app.policyUnavailable
                 : scanEnabled
                   ? strings.scan.ready
-                  : "Disabled by policy"}
+                  : strings.app.disabledByPolicy}
           </Text>
         </View>
         <Pressable
@@ -7294,27 +7297,22 @@ function ScanScreen({
 
       {!deviceId ? (
         <View style={styles.noticeCard}>
-          <Text style={styles.noticeText}>Device setup required for ingest.</Text>
-          <Text style={styles.noticeSubtext}>
-            Connect online to complete registration, then retry.
-          </Text>
+          <Text style={styles.noticeText}>{strings.app.deviceSetupIngest}</Text>
+          <Text style={styles.noticeSubtext}>{strings.app.connectOnlineRetry}</Text>
         </View>
       ) : null}
 
       {scanPolicyUnavailable ? (
         <View style={styles.noticeCard}>
-          <Text style={styles.noticeText}>Scan policy unavailable</Text>
-          <Text style={styles.noticeSubtext}>
-            Scan is disabled until the policy can be resolved. Connect online and tap Sync now, or contact your
-            administrator.
-          </Text>
+          <Text style={styles.noticeText}>{strings.app.scanPolicyUnavailable}</Text>
+          <Text style={styles.noticeSubtext}>{strings.app.scanPolicyUnavailableMessage}</Text>
         </View>
       ) : null}
 
       {scanContext ? (
         <View style={styles.noticeCard}>
           <Text style={styles.noticeText}>
-            {scanContext.routeRunId && !scanContext.routeStopId ? "Current route-load context" : "Current stop context"}
+            {scanContext.routeRunId && !scanContext.routeStopId ? strings.app.routeLoadContext : strings.app.stopContext}
           </Text>
           <Text style={styles.noticeSubtext}>{scanContext.label}</Text>
           {scanContext.reference ? (
@@ -7324,11 +7322,11 @@ function ScanScreen({
           ) : null}
           {scanContext.routeRunId ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              Route run binding: {scanContext.routeRunId}
+              {strings.app.routeRunBinding} {scanContext.routeRunId}
             </Text>
           ) : null}
           <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-            {scanContext.routeStopId ? strings.detail.routeStop : "Task"} binding: {scanContext.routeStopId ?? scanContext.taskId ?? "task only"}
+            {scanContext.routeStopId ? strings.detail.routeStop : strings.app.taskBinding} {scanContext.routeStopId ?? scanContext.taskId ?? strings.app.taskOnly}
           </Text>
           <View style={[styles.screenActionsRow, { marginTop: 8 }]}>
             <Pressable
@@ -7337,14 +7335,14 @@ function ScanScreen({
               onPress={onClearContext}
               style={({ pressed }) => [styles.secondaryButton, pressed && styles.navItemPressed]}
             >
-              <Text style={styles.secondaryButtonText}>Clear context</Text>
+              <Text style={styles.secondaryButtonText}>{strings.app.clearContext}</Text>
             </Pressable>
           </View>
         </View>
       ) : null}
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Scan input mode</Text>
+        <Text style={styles.noticeText}>{strings.app.scanInputMode}</Text>
         <View style={styles.screenActionsRow}>
           {allowedScanInputModes.map((mode) => (
             <Pressable
@@ -7364,7 +7362,7 @@ function ScanScreen({
           ))}
         </View>
         <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>
-          Effective platform: {effectivePlatform}
+          {strings.app.effectivePlatform} {effectivePlatform}
         </Text>
         {drivingModeLocked ? (
           <Text style={[styles.noticeSubtext, { marginTop: 6 }]}>
@@ -7411,9 +7409,9 @@ function ScanScreen({
         value={barcode}
         placeholder={
           drivingModeLocked
-            ? "Stop to scan (Driving mode)"
+            ? strings.app.stopToScanDriving
             : effectiveScanInputMode === "scanner"
-              ? "Scan barcode (scanner mode)"
+              ? strings.app.scanBarcodeScanner
               : strings.scan.barcodePlaceholder
         }
         autoCapitalize="none"
@@ -7529,7 +7527,7 @@ function ScanScreen({
             </Text>
           ) : null}
           <Text style={[styles.mono, { textAlign: "left", marginTop: 8 }]}>
-            Scan reference: {displayedQueuedScan.id}
+            {strings.app.scanReference} {displayedQueuedScan.id}
           </Text>
         </View>
       ) : null}
@@ -7541,7 +7539,7 @@ function ScanScreen({
           onPress={() => setChosenReturnScan({ actor: actorId, scope: returnScope, queueId: scan.queueId })}
           style={styles.noticeCard}>
           <Text>{scan.barcode} - {scan.scanEventId ? strings.scan.acceptedVerify : strings.scan.pendingSync}</Text>
-          <Text style={styles.mono}>Scan reference: {scan.queueId}</Text>
+          <Text style={styles.mono}>{strings.app.scanReference} {scan.queueId}</Text>
         </Pressable>
       ))}
       {returnScanQuery.data?.accepted && !returnScanQuery.data.verified ? (
@@ -7660,19 +7658,19 @@ function LocationScreen({
   };
 
   const backgroundStatusText = React.useMemo(() => {
-    if (Platform.OS === "web") return "Unavailable in the web app";
-    if (trackingPolicyQuery.isLoading) return "Loading policy...";
-    if (trackingPolicyUnavailable) return "Policy unavailable";
-    if (!backgroundPolicyEnabled) return "Disabled by policy";
-    if (backgroundSyncing) return "Updating background task...";
-    if (backgroundTracking.running) return "Running";
+    if (Platform.OS === "web") return strings.app.unavailableWebApp;
+    if (trackingPolicyQuery.isLoading) return strings.app.loadingPolicy;
+    if (trackingPolicyUnavailable) return strings.app.policyUnavailable;
+    if (!backgroundPolicyEnabled) return strings.app.disabledByPolicy;
+    if (backgroundSyncing) return strings.app.updatingBackgroundTask;
+    if (backgroundTracking.running) return strings.app.running;
     if (
       backgroundTracking.reason === "foreground_permission_denied" ||
       backgroundTracking.reason === "background_permission_denied"
     ) {
-      return "Permission required";
+      return strings.app.permissionRequired;
     }
-    return "Stopped";
+    return strings.app.stopped;
   }, [
     backgroundPolicyEnabled,
     backgroundSyncing,
@@ -7680,6 +7678,7 @@ function LocationScreen({
     backgroundTracking.running,
     trackingPolicyQuery.isLoading,
     trackingPolicyUnavailable,
+    locale,
   ]);
 
   const captureLocation = async () => {
@@ -7688,18 +7687,18 @@ function LocationScreen({
     setStatus("loading");
     try {
       if (trackingPolicyQuery.isLoading) {
-        Alert.alert("Location disabled", "Location policy is still loading. Retry in a moment.");
+        Alert.alert(strings.app.locationPolicyUnavailable, strings.actionAccessibility.policyLoading);
         return;
       }
       if (trackingPolicyUnavailable) {
         Alert.alert(
-          "Location disabled",
-          "Unable to load location policy. Connect online and sync, or contact your administrator."
+          strings.app.locationPolicyUnavailable,
+          strings.app.locationPolicyUnavailableMessage
         );
         return;
       }
       if (!trackingEnabled) {
-        Alert.alert("Location disabled", "Location tracking is disabled by policy.");
+        Alert.alert(strings.app.locationPolicyUnavailable, strings.app.disabledByPolicy);
         return;
       }
       const permission = await Location.getForegroundPermissionsAsync();
@@ -7709,12 +7708,12 @@ function LocationScreen({
           : await Location.requestForegroundPermissionsAsync();
         if (req.status !== "granted") {
           Alert.alert(
-            "Location permission required",
-            "Grant location access to capture a ping.",
+            strings.app.locationPermissionTitle,
+            strings.app.locationPermissionMessage,
             [
-              { text: "Cancel", style: "cancel" },
+              { text: strings.app.cancel, style: "cancel" },
               {
-                text: "Open settings",
+                text: strings.app.openSettings,
                 onPress: () => {
                   void openSystemSettingsSafe();
                 },
@@ -7734,8 +7733,8 @@ function LocationScreen({
         next.coords.accuracy > locationPolicy.maxAccuracyM
       ) {
         Alert.alert(
-          "Low accuracy",
-          `Captured accuracy (${Math.floor(next.coords.accuracy)}m) exceeds policy threshold (${locationPolicy.maxAccuracyM}m).`
+          strings.app.lowAccuracyTitle,
+          strings.app.capturedAccuracy(Math.floor(next.coords.accuracy), locationPolicy.maxAccuracyM)
         );
       }
       setPosition(next);
@@ -7758,26 +7757,26 @@ function LocationScreen({
 
     try {
       if (!deviceId) {
-        Alert.alert("Device setup required", "Device must be registered before location ingest.");
+        Alert.alert(strings.app.deviceSetupRequiredTitle, strings.app.deviceMustBeRegisteredLocation);
         return;
       }
       if (trackingPolicyQuery.isLoading) {
-        Alert.alert("Location disabled", "Location policy is still loading. Retry in a moment.");
+        Alert.alert(strings.app.locationPolicyUnavailable, strings.actionAccessibility.policyLoading);
         return;
       }
       if (trackingPolicyUnavailable) {
         Alert.alert(
-          "Location disabled",
-          "Unable to load location policy. Connect online and sync, or contact your administrator."
+          strings.app.locationPolicyUnavailable,
+          strings.app.locationPolicyUnavailableMessage
         );
         return;
       }
       if (!trackingEnabled) {
-        Alert.alert("Location disabled", "Location tracking is disabled by policy.");
+        Alert.alert(strings.app.locationPolicyUnavailable, strings.app.disabledByPolicy);
         return;
       }
       if (!position?.coords) {
-        Alert.alert("No location", "Capture a location first.");
+        Alert.alert(strings.app.noLocationTitle, strings.app.captureLocationFirst);
         return;
       }
       if (
@@ -7786,8 +7785,8 @@ function LocationScreen({
         position.coords.accuracy > locationPolicy.maxAccuracyM
       ) {
         Alert.alert(
-          "Low accuracy",
-          `Latest capture accuracy (${Math.floor(position.coords.accuracy)}m) exceeds policy threshold (${locationPolicy.maxAccuracyM}m). Capture again or move to open sky.`
+          strings.app.lowAccuracyTitle,
+          strings.app.latestAccuracy(Math.floor(position.coords.accuracy), locationPolicy.maxAccuracyM)
         );
         return;
       }
@@ -7861,15 +7860,15 @@ function LocationScreen({
     <ScrollView contentContainerStyle={styles.screen}>
       <View style={styles.screenHeader}>
         <View style={styles.screenHeaderText}>
-          <Text style={styles.resourceTitle}>Location</Text>
+          <Text style={styles.resourceTitle}>{strings.app.location}</Text>
           <Text style={styles.resourceSubtitle}>
             {trackingPolicyQuery.isLoading
-              ? "Loading policy..."
+              ? strings.app.loadingPolicy
               : trackingPolicyUnavailable
-                ? "Policy unavailable"
+                ? strings.app.policyUnavailable
                 : trackingEnabled
                   ? strings.scan.ready
-                  : "Disabled by policy"}
+                  : strings.app.disabledByPolicy}
           </Text>
         </View>
         <Pressable
@@ -7888,29 +7887,24 @@ function LocationScreen({
 
       {!deviceId ? (
         <View style={styles.noticeCard}>
-          <Text style={styles.noticeText}>Device setup required for ingest.</Text>
-          <Text style={styles.noticeSubtext}>
-            Connect online to complete registration, then retry.
-          </Text>
+          <Text style={styles.noticeText}>{strings.app.deviceSetupIngest}</Text>
+          <Text style={styles.noticeSubtext}>{strings.app.connectOnlineRetry}</Text>
         </View>
       ) : null}
 
       {trackingPolicyUnavailable ? (
         <View style={styles.noticeCard}>
-          <Text style={styles.noticeText}>Location policy unavailable</Text>
-          <Text style={styles.noticeSubtext}>
-            Location tracking is disabled until the policy can be resolved. Connect online and tap Sync now, or
-            contact your administrator.
-          </Text>
+          <Text style={styles.noticeText}>{strings.app.locationPolicyUnavailable}</Text>
+          <Text style={styles.noticeSubtext}>{strings.app.locationPolicyUnavailableMessage}</Text>
         </View>
       ) : null}
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Background tracking</Text>
+        <Text style={styles.noticeText}>{strings.app.backgroundTracking}</Text>
         <Text style={styles.noticeSubtext}>{backgroundStatusText}</Text>
         <Text style={styles.noticeSubtext}>
           {Platform.OS === "web"
-            ? "Location capture works while the app is open; background tracking requires the native app."
+            ? strings.app.backgroundWebMessage
             : strings.actionFeedback.backgroundLocationSync}
         </Text>
       </View>
@@ -7962,14 +7956,14 @@ function LocationScreen({
             </Pressable>
           </View>
         ) : null}
-        <Text style={styles.noticeText}>Latest capture</Text>
+        <Text style={styles.noticeText}>{strings.app.latestCapture}</Text>
 
         {position?.coords ? (
           <Text style={styles.mono}>
-            lat={position.coords.latitude} lng={position.coords.longitude} acc={position.coords.accuracy ?? "?"} speed_kph={speedMpsToKph(position.coords.speed)}
+            {strings.app.locationReadback(position.coords.latitude, position.coords.longitude, position.coords.accuracy, speedMpsToKph(position.coords.speed))}
           </Text>
         ) : (
-          <Text style={styles.noticeSubtext}>No location captured.</Text>
+          <Text style={styles.noticeSubtext}>{strings.app.noLocationCaptured}</Text>
         )}
       </View>
 
@@ -7999,7 +7993,7 @@ function LocationScreen({
           ]}
         >
           <Text style={styles.primaryButtonText}>
-            {isQueueingPing ? strings.scan.queueing : "Queue ping"}
+            {isQueueingPing ? strings.scan.queueing : strings.app.queuePing}
           </Text>
         </Pressable>
       </View>
@@ -8336,7 +8330,7 @@ function MoreScreen({
       try {
         await action();
       } catch {
-        Alert.alert("Settings update failed", "Unable to save preference.");
+        Alert.alert(strings.app.settingsUnavailableTitle, strings.app.settingsOpenFailedMessage);
       } finally {
         preferenceActionRef.current = false;
         setIsApplyingSettings(false);
@@ -8355,15 +8349,15 @@ function MoreScreen({
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Access and modules</Text>
+        <Text style={styles.noticeText}>{strings.app.accessAndModules}</Text>
         <Text style={styles.noticeSubtext}>
-          User: {userEmail ?? "unknown"}
+          {strings.app.user} {userEmail ?? strings.app.unknown}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Scope: {accessScopeSummary}
+          {strings.app.scope} {accessScopeSummary}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Modules: {moduleLabels.length}
+          {strings.app.modulesLabel} {moduleLabels.length}
         </Text>
         {moduleLabels.length ? (
           <View style={[styles.screenActionsRow, { marginTop: 8 }]}>
@@ -8407,9 +8401,9 @@ function MoreScreen({
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Operational tools</Text>
+        <Text style={styles.noticeText}>{strings.app.operationalTools}</Text>
         <Text style={styles.noticeSubtext}>
-          Keep recovery surfaces reachable from the driver shell.
+          {strings.app.recoverySurfaces}
         </Text>
         <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
           <Pressable
@@ -8418,7 +8412,7 @@ function MoreScreen({
             onPress={() => onOpenModule("location")}
             style={({ pressed }) => [styles.secondaryButton, pressed && styles.navItemPressed]}
           >
-            <Text style={styles.secondaryButtonText}>Open location</Text>
+            <Text style={styles.secondaryButtonText}>{strings.app.openLocation}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -8426,7 +8420,7 @@ function MoreScreen({
             onPress={() => onOpenModule("outbox")}
             style={({ pressed }) => [styles.secondaryButton, pressed && styles.navItemPressed]}
           >
-            <Text style={styles.secondaryButtonText}>Open outbox</Text>
+            <Text style={styles.secondaryButtonText}>{strings.app.openOutbox}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -8434,7 +8428,7 @@ function MoreScreen({
             onPress={() => onOpenModule("diagnostics")}
             style={({ pressed }) => [styles.secondaryButton, pressed && styles.navItemPressed]}
           >
-            <Text style={styles.secondaryButtonText}>Open support tools</Text>
+            <Text style={styles.secondaryButtonText}>{strings.app.openSupportTools}</Text>
           </Pressable>
         </View>
       </View>
@@ -8494,8 +8488,7 @@ function MoreScreen({
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{i18nStrings.more.theme_section_title}</Text>
         <Text style={styles.noticeSubtext}>
-          Locale {selectedLocaleMode.toUpperCase()} - Direction {selectedDirectionMode.toUpperCase()} -
-          Theme {selectedThemeMode}
+          {strings.app.localeDirectionTheme(selectedLocaleMode.toUpperCase(), selectedDirectionMode.toUpperCase(), selectedThemeMode)}
         </Text>
         <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>{strings.more.locale}</Text>
         {displayPolicy.allowLocaleSelect ? (
@@ -8572,7 +8565,7 @@ function MoreScreen({
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Visibility mode</Text>
+        <Text style={styles.noticeText}>{strings.app.visibilityMode}</Text>
         <View style={styles.screenActionsRow}>
           {visibilityPolicy.allowedVisibility.map((mode) => (
             <Pressable
@@ -8614,14 +8607,14 @@ function MoreScreen({
           ))}
         </View>
         <Text style={styles.noticeSubtext}>
-          Clustering: {mapPolicy.clusteringEnabled ? "enabled" : "disabled"} (grid {mapPolicy.clusteringGridPx}px, min {mapPolicy.clusteringMinCount})
+          {strings.app.clusteringSummary(mapPolicy.clusteringEnabled, mapPolicy.clusteringGridPx, mapPolicy.clusteringMinCount)}
         </Text>
       </View>
 
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{strings.more.diagnostics}</Text>
         <Text style={styles.noticeSubtext}>
-          Default {diagnosticsDefaultOn ? "on" : "off"}{diagnosticsAllowToggle ? ", user toggle enabled" : ", user toggle disabled"}
+          {strings.app.default} {diagnosticsDefaultOn ? strings.app.on : strings.app.off}{diagnosticsAllowToggle ? strings.app.userToggleEnabled : strings.app.userToggleDisabled}
         </Text>
         {diagnosticsAllowToggle ? (
           <View style={styles.screenActionsRow}>
@@ -8637,7 +8630,7 @@ function MoreScreen({
               ]}
             >
               <Text style={styles.secondaryButtonText}>
-                Diagnostics {diagnosticsEnabled ? "ON" : "OFF"}
+                {diagnosticsEnabled ? strings.app.diagnosticsOn : strings.app.diagnosticsOff}
               </Text>
             </Pressable>
           </View>
@@ -8686,7 +8679,7 @@ function MoreScreen({
                 pressed && styles.navItemPressed,
               ]}
             >
-              <Text style={styles.chipText}>Force online</Text>
+              <Text style={styles.chipText}>{strings.app.forceOnline}</Text>
             </Pressable>
             <Pressable
               onPress={() => void withPreferenceAction(() => onSetSimulatedOffline(true))}
@@ -8698,7 +8691,7 @@ function MoreScreen({
                 pressed && styles.navItemPressed,
               ]}
             >
-              <Text style={styles.chipText}>Force offline</Text>
+              <Text style={styles.chipText}>{strings.app.forceOffline}</Text>
             </Pressable>
             <Pressable
               onPress={() => void withPreferenceAction(() => onSetSimulatedOffline(null))}
@@ -8710,13 +8703,13 @@ function MoreScreen({
                 pressed && styles.navItemPressed,
               ]}
             >
-              <Text style={styles.chipText}>Use network</Text>
+              <Text style={styles.chipText}>{strings.app.useNetwork}</Text>
             </Pressable>
           </View>
         ) : null}
         {diagnosticsEnabled ? (
           <View style={{ marginTop: 10 }}>
-            <Text style={styles.noticeSubtext}>Recent outbox entries</Text>
+            <Text style={styles.noticeSubtext}>{strings.app.recentOutboxEntries}</Text>
             {outboxPreviewQuery.data?.length ? (
               outboxPreviewQuery.data.map((entry) => {
                 const feedback = describeMobileOutboxEntry(entry, strings);
@@ -8725,30 +8718,27 @@ function MoreScreen({
                 </Text>;
               })
             ) : (
-              <Text style={styles.noticeSubtext}>No recent outbox entries.</Text>
+              <Text style={styles.noticeSubtext}>{strings.app.noRecentOutboxEntries}</Text>
             )}
           </View>
         ) : null}
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Driver safety</Text>
+        <Text style={styles.noticeText}>{strings.app.driverSafety}</Text>
         <Text style={styles.noticeSubtext}>
-          {driverSafetyPolicy.enabled ? "Enabled" : "Disabled"} - lock at{" "}
-          {driverSafetyPolicy.lockThresholdKph} kph
+          {driverSafetyPolicy.enabled ? strings.app.enabledState : strings.app.disabledState} {strings.app.lockAt} {driverSafetyPolicy.lockThresholdKph} {strings.app.speedUnit}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Allowed while moving: {driverSafetyPolicy.allowedNavKeysWhileMoving.join(", ")}
+          {strings.app.allowedWhileMoving} {driverSafetyPolicy.allowedNavKeysWhileMoving.join(", ")}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Current speed: {Math.round(drivingSafetyState.speedKph)} kph -{" "}
-          {drivingSafetyState.locked ? "LOCKED" : "UNLOCKED"}
+          {strings.app.currentSpeed} {Math.round(drivingSafetyState.speedKph)} {strings.app.speedUnit} - {drivingSafetyState.locked ? strings.app.locked : strings.app.unlocked}
         </Text>
         {diagnosticsEnabled ? (
           <View style={{ marginTop: 8 }}>
             <Text style={styles.noticeSubtext}>
-              Diagnostics speed override:{" "}
-              {simulatedSpeedKph == null ? "off" : `${simulatedSpeedKph} kph`}
+              {strings.app.diagnosticsSpeedOverride} {simulatedSpeedKph == null ? strings.app.off : `${simulatedSpeedKph} ${strings.app.speedUnit}`}
             </Text>
             <View style={[styles.screenActionsRow, { marginTop: 8 }]}>
               {speedPresets.map((speed) => (
@@ -8763,7 +8753,7 @@ function MoreScreen({
                     pressed && styles.navItemPressed,
                   ]}
                 >
-                  <Text style={styles.chipText}>{speed} kph</Text>
+                  <Text style={styles.chipText}>{`${speed} ${strings.app.speedUnit}`}</Text>
                 </Pressable>
               ))}
               <Pressable
@@ -8776,7 +8766,7 @@ function MoreScreen({
                   pressed && styles.navItemPressed,
                 ]}
               >
-                <Text style={styles.chipText}>Use live speed</Text>
+                <Text style={styles.chipText}>{strings.app.useLiveSpeed}</Text>
               </Pressable>
             </View>
           </View>
@@ -8784,40 +8774,39 @@ function MoreScreen({
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>UX safety</Text>
+        <Text style={styles.noticeText}>{strings.app.uxSafety}</Text>
         <Text style={styles.noticeSubtext}>
-          Double-tap actions: {uxSafetyPolicy.requireDoubleTapFor.join(", ")}
+          {strings.app.doubleTapActions} {uxSafetyPolicy.requireDoubleTapFor.join(", ")}
         </Text>
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Communication channels</Text>
+        <Text style={styles.noticeText}>{strings.app.communicationChannels}</Text>
         <Text style={styles.noticeSubtext}>{communicationPolicy.allowedChannels.join(", ")}</Text>
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Address display</Text>
+        <Text style={styles.noticeText}>{strings.app.addressDisplay}</Text>
         <Text style={styles.noticeSubtext}>
-          Fields: {addressPolicy.fields.map((field) => field.key).join(", ")}
+          {strings.app.fields} {addressPolicy.fields.map((field) => field.key).join(", ")}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Coordinates {addressPolicy.showCoordinates ? "on" : "off"} - Accuracy{" "}
-          {addressPolicy.showAccuracy ? "on" : "off"}
+          {strings.app.coordinates} {addressPolicy.showCoordinates ? strings.app.on : strings.app.off} - {strings.app.accuracy} {addressPolicy.showAccuracy ? strings.app.on : strings.app.off}
         </Text>
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Platform and navigation</Text>
+        <Text style={styles.noticeText}>{strings.app.platformNavigation}</Text>
         <Text style={styles.noticeSubtext}>
-          Runtime platform: {runtimePlatform}
+          {strings.app.runtimePlatform} {runtimePlatform}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Effective platform: {effectivePlatform}
+          {strings.app.effectivePlatform} {effectivePlatform}
         </Text>
         {diagnosticsEnabled ? (
           <View style={{ marginTop: 8 }}>
             <Text style={styles.noticeSubtext}>
-              Platform override: {platformOverride ?? "off (runtime)"}
+              {strings.app.platformOverride} {platformOverride ?? strings.app.offRuntime}
             </Text>
             <View style={[styles.screenActionsRow, { marginTop: 8 }]}>
               {devicePolicy.allowedPlatforms.map((platformMode) => (
@@ -8847,16 +8836,16 @@ function MoreScreen({
                   pressed && styles.navItemPressed,
                 ]}
               >
-                <Text style={styles.chipText}>Use runtime</Text>
+                <Text style={styles.chipText}>{strings.app.useRuntime}</Text>
               </Pressable>
             </View>
           </View>
         ) : null}
         <Text style={styles.noticeSubtext}>
-          Allowed platforms: {devicePolicy.allowedPlatforms.join(", ")}
+          {strings.app.allowedPlatforms} {devicePolicy.allowedPlatforms.join(", ")}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Route provider:{" "}
+          {strings.app.routeProvider}
           {navigationPolicy.providerByPlatform[effectivePlatform] ??
             navigationPolicy.providerByPlatform.android}
         </Text>
@@ -8931,7 +8920,7 @@ function DiagnosticsScreen({
     try {
       await action();
     } catch {
-      showMobileNotice("Diagnostics action failed", "Please retry this operation.");
+      showMobileNotice(strings.app.diagnosticsActionFailed, strings.app.diagnosticsRetry);
     } finally {
       diagnosticActionRef.current = false;
       setBusy(false);
@@ -8947,8 +8936,8 @@ function DiagnosticsScreen({
 
   const handleClear = () => {
     if (diagnosticActionRef.current) return;
-    const title = "Clear local data?";
-    const message = "This signs you out and removes local data from this device.";
+    const title = strings.app.clearLocalDataTitle;
+    const message = strings.app.clearLocalDataMessage;
     const clearConfirmed = () => {
       void withDiagnosticsAction(async () => {
         await onClearLocal();
@@ -8964,8 +8953,8 @@ function DiagnosticsScreen({
       return;
     }
     Alert.alert(title, message, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Clear", style: "destructive", onPress: clearConfirmed },
+      { text: strings.app.cancel, style: "cancel" },
+      { text: strings.app.clear, style: "destructive", onPress: clearConfirmed },
     ]);
   };
 
@@ -8975,19 +8964,19 @@ function DiagnosticsScreen({
         <View style={styles.screenHeaderText}>
           <Text style={styles.resourceTitle}>{strings.more.diagnostics}</Text>
           <Text style={styles.resourceSubtitle}>
-            {policyEnabled ? "Policy enabled" : "Disabled by policy"} -{" "}
+            {policyEnabled ? strings.app.policyEnabled : strings.app.disabledByPolicy} -{" "}
             {formatConnectivityStatusLabel(connectivityStatus, strings).toLowerCase()}
           </Text>
         </View>
       </View>
 
       <View style={styles.noticeCard}>
-        <Text style={styles.noticeText}>Session</Text>
+        <Text style={styles.noticeText}>{strings.app.session}</Text>
         <Text style={styles.noticeSubtext}>
-          {me?.user?.email ?? "unknown"} - scope {me?.access_scope?.scope_type ?? "?"}
+          {me?.user?.email ?? strings.app.unknown} - {strings.app.scope.toLowerCase()} {me?.access_scope?.scope_type ?? "?"}
         </Text>
         <Text style={styles.noticeSubtext}>
-          Device: {deviceId ? "registered" : "missing"} - Outbox pending: {outboxCount}
+          {strings.app.deviceLabel} {deviceId ? strings.app.registered : strings.app.missing} {strings.app.outboxPending} {outboxCount}
         </Text>
       </View>
 
@@ -9002,7 +8991,7 @@ function DiagnosticsScreen({
               busy && styles.primaryButtonDisabled,
             ]}
           >
-            <Text style={styles.secondaryButtonText}>Retry device registration</Text>
+            <Text style={styles.secondaryButtonText}>{strings.app.retryDeviceRegistration}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -9016,21 +9005,21 @@ function DiagnosticsScreen({
           style={({ pressed }) => [styles.noticeCard, pressed && styles.navItemPressed]}
         >
           <Text style={styles.noticeText}>
-            Diagnostics {userToggle ? "ON" : "OFF"}
+            {userToggle ? strings.app.diagnosticsOn : strings.app.diagnosticsOff}
           </Text>
           <Text style={styles.noticeSubtext}>
-            Tap to toggle (default {defaultOn ? "on" : "off"})
+            {strings.app.tapToggle(defaultOn ? strings.app.on : strings.app.off)}
           </Text>
         </Pressable>
       ) : (
         <View style={styles.noticeCard}>
           <Text style={styles.noticeText}>
-            Diagnostics {effectiveDiagnosticsOn ? "ON" : "OFF"}
+            {effectiveDiagnosticsOn ? strings.app.diagnosticsOn : strings.app.diagnosticsOff}
           </Text>
           <Text style={styles.noticeSubtext}>
             {policyEnabled
-              ? "Toggles disabled by policy."
-              : "Diagnostics are disabled by policy."}
+              ? strings.app.togglesDisabledByPolicy
+              : strings.app.diagnosticsDisabledByPolicy}
           </Text>
         </View>
       )}
@@ -9046,14 +9035,14 @@ function DiagnosticsScreen({
             busy && styles.primaryButtonDisabled,
           ]}
         >
-          <Text style={styles.secondaryButtonText}>Clear local data</Text>
+          <Text style={styles.secondaryButtonText}>{strings.app.clearLocalData}</Text>
         </Pressable>
       </View>
 
       {effectiveDiagnosticsOn ? (
         <>
           <View style={styles.noticeCard}>
-            <Text style={styles.noticeText}>Outbox stats</Text>
+            <Text style={styles.noticeText}>{strings.app.outboxStats}</Text>
             <Text style={styles.mono}>{stableStringify(outboxStatsQuery.data ?? {})}</Text>
           </View>
         </>
@@ -10128,7 +10117,7 @@ function ResourceListView({
   const openItem = React.useCallback(
     (item: Record<string, unknown>) => {
       if (interactionLocked) {
-        Alert.alert(strings.alerts.drivingLockedTitle, "Stop moving to open item details.");
+        Alert.alert(strings.alerts.drivingLockedTitle, strings.app.stopMovingOpenDetails);
         return;
       }
       onSelectItem?.(item);
@@ -10152,7 +10141,7 @@ function ResourceListView({
     const route = extractRouteCardSnapshot(item);
     return {
       id: pickResourceId(item, list.keys) ?? `item-${index + 1}`,
-      title: formatResourceItemTitle(item, list.keys),
+      title: formatResourceItemTitle(item, list.keys, strings.app.noDisplayFields),
       sequence: route.sequence,
       status: typeof item.status === "string" ? item.status : null,
       active: ["active", "enroute", "in_progress"].includes(route.status?.trim().toLowerCase() ?? ""),
@@ -10189,7 +10178,7 @@ function ResourceListView({
     <View style={styles.listWrapper}>
       <View style={styles.listMeta}>
         <Text style={styles.listMetaText}>
-          {strings.tasks.itemsCount(list.total ?? list.items.length)} {source === "cache" ? "(cached)" : ""}
+          {strings.tasks.itemsCount(list.total ?? list.items.length)} {source === "cache" ? strings.app.cached : ""}
         </Text>
       </View>
       {mode === "orders_map" && !hasListItems ? (
@@ -10206,16 +10195,15 @@ function ResourceListView({
           {surfaceKind === "route" ? (
             <>
               <View style={styles.noticeCard}>
-                <Text style={styles.noticeText}>Route overview</Text>
+                <Text style={styles.noticeText}>{strings.app.routeOverview}</Text>
                 <Text style={styles.noticeSubtext}>
                   {routeMapModel?.mappableCount
-                    ? `${routeMapModel.mappableCount} items with coordinates - ${routeMapModel.clusters.length} clusters`
-                    : "No coordinate fields available yet."}
+                    ? strings.app.itemsWithCoordinates(routeMapModel.mappableCount, routeMapModel.clusters.length)
+                    : strings.app.noCoordinatesYet}
                 </Text>
                 {mapPolicy ? (
                   <Text style={styles.noticeSubtext}>
-                    Clustering {mapPolicy.clusteringEnabled ? "on" : "off"} (grid{" "}
-                    {mapPolicy.clusteringGridPx}px, min {mapPolicy.clusteringMinCount})
+                    {strings.app.clusteringSummary(mapPolicy.clusteringEnabled, mapPolicy.clusteringGridPx, mapPolicy.clusteringMinCount)}
                   </Text>
                 ) : null}
                 <View style={[styles.screenActionsRow, { marginTop: 8 }]}>
@@ -10229,7 +10217,7 @@ function ResourceListView({
                           const status = entry.route.status?.trim().toLowerCase() ?? "";
                           return status === "done" || status === "completed" || status === "closed";
                         }).length
-                      } done
+                      } {strings.app.done}
                     </Text>
                   </View>
                   <View style={styles.chip}>
@@ -10239,7 +10227,7 @@ function ResourceListView({
                           const status = entry.route.status?.trim().toLowerCase() ?? "";
                           return !(status === "done" || status === "completed" || status === "closed");
                         }).length
-                      } active
+                      } {strings.app.active}
                     </Text>
                   </View>
                 </View>
@@ -10253,7 +10241,7 @@ function ResourceListView({
 
               {focusedCluster ? (
                 <View style={styles.noticeCard}>
-                  <Text style={styles.noticeText}>Cluster items ({focusedCluster.count})</Text>
+                  <Text style={styles.noticeText}>{strings.app.clusterItems(focusedCluster.count)}</Text>
                   {focusedCluster.pointIds.map((id) => {
                     const entry = routeMapById.get(id);
                     if (!entry) return null;
@@ -10331,18 +10319,18 @@ function ResourceListView({
           ) : (
             <>
               <View style={styles.noticeCard}>
-                <Text style={styles.noticeText}>Overview</Text>
+                <Text style={styles.noticeText}>{strings.app.overview}</Text>
                 <Text style={styles.noticeSubtext}>
                   {mapItems.length > 0
-                    ? `${mapItems.filter((entry) => entry.coords !== null).length} items with coordinates`
-                    : "No coordinate fields available. Falling back to list-style cards."}
+                    ? strings.app.itemsWithCoordinatesOnly(mapItems.filter((entry) => entry.coords !== null).length)
+                    : strings.app.noCoordinatesFallback}
                 </Text>
               </View>
               {mapItems.map(({ item, coords }, index) => (
                 <Pressable key={`${list.resource}-map-${index}`} accessibilityRole="button" onPress={() => openItem(item)}
                   style={({ pressed }) => [styles.card, pressed && styles.navItemPressed]}>
-                  <Text style={styles.cardTitle}>{formatResourceItemTitle(item, list.keys)}</Text>
-                  {coords ? <Text style={styles.cardSubtitle}>lat {coords.latitude.toFixed(6)} - lng {coords.longitude.toFixed(6)}</Text> : null}
+                  <Text style={styles.cardTitle}>{formatResourceItemTitle(item, list.keys, strings.app.noDisplayFields)}</Text>
+                  {coords ? <Text style={styles.cardSubtitle}>{strings.app.coordinatePair(coords.latitude, coords.longitude)}</Text> : null}
                 </Pressable>
               ))}
             </>
@@ -10498,7 +10486,7 @@ function ResourceListView({
                 onPress={() => openItem(item)}
                 style={({ pressed }) => [styles.card, pressed && styles.navItemPressed]}
               >
-                <Text style={styles.cardTitle}>{formatResourceItemTitle(item, titleKeys)}</Text>
+                <Text style={styles.cardTitle}>{formatResourceItemTitle(item, titleKeys, strings.app.noDisplayFields)}</Text>
                 {subtitleParts.length ? (
                   <Text style={styles.cardSubtitle} numberOfLines={2}>
                     {subtitleParts.join(" \u00b7 ")}

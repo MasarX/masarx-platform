@@ -88,3 +88,33 @@ describe("App.tsx setup, sign-in, loading and session screens", () => {
     expect(app).not.toContain("Long press to sign out.");
   });
 });
+
+describe("FieldOps App shell localization and RTL cleanup (#3006)", () => {
+  test("catalogs the remaining App shell copy in Arabic", () => {
+    expect(AR_STRINGS.app.modules).toBe("الوحدات");
+    expect(AR_STRINGS.app.drivingLockActive).toBe("قفل القيادة مفعّل");
+    expect(AR_STRINGS.app.noData).toBe("لا توجد بيانات.");
+    expect(AR_STRINGS.app.unsupportedNavigationRoute).toBe("مسار التنقل غير مدعوم.");
+    expect(AR_STRINGS.app.loadingOutbox).toBe("جارٍ تحميل صندوق الصادر...");
+    expect(AR_STRINGS.app.clearContext).toBe("مسح السياق");
+    expect(AR_STRINGS.app.location).toBe("الموقع");
+    expect(AR_STRINGS.app.views).toBe("العروض");
+    expect(AR_STRINGS.app.close).toBe("إغلاق");
+  });
+
+  test("App.tsx has no scanned English UI literals and Arabic copy has RTL text", () => {
+    expect(scanSource(app, "apps/fieldops/App.tsx")).toEqual([]);
+    const arabicCopy = [
+      AR_STRINGS.app.drivingLockActive,
+      AR_STRINGS.app.noData,
+      AR_STRINGS.app.unsupportedNavigationRoute,
+      AR_STRINGS.app.loadingOutbox,
+      AR_STRINGS.app.clearContext,
+      AR_STRINGS.app.location,
+    ];
+    for (const copy of arabicCopy) {
+      expect(copy).toMatch(ARABIC);
+      expect(copy).not.toMatch(/[A-Za-z]{2,}/);
+    }
+  });
+});
