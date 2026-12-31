@@ -144,6 +144,13 @@ BEGIN
   SELECT * INTO v_ship FROM public.shipments WHERE client_reference_number = 'KEY-1' AND client_id = v_client;
   RETURN NEXT ok(v_ship.organization_id = v_org AND v_ship.sender_id IS NULL AND v_ship.cod_amount = 25.5 AND v_ship.recipient_id IS NOT NULL, 'in its own client, with the recipient and the cash');
   RETURN NEXT ok(EXISTS (SELECT 1 FROM public.decision_log WHERE decision_category = 'client_api_keys' AND resource_id = v_ship.id AND decision_inputs->>'client_api_key_id' = v_id::text), 'and the record names the key');
+  PERFORM pg_temp.act_as(v_admin);
+  RETURN NEXT is((SELECT array_agg(shipment_id) FROM api.client_shipment_requests_v1()), ARRAY[v_ship.id], 'own successful create appears in the log');
+  PERFORM pg_temp.act_as(v_peer);
+  RETURN NEXT is_empty('SELECT * FROM api.client_shipment_requests_v1()', 'a peer client cannot see this request');
+  PERFORM pg_temp.act_as(v_staff);
+  RETURN NEXT throws_ok('SELECT * FROM api.client_shipment_requests_v1()', '42501', 'client_api_keys:not_allowed', 'staff cannot use the client log');
+  PERFORM pg_temp.act_as(NULL);
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('key-1'))), '200 KEY-1', 'the same reference answers with the first shipment');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_key, 'POST', '/api/v1/shipments', pg_temp.order_body('KEY-S', jsonb_build_object('sender_id', v_sender_b)), '{}', 'service_role')), '201 KEY-S',
     'the older service sign-in of the gateway works the same');

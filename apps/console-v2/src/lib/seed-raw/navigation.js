@@ -16,7 +16,7 @@ export const navigation = {
       id: 'developer',
       label: 'developer',
       items: [
-        { key: 'developer-hub', label: 'Developer Hub', icon: 'code', route: '/developer', capability: 'api_gateway.read', capabilities: ['api_gateway.read', 'integrations.read', 'webhooks.read', 'integration_plugins.read', 'observability.read'] },
+        { key: 'developer-hub', label: 'Developer Hub', icon: 'code', route: '/developer', capability: 'api_gateway.read', capabilities: ['api_gateway.read', 'integrations.read', 'webhooks.read', 'token_rotation.read'] },
       ],
     },
     {

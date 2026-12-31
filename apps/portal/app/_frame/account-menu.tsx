@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { hubCapabilities } from "../developer/access";
 import { useTranslations } from "next-intl";
 import type { UiScopeOption } from "@masarx/api";
 import { cn, CopyFieldButton, reportUiEvent } from "@masarx/ui/client";
@@ -152,7 +153,7 @@ export function AccountMenu({ account, capabilities, scopes, onShortcuts }: { ac
               {t("keys")}
             </Link>
           ) : null}
-          {can("client_api_keys.manage") || can("client_updates.manage") ? (
+          {hubCapabilities.some(can) ? (
             <Link href="/developer" className={row} onClick={() => setOpen(false)}>
               <Icon name="workflow" />
               {t("developer")}

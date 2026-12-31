@@ -10,6 +10,7 @@ const messages = {
     legacyRecordId: 'Record ID',
     legacyRecordUnavailable: 'This record is unavailable.',
     domains: {
+      developer: 'Developer',
       home: 'Home',
       operate: 'Operate',
       workflows: 'Workflows',

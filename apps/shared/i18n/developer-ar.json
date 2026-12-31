@@ -1,0 +1,27 @@
+{
+  "overview": "أدوات المطوّرين",
+  "available": "متاح",
+  "restricted": "مقيّد",
+  "cards": {
+    "onboarding": "إعداد التكامل",
+    "keys": "مفاتيح API",
+    "quotas": "الحدود بالساعة في تفاصيل المفتاح",
+    "webhooks": "وجهات الويب هوك",
+    "events": "فهرس الأحداث",
+    "delivery": "فاحص التسليم",
+    "rotation": "تدوير الرموز",
+    "reference": "مرجع API"
+  },
+  "reference": {
+    "environment": "بيئة المثال",
+    "sandbox": "اختبار",
+    "live": "مباشر",
+    "operation": "العملية",
+    "create": "إنشاء شحنة",
+    "read": "قراءة حالة الشحنة",
+    "curlLabel": "طلب cURL مُنشأ",
+    "noSandbox": "لم تُضبط بوابة اختبار منفصلة.",
+    "noLive": "لم تُضبط البوابة المباشرة.",
+    "body": "ضمّن client_reference_number وrecipient وdestination_address في ملف shipment.json."
+  }
+}

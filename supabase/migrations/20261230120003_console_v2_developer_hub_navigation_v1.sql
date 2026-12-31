@@ -3,8 +3,8 @@
 
 BEGIN;
 
-SELECT pg_advisory_lock(hashtext('20261230120003_console_v2_developer_hub_navigation_v1'));
-SET search_path TO public, extensions, pg_temp;
+SELECT pg_advisory_xact_lock(hashtext('20261230120003_console_v2_developer_hub_navigation_v1'));
+SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
 DO $navigation$
@@ -15,10 +15,9 @@ DECLARE
   v_updated_sections JSONB;
   v_section JSONB;
   v_items JSONB;
-  v_updated_items JSONB;
-  v_item JSONB;
+
   v_found_section BOOLEAN;
-  v_item_route TEXT;
+
   v_developer_item JSONB := jsonb_build_object(
     'id', 'developer-hub',
     'key', 'developer-hub',
@@ -32,15 +31,13 @@ DECLARE
       'api_gateway.read',
       'integrations.read',
       'webhooks.read',
-      'integration_plugins.read',
-      'observability.read'
+      'token_rotation.read'
     ),
     'capability_any', jsonb_build_array(
       'api_gateway.read',
       'integrations.read',
       'webhooks.read',
-      'integration_plugins.read',
-      'observability.read'
+      'token_rotation.read'
     )
   );
   v_actor CONSTANT TEXT := 'migration:20261230120003_console_v2_developer_hub_navigation_v1.sql';
@@ -77,24 +74,11 @@ BEGIN
           v_items := '[]'::jsonb;
         END IF;
 
-        v_updated_items := '[]'::jsonb;
-        FOR v_item IN
-          SELECT value FROM jsonb_array_elements(v_items) AS value
-        LOOP
-          v_item_route := COALESCE(v_item->>'route', v_item->>'href', '');
-          CONTINUE WHEN v_item_route = '/developer'
-            OR COALESCE(v_item->>'id', v_item->>'key', '') = 'developer-hub';
-          v_updated_items := v_updated_items || jsonb_build_array(v_item);
-        END LOOP;
-
-        v_section := v_section
-          || jsonb_build_object('id', 'developer', 'label', 'Developer', 'label_ar', 'المطورون');
-        v_section := jsonb_set(
-          v_section,
-          '{items}',
-          v_updated_items || jsonb_build_array(v_developer_item),
-          TRUE
-        );
+        SELECT COALESCE(jsonb_agg(item ORDER BY ord), '[]'::jsonb) INTO v_items
+          FROM jsonb_array_elements(v_items) WITH ORDINALITY AS entries(item, ord)
+         WHERE COALESCE(item->>'route', item->>'href', '') <> '/developer'
+           AND COALESCE(item->>'id', item->>'key', '') <> 'developer-hub';
+        v_section := jsonb_set(v_section, '{items}', v_items || jsonb_build_array(v_developer_item));
       END IF;
 
       v_updated_sections := v_updated_sections || jsonb_build_array(v_section);
@@ -130,6 +114,48 @@ BEGIN
 END;
 $navigation$;
 
-SELECT pg_advisory_unlock(hashtext('20261230120003_console_v2_developer_hub_navigation_v1'));
 
+-- Keep endpoint URLs, headers and authentication references out of the browser.
+-- RLS enforces tenant/client scope in addition to the active organization filter.
+CREATE FUNCTION api.developer_destinations_v1(p_organization_id UUID)
+RETURNS TABLE(id UUID, name TEXT, enabled BOOLEAN, failure_count INTEGER)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO public, pg_temp AS $function$
+BEGIN
+  PERFORM public.assert_capability_v1('webhooks.read');
+  RETURN QUERY SELECT d.id, d.name, d.enabled AND d.circuit_state <> 'disabled', d.failure_count
+    FROM public.webhook_destinations d
+   WHERE d.organization_id = p_organization_id
+   ORDER BY d.updated_at DESC, d.id LIMIT 50;
+END;
+$function$;
+
+-- Client-key shipment creation bypasses the staff gateway request list. Project only
+-- successful creates for the caller's own client, never raw audit inputs or payloads.
+CREATE FUNCTION public.client_shipment_requests_v1()
+RETURNS TABLE(created_at TIMESTAMPTZ, shipment_id UUID)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+DECLARE
+  v_client public.clients := public.client_api_keys_client_v1(NULL, NULL);
+BEGIN
+  RETURN QUERY SELECT d.timestamp, d.resource_id
+    FROM public.decision_log d
+   WHERE d.organization_id = v_client.organization_id
+     AND d.timestamp >= now() - interval '7 days'
+     AND d.decision_category = 'client_api_keys'
+     AND d.decision_point = 'client_api_gateway_intake_v1'
+     AND d.decision_outcome = 'shipment_created'
+     AND d.resource_type = 'shipment'
+     AND d.decision_inputs->>'client_id' = v_client.id::text
+   ORDER BY d.timestamp DESC, d.id LIMIT 50;
+END;
+$function$;
+CREATE FUNCTION api.client_shipment_requests_v1()
+RETURNS TABLE(created_at TIMESTAMPTZ, shipment_id UUID)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, pg_temp AS $function$
+  SELECT * FROM public.client_shipment_requests_v1();
+$function$;
+REVOKE ALL ON FUNCTION public.client_shipment_requests_v1(), api.client_shipment_requests_v1(),
+  api.developer_destinations_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.client_shipment_requests_v1(), api.client_shipment_requests_v1(),
+  api.developer_destinations_v1(UUID) TO authenticated;
 COMMIT;

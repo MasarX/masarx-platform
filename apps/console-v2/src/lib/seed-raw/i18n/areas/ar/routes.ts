@@ -11,6 +11,7 @@ const messages: CatalogShape<typeof English> = {
     legacyRecordId: 'معرّف السجل',
     legacyRecordUnavailable: 'هذا السجل غير متاح.',
     domains: {
+      developer: 'المطوّرون',
       home: 'الرئيسية',
       operate: 'التشغيل',
       workflows: 'سير العمل',
