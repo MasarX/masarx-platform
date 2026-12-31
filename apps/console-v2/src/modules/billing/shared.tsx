@@ -31,6 +31,7 @@ export function useBillingText() {
   return {
     ...i18n,
     t,
+    errorMessage: (error: unknown) => t(billingErrorKey(error)),
     /** Picks the name_en or name_ar kind of field. */
     named: (row: object, field = 'name') =>
       String((row as Record<string, unknown>)[`${field}_${i18n.locale}`] ?? ''),
@@ -46,9 +47,24 @@ export function useBillingText() {
   };
 }
 
+function billingErrorKey(error: unknown) {
+  switch (error instanceof Error ? error.message : '') {
+    case 'saas_plan_change_late_invoice':
+      return 'change.errors.late_invoice';
+    case 'saas_fx_currency_mismatch':
+      return 'change.errors.currency_mismatch';
+    case 'saas_plan_already_current':
+      return 'change.errors.already_current';
+    case 'saas_plan_unavailable':
+      return 'change.errors.plan_unavailable';
+    default:
+      return 'actionFailed';
+  }
+}
+
 /** A change to billing: says it worked, reloads both pages, and shows why it did not. */
 export function useBillingAction<A>(run: (args: A) => Promise<unknown>, onDone?: () => void) {
-  const { t } = useBillingText();
+  const { t, errorMessage } = useBillingText();
   const client = useQueryClient();
   return useMutation({
     mutationFn: run,
@@ -57,7 +73,7 @@ export function useBillingAction<A>(run: (args: A) => Promise<unknown>, onDone?:
       onDone?.();
       await client.invalidateQueries({ queryKey: SAAS_BILLING_KEY });
     },
-    onError: (error: Error) => pushToast(error.message, 'danger'),
+    onError: (error) => pushToast(errorMessage(error), 'danger'),
   });
 }
 

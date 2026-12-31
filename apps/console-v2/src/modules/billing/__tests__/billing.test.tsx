@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { clearToasts, getToasts } from '@/components/toastStore';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import * as billing from '@/lib/data-source/saas-billing';
@@ -25,10 +26,12 @@ const DATA = [
   'MX',
   'SA',
   'SAR',
+  'user-demo-admin',
 ];
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  clearToasts();
   localStorage.clear();
 });
 
@@ -66,12 +69,42 @@ describe('Plan and billing', () => {
 
   it('keeps the page up and says why when a change is refused', async () => {
     const user = userEvent.setup();
-    vi.spyOn(billing, 'saas_plan_change_quote_v1').mockRejectedValue(new Error('Pay the open invoice first'));
+    vi.spyOn(billing, 'saas_plan_change_quote_v1').mockRejectedValue(
+      new Error('saas_plan_change_late_invoice'),
+    );
     renderWithProviders(<SubscriptionModule />, { capabilities: OWN });
     await user.click(await screen.findByRole('button', { name: 'Choose Growth' }));
-    expect(await screen.findByText('Pay the open invoice first')).toBeInTheDocument();
+    expect(await screen.findByText('Pay the overdue invoice before changing your plan.')).toBeInTheDocument();
+    expect(screen.queryByText('saas_plan_change_late_invoice')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm change' })).not.toBeInTheDocument();
   });
+
+  it.each([
+    [
+      'en',
+      'Choose Growth',
+      'Confirm change',
+      'internal detail',
+      'Could not save billing changes. Try again.',
+    ],
+    [
+      'ar',
+      'اختيار النمو',
+      'تأكيد التغيير',
+      'saas_fx_currency_mismatch',
+      'تستخدم هذه الباقة عملة مختلفة ولا يوجد سعر صرف معتمد.',
+    ],
+  ] as const)(
+    'shows a safe %s error if confirmation fails',
+    async (locale, choose, confirm, error, message) => {
+      const user = userEvent.setup();
+      vi.spyOn(billing, 'saas_change_plan_v1').mockRejectedValue(new Error(error));
+      renderWithProviders(<SubscriptionModule />, { locale, capabilities: OWN });
+      await user.click(await screen.findByRole('button', { name: choose }));
+      await user.click(await screen.findByRole('button', { name: confirm }));
+      await waitFor(() => expect(getToasts()).toMatchObject([{ tone: 'danger', message }]));
+    },
+  );
 
   it('renders every tab in Arabic', async () => {
     const user = userEvent.setup();

@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261231000001_saas_billing_pricing_invoice_durability_v1.sql",
+    "sha256": "7939363a464a79c0e382cb33c7ea7088086be014e6f2a5f00b5c20dd88cf3d05",
+    "issue": 3000,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-30T02:24:47Z",
+    "reason": "Drops the legacy three-argument invoice read function and replaces it with the cursor-aware four-argument implementation using a default cursor. No table, column, or row is dropped."
   }
 ]

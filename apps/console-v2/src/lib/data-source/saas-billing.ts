@@ -101,10 +101,16 @@ export interface BillingOverview extends PlanSummary {
     id: string;
     event_type: string;
     created_at: string;
-    actor_name: string | null;
+    actor_user_id: string | null;
     plan_name_en: string | null;
     plan_name_ar: string | null;
   }>;
+}
+
+export interface BillingInvoicePage {
+  rows: SaasInvoice[];
+  has_more: boolean;
+  cursor: string | null;
 }
 
 export interface PlanChangeQuote {
@@ -159,6 +165,7 @@ export interface BillingPolicy {
   invoice_prefix: string;
   seller: { legal_name?: string; vat_number?: string; address?: string; email?: string };
   bank_transfer: { bank_name?: string; account_name?: string; iban?: string };
+  fx_policy: { mode: 'same_currency' | 'explicit_rates'; rates: Record<string, number> };
 }
 
 export interface BillingAdminOverview {
@@ -184,6 +191,18 @@ async function call<T>(rpc: string, args?: Record<string, unknown>): Promise<T> 
 type Done = Record<string, unknown>;
 
 export const saas_billing_overview_v1 = () => call<BillingOverview>('saas_billing_overview_v1');
+export const saas_invoices_json_v1 = (
+  organizationId: string | null,
+  status: string | null,
+  limit: number,
+  cursor?: string | null,
+) =>
+  call<BillingInvoicePage>('saas_invoices_json_v1', {
+    p_organization_id: organizationId,
+    p_status: status,
+    p_limit: limit,
+    p_cursor: cursor ?? null,
+  });
 export const saas_plan_change_quote_v1 = (planVersionId: string, interval: BillingInterval) =>
   call<PlanChangeQuote>('saas_plan_change_quote_v1', {
     p_plan_version_id: planVersionId,

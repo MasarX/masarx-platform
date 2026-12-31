@@ -45,7 +45,7 @@ function PlanChange({
   interval: BillingInterval;
   onDone: () => void;
 }) {
-  const { t, named, price, day, fmtCurrency, fmtNumber } = useBillingText();
+  const { t, named, price, day, fmtCurrency, fmtNumber, errorMessage } = useBillingText();
   const quote = useQuery({
     queryKey: [...SAAS_BILLING_KEY, 'quote', plan.plan_version_id, interval],
     queryFn: () => billing.saas_plan_change_quote_v1(plan.plan_version_id, interval),
@@ -57,7 +57,9 @@ function PlanChange({
     onDone,
   );
   if (quote.isPending) return <StateView kind="loading" />;
-  if (quote.isError) return <StateView kind="error" title={t('change.cannot')} hint={quote.error.message} />;
+  if (quote.isError) {
+    return <StateView kind="error" title={t('change.cannot')} hint={errorMessage(quote.error)} />;
+  }
   const q = quote.data;
   return (
     <div>
@@ -430,9 +432,9 @@ export function SubscriptionModule() {
       searchText: (row) => named(row, 'plan_name'),
     },
     {
-      key: 'actor_name',
+      key: 'actor_user_id',
       label: t('history.who'),
-      render: (_raw, row) => row.actor_name ?? t('history.system'),
+      render: (_raw, row) => row.actor_user_id ?? t('history.system'),
     },
   ];
 

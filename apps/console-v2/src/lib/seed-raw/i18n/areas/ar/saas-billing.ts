@@ -6,6 +6,7 @@ const messages: CatalogShape<typeof English> = {
   saasBilling: {
     eyebrow: 'المنصة',
     title: 'الباقة والفوترة',
+    actionFailed: 'تعذّر حفظ تغييرات الفوترة. حاول مرة أخرى.',
     saved: 'تم الحفظ',
     askUs: 'بالاتفاق مع مسار إكس',
     askUsHint: 'تواصل مع مسار إكس للحصول على هذه الباقة.',
@@ -80,6 +81,12 @@ const messages: CatalogShape<typeof English> = {
       totalNow: 'الفاتورة الآن',
       overLimits: 'استخدامك الحالي أعلى مما تسمح به هذه الباقة:',
       confirm: 'تأكيد التغيير',
+      errors: {
+        late_invoice: 'سدّد الفاتورة المتأخرة قبل تغيير الباقة.',
+        currency_mismatch: 'تستخدم هذه الباقة عملة مختلفة ولا يوجد سعر صرف معتمد.',
+        already_current: 'هذه هي باقتك الحالية بالفعل.',
+        plan_unavailable: 'لم تعد هذه الباقة متاحة.',
+      },
       effect: {
         start: 'الآن',
         start_trial: 'الآن، مجانًا لمدة {days} يومًا',
