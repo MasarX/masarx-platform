@@ -6589,10 +6589,18 @@ export function normalizeDeliverySlotWindow(row: Record<string, unknown>): Deliv
   };
 }
 
+const alertOperationResources = new Set([
+  'alert_silences', 'alert_maintenance_windows', 'alert_escalation_policies', 'alert_escalation_steps',
+  'alert_delivery_slo', 'alert_delivery_dead_letter', 'incident_aggregate', 'incident_timeline',
+  'alert_incident_links', 'postmortems',
+]);
+
 export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: ListOpts = {}): Promise<ListResult<T>> {
   const page_size = opts.page_size || 100;
   const page = opts.page || 0;
-  const live = await liveRpc('ui_list_resource_v1', {
+  const live = alertOperationResources.has(key)
+    ? await liveRpc('list_alert_operations_v1', { p_resource: key, p_limit: page_size, p_offset: page * page_size })
+    : await liveRpc('ui_list_resource_v1', {
     p_resource: key === 'workflow_templates' ? 'workflow_templates_console' : key,
     p_filters: opts.filter ?? {},
     p_limit: page_size,

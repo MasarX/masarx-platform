@@ -923,6 +923,11 @@ export const handlers = [
   http.post('*/rest/v1/rpc/ui_read_registry_v1', () =>
     HttpResponse.json(seedData.ui_read_registry ?? {}),
   ),
+  http.post('*/rest/v1/rpc/list_alert_operations_v1', async ({ request }) => {
+    const { p_resource, p_limit, p_offset } = await request.json() as { p_resource: string; p_limit: number; p_offset: number };
+    const rows = observabilityList(p_resource) ?? [];
+    return HttpResponse.json({ rows: rows.slice(p_offset, p_offset + p_limit), total: rows.length });
+  }),
   http.post('*/rest/v1/rpc/ui_list_resource_v1', async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as {
       p_resource?: string;

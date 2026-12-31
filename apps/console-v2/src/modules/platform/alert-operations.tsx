@@ -1,14 +1,12 @@
-import { useMemo } from 'react';
+import { useState } from 'react';
 import { CAP } from '@/lib/capabilities';
 import { useCapability } from '@/lib/identity';
-import { useResourceList } from '@/lib/queries';
+import { useCompleteResourceList } from '@/lib/queries';
 import { useI18n } from '@/lib/i18n';
-import { PageHeader } from '@/components/PageHeader';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { KPICard } from '@/components/KPICard';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { ToolFacts } from './tool-tabs';
 
 type Row = Record<string, unknown>;
 const asRows = (data: { rows?: Row[] } | undefined): Row[] => data?.rows ?? [];
@@ -22,18 +20,27 @@ const tone = (status: string): ChipKind =>
         : 'neutral';
 
 export function AlertOperations() {
-  const { t, fmtDateTime, fmtNumber } = useI18n();
+  const { t } = useI18n();
   const canRead = useCapability(CAP.ALERTS_READ);
-  const silences = useResourceList<Row>('alert_silences');
-  const maintenance = useResourceList<Row>('alert_maintenance_windows');
-  const escalation = useResourceList<Row>('alert_escalation_policies');
-  const slo = useResourceList<Row>('alert_delivery_slo');
-  const deadLetters = useResourceList<Row>('alert_delivery_dead_letter');
-  const incidents = useResourceList<Row>('incident_aggregate');
-  const timeline = useResourceList<Row>('incident_timeline');
-  const links = useResourceList<Row>('alert_incident_links');
-  const postmortems = useResourceList<Row>('postmortems');
+  if (!canRead) return <StateView kind="denied" title={t('platformAlerts.alertOperations.readDenied')} />;
+  return <OperationsContent />;
+}
+
+function OperationsContent() {
+  const { t, fmtDateTime, fmtNumber } = useI18n();
+  const [selected, setSelected] = useState<string>();
+  const steps = useCompleteResourceList<Row>('alert_escalation_steps');
+  const silences = useCompleteResourceList<Row>('alert_silences');
+  const maintenance = useCompleteResourceList<Row>('alert_maintenance_windows');
+  const escalation = useCompleteResourceList<Row>('alert_escalation_policies');
+  const slo = useCompleteResourceList<Row>('alert_delivery_slo');
+  const deadLetters = useCompleteResourceList<Row>('alert_delivery_dead_letter');
+  const incidents = useCompleteResourceList<Row>('incident_aggregate');
+  const timeline = useCompleteResourceList<Row>('incident_timeline');
+  const links = useCompleteResourceList<Row>('alert_incident_links');
+  const postmortems = useCompleteResourceList<Row>('postmortems');
   const queries = [
+    steps,
     silences,
     maintenance,
     escalation,
@@ -46,14 +53,17 @@ export function AlertOperations() {
   ];
   const loading = queries.some((query) => query.isLoading);
   const failed = queries.find((query) => query.isError);
-  const activeSuppression = useMemo(
-    () => [...asRows(silences.data), ...asRows(maintenance.data)],
-    [silences.data, maintenance.data],
+  const windows = [...asRows(silences.data), ...asRows(maintenance.data)].filter(
+    (row) => !row.revoked_at && !row.cancelled_at,
   );
   const incidentRows = asRows(incidents.data);
+  const incident = incidentRows.find((row) => row.id === selected);
+  const belongs = (row: Row) =>
+    incident && row.incident_id === incident.id && row.organization_id === incident.organization_id;
+  const report = asRows(postmortems.data).find(belongs);
   const deliveryRows = asRows(slo.data);
-
-  if (!canRead) return <StateView kind="denied" title={t('platformAlerts.alertOperations.readDenied')} />;
+  const duration = (seconds: unknown) =>
+    fmtNumber(Number(seconds) / 60, { style: 'unit', unit: 'minute', unitDisplay: 'short' });
   if (loading) return <StateView kind="loading" />;
   if (failed) return <StateView kind="error" onRetry={() => void failed.refetch()} />;
 
@@ -84,7 +94,7 @@ export function AlertOperations() {
       label: t('platformAlerts.alertOperations.scope'),
       render: (_v, row) =>
         statusChip(
-          row.matcher
+          row.matcher && Object.keys(row.matcher).length
             ? t('platformAlerts.alertOperations.matcher')
             : t('platformAlerts.alertOperations.global'),
         ),
@@ -103,6 +113,16 @@ export function AlertOperations() {
       label: t('platformAlerts.alertOperations.status'),
       sortable: true,
       render: (v) => statusChip(v),
+    },
+    {
+      key: 'postmortem_status',
+      label: t('platformAlerts.alertOperations.postmortem'),
+      render: (v) => statusChip(v),
+    },
+    {
+      key: 'postmortem_due_at',
+      label: t('platformAlerts.alertOperations.due'),
+      render: (_v, row) => date(row, 'postmortem_due_at'),
     },
     { key: 'timeline_event_count', label: t('platformAlerts.alertOperations.timeline'), sortable: true },
     { key: 'linked_alert_count', label: t('platformAlerts.alertOperations.linkedAlerts'), sortable: true },
@@ -127,20 +147,17 @@ export function AlertOperations() {
 
   return (
     <div className="page" data-testid="alert-operations">
-      <PageHeader
-        eyebrow={t('platformAlerts.alertOperations.eyebrow')}
-        titleAccent={t('platformAlerts.alertOperations.title')}
-        titlePlain={t('platformAlerts.alertOperations.titlePlain')}
-      />
       <div className="kpi-strip">
         <KPICard
           label={t('platformAlerts.alertOperations.suppressed')}
-          value={fmtNumber(activeSuppression.length)}
+          value={fmtNumber(windows.length)}
           tone="warn"
         />
         <KPICard
           label={t('platformAlerts.alertOperations.incidents')}
-          value={fmtNumber(incidentRows.length)}
+          value={fmtNumber(
+            incidentRows.filter((row) => !['resolved', 'closed'].includes(String(row.status))).length,
+          )}
           tone="danger"
         />
         <KPICard
@@ -158,9 +175,8 @@ export function AlertOperations() {
         <h2 id="alert-operations-suppression" className="section-eyebrow">
           {t('platformAlerts.alertOperations.suppression')}
         </h2>
-        <p className="state__hint">{t('platformAlerts.alertOperations.suppressionHint')}</p>
         <DataTable
-          rows={activeSuppression}
+          rows={windows}
           columns={suppressionColumns}
           viewKey="alert_suppression"
           entityKind="alert_suppression"
@@ -174,11 +190,19 @@ export function AlertOperations() {
         <div className="kpi-strip">
           {deliveryRows.map((row) => (
             <KPICard
-              key={String(row.channel)}
+              key={String(row.organization_id) + String(row.channel)}
               label={labelValue(row.channel)}
-              value={`${row.p95_latency_ms ?? '—'} ms`}
-              delta={`${row.failure_rate_pct ?? 0}%`}
-              tone={Number(row.failure_rate_pct ?? 0) > 1 ? 'danger' : 'good'}
+              value={
+                row.p95_latency_ms == null
+                  ? '—'
+                  : fmtNumber(Number(row.p95_latency_ms), { style: 'unit', unit: 'millisecond' })
+              }
+              delta={
+                t('platformAlerts.alertOperations.failure') +
+                ' ' +
+                fmtNumber(Number(row.failure_rate_pct) / 100, { style: 'percent', maximumFractionDigits: 2 })
+              }
+              tone={Number(row.failed_count) ? 'warn' : 'good'}
             />
           ))}
         </div>
@@ -197,44 +221,71 @@ export function AlertOperations() {
         </h2>
         <DataTable
           rows={incidentRows}
+          onRowClick={(row) => setSelected(String(row.id))}
           columns={incidentColumns}
           viewKey="incident_aggregate"
           entityKind="incident"
           allowSelection={false}
           emptyText={t('platformAlerts.alertOperations.noIncidents')}
         />
-        {incidentRows[0] ? (
-          <ToolFacts
-            rows={[
-              [
-                t('platformAlerts.alertOperations.timeline'),
-                `${String(incidentRows[0].timeline_event_count ?? 0)} · ${asRows(timeline.data).length}`,
-              ],
-              [
-                t('platformAlerts.alertOperations.linkedAlerts'),
-                `${String(incidentRows[0].linked_alert_count ?? 0)} · ${asRows(links.data).length}`,
-              ],
-              [t('platformAlerts.alertOperations.postmortem'), statusChip(incidentRows[0].postmortem_status)],
-            ]}
-          />
-        ) : null}
+        {incident && (
+          <div aria-live="polite">
+            <h3>
+              <bdi>{String(incident.incident_key)}</bdi>
+            </h3>
+            <ol>
+              {asRows(timeline.data)
+                .filter(belongs)
+                .sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)))
+                .map((event) => (
+                  <li key={String(event.id)}>
+                    {date(event, 'occurred_at')} · <bdi>{String(event.summary)}</bdi>
+                  </li>
+                ))}
+            </ol>
+            {asRows(links.data)
+              .filter(belongs)
+              .map((link) => (
+                <div key={String(link.id)}>
+                  {[link.ops_alert_id, link.alert_trigger_id].filter(Boolean).map((id) => (
+                    <bdi key={String(id)}>{String(id)}</bdi>
+                  ))}
+                </div>
+              ))}
+            {report && (
+              <p>
+                <bdi>{String(report.summary ?? '—')}</bdi>
+              </p>
+            )}
+          </div>
+        )}
       </section>
       <section aria-labelledby="alert-operations-escalation" className="tool-section">
         <h2 id="alert-operations-escalation" className="section-eyebrow">
           {t('platformAlerts.alertOperations.escalation')}
         </h2>
         <div className="kvgrid">
-          {asRows(escalation.data).map((row) => (
-            <div className="kvgrid__row" key={String(row.id)}>
-              <span className="kvgrid__key">{String(row.name)}</span>
-              <span className="kvgrid__val">
-                {statusChip(row.severity)} ·{' '}
-                {row.repeat_after_seconds
-                  ? `${Number(row.repeat_after_seconds) / 60} ${t('platformAlerts.alertOperations.minutes')}`
-                  : '—'}
-              </span>
-            </div>
-          ))}
+          {asRows(escalation.data)
+            .filter((row) => row.enabled)
+            .map((row) => (
+              <div className="kvgrid__row" key={String(row.id)}>
+                <span className="kvgrid__key">{String(row.name)}</span>
+                <span className="kvgrid__val">
+                  {statusChip(row.severity)} · {duration(row.repeat_after_seconds)}
+                  {asRows(steps.data)
+                    .filter(
+                      (step) => step.policy_id === row.id && step.organization_id === row.organization_id,
+                    )
+                    .sort((a, b) => Number(a.step_order) - Number(b.step_order))
+                    .map((step) => (
+                      <span key={String(step.id)}>
+                        {' '}
+                        · {labelValue(step.channel)} ({duration(step.after_seconds)})
+                      </span>
+                    ))}
+                </span>
+              </div>
+            ))}
         </div>
       </section>
     </div>

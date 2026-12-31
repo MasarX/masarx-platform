@@ -110,11 +110,34 @@ describe('AlertsModule', () => {
     expect(screen.getByText(/High error rate · API ingress/i)).toBeInTheDocument();
   });
 
+  it('shows scoped alert operations and resolves the selected incident for readers', async () => {
+    renderWithProviders(<AlertsModule />, { capabilities: ['alerts.read'] });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Operations' }));
+    const tab = within(await screen.findByTestId('alert-operations'));
+    expect(tab.getByText('Planned route solver upgrade')).toBeVisible();
+    expect(tab.getByText('Webhook provider maintenance')).toBeVisible();
+    expect(tab.getByText('provider_timeout')).toBeVisible();
+    expect(tab.getByText('820 ms')).toBeVisible();
+    expect(tab.getByText('Failures 0.83%')).toBeVisible();
+    const policies = tab.getByRole('region', { name: 'Escalation policies' });
+    expect(policies).toHaveTextContent('PagerDuty (5 min)');
+    expect(policies).toHaveTextContent('Slack (15 min)');
+    expect(tab.queryByText('On-call acknowledged the alert')).toBeNull();
+    fireEvent.click(tab.getByText('INC-2026-0426-01'));
+    expect(tab.getByText('On-call acknowledged the alert')).toBeVisible();
+    expect(tab.getByText('opa_002')).toBeVisible();
+    expect(tab.getByText('Draft')).toBeVisible();
+    expect(tab.getByText('Capture the API ingress failure timeline and follow-up actions.')).toBeVisible();
+  });
+
   it('denies the page entirely when alerts.read is missing', async () => {
+    const read = vi.spyOn(api, 'ui_list_resource_complete');
     renderWithProviders(<AlertsModule />, { capabilities: [] });
     expect(
       await screen.findByText(/You need permission to view alerts to manage them\./i),
     ).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Operations' })).toBeNull();
+    expect(read).not.toHaveBeenCalledWith('incident_aggregate', undefined);
   });
 
   it('disables "New rule" when alerts.write is missing (capability gate)', async () => {
