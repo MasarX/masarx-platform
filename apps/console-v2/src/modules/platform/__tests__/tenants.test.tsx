@@ -205,7 +205,10 @@ describe('TenantsModule', () => {
   it('is in Arabic, including the side panel', async () => {
     renderWithProviders(<TenantsModule />, { locale: 'ar', identity: staff });
     expect((await screen.findAllByText('المستأجرون')).length).toBeGreaterThan(0);
-    const { panel } = await openTenant('Najd Couriers');
+    const { user, panel } = await openTenant('Najd Couriers');
+    await user.click(within(panel).getByText('عرض الأبعاد'));
+    expect(within(panel).getByText('الوصول')).toBeVisible();
+    expect(within(panel).getByText('tenant_access_blocked', { selector: 'bdi' })).toBeVisible();
     expect(
       findUntranslated(panel, ['Contract under review', 'Demo Operator', 'Demo Admin', 'admin@example.test']),
     ).toEqual([]);

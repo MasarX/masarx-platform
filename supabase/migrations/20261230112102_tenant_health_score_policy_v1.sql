@@ -127,8 +127,7 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS tenant_health_score_policy_guard ON public.settings_versions;
-CREATE TRIGGER tenant_health_score_policy_guard
+CREATE OR REPLACE TRIGGER tenant_health_score_policy_guard
 BEFORE INSERT OR UPDATE ON public.settings_versions
 FOR EACH ROW EXECUTE FUNCTION public.validate_tenant_health_score_policy_v1();
 

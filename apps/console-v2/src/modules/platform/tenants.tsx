@@ -357,7 +357,7 @@ function TenantPanel({
               <li key={dimension.key}>
                 <div className="tenant-list__text">
                   <bdi>{t(`platformTenants.dimension.${dimension.key}`, dimension.key)}</bdi>
-                  {dimension.triggered ? <span className="tenant-note">{dimension.reason_code}</span> : null}
+                  {dimension.triggered ? <bdi className="tenant-note">{dimension.reason_code}</bdi> : null}
                 </div>
                 <span className="mono">
                   {dimension.score} · {dimension.weight}%
