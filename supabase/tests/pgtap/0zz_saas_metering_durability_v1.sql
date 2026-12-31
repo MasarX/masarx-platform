@@ -2,17 +2,17 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(38);
+SET LOCAL TIME ZONE 'UTC';
+SELECT plan(39);
 
-CREATE TEMP TABLE billing_fixture (org_id UUID PRIMARY KEY, plan_version_id UUID);
 INSERT INTO public.organizations (id, name, slug)
 VALUES
   ('00000000-0000-4000-8000-5aa500003001', 'Metering Durability A', 'metering-durability-a'),
-  ('00000000-0000-4000-8000-5aa500003002', 'Metering Durability B', 'metering-durability-b');
+  ('00000000-0000-4000-8000-5aa500003002', 'Metering Durability B', 'metering-durability-b'),
+  ('00000000-0000-4000-8000-5aa500003003', 'Metering Batch', 'metering-batch');
 INSERT INTO public.clients (id, organization_id, name, slug, status)
-VALUES
-  ('00000000-0000-4000-8000-5aa500003021', '00000000-0000-4000-8000-5aa500003001', 'Metering Client A', 'metering-client-a', 'active'),
-  ('00000000-0000-4000-8000-5aa500003022', '00000000-0000-4000-8000-5aa500003002', 'Metering Client B', 'metering-client-b', 'active');
+VALUES ('00000000-0000-4000-8000-5aa500003021', '00000000-0000-4000-8000-5aa500003003',
+        'Metering Client', 'metering-client', 'active');
 INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
 VALUES
   ('00000000-0000-4000-8000-5aa500003041', '00000000-0000-4000-8000-5aa500003001',
@@ -145,24 +145,24 @@ SELECT is(
 -- A later statement-level insert must add only its own usage event once.
 INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
 VALUES (
-  '00000000-0000-4000-8000-5aa500003001', 'shipments.created',
+  '00000000-0000-4000-8000-5aa500003003', 'shipments.created',
   'month', date_trunc('month', now() AT TIME ZONE 'UTC')::date, 2
 );
 ALTER TABLE public.shipments DISABLE TRIGGER saas_meter_shipments;
 INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status, created_at)
 VALUES
-  ('00000000-0000-4000-8000-5aa500003031', '00000000-0000-4000-8000-5aa500003001',
-   '00000000-0000-4000-8000-5aa500003021', 'METER-PRE-1', 'delivery', 'pending', now() - interval '2 hours'),
-  ('00000000-0000-4000-8000-5aa500003032', '00000000-0000-4000-8000-5aa500003001',
-   '00000000-0000-4000-8000-5aa500003021', 'METER-PRE-2', 'delivery', 'pending', now() - interval '1 hour');
+  ('00000000-0000-4000-8000-5aa500003031', '00000000-0000-4000-8000-5aa500003003',
+   '00000000-0000-4000-8000-5aa500003021', 'METER-PRE-1', 'delivery', 'pending', now()),
+  ('00000000-0000-4000-8000-5aa500003032', '00000000-0000-4000-8000-5aa500003003',
+   '00000000-0000-4000-8000-5aa500003021', 'METER-PRE-2', 'delivery', 'pending', now());
 ALTER TABLE public.shipments ENABLE TRIGGER saas_meter_shipments;
 INSERT INTO public.shipments (organization_id, client_id, tracking_number, service_type, status)
-SELECT '00000000-0000-4000-8000-5aa500003001',
+SELECT '00000000-0000-4000-8000-5aa500003003',
   '00000000-0000-4000-8000-5aa500003021', 'METER-NEW-' || n, 'delivery', 'pending'
 FROM generate_series(1, 2) AS n;
 SELECT is(
   (SELECT quantity FROM public.saas_usage_counters
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003003'
      AND metric_key = 'shipments.created'
      AND period = 'month'
      AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date),
@@ -171,7 +171,7 @@ SELECT is(
 );
 SELECT is(
   (SELECT count(*) FROM public.usage_events
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003003'
      AND metric_key = 'shipments.created'
      AND occurred_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
   1::bigint,
@@ -179,7 +179,7 @@ SELECT is(
 );
 SELECT is(
   (SELECT COALESCE(sum(quantity), 0) FROM public.usage_events
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003003'
      AND metric_key = 'shipments.created'
      AND occurred_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
   2::numeric,
@@ -187,7 +187,7 @@ SELECT is(
 );
 SELECT is(
   (SELECT count(*) FROM public.shipments
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003003'
      AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
   4::bigint,
   'the tenant shipment rows include both pre-existing and new rows'
@@ -197,6 +197,9 @@ SELECT ok(
   'shipment metering serializes quota checks at the tenant and metric boundary'
 );
 
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT is(public.saas_entitlement_period_start_v1('2026-03-08 00:00:00+00', 'day'), '2026-03-08'::date,
+  'midnight UTC begins a new day even when the local date is still yesterday');
 SELECT is(public.saas_entitlement_period_start_v1('2026-03-08 06:59:59+00', 'day'), '2026-03-08'::date,
   'day period uses the UTC calendar date before a DST transition');
 SELECT is(public.saas_entitlement_period_start_v1('2026-03-08 07:00:00+00', 'day'), '2026-03-08'::date,
@@ -210,13 +213,12 @@ SELECT throws_ok(
   '22023', NULL, 'unsupported entitlement periods fail closed'
 );
 
+SET LOCAL TIME ZONE 'UTC';
 INSERT INTO public.saas_plans (id, plan_key, name_en, name_ar, status)
 VALUES ('00000000-0000-4000-8000-5aa500003011', 'metering_durability', 'Metering Durability', 'سلامة القياس', 'active');
 INSERT INTO public.saas_plan_versions (id, plan_id, version, entitlements, published_at)
 VALUES ('00000000-0000-4000-8000-5aa500003012', '00000000-0000-4000-8000-5aa500003011', 1,
   '{"shipments.created":100}'::jsonb, now());
-INSERT INTO billing_fixture VALUES
-  ('00000000-0000-4000-8000-5aa500003001', '00000000-0000-4000-8000-5aa500003012');
 INSERT INTO public.saas_subscriptions (
   organization_id, plan_version_id, status, billing_interval, period_anchor,
   current_period_start, current_period_end
@@ -229,25 +231,23 @@ INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, per
 VALUES
   ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'day', '2026-03-08', 1),
   ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'year', '2026-01-01', 9),
-  ('00000000-0000-4000-8000-5aa500003001', 'period_boundary', 'day', '2026-01-01', 1),
-  ('00000000-0000-4000-8000-5aa500003001', 'period_boundary', 'month', '2026-01-01', 2),
-  ('00000000-0000-4000-8000-5aa500003001', 'period_boundary', 'year', '2026-01-01', 3);
+  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'day', '2026-01-01', 2),
+  ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'month', '2026-01-01', 4);
 
-SELECT is(
-  (SELECT sum(quantity) FROM public.saas_usage_counters
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
-     AND metric_key = 'period_boundary'
-     AND period_start = '2026-01-01'),
-  6::numeric,
-  'period boundary totals preserve each period quantity'
-);
 SELECT is(
   (SELECT count(*) FROM public.saas_usage_counters
    WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
-     AND metric_key = 'period_boundary'
+     AND metric_key = 'shipments.created'
      AND period_start = '2026-01-01'),
   3::bigint,
   'day, month, and year counters sharing a boundary date remain distinct rows'
+);
+SELECT is(
+  ARRAY(SELECT public.saas_entitlement_usage_v1(
+    '00000000-0000-4000-8000-5aa500003001', 'shipments.created', period, '2026-01-01 12:00:00+00')
+    FROM unnest(ARRAY['day', 'month', 'year']) WITH ORDINALITY AS p(period, ord) ORDER BY ord),
+  ARRAY[2, 4, 9]::numeric[],
+  'the entitlement reader isolates day, month, and year totals at a shared UTC boundary'
 );
 
 SELECT * FROM public.upsert_settings_value_v1(
@@ -295,12 +295,12 @@ SELECT is((public.check_plan_entitlement_v1(
   '2026-03-08 07:00:00+00')->>'used')::numeric, 9::numeric,
   'year entitlement usage is read from the year counter only');
 
-SELECT unlike(
+SELECT doesnt_match(
   pg_get_functiondef('public.saas_meter_shipments_v1()'::regprocedure),
   '.*saas_count_usage_v1.*',
   'shipment metering has no counter-only fallback'
 );
-SELECT like(
+SELECT matches(
   pg_get_functiondef('public.saas_meter_shipments_v1()'::regprocedure),
   '.*Retry the shipment transaction.*',
   'missing ledger partitions return a durable retry instruction'
@@ -326,7 +326,7 @@ $detach$;
 SELECT throws_ok(
   $$INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
     VALUES ('00000000-0000-4000-8000-5aa500003033',
-            '00000000-0000-4000-8000-5aa500003001',
+            '00000000-0000-4000-8000-5aa500003003',
             '00000000-0000-4000-8000-5aa500003021',
             'METER-PARTITION-FAIL', 'delivery', 'pending')$$,
   '55000', 'saas_meter_shipments_v1 usage ledger partition is unavailable',
@@ -352,11 +352,11 @@ SELECT ok(
   'counter consolidation uses an ACCESS EXCLUSIVE table lock'
 );
 SELECT public.saas_count_usage_v1(
-  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', now(), 11
+  '00000000-0000-4000-8000-5aa500003003', 'shipments.created', now(), 11
 );
 SELECT is(
   (SELECT quantity FROM public.saas_usage_counters
-   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003003'
      AND metric_key = 'shipments.created'
      AND period = 'month'
      AND period_start = date_trunc('month', now() AT TIME ZONE 'UTC')::date),
