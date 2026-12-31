@@ -98,16 +98,26 @@ describe('TenantsModule', () => {
     expect(change.mock.calls[0]?.[0]).toMatchObject({ confirm_name: 'Najd Couriers' });
   });
 
-  it('opens a tenant as support for the chosen time, then goes home', async () => {
+  it('waits for separate approval before opening a tenant for the chosen time', async () => {
+    const request = vi.spyOn(tenants, 'support_access_request_v1');
     const start = vi.spyOn(tenants, 'support_access_start_v1');
-    renderWithProviders(<TenantsModule />, { identity: staff });
+    const { queryClient } = renderWithProviders(<TenantsModule />, { identity: staff });
     const { user, panel } = await openTenant('Najd Couriers');
     await user.click(within(panel).getByRole('button', { name: 'Open as support' }));
     const form = await screen.findByTestId('tenant-form-support_access');
     expect(within(form).getByLabelText('Time')).toHaveValue('60');
     await user.selectOptions(within(form).getByLabelText('Time'), '15');
     await user.type(within(form).getByLabelText('Reason'), 'Check a webhook');
-    await user.click(within(form).getByRole('button', { name: 'Open as support' }));
+    await user.type(within(form).getByLabelText('Ticket reference'), 'T-123');
+    await user.click(within(form).getByRole('button', { name: 'Request access' }));
+    expect(await screen.findByText(/Waiting for another/)).toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled();
+    expect(request.mock.calls[0]?.[0]).toMatchObject({ ticket_reference: 'T-123', minutes: 15 });
+    const [pending] = await tenants.ui_support_requests_v1('org_seed_paused');
+    vi.spyOn(tenants, 'ui_support_requests_v1').mockResolvedValue([{ ...pending!, status: 'approved' }]);
+    await queryClient.invalidateQueries({ queryKey: ['tenant_admin', 'requests'] });
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: 'Open as support' }));
     await waitFor(() => expect(go).toHaveBeenCalledWith('/'));
     expect(refreshSession).toHaveBeenCalled();
     expect(start.mock.calls[0]?.[0]).toEqual({
@@ -118,15 +128,16 @@ describe('TenantsModule', () => {
     });
   });
 
-  it('opens a visit that may make changes only when asked', async () => {
-    const start = vi.spyOn(tenants, 'support_access_start_v1');
+  it('requests a visit that may make changes only when asked', async () => {
+    const start = vi.spyOn(tenants, 'support_access_request_v1');
     renderWithProviders(<TenantsModule />, { identity: staff });
     const { user, panel } = await openTenant('Najd Couriers');
     await user.click(within(panel).getByRole('button', { name: 'Open as support' }));
     const form = await screen.findByTestId('tenant-form-support_access');
     await user.click(within(form).getByLabelText('Allow changes'));
     await user.type(within(form).getByLabelText('Reason'), 'Fix a mapping');
-    await user.click(within(form).getByRole('button', { name: 'Open as support' }));
+    await user.type(within(form).getByLabelText('Ticket reference'), 'T-123');
+    await user.click(within(form).getByRole('button', { name: 'Request access' }));
     await waitFor(() => expect(start.mock.calls[0]?.[0]).toMatchObject({ allow_changes: true }));
   });
 

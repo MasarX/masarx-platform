@@ -17,6 +17,21 @@ FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace AND p.proname IN ('ui_
   'ui_support_access_sessions_v1', 'ui_tenant_account_v1', 'tenant_lifecycle_change_v1', 'support_access_start_v1',
   'support_access_end_v1', 'tenant_export_page_v1');
 
+CREATE FUNCTION pg_temp.approved_visit(args jsonb, approver uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+  requester uuid := auth.uid();
+  request_id uuid;
+BEGIN
+  request_id := (api.support_access_request_v1(args || jsonb_build_object('ticket_reference', 'T-12',
+    'resource_scopes', CASE WHEN (args->>'allow_changes')::boolean THEN '["support.read","support.write"]'::jsonb
+                            ELSE '["support.read"]'::jsonb END)) ->> 'request_id')::uuid;
+  PERFORM pg_temp.act_as(approver);
+  PERFORM api.support_access_approve_v1(request_id);
+  PERFORM pg_temp.act_as(requester);
+  RETURN api.support_access_start_approved_v1(request_id);
+END;
+$$;
+
 CREATE FUNCTION pg_temp.test_tenant_lifecycle() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
   home uuid := gen_random_uuid();
@@ -171,7 +186,7 @@ BEGIN
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_ok(format('SELECT api.support_access_start_v1(%L::jsonb)', jsonb_build_object('organization_id', acme, 'reason', 'x', 'minutes', 241)),
     '22023', 'support_session_length_not_allowed', 'the longest session comes from the policy');
-  result := api.support_access_start_v1(jsonb_build_object('organization_id', acme, 'reason', 'Case 12', 'minutes', 60));
+  result := pg_temp.approved_visit(jsonb_build_object('organization_id', acme, 'reason', 'Case 12', 'minutes', 60), staff2);
   session_id := (result #>> '{session,id}')::uuid;
   RETURN NEXT is(public.current_user_org_id(), acme, 'the session moves staff into the tenant');
   RETURN NEXT is(public.current_user_scope_type(), 'tenant', 'with tenant scope');
@@ -219,7 +234,7 @@ BEGIN
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(public.current_user_scope_type(), 'platform', 'staff are back at once');
 
-  PERFORM api.support_access_start_v1(jsonb_build_object('organization_id', acme, 'reason', 'Case 13', 'minutes', 5, 'allow_changes', true));
+  PERFORM pg_temp.approved_visit(jsonb_build_object('organization_id', acme, 'reason', 'Case 13', 'minutes', 5, 'allow_changes', true), staff2);
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/ui_execute_command_v1'), 'a session opened with changes may change');
   RETURN NEXT lives_ok(format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''fieldops-evidence'', %L, %L)', acme || '/designer/b.png', staff),
     'and may store a file');
@@ -227,7 +242,7 @@ BEGIN
   UPDATE public.tenant_support_sessions SET expires_at = now() - interval '1 second' WHERE staff_user_id = staff AND ended_at IS NULL;
   SET LOCAL ROLE authenticated;
   RETURN NEXT is(public.current_user_org_id(), home, 'an expired session stops by itself');
-  RETURN NEXT lives_ok(format('SELECT api.support_access_start_v1(%L::jsonb)', jsonb_build_object('organization_id', acme, 'reason', 'Case 14', 'minutes', 5)),
+  RETURN NEXT lives_ok(format('SELECT pg_temp.approved_visit(%L::jsonb, %L)', jsonb_build_object('organization_id', acme, 'reason', 'Case 14', 'minutes', 5), staff2),
     'and does not block the next one');
   RESET ROLE;
   UPDATE public.users SET access_scope_type = 'tenant' WHERE id = staff;
@@ -272,7 +287,7 @@ BEGIN
   UPDATE public.organization_lifecycle SET closure_scheduled_for = now() - interval '1 day' WHERE organization_id = acme;
   RETURN NEXT throws_ok(format('SELECT public.tenant_erase_batch_v1(%L)', acme), '22023', 'tenant_not_closed', 'nothing is erased before the tenant is closed');
   SET LOCAL ROLE authenticated;
-  PERFORM api.support_access_start_v1(jsonb_build_object('organization_id', acme, 'reason', 'Case 15', 'minutes', 5));
+  PERFORM pg_temp.approved_visit(jsonb_build_object('organization_id', acme, 'reason', 'Case 15', 'minutes', 5), staff2);
   PERFORM pg_temp.act_as(staff2);
   RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'close', 'reason', 'x', 'confirm_name', 'acme')),
     '22023', 'confirm_name_mismatch', 'closing needs the exact name');

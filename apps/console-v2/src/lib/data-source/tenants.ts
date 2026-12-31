@@ -132,7 +132,19 @@ const SEED_USER = 'Demo Operator';
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
 
+export interface SupportRequest {
+  id: string;
+  mine: boolean;
+  staff_name: string;
+  reason: string;
+  minutes: number;
+  allow_changes: boolean;
+  ticket_reference: string;
+  status: 'pending' | 'approved';
+}
+
 interface SeedState {
+  requests: Record<string, SupportRequest[]>;
   tenants: TenantRow[];
   sessions: SupportSession[];
   history: Record<string, TenantHistoryEntry[]>;
@@ -187,6 +199,7 @@ function buildSeed(): SeedState {
   const second = tenants[1];
   return {
     tenants,
+    requests: {},
     sessions: second
       ? [
           {
@@ -366,6 +379,40 @@ export async function deleteTenantFiles(files: StoredFile[]): Promise<void> {
     // A refused file is left out of the answer without an error. Without this check the erasure would never end.
     if (!data?.length) throw new Error(`No file was deleted from ${bucket}`);
   }
+}
+
+export function ui_support_requests_v1(organizationId: string): Promise<SupportRequest[]> {
+  return callOrSeed(
+    'ui_support_requests_v1',
+    { p_organization_id: organizationId },
+    () => demo().requests[organizationId] ?? [],
+  );
+}
+
+export function support_access_request_v1(
+  args: Pick<SupportRequest, 'reason' | 'minutes' | 'allow_changes' | 'ticket_reference'> & {
+    organization_id: string;
+  },
+) {
+  const resource_scopes = args.allow_changes ? ['support.read', 'support.write'] : ['support.read'];
+  return callOrSeed('support_access_request_v1', { p_args: { ...args, resource_scopes } }, () => {
+    const request_id = crypto.randomUUID();
+    demo().requests[args.organization_id] = [
+      { ...args, id: request_id, status: 'pending', mine: true, staff_name: SEED_USER },
+    ];
+    return { ok: true, request_id };
+  });
+}
+
+export function support_access_approve_v1(id: string) {
+  return callOrSeed('support_access_approve_v1', { p_request_id: id }, () => {
+    const request = Object.values(demo().requests)
+      .flat()
+      .find((row) => row.id === id);
+    if (!request || request.mine) throw new Error('support_access_request_not_pending');
+    request.status = 'approved';
+    return { ok: true };
+  });
 }
 
 export function support_access_start_v1(args: {
