@@ -9,17 +9,10 @@ export function useCrossTenantExportJobs(enabled: boolean) {
     refetchInterval: 10_000,
   });
 }
-export function useEnqueueCrossTenantExport() {
+function useExportChange<T>(mutationFn: (input: T) => Promise<exportsApi.CrossTenantExportJob>) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: exportsApi.enqueueCrossTenantExport,
-    onSuccess: () => client.invalidateQueries({ queryKey: KEY }),
-  });
+  return useMutation({ mutationFn, onSuccess: () => client.invalidateQueries({ queryKey: KEY }) });
 }
-export function useCancelCrossTenantExport() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: exportsApi.cancelCrossTenantExport,
-    onSuccess: () => client.invalidateQueries({ queryKey: KEY }),
-  });
-}
+
+export const useEnqueueCrossTenantExport = () => useExportChange(exportsApi.enqueueCrossTenantExport);
+export const useCancelCrossTenantExport = () => useExportChange(exportsApi.cancelCrossTenantExport);

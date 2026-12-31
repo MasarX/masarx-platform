@@ -50,7 +50,9 @@ function ExportRequestForm({ tenantRows }: { tenantRows: Array<{ id: string; nam
             <input
               type="checkbox"
               checked={selected.includes(id)}
-              onChange={({ target }) => update(target.checked ? [...selected, id] : selected.filter((v) => v !== id))}
+              onChange={({ target }) =>
+                update(target.checked ? [...selected, id] : selected.filter((v) => v !== id))
+              }
             />
             <bdi>{name}</bdi>
           </label>

@@ -44,8 +44,14 @@ export function resetCrossTenantExportSeed(): void {
 }
 function normalizeJob(value: unknown): CrossTenantExportJob {
   const row = firstRpcRow<CrossTenantExportJob>(value);
-  if (!row?.id || !row.status || !Array.isArray(row.tenant_ids) || !Array.isArray(row.tenant_names)
-    || !Array.isArray(row.datasets) || !['standard', 'strict'].includes(row.redaction_policy))
+  if (
+    !row?.id ||
+    !row.status ||
+    !Array.isArray(row.tenant_ids) ||
+    !Array.isArray(row.tenant_names) ||
+    !Array.isArray(row.datasets) ||
+    !['standard', 'strict'].includes(row.redaction_policy)
+  )
     throw new Error('platform export returned an invalid job');
   return { ...row, row_count: Number(row.row_count ?? 0) };
 }
