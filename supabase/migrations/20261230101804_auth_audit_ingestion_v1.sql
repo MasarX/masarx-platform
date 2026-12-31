@@ -116,11 +116,8 @@ BEGIN
   END IF;
 
   IF v_actor IS NULL AND v_email IS NOT NULL THEN
-    SELECT u.id INTO v_actor
-      FROM public.users u
-     WHERE lower(u.email) = v_email
-     ORDER BY u.updated_at DESC NULLS LAST, u.id
-     LIMIT 1;
+    -- A scalar lookup rejects ambiguous case-insensitive matches across tenants.
+    v_actor := (SELECT u.id FROM public.users u WHERE lower(u.email) = v_email);
   END IF;
 
   IF v_actor IS NOT NULL THEN

@@ -12,6 +12,7 @@ describe('GoTrue Auth audit ingestion', () => {
   let committed = false;
 
   beforeEach(async () => {
+    committed = false;
     client = await pool.connect();
     await client.query('BEGIN');
     orgA = randomUUID();
@@ -98,12 +99,14 @@ describe('GoTrue Auth audit ingestion', () => {
   });
 
   test('rejects an actor attributed to a different organization', async () => {
+    await client.query('SAVEPOINT before_mismatch');
     await expect(client.query(
       `SELECT public.record_auth_audit_event_v1(
         jsonb_build_object('action', 'login', 'user_id', $1::text),
         $2::uuid, $1::uuid, clock_timestamp(), NULL)`,
       [userA, orgB],
     )).rejects.toMatchObject({ code: '42501' });
+    await client.query('ROLLBACK TO SAVEPOINT before_mismatch');
 
     const { rows } = await client.query(
       `SELECT count(*)::int AS count
