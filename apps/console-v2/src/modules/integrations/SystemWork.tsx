@@ -1,11 +1,12 @@
 // SystemWork.tsx: how much work waits in each queue and, for platform staff, whether the scheduled jobs run.
 import { useMemo } from 'react';
 import { Chip, type ChipKind } from '@/components/Chip';
+import { Button } from '@/components/Button';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { useBackgroundWork } from '@/lib/background-work-queries';
+import { useBackgroundWork, useRunSystemWorkAction } from '@/lib/background-work-queries';
 import { CAP } from '@/lib/capabilities';
-import type { JobRow, QueueRow } from '@/lib/data-source/background-work';
+import type { DlqRow, JobRow, QueueRow } from '@/lib/data-source/background-work';
 import { catalogLabel } from '@/lib/decision-labels';
 import { fill, useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
@@ -16,6 +17,13 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 const COUNT_CAP = 1000;
 
 const JOB_TONE: Record<string, ChipKind> = { ok: 'good', late: 'warn', failed: 'danger' };
+
+let actionIntentSequence = 0;
+
+function newActionIdempotencyKey(action: string, resource: string): string {
+  const nonce = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${actionIntentSequence++}`;
+  return `console-v2:system-work:${action}:${resource}:${nonce}`;
+}
 
 /** Where the rows of a queue are listed. */
 const QUEUE_LINKS: Record<string, { to: string; capability: string }> = {
@@ -60,6 +68,24 @@ export function SystemWork() {
   const go = useConsoleNavigator();
   const identity = useIdentity();
   const query = useBackgroundWork();
+  const refresh = () => void query.refetch();
+  const action = useRunSystemWorkAction(refresh);
+  const requestAction = (kind: 'retry' | 'cancel' | 'quarantine', row: DlqRow) => {
+    const reason = window.prompt(t('backgroundWork.system.reasonPrompt'));
+    if (!reason?.trim()) return;
+    action.mutate({
+      action: kind,
+      args: {
+        item_id: row.id,
+        queue_key: row.queue_key,
+        ...(row.source_kind && row.source_id
+          ? { source_kind: row.source_kind, source_id: row.source_id }
+          : {}),
+        reason: reason.trim(),
+        idempotency_key: newActionIdempotencyKey(kind, row.source_id ?? row.id),
+      },
+    });
+  };
 
   const queueColumns = useMemo<Array<DataTableColumn<QueueRow & { id: string }>>>(() => {
     const queue = (row: QueueRow) =>
@@ -192,6 +218,98 @@ export function SystemWork() {
             allowSelection={false}
             emptyText={t('backgroundWork.system.noJobs')}
           />
+        </section>
+      ) : null}
+      {(query.data.dlq?.length ?? 0) > 0 ? (
+        <section aria-label={t('backgroundWork.system.dlq')} className="mt-6">
+          <h2 className="eyebrow">{t('backgroundWork.system.dlq')}</h2>
+          <p className="state__hint">{t('backgroundWork.system.redacted')}</p>
+          <DataTable<DlqRow>
+            columns={[
+              {
+                key: 'queue_key',
+                label: t('backgroundWork.col.queue'),
+                render: (raw) =>
+                  catalogLabel(t, 'backgroundWork.queue', raw) ?? t('backgroundWork.queue.other'),
+              },
+              {
+                key: 'worker_name',
+                label: t('backgroundWork.system.worker'),
+                render: (raw) =>
+                  catalogLabel(t, 'backgroundWork.job', raw) ?? t('backgroundWork.system.otherJob'),
+              },
+              {
+                key: 'reason_code',
+                label: t('backgroundWork.col.reason'),
+                render: (raw) => catalogLabel(t, 'backgroundWork.reason', raw) ?? String(raw ?? '—'),
+              },
+              { key: 'attempts', label: t('backgroundWork.col.attempts'), align: 'right' },
+              { key: 'created_at', label: t('backgroundWork.col.created'), format: 'datetime' },
+            ]}
+            rows={query.data.dlq ?? []}
+            viewKey="background_dlq"
+            allowSelection={false}
+            rowActions={[
+              {
+                label: t('backgroundWork.system.retry'),
+                capability: CAP.SYSTEM_WRITE,
+                onClick: (row) => requestAction('retry', row),
+              },
+              {
+                label: t('backgroundWork.system.cancel'),
+                capability: CAP.SYSTEM_WRITE,
+                kind: 'danger',
+                onClick: (row) => requestAction('cancel', row),
+              },
+              {
+                label: t('backgroundWork.system.quarantine'),
+                capability: CAP.SYSTEM_WRITE,
+                onClick: (row) => requestAction('quarantine', row),
+              },
+            ]}
+          />
+        </section>
+      ) : null}
+      {(query.data.workers?.length ?? 0) > 0 ? (
+        <section aria-label={t('backgroundWork.system.workers')} className="mt-6">
+          <h2 className="eyebrow">{t('backgroundWork.system.workers')}</h2>
+          <div className="grid gap-2">
+            {query.data.workers?.map((worker) => (
+              <div key={worker.worker_name} className="flex items-center justify-between gap-3">
+                <span>
+                  {catalogLabel(t, 'backgroundWork.job', worker.worker_name) ??
+                    t('backgroundWork.system.otherJob')}
+                </span>
+                <Chip
+                  label={
+                    worker.paused ? t('backgroundWork.system.paused') : t('backgroundWork.system.running')
+                  }
+                  kind={worker.paused ? 'warn' : 'good'}
+                  size="xs"
+                />
+                <Button
+                  label={worker.paused ? t('backgroundWork.system.resume') : t('backgroundWork.system.pause')}
+                  capability={CAP.SYSTEM_WRITE}
+                  size="sm"
+                  onClick={() => {
+                    const reason = window.prompt(t('backgroundWork.system.reasonPrompt'));
+                    if (reason?.trim())
+                      action.mutate({
+                        action: worker.paused ? 'resume_worker' : 'pause_worker',
+                        args: {
+                          worker_name: worker.worker_name,
+                          reason: reason.trim(),
+                          idempotency_key: newActionIdempotencyKey(
+                            worker.paused ? 'resume_worker' : 'pause_worker',
+                            worker.worker_name,
+                          ),
+                        },
+                      });
+                  }}
+                />
+              </div>
+            ))}
+          </div>
         </section>
       ) : null}
     </>

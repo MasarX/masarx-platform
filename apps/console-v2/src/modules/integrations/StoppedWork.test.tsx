@@ -233,3 +233,94 @@ it.each(['messages', 'events', 'labels', 'driver', 'system'])(
     expect(findUntranslated(document.body, ['SHP'])).toEqual([]);
   },
 );
+
+describe('SystemWork controls', () => {
+  it('fails closed when an action has no idempotency key', async () => {
+    await expect(
+      work.systemWorkAction('retry', { item_id: 'dlq-1', reason: 'operator retry' }),
+    ).rejects.toThrow('systemWorkAction requires idempotency_key');
+  });
+
+  it('binds DLQ actions to the canonical source row', async () => {
+    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue({
+      scope: 'platform',
+      checked_at: '2026-04-25T10:00:00Z',
+      queues: [],
+      jobs: [],
+      dlq: [
+        {
+          id: 'projection-1',
+          queue_key: 'events_received',
+          worker_name: 'webhook_processor_worker',
+          status: 'dlq',
+          attempts: 2,
+          reason_code: 'webhook_dead_letter',
+          created_at: '2026-04-25T09:00:00Z',
+          updated_at: '2026-04-25T09:01:00Z',
+          source_kind: 'webhook_inbox',
+          source_id: 'canonical-1',
+        },
+      ],
+      workers: [],
+      policies: [],
+    });
+    const act = vi.spyOn(work, 'systemWorkAction').mockResolvedValue({ ok: true, status: 'retry_applied' });
+    vi.spyOn(window, 'prompt').mockReturnValue('operator retry');
+    show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+    await userEvent.click(await screen.findByRole('button', { name: /row actions/i }));
+    await userEvent.click(screen.getByRole('option', { name: /^Retry\b/ }));
+    await waitFor(() =>
+      expect(act).toHaveBeenCalledWith(
+        'retry',
+        expect.objectContaining({
+          item_id: 'projection-1',
+          source_kind: 'webhook_inbox',
+          source_id: 'canonical-1',
+        }),
+      ),
+    );
+  });
+
+  it('shows the redacted DLQ projection and captures a worker pause reason', async () => {
+    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue({
+      scope: 'platform',
+      checked_at: '2026-04-25T10:00:00Z',
+      queues: [],
+      jobs: [],
+      dlq: [
+        {
+          id: 'dlq-1',
+          queue_key: 'events',
+          worker_name: 'events_worker',
+          status: 'dlq',
+          attempts: 4,
+          reason_code: 'receiver_error',
+          created_at: '2026-04-25T09:00:00Z',
+          updated_at: '2026-04-25T09:01:00Z',
+        },
+      ],
+      workers: [{ worker_name: 'events_worker', paused: false, reason: null }],
+      policies: [],
+    });
+    const act = vi
+      .spyOn(work, 'systemWorkAction')
+      .mockResolvedValue({ ok: true, status: 'pause_worker_applied' });
+    vi.spyOn(window, 'prompt').mockReturnValue('maintenance window');
+    show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+    expect(await screen.findByText('Dead-letter queue')).toBeInTheDocument();
+    expect(
+      screen.getByText('Details are redacted. Only operational reason and retry state are shown.'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() =>
+      expect(act).toHaveBeenCalledWith(
+        'pause_worker',
+        expect.objectContaining({
+          worker_name: 'events_worker',
+          reason: 'maintenance window',
+          idempotency_key: expect.stringMatching(/^console-v2:system-work:pause_worker:events_worker:/),
+        }),
+      ),
+    );
+  });
+});

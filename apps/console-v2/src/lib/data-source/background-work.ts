@@ -78,6 +78,37 @@ export interface BackgroundWork {
   queues: QueueRow[];
   /** Null for an organization: jobs run for everyone, so only platform staff see them. */
   jobs: JobRow[] | null;
+  dlq?: DlqRow[];
+  workers?: WorkerState[];
+  policies?: NeighborPolicy[];
+}
+
+export interface DlqRow extends Record<string, unknown> {
+  id: string;
+  queue_key: string;
+  worker_name: string;
+  status: string;
+  attempts: number;
+  reason_code?: string | null;
+  created_at: string;
+  updated_at: string;
+  organization_id?: string | null;
+  source_kind?: string | null;
+  source_id?: string | null;
+}
+export interface WorkerState {
+  worker_name: string;
+  paused: boolean;
+  reason?: string | null;
+  changed_at?: string | null;
+}
+export interface NeighborPolicy {
+  scope_type: 'system' | 'tenant';
+  scope_id?: string | null;
+  queue_key: string;
+  max_inflight: number;
+  max_per_minute: number;
+  enabled: boolean;
 }
 
 /** Each list, with its server read and its demo rows. */
@@ -121,13 +152,18 @@ export async function listWork<T extends WorkRow>(
 }
 
 export async function readBackgroundWork(): Promise<BackgroundWork> {
-  const live = await liveRpc<BackgroundWork>('ui_background_work_v1');
+  const live = await liveRpc<BackgroundWork>('ui_system_work_v1', { p_args: {} });
   if (!live) {
     await sleep(80);
-    return (seed as unknown as { background_work: BackgroundWork }).background_work;
+    const demoWork = (seed as unknown as { background_work: BackgroundWork }).background_work;
+    return {
+      ...demoWork,
+      dlq: demoWork.dlq ?? [],
+      workers: demoWork.workers ?? [],
+      policies: demoWork.policies ?? [],
+    };
   }
-  if (!live.data || !Array.isArray(live.data.queues))
-    throw new Error('ui_background_work_v1 returned no queues');
+  if (!live.data || !Array.isArray(live.data.queues)) throw new Error('ui_system_work_v1 returned no queues');
   return live.data;
 }
 
@@ -193,6 +229,23 @@ export const retryLabel = (id: string) =>
     demo.background_stopped_labels.splice(at, 1);
     return { ok: true, status: 'waiting' };
   });
+
+export type SystemWorkAction = 'retry' | 'cancel' | 'quarantine' | 'pause_worker' | 'resume_worker';
+
+export const systemWorkAction = async (action: SystemWorkAction, args: Record<string, string>) => {
+  if (!args.idempotency_key?.trim()) throw new Error('systemWorkAction requires idempotency_key');
+  return runAction('ui_system_work_action_v1', { ...args, action }, () => {
+    if (action === 'pause_worker' || action === 'resume_worker') {
+      const demoWork = (seed as unknown as { background_work: BackgroundWork }).background_work;
+      const worker = demoWork.workers?.find((entry) => entry.worker_name === args.worker_name);
+      if (!worker) return { ok: false, code: 'worker_not_found' };
+      worker.paused = action === 'pause_worker';
+      worker.reason = args.reason;
+      worker.changed_at = new Date().toISOString();
+    }
+    return { ok: true, status: `${action}_applied` };
+  });
+};
 
 /** The server stores this in place of a problem when a person cancels a request. */
 export const CANCELLED_BY_PERSON = 'cancelled_by_person';

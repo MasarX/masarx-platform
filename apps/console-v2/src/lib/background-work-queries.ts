@@ -8,6 +8,8 @@ import {
   type WorkActionResult,
   type WorkFilter,
   type WorkList,
+  systemWorkAction,
+  type SystemWorkAction,
 } from './data-source/background-work';
 import { catalogLabel } from './decision-labels';
 import { useI18n } from './i18n';
@@ -71,5 +73,15 @@ export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: (
       void client.invalidateQueries({ queryKey: [ROOT_KEY] });
       void client.invalidateQueries({ queryKey: ['requests'] });
     },
+  });
+}
+
+export function useRunSystemWorkAction(onDone: () => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ action, args }: { action: SystemWorkAction; args: Record<string, string> }) =>
+      systemWorkAction(action, args),
+    onSuccess: onDone,
+    onSettled: () => void client.invalidateQueries({ queryKey: [ROOT_KEY] }),
   });
 }

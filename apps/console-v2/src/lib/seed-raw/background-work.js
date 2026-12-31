@@ -228,4 +228,21 @@ export const background_work = {
       status: 'late',
     },
   ],
+  // Only the same redacted fields returned by ui_system_work_v1 are included.
+  dlq: [
+    {
+      id: 'dlq_demo_01',
+      queue_key: 'events_received',
+      worker_name: 'webhook_processor_worker',
+      status: 'dlq',
+      attempts: 3,
+      reason_code: 'receiver_error',
+      created_at: minutesAgo(47),
+      updated_at: minutesAgo(46),
+    },
+  ],
+  workers: [
+    { worker_name: 'webhook_processor_worker', paused: false, reason: null, changed_at: minutesAgo(46) },
+  ],
+  policies: [],
 };
