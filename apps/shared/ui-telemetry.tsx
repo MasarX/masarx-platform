@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createRequestId, setRequestId, setUiReporter } from "@masarx/ui/client";
 import { resolveSafeAppBasePath, resolveSafeHref } from "../../packages/ui/src/url-guard";
+import { createOtlpExporter, formatTraceparent, newTraceContext, resolveObservabilityConfig } from "../../supabase/functions/_shared/observability";
 
 const REQUEST_ID_HEADER = "x-request-id";
 
@@ -120,6 +121,13 @@ export function UiTelemetryReporter({ appBasePath }: { appBasePath: string }) {
       typeof navigator !== "undefined" &&
       typeof navigator.sendBeacon === "function";
     const queue: Array<Record<string, unknown>> = [];
+    const config = resolveObservabilityConfig({
+      OTEL_EXPORTER_OTLP_ENDPOINT: process.env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT,
+      OTEL_SERVICE_NAME: process.env.NEXT_PUBLIC_OTEL_SERVICE_NAME || "browser",
+      OTEL_TRACES_SAMPLER_ARG: process.env.NEXT_PUBLIC_OTEL_TRACES_SAMPLER_ARG,
+      OTEL_SDK_DISABLED: process.env.NEXT_PUBLIC_OTEL_SDK_DISABLED,
+    });
+    const exportBatch = config?.enabled ? createOtlpExporter(config) : null;
     const requestId = createRequestId();
     let flushHandle: number | null = null;
 
@@ -134,13 +142,20 @@ export function UiTelemetryReporter({ appBasePath }: { appBasePath: string }) {
       const events = queue.splice(0, queue.length);
       for (const batch of splitEventBatches(events, maxBytes)) {
         const payload = createEventPayload(batch);
+        const context = exportBatch ? newTraceContext(undefined, undefined, config?.sampleRate) : null;
+        const started = Date.now();
+        const finish = (failed: boolean) => {
+          if (context) void exportBatch?.("browser.ui.flush", context, {
+            failed, count: batch.length, durationMs: Date.now() - started, correlationId: requestId,
+          });
+        };
         const shouldUseBeacon =
           canUseBeacon && Boolean(options?.preferBeacon);
         if (shouldUseBeacon) {
           if (resolveByteLength(payload) <= maxBytes) {
             const eventPayload = new Blob([payload], { type: "application/json" });
             const beaconEndpoint = appendRequestIdQuery(endpoint, requestId);
-            navigator.sendBeacon(beaconEndpoint, eventPayload);
+            finish(!navigator.sendBeacon(beaconEndpoint, eventPayload));
             continue;
           }
         }
@@ -149,11 +164,12 @@ export function UiTelemetryReporter({ appBasePath }: { appBasePath: string }) {
           headers: {
             "content-type": "application/json",
             [REQUEST_ID_HEADER]: requestId,
+            ...(context ? { traceparent: formatTraceparent(context) } : {}),
           },
           body: payload,
           keepalive: true,
           credentials: "include",
-        }).catch(() => undefined);
+        }).then(response => finish(!response.ok), () => finish(true));
       }
     };
 

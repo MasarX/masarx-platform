@@ -21,8 +21,8 @@ export declare function createEdgeResponseContext(
   empty: (status: number) => Response;
 };
 export declare function withEdgeResponseContext(
-  handler: (req: Request) => Promise<Response> | Response,
-  options?: { baseHeaders?: HeadersInit },
+  handler: (req: Request, setVerifiedTenant: (id: string) => void) => Promise<Response> | Response,
+  options?: { baseHeaders?: HeadersInit; service?: string },
 ): (req: Request) => Promise<Response>;
 export declare function createEdgeRateLimiter(options?: {
   limit?: number;

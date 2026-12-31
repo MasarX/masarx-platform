@@ -133,6 +133,14 @@ for subject in masarx-release.tar.gz release-manifest.json; do
 done
 ```
 
+## Optional telemetry
+
+Edge and the web server export OTLP/HTTP JSON when `OTEL_EXPORTER_OTLP_ENDPOINT` names an HTTPS collector base URL. Configure `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER_ARG` (0–1, default 1), `OTEL_SDK_DISABLED` and `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds, default 3000) in the runtime environment. Keep `OTEL_EXPORTER_OTLP_HEADERS` server-side. Span sampling leaves outcome counts, durations and correlated logs available.
+
+For browser and FieldOps builds, prefix the endpoint, service name, sample rate and disable flag with `NEXT_PUBLIC_` or `EXPO_PUBLIC_` respectively. Use a public, rate-limited ingestion URL with no credentials and allow the application origin. Client events never supply tenant identity.
+
+To persist Edge durations, enable `EDGE_INVOCATION_METRICS_ENABLED=1` only after the migration and with `EDGE_SUPABASE_URL` and `EDGE_SUPABASE_SECRET_KEY` available. The SDK disable flag suppresses persistence too. Only handlers that verify an organization may associate it with a request. Other rows stay service-only. Join alerts and spans on `trace_id` or `correlation_id`.
+
 ## Gaps
 
 - Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`main.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.

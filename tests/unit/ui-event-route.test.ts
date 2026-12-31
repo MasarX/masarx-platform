@@ -654,3 +654,29 @@ describe("ui-event route helpers", () => {
     expect(serialized).not.toContain("private-health");
   });
 });
+
+test("server telemetry follows the browser trace without sending the UI payload", async () => {
+  const send = jest.spyOn(global, "fetch").mockResolvedValue(new Response());
+  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = "https://collector.example";
+  try {
+    getVerifiedAccessToken.mockResolvedValue({ client: { rpc }, accessToken: "verified" });
+    validateTrustedBrowserRequest.mockReturnValue({ ok: true });
+    rpc.mockResolvedValue({ error: { message: "private" } });
+    const traceId = "a".repeat(32);
+    const parentSpanId = "b".repeat(16);
+    const response = await handleUiEventRequest("console", new Request("https://example.test/ui-event", {
+      method: "POST", headers: { traceparent: ["00", traceId, parentSpanId, "01"].join("-") },
+      body: JSON.stringify({ event: { type: "ui.click", message: "private" } }),
+    }));
+    expect(response.status).toBe(500);
+    expect(send).toHaveBeenCalledTimes(3);
+    const traces = JSON.parse(String(send.mock.calls[0]?.[1]?.body));
+    expect(traces.resourceSpans[0].scopeSpans[0].spans[0]).toMatchObject({
+      traceId, parentSpanId, status: { code: 2 },
+    });
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/private|verified/);
+  } finally {
+    delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    send.mockRestore();
+  }
+});

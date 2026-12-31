@@ -112,3 +112,26 @@ describe("emitMobileV2TraceEvent", () => {
     }
   });
 });
+
+test("FieldOps exports completed RPCs on the existing correlation trace without free text", () => {
+  const send = jest.spyOn(global, "fetch").mockResolvedValue(new Response());
+  const debug = jest.spyOn(console, "debug").mockImplementation(() => {});
+  process.env.EXPO_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT = "https://collector.example";
+  try {
+    jest.isolateModules(() => {
+      const mobile = require("../../../apps/fieldops/src/mobile-v2-trace-context");
+      const { correlationId, traceId } = mobile.newMobileV2TraceContext();
+      mobile.emitMobileV2TraceEvent("rpc.error", { correlationId, durationMs: 43, message: "private" });
+      expect(send).toHaveBeenCalledTimes(3);
+      const traces = JSON.parse(String(send.mock.calls[0]?.[1]?.body));
+      expect(traces.resourceSpans[0].scopeSpans[0].spans[0]).toMatchObject({
+        traceId, name: "mobile.rpc", status: { code: 2 },
+      });
+      expect(JSON.stringify(send.mock.calls)).not.toContain("private");
+    });
+  } finally {
+    delete process.env.EXPO_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT;
+    send.mockRestore();
+    debug.mockRestore();
+  }
+});

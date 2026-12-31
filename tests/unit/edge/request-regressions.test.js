@@ -94,6 +94,41 @@ describe('organization profile branding authority and compensation', () => {
     } });
     return { handler, upload, remove, from, createSignedUrl, userRpc, serviceRpc, createClient };
   }
+  test.each([true, false])('telemetry records the real handler result with verified tenant only (denied=%s)', async denied => {
+    const fetch = jest.fn(async () => Response.json({ ok: true }));
+    const createClient = () => ({ rpc: async () => denied
+      ? { error: { code: '42501' } }
+      : { data: { organization_id: org, actor_user_id: actor, profile: old } } });
+    const handler = loadHandler('organization-profile', { fetch, createClient, env: {
+      EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon',
+      EDGE_SUPABASE_SECRET_KEY: 'fixture-writer', EDGE_INVOCATION_METRICS_ENABLED: '1',
+      API_GATEWAY_CORS_ALLOW_ORIGINS: 'https://console.example.test',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test',
+    } });
+    const traceId = 'a'.repeat(32);
+    const parent = 'b'.repeat(16);
+    const response = await handler(request({ action: 'read' }, {
+      traceparent: '00-' + traceId + '-' + parent + '-01', 'x-tenant-id': actor,
+    }));
+    const status = denied ? 403 : 200;
+    expect(response.status).toBe(status);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    const sent = Object.fromEntries(fetch.mock.calls.map(([url, init]) => {
+      expect(init.body).not.toMatch(/Synthetic tenant|verified-user|fixture-writer|22222222/);
+      return [url, JSON.parse(init.body)];
+    }));
+    const span = sent['https://collector.example.test/v1/traces'].resourceSpans[0].scopeSpans[0].spans[0];
+    expect(span).toMatchObject({ traceId, parentSpanId: parent, status: { code: denied ? 2 : 1 } });
+    expect(response.headers.get('traceparent')).toBe('00-' + traceId + '-' + span.spanId + '-01');
+    const metric = sent['https://api.example.test/rest/v1/rpc/record_edge_invocation_metric_v1'];
+    expect(metric).toMatchObject({ p_service: 'organization-profile', p_operation: 'POST', p_status_code: status,
+      p_organization_id: denied ? null : org, p_correlation_id: response.headers.get('x-correlation-id'),
+      p_trace_id: traceId, p_sampled: true });
+    expect(metric.p_duration_ms).toBeGreaterThanOrEqual(0);
+    expect(sent['https://collector.example.test/v1/metrics'].resourceMetrics[0].scopeMetrics[0]
+      .metrics[0].gauge.dataPoints[0].asDouble).toBe(metric.p_duration_ms);
+    expect(JSON.stringify(span).includes(org)).toBe(!denied);
+  });
   test.each(['read','save','signed_url'])('denies %s before storage or mutation when the writer guard fails', async (action) => {
     const calls = setup({ denied: true });
     expect((await calls.handler(request({ action, ...logo() }))).status).toBe(403);

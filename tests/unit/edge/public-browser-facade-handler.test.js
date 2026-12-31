@@ -87,12 +87,14 @@ function loadHandler(name, { env = {}, createResult = {}, approvalResult = {}, p
     if (cache.has(resolved)) return cache.get(resolved).exports;
     const module = { exports: {} };
     cache.set(resolved, module);
-    if (!compiledCache.has(resolved)) compiledCache.set(resolved, ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
-      fileName: resolved.replace(/\.mjs$/, '.ts'),
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText);
-    const compiled = compiledCache.get(resolved);
-    const execute = vm.runInContext('(function(require,module,exports){\n' + compiled + '\n})', sandbox, { filename: resolved, timeout: 1000 });
+    if (!compiledCache.has(resolved)) {
+      const compiled = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
+        fileName: resolved.replace(/\.mjs$/, '.ts'),
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      compiledCache.set(resolved, new vm.Script('(function(require,module,exports){\n' + compiled + '\n})', { filename: resolved }));
+    }
+    const execute = compiledCache.get(resolved).runInContext(sandbox, { timeout: 1000 });
     execute(specifier => {
       if (specifier === 'npm:@supabase/supabase-js@2.119.0') return {
         createClient: (...args) => { clients.push(args); return serviceClient; },

@@ -649,16 +649,71 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
   }
 };
 
+// Keep the optional exporter inside the packaged _shared tree. Never derive
+// service or tenant labels from an inbound URL, token or unverified header.
+async function observeInvocation(req, edge, response, durationMs, tenantId, service) {
+  const { resolveObservabilityConfig, createOtlpExporter, shouldSample } = await import("./observability.ts");
+  const config = resolveObservabilityConfig({
+    OTEL_EXPORTER_OTLP_ENDPOINT: readEnv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+    OTEL_EXPORTER_OTLP_HEADERS: readEnv("OTEL_EXPORTER_OTLP_HEADERS"),
+    OTEL_EXPORTER_OTLP_TIMEOUT: readEnv("OTEL_EXPORTER_OTLP_TIMEOUT"),
+    OTEL_TRACES_SAMPLER_ARG: readEnv("OTEL_TRACES_SAMPLER_ARG"),
+    OTEL_SERVICE_NAME: service || readEnv("OTEL_SERVICE_NAME", ["EDGE_SERVICE_NAME"]) || "edge",
+    APP_ENV: readEnv("EDGE_ENVIRONMENT"),
+  });
+  if (!config) throw new Error("invalid_telemetry_config");
+  const incoming = parseTraceparent(readRequestHeader(req, "traceparent"));
+  const { trace_id: traceId, span_id: spanId } = edge.trace;
+  const sampled = config.enabled && (!incoming || !!(parseInt(incoming.traceFlags, 16) & 1))
+    && shouldSample(traceId, config.sampleRate);
+  const correlationId = normalizeUuid(response.headers.get("x-correlation-id")) || edge.correlationId;
+  const statusCode = response.status;
+  const deliveries = [createOtlpExporter(config)("edge.invocation", {
+    traceId, spanId, sampled, parentSpanId: incoming?.parentId,
+  }, { durationMs, failed: statusCode >= 400, statusCode, tenantId, correlationId })];
+  if (readEnv("EDGE_INVOCATION_METRICS_ENABLED") === "1") {
+    const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
+    const authAttempts = buildRpcAuthAttempts({ secretKey: readEnv("EDGE_SUPABASE_SECRET_KEY") });
+    if (!url || !authAttempts.length) throw new Error("missing_metric_writer");
+    deliveries.push(invokeSupabaseRpcWithAuthFallback({
+      url: resolveSupabaseUrl(url) + "/rest/v1/rpc/record_edge_invocation_metric_v1",
+      authAttempts, timeoutMs: config.timeoutMs, fetchInit: { redirect: "error" },
+      body: {
+        p_service: config.serviceName,
+        p_operation: /^(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$/.test(req.method) ? req.method : "OTHER",
+        p_duration_ms: durationMs, p_status_code: statusCode, p_trace_id: traceId,
+        p_correlation_id: correlationId, p_sampled: sampled, p_organization_id: tenantId,
+      },
+    }).then(result => result.ok));
+  }
+  if (!(await Promise.all(deliveries)).every(Boolean)) throw new Error("metric_export_failed");
+}
+
 // Apply the shared transport envelope around legacy handlers while preserving their domain payloads.
 export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
   const edge = createEdgeResponseContext(req, options);
+  const started = globalThis.performance?.now() ?? Date.now();
+  let tenantId = null;
+  let response;
   try {
     const contextualRequest = requestWithResponseContext(req, edge);
-    if (!contextualRequest) return safeErrorResponse(500, edge, "request_context_failed");
-    return await withResponseContext(await handler(contextualRequest), edge, options);
+    response = contextualRequest
+      ? await withResponseContext(await handler(contextualRequest, id => { tenantId = normalizeUuid(id); }), edge, options)
+      : safeErrorResponse(500, edge, "request_context_failed");
   } catch {
-    return safeErrorResponse(500, edge, "internal_error");
+    response = safeErrorResponse(500, edge, "internal_error");
   }
+  if ((readEnv("OTEL_EXPORTER_OTLP_ENDPOINT") || readEnv("EDGE_INVOCATION_METRICS_ENABLED") === "1")
+    && !/^(true|1)$/i.test(readEnv("OTEL_SDK_DISABLED"))) {
+    const duration = Math.max(0, Math.round((globalThis.performance?.now() ?? Date.now()) - started));
+    const task = observeInvocation(req, edge, response, duration, tenantId, options.service)
+      .catch(() => logStructured("warn", "edge.telemetry.failed", {
+        correlation_id: edge.correlationId, trace_id: edge.trace.trace_id,
+      }));
+    if (globalThis.EdgeRuntime?.waitUntil) globalThis.EdgeRuntime.waitUntil(task);
+    else await task;
+  }
+  return response;
 };
 
 /**

@@ -4,6 +4,7 @@ import {
   getRequestIdFromHeaders,
   jsonResponseWithRequestId,
 } from "./request-meta";
+import { createOtlpExporter, newTraceContext, resolveObservabilityConfig } from "../../supabase/functions/_shared/observability";
 
 type UiEventPayload = Record<string, unknown> & {
   type?: string;
@@ -287,6 +288,7 @@ export async function handleUiEventRequest(
   request: NextRequest
 ) {
   const requestId = getRequestIdFromHeaders(request);
+  const started = Date.now();
   const contentLengthHeader = Number.parseInt(
     request.headers.get("content-length") || "0",
     10
@@ -370,6 +372,13 @@ export async function handleUiEventRequest(
     p_events: events,
     p_app: app,
   });
+  const config = resolveObservabilityConfig(process.env);
+  if (config?.enabled) {
+    const context = newTraceContext(requestId, request.headers.get("traceparent") ?? undefined, config.sampleRate);
+    void createOtlpExporter(config)("server.ui.events", context, {
+      failed: !!rpcError, correlationId: requestId, count: events.length, durationMs: Date.now() - started,
+    });
+  }
   if (rpcError) {
     return jsonResponseWithRequestId(
       { error: "Failed to record events.", requestId },

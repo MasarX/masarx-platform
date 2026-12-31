@@ -22,6 +22,7 @@
 // Android via Hermes).
 
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
+import { createOtlpExporter, newTraceContext, resolveObservabilityConfig } from "../../../supabase/functions/_shared/observability";
 
 /** RFC 4122 UUID v4 string. */
 export type MobileV2Uuid = string;
@@ -113,6 +114,14 @@ export type MobileV2TraceEventStep =
   | "loader.submit.route_load.readback"
   | "stop_scan.result";
 
+const config = resolveObservabilityConfig({
+  OTEL_EXPORTER_OTLP_ENDPOINT: process.env.EXPO_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT,
+  OTEL_SERVICE_NAME: process.env.EXPO_PUBLIC_OTEL_SERVICE_NAME || "fieldops",
+  OTEL_TRACES_SAMPLER_ARG: process.env.EXPO_PUBLIC_OTEL_TRACES_SAMPLER_ARG,
+  OTEL_SDK_DISABLED: process.env.EXPO_PUBLIC_OTEL_SDK_DISABLED,
+});
+const exportRpc = config?.enabled ? createOtlpExporter(config) : null;
+
 export function emitMobileV2TraceEvent(
   step: MobileV2TraceEventStep,
   fields: Readonly<Record<string, unknown>>,
@@ -122,6 +131,13 @@ export function emitMobileV2TraceEvent(
   // grep-friendly.
   try {
     const safeFields = sanitizeMobileLogRecord(fields as Record<string, unknown>, { depth: 2 });
+    if (exportRpc && (step === "rpc.end" || step === "rpc.error") && typeof fields.durationMs === "number") {
+      const correlationId = typeof fields.correlationId === "string" ? fields.correlationId : undefined;
+      const context = newTraceContext(correlationId, undefined, config?.sampleRate);
+      void exportRpc("mobile.rpc", context, {
+        failed: step === "rpc.error", durationMs: fields.durationMs, correlationId,
+      });
+    }
     // eslint-disable-next-line no-console
     console.debug(
       "MV2-RPC",

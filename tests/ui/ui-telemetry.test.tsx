@@ -381,3 +381,22 @@ test("falls back to root telemetry endpoint when configured base path is not act
 
   unmount();
 });
+
+test("a browser batch propagates its span without exporting client event context", async () => {
+  process.env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT = "https://collector.example";
+  try {
+    const { unmount } = renderReporter();
+    reportUiEvent({ ...createEvent("private"), context: "sensitive@example.test" });
+    jest.advanceTimersByTime(0);
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const [[, request], [url, traces], ...others] = fetchMock.mock.calls;
+    expect(url).toBe("https://collector.example/v1/traces");
+    const span = JSON.parse(traces.body).resourceSpans[0].scopeSpans[0].spans[0];
+    expect(request.headers.traceparent).toBe(["00", span.traceId, span.spanId, "01"].join("-"));
+    expect(JSON.stringify([traces, others])).not.toMatch(/sensitive|private|tenant.id/);
+    unmount();
+  } finally {
+    delete process.env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT;
+  }
+});
