@@ -2,7 +2,7 @@
 -- Raw observations are redacted, append-only inputs. Rollup and alert behavior
 -- is controlled by rows so a tenant can tune thresholds without code changes.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101815_track5_metric_rollups_v1'));
+SELECT pg_advisory_lock(hashtext('20261231165005_track5_metric_rollups_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -18,12 +18,8 @@ CREATE TABLE IF NOT EXISTS public.ops_metric_rollup_config (
   enabled boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (organization_id, metric_key)
+  UNIQUE NULLS NOT DISTINCT (organization_id, metric_key)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ops_metric_rollup_config_global_idx
-  ON public.ops_metric_rollup_config (metric_key) WHERE organization_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS ops_metric_rollup_config_org_idx
-  ON public.ops_metric_rollup_config (organization_id, metric_key) WHERE organization_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.ops_metric_observations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -32,15 +28,17 @@ CREATE TABLE IF NOT EXISTS public.ops_metric_observations (
   observed_at timestamptz NOT NULL DEFAULT now(),
   value numeric NOT NULL CHECK (value >= 0),
   outcome text NOT NULL DEFAULT 'ok' CHECK (outcome IN ('ok','error')),
-  dimensions jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(dimensions) = 'object'),
+  dimensions jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (
+    dimensions = '{}' OR (dimensions = jsonb_build_object('resource_key', dimensions->>'resource_key')
+      AND coalesce(dimensions->>'resource_key' ~ '^[a-zA-Z0-9_.:-]{1,128}$', false))),
   source text NOT NULL CHECK (source ~ '^[a-z][a-z0-9_.-]{1,80}$'),
-  dedupe_key text,
+  dedupe_key text CHECK (octet_length(dedupe_key) <= 512),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ops_metric_observations_dedupe_idx
   ON public.ops_metric_observations (dedupe_key) WHERE dedupe_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ops_metric_observations_metric_time_idx
-  ON public.ops_metric_observations (organization_id, metric_key, observed_at DESC);
+  ON public.ops_metric_observations (metric_key, observed_at DESC, organization_id);
 
 CREATE TABLE IF NOT EXISTS public.ops_metric_rollups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -57,10 +55,8 @@ CREATE TABLE IF NOT EXISTS public.ops_metric_rollups (
   max_value numeric,
   error_rate numeric NOT NULL DEFAULT 0 CHECK (error_rate BETWEEN 0 AND 1),
   generated_at timestamptz NOT NULL DEFAULT now(),
-  rollup_key text GENERATED ALWAYS AS (coalesce(organization_id::text, 'global') || ':' || metric_key || ':' || extract(epoch FROM window_start)::text || ':' || dimensions::text) STORED,
-  UNIQUE (organization_id, metric_key, window_start, dimensions)
+  UNIQUE NULLS NOT DISTINCT (organization_id, metric_key, window_start, dimensions)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ops_metric_rollups_key_idx ON public.ops_metric_rollups (rollup_key);
 CREATE INDEX IF NOT EXISTS ops_metric_rollups_lookup_idx
   ON public.ops_metric_rollups (organization_id, metric_key, window_end DESC);
 
@@ -68,6 +64,7 @@ CREATE TABLE IF NOT EXISTS public.ops_metric_alerts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid REFERENCES public.organizations(id) ON DELETE CASCADE,
   metric_key text NOT NULL,
+  rollup_id uuid NOT NULL UNIQUE REFERENCES public.ops_metric_rollups(id) ON DELETE CASCADE,
   severity text NOT NULL CHECK (severity IN ('warning','critical')),
   observed_value numeric NOT NULL,
   threshold numeric NOT NULL,
@@ -111,11 +108,11 @@ GRANT ALL ON TABLE public.ops_metric_rollup_config, public.ops_metric_observatio
   public.ops_metric_rollups, public.ops_metric_alerts TO service_role;
 
 CREATE POLICY ops_metric_config_tenant_read ON public.ops_metric_rollup_config FOR SELECT TO authenticated, ui_rpc_executor
-  USING (organization_id IS NULL OR organization_id = public.current_user_org_id() OR public.is_platform_user());
+  USING (public.user_has_capability_v1('observability.read') AND (organization_id IS NULL OR organization_id = public.current_user_org_id() OR public.is_platform_user()));
 CREATE POLICY ops_metric_rollups_tenant_read ON public.ops_metric_rollups FOR SELECT TO authenticated, ui_rpc_executor
-  USING (organization_id = public.current_user_org_id() OR public.is_platform_user());
+  USING (public.user_has_capability_v1('observability.read') AND (organization_id = public.current_user_org_id() OR public.is_platform_user()));
 CREATE POLICY ops_metric_alerts_tenant_read ON public.ops_metric_alerts FOR SELECT TO authenticated, ui_rpc_executor
-  USING (organization_id = public.current_user_org_id() OR public.is_platform_user());
+  USING (public.user_has_capability_v1('observability.read') AND (organization_id = public.current_user_org_id() OR public.is_platform_user()));
 CREATE POLICY ops_metric_config_service ON public.ops_metric_rollup_config FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY ops_metric_observations_service ON public.ops_metric_observations FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY ops_metric_rollups_service ON public.ops_metric_rollups FOR ALL TO service_role USING (true) WITH CHECK (true);
@@ -128,33 +125,29 @@ CREATE OR REPLACE FUNCTION public.record_ops_metric_observation_v1(
 )
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER VOLATILE
 SET search_path TO public, extensions, pg_temp SET row_security = on AS $$
-DECLARE v_org uuid := COALESCE(p_organization_id, public.current_user_org_id()); v_id uuid;
+DECLARE v_id uuid; v_metric text := lower(trim(p_metric_key));
 BEGIN
-  IF auth.uid() IS NULL AND COALESCE(auth.jwt()->>'role', current_setting('request.jwt.claim.role', true), '') <> 'service_role' THEN
-    RAISE EXCEPTION 'authenticated caller required' USING ERRCODE = '42501';
-  END IF;
-  IF COALESCE(auth.jwt()->>'role', current_setting('request.jwt.claim.role', true), '') <> 'service_role'
-     AND v_org IS DISTINCT FROM public.current_user_org_id() THEN
-    RAISE EXCEPTION 'organization_scope_required' USING ERRCODE = '42501';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.ops_metric_rollup_config c WHERE c.metric_key = lower(trim(p_metric_key)) AND c.enabled) THEN
+  IF NOT COALESCE((SELECT c.enabled FROM public.ops_metric_rollup_config c
+    WHERE c.metric_key = v_metric AND (c.organization_id IS NULL OR c.organization_id = p_organization_id)
+    ORDER BY c.organization_id NULLS LAST LIMIT 1), false) THEN
     RAISE EXCEPTION 'metric_not_configured' USING ERRCODE = '22023';
   END IF;
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, value, outcome, dimensions, source, dedupe_key, observed_at)
-  VALUES (v_org, lower(trim(p_metric_key)), p_value, lower(trim(p_outcome)), COALESCE(p_dimensions, '{}'::jsonb), 'runtime', p_dedupe_key, COALESCE(p_observed_at, now()))
+  VALUES (p_organization_id, v_metric, p_value, lower(trim(p_outcome)), COALESCE(p_dimensions, '{}'::jsonb), 'runtime',
+    'runtime:' || coalesce(p_organization_id::text, 'global') || ':' || v_metric || ':' || p_dedupe_key, COALESCE(p_observed_at, now()))
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING RETURNING id INTO v_id;
   RETURN v_id;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.run_ops_metric_rollup_worker_v1()
 RETURNS json LANGUAGE plpgsql SECURITY DEFINER VOLATILE
 SET search_path TO public, extensions, pg_temp AS $$
-DECLARE c record; r record; v_start timestamptz; v_end timestamptz := now(); v_value numeric; v_threshold numeric; v_severity text; v_rollups integer := 0; v_alerts integer := 0;
+DECLARE c record; r record; v_rollup uuid; v_start timestamptz; v_end timestamptz := now(); v_value numeric; v_threshold numeric; v_severity text; v_rollups integer := 0; v_alerts integer := 0;
 BEGIN
-  IF NOT pg_try_advisory_lock(hashtextextended('ops_metric_rollup_worker_v1', 0)) THEN RETURN json_build_object('status','locked'); END IF;
+  IF NOT pg_try_advisory_xact_lock(hashtextextended('ops_metric_rollup_worker_v1', 0)) THEN RETURN json_build_object('status','locked'); END IF;
   -- Canonical ledgers are converted to observations with stable dedupe keys.
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
   SELECT organization_id, 'request_latency', timestamp, duration_ms, CASE WHEN response_status >= 500 OR error_message IS NOT NULL THEN 'error' ELSE 'ok' END, 'api_call_log', 'api_call_log:' || id::text
@@ -166,12 +159,13 @@ BEGIN
    WHERE wi.created_at >= v_end - interval '24 hours'
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
-  SELECT CASE WHEN context->>'organization_id' ~* '^[0-9a-f-]{36}$' THEN (context->>'organization_id')::uuid END, 'queue_dwell', COALESCE(completed_at, created_at), GREATEST(0, extract(epoch FROM (COALESCE(completed_at, v_end) - created_at)) * 1000), CASE WHEN status IN ('failed','permanently_failed') THEN 'error' ELSE 'ok' END, 'outbound_calls', 'outbound_dwell:' || id::text
+  SELECT (SELECT o.id FROM public.organizations o WHERE o.id = CASE WHEN pg_input_is_valid(context->>'organization_id', 'uuid') THEN (context->>'organization_id')::uuid END), 'queue_dwell', COALESCE(completed_at, created_at), GREATEST(0, extract(epoch FROM (COALESCE(completed_at, v_end) - created_at)) * 1000), CASE WHEN status IN ('failed','permanently_failed') THEN 'error' ELSE 'ok' END, 'outbound_calls', 'outbound_dwell:' || id::text
     FROM public.outbound_calls WHERE created_at >= v_end - interval '24 hours'
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
-  SELECT CASE WHEN context->>'organization_id' ~* '^[0-9a-f-]{36}$' THEN (context->>'organization_id')::uuid END, 'queue_lag', v_end, GREATEST(0, extract(epoch FROM (v_end - scheduled_at)) * 1000), CASE WHEN status IN ('failed','permanently_failed') THEN 'error' ELSE 'ok' END, 'outbound_lag:' || id::text || ':' || to_char(v_end, 'YYYYMMDDHH24MI')
-    FROM public.outbound_calls WHERE status IN ('pending','in_progress_edge') AND scheduled_at <= v_end;
+  SELECT (SELECT o.id FROM public.organizations o WHERE o.id = CASE WHEN pg_input_is_valid(context->>'organization_id', 'uuid') THEN (context->>'organization_id')::uuid END), 'queue_lag', v_end, GREATEST(0, extract(epoch FROM (v_end - scheduled_at)) * 1000), CASE WHEN status IN ('failed','permanently_failed') THEN 'error' ELSE 'ok' END, 'outbound_calls', 'outbound_lag:' || id::text || ':' || to_char(v_end, 'YYYYMMDDHH24MI')
+    FROM public.outbound_calls WHERE status IN ('pending','in_progress_edge') AND scheduled_at <= v_end
+  ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
   EXECUTE $db_pool$
     INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, source, dedupe_key)
     SELECT NULL, 'db_pool_utilization', now(), LEAST(1, COALESCE((count(*) FILTER (WHERE state = 'active'))::numeric / NULLIF((SELECT setting::numeric FROM pg_settings WHERE name = 'max_connections'), 0), 0)), 'pg_stat_activity', 'db_pool:' || to_char(now(), 'YYYYMMDDHH24MI')
@@ -186,11 +180,11 @@ BEGIN
       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
     $db_wal$;
   END IF;
-  IF to_regclass('pg_catalog.pg_stat_statements') IS NOT NULL THEN
+  IF to_regclass('extensions.pg_stat_statements') IS NOT NULL THEN
     EXECUTE $db_query$
       INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, source, dedupe_key)
       SELECT NULL, 'db_query_latency', now(), COALESCE(avg(mean_exec_time), 0), 'pg_stat_statements', 'db_query:' || to_char(now(), 'YYYYMMDDHH24MI')
-      FROM pg_catalog.pg_stat_statements WHERE calls > 0
+      FROM extensions.pg_stat_statements WHERE calls > 0
       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
     $db_query$;
   END IF;
@@ -243,41 +237,33 @@ BEGIN
         percentile_cont(0.99) WITHIN GROUP (ORDER BY value) p99,
         avg(value) avg_value, max(value) max_value,
         coalesce(avg((outcome = 'error')::integer), 0) error_rate
-      FROM public.ops_metric_observations
+      FROM public.ops_metric_observations o
       WHERE metric_key = c.metric_key AND observed_at >= v_start AND observed_at <= v_end
-        AND (c.organization_id IS NULL OR organization_id = c.organization_id)
+        AND (organization_id = c.organization_id OR (c.organization_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM public.ops_metric_rollup_config t
+          WHERE t.metric_key = o.metric_key AND t.organization_id = o.organization_id)))
       GROUP BY organization_id, metric_key, dimensions
     LOOP
       INSERT INTO public.ops_metric_rollups(organization_id, metric_key, window_start, window_end, dimensions, sample_count, p50, p95, p99, avg_value, max_value, error_rate)
       VALUES (r.organization_id, r.metric_key, v_start, v_end, r.dimensions, r.sample_count, r.p50, r.p95, r.p99, r.avg_value, r.max_value, r.error_rate)
-      ON CONFLICT (rollup_key) DO UPDATE SET sample_count=EXCLUDED.sample_count,p50=EXCLUDED.p50,p95=EXCLUDED.p95,p99=EXCLUDED.p99,avg_value=EXCLUDED.avg_value,max_value=EXCLUDED.max_value,error_rate=EXCLUDED.error_rate,generated_at=now();
+      ON CONFLICT (organization_id, metric_key, window_start, dimensions) DO UPDATE SET sample_count=EXCLUDED.sample_count,p50=EXCLUDED.p50,p95=EXCLUDED.p95,p99=EXCLUDED.p99,avg_value=EXCLUDED.avg_value,max_value=EXCLUDED.max_value,error_rate=EXCLUDED.error_rate,generated_at=now() RETURNING id INTO v_rollup;
       v_rollups := v_rollups + 1;
       v_value := CASE c.threshold_field WHEN 'p95' THEN r.p95 WHEN 'error_rate' THEN r.error_rate WHEN 'max_value' THEN r.max_value ELSE r.avg_value END;
-      IF r.sample_count >= c.min_samples AND c.warn_threshold IS NOT NULL AND v_value >= c.warn_threshold THEN
-        v_threshold := CASE WHEN c.critical_threshold IS NOT NULL AND v_value >= c.critical_threshold THEN c.critical_threshold ELSE c.warn_threshold END;
-        v_severity := CASE WHEN c.critical_threshold IS NOT NULL AND v_value >= c.critical_threshold THEN 'critical' ELSE 'warning' END;
-        INSERT INTO public.ops_metric_alerts(organization_id, metric_key, severity, observed_value, threshold, window_end, dedupe_key)
-        VALUES (
-          r.organization_id, r.metric_key, v_severity, v_value, v_threshold, v_end,
-          format(
-            '%s:%s:%s:%s:%s',
-            coalesce(r.organization_id::text, 'global'),
-            r.metric_key,
-            coalesce(r.dimensions->>'resource_key', ''),
-            to_char(v_end, 'YYYYMMDDHH24MI'),
-            r.dimensions::text
-          )
-        )
-        ON CONFLICT (dedupe_key) DO UPDATE SET observed_value=EXCLUDED.observed_value, severity=EXCLUDED.severity, status='open', resolved_at=NULL;
+      v_severity := CASE WHEN v_value >= c.critical_threshold THEN 'critical' WHEN v_value >= c.warn_threshold THEN 'warning' END;
+      IF r.sample_count >= c.min_samples AND v_severity IS NOT NULL THEN
+        v_threshold := CASE WHEN v_severity = 'critical' THEN c.critical_threshold ELSE c.warn_threshold END;
+        INSERT INTO public.ops_metric_alerts(rollup_id, organization_id, metric_key, severity, observed_value, threshold, window_end, dedupe_key)
+        VALUES (v_rollup, r.organization_id, r.metric_key, v_severity, v_value, v_threshold, v_end,
+          format('%s:%s:%s:%s', coalesce(r.organization_id::text, 'global'), r.metric_key,
+            to_char(v_end AT TIME ZONE 'UTC', 'YYYYMMDDHH24MI'), r.dimensions::text))
+        ON CONFLICT (dedupe_key) DO UPDATE SET rollup_id=EXCLUDED.rollup_id, window_end=EXCLUDED.window_end,
+          observed_value=EXCLUDED.observed_value, threshold=EXCLUDED.threshold, severity=EXCLUDED.severity, status='open', resolved_at=NULL;
         v_alerts := v_alerts + 1;
       END IF;
     END LOOP;
   END LOOP;
   IF to_regclass('public.cron_config') IS NOT NULL THEN UPDATE public.cron_config SET last_run_at=now() WHERE worker_name='ops_metric_rollup_worker'; END IF;
-  PERFORM pg_advisory_unlock(hashtextextended('ops_metric_rollup_worker_v1', 0));
   RETURN json_build_object('status','ok','rollups',v_rollups,'alerts',v_alerts);
-EXCEPTION WHEN OTHERS THEN
-  PERFORM pg_advisory_unlock(hashtextextended('ops_metric_rollup_worker_v1', 0)); RAISE;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.run_ops_metric_rollup_worker_v1() FROM PUBLIC, anon, authenticated;
@@ -291,22 +277,28 @@ CREATE OR REPLACE FUNCTION public.get_ops_metric_owner_rollups_v1(
 RETURNS TABLE (
   organization_id uuid, metric_key text, window_start timestamptz, window_end timestamptz,
   sample_count integer, p50 numeric, p95 numeric, p99 numeric, avg_value numeric,
-  max_value numeric, error_rate numeric, alert_severity text
+  max_value numeric, error_rate numeric, alert_severity text, resource_key text
 )
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$
+DECLARE
+  v_platform boolean := COALESCE(public.is_platform_user(), false);
+  v_org uuid := public.current_user_org_id();
 BEGIN
-  IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('observability.read') THEN
+  IF auth.uid() IS NULL OR public.user_has_capability_v1('observability.read') IS NOT TRUE
+     OR NOT (v_platform OR COALESCE(v_org IS NOT NULL AND public.current_user_scope_type() = 'tenant', false)) THEN
     RAISE EXCEPTION 'Capability denied: observability.read' USING ERRCODE = '42501';
   END IF;
-
   RETURN QUERY
-  SELECT r.organization_id, r.metric_key, r.window_start, r.window_end, r.sample_count, r.p50, r.p95, r.p99, r.avg_value, r.max_value, r.error_rate,
-    (SELECT a.severity FROM public.ops_metric_alerts a WHERE a.organization_id IS NOT DISTINCT FROM r.organization_id AND a.metric_key = r.metric_key AND a.status = 'open' ORDER BY a.created_at DESC LIMIT 1)
+  SELECT DISTINCT ON (r.organization_id, r.metric_key, r.dimensions)
+    r.organization_id, r.metric_key, r.window_start, r.window_end, r.sample_count,
+    r.p50, r.p95, r.p99, r.avg_value, r.max_value, r.error_rate, a.severity, r.dimensions->>'resource_key'
   FROM public.ops_metric_rollups r
+  LEFT JOIN public.ops_metric_alerts a ON a.rollup_id = r.id AND a.status = 'open'
   WHERE r.window_end >= now() - make_interval(mins => GREATEST(1, LEAST(p_window_minutes, 1440)))
     AND (p_metric_key IS NULL OR r.metric_key = lower(trim(p_metric_key)))
-    AND (public.is_platform_user() AND (p_organization_id IS NULL OR r.organization_id = p_organization_id)
-      OR NOT public.is_platform_user() AND r.organization_id = public.current_user_org_id());
+    AND (p_organization_id IS NULL OR r.organization_id = p_organization_id)
+    AND (v_platform OR r.organization_id = v_org)
+  ORDER BY r.organization_id, r.metric_key, r.dimensions, r.window_end DESC, r.id;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.get_ops_metric_owner_rollups_v1(text,uuid,integer) FROM PUBLIC, anon;
@@ -322,8 +314,8 @@ CREATE OR REPLACE FUNCTION api.record_ops_metric_observation_v1(
 RETURNS uuid LANGUAGE sql VOLATILE SET search_path TO public, extensions, pg_temp AS $$
   SELECT public.record_ops_metric_observation_v1(p_metric_key, p_value, p_organization_id, p_outcome, p_dimensions, p_observed_at, p_dedupe_key);
 $$;
-REVOKE ALL ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION api.get_ops_metric_owner_rollups_v1(
   p_metric_key text DEFAULT NULL,
@@ -333,11 +325,11 @@ CREATE OR REPLACE FUNCTION api.get_ops_metric_owner_rollups_v1(
 RETURNS TABLE (
   organization_id uuid, metric_key text, window_start timestamptz, window_end timestamptz,
   sample_count integer, p50 numeric, p95 numeric, p99 numeric, avg_value numeric,
-  max_value numeric, error_rate numeric, alert_severity text
+  max_value numeric, error_rate numeric, alert_severity text, resource_key text
 )
 LANGUAGE plpgsql STABLE SET search_path TO public, extensions, pg_temp AS $$
 BEGIN
-  IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('observability.read') THEN
+  IF auth.uid() IS NULL OR public.user_has_capability_v1('observability.read') IS NOT TRUE THEN
     RAISE EXCEPTION 'Capability denied: observability.read' USING ERRCODE = '42501';
   END IF;
 
@@ -379,7 +371,7 @@ BEGIN
       COALESCE(v_value#>'{apps,console,sections,0,items}', '[]'::jsonb) || jsonb_build_array(v_item));
     v_value := jsonb_set(v_value, '{apps,console,sections}', v_sections);
     PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_value,
-      'migration:20261230101815_track5_metric_rollups_v1.sql', v_row.schema_version, 'Expose Track 5 metric health owner drilldown');
+      'migration:20261231165005_track5_metric_rollups_v1.sql', v_row.schema_version, 'Expose Track 5 metric health owner drilldown');
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_navigation:%';
 END $menu$;
@@ -387,5 +379,5 @@ END $menu$;
 COMMENT ON TABLE public.ops_metric_rollup_config IS 'Row-driven metric windows and noisy-neighbor thresholds.';
 COMMENT ON TABLE public.ops_metric_observations IS 'Redacted append-only metric observations. Never store request bodies, URLs, names or contacts.';
 COMMENT ON TABLE public.ops_metric_rollups IS 'Continuous tenant-safe metric projections for owner drilldowns.';
-SELECT pg_advisory_unlock(hashtext('20261230101815_track5_metric_rollups_v1'));
+SELECT pg_advisory_unlock(hashtext('20261231165005_track5_metric_rollups_v1'));
 COMMIT;
