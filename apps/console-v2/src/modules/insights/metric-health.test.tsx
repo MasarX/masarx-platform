@@ -9,6 +9,7 @@ import ar from '@/lib/seed-raw/i18n/areas/ar/insights-metrics';
 const row = {
   organization_id: 'org-a',
   metric_key: 'request_latency',
+  resource_key: null,
   window_start: '2026-12-30T09:00:00Z',
   window_end: '2026-12-30T10:00:00Z',
   sample_count: 12,
@@ -31,6 +32,18 @@ describe('metric health owner drilldowns', () => {
     fireEvent.click(await screen.findByText('request_latency'));
     expect(await screen.findByTestId('metric-health-drawer')).toHaveTextContent('P50 / P95 / P99');
     expect(screen.getByTestId('metric-health-drawer')).toHaveTextContent('org-a');
+  });
+
+  it('keeps each resource distinct in the table and detail drawer', async () => {
+    const usage = { ...row, metric_key: 'tenant_resource_usage' };
+    vi.spyOn(supabase, 'rpc').mockResolvedValue([
+      { ...usage, resource_key: 'users.active' },
+      { ...usage, resource_key: 'drivers.active', alert_severity: 'critical' },
+    ]);
+    renderWithProviders(<MetricHealthModule />, { capabilities: ['observability.read'], locale: 'en' });
+    expect(await screen.findByText('tenant_resource_usage / users.active')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('tenant_resource_usage / drivers.active'));
+    expect(screen.getByTestId('metric-health-drawer')).toHaveTextContent('drivers.active');
   });
 
   it('keeps the operational copy in Arabic', async () => {

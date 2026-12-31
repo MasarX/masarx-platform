@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -11,6 +11,7 @@ import { rpc } from '@/lib/supabase';
 export interface MetricHealthRow {
   organization_id: string | null;
   metric_key: string;
+  resource_key: string | null;
   window_start: string;
   window_end: string;
   sample_count: number;
@@ -23,18 +24,9 @@ export interface MetricHealthRow {
   alert_severity: 'warning' | 'critical' | null;
 }
 
-const METRICS = [
-  'request_latency',
-  'db_query_latency',
-  'db_pool_utilization',
-  'db_wal_bytes',
-  'db_partition_health',
-  'edge_invocation',
-  'queue_dwell',
-  'queue_lag',
-  'webhook_failure_rate',
-  'tenant_resource_usage',
-] as const;
+function metricLabel(row: MetricHealthRow) {
+  return [row.metric_key, row.resource_key].filter(Boolean).join(' / ');
+}
 
 function tone(row: MetricHealthRow): ChipKind {
   if (row.alert_severity === 'critical') return 'danger';
@@ -46,7 +38,7 @@ export function MetricHealthModule() {
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
   const { currentTenantId, isPlatformUser } = useIdentity();
   const { t, fmtNumber, fmtTime } = useI18n();
-  const [selected, setSelected] = useState<MetricHealthRow | null>(null);
+  const [selection, setSelection] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ['ops_metric_rollups', currentTenantId(), isPlatformUser()],
     enabled: canRead,
@@ -58,32 +50,11 @@ export function MetricHealthModule() {
       })) ?? [],
     staleTime: 30_000,
   });
-  const latest = useMemo(() => {
-    const byMetric = new Map<string, MetricHealthRow>();
-    for (const row of query.data ?? []) {
-      const previous = byMetric.get(row.metric_key);
-      if (!previous || row.window_end > previous.window_end) byMetric.set(row.metric_key, row);
-    }
-    return METRICS.map((key) => byMetric.get(key)).filter((row): row is MetricHealthRow => Boolean(row));
-  }, [query.data]);
+  const latest = query.data ?? [];
+  const key = (row: MetricHealthRow) =>
+    JSON.stringify([row.organization_id, row.metric_key, row.resource_key]);
+  const selected = canRead && latest.find((row) => key(row) === selection);
 
-  if (!canRead) {
-    return (
-      <div className="page" data-testid="metric-health-page">
-        <PageHeader
-          moduleKey="metricHealth"
-          eyebrow={t('insightsMetrics.eyebrow')}
-          titleAccent={t('insightsMetrics.titleAccent')}
-          titlePlain={t('insightsMetrics.titlePlain')}
-        />
-        <StateView
-          kind="denied"
-          capability={CAP.OBSERVABILITY_READ}
-          hint={t('insightsMetrics.states.denied')}
-        />
-      </div>
-    );
-  }
   return (
     <div className="page" data-testid="metric-health-page">
       <PageHeader
@@ -93,7 +64,13 @@ export function MetricHealthModule() {
         titlePlain={t('insightsMetrics.titlePlain')}
         pills={[<Chip key="window" label={t('insightsMetrics.window')} kind="info" size="xs" />]}
       />
-      {query.isError ? (
+      {!canRead ? (
+        <StateView
+          kind="denied"
+          capability={CAP.OBSERVABILITY_READ}
+          hint={t('insightsMetrics.states.denied')}
+        />
+      ) : query.isError ? (
         <StateView
           kind="error"
           hint={t('insightsMetrics.states.error')}
@@ -118,15 +95,20 @@ export function MetricHealthModule() {
             <tbody>
               {latest.map((row) => (
                 <tr
-                  key={row.metric_key}
+                  key={key(row)}
                   tabIndex={0}
-                  onClick={() => setSelected(row)}
+                  onClick={() => setSelection(key(row))}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') setSelected(row);
+                    if (event.key === 'Enter' || event.key === ' ') setSelection(key(row));
                   }}
                 >
                   <td>
-                    <bdi>{row.metric_key}</bdi>
+                    <bdi>{metricLabel(row)}</bdi>
+                    {isPlatformUser() && (
+                      <div>
+                        <bdi>{row.organization_id ?? t('insightsMetrics.drawer.global')}</bdi>
+                      </div>
+                    )}
                   </td>
                   <td>{fmtNumber(row.sample_count)}</td>
                   <td>{row.p95 == null ? '—' : fmtNumber(row.p95)}</td>
@@ -152,14 +134,14 @@ export function MetricHealthModule() {
         <aside
           className="drawer"
           role="dialog"
-          aria-label={fill(t('insightsMetrics.drawer.title'), { metric: selected.metric_key })}
+          aria-label={fill(t('insightsMetrics.drawer.title'), { metric: metricLabel(selected) })}
           data-testid="metric-health-drawer"
         >
-          <button type="button" className="button button--ghost" onClick={() => setSelected(null)}>
+          <button type="button" className="button button--ghost" onClick={() => setSelection(null)}>
             {t('insightsMetrics.drawer.close')}
           </button>
           <h2>
-            <bdi>{selected.metric_key}</bdi>
+            <bdi>{metricLabel(selected)}</bdi>
           </h2>
           <dl>
             <dt>{t('insightsMetrics.columns.samples')}</dt>
