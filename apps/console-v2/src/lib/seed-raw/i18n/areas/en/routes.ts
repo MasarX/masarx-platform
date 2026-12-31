@@ -98,6 +98,7 @@ const messages = {
       '/platform/release-proof': 'Release proof',
       '/platform/commands': 'Commands',
       '/platform/records': 'All records',
+      '/platform/announcements': 'Announcements & maintenance',
       '/platform/alerts': 'Alerts',
       '/platform/feature-flags': 'Feature flags',
       '/platform/releases': 'Releases',

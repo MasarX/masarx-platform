@@ -98,6 +98,7 @@ const messages: CatalogShape<typeof English> = {
       '/platform/release-proof': 'إثبات الإصدار',
       '/platform/commands': 'الأوامر',
       '/platform/records': 'كل السجلات',
+      '/platform/announcements': 'الإعلانات والصيانة',
       '/platform/alerts': 'التنبيهات',
       '/platform/feature-flags': 'أعلام الميزات',
       '/platform/releases': 'الإصدارات',

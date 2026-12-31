@@ -225,6 +225,7 @@ export const navigation = {
         // `alerts.read`; write actions on the page (New / Pause / Resume /
         // Delete) are gated by `alerts.write`.
         { key: 'platform-alerts', label: 'Alerts', icon: 'bell', route: '/platform/alerts', capability: 'alerts.read' },
+        { key: 'platform-announcements', label: 'Announcements & maintenance', icon: 'bell', route: '/platform/announcements' },
         // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/
         // GrowthBook parity feature-flag management surface. Mirrors
         // public.feature_flags. Read-gated by `feature_flags.read`; write

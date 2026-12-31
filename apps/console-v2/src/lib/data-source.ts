@@ -6663,6 +6663,52 @@ export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: Li
   };
 }
 
+// SYS-05 / UI-12 — canonical cross-product announcement seam. Live mode uses
+// the tenant-filtering RPC. Seed mode stays deliberately empty so demo data
+// can never leak a banner into an unrelated tenant.
+export interface PlatformAnnouncementRow extends Record<string, unknown> {
+  id: string;
+  kind: 'announcement' | 'maintenance';
+  organization_id: string | null;
+  title_en: string;
+  title_ar: string;
+  body_en: string;
+  body_ar: string;
+  severity: 'info' | 'warning' | 'critical' | string;
+  starts_at: string;
+  ends_at: string | null;
+  timezone: string;
+  audience: Record<string, unknown>;
+  requires_ack: boolean;
+  auto_clear: boolean;
+  acknowledged: boolean;
+}
+
+export async function ui_active_announcements_v1(product = 'console'): Promise<PlatformAnnouncementRow[]> {
+  const live = await liveRpc<PlatformAnnouncementRow[]>('ui_active_announcements_v1', { p_product: product });
+  if (live) return Array.isArray(live.data) ? live.data : [];
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC ui_active_announcements_v1');
+  return [];
+}
+
+export async function ui_announcement_acknowledge_v1(id: string, kind: PlatformAnnouncementRow['kind']): Promise<Record<string, unknown>> {
+  const live = await liveRpc<Record<string, unknown>>('ui_announcement_acknowledge_v1', { p_id: id, p_kind: kind });
+  if (live) return (live.data ?? {}) as Record<string, unknown>;
+  return { ok: true, id, kind };
+}
+
+export async function ui_platform_announcement_upsert_v1(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const live = await liveRpc<Record<string, unknown>>('ui_platform_announcement_upsert_v1', { p_args: args });
+  if (live) return (live.data ?? {}) as Record<string, unknown>;
+  return { ...args, id: args.id ?? nextResourceId('announcement') };
+}
+
+export async function ui_maintenance_window_upsert_v1(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const live = await liveRpc<Record<string, unknown>>('ui_maintenance_window_upsert_v1', { p_args: args });
+  if (live) return (live.data ?? {}) as Record<string, unknown>;
+  return { ...args, id: args.id ?? nextResourceId('maintenance') };
+}
+
 const COMPLETE_LIST_PARALLEL_PAGES = 6;
 
 export async function ui_list_resource_complete<T = ResourceRow>(

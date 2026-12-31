@@ -101,6 +101,7 @@ function renderShell() {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   return render(
     <MobileV2NativeShell
+      announcementScope="org-1:user-1"
       timeZone="Asia/Riyadh"
       supabase={client as unknown as MobileV2NativeShellProps["supabase"]}
       activeRole="driver"
@@ -127,6 +128,27 @@ beforeEach(() => {
 afterEach(() => {
   queryClient.clear();
   jest.restoreAllMocks();
+});
+
+test.each(["en-SA", "ar-SA"])("FieldOps shows targeted maintenance in %s until acknowledged", async (locale) => {
+  mockStore.set("mobile.v2.locale", locale);
+  const strings = locale === "ar-SA" ? AR.shell : EN.shell;
+  const title = locale === "ar-SA" ? "صيانة" : "Maintenance";
+  const body = locale === "ar-SA" ? "التفاصيل" : "Planned downtime";
+  data.ui_active_announcements_v1 = [{
+    id: "window", kind: "maintenance", requires_ack: true, title_en: "Maintenance",
+    title_ar: "صيانة", body_en: "Planned downtime", body_ar: "التفاصيل",
+  }];
+  renderShell();
+  expect(await screen.findByText(title)).toBeVisible();
+  expect(rpc).toHaveBeenCalledWith("ui_active_announcements_v1", { p_product: "fieldops" });
+  expect(screen.queryByText(body)).toBeNull();
+  fireEvent.click(screen.getByText(strings.showDetails));
+  expect(screen.getByText(body)).toBeVisible();
+  data.ui_active_announcements_v1 = [];
+  fireEvent.click(screen.getByText(strings.acknowledge));
+  await waitFor(() => expect(screen.queryByTestId("fieldops-announcement-banners")).toBeNull());
+  expect(rpc).toHaveBeenCalledWith("ui_announcement_acknowledge_v1", { p_id: "window", p_kind: "maintenance" });
 });
 
 test("Profile opens from More with only what the server returned, and Back returns to More", async () => {
