@@ -4,14 +4,25 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
+CREATE TABLE public.client_api_environments (
+  environment TEXT PRIMARY KEY CHECK (environment ~ '^[a-z][a-z0-9_]{1,31}$'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.client_api_environments ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.client_api_environments FROM PUBLIC, anon, authenticated, service_role;
+CREATE POLICY client_api_environments_internal ON public.client_api_environments
+  AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+INSERT INTO public.client_api_environments(environment) VALUES ('sandbox'), ('live');
+
 CREATE TABLE IF NOT EXISTS public.client_api_key_scopes (
   scope_key TEXT PRIMARY KEY CHECK (scope_key ~ '^[a-z][a-z0-9_.-]{2,80}$'),
   label_en TEXT NOT NULL,
   label_ar TEXT NOT NULL,
-  http_method TEXT NOT NULL CHECK (http_method IN ('GET','POST','PUT','PATCH','DELETE','HEAD')),
+  http_method TEXT NOT NULL CHECK (public.is_active_lookup_value_v1('http_method', http_method, TRUE)),
   path_pattern TEXT NOT NULL,
   required_capability TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -27,12 +38,12 @@ VALUES
   ('shipments.read', 'Read shipment status', 'قراءة حالة الشحنات', 'GET', '^/api/v1/shipments/[^/]+$', 'shipments.read')
 ON CONFLICT (scope_key) DO UPDATE SET label_en = EXCLUDED.label_en, label_ar = EXCLUDED.label_ar,
   http_method = EXCLUDED.http_method, path_pattern = EXCLUDED.path_pattern,
-  required_capability = EXCLUDED.required_capability, status = 'active', updated_at = now();
+  required_capability = EXCLUDED.required_capability, enabled = TRUE, updated_at = now();
 
 -- Keep the base rights check in place. The registry-backed trigger below adds
 -- active-scope validation without weakening the existing constraint.
 ALTER TABLE public.client_api_keys
-  ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'live' CHECK (environment IN ('sandbox','live')),
+  ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'live' REFERENCES public.client_api_environments(environment),
   ADD COLUMN IF NOT EXISTS allowed_cidrs CIDR[] NOT NULL DEFAULT '{}'::cidr[] CHECK (cardinality(allowed_cidrs) IS NULL OR cardinality(allowed_cidrs) <= 100),
   ADD COLUMN IF NOT EXISTS quota_per_hour INTEGER CHECK (quota_per_hour IS NULL OR quota_per_hour > 0),
   ADD COLUMN IF NOT EXISTS quota_per_day INTEGER CHECK (quota_per_day IS NULL OR quota_per_day > 0);
@@ -42,7 +53,7 @@ ALTER TABLE public.client_api_keys
 -- the transaction-local setting below, never from request JSON or a client field.
 ALTER TABLE public.shipments
   ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'live'
-    CHECK (environment IN ('sandbox','live'));
+    REFERENCES public.client_api_environments(environment);
 CREATE INDEX IF NOT EXISTS idx_shipments_client_environment_reference
   ON public.shipments (client_id, environment, client_reference_upper)
   WHERE client_reference_upper IS NOT NULL;
@@ -52,7 +63,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, ext
 DECLARE v_environment TEXT := NULLIF(current_setting('request.client_api_key_environment', TRUE), '');
 BEGIN
   IF v_environment IS NULL THEN RETURN NEW; END IF;
-  IF v_environment NOT IN ('sandbox','live') THEN
+  IF NOT EXISTS (SELECT 1 FROM public.client_api_environments e WHERE e.environment = v_environment) THEN
     RAISE EXCEPTION 'shipments:environment_invalid' USING ERRCODE = '22023';
   END IF;
   NEW.environment := v_environment;
@@ -96,7 +107,7 @@ BEGIN
   IF cardinality(NEW.rights) IS NULL OR cardinality(NEW.rights) = 0 OR EXISTS (
     SELECT 1 FROM unnest(NEW.rights) r
     WHERE r IS NULL OR NOT EXISTS (
-      SELECT 1 FROM public.client_api_key_scopes s WHERE s.scope_key = r AND s.status = 'active')) THEN
+      SELECT 1 FROM public.client_api_key_scopes s WHERE s.scope_key = r AND s.enabled)) THEN
     RAISE EXCEPTION 'client_api_keys:rights_invalid' USING ERRCODE = '22023';
   END IF;
   RETURN NEW;
@@ -132,7 +143,7 @@ CREATE TABLE IF NOT EXISTS public.client_api_key_usage_aggregates (
   key_id UUID NOT NULL REFERENCES public.client_api_keys(source_id) ON DELETE CASCADE,
   organization_id UUID NOT NULL,
   bucket_start TIMESTAMPTZ NOT NULL,
-  environment TEXT NOT NULL CHECK (environment IN ('sandbox','live')),
+  environment TEXT NOT NULL REFERENCES public.client_api_environments(environment),
   scope_key TEXT NOT NULL DEFAULT '*',
   request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
   allowed_count INTEGER NOT NULL DEFAULT 0 CHECK (allowed_count >= 0),
@@ -153,6 +164,7 @@ CREATE POLICY client_api_key_usage_aggregates_internal ON public.client_api_key_
 INSERT INTO public.table_contracts(table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 SELECT 'public', v.table_name, TRUE, TRUE, FALSE, v.notes
 FROM (VALUES
+  ('client_api_environments', 'API environment identifiers shared by keys, shipments and usage.'),
   ('client_api_key_scopes', 'Validated route scope registry for client API keys.'),
   ('client_api_key_usage_aggregates', 'Hourly historical usage aggregates used for quota enforcement and projections.')
 ) v(table_name, notes)
@@ -161,13 +173,13 @@ WHERE NOT EXISTS (SELECT 1 FROM public.table_contracts c WHERE c.table_schema = 
 CREATE OR REPLACE FUNCTION public.client_api_keys_scope_v1(p_method TEXT, p_path TEXT)
 RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
   SELECT s.scope_key FROM public.client_api_key_scopes s
-   WHERE s.status = 'active' AND s.http_method = upper(COALESCE(p_method, ''))
+   WHERE s.enabled AND s.http_method = upper(COALESCE(p_method, ''))
      AND public.normalize_api_path(p_path) ~ s.path_pattern
    ORDER BY length(s.path_pattern) DESC, s.scope_key LIMIT 1
 $function$;
 CREATE OR REPLACE FUNCTION public.client_api_keys_scope_capability_v1(p_scope TEXT)
 RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-  SELECT required_capability FROM public.client_api_key_scopes WHERE scope_key = p_scope AND status = 'active'
+  SELECT required_capability FROM public.client_api_key_scopes WHERE scope_key = p_scope AND enabled
 $function$;
 REVOKE ALL ON FUNCTION public.client_api_keys_scope_v1(TEXT,TEXT), public.client_api_keys_scope_capability_v1(TEXT)
   FROM PUBLIC, anon, authenticated, service_role;
@@ -304,8 +316,8 @@ BEGIN
     'total',(SELECT count(*) FROM matching),'items',COALESCE((SELECT jsonb_agg(item ORDER BY created_at DESC,item->>'id') FROM page),'[]'::jsonb)) INTO v_result;
   IF v_own THEN
     RETURN v_result || jsonb_build_object(
-      'rights',(SELECT COALESCE(jsonb_agg(s.scope_key ORDER BY s.scope_key),'[]'::jsonb) FROM public.client_api_key_scopes s WHERE s.status='active' AND public.client_api_keys_person_may_v1(auth.uid(),v_client.id,s.required_capability)),
-      'scopes',(SELECT COALESCE(jsonb_agg(jsonb_build_object('key',s.scope_key,'label_en',s.label_en,'label_ar',s.label_ar) ORDER BY s.scope_key),'[]'::jsonb) FROM public.client_api_key_scopes s WHERE s.status='active' AND public.client_api_keys_person_may_v1(auth.uid(),v_client.id,s.required_capability)),
+      'rights',(SELECT COALESCE(jsonb_agg(s.scope_key ORDER BY s.scope_key),'[]'::jsonb) FROM public.client_api_key_scopes s WHERE s.enabled AND public.client_api_keys_person_may_v1(auth.uid(),v_client.id,s.required_capability)),
+      'scopes',(SELECT COALESCE(jsonb_agg(jsonb_build_object('key',s.scope_key,'label_en',s.label_en,'label_ar',s.label_ar) ORDER BY s.scope_key),'[]'::jsonb) FROM public.client_api_key_scopes s WHERE s.enabled AND public.client_api_keys_person_may_v1(auth.uid(),v_client.id,s.required_capability)),
       'senders',(SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'name',s.name) ORDER BY s.name,s.id),'[]'::jsonb) FROM public.senders s WHERE s.client_id=v_client.id AND s.status='active'));
   END IF;
   RETURN v_result || jsonb_build_object('own_setting',EXISTS(SELECT 1 FROM public.settings s WHERE s.category='client_api_keys_policy' AND ((v_client.id IS NOT NULL AND s.scope_type='client' AND s.scope_id=v_client.id) OR (v_client.id IS NULL AND s.scope_type='tenant' AND s.scope_id=v_org))),
@@ -327,11 +339,11 @@ BEGIN
   IF v_policy->'enabled' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'client_api_keys:off' USING ERRCODE='42501'; END IF;
   IF v_client.status IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'client_api_keys:client_inactive' USING ERRCODE='42501'; END IF;
   IF v_name IS NULL OR char_length(v_name) > 80 OR v_name ~ '[[:cntrl:]]' THEN RAISE EXCEPTION 'client_api_keys:name_invalid' USING ERRCODE='22023'; END IF;
-  IF v_environment NOT IN ('sandbox','live') THEN RAISE EXCEPTION 'client_api_keys:environment_invalid' USING ERRCODE='22023'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.client_api_environments e WHERE e.environment = v_environment) THEN RAISE EXCEPTION 'client_api_keys:environment_invalid' USING ERRCODE='22023'; END IF;
   IF jsonb_typeof(p_args->'rights') IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'client_api_keys:rights_invalid' USING ERRCODE='22023'; END IF;
   SELECT array_agg(DISTINCT r ORDER BY r) INTO v_rights FROM jsonb_array_elements_text(p_args->'rights') r;
   IF v_rights IS NULL OR EXISTS (SELECT 1 FROM unnest(v_rights) r WHERE NOT EXISTS
-    (SELECT 1 FROM public.client_api_key_scopes s WHERE s.scope_key = r AND s.status = 'active')) THEN
+    (SELECT 1 FROM public.client_api_key_scopes s WHERE s.scope_key = r AND s.enabled)) THEN
     RAISE EXCEPTION 'client_api_keys:rights_invalid' USING ERRCODE='22023';
   END IF;
   IF EXISTS (SELECT 1 FROM unnest(v_rights) r WHERE NOT public.client_api_keys_person_may_v1(auth.uid(), v_client.id, r)) THEN
@@ -381,6 +393,7 @@ BEGIN
 END;
 $compose$;
 
+-- reconcile-function: 20261230101813_api_gateway_idempotency_ledger_v1.sql
 CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_v1(p_token TEXT, p_method TEXT, p_path TEXT, p_headers JSONB, p_body JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
@@ -397,7 +410,7 @@ BEGIN
   IF v_key.source_id IS NULL OR public.client_api_keys_problem_v1(v_key) IS NOT NULL OR p_headers->>'x-masarx-auth-source' IN ('path','query') THEN
     RETURN jsonb_build_object('action','error','status',401,'body',jsonb_build_object('error','invalid_token'),'correlation_id',v_corr);
   END IF;
-  IF v_environment NOT IN ('sandbox','live') THEN RETURN jsonb_build_object('action','error','status',400,'body',jsonb_build_object('error','invalid_environment'),'correlation_id',v_corr); END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.client_api_environments e WHERE e.environment = v_environment) THEN RETURN jsonb_build_object('action','error','status',400,'body',jsonb_build_object('error','invalid_environment'),'correlation_id',v_corr); END IF;
   IF v_key.environment <> v_environment THEN RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','environment_not_allowed'),'correlation_id',v_corr); END IF;
   v_ip := public.client_api_keys_request_ip_v1(p_headers);
   IF cardinality(v_key.allowed_cidrs) > 0 AND (v_ip IS NULL OR NOT EXISTS (SELECT 1 FROM unnest(v_key.allowed_cidrs) n WHERE v_ip <<= n)) THEN
@@ -442,6 +455,7 @@ $function$;
 REVOKE ALL ON FUNCTION public.client_api_gateway_intake_v1(TEXT,TEXT,TEXT,JSONB,JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Only the guarded intake and the optional ledger call this owner-only handler.
+-- reconcile-function: 20261230101813_api_gateway_idempotency_ledger_v1.sql
 CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_without_idempotency_v1(
   p_token TEXT, p_method TEXT, p_path TEXT, p_headers JSONB, p_body JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$

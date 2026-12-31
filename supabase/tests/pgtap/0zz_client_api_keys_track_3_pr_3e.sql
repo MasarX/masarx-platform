@@ -19,8 +19,15 @@ SELECT has_function('public', 'client_api_keys_usage_projection_v1', 'quota proj
 SELECT has_function('public', 'client_api_keys_quota_problem_v1', 'quota classifier exists');
 SELECT has_function('public', 'client_api_keys_request_ip_v1', 'CIDR request IP parser exists');
 SELECT has_function('public', 'shipments_apply_client_api_environment_v1', 'shipment environment trigger exists');
-SELECT is((SELECT count(*)::int FROM public.client_api_key_scopes WHERE status = 'active'), 2,
+SELECT is((SELECT count(*)::int FROM public.client_api_key_scopes WHERE enabled), 2,
   'the two shipped routes are registered as data');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.client_api_environments', 'INSERT,UPDATE,DELETE'),
+  'callers cannot add or change environments');
+SELECT throws_ok($$UPDATE public.client_api_key_scopes SET http_method='INVALID' WHERE scope_key='shipments.read'$$,
+  '23514', NULL, 'only a registered method can be assigned');
+UPDATE public.client_api_key_scopes SET enabled=FALSE WHERE scope_key='shipments.read';
+SELECT is(public.client_api_keys_scope_v1('GET', '/api/v1/shipments/TRK-1'), NULL, 'disabled scopes do not match');
+UPDATE public.client_api_key_scopes SET enabled=TRUE WHERE scope_key='shipments.read';
 SELECT is(public.client_api_keys_scope_v1('POST', '/api/v1/shipments'), 'shipments.create', 'POST resolves from the registry');
 SELECT is(public.client_api_keys_scope_v1('GET', '/api/v1/shipments/TRK-1'), 'shipments.read', 'GET resolves from the registry');
 SELECT is(public.client_api_keys_scope_v1('DELETE', '/api/v1/shipments/TRK-1'), NULL, 'unregistered methods fail closed');
