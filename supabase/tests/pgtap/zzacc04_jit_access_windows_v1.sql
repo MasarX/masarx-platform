@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(24);
+SELECT plan(25);
 
 DO $$
 DECLARE
@@ -293,6 +293,8 @@ SELECT ok(
     SELECT 1 FROM public.decision_log
      WHERE resource_type = 'rbac_user_role_assignment'
        AND resource_id = current_setting('test.acc04_assignment')::uuid
+       AND decision_category = 'access_policy.rbac_revoke_role'
+       AND decision_outcome = 'revoked'
        AND decision_point = 'expire_rbac_user_role_assignments_v1'
        AND organization_id = current_setting('test.acc04_org')::uuid
        AND (decision_inputs->>'expired_at')::timestamptz = '2026-12-29 01:00:00+00'
@@ -316,6 +318,17 @@ SELECT is(
   'repeating the same expiry sweep is idempotent'
 );
 RESET ROLE;
+
+SELECT is(
+  (SELECT count(*)
+     FROM public.decision_log d
+     JOIN public.domain_events e ON e.correlation_id = d.correlation_id
+      AND e.organization_id = d.organization_id AND e.resource_id = d.resource_id
+    WHERE d.resource_id = current_setting('test.acc04_assignment')::uuid
+      AND d.decision_point = 'expire_rbac_user_role_assignments_v1'
+      AND e.event_type = 'rbac_user_role_assignment.expired'),
+  1::bigint, 'the repeated sweep leaves exactly one correlated decision and event'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

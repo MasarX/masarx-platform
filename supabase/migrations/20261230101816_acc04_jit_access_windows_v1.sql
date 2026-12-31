@@ -219,14 +219,15 @@ BEGIN
      RETURNING ura.id, ura.organization_id, ura.user_id, ura.role_id
   ), audit_rows AS MATERIALIZED (
     SELECT id, organization_id, gen_random_uuid() AS correlation_id,
-           jsonb_build_object('user_id', user_id, 'role_id', role_id, 'expired_at', v_now) AS details
+           jsonb_build_object('user_id', user_id, 'role_id', role_id,
+                              'reason', 'effective_window_expired', 'expired_at', v_now) AS details
       FROM revoked
   ), decisions AS (
     INSERT INTO public.decision_log (
       id, organization_id, decision_category, resource_type, resource_id,
       decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id
     )
-    SELECT gen_random_uuid(), organization_id, 'access_policy.rbac_expiry',
+    SELECT gen_random_uuid(), organization_id, 'access_policy.rbac_revoke_role',
            'rbac_user_role_assignment', id, 'expire_rbac_user_role_assignments_v1',
            'revoked', details, 'expire_rbac_user_role_assignments_v1', correlation_id
       FROM audit_rows
