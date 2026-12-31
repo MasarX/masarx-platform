@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(43);
+SELECT plan(48);
 
 SELECT has_table('public', 'audit_retention_policies', 'tenant retention policy table exists');
 SELECT has_table('public', 'audit_legal_holds', 'legal holds table exists');
@@ -31,6 +31,13 @@ SELECT ok(has_function_privilege('service_role', 'public.claim_audit_delivery_v1
 SELECT ok(NOT has_function_privilege('authenticated', 'public.claim_audit_delivery_v1(integer,integer)', 'EXECUTE'),
   'authenticated cannot claim deliveries');
 
+SELECT ok(NOT has_function_privilege('anon', 'api.ui_audit_delivery_health_v1(uuid)', 'EXECUTE'),
+  'anonymous callers cannot execute the health wrapper');
+SELECT throws_ok('SELECT public.claim_audit_delivery_v1(NULL, 60)', '22023', 'Invalid delivery claim bounds',
+  'NULL cannot bypass the batch limit');
+SELECT throws_ok('SELECT public.claim_audit_delivery_v1(1, NULL)', '22023', 'Invalid delivery claim bounds',
+  'NULL cannot create a lease without an expiry');
+
 SELECT ok(position('ON CONFLICT (idempotency_key)' IN pg_get_functiondef('public.audit_delivery_enqueue_trigger_v1()'::regprocedure)) > 0,
   'audit event enqueue is idempotent');
 SELECT ok((SELECT COALESCE(bool_or(pg_get_constraintdef(oid) LIKE '%awaiting_signature%'), false)
@@ -44,7 +51,7 @@ SELECT ok(position('LEAST(3600' IN pg_get_functiondef('public.record_audit_deliv
   'retry delay is bounded');
 SELECT ok(position('audit_retention_policy_evidence' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0,
   'purge records policy evidence');
-SELECT ok(position('audit_event_on_legal_hold_v1' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0,
+SELECT ok(position('audit_event_on_legal_hold_at_v1(e, v_now)' IN pg_get_functiondef('public.purge_audit_events_v1()'::regprocedure)) > 0,
   'purge checks legal holds');
 SELECT ok(position('retention_days' IN pg_get_functiondef('public.ui_verify_audit_trail_v1(uuid)'::regprocedure)) > 0,
   'verification reports resolved retention days');
@@ -96,6 +103,9 @@ SELECT throws_ok(
   'a stale worker cannot complete after reclaim');
 SELECT is((SELECT status FROM public.audit_delivery_outbox WHERE id = (SELECT id FROM aud07_new_claim)),
   'in_flight', 'stale completion leaves the replacement lease in flight');
+
+SELECT is((SELECT public.record_audit_delivery_attempt_v1(id, lease_token, 'succeeded') FROM aud07_new_claim),
+  'succeeded', 'the replacement worker can complete delivery');
 
 INSERT INTO public.audit_trail_heads (organization_id)
 SELECT organization_id FROM aud07_delivery_fixture;
