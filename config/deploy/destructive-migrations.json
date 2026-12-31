@@ -88,8 +88,8 @@
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
   },
   {
-    "file": "20261230101718_saas_metering_durability_v1.sql",
-    "sha256": "a06e1d57727b57be49ddcb427416baf0cc1fe65900287dd3502b8cf1e3386b7e",
+    "file": "20261230101801_saas_metering_durability_v1.sql",
+    "sha256": "42bab1e50cf3426163a6fbac1b7da35b8536d002d8814b1ce847081895f9f685",
     "issue": 3000,
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-30T00:00:00Z",

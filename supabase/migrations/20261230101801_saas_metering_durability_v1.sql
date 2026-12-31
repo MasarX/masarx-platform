@@ -50,8 +50,6 @@ WHERE c.organization_id = keep.organization_id
 ALTER TABLE public.saas_usage_counters
   ADD CONSTRAINT saas_usage_counters_org_metric_period_start_key
   UNIQUE (organization_id, metric_key, period, period_start);
-CREATE INDEX saas_usage_counters_period_idx
-  ON public.saas_usage_counters (organization_id, metric_key, period, period_start);
 
 -- The shipment meter writes now, so keep the current and future monthly ledger
 -- partitions available before enabling the fail-closed trigger below.
