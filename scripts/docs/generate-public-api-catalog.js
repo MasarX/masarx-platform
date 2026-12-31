@@ -277,7 +277,7 @@ function buildLlms(manifest) {
   ];
   for (const operation of manifest.operations) lines.push(`- ${operation.method} ${operation.path} — ${operation.operation_id} (${operation.surface})`);
   lines.push('', '## العربية', 'استخدم عقد `/v1` للتكاملات الجديدة. تحافظ المنصة على عزل المستأجر والصلاحيات على الخادم، وتدعم العربية والإنجليزية بنفس أشكال JSON.', '');
-  return `${lines.join('\n')}\n`;
+  return lines.join('\n');
 }
 
 function buildSurfaceDoc(entries) {

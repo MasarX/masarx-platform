@@ -19,6 +19,7 @@ deno.lock linguist-generated=true
 /docs/api/llms.txt linguist-generated=true
 /docs/api/public-surface.md linguist-generated=true
 /config/edge/public-surface-audit.json linguist-generated=true
+/packages/api-sdk/src/generated/schema.d.ts linguist-generated=true
 /supabase/functions/resource-import-studio/_vendor/** linguist-generated=true
 
 # TanStack Router and test-generated baselines.

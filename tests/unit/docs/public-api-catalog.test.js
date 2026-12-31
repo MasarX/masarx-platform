@@ -40,6 +40,7 @@ describe('public API catalog', () => {
     expect(artifacts.manifest).toBe(fs.readFileSync(manifestPath, 'utf8'));
     expect(artifacts.audit).toBe(fs.readFileSync(auditPath, 'utf8'));
     expect(artifacts.llms).toContain('## Published operations');
+    expect(artifacts.llms).toMatch(/\S\n$/);
     expect(artifacts.llms).not.toContain('browser-only');
     expect(artifacts.surfaceDoc).not.toContain('| browser-only |');
     expect(artifacts.openapi.replace(/\r\n/g, '\n')).toBe(fs.readFileSync(openapiPath, 'utf8').replace(/\r\n/g, '\n'));
