@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(47);
+SELECT plan(51);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
@@ -185,5 +185,27 @@ SELECT is(public.replay_erasure_after_restore_v1((SELECT id FROM restore_test))-
   'replay erases the restored record');
 SELECT is(public.replay_erasure_after_restore_v1((SELECT id FROM restore_test))->>'rows_deleted', '1',
   'idempotent replay reports the durable count');
+-- The same record ID may exist under different organizations on a partition.
+CREATE TABLE public.retention_scoped (id UUID, organization_id UUID, closed_at TIMESTAMPTZ)
+  PARTITION BY HASH (organization_id);
+CREATE TABLE public.retention_scoped_leaf PARTITION OF public.retention_scoped FOR VALUES WITH (modulus 1, remainder 0);
+INSERT INTO public.retention_policy_rules(rule_key, category, relation_name, timestamp_column, retention_days)
+VALUES ('synthetic_scoped', 'synthetic', 'public.retention_scoped', 'closed_at', 30);
+CREATE TEMP TABLE tenant_pair AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS held, gen_random_uuid() AS due;
+INSERT INTO public.retention_scoped SELECT id, held, '2026-10-01Z' FROM tenant_pair;
+INSERT INTO public.retention_scoped SELECT id, due, '2026-10-01Z' FROM tenant_pair;
+INSERT INTO public.retention_legal_holds(relation_name, record_id, organization_id, reason, starts_at)
+SELECT 'public.retention_scoped', id, held, 'scoped test', '2026-11-01Z' FROM tenant_pair;
+SELECT is(public.retention_delete_batch_v1('synthetic_scoped', 10, '2026-12-17Z'), 1,
+  'only the unheld organization is eligible');
+SELECT ok(EXISTS (SELECT 1 FROM public.retention_erasure_replay e JOIN tenant_pair p
+  ON e.record_id = p.id AND e.organization_id = p.due WHERE e.relation_name = 'public.retention_scoped_leaf'),
+  'erasure identifies both the physical partition and organization');
+INSERT INTO public.retention_scoped SELECT id, due, '2026-10-01Z' FROM tenant_pair;
+UPDATE public.retention_legal_holds SET released_at = now() WHERE relation_name = 'public.retention_scoped';
+SELECT is(public.replay_erasure_after_restore_v1((SELECT id FROM restore_test))->>'rows_deleted', '2',
+  'a later erasure is added to the durable count');
+SELECT is((SELECT organization_id FROM public.retention_scoped), (SELECT held FROM tenant_pair),
+  'replay preserves the other organization even after hold release');
 SELECT * FROM finish();
 ROLLBACK;
