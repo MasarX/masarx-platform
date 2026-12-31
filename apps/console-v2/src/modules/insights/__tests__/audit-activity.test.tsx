@@ -7,7 +7,8 @@ import type { AuditEvent } from '@/lib/api';
 import * as insights from '@/lib/data-source/insights';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
-import { auditCsv, auditFieldChanges } from '../_audit-words';
+import { auditCsv } from '@/lib/audit-csv';
+import { auditFieldChanges } from '../_audit-words';
 import { AuditModule } from '../audit';
 
 const event = (more: Partial<AuditEvent>): AuditEvent => ({
@@ -57,11 +58,12 @@ describe('audit entries', () => {
 describe('AuditActivity', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
-  const open = (locale: 'en' | 'ar' = 'en', address = '/') => {
+  const open = async (locale: 'en' | 'ar' = 'en', address = '/') => {
     const router = createRouter({
       routeTree: createRootRoute({ component: AuditModule }),
       history: createMemoryHistory({ initialEntries: [address] }),
     });
+    await router.load();
     renderWithProviders(<RouterProvider router={router as never} />, { locale, capabilities: ['all'] });
     return router;
   };
@@ -69,7 +71,7 @@ describe('AuditActivity', () => {
   const cell = (text: string) => screen.queryByText(text, { selector: 'bdi' });
 
   it('says who did what to which record, and whether it was allowed', async () => {
-    open();
+    await open();
     const row = (await screen.findByText('Role changed')).closest('tr')!;
     expect(within(row).getByText('Rashed Al-Otaibi')).toBeInTheDocument();
     expect(within(row).getByText('Dispatcher')).toBeInTheDocument();
@@ -81,7 +83,7 @@ describe('AuditActivity', () => {
   it('filters and searches on the server', async () => {
     const list = vi.spyOn(insights, 'listAuditEvents');
     const user = userEvent.setup();
-    const router = open();
+    const router = await open();
     await waitFor(() => expect(cell('Role changed')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Filters' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Area' }), 'billing');
@@ -100,7 +102,7 @@ describe('AuditActivity', () => {
 
   it('opens a shared link on the same filters', async () => {
     const list = vi.spyOn(insights, 'listAuditEvents');
-    open('en', '/?range=90d&outcome=denied');
+    await open('en', '/?range=90d&outcome=denied');
     await waitFor(() => expect(cell('Role changed')).toBeInTheDocument());
     expect(cell('Invoice changed')).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Time' })).toHaveValue('90d');
@@ -109,7 +111,7 @@ describe('AuditActivity', () => {
 
   it('opens an entry with before and after, and never shows a private value', async () => {
     const user = userEvent.setup();
-    open();
+    await open();
     await user.click(await screen.findByText('Webhook changed'));
     const entry = await screen.findByTestId('audit-entry');
     expect(within(entry).getByText('Requests per hour').closest('tr')).toHaveTextContent('6001,200');
@@ -123,7 +125,7 @@ describe('AuditActivity', () => {
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const user = userEvent.setup();
-    open();
+    await open();
     await screen.findByText('Role changed');
     await user.click(screen.getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
@@ -146,12 +148,12 @@ describe('AuditActivity', () => {
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const user = userEvent.setup();
-    open();
+    await open();
     await screen.findByText('Role changed');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Format' }), 'jsonl');
     await user.click(screen.getByRole('button', { name: 'Export' }));
-    await waitFor(() => expect(save.mock.lastCall?.[2]).toBe('jsonl'));
-    expect(URL.createObjectURL).toHaveBeenCalled();
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    expect(save.mock.lastCall?.[2]).toBe('jsonl');
   });
 
   it('loads the next page', async () => {
@@ -161,7 +163,7 @@ describe('AuditActivity', () => {
         : { rows: [event({})], next_cursor: { created_at: '2026-12-25T07:00:00Z', id: 'aev_1' } },
     );
     const user = userEvent.setup();
-    open();
+    await open();
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
     expect(await screen.findByText('Older client')).toBeInTheDocument();
     expect(screen.getByText('Example Parcel')).toBeInTheDocument();
@@ -170,7 +172,7 @@ describe('AuditActivity', () => {
 
   it('reads in Arabic', async () => {
     const user = userEvent.setup();
-    open('ar');
+    await open('ar');
     await user.click(await screen.findByText('تغيير الويب هوك'));
     expect(findUntranslated(await screen.findByTestId('audit-entry'))).toEqual([]);
     expect(findUntranslated(screen.getByTestId('audit-filter-bar'))).toEqual([]);

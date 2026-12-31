@@ -16,10 +16,8 @@ test.describe("audit export jobs", () => {
   test("Portal exposes the governed asynchronous export controls", async ({
     page,
   }) => {
-    const user =
-      demo.users.find((entry) => entry.scope_type === "tenant") ??
-      demo.users[0];
-    test.skip(!user, "No demo user available.");
+    const user = demo.users.find((entry) => entry.scope_type === "tenant");
+    if (!user) throw new Error("Missing tenant audit fixture");
     await ensureSignedIn({
       page,
       basePath: getPortalBaseUrl(),
@@ -31,16 +29,12 @@ test.describe("audit export jobs", () => {
     await page.goto(`${getPortalBaseUrl()}/settings/audit`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.locator(
-        '[data-testid="portal-audit-export"], [data-testid="portal-auth-required"]',
-      ),
-    ).toBeVisible();
-    if (await page.locator('[data-testid="portal-audit-export"]').isVisible()) {
-      await expect(page.getByRole("combobox")).toHaveValue("csv");
-      await expect(
-        page.getByTestId("portal-audit-export-submit"),
-      ).toBeEnabled();
-    }
+    const panel = page.getByTestId("portal-audit-export");
+    await expect(panel).toBeVisible();
+    const format = panel.getByRole("combobox");
+    await expect(format).toHaveValue("csv");
+    await format.selectOption("jsonl");
+    await expect(format).toHaveValue("jsonl");
+    await expect(panel.getByTestId("portal-audit-export-submit")).toBeEnabled();
   });
 });

@@ -1,7 +1,7 @@
 -- The audit trail records the real actor, keeps tenants apart, refuses changes and detects tampering.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(55);
+SELECT plan(63);
 
 CREATE TEMP TABLE fx AS SELECT
   gen_random_uuid() AS org_a, gen_random_uuid() AS org_b, gen_random_uuid() AS admin_a, gen_random_uuid() AS admin_b,
@@ -98,7 +98,6 @@ SELECT throws_ok($$SELECT public.ui_create_audit_export_v1('{"from":"not-a-times
 SELECT pg_temp.act((SELECT viewer_a FROM fx));
 SELECT throws_ok($$SELECT public.ui_create_audit_export_v1('{}'::jsonb, 'jsonl')$$, '42501', NULL,
   'a tenant without audit_log.read cannot queue an export');
-SELECT pg_temp.act((SELECT viewer_a FROM fx));
 SELECT throws_ok($$SELECT public.ui_list_audit_events_v1()$$, '42501', NULL, 'a role without audit_log.read is refused');
 SELECT pg_temp.act((SELECT client_user_a FROM fx));
 SELECT throws_ok($$SELECT public.ui_list_audit_events_v1()$$, '42501', NULL, 'a client user is refused');
@@ -112,6 +111,27 @@ SELECT throws_ok($$SELECT public.ui_create_audit_export_v1('{}'::jsonb, 'jsonl',
 SELECT pg_temp.act((SELECT client_user_a FROM fx));
 SELECT throws_ok($$SELECT public.ui_create_audit_export_v1('{}'::jsonb, 'jsonl')$$, '42501', NULL,
   'a client user cannot queue a whole-tenant export');
+
+CREATE TEMP TABLE requested AS SELECT id FROM public.audit_export_jobs WHERE requested_by = (SELECT admin_a FROM fx);
+SELECT throws_ok($$SELECT public.ui_get_audit_export_v1((SELECT id FROM requested))$$, '42501', NULL,
+  'client readers cannot download a tenant export');
+SELECT pg_temp.act((SELECT platform_no_audit FROM fx));
+SELECT throws_ok($$SELECT public.ui_get_audit_export_v1((SELECT id FROM requested), (SELECT org_a FROM fx))$$, '42501', NULL,
+  'platform users without audit access cannot download an export');
+SELECT pg_temp.act((SELECT admin_b FROM fx));
+SELECT throws_ok($$SELECT public.ui_get_audit_export_v1((SELECT id FROM requested))$$, '22023', NULL,
+  'a different tenant cannot retrieve the job by id');
+SELECT pg_temp.act((SELECT staff FROM fx));
+SELECT throws_ok($$SELECT public.ui_get_audit_export_v1((SELECT id FROM requested), (SELECT org_a FROM fx))$$, '22023', NULL,
+  'even an authorized reader cannot retrieve another requester’s export');
+SELECT pg_temp.act(NULL, 'service_role');
+SELECT is(public.process_audit_export_jobs_v1(1), 1, 'the filtered export completes');
+SELECT pg_temp.act((SELECT admin_a FROM fx));
+SELECT is(public.ui_get_audit_export_v1((SELECT id FROM requested))->>'row_count', '4', 'the requester gets the four filtered events');
+SELECT is((SELECT count(*) FROM public.audit_events WHERE action = 'audit.export_downloaded'
+  AND resource_id = (SELECT id::text FROM requested)), 1::bigint, 'the download is audited');
+UPDATE public.audit_export_jobs SET expires_at = now() WHERE id = (SELECT id FROM requested);
+SELECT is(public.ui_get_audit_export_v1((SELECT id FROM requested))->>'content', NULL, 'expired content cannot be retrieved');
 
 -- Tampering
 SELECT throws_ok($$UPDATE public.audit_events SET action = 'pgt.changed' WHERE action = 'pgt.first'$$, '42501', NULL, 'rows cannot be edited');

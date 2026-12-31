@@ -11,7 +11,7 @@ import { ActionButton, Notice, PageHead, Screen } from "../../_kit";
 import { usePortal } from "../../_kit/portal-context";
 
 function download(job: AuditExportJob) {
-  if (!job.content) throw new Error("audit_export_not_ready");
+  if (job.content == null) throw new Error("audit_export_not_ready");
   const mime =
     job.format === "jsonl"
       ? "application/x-ndjson;charset=utf-8"
@@ -27,12 +27,13 @@ function download(job: AuditExportJob) {
 }
 
 export function AuditExportPanel() {
-  const t = useTranslations("portal.audit");
-  const { can, organization } = usePortal();
+  const t = useTranslations("portal.auditExport");
+  const { can, organization, scopeType } = usePortal();
   const [format, setFormat] = useState<AuditExportFormat>("csv");
   const [job, setJob] = useState<AuditExportJob | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!can("audit_log.read"))
+  const [failed, setFailed] = useState(false);
+  if (!organization || scopeType !== "tenant" || !can("audit_log.read"))
     return (
       <Screen>
         <Notice tone="warning">{t("denied")}</Notice>
@@ -42,10 +43,12 @@ export function AuditExportPanel() {
   const run = async () => {
     if (busy) return;
     setBusy(true);
+    setFailed(false);
+    setJob(null);
     try {
       let next = await createUiClient().auditExport.create({
         format,
-        organizationId: organization?.id,
+        organizationId: organization.id,
       });
       setJob(next);
       for (
@@ -56,13 +59,15 @@ export function AuditExportPanel() {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         next = await createUiClient().auditExport.get({
           id: next.id,
-          organizationId: organization?.id,
+          organizationId: organization.id,
         });
         setJob(next);
       }
       if (next.status !== "ready")
         throw new Error(next.error_code ?? "audit_export_not_ready");
       download(next);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -96,9 +101,16 @@ export function AuditExportPanel() {
           {busy ? t("preparing") : t("export")}
         </ActionButton>
       </div>
-      {job ? (
+      {failed ? (
+        <Notice tone="danger" role="alert">
+          {t("error")}
+        </Notice>
+      ) : job ? (
         <p className="mt-4 text-sm" role="status">
-          {t("status", { status: job.status, count: job.row_count })}
+          {t("status", {
+            status: t(`states.${job.status}`),
+            count: job.row_count ?? 0,
+          })}
         </p>
       ) : null}
       {job?.manifest?.checksum_sha256 ? (

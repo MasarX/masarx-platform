@@ -2,28 +2,30 @@ const fs = require("fs");
 const path = require("path");
 
 describe("AUD-09 audit export contract", () => {
-  const migration = fs.readFileSync(
+  const storage = fs.readFileSync(
     path.join(
       __dirname,
       "..",
       "..",
       "supabase",
       "migrations",
-      "20261230101104_audit_export_jobs_v1.sql",
+      "20261230102304_audit_export_jobs_v1.sql",
     ),
     "utf8",
   );
-  const fixMigration = fs.readFileSync(
+  const worker = fs.readFileSync(
     path.join(
       __dirname,
       "..",
       "..",
       "supabase",
       "migrations",
-      "20261230101114_audit_export_jobs_p0_fixes_v1.sql",
+      "20261230102314_audit_export_jobs_p0_fixes_v1.sql",
     ),
     "utf8",
   );
+
+  const migration = storage + worker;
 
   test("queues bounded formats with immutable snapshots and expiry", () => {
     expect(migration).toContain("CREATE TABLE public.audit_export_jobs");
@@ -44,12 +46,13 @@ describe("AUD-09 audit export contract", () => {
   });
 
   test("uses the canonical reader and isolates malformed jobs", () => {
-    expect(fixMigration).toContain(
-      "SELECT public.audit_reader_org_v1(p_organization_id)",
-    );
-    expect(fixMigration).toContain("audit_export_validate_filters_v1");
-    expect(fixMigration).toContain("EXCEPTION WHEN OTHERS THEN");
-    expect(fixMigration).toContain("status = 'failed'");
-    expect(fixMigration).toContain("error_code = v_error_code");
+    expect(worker).toContain("public.audit_reader_org_v1(p_organization_id)");
+    expect(
+      worker.match(/public\.audit_reader_org_v1\(p_organization_id\)/g),
+    ).toHaveLength(2);
+    expect(worker).toContain("audit_export_validate_filters_v1");
+    expect(worker).toContain("EXCEPTION WHEN OTHERS THEN");
+    expect(worker).toContain("status = 'failed'");
+    expect(worker).toContain("error_code = v_error_code");
   });
 });
