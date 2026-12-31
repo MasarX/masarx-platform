@@ -65,13 +65,8 @@ import type {
   UiNavigationItem,
   UiResourceList,
   UiTableView,
-  EntitlementSummary,
 } from "@masarx/api";
-import {
-  isEntitlementOperationAllowed,
-  isRetriableNetworkError,
-  isRetriableSupabaseError,
-} from "@masarx/api";
+import { isRetriableNetworkError, isRetriableSupabaseError } from "@masarx/api";
 import { createMobileUiClient, normalizeNavigation } from "@masarx/api/mobile";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
 import { createFieldOpsLocationExecutor, verifyRouteLocationContext, type RouteLocationContext } from "./src/mobile-location-context";
@@ -673,16 +668,6 @@ function FieldOpsV2Gate({ enabled, disabled, children }: {
   children: React.ReactNode;
 }) {
   return enabled ? children : disabled;
-}
-
-function FieldOpsEntitlementState({ summary, strings }: { summary: EntitlementSummary; strings: FieldOpsStrings }) {
-  const blocked = !isEntitlementOperationAllowed(summary.state, "write");
-  const title = summary.state === "suspended" ? strings.entitlement.suspendedTitle : strings.entitlement.title;
-  const body = summary.state === "healthy" ? strings.entitlement.healthy : strings.entitlement.body;
-  return <View accessibilityRole="alert" style={{ padding: 16, gap: 8 }}>
-    <Text style={{ fontWeight: "700", fontSize: 18 }}>{title}</Text><Text>{body}</Text>
-    {blocked ? <Pressable accessibilityRole="button" onPress={() => { void Linking.openURL(summary.recovery_href).catch(() => undefined); }}><Text style={{ textDecorationLine: "underline" }}>{strings.entitlement.recovery}</Text></Pressable> : null}
-  </View>;
 }
 
 function buildDetailPolicyContext(
@@ -1586,11 +1571,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     queryFn: () => uiClient.context("mobile"),
     enabled: Boolean(auth.session),
   });
-  const entitlementQuery = useQuery<EntitlementSummary>({
-    queryKey: ["ui", "entitlement", auth.session?.user?.id ?? null],
-    queryFn: () => uiClient.entitlementSummary(),
-    enabled: Boolean(auth.session && ctxQuery.data), retry: false,
-  });
   const offlineOrganizationId = readContextId(buildPolicyContextFromMe(ctxQuery.data?.me), "organization_id");
   const offlineUserId = auth.session?.user?.id ?? null;
   const offlineScopeKey = offlineUserId && offlineOrganizationId && ctxQuery.data?.me.user?.id === offlineUserId
@@ -1944,22 +1924,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (entitlementQuery.isPending) {
-        return <View style={styles.container}><Text style={styles.subtitle}>{strings.session.bootstrapping}</Text></View>;
-      }
-
-      if (entitlementQuery.isError || !entitlementQuery.data) {
-        return (
-          <View style={styles.container} accessibilityRole="alert">
-            <Text style={styles.title}>{publicConfig.appName}</Text>
-            <Text style={styles.error}>{strings.entitlement.body}</Text>
-            <Pressable onPress={() => { void entitlementQuery.refetch(); }} disabled={entitlementQuery.isFetching} accessibilityRole="button" style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>{strings.liveReads.retry}</Text>
-            </Pressable>
-          </View>
-        );
-      }
-
       // #1471: hold only for the first attempt. Recovery keeps the locked default mounted.
       if (mobileShellPolicyQuery.isLoading || (authorizedThemeScope && devicePolicyQuery.isPending &&
           !devicePolicyQuery.isFetched && devicePolicyQuery.failureCount === 0)) {
@@ -1981,9 +1945,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           </View>
           )}
         >
-        {entitlementQuery.data.state !== "healthy" ? <FieldOpsEntitlementState summary={entitlementQuery.data} strings={strings} /> : null}
         {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
-        {isEntitlementOperationAllowed(entitlementQuery.data.state, "write") ? <MobileV2NativeShell
+        <MobileV2NativeShell
           key={offlineScopeKey}
           supabase={client}
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
@@ -2000,7 +1963,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           localStores={{ outboxStore, cacheStore, appQueryClient: queryClient }}
           lookupCache={cacheStore}
           displayPolicy={displayPolicy}
-        /> : null}
+        />
         </FieldOpsV2Gate>
       );
       }}

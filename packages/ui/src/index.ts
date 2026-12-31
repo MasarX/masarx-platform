@@ -22,8 +22,6 @@ export { Badge } from "./badge";
 export { EmptyState } from "./empty-state";
 export { ErrorBoundary } from "./error-boundary";
 export { ErrorReload } from "./error-reload";
-export { EntitlementBanner, ReadOnlyGate } from "./entitlement";
-export type { EntitlementCopy } from "./entitlement";
 export { ErrorState } from "./error-state";
 export { LoadingState } from "./loading-state";
 export { Skeleton } from "./skeleton";

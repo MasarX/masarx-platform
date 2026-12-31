@@ -12,10 +12,6 @@ import {
 } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
-  assertEntitlementOperationAllowed,
-  type EntitlementSummary,
-} from "./entitlements";
-import {
   requestAccessPolicyChangeWithCompat,
   requestSettingsChangeWithCompat,
 } from "./settings-change-compat";
@@ -143,19 +139,8 @@ export function createUiClientFromSupabase(
   client: SupabaseClient<any, any, any, any, any>
 ) {
   const rpc = createRpc(client);
-  const readEntitlementSummary = () =>
-    rpc<EntitlementSummary>("ui_entitlement_summary_v1", undefined, {
-      retries: 0,
-      reportUnconfirmed: true,
-    });
-  const mutationRpc = async <T,>(fn: string, args?: Record<string, unknown>) => {
-    // The UI check gives fast feedback and closes the gap while a server
-    // request is in flight. Database guards remain authoritative for callers
-    // that bypass this client.
-    const summary = await readEntitlementSummary();
-    assertEntitlementOperationAllowed(summary?.state, "write");
-    return rpc<T>(fn, args, { retries: 0, reportUnconfirmed: true });
-  };
+  const mutationRpc = <T,>(fn: string, args?: Record<string, unknown>) =>
+    rpc<T>(fn, args, { retries: 0, reportUnconfirmed: true });
   const marketplace = attachMarketplaceClient(rpc);
   const invokeEdgeJson = async <T = Record<string, unknown>>(params: {
     functionName: string;
@@ -379,7 +364,6 @@ export function createUiClientFromSupabase(
         }),
     },
     me: () => rpc<UiMe>("ui_me_v1"),
-    entitlementSummary: () => rpc<EntitlementSummary>("ui_entitlement_summary_v1"),
     onboardingReadiness: (scopeType?: string | null, scopeId?: string | null) =>
       rpc<UiOnboardingReadiness>("ui_get_onboarding_readiness_v1", {
         p_scope_type: normalizeUiScopeType(scopeType),

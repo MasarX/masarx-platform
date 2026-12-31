@@ -43,10 +43,6 @@ import type {
   UiWorkflowRunProgress,
   UiWorkflowRunOutputStatus,
 } from "./index";
-import {
-  assertEntitlementOperationAllowed,
-  type EntitlementSummary,
-} from "./entitlements";
 
 type CacheKeyValue = unknown;
 
@@ -91,21 +87,8 @@ const getUiServerClient = cache(() => {
   };
   const marketplace = attachMarketplaceClient(rpc);
   const memo = new Map<string, Promise<unknown>>();
-  const entitlementSummary = () =>
-    memoize(buildCacheKey("ui_entitlement_summary_v1"), () =>
-      rpc<EntitlementSummary>("ui_entitlement_summary_v1", undefined, {
-        retries: 0,
-        reportUnconfirmed: true,
-      })
-    );
   const mutate = async <T,>(fn: string, args: Record<string, unknown>) => {
-    try {
-      const summary = await entitlementSummary();
-      assertEntitlementOperationAllowed(summary?.state, "write");
-      return await rpc<T>(fn, args, { retries: 0, reportUnconfirmed: true });
-    } finally {
-      memo.clear();
-    }
+    try { return await rpc<T>(fn, args, { retries: 0, reportUnconfirmed: true }); } finally { memo.clear(); }
   };
 
   const memoize = <T,>(key: string, runner: () => Promise<T>) => {
@@ -347,7 +330,6 @@ const getUiServerClient = cache(() => {
     listLookupValues: (category: string) => listUiLookupValues(rpc, category),
     settingValue: (category: string) => readUiSettingValue(rpc, category),
     me,
-    entitlementSummary,
     onboardingReadiness,
     navigation,
     accessPolicy,

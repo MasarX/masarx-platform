@@ -73,7 +73,6 @@ import {
   hasWildcardCapability,
   isWildcardCapability,
 } from './capabilities';
-import { assertEntitlementOperationAllowed } from '../../../../packages/api/src/entitlements';
 
 // Keep the feature import inside the call so a failed load cannot follow a write.
 function lazyAdapter<Module, Args extends unknown[], Result>(
@@ -8280,7 +8279,6 @@ export async function phaseC6Rpc(
 ): Promise<Record<string, unknown>> {
   const target = liveRpcTarget();
   if (target) {
-    await assertLiveMutationEntitlement(target);
     const { data, error } = await target.rpc(rpcName, { p_args: args });
     if (error) throw new Error(error.message);
     const evidenceKeys = resourceKeyHint ? [`${resourceKeyHint}_id`, 'id'] : [];
@@ -8300,7 +8298,6 @@ export async function phaseC6ApiRpc(
 ): Promise<Record<string, unknown>> {
   const target = liveRpcTarget();
   if (target) {
-    await assertLiveMutationEntitlement(target);
     const { data, error } = await target.rpc(rpcName, { p_args: args });
     if (error) throw new Error(error.message);
     const evidenceKeys = resourceKeyHint ? [`${resourceKeyHint}_id`, 'id'] : [];
@@ -8315,16 +8312,6 @@ export async function phaseC6ApiRpc(
     extras[idKey] = passedId ?? nextResourceId(resourceKeyHint!);
   }
   return buildEnvelope(extras);
-}
-
-async function assertLiveMutationEntitlement(
-  target: LiveRpcTarget,
-): Promise<void> {
-  const result = await target.rpc<{ state?: unknown }>('ui_entitlement_summary_v1');
-  if (result.error) {
-    throw new Error(result.error.message ?? 'Tenant entitlement could not be verified.');
-  }
-  assertEntitlementOperationAllowed(result.data?.state as string | null | undefined, 'write');
 }
 
 export const requireLiveUserLifecycleReadback = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.requireLiveUserLifecycleReadback);

@@ -234,11 +234,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     v2Disabled: "FieldOps V2 غير مفعّل لمساحة العمل هذه.",
     missing_public_configuration: "تكوين عام مفقود.",
   },
-  entitlement: {
-    title: "حالة الباقة", healthy: "باقتك نشطة.",
-    body: "مساحة العمل للقراءة فقط حتى حل استخدام الباقة أو الفوترة.",
-    suspendedTitle: "فوترة مساحة العمل موقوفة", recovery: "مراجعة الفوترة",
-  },
   wallet: {
     title: "محفظة السائق",
     boundary: "الرصيد من السجل المالي. طلب السحب يُحال للمراجعة المالية ولا يؤكد صرف الأموال.",

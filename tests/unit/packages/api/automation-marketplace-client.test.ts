@@ -13,20 +13,10 @@ import { createUiServerClient } from "../../../../packages/api/src/server";
 import { createRpc } from "../../../../packages/api/src/rpc";
 
 function clients() {
-  const call = jest.fn<Promise<{ data: Record<string, unknown>; error: unknown }>, [string, unknown?]>(async (fn) => ({
-    data: fn === "ui_entitlement_summary_v1" ? { state: "healthy" } : { ok: true },
-    error: null,
-  }));
+  const call = jest.fn<Promise<{ data: Record<string, unknown>; error: unknown }>, [string, unknown?]>(async () => ({ data: { ok: true }, error: null }));
   const supabase = { rpc: call } as unknown as SupabaseClient;
   jest.mocked(createServerClient).mockReturnValue(supabase as ReturnType<typeof createServerClient>);
   return { call, browser: createUiClientFromSupabase(supabase), server: createUiServerClient() };
-}
-
-function mockRpcResult(h: ReturnType<typeof clients>, result: Record<string, unknown>) {
-  h.call.mockImplementation(async (fn) => ({
-    data: fn === "ui_entitlement_summary_v1" ? { state: "healthy" } : result,
-    error: null,
-  }));
 }
 
 describe("automation marketplace API bindings", () => {
@@ -96,9 +86,9 @@ describe("automation marketplace API bindings", () => {
     const h = clients();
     const evidence = { ok: true, connection_id: "connection", status: "ready", test_kind: "credential_presence", remote_verified: false,
       credential_generation: 7, last_tested_credential_generation: 7 };
-    mockRpcResult(h, evidence);
+    h.call.mockResolvedValue({ data: evidence, error: null });
     await expect(h[surface].testIntegrationConnection("connection")).resolves.toEqual(evidence);
-    expect(h.call).toHaveBeenCalledTimes(2);
+    expect(h.call).toHaveBeenCalledTimes(1);
   });
 
   test("default RPC reads keep existing retry behavior; explicit no-retry preserves denial", async () => {
@@ -138,7 +128,7 @@ describe("automation marketplace API bindings", () => {
 
   test.each([false, true])("server readback and preview invalidate after a mutation, including uncertain outcome=%s", async (uncertain) => {
     const h = clients();
-    mockRpcResult(h, { ok: true, id: "old" });
+    h.call.mockResolvedValue({ data: { ok: true, id: "old" }, error: null });
     await h.server.getResource("integration_connections", "connection");
     await h.server.getResource("integration_connections", "connection");
     await h.server.previewAutomationAssetUpgrade("install");
@@ -148,9 +138,9 @@ describe("automation marketplace API bindings", () => {
       h.call.mockRejectedValueOnce(new TypeError("fetch failed"));
       await expect(h.server.revokeIntegrationConnection({ connectionId: "connection" })).rejects.toMatchObject({ code: "rpc_outcome_unconfirmed" });
     } else await h.server.revokeIntegrationConnection({ connectionId: "connection" });
-    mockRpcResult(h, { ok: true, id: "fresh" });
+    h.call.mockResolvedValue({ data: { ok: true, id: "fresh" }, error: null });
     await expect(h.server.getResource("integration_connections", "connection")).resolves.toMatchObject({ id: "fresh" });
     await expect(h.server.previewAutomationAssetUpgrade("install")).resolves.toMatchObject({ id: "fresh" });
-    expect(h.call).toHaveBeenCalledTimes(uncertain ? 5 : 6);
+    expect(h.call).toHaveBeenCalledTimes(5);
   });
 });

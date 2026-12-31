@@ -4,17 +4,6 @@ import { createUiClientFromSupabase } from "./ui-client";
 
 export { normalizeUiScopeType } from "./scope-normalize";
 export { normalizeUiScope } from "./scope-normalize";
-export {
-  assertEntitlementOperationAllowed,
-  isEntitlementOperationAllowed,
-  resolveEntitlementState,
-} from "./entitlements";
-export type {
-  EntitlementOperation,
-  EntitlementState,
-  EntitlementSummary,
-  EntitlementUsage,
-} from "./entitlements";
 export { isRetriableNetworkError, isRetriableSupabaseError } from "./retry";
 export { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet } from "./capabilities";
 export { attachMarketplaceClient } from "./marketplace-client";

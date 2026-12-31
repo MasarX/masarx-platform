@@ -83,13 +83,7 @@ function scanFile(filePath, source, rules = policy) {
   const findings = findManagedMutations(normalized, rules);
   const exception = rules.allowlist.find(entry => entry.file === filePath && entry.sha256 === digest && entry.reason?.trim());
   const baseline = rules.baseline.files[filePath];
-  return {
-    file: filePath,
-    findings,
-    allowed: findings.length === 0 || digest === baseline || Boolean(exception),
-    allowCatalogExecute: Boolean(exception?.allow_catalog_execute),
-    reason: digest === baseline ? rules.baseline.reason : exception?.reason || '',
-  };
+  return { file: filePath, findings, allowed: findings.length === 0 || digest === baseline || Boolean(exception), reason: digest === baseline ? rules.baseline.reason : exception?.reason || '' };
 }
 
 const catalogDefinitionRelations = new Set([
@@ -174,10 +168,8 @@ function main(argv = process.argv.slice(2)) {
       if (tracking.limitLine) {
         failures.push(`${file}:${tracking.limitLine}: ${SQL_NESTING_LIMIT_REASON}`);
       } else {
-        if (!result.allowCatalogExecute) {
-          for (const line of catalogExecuteLines(tracking)) {
-            failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
-          }
+        for (const line of catalogExecuteLines(tracking)) {
+          failures.push(`${file}:${line}: static-function-migration: use static CREATE OR REPLACE FUNCTION and explicit grants. Catalog-derived EXECUTE is forbidden (docs/product/standards/backend/migrations.md#masarx-migration-rules).`);
         }
       }
     }

@@ -1,6 +1,5 @@
 // AppGuard.tsx - operator-console front-door gate.
 import { useEffect, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { DeferredView } from '@/components/DeferredView';
 import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
@@ -8,9 +7,6 @@ import { CONSOLE_LOGIN_PATH, getConsoleAuthClient, rememberConsoleAuthRedirect, 
 import { hasConsoleLiveBackend, hydrateConsoleLiveMetadata, isConsoleSeedModeEnabled } from '@/lib/api';
 import { useIdentity } from '@/lib/identity';
 import { useI18n } from '@/lib/i18n';
-import * as billing from '@/lib/data-source/saas-billing';
-import { EntitlementBanner, ReadOnlyGate } from '@masarx/ui';
-import type { EntitlementState } from '@masarx/api';
 
 const PORTAL_HREF = '/portal/';
 const loadAuthMfa = () => import('@masarx/ui/auth-mfa');
@@ -40,12 +36,6 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
     user.status !== 'suspended' &&
     !isPortalUser() &&
     hasLiveBackend;
-  const entitlementQuery = useQuery({
-    queryKey: ['entitlement-summary'],
-    queryFn: billing.ui_entitlement_summary_v1,
-    enabled: shouldHydrateMetadata && metadataStatus === 'ready',
-    retry: false,
-  });
   const handleSignOut = () => {
     setSignOutStatus('loading');
     void signOutConsole()
@@ -362,35 +352,5 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
     );
   }
 
-  if (shouldHydrateMetadata && metadataStatus === 'ready' && entitlementQuery.isPending) {
-    return <div className="app-guard app-guard--loading" data-testid="app-guard-entitlement-loading" role="region" aria-label={t('guard.metadataLoading')}><StateView kind="loading" title={t('guard.metadataLoading')} /></div>;
-  }
-  if (shouldHydrateMetadata && metadataStatus === 'ready' && entitlementQuery.isError) {
-    return <div className="app-guard app-guard--auth-error" data-testid="app-guard-entitlement-error" role="region" aria-label={t('guard.sessionLabel')}><StateView kind="error" title={t('guard.sessionTitle')} hint={t('guard.sessionHint')} /></div>;
-  }
-  const summary = entitlementQuery.data;
-  if (shouldHydrateMetadata && metadataStatus === 'ready' && !summary) {
-    return <div className="app-guard app-guard--auth-error" data-testid="app-guard-entitlement-missing" role="region" aria-label={t('guard.sessionLabel')}><StateView kind="error" title={t('guard.sessionTitle')} hint={t('guard.sessionHint')} /></div>;
-  }
-  if (!summary) return <>{children}</>;
-  const state = summary.state as EntitlementState;
-  const copy = { [state]: { title: t(`guard.entitlement.${state}.title`), body: t(`guard.entitlement.${state}.body`) } };
-  return (
-    <ReadOnlyGate
-      summary={summary}
-      copy={copy}
-      recoveryLabel={t('guard.entitlement.recovery')}
-    >
-      {state === 'soft_limit' || state === 'trial' ? (
-        <>
-          <EntitlementBanner
-            summary={summary}
-            copy={copy}
-            recoveryLabel={t('guard.entitlement.recovery')}
-          />
-          {children}
-        </>
-      ) : children}
-    </ReadOnlyGate>
-  );
+  return <>{children}</>;
 }

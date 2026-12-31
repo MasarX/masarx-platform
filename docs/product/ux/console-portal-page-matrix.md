@@ -160,7 +160,6 @@ Sources:
 | New support request | `/help/requests/new` | loading, error, denied, submitted | A client or sender with `support.write` opens a request through `create_support_case_v1`, with `?shipment=` for the shipment it is about, then sends the details as its first message. |
 | Cash on delivery | `/resources/cod_entries` | loading, empty, error, denied | Cash due, collected and different per shipment from `cod_entries` (`cod.read`), for staff. A client or sender with `client_statements.read` goes to `/money/cash`. |
 | Money | `/money` | denied | Opens the first of the three tabs below that a client or sender may read. |
-| Plan and usage | `/billing` | loading, error, read-only, healthy, soft limit, hard limit, trial, past due, suspended | Tenant-isolated bilingual plan and usage summary with localized recovery CTA. Arabic uses the shared RTL layout. |
 | Money: cash | `/money/cash` | loading, empty, error, denied | A client's or sender's own cash per shipment after corrections, and whether it was paid out, from `client_cash_list_v1` (`client_statements.read`). |
 | Money: payouts | `/money/payouts` | loading, empty, error, denied | Approved and posted payout statements from `client_statements_list_v1` (`client_statements.read`). |
 | Payout statement | `/money/payouts/:id` | loading, error, denied, not found | One statement with its lines from `client_statement_get_v1`; it prints. |

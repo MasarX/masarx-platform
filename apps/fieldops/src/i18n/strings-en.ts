@@ -233,11 +233,6 @@ export const EN_STRINGS = {
     v2Disabled: "FieldOps V2 is not enabled for this workspace.",
     missing_public_configuration: "Missing public configuration.",
   },
-  entitlement: {
-    title: "Plan status", healthy: "Your plan is active.",
-    body: "This workspace is read-only until plan usage or billing is resolved.",
-    suspendedTitle: "Workspace billing is suspended", recovery: "Review billing",
-  },
   wallet: {
     title: "Driver wallet",
     boundary: "Ledger-backed balance. A withdrawal requests finance review; it does not confirm a payout.",

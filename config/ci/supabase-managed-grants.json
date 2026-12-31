@@ -318,12 +318,6 @@
       "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
       "sha256": "c63ba167608111aa860ebb7bc067ea6077bbd371e3f354e2b391953ce48f216b",
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
-    },
-    {
-      "file": "supabase/migrations/20261230123000_entitlement_write_guard_v1.sql",
-      "sha256": "dec2ed32455f90cadf7c306374b91006bdc1a0fbfa032ef62c66654c5f14fd74",
-      "allow_catalog_execute": true,
-      "reason": "Catalog-selected trigger installation applies the fail-closed entitlement guard to every public tenant table with organization_id while explicitly excluding billing and recovery tables. The dynamic target is identifier-quoted and hash-bound to this reviewed migration."
     }
   ]
 }

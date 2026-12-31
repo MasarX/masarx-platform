@@ -256,29 +256,6 @@ function quote(args: Record<string, unknown>): PlanChangeQuote {
 
 export function seedBillingCall(rpc: string, args: Record<string, unknown>): unknown {
   if (rpc === 'saas_billing_overview_v1') return overview;
-  if (rpc === 'ui_entitlement_summary_v1')
-    return {
-      ...(subscription
-        ? {
-            organization_id: 'org-demo',
-            state: subscription.status === 'trialing' ? 'trial' : 'healthy',
-            recovery_href: '/portal/billing',
-            subscription_status: subscription.status,
-            plan_key: subscription.plan.plan_key,
-            plan_name_en: subscription.plan.name_en,
-            plan_name_ar: subscription.plan.name_ar,
-            current_period_end: subscription.current_period_end,
-            usage,
-          }
-        : {
-            organization_id: 'org-demo',
-            state: 'unknown',
-            recovery_href: '/portal/billing',
-            subscription_status: null,
-            plan_key: null,
-            usage,
-          }),
-    };
   if (rpc === 'saas_admin_overview_v1') return admin;
   if (rpc === 'saas_admin_organization_v1') {
     return args.p_organization_id === 'org-demo' ? { subscription, usage } : { subscription: null, usage };

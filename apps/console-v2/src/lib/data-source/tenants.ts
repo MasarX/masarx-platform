@@ -2,7 +2,6 @@
 // `api` RPCs; seed mode keeps the same shapes in memory.
 import { liveRpc, seed, sleep } from '../data-source';
 import { getSupabaseClient } from '../supabase';
-import type { EntitlementState } from '@masarx/api';
 
 export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
 export type TenantHealth = 'good' | 'attention' | 'blocked';
@@ -18,10 +17,6 @@ export interface TenantRow extends Record<string, unknown> {
   lifecycle_changed_at: string | null;
   closure_scheduled_for: string | null;
   billing_status: string | null;
-  plan_key?: string | null;
-  subscription_status?: string | null;
-  entitlement_state?: EntitlementState | null;
-  entitlement_usage?: Array<Record<string, unknown>>;
   created_at: string;
   is_own_organization: boolean;
   active_users: number;
