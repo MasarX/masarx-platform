@@ -2,7 +2,7 @@
 -- The source remains ui_event_log. Client reporters persist only metric values and
 -- redacted route dimensions, so this projection never needs customer identifiers.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101505_v_web_vitals_rollups'));
+SELECT pg_advisory_lock(hashtext('20261231165015_v_web_vitals_rollups'));
 SET search_path TO public, extensions, pg_temp;
 
 CREATE VIEW public.v_web_vitals_rollups
@@ -57,13 +57,13 @@ DECLARE
 BEGIN
   FOR v_scope IN
     SELECT s.id AS settings_id,
-           s.settings_version_id,
-           sv.version,
+           s.scope_type, s.scope_id, sv.schema_version,
            COALESCE(sv.value, s.cached_value, '{"resources":[]}'::jsonb) AS value
       FROM public.settings s
-      JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+      JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
      WHERE s.category = 'ui_read_registry'
-     FOR UPDATE OF s, sv
+     ORDER BY s.scope_type, s.scope_id
+     FOR UPDATE OF s
   LOOP
     v_current := v_scope.value;
     v_resources := COALESCE(v_current->'resources', '[]'::jsonb);
@@ -78,22 +78,15 @@ BEGIN
     END IF;
 
     v_current := jsonb_set(v_current, '{resources}', v_resources || jsonb_build_array(v_resource), TRUE);
-    UPDATE public.settings_versions
-       SET value = v_current,
-           version = v_scope.version + 1,
-           change_reason = 'Add tenant-scoped Web RUM rollups to ui_read_registry',
-           approved_at = now(),
-           effective_from = now(),
-           updated_at = now()
-     WHERE id = v_scope.settings_version_id;
-    UPDATE public.settings
-       SET cached_value = v_current,
-           last_updated = now()
-     WHERE id = v_scope.settings_id;
+    PERFORM public.upsert_settings_value_v1(
+      'ui_read_registry', v_scope.scope_type, v_scope.scope_id, v_current,
+      'migration:20261231165015_v_web_vitals_rollups.sql', v_scope.schema_version,
+      'Add tenant-scoped Web RUM rollups to ui_read_registry'
+    );
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
 END;
 $read_registry$;
 
-SELECT pg_advisory_unlock(hashtext('20261230101505_v_web_vitals_rollups'));
+SELECT pg_advisory_unlock(hashtext('20261231165015_v_web_vitals_rollups'));
 COMMIT;

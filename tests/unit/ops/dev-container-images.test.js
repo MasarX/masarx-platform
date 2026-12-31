@@ -1015,11 +1015,13 @@ test('the historical migration replay prefix matches the reviewed file bytes', a
 
 test('web vitals rollup migration stays additive and tenant-scoped', () => {
   const { sqlRisk } = require('../../../scripts/deploy/check-pending-migrations.cjs');
-  const migration = readFileSync(join(repo, 'supabase/migrations/20261230101505_v_web_vitals_rollups.sql'), 'utf8');
+  const migration = readFileSync(join(repo, 'supabase/migrations/20261231165015_v_web_vitals_rollups.sql'), 'utf8');
   expect(sqlRisk(migration)).toBe('');
   expect(migration).toMatch(/CREATE VIEW public\.v_web_vitals_rollups\s+WITH \(security_invoker = true\)/);
   expect(migration).toContain('GROUP BY organization_id, surface, route, release;');
   expect(migration).toContain('REVOKE ALL ON public.v_web_vitals_rollups FROM PUBLIC;');
+  expect(migration).toMatch(/PERFORM public\.upsert_settings_value_v1\(\s*'ui_read_registry', v_scope.scope_type, v_scope.scope_id/);
+  expect(migration).not.toMatch(/UPDATE\s+public\.settings_versions/i);
 });
 
 test('real pending migrations from the baseline pass screening and route receipt-guarded advances to preflight', async () => {
