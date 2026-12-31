@@ -46,7 +46,7 @@ const csvParam = (filters: Record<string, string>, format: "csv" | "jsonl") => {
 };
 
 export function AuditExplorer({ rows, filters, options, error }: Props) {
-  const t = useTranslations("portal.audit");
+  const t = useTranslations("portal.clientAudit");
   const [open, setOpen] = React.useState<string | null>(null);
   const fields = [
     ["q", t("search")],

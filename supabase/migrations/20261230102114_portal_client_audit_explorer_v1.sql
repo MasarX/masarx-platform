@@ -25,8 +25,6 @@ DECLARE
   r RECORD;
   v JSONB;
   roles JSONB;
-  item JSONB;
-  keys JSONB;
   caps JSONB;
   key CONSTANT TEXT := 'client_audit.read';
 BEGIN
@@ -52,7 +50,7 @@ BEGIN
     END IF;
     IF v IS DISTINCT FROM r.value THEN
       PERFORM public.upsert_settings_value_v1('access_control_policy', r.scope_type, r.scope_id, v,
-        'migration:20261230101118_portal_client_audit_explorer_v1.sql', r.schema_version,
+        'migration:20261230102114_portal_client_audit_explorer_v1.sql', r.schema_version,
         'Grant client administrators their own client audit explorer');
     END IF;
   END LOOP;
@@ -92,7 +90,7 @@ RETURNS UUID LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public,
 AS $function$
 DECLARE v_client UUID := public.current_user_client_id();
 BEGIN
-  IF auth.uid() IS NULL OR public.current_user_scope_type() IS DISTINCT FROM 'client' OR v_client IS NULL
+  IF auth.uid() IS NULL OR public.current_user_org_id() IS NULL OR public.current_user_scope_type() IS DISTINCT FROM 'client' OR v_client IS NULL
      OR NOT COALESCE(public.user_has_capability_v1('client_audit.read', 'client', v_client), false) THEN
     RAISE EXCEPTION 'Capability denied: client_audit.read' USING ERRCODE = '42501';
   END IF;
@@ -118,7 +116,8 @@ AS $function$
     'resource_label', e.resource_label, 'reason', e.reason, 'changes', e.changes,
     'metadata', e.metadata, 'correlation_id', e.correlation_id, 'seq', e.seq, 'hash', e.hash)
   FROM public.audit_events e LEFT JOIN public.users u ON u.id = e.actor_user_id
-  WHERE public.portal_audit_client_id_v1(e) = p_client
+  WHERE e.organization_id = (SELECT public.current_user_org_id())
+    AND public.portal_audit_client_id_v1(e) = p_client
     AND (NULLIF(p_filters->>'from', '') IS NULL OR e.created_at >= (p_filters->>'from')::timestamptz)
     AND (NULLIF(p_filters->>'to', '') IS NULL OR e.created_at < (p_filters->>'to')::timestamptz)
     AND (NULLIF(p_filters->>'category', '') IS NULL OR e.category = p_filters->>'category')
@@ -154,7 +153,9 @@ AS $function$
   SELECT jsonb_build_object('categories', COALESCE(jsonb_agg(DISTINCT e.category), '[]'::jsonb),
     'actions', COALESCE(jsonb_agg(DISTINCT e.action), '[]'::jsonb),
     'resource_types', COALESCE(jsonb_agg(DISTINCT e.resource_type), '[]'::jsonb))
-  FROM public.audit_events e WHERE public.portal_audit_client_id_v1(e) = public.portal_client_audit_actor_v1();
+  FROM public.audit_events e
+  WHERE e.organization_id = (SELECT public.current_user_org_id())
+    AND public.portal_audit_client_id_v1(e) = (SELECT public.portal_client_audit_actor_v1());
 $function$;
 
 CREATE FUNCTION public.ui_export_portal_client_audit_v1(p_filters JSONB DEFAULT '{}'::jsonb)
@@ -211,7 +212,7 @@ BEGIN
     v := jsonb_set(r.value, ARRAY['apps','portal','sections',section_no::text,'items'],
       (sections->section_no->'items') || jsonb_build_array(item), true);
     PERFORM public.upsert_settings_value_v1('ui_navigation', r.scope_type, r.scope_id, v,
-      'migration:20261230101118_portal_client_audit_explorer_v1.sql', r.schema_version,
+      'migration:20261230102114_portal_client_audit_explorer_v1.sql', r.schema_version,
       'Add the client-scoped Audit Explorer to the Portal menu');
   END LOOP;
 END;
