@@ -87,14 +87,10 @@ BEGIN
       'RateLimit-Limit', v_limit::TEXT,
       'RateLimit-Remaining', '0',
       'RateLimit-Reset', v_reset_seconds::TEXT,
-      'Retry-After', v_reset_seconds::TEXT,
+      'retry-after', v_reset_seconds::TEXT,
       'content-type', 'application/problem+json'
     ),
-    'body', jsonb_build_object(
-      'code', 'rate_limited',
-      'message', 'Too many requests. Please wait and try again.',
-      'detail_ar', 'طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.'
-    )
+    'body', jsonb_build_object('error', 'rate_limited')
   );
 END;
 $function$;

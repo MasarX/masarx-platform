@@ -236,11 +236,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         "message",
         "error",
         "status",
-        "type",
-        "title",
-        "detail",
-        "detail_ar",
-        "instance",
         "correlation_id",
         "trace_id",
         "request_id",
@@ -254,8 +249,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         ? body.message
         : typeof body.error === "string" && body.error.trim().length > 0
           ? body.error
-          : typeof body.detail === "string" && body.detail.trim().length > 0
-            ? body.detail
           : status >= 500
             ? "Internal server error"
             : "Request failed";
@@ -266,8 +259,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       correlationId,
       traceId: trace.trace_id,
       requestId,
-      instance: `urn:masarx:request:${correlationId}`,
-      detailAr: typeof body.detail_ar === "string" ? body.detail_ar : undefined,
       details: Object.keys(details).length > 0 ? details : undefined,
       legacyError: typeof body.error === "string" ? body.error : undefined,
     });
@@ -297,9 +288,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     });
     return new Response(JSON.stringify(responseBody), {
       status,
-      headers: addStandardHeaders({
-        "content-type": isErrorResponse ? "application/problem+json" : "application/json",
-      }, correlationId, trace, corsHeaders),
+      headers: addStandardHeaders({ "content-type": "application/json" }, correlationId, trace, corsHeaders),
     });
   };
 
@@ -458,9 +447,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (!corsResponseHeaders.has("content-type")) {
       corsResponseHeaders.set("content-type", "application/json");
     }
-    if (status >= 400) {
-      corsResponseHeaders.set("content-type", "application/problem+json");
-    }
     corsResponseHeaders.set("x-correlation-id", responseCorrelationId);
     corsResponseHeaders.set("traceparent", trace.traceparent);
     if (trace.tracestate) corsResponseHeaders.set("tracestate", trace.tracestate);
@@ -556,4 +542,4 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       error,
     });
   }
-}));
+}, { problemDetails: true }));

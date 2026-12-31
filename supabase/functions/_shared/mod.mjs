@@ -478,16 +478,80 @@ const safeResponseCode = (value, status) => {
   return `http_${status}`;
 };
 
+const problemTitles = {
+  400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  409: "Conflict",
+  413: "Content Too Large",
+  415: "Unsupported Media Type",
+  422: "Unprocessable Content",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  502: "Bad Gateway",
+  503: "Service Unavailable",
+};
+const problemArabicDetails = {
+  400: "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى.",
+  401: "تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى.",
+  403: "لا تملك صلاحية لتنفيذ هذا الطلب.",
+  404: "لم يتم العثور على المورد المطلوب.",
+  405: "طريقة الطلب غير مدعومة.",
+  409: "يتعارض الطلب مع الحالة الحالية للمورد.",
+  413: "حجم الطلب أكبر من الحد المسموح.",
+  415: "نوع المحتوى غير مدعوم.",
+  422: "تحقق من البيانات ثم حاول مرة أخرى.",
+  429: "طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.",
+  500: "تعذّر إكمال الطلب بسبب خطأ داخلي.",
+  502: "تعذّر الوصول إلى خدمة خارجية. حاول مرة أخرى.",
+  503: "الخدمة غير متاحة مؤقتًا. حاول مرة أخرى.",
+};
+
+// Format only after sanitization and canonical ID resolution. Never copy raw
+// RPC diagnostics or caller-supplied problem fields into a public response.
+const publicProblem = (source, status) => {
+  const reason = source.error?.code || `http_${status}`;
+  const code = reason === "rate_limited" ? reason : source.code || reason;
+  const title = problemTitles[status] || "Request Failed";
+  const detail = reason === "rate_limited"
+    ? "Too many requests. Please wait and try again."
+    : source.message && source.message !== reason ? source.message : title;
+  return {
+    type: `https://masarx.dev/problems/${code}`,
+    title,
+    status,
+    detail,
+    instance: `urn:masarx:request:${source.correlation_id}`,
+    detail_ar: problemArabicDetails[status] || "تعذّر إكمال الطلب.",
+    code,
+    message: detail,
+    error: { code: reason },
+    correlation_id: source.correlation_id,
+    request_id: source.request_id,
+    trace_id: source.trace_id,
+  };
+};
+
+const errorResponse = (source, status, headers, problemDetails, statusText) => {
+  headers.delete("content-length");
+  if (problemDetails) headers.set("content-type", "application/problem+json");
+  return new Response(JSON.stringify(problemDetails ? publicProblem(source, status) : source), {
+    status, statusText, headers,
+  });
+};
+
 const safeErrorResponse = (status, edge, code = `http_${status}`, headers = edge.headers) => {
   const responseHeaders = new Headers(headers);
   responseHeaders.set("content-type", "application/json");
-  return new Response(JSON.stringify({
+  return errorResponse({
     ok: false,
     error: { code: safeResponseCode(code, status) },
-    correlation_id: edge.correlationId,
-    request_id: edge.requestId,
+    correlation_id: normalizeUuid(headers.get("x-correlation-id")) || edge.correlationId,
+    request_id: normalizeUuid(headers.get("x-request-id")) || edge.requestId,
     trace_id: edge.trace.trace_id || null,
-  }), { status, headers: responseHeaders });
+  }, status, responseHeaders, edge.problemDetails);
 };
 
 const isStableReasonCode = (value) =>
@@ -617,12 +681,7 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
       setResponseIdentifiers(source, edge);
       if (responseCorrelationId) source.correlation_id = responseCorrelationId;
       if (responseRequestId) source.request_id = responseRequestId;
-      headers.delete("content-length");
-      return new Response(JSON.stringify(source), {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      });
+      return errorResponse(source, response.status, headers, edge.problemDetails, response.statusText);
     }
     if (Array.isArray(body)) {
       // Reuse the original stream so an existing content-length remains true
@@ -652,6 +711,7 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
 // Apply the shared transport envelope around legacy handlers while preserving their domain payloads.
 export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
   const edge = createEdgeResponseContext(req, options);
+  edge.problemDetails = options.problemDetails === true;
   try {
     const contextualRequest = requestWithResponseContext(req, edge);
     if (!contextualRequest) return safeErrorResponse(500, edge, "request_context_failed");
@@ -737,54 +797,16 @@ export const buildErrorEnvelope = ({
   requestId,
   details,
   legacyError,
-  instance,
-  type,
-  title,
-  detailAr,
 } = {}) => {
   const httpStatus = Number.isFinite(Number(status)) ? Number(status) : 500;
   const errorMessage = trimToNull(message) || "Request failed";
-  const normalizedCode = normalizeErrorCode(code, `http_${httpStatus}`);
-  const titles = {
-    400: "Bad Request",
-    401: "Unauthorized",
-    403: "Forbidden",
-    404: "Not Found",
-    405: "Method Not Allowed",
-    413: "Content Too Large",
-    415: "Unsupported Media Type",
-    429: "Too Many Requests",
-    500: "Internal Server Error",
-    502: "Bad Gateway",
-    503: "Service Unavailable",
-  };
-  const arabicDetails = {
-    400: "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى.",
-    401: "تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى.",
-    403: "لا تملك صلاحية لتنفيذ هذا الطلب.",
-    404: "لم يتم العثور على المورد المطلوب.",
-    405: "طريقة الطلب غير مدعومة.",
-    413: "حجم الطلب أكبر من الحد المسموح.",
-    415: "نوع المحتوى غير مدعوم.",
-    429: "طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.",
-    500: "تعذّر إكمال الطلب بسبب خطأ داخلي.",
-    502: "تعذّر الوصول إلى خدمة خارجية. حاول مرة أخرى.",
-    503: "الخدمة غير متاحة مؤقتًا. حاول مرة أخرى.",
-  };
   const envelope = {
-    type: trimToNull(type) || `https://masarx.dev/problems/${normalizedCode}`,
-    title: trimToNull(title) || titles[httpStatus] || "Request Failed",
+    code: normalizeErrorCode(code, `http_${httpStatus}`),
+    message: errorMessage,
     status: httpStatus,
-    detail: errorMessage,
-    instance: trimToNull(instance) || `urn:masarx:request:${normalizeUuid(correlationId) || trimToNull(requestId) || "unknown"}`,
     correlation_id: normalizeUuid(correlationId) || null,
     trace_id: trimToNull(traceId),
     request_id: trimToNull(requestId),
-    detail_ar: trimToNull(detailAr) || arabicDetails[httpStatus] || "تعذّر إكمال الطلب.",
-    // Compatibility fields remain during the contract migration. New clients
-    // should consume the RFC 9457 fields above.
-    code: normalizedCode,
-    message: errorMessage,
     error: trimToNull(legacyError) || errorMessage,
   };
 

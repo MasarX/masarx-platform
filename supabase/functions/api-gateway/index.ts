@@ -514,11 +514,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         "message",
         "error",
         "status",
-        "type",
-        "title",
-        "detail",
-        "detail_ar",
-        "instance",
         "correlation_id",
         "trace_id",
         "request_id",
@@ -532,8 +527,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         ? body.message
         : typeof body.error === "string" && body.error.trim().length > 0
           ? body.error
-          : typeof body.detail === "string" && body.detail.trim().length > 0
-            ? body.detail
           : status >= 500
             ? "Internal server error"
             : "Request failed";
@@ -544,8 +537,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       correlationId,
       traceId: trace.trace_id,
       requestId,
-      instance: `urn:masarx:request:${correlationId}`,
-      detailAr: typeof body.detail_ar === "string" ? body.detail_ar : undefined,
       details: Object.keys(details).length > 0 ? details : undefined,
       legacyError: typeof body.error === "string" ? body.error : undefined,
     });
@@ -575,9 +566,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     });
     return new Response(JSON.stringify(responseBody), {
       status,
-      headers: addStandardHeaders({
-        "content-type": isErrorResponse ? "application/problem+json" : "application/json",
-      }, correlationId, trace, corsHeaders),
+      headers: addStandardHeaders({ "content-type": "application/json" }, correlationId, trace, corsHeaders),
     });
   };
 
@@ -780,7 +769,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         intakeWakeReserved: hasReservedInlineOutboundWake(rpcResult.response),
       });
     }
-    const normalizedBody = action === "error"
+    const isError = action === "error" || status >= 400;
+    const normalizedBody = isError
       ? toErrorBody(
         status,
         typeof bodyValue === "object" && bodyValue !== null
@@ -789,9 +779,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         "edge.response.error",
       )
       : bodyValue;
-    if (action === "error" || status >= 400) {
-      responseHeaders.set("content-type", "application/problem+json");
-    }
     const responseBodyValue = normalizedBody && typeof normalizedBody === "object" && !Array.isArray(normalizedBody)
       ? { ...(normalizedBody as JsonRecord), correlation_id: intakeCorrelationId }
       : normalizedBody;
@@ -809,7 +796,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       status,
     });
     const response = new Response(responseBody, { status, headers: responseHeaders });
-    return action === "error" ? response : markEdgeResponsePassThrough(response);
+    return isError ? response : markEdgeResponsePassThrough(response);
   }
 
   if (action !== "proxy") {
@@ -886,4 +873,4 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       error: err,
     });
   }
-}));
+}, { problemDetails: true }));

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-c78e8263da71",
+    "version": "contract-92c3ab4fa97c",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -253,12 +253,20 @@
                 "examples": {
                   "hmacFailure": {
                     "value": {
-                      "code": "edge.rpc.intake_failed",
+                      "code": "edge.response.error",
                       "message": "Missing signature header x-signature",
-                      "error": "Missing signature header x-signature",
+                      "error": {
+                        "code": "http_400"
+                      },
                       "status": 400,
                       "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
-                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                      "type": "https://masarx.dev/problems/edge.response.error",
+                      "title": "Bad Request",
+                      "instance": "urn:masarx:request:c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "request_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "detail": "Missing signature header x-signature",
+                      "detail_ar": "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى."
                     }
                   }
                 }
@@ -276,11 +284,19 @@
                   "unauthorized": {
                     "value": {
                       "code": "edge.auth.missing_token",
-                      "message": "Missing Authorization bearer token",
-                      "error": "Missing Authorization bearer token",
+                      "message": "Unauthorized",
+                      "error": {
+                        "code": "http_401"
+                      },
                       "status": 401,
                       "correlation_id": "9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
-                      "trace_id": "99990000000000000000000000000049"
+                      "trace_id": "99990000000000000000000000000049",
+                      "type": "https://masarx.dev/problems/edge.auth.missing_token",
+                      "title": "Unauthorized",
+                      "instance": "urn:masarx:request:9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
+                      "request_id": "9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
+                      "detail": "Unauthorized",
+                      "detail_ar": "تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى."
                     }
                   }
                 }
@@ -1386,7 +1402,9 @@
           "message",
           "correlation_id",
           "trace_id",
-          "request_id"
+          "request_id",
+          "error",
+          "detail_ar"
         ],
         "properties": {
           "type": {
@@ -1422,8 +1440,17 @@
             "description": "Stable machine-readable error code emitted by MasarX."
           },
           "error": {
-            "type": "string",
-            "description": "Backward-compatible alias of `detail` (deprecated; use `detail`)."
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Sanitized reason code for existing clients."
+              }
+            },
+            "additionalProperties": false
           },
           "message": {
             "type": "string",
@@ -1447,11 +1474,6 @@
               "null"
             ],
             "description": "Caller-provided request identifier when available."
-          },
-          "details": {
-            "type": "object",
-            "description": "Optional structured diagnostics for machine parsing.",
-            "additionalProperties": true
           }
         },
         "additionalProperties": false,
