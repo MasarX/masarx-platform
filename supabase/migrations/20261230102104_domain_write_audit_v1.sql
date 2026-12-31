@@ -4,7 +4,7 @@
 -- canonical RPCs, so Console, Portal, FieldOps, imports and service workers share
 -- the same tenant, actor, redaction and correlation-id behavior.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101104_domain_write_audit_v1'));
+SELECT pg_advisory_lock(hashtext('20261230102104_domain_write_audit_v1'));
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
@@ -313,5 +313,5 @@ $function$;
 REVOKE ALL ON FUNCTION public.ui_get_shipment_pod_asset_download_v1(UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ui_get_shipment_pod_asset_download_v1(UUID, UUID) TO authenticated, service_role;
 
-SELECT pg_advisory_unlock(hashtext('20261230101104_domain_write_audit_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230102104_domain_write_audit_v1'));
 COMMIT;
