@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CAP } from '@/lib/capabilities';
 import { Button } from '@/components/Button';
 import { Drawer } from '@/components/Drawer';
 import { KvGrid } from '@/components/KvGrid';
@@ -29,24 +30,26 @@ export function ClientDeliveryInspector({
   const [open, setOpen] = useState(false);
   const load = async () => {
     setOpen(true);
+    setDetail(null);
     setError(null);
     try {
       setDetail(await readClientDeliveryDetail(deliveryId, direction));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('backgroundWork.inspector.unavailable'));
+    } catch {
+      setError(t('backgroundWork.inspector.unavailable'));
     }
   };
   const replay = async () => {
     setReplaying(true);
+    setJobId(null);
     setError(null);
     try {
       const result = await enqueueClientDeliveryReplay(
         [{ delivery_id: deliveryId, direction }],
-        `developer-hub:${direction}:${deliveryId}`,
+        crypto.randomUUID(),
       );
       setJobId(result.job_id);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('backgroundWork.inspector.replayFailed'));
+    } catch {
+      setError(t('backgroundWork.inspector.replayFailed'));
     } finally {
       setReplaying(false);
     }
@@ -115,6 +118,7 @@ export function ClientDeliveryInspector({
                 replaying ? t('backgroundWork.inspector.replaying') : t('backgroundWork.inspector.replay')
               }
               kind="primary"
+              capability={CAP.WEBHOOKS_WRITE}
               disabled={replaying}
               onClick={replay}
             />

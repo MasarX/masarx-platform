@@ -26,12 +26,12 @@ BEGIN
   IF jsonb_typeof(p_value) = 'string' THEN
     RETURN to_jsonb(regexp_replace(
       regexp_replace(p_value #>> '{}', '(?i)(bearer|basic)[[:space:]]+[^[:space:]]+', '\1 [redacted]', 'g'),
-      '(?i)(token|secret|api[_-]?key|signature|password|authorization)[[:space:]]*[:=][[:space:]]*[^,;&[:space:]]+', '\1=[redacted]', 'g'
+      '(?i)(token|secret|api[_-]?key|signature|password|authorization|pwd|passwd|idempotency[_-]?key)([[:space:]]*[:=][[:space:]]*)(?:(?:bearer|basic)[[:space:]]+)?[^,;&[:space:]]+', '\1\2[redacted]', 'g'
     ));
   END IF;
   IF jsonb_typeof(p_value) <> 'object' THEN RETURN p_value; END IF;
   FOR v_key, v_value IN SELECT key, value FROM jsonb_each(p_value) LOOP
-    IF lower(v_key) ~ '(token|secret|signature|hmac|password|credential|api[_-]?key|private[_-]?key|authorization|cookie|idempotency[_-]?key)' THEN
+    IF lower(v_key) ~ '(token|secret|signature|hmac|password|passwd|pwd|credential|api[_-]?key|private[_-]?key|authorization|cookie|idempotency[_-]?key)' THEN
       v_result := v_result || jsonb_build_object(v_key, '[redacted]');
     ELSE
       v_result := v_result || jsonb_build_object(v_key, public.client_delivery_redact_json_v1(v_value));
@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS public.client_delivery_replay_jobs (
   organization_id uuid NOT NULL REFERENCES public.organizations(id),
   client_id uuid NOT NULL REFERENCES public.clients(id),
   idempotency_key text NOT NULL,
-  requested_by uuid REFERENCES public.users(id),
+  requested_by uuid NOT NULL REFERENCES public.users(id),
   correlation_id uuid NOT NULL DEFAULT gen_random_uuid(),
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','cancelled')),
   total_items integer NOT NULL CHECK (total_items BETWEEN 1 AND 100),
@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS public.client_delivery_replay_job_items (
   UNIQUE (job_id, direction, delivery_id)
 );
 
+CREATE INDEX client_delivery_replay_ready_idx ON public.client_delivery_replay_jobs(created_at, id)
+  WHERE status IN ('queued','running');
 CREATE INDEX IF NOT EXISTS client_delivery_replay_items_job_idx
   ON public.client_delivery_replay_job_items(job_id, outcome, processed_at);
 ALTER TABLE public.client_delivery_replay_jobs ENABLE ROW LEVEL SECURITY;
@@ -117,7 +119,7 @@ WITH outbound AS (
     ) AS request_url,
     (SELECT COALESCE(jsonb_object_agg(k, public.client_delivery_redact_json_v1(v)), '{}'::jsonb)
        FROM jsonb_each(COALESCE(oc.headers, '{}'::jsonb)) h(k,v)
-      WHERE lower(k) IN ('accept','content-type','user-agent','x-request-id','x-correlation-id','idempotency-key')) AS request_headers,
+      WHERE lower(k) IN ('accept','content-type','user-agent','x-request-id','x-correlation-id')) AS request_headers,
     public.client_delivery_redact_json_v1(oc.body) AS request_body,
     oc.response_status_code AS response_status,
     (SELECT COALESCE(jsonb_object_agg(k, public.client_delivery_redact_json_v1(v)), '{}'::jsonb)
@@ -136,13 +138,14 @@ WITH outbound AS (
       FROM public.comms_attempts ca WHERE ca.outbound_call_id = oc.id), '[]'::jsonb) AS attempt_timeline
   FROM public.outbound_calls oc
   JOIN public.outbound_call_owner_v1 o ON o.id = oc.id
-  WHERE oc.call_type = 'client_webhook' AND o.client_id IS NOT NULL
+  JOIN public.clients c ON c.id = o.client_id AND c.organization_id = o.organization_id
+  WHERE oc.call_type = 'client_webhook' AND (oc.target_type <> 'client' OR oc.target_id = o.client_id)
 ), inbound AS (
   SELECT wi.id AS delivery_id, 'inbound'::text AS direction, ws.organization_id, s.client_id,
     NULL::text AS request_method, NULL::text AS request_url,
     (SELECT COALESCE(jsonb_object_agg(k, public.client_delivery_redact_json_v1(v)), '{}'::jsonb)
        FROM jsonb_each(COALESCE(wi.headers, '{}'::jsonb)) h(k,v)
-      WHERE lower(k) IN ('accept','content-type','user-agent','x-request-id','x-correlation-id','idempotency-key')) AS request_headers,
+      WHERE lower(k) IN ('accept','content-type','user-agent','x-request-id','x-correlation-id')) AS request_headers,
     public.client_delivery_redact_json_v1(wi.raw_payload) AS request_body,
     wi.ack_status_code AS response_status, '{}'::jsonb AS response_headers, NULL::jsonb AS response_body,
     NULL::integer AS latency_ms, wi.retry_count, NULL::integer AS max_retries, NULL::timestamptz AS scheduled_at,
@@ -154,8 +157,9 @@ WITH outbound AS (
       'status', wi.processing_status, 'at', wi.processed_at))) AS attempt_timeline
   FROM public.webhook_inbox wi
   JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
-  LEFT JOIN public.senders s ON s.id = ws.sender_id
-  WHERE s.client_id IS NOT NULL
+  JOIN public.senders s ON s.id = ws.sender_id
+  JOIN public.clients c ON c.id = s.client_id AND c.organization_id = ws.organization_id
+  WHERE wi.organization_id = ws.organization_id
 )
 SELECT * FROM outbound UNION ALL SELECT * FROM inbound;
 
@@ -177,7 +181,7 @@ DECLARE
   v_platform boolean := COALESCE(public.is_platform_user(), false);
   v_row jsonb;
 BEGIN
-  IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('webhooks.read') THEN
+  IF auth.uid() IS NULL OR public.user_has_capability_v1('webhooks.read') IS NOT TRUE THEN
     RAISE EXCEPTION 'Capability denied: webhooks.read' USING ERRCODE = '42501';
   END IF;
   IF v_id IS NULL OR v_direction NOT IN ('inbound','outbound') THEN
@@ -205,77 +209,59 @@ DECLARE
   v_scope_id uuid := public.current_user_scope_id();
   v_key text := NULLIF(btrim(p_args->>'idempotency_key'), '');
   v_items jsonb := p_args->'items';
-  v_job uuid := gen_random_uuid();
-  v_correlation uuid := gen_random_uuid();
-  v_count integer;
-  v_item jsonb;
-  v_id uuid;
-  v_direction text;
+  v_job public.client_delivery_replay_jobs%ROWTYPE;
   v_client uuid;
-  v_item_org uuid;
-  v_job_client uuid;
+  v_count integer;
 BEGIN
-  IF v_user IS NULL OR NOT public.user_has_capability_v1('webhooks.write') THEN
+  IF v_user IS NULL OR public.user_has_capability_v1('webhooks.write') IS NOT TRUE THEN
     RAISE EXCEPTION 'Capability denied: webhooks.write' USING ERRCODE = '42501';
   END IF;
-  IF (NOT public.is_platform_user() AND v_scope NOT IN ('tenant','client')) THEN
+  IF v_org IS NULL OR v_scope IS NULL OR v_scope NOT IN ('tenant','client')
+     OR (v_scope = 'client' AND v_scope_id IS NULL) THEN
     RAISE EXCEPTION 'Replay requires tenant or client scope' USING ERRCODE = '42501';
   END IF;
-  IF v_org IS NULL OR v_key IS NULL OR length(v_key) > 128 OR jsonb_typeof(v_items) <> 'array'
-     OR jsonb_array_length(v_items) NOT BETWEEN 1 AND 100 THEN
-    RAISE EXCEPTION 'items (1..100) and an idempotency_key are required' USING ERRCODE = '22023';
+  IF jsonb_typeof(p_args->'idempotency_key') IS DISTINCT FROM 'string' OR v_key IS NULL
+     OR length(v_key) > 128 OR jsonb_typeof(v_items) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'items and an idempotency_key are required' USING ERRCODE = '22023';
   END IF;
-  PERFORM pg_advisory_xact_lock(hashtext(v_org::text || ':' || v_key));
-  SELECT id INTO v_job FROM public.client_delivery_replay_jobs WHERE organization_id = v_org AND idempotency_key = v_key;
-  IF v_job IS NOT NULL THEN RETURN jsonb_build_object('ok', true, 'job_id', v_job, 'idempotent', true); END IF;
-  SELECT count(*) INTO v_count FROM (SELECT DISTINCT (x->>'delivery_id'), lower(x->>'direction') FROM jsonb_array_elements(v_items) x) d;
-  IF v_count <> jsonb_array_length(v_items) THEN RAISE EXCEPTION 'Duplicate delivery item' USING ERRCODE = '22023'; END IF;
+  IF jsonb_array_length(v_items) NOT BETWEEN 1 AND 100 OR EXISTS (
+    SELECT FROM jsonb_array_elements(v_items) x WHERE x->>'delivery_id' IS NULL
+      OR COALESCE(lower(x->>'direction'),'') NOT IN ('inbound','outbound')
+  ) THEN RAISE EXCEPTION 'Expected 1..100 delivery items' USING ERRCODE = '22023'; END IF;
 
-  FOR v_item IN SELECT value FROM jsonb_array_elements(v_items) LOOP
-    v_id := NULLIF(v_item->>'delivery_id','')::uuid;
-    v_direction := lower(COALESCE(v_item->>'direction',''));
-    IF v_direction = 'outbound' THEN
-      SELECT o.organization_id, o.client_id INTO v_item_org, v_client
-        FROM public.outbound_call_owner_v1 o JOIN public.outbound_calls oc ON oc.id = o.id
-       WHERE o.id = v_id AND oc.call_type = 'client_webhook';
-    ELSIF v_direction = 'inbound' THEN
-      SELECT ws.organization_id, s.client_id INTO v_item_org, v_client
-        FROM public.webhook_inbox wi JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
-        LEFT JOIN public.senders s ON s.id = ws.sender_id WHERE wi.id = v_id;
-    ELSE
-      RAISE EXCEPTION 'Unsupported delivery direction' USING ERRCODE = '22023';
-    END IF;
-    IF v_item_org IS NULL OR v_client IS NULL OR v_item_org <> v_org
-       OR (v_scope = 'client' AND v_client <> v_scope_id) THEN
-      RAISE EXCEPTION 'Delivery item outside client scope' USING ERRCODE = '42501';
-    END IF;
-    IF v_job_client IS NULL THEN v_job_client := v_client;
-    ELSIF v_job_client <> v_client THEN
-      RAISE EXCEPTION 'Replay items must belong to one client' USING ERRCODE = '42501';
-    END IF;
-  END LOOP;
+  -- Normalize UUIDs and direction before comparing sets, including retries in a different order.
+  SELECT jsonb_agg(DISTINCT jsonb_build_object('delivery_id', delivery_id, 'direction', lower(direction)))
+    INTO v_items FROM jsonb_to_recordset(v_items) AS x(delivery_id uuid, direction text);
+  IF jsonb_array_length(v_items) <> jsonb_array_length(p_args->'items') THEN
+    RAISE EXCEPTION 'Duplicate delivery item' USING ERRCODE = '22023';
+  END IF;
+  SELECT d.client_id, count(*) INTO v_client, v_count
+    FROM jsonb_to_recordset(v_items) AS x(delivery_id uuid, direction text)
+    JOIN public.v_client_delivery_detail_v1 d USING (direction, delivery_id)
+   WHERE d.organization_id = v_org AND (v_scope = 'tenant' OR d.client_id = v_scope_id)
+   GROUP BY d.client_id;
+  IF v_count IS DISTINCT FROM jsonb_array_length(v_items) THEN
+    RAISE EXCEPTION 'Delivery items outside one client scope' USING ERRCODE = '42501';
+  END IF;
 
-  INSERT INTO public.client_delivery_replay_jobs (id, organization_id, client_id, idempotency_key, requested_by, correlation_id, total_items)
-  VALUES (v_job, v_org, v_job_client, v_key, v_user, v_correlation, jsonb_array_length(v_items));
-  FOR v_item IN SELECT value FROM jsonb_array_elements(v_items) LOOP
-    v_id := (v_item->>'delivery_id')::uuid; v_direction := lower(v_item->>'direction');
-    SELECT CASE WHEN v_direction='outbound' THEN o.organization_id ELSE ws.organization_id END,
-           CASE WHEN v_direction='outbound' THEN o.client_id ELSE s.client_id END
-      INTO v_item_org, v_client FROM (SELECT 1) z
-      LEFT JOIN public.outbound_call_owner_v1 o ON v_direction='outbound' AND o.id=v_id
-      LEFT JOIN public.webhook_inbox wi ON v_direction='inbound' AND wi.id=v_id
-      LEFT JOIN public.webhook_sources ws ON ws.id=wi.webhook_source_id
-      LEFT JOIN public.senders s ON s.id=ws.sender_id;
-    INSERT INTO public.client_delivery_replay_job_items(job_id, organization_id, client_id, direction, delivery_id)
-    VALUES (v_job, v_item_org, v_client, v_direction, v_id);
-  END LOOP;
-  INSERT INTO public.decision_log (id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id)
-  VALUES (gen_random_uuid(), v_org, 'client_delivery_replay', 'client_delivery_replay_job', v_job, 'client_delivery_replay_enqueue_v1', 'queued',
-    jsonb_build_object(
-      'item_count', jsonb_array_length(v_items),
-      'idempotency_key_sha256', encode(digest(v_key, 'sha256'), 'hex')
-    ), 'client_delivery_replay_enqueue_v1', v_correlation);
-  RETURN jsonb_build_object('ok', true, 'job_id', v_job, 'status', 'queued', 'correlation_id', v_correlation, 'idempotent', false);
+  INSERT INTO public.client_delivery_replay_jobs (organization_id, client_id, idempotency_key, requested_by, total_items)
+  VALUES (v_org, v_client, v_key, v_user, v_count)
+  ON CONFLICT (organization_id, idempotency_key) DO NOTHING RETURNING * INTO v_job;
+  IF NOT FOUND THEN
+    SELECT * INTO v_job FROM public.client_delivery_replay_jobs
+     WHERE organization_id = v_org AND idempotency_key = v_key AND client_id = v_client;
+    IF NOT FOUND OR v_job.total_items <> v_count OR EXISTS (
+      SELECT direction, delivery_id FROM jsonb_to_recordset(v_items) AS x(delivery_id uuid, direction text)
+      EXCEPT SELECT direction, delivery_id FROM public.client_delivery_replay_job_items WHERE job_id = v_job.id
+    ) THEN RAISE EXCEPTION 'Replay key mismatch' USING ERRCODE = '22023'; END IF;
+    RETURN jsonb_build_object('ok', true, 'job_id', v_job.id, 'status', v_job.status, 'idempotent', true);
+  END IF;
+  INSERT INTO public.client_delivery_replay_job_items(job_id, organization_id, client_id, direction, delivery_id)
+    SELECT v_job.id, v_org, v_client, direction, delivery_id FROM jsonb_to_recordset(v_items) AS x(delivery_id uuid, direction text);
+  PERFORM public.log_decision(v_org, 'client_delivery_replay', 'client_delivery_replay_job', v_job.id,
+    'client_delivery_replay_enqueue_v1', 'queued', 'client_delivery_replay_enqueue_v1', v_job.correlation_id,
+    jsonb_build_object('item_count', v_count, 'idempotency_key_sha256', encode(digest(v_key, 'sha256'), 'hex')));
+  RETURN jsonb_build_object('ok', true, 'job_id', v_job.id, 'status', 'queued', 'correlation_id', v_job.correlation_id, 'idempotent', false);
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.client_delivery_replay_enqueue_v1(jsonb) FROM PUBLIC, anon;
@@ -285,113 +271,79 @@ CREATE OR REPLACE FUNCTION public.client_delivery_replay_process_v1(p_job_id uui
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
+-- Restore the caller's claims automatically on function exit, including errors.
+SET "request.jwt.claim.sub" = ''
+SET "request.jwt.claim.role" = 'authenticated'
+SET "request.jwt.claims" = '{}'
 AS $function$
 DECLARE
   v_item record;
+  v_job public.client_delivery_replay_jobs%ROWTYPE;
   v_processed integer := 0;
   v_outcome text;
   v_code text;
   v_status text;
-  v_claimed_id uuid;
-  v_job_status text;
+  v_result jsonb;
+  v_allowed boolean;
 BEGIN
-  IF auth.role() <> 'service_role' OR p_max_items NOT BETWEEN 1 AND 25 THEN
-    RAISE EXCEPTION 'service role and max_items 1..25 required' USING ERRCODE = '42501';
+  -- Only service_role and the scheduler owner have EXECUTE.
+  IF p_max_items IS NULL OR p_max_items NOT BETWEEN 1 AND 25 THEN
+    RAISE EXCEPTION 'max_items 1..25 required' USING ERRCODE = '22023';
   END IF;
-
-  SELECT status
-    INTO v_job_status
-    FROM public.client_delivery_replay_jobs
-   WHERE id = p_job_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Replay job not found' USING ERRCODE = 'P0002';
+  SELECT * INTO STRICT v_job FROM public.client_delivery_replay_jobs WHERE id = p_job_id FOR UPDATE;
+  IF v_job.status NOT IN ('queued','running') THEN
+    RETURN jsonb_build_object('ok', true, 'job_id', p_job_id, 'processed', 0, 'status', v_job.status);
   END IF;
-  IF v_job_status IN ('completed', 'failed', 'cancelled') THEN
-    RETURN jsonb_build_object('ok', true, 'job_id', p_job_id, 'processed', 0, 'status', v_job_status);
-  END IF;
+  PERFORM set_config('request.jwt.claim.sub', v_job.requested_by::text, true),
+    set_config('request.jwt.claims', jsonb_build_object('sub', v_job.requested_by, 'role', 'authenticated')::text, true);
+  v_allowed := public.current_user_org_id() = v_job.organization_id AND public.user_has_capability_v1('webhooks.write')
+    AND (public.current_user_scope_type() = 'tenant' OR
+         (public.current_user_scope_type() = 'client' AND public.current_user_scope_id() = v_job.client_id));
 
-  UPDATE public.client_delivery_replay_jobs
-     SET status = 'running', started_at = COALESCE(started_at, now())
-   WHERE id = p_job_id AND status IN ('queued', 'running');
-
-  FOR v_item IN SELECT * FROM public.client_delivery_replay_job_items WHERE job_id=p_job_id AND outcome IS NULL ORDER BY id LIMIT p_max_items FOR UPDATE SKIP LOCKED LOOP
-    v_outcome := NULL;
-    v_code := NULL;
-    v_status := NULL;
-    v_claimed_id := NULL;
-    IF v_item.direction = 'outbound' THEN
-      -- Lock and inspect the raw queue row in the same transaction as the reset.
-      -- A second worker therefore observes the first worker's reset as a conflict.
-      SELECT oc.status
-        INTO v_status
-        FROM public.outbound_calls oc
-       WHERE oc.id = v_item.delivery_id AND oc.call_type = 'client_webhook'
-       FOR UPDATE;
-      IF NOT FOUND THEN
-        v_outcome := 'failed';
-        v_code := 'not_found';
-      ELSIF v_status IN ('pending', 'processing', 'pending_edge') THEN
-        v_outcome := 'conflict';
-        v_code := 'already_queued';
-      ELSIF v_status IN ('completed', 'skipped') THEN
-        v_outcome := 'skipped';
-        v_code := 'already_terminal';
+  FOR v_item IN SELECT * FROM public.client_delivery_replay_job_items
+    WHERE job_id=p_job_id AND outcome IS NULL ORDER BY delivery_id, direction LIMIT p_max_items FOR UPDATE SKIP LOCKED LOOP
+    BEGIN
+      IF v_item.direction = 'outbound' THEN
+        SELECT oc.status INTO v_status FROM public.outbound_calls oc JOIN public.outbound_call_owner_v1 o USING (id)
+         WHERE oc.id = v_item.delivery_id AND oc.call_type = 'client_webhook' AND o.organization_id = v_job.organization_id
+           AND o.client_id = v_job.client_id AND (oc.target_type <> 'client' OR oc.target_id = o.client_id) FOR UPDATE OF oc;
       ELSE
-        UPDATE public.outbound_calls
-           SET status = 'pending', scheduled_at = now(), lease_expires_at = NULL,
-               completed_at = NULL, error_message = NULL
-         WHERE id = v_item.delivery_id AND call_type = 'client_webhook' AND status = v_status
-         RETURNING id INTO v_claimed_id;
-        IF v_claimed_id IS NULL THEN
-          v_outcome := 'conflict';
-          v_code := 'state_changed';
+        SELECT wi.processing_status INTO v_status FROM public.webhook_inbox wi
+          JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id JOIN public.senders s ON s.id = ws.sender_id
+         WHERE wi.id = v_item.delivery_id AND wi.organization_id = ws.organization_id
+           AND ws.organization_id = v_job.organization_id AND s.client_id = v_job.client_id
+         FOR UPDATE OF wi, ws, s;
+      END IF;
+      IF v_allowed IS NOT TRUE OR v_status IS NULL THEN
+        v_outcome := 'failed'; v_code := 'unavailable';
+      ELSIF v_status IN ('completed','succeeded','processed','skipped') THEN
+        v_outcome := 'skipped'; v_code := 'already_terminal';
+      ELSIF v_status NOT IN ('failed','permanently_failed','dead_letter') THEN
+        v_outcome := 'conflict'; v_code := 'already_queued';
+      ELSE
+        -- Preserve the same retry limits, destination policy and terminal guards as individual retries.
+        v_result := CASE WHEN v_item.direction = 'outbound'
+          THEN public.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id', v_item.delivery_id))
+          ELSE public.webhook_inbox_replay_v1(jsonb_build_object('webhook_inbox_id', v_item.delivery_id)) END;
+        IF v_result->>'status' IN ('waiting','replay_queued') THEN
+          v_outcome := 'success'; v_code := 'requeued';
         ELSE
-          v_outcome := 'success';
-          v_code := 'requeued';
+          v_outcome := 'skipped'; v_code := COALESCE(v_result#>>'{error,code}', 'retry_blocked');
         END IF;
       END IF;
-    ELSE
-      SELECT wi.processing_status
-        INTO v_status
-        FROM public.webhook_inbox wi
-       WHERE wi.id = v_item.delivery_id
-       FOR UPDATE;
-      IF NOT FOUND THEN
-        v_outcome := 'failed';
-        v_code := 'not_found';
-      ELSIF v_status IN ('pending', 'processing', 'in_progress') THEN
-        v_outcome := 'conflict';
-        v_code := 'already_queued';
-      ELSIF v_status IN ('succeeded', 'processed', 'skipped') THEN
-        v_outcome := 'skipped';
-        v_code := 'already_terminal';
-      ELSE
-        UPDATE public.webhook_inbox
-           SET processing_status = 'pending', lease_expires_at = NULL,
-               processed_at = NULL, error_message = NULL
-         WHERE id = v_item.delivery_id AND processing_status = v_status
-         RETURNING id INTO v_claimed_id;
-        IF v_claimed_id IS NULL THEN
-          v_outcome := 'conflict';
-          v_code := 'state_changed';
-        ELSE
-          v_outcome := 'success';
-          v_code := 'requeued';
-        END IF;
-      END IF;
-    END IF;
+    EXCEPTION WHEN OTHERS THEN
+      -- Roll back only this delivery. Never persist raw exception detail or request data.
+      v_outcome := 'failed'; v_code := SQLSTATE;
+    END;
     UPDATE public.client_delivery_replay_job_items SET outcome=v_outcome, outcome_code=v_code, processed_at=now() WHERE id=v_item.id;
-    INSERT INTO public.decision_log (id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id)
-    SELECT gen_random_uuid(), j.organization_id, 'client_delivery_replay', 'client_delivery', v_item.delivery_id,
-      'client_delivery_replay_process_v1', v_outcome, jsonb_build_object('job_id', p_job_id, 'direction', v_item.direction, 'outcome_code', v_code),
-      'client_delivery_replay_process_v1', j.correlation_id FROM public.client_delivery_replay_jobs j WHERE j.id = p_job_id;
+    PERFORM public.log_decision(v_job.organization_id, 'client_delivery_replay', 'client_delivery', v_item.delivery_id,
+      'client_delivery_replay_process_v1', v_outcome, 'client_delivery_replay_process_v1', v_job.correlation_id,
+      jsonb_build_object('job_id', p_job_id, 'direction', v_item.direction, 'outcome_code', v_code));
     v_processed := v_processed + 1;
   END LOOP;
-  -- Serialize only the aggregate readback. Item claims remain concurrent, while
-  -- the final counters and terminal status are derived from every committed item.
-  PERFORM 1 FROM public.client_delivery_replay_jobs WHERE id = p_job_id FOR UPDATE;
   UPDATE public.client_delivery_replay_jobs j
-     SET processed_items = x.processed,
+     SET started_at = COALESCE(started_at, now()),
+         processed_items = x.processed,
          success_count = x.successes,
          conflict_count = x.conflicts,
          skipped_count = x.skipped,
@@ -416,6 +368,12 @@ $function$;
 REVOKE ALL ON FUNCTION public.client_delivery_replay_process_v1(uuid, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.client_delivery_replay_process_v1(uuid, integer) TO service_role;
 
+SELECT cron.schedule('client_delivery_replay_tick', '* * * * *', $tick$
+  SELECT public.client_delivery_replay_process_v1(next_job.id)
+  FROM (SELECT id FROM public.client_delivery_replay_jobs WHERE status IN ('queued','running')
+        ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) next_job;
+$tick$);
+
 CREATE OR REPLACE FUNCTION public.ui_get_client_delivery_replay_job_v1(p_args jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -423,7 +381,7 @@ SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE v_job_id uuid := NULLIF(p_args->>'job_id','')::uuid; v_job jsonb;
 BEGIN
-  IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('webhooks.read') THEN RAISE EXCEPTION 'Capability denied: webhooks.read' USING ERRCODE='42501'; END IF;
+  IF auth.uid() IS NULL OR public.user_has_capability_v1('webhooks.read') IS NOT TRUE THEN RAISE EXCEPTION 'Capability denied: webhooks.read' USING ERRCODE='42501'; END IF;
   SELECT jsonb_build_object('id', j.id, 'status', j.status, 'total_items', j.total_items, 'processed_items', j.processed_items,
     'success_count', j.success_count, 'conflict_count', j.conflict_count, 'skipped_count', j.skipped_count, 'failed_count', j.failed_count,
     'correlation_id', j.correlation_id, 'created_at', j.created_at, 'completed_at', j.completed_at,
@@ -437,9 +395,9 @@ $function$;
 REVOKE ALL ON FUNCTION public.ui_get_client_delivery_replay_job_v1(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ui_get_client_delivery_replay_job_v1(jsonb) TO authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION api.ui_get_client_delivery_detail_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.ui_get_client_delivery_detail_v1(COALESCE(p_args, '{}'::jsonb)); $$;
-CREATE OR REPLACE FUNCTION api.client_delivery_replay_enqueue_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.client_delivery_replay_enqueue_v1(COALESCE(p_args, '{}'::jsonb)); $$;
-CREATE OR REPLACE FUNCTION api.ui_get_client_delivery_replay_job_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.ui_get_client_delivery_replay_job_v1(COALESCE(p_args, '{}'::jsonb)); $$;
+CREATE OR REPLACE FUNCTION api.ui_get_client_delivery_detail_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.ui_get_client_delivery_detail_v1(COALESCE(p_args, '{}'::jsonb)); $$;
+CREATE OR REPLACE FUNCTION api.client_delivery_replay_enqueue_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.client_delivery_replay_enqueue_v1(COALESCE(p_args, '{}'::jsonb)); $$;
+CREATE OR REPLACE FUNCTION api.ui_get_client_delivery_replay_job_v1(p_args jsonb) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $$ SELECT public.ui_get_client_delivery_replay_job_v1(COALESCE(p_args, '{}'::jsonb)); $$;
 REVOKE ALL ON FUNCTION api.ui_get_client_delivery_detail_v1(jsonb), api.client_delivery_replay_enqueue_v1(jsonb), api.ui_get_client_delivery_replay_job_v1(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.ui_get_client_delivery_detail_v1(jsonb), api.client_delivery_replay_enqueue_v1(jsonb), api.ui_get_client_delivery_replay_job_v1(jsonb) TO authenticated, service_role;
 

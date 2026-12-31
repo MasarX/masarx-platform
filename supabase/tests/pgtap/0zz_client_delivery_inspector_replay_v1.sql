@@ -1,7 +1,7 @@
 -- Track 3 PR 3G contract, isolation, redaction, and bounded replay checks.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(42);
+SELECT plan(59);
 
 SELECT has_table('public', 'client_delivery_replay_jobs', 'replay jobs table exists');
 SELECT has_table('public', 'client_delivery_replay_job_items', 'replay item table exists');
@@ -39,32 +39,11 @@ SELECT ok(
     AND pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) ~* 'x-api-key',
   'URL projection uses the canonical redactor for credential query keys'
 );
-SELECT ok(
-  pg_get_functiondef('public.ui_get_client_delivery_detail_v1(jsonb)'::regprocedure) ~ 'd.organization_id = v_org'
-    AND pg_get_functiondef('public.ui_get_client_delivery_detail_v1(jsonb)'::regprocedure) ~ 'd.client_id = v_scope_id',
-  'detail RPC enforces organization and client scope server-side'
-);
-SELECT ok(
-  pg_get_functiondef('public.ui_get_client_delivery_replay_job_v1(jsonb)'::regprocedure) ~ 'j.organization_id=public.current_user_org_id\\(\\)'
-    AND pg_get_functiondef('public.ui_get_client_delivery_replay_job_v1(jsonb)'::regprocedure) ~ 'j.client_id=public.current_user_scope_id\\(\\)',
-  'replay job read enforces organization and client scope server-side'
-);
-SELECT ok(
-  pg_get_functiondef('public.client_delivery_replay_enqueue_v1(jsonb)'::regprocedure) ~ 'v_item_org <> v_org'
-    AND pg_get_functiondef('public.client_delivery_replay_enqueue_v1(jsonb)'::regprocedure) ~ 'v_client <> v_scope_id',
-  'replay enqueue rejects cross-tenant and cross-client items'
-);
-SELECT ok(
-  pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'outbound_calls oc'
-    AND pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'webhook_inbox wi'
-    AND pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'FOR UPDATE',
-  'replay reset locks each raw queue row before inspecting or mutating it'
-);
-SELECT ok(pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'FOR UPDATE SKIP LOCKED', 'replay claims ledger items without duplicate workers');
-SELECT ok(pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'p_max_items NOT BETWEEN 1 AND 25', 'replay worker enforces the 25-item bound');
-SELECT ok(pg_get_functiondef('public.client_delivery_replay_enqueue_v1(jsonb)'::regprocedure) ~ 'jsonb_array_length\\(v_items\\) NOT BETWEEN 1 AND 100', 'replay enqueue enforces the 100-item bound');
-SELECT ok(pg_get_functiondef('public.client_delivery_replay_enqueue_v1(jsonb)'::regprocedure) ~ 'idempotency_key_sha256', 'enqueue audit stores only an idempotency-key digest');
-SELECT ok(NOT (pg_get_functiondef('public.client_delivery_replay_enqueue_v1(jsonb)'::regprocedure) ~ 'idempotency_key.*v_key'), 'enqueue audit does not store the raw idempotency key');
+SELECT ok(NOT has_function_privilege('authenticated','public.client_delivery_replay_process_v1(uuid,integer)','execute')
+  AND has_function_privilege('service_role','public.client_delivery_replay_process_v1(uuid,integer)','execute'), 'only trusted workers may process');
+SELECT ok(NOT has_function_privilege('anon','api.client_delivery_replay_enqueue_v1(jsonb)','execute'), 'anonymous enqueue denied');
+SELECT throws_ok($$SELECT public.client_delivery_replay_process_v1(gen_random_uuid(),NULL)$$, '22023', NULL, 'null batch cannot remove the limit');
+SELECT throws_ok($$SELECT public.client_delivery_replay_process_v1(gen_random_uuid(),26)$$, '22023', NULL, 'worker maximum is 25');
 SELECT ok(NOT (pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'raw_payload'), 'replay audit path never records the raw inbound payload');
 SELECT ok(NOT (pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) ~ 'auth_token|raw_payload[^)]*::text'), 'delivery projection has no raw token or payload bypass');
 SELECT ok(
@@ -91,65 +70,110 @@ SELECT is(
   'delivery redaction helper removes idempotency key values from nested audit payloads'
 );
 
--- Synthetic rows exercise URL redaction and deterministic replay outcomes.
+-- Synthetic clients 2 and 3 share a tenant. Client 4 belongs to tenant 5.
+CREATE FUNCTION pg_temp.i(integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5('delivery-test-' || $1)::uuid $$;
+SELECT set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
 INSERT INTO public.organizations (id, name, slug)
-VALUES ('d3044000-0000-4000-8000-000000000001', 'Delivery Inspector Org', 'delivery-inspector-org')
-ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.clients (id, organization_id, name, slug)
-VALUES ('d3044000-0000-4000-8000-000000000002', 'd3044000-0000-4000-8000-000000000001', 'Delivery Inspector Client', 'delivery-inspector-client')
-ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, status, context)
-VALUES
-  ('d3044000-0000-4000-8000-000000000011', 'client_webhook', 'client', 'd3044000-0000-4000-8000-000000000002', 'POST',
-   'https://client.example.test/hook?API_KEY=api-secret&safe=keep&Access-Token=access-secret&Password=password-secret&client%5Fsecret=client-secret&x%2Dapi%2Dkey=x-api-secret', 'failed', '{}'),
-  ('d3044000-0000-4000-8000-000000000012', 'client_webhook', 'client', 'd3044000-0000-4000-8000-000000000002', 'POST', 'https://client.example.test/hook?safe=keep', 'pending', '{}'),
-  ('d3044000-0000-4000-8000-000000000013', 'client_webhook', 'client', 'd3044000-0000-4000-8000-000000000002', 'POST', 'https://client.example.test/hook?safe=keep', 'completed', '{}')
-ON CONFLICT (id) DO NOTHING;
+SELECT pg_temp.i(n), 'Inspector '||n, 'inspector-'||n FROM unnest(ARRAY[1,5]) n;
+SELECT set_config('app.organization_onboarding_source', '', true);
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+SELECT pg_temp.i(n), pg_temp.i(org), 'Client '||n, 'inspector-'||n, 'active' FROM (VALUES (2,1),(3,1),(4,5)) t(n,org);
+INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type,access_scope_id)
+SELECT pg_temp.i(n), pg_temp.i(org), 'inspector-'||n||'@example.test', 'Inspector '||n, kind,'active',scope,pg_temp.i(client)
+FROM (VALUES (21,1,'super_admin','client',2),(22,1,'super_admin','client',3),(23,5,'super_admin','tenant',NULL),
+             (24,1,'driver','tenant',NULL),(25,1,'super_admin','tenant',NULL)) t(n,org,kind,scope,client);
+INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, status, context, headers)
+SELECT pg_temp.i(n), 'client_webhook','client',pg_temp.i(client),'POST',
+ 'https://client.example.test/hook?API_KEY=api-secret&safe=keep&Access-Token=access-secret&Password=password-secret&client%5Fsecret=client-secret&x%2Dapi%2Dkey=x-api-secret',
+ status, jsonb_build_object('operation_template_id',pg_temp.i(90)), '{"Idempotency-Key":"sensitive","Accept":"application/json"}'
+FROM (VALUES (11,2,'permanently_failed'),(12,2,'pending'),(13,2,'completed'),(14,3,'pending'),(15,4,'pending'),
+             (16,2,'pending'),(17,2,'pending')) t(n,client,status);
 
-SELECT is(
-  (SELECT request_url FROM public.v_client_delivery_detail_v1 WHERE delivery_id = 'd3044000-0000-4000-8000-000000000011'),
+CREATE FUNCTION pg_temp.actor(n integer) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub',pg_temp.i(n)::text,true),
+    set_config('request.jwt.claim.role','authenticated',true),
+    set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.i(n),'role','authenticated')::text,true);
+END $$;
+CREATE FUNCTION pg_temp.args(VARIADIC ids integer[]) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('idempotency_key','replay-secret','items',
+    jsonb_agg(jsonb_build_object('delivery_id',pg_temp.i(n),'direction','outbound'))) FROM unnest(ids) n
+$$;
+CREATE FUNCTION pg_temp.job() RETURNS uuid LANGUAGE sql AS $$ SELECT current_setting('test.replay_job')::uuid $$;
+CREATE FUNCTION pg_temp.read_job() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT api.ui_get_client_delivery_replay_job_v1(jsonb_build_object('job_id',pg_temp.job()))->'job'
+$$;
+SELECT pg_temp.actor(21);
+SET LOCAL ROLE authenticated;
+SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))#>>'{delivery,request_url}',
   'https://client.example.test/hook?API_KEY=REDACTED&safe=keep&Access-Token=REDACTED&Password=REDACTED&client%5Fsecret=REDACTED&x%2Dapi%2Dkey=REDACTED',
-  'delivery projection redacts mixed-case credential query values and preserves safe query values'
-);
-SELECT ok(
-  (SELECT request_url FROM public.v_client_delivery_detail_v1 WHERE delivery_id = 'd3044000-0000-4000-8000-000000000011') LIKE '%safe=keep%',
-  'delivery projection preserves non-credential query values'
-);
-
-INSERT INTO public.client_delivery_replay_jobs (id, organization_id, client_id, idempotency_key, total_items)
-VALUES ('d3044000-0000-4000-8000-000000000021', 'd3044000-0000-4000-8000-000000000001', 'd3044000-0000-4000-8000-000000000002', 'pgtap-replay-idempotency-secret', 3)
-ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.client_delivery_replay_job_items (id, job_id, organization_id, client_id, direction, delivery_id)
-VALUES
-  ('d3044000-0000-4000-8000-000000000031', 'd3044000-0000-4000-8000-000000000021', 'd3044000-0000-4000-8000-000000000001', 'd3044000-0000-4000-8000-000000000002', 'outbound', 'd3044000-0000-4000-8000-000000000011'),
-  ('d3044000-0000-4000-8000-000000000032', 'd3044000-0000-4000-8000-000000000021', 'd3044000-0000-4000-8000-000000000001', 'd3044000-0000-4000-8000-000000000002', 'outbound', 'd3044000-0000-4000-8000-000000000012'),
-  ('d3044000-0000-4000-8000-000000000033', 'd3044000-0000-4000-8000-000000000021', 'd3044000-0000-4000-8000-000000000001', 'd3044000-0000-4000-8000-000000000002', 'outbound', 'd3044000-0000-4000-8000-000000000013')
-ON CONFLICT (id) DO NOTHING;
-
-SELECT set_config('request.jwt.claim.role', 'service_role', true);
-SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
-SELECT is((public.client_delivery_replay_process_v1('d3044000-0000-4000-8000-000000000021', 2)->>'processed')::integer, 2, 'replay worker processes at most the requested bounded batch');
-SELECT is((SELECT success_count FROM public.client_delivery_replay_jobs WHERE id = 'd3044000-0000-4000-8000-000000000021'), 1, 'replay records one atomic raw-queue reset success');
-SELECT is((SELECT conflict_count FROM public.client_delivery_replay_jobs WHERE id = 'd3044000-0000-4000-8000-000000000021'), 1, 'replay records an already-queued conflict deterministically');
-SELECT is((SELECT outcome FROM public.client_delivery_replay_job_items WHERE id = 'd3044000-0000-4000-8000-000000000033'), NULL, 'bounded replay leaves later items unclaimed');
-SELECT is((public.client_delivery_replay_process_v1('d3044000-0000-4000-8000-000000000021', 25)->>'processed')::integer, 1, 'second replay claim handles the remaining item');
-SELECT is((SELECT skipped_count FROM public.client_delivery_replay_jobs WHERE id = 'd3044000-0000-4000-8000-000000000021'), 1, 'replay records terminal rows as skipped');
-SELECT ok(NOT EXISTS (
-  SELECT 1 FROM public.decision_log
-   WHERE resource_id = 'd3044000-0000-4000-8000-000000000021'
-     AND COALESCE(decision_inputs::text, '') LIKE '%pgtap-replay-idempotency-secret%'
-), 'replay audit payload does not contain the raw idempotency key');
-SELECT is(
-  (SELECT row_new->>'idempotency_key'
-     FROM public.audit_table_changes
-    WHERE table_name = 'client_delivery_replay_jobs'
-      AND pk->>'id' = 'd3044000-0000-4000-8000-000000000021'
-      AND op = 'INSERT'
-    ORDER BY created_at DESC
-    LIMIT 1),
-  '[REDACTED]',
-  'replay job audit row does not contain the raw idempotency key'
-);
-
+  'authenticated inspector preserves safe query values while masking credential variants');
+SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))#>'{delivery,request_headers}',
+  '{"Accept":"application/json"}'::jsonb, 'idempotency header stays private');
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1('{"idempotency_key":"missing"}')$$,'22023',NULL,'missing items denied');
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,11))$$,'22023',NULL,'duplicate denied');
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(VARIADIC ARRAY(SELECT generate_series(1,101))))$$,
+  '22023',NULL,'over 100 items denied');
+SELECT set_config('test.replay_job',api.client_delivery_replay_enqueue_v1(pg_temp.args(11,12,13,16))->>'job_id',true);
+SELECT is(pg_temp.read_job()->>'status','queued','first authenticated enqueue creates a readable job');
+SELECT is(api.client_delivery_replay_enqueue_v1(pg_temp.args(16,13,12,11))->>'job_id',pg_temp.job()::text,'reordered retry returns same job');
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,12,13,17))$$,'22023',NULL,'different equal-size set denied');
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,14))$$,'42501',NULL,'other client item denied before key lookup');
+SELECT pg_temp.actor(22);
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(14))$$,'22023',NULL,'another client cannot retrieve job by key');
+SELECT throws_ok($$SELECT pg_temp.read_job()$$,'P0002',NULL,'other client cannot read job');
+SELECT throws_ok($$SELECT api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))$$,'P0002',NULL,'other client cannot read detail');
+SELECT pg_temp.actor(23);
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11))$$,'42501',NULL,'other tenant denied');
+SELECT throws_ok($$SELECT pg_temp.read_job()$$,'P0002',NULL,'other tenant cannot read job');
+SELECT pg_temp.actor(24);
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11))$$,'42501',NULL,'no write capability');
+SELECT pg_temp.actor(25);
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,14))$$,'42501',NULL,'tenant cannot mix clients');
+RESET ROLE;
+SELECT is((SELECT count(*)::int FROM public.client_delivery_replay_jobs WHERE organization_id=pg_temp.i(1)),1,'exactly one job');
+SELECT is((SELECT decision_inputs->>'idempotency_key_sha256' FROM public.decision_log WHERE resource_id=pg_temp.job()),
+  encode(digest('replay-secret','sha256'),'hex'),'decision records key digest');
+SELECT ok(NOT EXISTS (SELECT FROM public.decision_log WHERE resource_id=pg_temp.job() AND decision_inputs::text LIKE '%replay-secret%'),'no raw audit key');
+SELECT is((SELECT row_new->>'idempotency_key' FROM public.audit_table_changes WHERE table_name='client_delivery_replay_jobs'
+  AND pk->>'id'=pg_temp.job()::text AND op='INSERT' LIMIT 1),'[REDACTED]','row audit masks the key');
+-- A changed owner cannot be replayed by a queued request.
+UPDATE public.outbound_calls SET target_id=pg_temp.i(3) WHERE id=pg_temp.i(16);
+SELECT is((public.client_delivery_replay_process_v1(pg_temp.job(),2)->>'processed')::int,2,'worker respects bounded batch');
+SELECT is((SELECT processed_items FROM public.client_delivery_replay_jobs WHERE id=pg_temp.job()),2,'two items remain');
+DO $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active); END $$;
+SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(11)),'pending','canonical retry requeues failed delivery');
+SELECT is((public.client_delivery_replay_process_v1(pg_temp.job())->>'processed')::int,0,'finished job cannot be processed twice');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(21);
+SELECT is(pg_temp.read_job()->>'status','completed','scheduled worker finalizes job');
+SELECT is((SELECT jsonb_object_agg(i->>'delivery_id',i->>'outcome') FROM jsonb_array_elements(pg_temp.read_job()->'items') i),
+  jsonb_build_object(pg_temp.i(11),'success',pg_temp.i(12),'conflict',pg_temp.i(13),'skipped',pg_temp.i(16),'failed'),
+  'authenticated readback returns exact success, conflict, skipped and failed outcomes');
+SELECT ok(pg_temp.read_job() @> '{"processed_items":4,"success_count":1,"conflict_count":1,"skipped_count":1,"failed_count":1}',
+  'terminal counters agree with per-item outcomes');
+RESET ROLE;
+SELECT pg_temp.actor(25);
+INSERT INTO public.senders(id,client_id,name,status) VALUES (pg_temp.i(30),pg_temp.i(2),'Inspector sender','active');
+INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
+VALUES (pg_temp.i(31),'provider_response','inspector_'||pg_temp.i(31),'{"success_path":"$.ok","field_mappings":{}}',1);
+INSERT INTO public.webhook_sources(id,organization_id,source_identifier,name,provider_type,mapping_config_id,auth_token_hash,sender_id)
+VALUES (pg_temp.i(32),pg_temp.i(1),'inspector-'||pg_temp.i(32),'Inspector shop','shopify',pg_temp.i(31),md5(random()::text),pg_temp.i(30));
+INSERT INTO public.webhook_inbox(id,webhook_source_id,provider_type,event_type,raw_payload,processing_status,correlation_id,organization_id)
+VALUES (pg_temp.i(33),pg_temp.i(32),'shopify','order.created','{"secret":"sensitive"}','failed',gen_random_uuid(),pg_temp.i(1));
+SET LOCAL ROLE authenticated;
+SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('direction','inbound','delivery_id',pg_temp.i(33)))#>>'{delivery,request_body,secret}',
+  '[redacted]','inspector redacts incoming payload');
+SELECT set_config('test.replay_job',api.client_delivery_replay_enqueue_v1(jsonb_build_object('idempotency_key','inbound',
+  'items',jsonb_build_array(jsonb_build_object('direction','inbound','delivery_id',pg_temp.i(33)))))->>'job_id',true);
+SELECT is(pg_temp.read_job()->>'status','queued','tenant can enqueue inbound item');
+RESET ROLE;
+SELECT pg_temp.actor(24);
+DO $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active); END $$;
+SELECT is(auth.uid(),pg_temp.i(24),'worker restores caller claims');
+SELECT is((SELECT processing_status FROM public.webhook_inbox WHERE id=pg_temp.i(33)),'pending','scheduled worker requeues inbound item');
+SELECT pg_temp.actor(25);
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.read_job()#>>'{items,0,outcome}','success','inbound outcome visible to tenant');
 SELECT * FROM finish();
 ROLLBACK;
