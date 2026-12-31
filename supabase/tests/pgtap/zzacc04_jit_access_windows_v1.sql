@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(14);
+SELECT plan(24);
 
 DO $$
 DECLARE
@@ -94,7 +94,7 @@ END $$;
 
 -- 1) New assignment windows are present and default to an immediately effective window.
 SELECT ok(
-  (SELECT effective_from IS NOT NULL AND effective_to IS NULL
+  (SELECT effective_from = assigned_at AND effective_to IS NULL
      FROM public.rbac_user_role_assignments
     WHERE id = current_setting('test.acc04_assignment')::uuid),
   'RBAC assignments have an effective_from default and open-ended effective_to'
@@ -129,7 +129,7 @@ INSERT INTO public.capability_grant_requests (
   reason, status, metadata
 ) VALUES (
   '00000064-0400-0000-0000-000000000008', current_setting('test.acc04_org')::uuid,
-  current_setting('test.acc04_user')::uuid, current_setting('test.acc04_user')::uuid,
+  current_setting('test.acc04_user')::uuid, '00000064-0400-0000-0000-00000000000b',
   'shipments.write', 'ACC04 cross-tenant assignment', 'pending',
   jsonb_build_object('duration_hours', 4,
     'approved_assignment_id', '00000064-0400-0000-0000-00000000000d')
@@ -147,6 +147,23 @@ SELECT is(
     WHERE id = '00000064-0400-0000-0000-000000000008'),
   'pending',
   'cross-tenant approval leaves the request pending'
+);
+
+UPDATE public.capability_grant_requests
+   SET target_user_id = '00000064-0400-0000-0000-000000000003',
+       metadata = metadata || jsonb_build_object('approved_assignment_id', current_setting('test.acc04_assignment'))
+ WHERE id = '00000064-0400-0000-0000-000000000008';
+SELECT throws_ok(
+  $$ UPDATE public.capability_grant_requests SET status = 'approved'
+      WHERE id = '00000064-0400-0000-0000-000000000008' $$,
+  '23503', NULL, 'approval cannot change another user’s assignment in the same tenant'
+);
+UPDATE public.capability_grant_requests SET target_user_id = NULL
+ WHERE id = '00000064-0400-0000-0000-000000000008';
+SELECT throws_ok(
+  $$ UPDATE public.capability_grant_requests SET status = 'approved'
+      WHERE id = '00000064-0400-0000-0000-000000000008' $$,
+  '23503', NULL, 'a missing target is not a wildcard for assignments'
 );
 
 -- 4) Invalid duration is rejected at approval and cannot mutate the request.
@@ -176,39 +193,89 @@ SELECT is(
   'failed duration approval preserves the pending request history'
 );
 
--- 5) Permission checks enforce both future starts and expired ends.
-SET LOCAL ROLE postgres;
-UPDATE public.rbac_user_role_assignments
-   SET effective_from = now() - interval '1 hour', effective_to = now() + interval '1 hour'
- WHERE id = current_setting('test.acc04_assignment')::uuid;
-RESET ROLE;
+-- 5) The transaction clock stays fixed while we move the two boundaries around it.
 SELECT set_config('request.jwt.claim.sub', current_setting('test.acc04_user'), true);
 SET LOCAL ROLE authenticated;
 SELECT ok(
   public.user_has_permission_v1('shipments.write', current_setting('test.acc04_org')::uuid),
-  'permission is allowed inside the effective access window'
+  'permission starts at effective_from, inclusive'
+);
+SELECT is(
+  public.user_has_permission_v1('shipments.write', '00000064-0400-0000-0000-00000000000a'),
+  false, 'an active assignment cannot grant permission in another organization'
+);
+SELECT throws_ok(
+  $$ SELECT public.expire_rbac_user_role_assignments_v1() $$,
+  '42501', NULL, 'a tenant cannot run the cross-organization expiry sweep'
 );
 RESET ROLE;
-SET LOCAL ROLE postgres;
+SELECT throws_ok(
+  $$ UPDATE public.rbac_user_role_assignments
+        SET effective_to = effective_from
+      WHERE id = current_setting('test.acc04_assignment')::uuid $$,
+  '23514', NULL, 'an empty access window is rejected'
+);
 UPDATE public.rbac_user_role_assignments
-   SET effective_from = now() + interval '1 hour', effective_to = now() + interval '2 hours'
+   SET effective_from = now() + interval '1 microsecond'
  WHERE id = current_setting('test.acc04_assignment')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT is(
+  public.user_has_permission_v1('shipments.write', current_setting('test.acc04_org')::uuid),
+  false, 'permission is denied immediately before effective_from'
+);
 RESET ROLE;
+UPDATE public.rbac_user_role_assignments
+   SET effective_from = now() - interval '1 hour', effective_to = now() + interval '1 microsecond'
+ WHERE id = current_setting('test.acc04_assignment')::uuid;
 SET LOCAL ROLE authenticated;
 SELECT ok(
-  NOT public.user_has_permission_v1('shipments.write', current_setting('test.acc04_org')::uuid),
-  'permission is denied before effective_from'
+  public.user_has_permission_v1('shipments.write', current_setting('test.acc04_org')::uuid),
+  'permission is still allowed immediately before effective_to'
 );
 RESET ROLE;
-
--- 6) The clock-controlled sweep revokes expired rows and is idempotent.
+UPDATE public.rbac_user_role_assignments SET effective_to = now()
+ WHERE id = current_setting('test.acc04_assignment')::uuid;
+SET LOCAL ROLE authenticated;
+SELECT is(
+  public.user_has_permission_v1('shipments.write', current_setting('test.acc04_org')::uuid),
+  false, 'permission ends at effective_to before the sweep runs'
+);
+RESET ROLE;
+SELECT is(
+  (SELECT count(*) FROM cron.job
+    WHERE jobname = 'rbac_assignment_expiry' AND active AND database = current_database()
+      AND schedule = '* * * * *' AND command = 'SELECT public.expire_rbac_user_role_assignments_v1()'),
+  1::bigint, 'one active cron job invokes the bounded expiry sweep every minute'
+);
+SAVEPOINT before_scheduled_sweep;
+-- Run the registered command under the scheduling role without waiting for wall time.
 SET LOCAL ROLE postgres;
+DO $$
+DECLARE
+  job_command text;
+BEGIN
+  SELECT command INTO STRICT job_command FROM cron.job
+   WHERE jobname = 'rbac_assignment_expiry' AND username = current_user AND database = current_database();
+  EXECUTE job_command;
+END $$;
+SELECT is(
+  (SELECT revoked_at FROM public.rbac_user_role_assignments
+    WHERE id = current_setting('test.acc04_assignment')::uuid),
+  now(), 'the scheduled command revokes at effective_to'
+);
+SELECT ok(
+  EXISTS (SELECT 1 FROM public.rbac_user_role_assignments
+           WHERE id = '00000064-0400-0000-0000-00000000000d'
+             AND revoked_at IS NULL AND effective_to IS NULL),
+  'another tenant’s indefinite assignment is unchanged'
+);
+
+ROLLBACK TO SAVEPOINT before_scheduled_sweep;
+-- 6) The clock-controlled sweep revokes expired rows and is idempotent.
 UPDATE public.rbac_user_role_assignments
    SET assigned_at = '2026-12-28 00:00:00+00',
        effective_from = '2026-12-28 00:00:00+00',
-       effective_to = '2026-12-29 00:00:00+00',
-       revoked_at = NULL,
-       revoked_by_user_id = NULL
+       effective_to = '2026-12-29 00:00:00+00'
  WHERE id = current_setting('test.acc04_assignment')::uuid;
 SELECT is(
   (public.expire_rbac_user_role_assignments_v1('2026-12-29 01:00:00+00', 100)->>'revoked_count')::integer,
@@ -227,6 +294,8 @@ SELECT ok(
      WHERE resource_type = 'rbac_user_role_assignment'
        AND resource_id = current_setting('test.acc04_assignment')::uuid
        AND decision_point = 'expire_rbac_user_role_assignments_v1'
+       AND organization_id = current_setting('test.acc04_org')::uuid
+       AND (decision_inputs->>'expired_at')::timestamptz = '2026-12-29 01:00:00+00'
   ),
   'expiry sweep appends a decision-log audit record'
 );
@@ -236,6 +305,8 @@ SELECT ok(
      WHERE resource_type = 'rbac_user_role_assignment'
        AND resource_id = current_setting('test.acc04_assignment')::uuid
        AND event_type = 'rbac_user_role_assignment.expired'
+       AND organization_id = current_setting('test.acc04_org')::uuid
+       AND (payload->>'expired_at')::timestamptz = '2026-12-29 01:00:00+00'
   ),
   'expiry sweep emits an auditable domain event'
 );
