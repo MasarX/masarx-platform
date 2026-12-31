@@ -20,7 +20,12 @@ describe('upgrade notice read model contract', () => {
     expect(result).toEqual({
       total: 1,
       records: [
-        expect.objectContaining({ notice_type: 'workflow_runs', record_id: 'r1', acknowledged_at: null, acknowledged: false }),
+        expect.objectContaining({
+          notice_type: 'workflow_runs',
+          record_id: 'r1',
+          acknowledged_at: null,
+          acknowledged: false,
+        }),
       ],
     });
   });
