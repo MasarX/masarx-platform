@@ -1,0 +1,10 @@
+BEGIN;
+SET LOCAL search_path TO public, extensions, pg_temp;
+CREATE SCHEMA IF NOT EXISTS api;
+CREATE OR REPLACE FUNCTION api.ui_active_announcements_v1(p_product TEXT DEFAULT 'console') RETURNS JSONB LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$ SELECT public.ui_active_announcements_v1(p_product) $$;
+CREATE OR REPLACE FUNCTION api.ui_announcement_acknowledge_v1(p_id UUID, p_kind TEXT DEFAULT 'announcement') RETURNS JSONB LANGUAGE sql SET search_path = public, pg_temp AS $$ SELECT public.ui_announcement_acknowledge_v1(p_id, p_kind) $$;
+CREATE OR REPLACE FUNCTION api.ui_platform_announcement_upsert_v1(p_args JSONB) RETURNS JSONB LANGUAGE sql SET search_path = public, pg_temp AS $$ SELECT public.ui_platform_announcement_upsert_v1(p_args) $$;
+CREATE OR REPLACE FUNCTION api.ui_maintenance_window_upsert_v1(p_args JSONB) RETURNS JSONB LANGUAGE sql SET search_path = public, pg_temp AS $$ SELECT public.ui_maintenance_window_upsert_v1(p_args) $$;
+REVOKE ALL ON FUNCTION api.ui_active_announcements_v1(TEXT), api.ui_announcement_acknowledge_v1(UUID, TEXT), api.ui_platform_announcement_upsert_v1(JSONB), api.ui_maintenance_window_upsert_v1(JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION api.ui_active_announcements_v1(TEXT), api.ui_announcement_acknowledge_v1(UUID, TEXT), api.ui_platform_announcement_upsert_v1(JSONB), api.ui_maintenance_window_upsert_v1(JSONB) TO authenticated, service_role;
+COMMIT;

@@ -1,0 +1,16 @@
+BEGIN;
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SELECT plan(10);
+SELECT has_table('public', 'platform_announcements', 'announcement rows exist');
+SELECT has_table('public', 'maintenance_windows', 'maintenance rows exist');
+SELECT has_table('public', 'platform_announcement_acknowledgements', 'acknowledgement rows exist');
+SELECT has_function('public', 'ui_active_announcements_v1', ARRAY['text'], 'active read contract exists');
+SELECT has_function('public', 'ui_announcement_acknowledge_v1', ARRAY['uuid','text'], 'ack contract exists');
+SELECT has_function('api', 'ui_active_announcements_v1', ARRAY['text'], 'API active read wrapper exists');
+SELECT col_not_null('public', 'platform_announcements', 'title_en', 'English title is required');
+SELECT col_not_null('public', 'platform_announcements', 'title_ar', 'Arabic title is required');
+SELECT col_not_null('public', 'maintenance_windows', 'timezone', 'maintenance display zone is required');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.platform_announcements'::regclass), 'announcements enforce RLS');
+SELECT * FROM finish();
+ROLLBACK;

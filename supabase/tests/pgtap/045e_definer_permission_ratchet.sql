@@ -14,6 +14,10 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('assert_announcement_writer_v1',
+   'Requires system.write and restricts non-platform publishers to their own organization.'),
+  ('announcement_audience_matches_v1',
+   'Requires an active caller in the target organization or platform scope and checks role and user selectors.'),
   ('assert_feature_flags_write_v1',
    'Raises unless the caller is platform staff with feature_flags.write (20261225114700_feature_flag_rollout_v1.sql).'),
   ('assert_capability_v1',
