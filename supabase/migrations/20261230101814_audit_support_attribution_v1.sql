@@ -45,7 +45,8 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extens
 AS $function$
 DECLARE
   v_id uuid;
-  v_user uuid := auth.uid();
+  v_user uuid := public.signed_in_person_v1();
+  v_service text := CASE WHEN v_user IS NULL THEN public.signed_in_service_v1() END;
   v_actor_type text;
   v_app text;
   v_session public.tenant_support_sessions;
@@ -54,7 +55,7 @@ DECLARE
   v_mode text := p_authorization_mode;
   v_allow boolean := COALESCE(p_allow_changes, false);
 BEGIN
-  IF v_user IS NULL AND public.request_role_is_service_v1() THEN
+  IF v_user IS NULL AND (v_service IS NOT NULL OR public.request_role_is_service_v1()) THEN
     v_user := p_service_actor;
     v_actor_type := 'service';
   END IF;
@@ -65,15 +66,15 @@ BEGIN
   END IF;
 
   IF v_session_id IS NULL AND v_user IS NOT NULL THEN
-    SELECT s INTO v_session FROM public.tenant_support_sessions s
+    SELECT s.* INTO v_session FROM public.tenant_support_sessions s
     WHERE s.staff_user_id = v_user
       AND s.ended_at IS NULL
       AND s.expires_at > statement_timestamp()
-      AND (p_organization_id IS NULL OR s.organization_id = p_organization_id)
+      AND s.organization_id = p_organization_id
     ORDER BY s.created_at DESC LIMIT 1;
     v_session_id := v_session.id;
   ELSIF v_session_id IS NOT NULL THEN
-    SELECT s INTO v_session FROM public.tenant_support_sessions s WHERE s.id = v_session_id;
+    SELECT s.* INTO v_session FROM public.tenant_support_sessions s WHERE s.id = v_session_id AND s.organization_id = p_organization_id;
   END IF;
   IF v_session_id IS NOT NULL AND v_session.id IS NULL THEN
     RAISE EXCEPTION 'support_session_not_found' USING ERRCODE = '42501';
@@ -99,7 +100,8 @@ BEGIN
     COALESCE(p_organization_id, '00000000-0000-0000-0000-000000000000'), split_part(p_action, '.', 1), p_action,
     p_outcome, COALESCE(v_actor_type, 'system'), v_user, v_on_behalf, v_session_id, v_mode, v_allow,
     v_app, p_resource_type, p_resource_id, left(p_resource_label, 200), left(p_reason, 1000),
-    public.audit_scrub_v1(p_changes), COALESCE(public.audit_scrub_v1(p_metadata), '{}'::jsonb),
+    public.audit_scrub_v1(p_changes), COALESCE(public.audit_scrub_v1(p_metadata), '{}'::jsonb)
+      || jsonb_strip_nulls(jsonb_build_object('service', v_service)),
     public.current_correlation_id())
   RETURNING id INTO v_id;
   RETURN v_id;
@@ -125,9 +127,8 @@ CREATE OR REPLACE FUNCTION public.audit_support_resource_capture_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_org uuid := COALESCE((CASE WHEN TG_TABLE_NAME = 'tenant_support_sessions' THEN NEW.organization_id ELSE NEW.organization_id END), OLD.organization_id);
-  v_id uuid := CASE WHEN TG_TABLE_NAME = 'tenant_support_sessions'
-    THEN COALESCE(NEW.id, OLD.id) ELSE COALESCE(NEW.organization_id, OLD.organization_id) END;
+  v_org uuid := NEW.organization_id;
+  v_id uuid := v_org;
   v_action text;
   v_reason text := COALESCE(NEW.reason, OLD.reason);
   v_changes jsonb := NULL;
@@ -136,7 +137,8 @@ DECLARE
   v_allow boolean;
 BEGIN
   IF TG_TABLE_NAME = 'tenant_support_sessions' THEN
-    v_session_id := COALESCE(NEW.id, OLD.id);
+    v_id := NEW.id;
+    v_session_id := NEW.id;
     v_on_behalf := COALESCE(NEW.on_behalf_of_user_id, OLD.on_behalf_of_user_id);
     v_allow := COALESCE(NEW.allow_changes, OLD.allow_changes, false);
     IF TG_OP = 'INSERT' THEN
@@ -186,6 +188,10 @@ CREATE OR REPLACE FUNCTION public.audit_support_denied_v1(
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 BEGIN
+  -- The caller raises to preserve the RPC error contract, rolling back the row as well.
+  -- Keep an independent server log with the caller and fixed reason code, never request text.
+  RAISE LOG '%', jsonb_build_object('action', p_action, 'outcome', 'denied', 'reason_code', p_reason,
+    'actor_user_id', public.signed_in_person_v1(), 'correlation_id', public.current_correlation_id());
   PERFORM public.audit_append_v1(p_organization_id, p_action, 'denied', p_resource_type, p_resource_id::text,
     NULL, NULL, '{}'::jsonb, p_reason, NULL);
 END;
@@ -217,7 +223,8 @@ DECLARE
   v_actor uuid := NULLIF(f->>'actor_user_id', '')::uuid;
   v_on_behalf uuid := NULLIF(f->>'on_behalf_of_user_id', '')::uuid;
   v_session uuid := NULLIF(f->>'support_session_id', '')::uuid;
-  v_like text := '%' || replace(replace(replace(NULLIF(btrim(f->>'q'), ''), '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%';
+  v_correlation UUID := NULLIF(f->>'correlation_id', '')::uuid;
+  v_like TEXT := '%' || replace(replace(replace(NULLIF(btrim(f->>'q'), ''), '\', '\\'), '%', '\%'), '_', '\_') || '%';
 BEGIN
   RETURN QUERY
   SELECT e.created_at, e.id, jsonb_build_object(
@@ -247,10 +254,14 @@ BEGIN
     AND (NULLIF(f->>'resource_id', '') IS NULL OR e.resource_id = f->>'resource_id')
     AND (NULLIF(f->>'authorization_mode', '') IS NULL OR e.authorization_mode = f->>'authorization_mode')
     AND (v_actor IS NULL OR (e.actor_user_id = v_actor AND (p_platform OR e.actor_type <> 'platform' OR e.support_session_id IS NOT NULL)))
+    AND (v_correlation IS NULL OR e.correlation_id = v_correlation)
     AND (v_on_behalf IS NULL OR e.on_behalf_of_user_id = v_on_behalf)
     AND (v_session IS NULL OR e.support_session_id = v_session)
     AND (v_like IS NULL OR e.action ILIKE v_like OR e.resource_type ILIKE v_like OR e.resource_id ILIKE v_like
-      OR e.resource_label ILIKE v_like OR e.reason ILIKE v_like OR u.full_name ILIKE v_like OR ob.full_name ILIKE v_like)
+      OR e.resource_label ILIKE v_like OR e.reason ILIKE v_like OR t.full_name ILIKE v_like
+      OR (u.full_name ILIKE v_like AND (p_platform OR e.support_session_id IS NOT NULL
+        OR (e.actor_type <> 'platform' AND u.organization_id = e.organization_id)))
+      OR (ob.full_name ILIKE v_like AND (p_platform OR ob.organization_id = e.organization_id)))
     AND (p_before_at IS NULL OR (e.created_at, e.id) < (p_before_at, p_before_id))
   ORDER BY e.created_at DESC, e.id DESC LIMIT p_limit;
 END;
@@ -265,7 +276,7 @@ DECLARE
   v_org uuid := public.audit_reader_org_v1(p_organization_id);
   v_platform boolean := COALESCE(public.is_platform_user(), false);
 BEGIN
-  RETURN (WITH e AS MATERIALIZED (SELECT category, action, actor_type, actor_user_id, on_behalf_of_user_id, organization_id, authorization_mode
+  RETURN (WITH e AS MATERIALIZED (SELECT category, action, actor_type, actor_user_id, on_behalf_of_user_id, organization_id, authorization_mode, support_session_id
     FROM public.audit_events WHERE v_org IS NULL OR organization_id = v_org)
     SELECT jsonb_build_object(
       'actions', (SELECT COALESCE(jsonb_agg(DISTINCT action), '[]'::jsonb) FROM e),
@@ -276,7 +287,7 @@ BEGIN
           WHERE v_platform OR u.organization_id = e.organization_id ORDER BY u.full_name LIMIT 500) a),
       'actors', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.full_name) ORDER BY a.full_name), '[]'::jsonb)
         FROM (SELECT DISTINCT u.id, u.full_name FROM e JOIN public.users u ON u.id = e.actor_user_id
-          WHERE v_platform OR e.actor_type <> 'platform' OR e.support_session_id IS NOT NULL
+          WHERE v_platform OR (e.actor_type <> 'platform' AND u.organization_id = e.organization_id) OR e.support_session_id IS NOT NULL
           ORDER BY u.full_name LIMIT 500) a)));
 END;
 $function$;
@@ -390,6 +401,8 @@ AS $function$
     'on_behalf_of_name', (SELECT u.full_name FROM public.users u WHERE u.id = (p_session).on_behalf_of_user_id),
     'reason', (p_session).reason,
     'allow_changes', (p_session).allow_changes,
+    -- The scoped-access migration may be applied independently of attribution.
+    'requested_resource_scopes', to_jsonb(p_session) -> 'requested_resource_scopes',
     'started_at', (p_session).created_at,
     'expires_at', (p_session).expires_at,
     'ended_at', (p_session).ended_at,
@@ -488,11 +501,6 @@ BEGIN
     WHERE o.id = v_org);
 END;
 $function$;
-
- VOLATILE;
-ALTER FUNCTION api.ui_support_access_sessions_v1(uuid) VOLATILE;
-ALTER FUNCTION api.ui_platform_tenant_detail_v1(uuid) VOLATILE;
-ALTER FUNCTION api.ui_tenant_account_v1() VOLATILE;
 
 -- The API wrappers are marked VOLATILE as their governed read is itself audited.
 CREATE OR REPLACE FUNCTION api.ui_platform_tenant_detail_v1(p_organization_id uuid) RETURNS jsonb

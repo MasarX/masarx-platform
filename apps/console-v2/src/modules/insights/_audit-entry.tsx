@@ -36,8 +36,8 @@ export function AuditEntry({
       'allowChanges',
       event.authorization_mode === 'support_session'
         ? event.allow_changes
-          ? text('allowed')
-          : text('readOnly')
+          ? t('insightsAudit.activity.allowed')
+          : t('insightsAudit.activity.readOnly')
         : null,
     ],
     ['supportSession', event.support_session_id],

@@ -65,11 +65,13 @@ for (const path of ['/resources/unknown-e2e-resource', '/resources/unknown-e2e-r
     await expect(page.getByText('Page not found', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to dashboard' }).click();
     await expect(page).toHaveURL((url) => url.pathname === '/');
-    await expect(page.getByRole('main').getByRole('heading', {
-      level: 1,
-      name: 'Home',
-      exact: true,
-    })).toBeVisible();
+    await expect(
+      page.getByRole('main').getByRole('heading', {
+        level: 1,
+        name: 'Home',
+        exact: true,
+      }),
+    ).toBeVisible();
     expect(runtimeErrors).toEqual([]);
   });
 }
@@ -116,5 +118,5 @@ test('Audit Explorer keeps both support identities and authorization visible', a
   const drawer = page.getByRole('dialog', { name: 'Audit entry' });
   await expect(drawer.getByText('Maha Al-Qahtani', { exact: true })).toBeVisible();
   await expect(drawer.getByText('Rashed Al-Otaibi', { exact: true })).toBeVisible();
-  await expect(drawer.getByText('Support session', { exact: true })).toBeVisible();
+  await expect(drawer.locator('bdi').filter({ hasText: /^Support session$/ })).toBeVisible();
 });

@@ -96,8 +96,8 @@
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
   },
   {
-    "file": "20261230100114_audit_support_attribution_v1.sql",
-    "sha256": "ef6a943fc42e201d683b5f341021fa4e8a77b7a0c167d61a94efea488ddfa3da",
+    "file": "20261230101814_audit_support_attribution_v1.sql",
+    "sha256": "aa53e10ebe02c1c0c6f41556e87cf60a41e285c53aa30e49fca44300942caa41",
     "issue": 3003,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T02:37:37Z",

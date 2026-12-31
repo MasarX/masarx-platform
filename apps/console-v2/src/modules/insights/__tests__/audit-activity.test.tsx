@@ -55,7 +55,7 @@ describe('audit entries', () => {
     const csv = auditCsv([event({ resource_label: '=HYPERLINK("x")', reason: 'one, two' })]);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(csv).toContain('"one, two"');
-    expect(csv.split('\r\n')[1]).toContain('"7","ab12","","","","false"');
+    expect(csv.split('\r\n')[1]).toContain('"7","ab12","","","","direct","false"');
   });
 });
 
@@ -90,7 +90,7 @@ describe('AuditActivity', () => {
     const entry = await screen.findByTestId('audit-entry');
     expect(within(entry).getByText('Maha Al-Qahtani')).toBeInTheDocument();
     expect(within(entry).getByText('Rashed Al-Otaibi')).toBeInTheDocument();
-    expect(within(entry).getByText('Support session')).toBeInTheDocument();
+    expect(within(entry).getByText('Support session', { selector: 'bdi' })).toBeInTheDocument();
     expect(within(entry).getByText('Changes allowed')).toBeInTheDocument();
   });
 
