@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230110503_client_api_keys_track_3_pr_3e.sql",
+    "sha256": "66ec742d7471cc92fdb31194735f0e427058729720470c9c6f3edd5a573c5bc4",
+    "issue": 3002,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-31T19:22:35Z",
+    "reason": "When the idempotency ledger is installed, renames the internal gateway function to keep its exact replay behavior behind current key, network, environment, scope and quota checks. Reinstates the original signature in the same transaction. No existing table, column or row is removed."
   }
 ]

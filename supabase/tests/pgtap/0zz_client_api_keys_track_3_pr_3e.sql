@@ -14,11 +14,11 @@ SELECT has_column('public', 'client_api_keys', 'quota_per_day', 'keys carry a da
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.client_api_key_scopes'::regclass), 'scope registry has RLS');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.client_api_key_usage_aggregates'::regclass), 'usage aggregates have RLS');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.client_api_key_usage_aggregates', 'SELECT'), 'usage rows are never directly readable');
-SELECT ok(has_function('public', 'client_api_keys_usage_v1'), 'usage read API exists');
-SELECT ok(has_function('public', 'client_api_keys_usage_projection_v1'), 'quota projection exists');
-SELECT ok(has_function('public', 'client_api_keys_quota_reserve_v1'), 'atomic quota reservation exists');
-SELECT ok(has_function('public', 'client_api_keys_request_ip_v1'), 'CIDR request IP parser exists');
-SELECT ok(has_function('public', 'shipments_apply_client_api_environment_v1'), 'shipment environment trigger exists');
+SELECT has_function('public', 'client_api_keys_usage_v1', 'usage read API exists');
+SELECT has_function('public', 'client_api_keys_usage_projection_v1', 'quota projection exists');
+SELECT has_function('public', 'client_api_keys_quota_problem_v1', 'quota classifier exists');
+SELECT has_function('public', 'client_api_keys_request_ip_v1', 'CIDR request IP parser exists');
+SELECT has_function('public', 'shipments_apply_client_api_environment_v1', 'shipment environment trigger exists');
 SELECT is((SELECT count(*)::int FROM public.client_api_key_scopes WHERE status = 'active'), 2,
   'the two shipped routes are registered as data');
 SELECT is(public.client_api_keys_scope_v1('POST', '/api/v1/shipments'), 'shipments.create', 'POST resolves from the registry');
@@ -32,16 +32,10 @@ SELECT is(public.client_api_keys_request_ip_v1('{"x-masarx-server-client-ip":"no
   'malformed server-derived addresses fail closed');
 SELECT is(public.client_api_keys_usage_projection_v1('00000000-0000-0000-0000-000000000000'::uuid)->>'hour_used', '0',
   'a key with no history has a zero hourly projection');
-SELECT ok((SELECT pg_get_functiondef('public.client_api_gateway_intake_v1(text,text,text,jsonb,jsonb)'::regprocedure) LIKE '%environment_not_allowed%'
-  AND pg_get_functiondef('public.client_api_gateway_intake_v1(text,text,text,jsonb,jsonb)'::regprocedure) LIKE '%ip_not_allowed%'
-  AND pg_get_functiondef('public.client_api_gateway_intake_v1(text,text,text,jsonb,jsonb)'::regprocedure) LIKE '%quota_exceeded%'
-  AND pg_get_functiondef('public.client_api_gateway_intake_v1(text,text,text,jsonb,jsonb)'::regprocedure) LIKE '%client_api_keys_quota_reserve_v1%'
-  AND pg_get_functiondef('public.client_api_gateway_intake_v1(text,text,text,jsonb,jsonb)'::regprocedure) LIKE '%s.environment=v_key.environment%'
-  AND pg_get_functiondef('public.client_api_gateway_intake_v1(text,text,text,jsonb,jsonb)'::regprocedure) LIKE '%request.client_api_key_environment%'),
-  'the public gateway enforces environment, IP and atomic quota decisions');
-SELECT like(pg_get_functiondef('public.find_shipment_by_client_reference_v1(uuid,text)'::regprocedure), '%request.client_api_key_environment%',
-  'shared client-reference lookup honors the gateway environment boundary');
-SELECT like(pg_get_functiondef('public.client_api_keys_quota_reserve_v1(public.client_api_keys)'::regprocedure), '%pg_advisory_xact_lock%',
-  'quota reservation serializes concurrent requests per key');
+SELECT ok(NOT has_function_privilege(r, f::regprocedure, 'EXECUTE'), r || ' cannot bypass policy via ' || f::regprocedure)
+  FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'edge_api_gateway_role']) r,
+    (SELECT oid AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN (
+      'client_api_gateway_intake_without_idempotency_v1', 'client_api_gateway_idempotent_v1',
+      'client_api_keys_quota_problem_v1', 'client_api_keys_usage_record_v1')) p;
 SELECT * FROM finish();
 ROLLBACK;

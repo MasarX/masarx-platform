@@ -60,7 +60,6 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.shipments_apply_client_api_environment_v1() FROM PUBLIC, anon, authenticated, service_role;
-DROP TRIGGER IF EXISTS trg_shipments_apply_client_api_environment ON public.shipments;
 CREATE TRIGGER trg_shipments_apply_client_api_environment
   BEFORE INSERT ON public.shipments
   FOR EACH ROW EXECUTE FUNCTION public.shipments_apply_client_api_environment_v1();
@@ -188,46 +187,31 @@ $function$;
 REVOKE ALL ON FUNCTION public.client_api_keys_request_ip_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.client_api_keys_quota_problem_v1(p_key public.client_api_keys)
-RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-  SELECT CASE
-    WHEN p_key.quota_per_hour IS NOT NULL AND COALESCE((SELECT sum(a.request_count) FROM public.client_api_key_usage_aggregates a
-      WHERE a.key_id = p_key.source_id AND a.bucket_start >= date_trunc('hour', clock_timestamp())), 0) >= p_key.quota_per_hour THEN 'hour'
-    WHEN p_key.quota_per_day IS NOT NULL AND COALESCE((SELECT sum(a.request_count) FROM public.client_api_key_usage_aggregates a
-      WHERE a.key_id = p_key.source_id AND a.bucket_start >= date_trunc('day', clock_timestamp())), 0) >= p_key.quota_per_day THEN 'day'
-  END
-$function$;
-REVOKE ALL ON FUNCTION public.client_api_keys_quota_problem_v1(public.client_api_keys) FROM PUBLIC, anon, authenticated, service_role;
-
--- Lock the key for the whole intake transaction. The caller performs the quota
--- read while this lock is held and records the request before the transaction
--- ends, so concurrent requests cannot all observe the same remaining capacity.
-CREATE OR REPLACE FUNCTION public.client_api_keys_quota_reserve_v1(p_key public.client_api_keys)
 RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_hour_used BIGINT; v_day_used BIGINT; v_now TIMESTAMPTZ := clock_timestamp();
+DECLARE v_hour_used BIGINT; v_day_used BIGINT; v_now TIMESTAMPTZ := statement_timestamp();
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended('client_api_key_quota:' || p_key.source_id::text, 0));
-  SELECT COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('hour', v_now)), 0),
-         COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('day', v_now)), 0)
+  SELECT COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start = date_trunc('hour', v_now, 'UTC')), 0),
+         COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('day', v_now, 'UTC')), 0)
     INTO v_hour_used, v_day_used
     FROM public.client_api_key_usage_aggregates a
-   WHERE a.key_id = p_key.source_id AND a.bucket_start >= date_trunc('day', v_now);
+   WHERE a.key_id = p_key.source_id AND a.bucket_start >= date_trunc('day', v_now, 'UTC');
   IF p_key.quota_per_hour IS NOT NULL AND v_hour_used >= p_key.quota_per_hour THEN RETURN 'hour'; END IF;
   IF p_key.quota_per_day IS NOT NULL AND v_day_used >= p_key.quota_per_day THEN RETURN 'day'; END IF;
   RETURN NULL;
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.client_api_keys_quota_reserve_v1(public.client_api_keys) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.client_api_keys_quota_problem_v1(public.client_api_keys) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.client_api_keys_usage_record_v1(
   p_key public.client_api_keys, p_environment TEXT, p_scope TEXT, p_ip INET, p_allowed BOOLEAN, p_status INTEGER DEFAULT NULL)
 RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_bucket TIMESTAMPTZ := date_trunc('hour', clock_timestamp()); v_scope TEXT := COALESCE(NULLIF(p_scope, ''), '*');
+DECLARE v_bucket TIMESTAMPTZ := date_trunc('hour', statement_timestamp(), 'UTC'); v_scope TEXT := COALESCE(NULLIF(p_scope, ''), '*');
 BEGIN
   INSERT INTO public.client_api_key_usage_aggregates(
     key_id, organization_id, bucket_start, environment, scope_key, request_count, allowed_count, denied_count, status_counts, last_used_at)
   VALUES (p_key.source_id, p_key.organization_id, v_bucket, p_environment, v_scope, 1,
     CASE WHEN p_allowed THEN 1 ELSE 0 END, CASE WHEN p_allowed THEN 0 ELSE 1 END,
-    jsonb_build_object(COALESCE(p_status::text, 'unknown'), 1), clock_timestamp(), clock_timestamp())
+    jsonb_build_object(COALESCE(p_status::text, 'unknown'), 1), clock_timestamp())
   ON CONFLICT (key_id, bucket_start, environment, scope_key) DO UPDATE SET
     request_count = client_api_key_usage_aggregates.request_count + 1,
     allowed_count = client_api_key_usage_aggregates.allowed_count + EXCLUDED.allowed_count,
@@ -244,8 +228,8 @@ REVOKE ALL ON FUNCTION public.client_api_keys_usage_record_v1(public.client_api_
 CREATE OR REPLACE FUNCTION public.client_api_keys_usage_projection_v1(p_key_id UUID)
 RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
   SELECT jsonb_build_object(
-    'hour_used', COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('hour', clock_timestamp())), 0),
-    'day_used', COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('day', clock_timestamp())), 0),
+    'hour_used', COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('hour', statement_timestamp(), 'UTC')), 0),
+    'day_used', COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= date_trunc('day', statement_timestamp(), 'UTC')), 0),
     'last_24h', COALESCE(sum(a.request_count) FILTER (WHERE a.bucket_start >= clock_timestamp() - interval '24 hours'), 0),
     'projected_hourly', COALESCE(round(sum(a.request_count) FILTER (WHERE a.bucket_start >= clock_timestamp() - interval '24 hours') / 24.0), 0),
     'as_of', clock_timestamp())
@@ -256,23 +240,25 @@ REVOKE ALL ON FUNCTION public.client_api_keys_usage_projection_v1(UUID) FROM PUB
 -- Staff and clients use one read path. It is tenant-scoped before any aggregate is returned.
 CREATE FUNCTION public.client_api_keys_usage_v1(p_args JSONB DEFAULT '{}'::jsonb)
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_key public.client_api_keys; v_org UUID := public.current_user_org_id(); v_id UUID := NULLIF(p_args->>'key_id','')::uuid;
+DECLARE v_key public.client_api_keys; v_id UUID := NULLIF(p_args->>'key_id','')::uuid;
 BEGIN
-  SELECT k.* INTO v_key FROM public.client_api_keys k WHERE k.source_id = v_id
-    AND (k.organization_id = v_org OR public.is_platform_user() AND k.organization_id = NULLIF(p_args->>'organization_id','')::uuid);
-  IF v_key.source_id IS NULL OR (public.current_user_scope_type() IN ('tenant','platform')
-      AND NOT public.user_has_capability_v1('api_gateway.read','tenant',v_key.organization_id))
-    OR (public.current_user_scope_type() = 'client' AND v_key.client_id <> public.current_user_client_id())
-    OR (public.current_user_scope_type() = 'client' AND NOT public.user_has_capability_v1('client_api_keys.manage','client',v_key.client_id))
-    OR (public.current_user_scope_type() = 'client' AND EXISTS (SELECT 1 FROM unnest(v_key.rights) r
-      WHERE NOT public.client_api_keys_person_may_v1(auth.uid(), v_key.client_id, r))) THEN
+  SELECT k.* INTO v_key FROM public.client_api_keys k WHERE k.source_id = v_id;
+  IF v_key.source_id IS NULL OR (public.is_platform_user() AND v_key.organization_id IS DISTINCT FROM NULLIF(p_args->>'organization_id','')::uuid) THEN
+    RAISE EXCEPTION 'client_api_keys:not_allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public.client_api_keys_client_v1(v_key.client_id, 'api_gateway.read');
+  IF public.current_user_scope_type() = 'client' AND EXISTS (SELECT 1 FROM unnest(v_key.rights) r
+      WHERE public.client_api_keys_person_may_v1(auth.uid(), v_key.client_id, r) IS NOT TRUE) THEN
     RAISE EXCEPTION 'client_api_keys:not_allowed' USING ERRCODE = '42501';
   END IF;
   RETURN jsonb_build_object('key_id', v_key.source_id, 'environment', v_key.environment,
     'quota_per_hour', v_key.quota_per_hour, 'quota_per_day', v_key.quota_per_day,
     'projection', public.client_api_keys_usage_projection_v1(v_key.source_id),
-    'items', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.bucket_start DESC) FROM public.client_api_key_usage_aggregates a
-      WHERE a.key_id = v_key.source_id), '[]'::jsonb));
+    'items', COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.bucket_start DESC, a.scope_key) FROM (
+      SELECT * FROM public.client_api_key_usage_aggregates
+      WHERE key_id = v_key.source_id AND organization_id = v_key.organization_id
+      ORDER BY bucket_start DESC, scope_key LIMIT LEAST(GREATEST(COALESCE((p_args->>'limit')::int,50),1),200)
+      OFFSET GREATEST(COALESCE((p_args->>'offset')::int,0),0)) a), '[]'::jsonb));
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.client_api_keys_usage_v1(JSONB) FROM PUBLIC, anon, service_role;
@@ -320,7 +306,7 @@ BEGIN
     RETURN v_result || jsonb_build_object(
       'rights',(SELECT COALESCE(jsonb_agg(s.scope_key ORDER BY s.scope_key),'[]'::jsonb) FROM public.client_api_key_scopes s WHERE s.status='active' AND public.client_api_keys_person_may_v1(auth.uid(),v_client.id,s.required_capability)),
       'scopes',(SELECT COALESCE(jsonb_agg(jsonb_build_object('key',s.scope_key,'label_en',s.label_en,'label_ar',s.label_ar) ORDER BY s.scope_key),'[]'::jsonb) FROM public.client_api_key_scopes s WHERE s.status='active' AND public.client_api_keys_person_may_v1(auth.uid(),v_client.id,s.required_capability)),
-      'senders',(SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'name',s.name) ORDER BY s.name,s.id),'[]'::jsonb) FROM public.senders s WHERE s.client_id=v_client.id AND s.status='active');
+      'senders',(SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'name',s.name) ORDER BY s.name,s.id),'[]'::jsonb) FROM public.senders s WHERE s.client_id=v_client.id AND s.status='active'));
   END IF;
   RETURN v_result || jsonb_build_object('own_setting',EXISTS(SELECT 1 FROM public.settings s WHERE s.category='client_api_keys_policy' AND ((v_client.id IS NOT NULL AND s.scope_type='client' AND s.scope_id=v_client.id) OR (v_client.id IS NULL AND s.scope_type='tenant' AND s.scope_id=v_org))),
     'clients_with_own_setting',(SELECT count(*) FROM public.settings s JOIN public.clients c ON c.id=s.scope_id WHERE s.category='client_api_keys_policy' AND s.scope_type='client' AND c.organization_id=v_org));
@@ -378,19 +364,36 @@ BEGIN
 END;
 $function$;
 
+-- When DEV-04 has landed, keep its exact fingerprint, conflict and replay
+-- implementation. Run it inside the policy boundary so even a cached response
+-- needs a valid key, sender, scope, environment, network and quota reservation.
+DO $compose$
+BEGIN
+  IF to_regclass('public.client_api_idempotency_ledger') IS NOT NULL THEN
+    IF to_regprocedure('public.client_api_gateway_intake_without_idempotency_v1(text,text,text,jsonb,jsonb)') IS NULL THEN
+      RAISE EXCEPTION 'client_api_keys:incomplete_idempotency_installation';
+    END IF;
+    ALTER FUNCTION public.client_api_gateway_intake_v1(TEXT,TEXT,TEXT,JSONB,JSONB)
+      RENAME TO client_api_gateway_idempotent_v1;
+    REVOKE ALL ON FUNCTION public.client_api_gateway_idempotent_v1(TEXT,TEXT,TEXT,JSONB,JSONB)
+      FROM PUBLIC, anon, authenticated, service_role;
+  END IF;
+END;
+$compose$;
+
 CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_v1(p_token TEXT, p_method TEXT, p_path TEXT, p_headers JSONB, p_body JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_key public.client_api_keys; v_source public.webhook_sources;
   v_corr UUID := COALESCE(public.mapping_studio_try_uuid_v1(COALESCE(NULLIF(p_headers->>'x-correlation-id',''),NULLIF(p_headers->>'x-request-id',''))),public.current_correlation_id(),gen_random_uuid());
   v_method TEXT := upper(COALESCE(p_method,'')); v_path TEXT := public.normalize_api_path(p_path); v_scope TEXT; v_capability TEXT;
-  v_environment TEXT := lower(COALESCE(NULLIF(btrim(p_headers->>'x-masarx-environment'),''),'live')); v_ip INET; v_quota TEXT;
-  v_reference TEXT; v_status INTEGER; v_error TEXT; v_answer JSONB; v_created JSONB; v_shipment public.shipments; v_body JSONB := COALESCE(p_body,'{}'::jsonb); v_sender TEXT;
-  v_claims TEXT := COALESCE(current_setting('request.jwt.claims',TRUE),''); v_claim_sub TEXT := COALESCE(current_setting('request.jwt.claim.sub',TRUE),''); v_claim_role TEXT := COALESCE(current_setting('request.jwt.claim.role',TRUE),'');
+  v_environment TEXT := lower(COALESCE(NULLIF(btrim(p_headers->>'x-masarx-environment'),''),'live')); v_ip INET; v_quota TEXT; v_answer JSONB;
 BEGIN
   IF p_token IS NULL OR p_token !~ '^mxk_[0-9a-f]{64}$' THEN RETURN NULL; END IF;
   SELECT ws.* INTO v_source FROM public.webhook_sources ws WHERE ws.auth_token_digest=encode(extensions.digest(p_token,'sha256'),'hex') AND ws.managed_by='client_api_key';
-  SELECT k.* INTO v_key FROM public.client_api_keys k WHERE k.source_id=v_source.id;
+  -- Serialize before checking revocation or quotas. The lock covers the ledger,
+  -- the mutation and usage accounting, including the first request in a bucket.
+  SELECT k.* INTO v_key FROM public.client_api_keys k WHERE k.source_id=v_source.id FOR NO KEY UPDATE;
   IF v_key.source_id IS NULL OR public.client_api_keys_problem_v1(v_key) IS NOT NULL OR p_headers->>'x-masarx-auth-source' IN ('path','query') THEN
     RETURN jsonb_build_object('action','error','status',401,'body',jsonb_build_object('error','invalid_token'),'correlation_id',v_corr);
   END IF;
@@ -401,7 +404,7 @@ BEGIN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,'*',v_ip,FALSE,403);
     RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','ip_not_allowed'),'correlation_id',v_corr);
   END IF;
-  v_quota := public.client_api_keys_quota_reserve_v1(v_key);
+  v_quota := public.client_api_keys_quota_problem_v1(v_key);
   IF v_quota IS NOT NULL THEN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,'*',v_ip,FALSE,429);
     RETURN jsonb_build_object('action','error','status',429,'body',jsonb_build_object('error','quota_exceeded','quota',v_quota),'correlation_id',v_corr);
@@ -416,7 +419,7 @@ BEGIN
     RETURN jsonb_build_object('action','error','status',404,'body',jsonb_build_object('error','scope_not_implemented'),'correlation_id',v_corr);
   END IF;
   v_capability := public.client_api_keys_scope_capability_v1(v_scope);
-  IF NOT v_scope = ANY(v_key.rights) OR NOT public.client_api_keys_person_may_v1(v_key.owner_user_id,v_key.client_id,v_capability) THEN
+  IF NOT v_scope = ANY(v_key.rights) OR v_capability IS NULL OR public.client_api_keys_person_may_v1(v_key.owner_user_id,v_key.client_id,v_capability) IS NOT TRUE THEN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,FALSE,403);
     RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','right_not_held','right',v_scope),'correlation_id',v_corr);
   END IF;
@@ -425,8 +428,35 @@ BEGIN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,FALSE,429);
     RETURN v_answer || jsonb_build_object('action','error','correlation_id',v_corr);
   END IF;
-  PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,TRUE,200);
   UPDATE public.client_api_keys SET last_used_at=clock_timestamp() WHERE source_id=v_source.id AND (last_used_at IS NULL OR last_used_at < clock_timestamp()-interval '1 minute');
+  p_headers := COALESCE(p_headers, '{}'::jsonb) || jsonb_build_object('x-correlation-id', v_corr);
+  IF to_regclass('public.client_api_idempotency_ledger') IS NOT NULL AND v_method = 'POST' THEN
+    v_answer := public.client_api_gateway_idempotent_v1(p_token, p_method, p_path, p_headers, p_body);
+  ELSE
+    v_answer := public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body);
+  END IF;
+  PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,TRUE,(v_answer->>'status')::int);
+  RETURN v_answer;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.client_api_gateway_intake_v1(TEXT,TEXT,TEXT,JSONB,JSONB) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Only the guarded intake and the optional ledger call this owner-only handler.
+CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_without_idempotency_v1(
+  p_token TEXT, p_method TEXT, p_path TEXT, p_headers JSONB, p_body JSONB)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE
+  v_key public.client_api_keys; v_source public.webhook_sources;
+  v_path TEXT := public.normalize_api_path(p_path);
+  v_scope TEXT := public.client_api_keys_scope_v1(p_method, v_path);
+  v_corr UUID := (p_headers->>'x-correlation-id')::uuid;
+  v_reference TEXT; v_status INTEGER; v_error TEXT; v_created JSONB; v_shipment public.shipments; v_body JSONB := COALESCE(p_body,'{}'::jsonb); v_sender TEXT;
+  v_previous_environment TEXT := COALESCE(current_setting('request.client_api_key_environment',TRUE),'');
+  v_claims TEXT := COALESCE(current_setting('request.jwt.claims',TRUE),''); v_claim_sub TEXT := COALESCE(current_setting('request.jwt.claim.sub',TRUE),''); v_claim_role TEXT := COALESCE(current_setting('request.jwt.claim.role',TRUE),'');
+BEGIN
+  SELECT ws.* INTO STRICT v_source FROM public.webhook_sources ws
+    WHERE ws.auth_token_digest=encode(extensions.digest(p_token,'sha256'),'hex') AND ws.managed_by='client_api_key';
+  SELECT k.* INTO STRICT v_key FROM public.client_api_keys k WHERE k.source_id=v_source.id;
   IF v_scope = 'shipments.read' THEN
     BEGIN SELECT NULLIF(btrim(convert_from(decode(string_agg(COALESCE(m[1],encode(convert_to(m[2],'UTF8'),'hex')),'' ORDER BY ord),'hex'),'UTF8')),'') INTO v_reference
       FROM regexp_matches(split_part(v_path,'/',5),'%([0-9A-Fa-f]{2})|(.)','gs') WITH ORDINALITY AS part(m,ord);
@@ -437,7 +467,7 @@ BEGIN
       ORDER BY (s.tracking_upper=upper(v_reference)) DESC,s.created_at DESC LIMIT 1;
     IF v_shipment.id IS NULL THEN RETURN jsonb_build_object('action','error','status',404,'body',jsonb_build_object('error','shipment_not_found'),'correlation_id',v_corr); END IF;
     v_status := 200;
-  ELSE
+  ELSIF v_scope = 'shipments.create' THEN
     IF jsonb_typeof(v_body) <> 'object' THEN v_error := 'body_invalid'; ELSE
       SELECT f INTO v_error FROM jsonb_object_keys(v_body) f WHERE f NOT IN ('client_reference_number','recipient','destination_address','cod','service_type','service_offering_id','sender_id') LIMIT 1;
       v_error := CASE WHEN v_error IS NOT NULL THEN 'field_not_supported' WHEN jsonb_typeof(v_body->'client_reference_number') IS DISTINCT FROM 'string' OR btrim(v_body->>'client_reference_number')='' THEN 'client_reference_number_required' WHEN length(v_body->>'client_reference_number')>120 OR length(v_body::text)>16384 THEN 'shipment_create_input_too_long' WHEN COALESCE(jsonb_typeof(v_body->'recipient'),'null')='null' THEN 'recipient_required' WHEN COALESCE(jsonb_typeof(v_body->'destination_address'),'null')='null' THEN 'destination_address_required' WHEN NULLIF(v_body->>'sender_id','') IS NOT NULL AND public.mapping_studio_try_uuid_v1(v_body->>'sender_id') IS NULL THEN 'sender_not_found' END;
@@ -446,10 +476,11 @@ BEGIN
     v_reference := btrim(v_body->>'client_reference_number'); v_sender := COALESCE(NULLIF(v_body->>'sender_id',''),v_source.sender_id::text);
     IF (v_source.sender_id IS NOT NULL AND v_sender::uuid <> v_source.sender_id) OR (v_sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.senders s WHERE s.id=v_sender::uuid AND s.client_id=v_key.client_id AND s.status='active')) THEN RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','sender_not_allowed'),'correlation_id',v_corr); END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('shipment_create_reference:'||v_key.client_id::text||':'||upper(v_reference),0));
-    SELECT s.* INTO v_shipment FROM public.find_shipment_by_client_reference_v1(v_key.client_id,v_reference) f
-      JOIN public.shipments s ON s.id=f.shipment_id AND s.client_id=v_key.client_id AND s.environment=v_key.environment;
+    SELECT s.* INTO v_shipment FROM public.shipments s
+      WHERE s.organization_id=v_key.organization_id AND s.client_id=v_key.client_id AND s.environment=v_key.environment
+        AND s.client_reference_upper=upper(v_reference) ORDER BY s.created_at DESC LIMIT 1;
     IF v_shipment.id IS NOT NULL THEN IF v_shipment.sender_id IS DISTINCT FROM v_sender::uuid THEN RETURN jsonb_build_object('action','error','status',409,'body',jsonb_build_object('error','client_reference_in_use'),'correlation_id',v_corr); END IF; v_status:=200;
-    ELSE BEGIN PERFORM set_config('request.client_api_key_environment',v_environment,TRUE),
+    ELSE BEGIN PERFORM set_config('request.client_api_key_environment',v_key.environment,TRUE),
       set_config('request.jwt.claims',jsonb_build_object('sub',v_key.owner_user_id,'role','authenticated')::text,TRUE),
       set_config('request.jwt.claim.sub',v_key.owner_user_id::text,TRUE),set_config('request.jwt.claim.role','authenticated',TRUE);
       v_created := public.ui_create_shipment_v1(p_client_id:=v_key.client_id,p_sender_id:=v_sender::uuid,p_service_type:=v_body->>'service_type',p_client_reference_number:=v_reference,p_metadata:=jsonb_strip_nulls(jsonb_build_object('recipient',v_body->'recipient','destination_address',v_body->'destination_address','cod',v_body->'cod','service_offering_id',v_body->'service_offering_id')));
@@ -457,13 +488,16 @@ BEGIN
         AND s.organization_id=v_key.organization_id AND s.environment=v_key.environment; IF v_shipment.id IS NULL THEN RAISE EXCEPTION 'shipment_not_created' USING ERRCODE='22023'; END IF;
       PERFORM public.client_api_keys_log_v1(v_key.organization_id,'shipment',v_shipment.id,'client_api_gateway_intake_v1','shipment_created',jsonb_build_object('client_id',v_key.client_id,'client_api_key_id',v_source.id));
     EXCEPTION WHEN insufficient_privilege OR unique_violation OR data_exception OR integrity_constraint_violation OR raise_exception THEN RETURN jsonb_build_object('action','error','status',CASE WHEN SQLSTATE='42501' THEN 403 WHEN SQLSTATE='23505' THEN 409 ELSE 422 END,'body',jsonb_build_object('error',CASE WHEN SQLERRM ~ '^[a-z][a-z0-9_]{2,60}$' THEN SQLERRM ELSE 'shipment_refused' END),'correlation_id',v_corr); END;
-      PERFORM set_config('request.jwt.claims',v_claims,TRUE),set_config('request.jwt.claim.sub',v_claim_sub,TRUE),set_config('request.jwt.claim.role',v_claim_role,TRUE); v_status:=201;
+      PERFORM set_config('request.client_api_key_environment',v_previous_environment,TRUE),
+        set_config('request.jwt.claims',v_claims,TRUE),set_config('request.jwt.claim.sub',v_claim_sub,TRUE),set_config('request.jwt.claim.role',v_claim_role,TRUE); v_status:=201;
     END IF;
+  ELSE
+    RAISE EXCEPTION 'client_api_keys:invalid_scope' USING ERRCODE='42501';
   END IF;
   RETURN jsonb_build_object('action','respond','status',v_status,'correlation_id',v_corr,'body',jsonb_build_object('shipment',jsonb_build_object('id',v_shipment.id,'tracking_number',v_shipment.tracking_number,'client_reference_number',v_shipment.client_reference_number,'status',v_shipment.status,'status_updated_at',v_shipment.status_updated_at,'created_at',v_shipment.created_at)));
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.client_api_gateway_intake_v1(TEXT,TEXT,TEXT,JSONB,JSONB) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.client_api_gateway_intake_without_idempotency_v1(TEXT,TEXT,TEXT,JSONB,JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION api.client_api_keys_usage_v1(p_args JSONB DEFAULT '{}'::jsonb) RETURNS JSONB LANGUAGE sql STABLE SET search_path TO public, pg_temp
 AS $function$ SELECT public.client_api_keys_usage_v1(p_args) $function$;

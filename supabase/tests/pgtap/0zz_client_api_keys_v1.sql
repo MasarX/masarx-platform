@@ -59,6 +59,8 @@ DECLARE
   v_sender UUID := gen_random_uuid(); v_sender_b UUID := gen_random_uuid(); v_peer_sender UUID := gen_random_uuid();
   v_admin UUID := gen_random_uuid(); v_second UUID := gen_random_uuid(); v_peer UUID := gen_random_uuid(); v_far UUID := gen_random_uuid();
   v_member UUID := gen_random_uuid(); v_staff UUID := gen_random_uuid(); v_far_staff UUID := gen_random_uuid(); v_reader UUID := gen_random_uuid();
+  v_sandbox TEXT; v_sandbox_id UUID; v_first JSONB; v_retry JSONB;
+  v_headers JSONB := '{"x-masarx-environment":"sandbox","x-masarx-server-client-ip":"203.0.113.42","idempotency-key":"sandbox-order"}';
   v_all JSONB := '["shipments.create","shipments.read"]';
   v_result JSONB; v_key TEXT; v_id UUID; v_bound TEXT; v_bound_id UUID; v_read_only TEXT; v_new TEXT; v_new_id UUID; v_third TEXT; v_peer_key TEXT;
   v_case RECORD; v_ship public.shipments; v_count INT; v_policy JSONB; v_before TEXT;
@@ -295,12 +297,63 @@ BEGIN
   END LOOP;
   RETURN NEXT is(v_before, 'client_api_keys:too_many_today', 'making keys again and again does not restart the hourly limit for ever');
 
+  -- Exercise the same guarded boundary with or without the optional replay ledger.
+  PERFORM pg_temp.act_as(v_peer);
+  v_result := api.client_api_keys_create_v1(jsonb_build_object('name','Sandbox','rights',v_all,
+    'environment','sandbox','allowed_cidrs',jsonb_build_array('203.0.113.0/24'),'quota_per_hour',20,'quota_per_day',30));
+  v_sandbox := v_result->>'secret'; v_sandbox_id := (v_result#>>'{key,id}')::uuid;
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key,'POST','/api/v1/shipments',pg_temp.order_body('PEER-LIVE'))),
+    '201 PEER-LIVE','the same client has a live shipment');
+  v_first := pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers);
+  RETURN NEXT is(pg_temp.answer(v_first),'201 PEER-SANDBOX','an allowed sandbox key creates in its environment');
+  RETURN NEXT is(NULLIF(current_setting('request.client_api_key_environment',TRUE),''),NULL::text,'environment is restored after creation');
+  v_retry := pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers);
+  IF to_regclass('public.client_api_idempotency_ledger') IS NOT NULL THEN
+    RETURN NEXT is(v_retry,v_first,'the ledger replays the exact sandbox response');
+    RETURN NEXT is(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('CHANGED'),v_headers)#>>'{body,code}',
+      'idempotency_key_mismatch','a changed request cannot reuse the ledger entry');
+  ELSE
+    RETURN NEXT is(pg_temp.answer(v_retry),'200 PEER-SANDBOX','without a ledger the reference is still idempotent');
+  END IF;
+  RETURN NEXT is((SELECT count(*)::int FROM public.shipments WHERE client_id=v_peer_client AND environment='sandbox'
+    AND client_reference_number='PEER-SANDBOX'),1,'only one sandbox mutation is applied');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'GET','/api/v1/shipments/PEER-LIVE','{}',v_headers)),
+    '404 shipment_not_found','sandbox cannot read live shipments');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key,'GET','/api/v1/shipments/PEER-SANDBOX')),
+    '404 shipment_not_found','live cannot read sandbox shipments');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),
+    v_headers - 'x-masarx-environment')),'403 environment_not_allowed','retries still require the bound environment');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),
+    (v_headers - 'x-masarx-server-client-ip') || '{"x-forwarded-for":"203.0.113.42, 198.51.100.1"}'::jsonb)),
+    '403 ip_not_allowed','a forged first hop cannot replay a response');
+  UPDATE public.client_api_keys SET rights=ARRAY['shipments.read'] WHERE source_id=v_sandbox_id;
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)),
+    '403 right_not_held','revoking scope stops a retry');
+  UPDATE public.client_api_keys SET rights=ARRAY['shipments.create','shipments.read'],quota_per_hour=1 WHERE source_id=v_sandbox_id;
+  RETURN NEXT is(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)#>>'{body,quota}',
+    'hour','a replay cannot exceed its hourly quota');
+  UPDATE public.client_api_keys SET quota_per_hour=20,quota_per_day=1 WHERE source_id=v_sandbox_id;
+  RETURN NEXT is(pg_temp.call(v_sandbox,'GET','/api/v1/shipments/PEER-SANDBOX','{}',v_headers)#>>'{body,quota}',
+    'day','a second scope shares the daily quota');
+  RETURN NEXT is(api.client_api_keys_usage_v1(jsonb_build_object('key_id',v_sandbox_id))->>'environment','sandbox','the owning client sees usage');
+  FOR v_case IN SELECT * FROM (VALUES (v_admin,'another client'),(v_member,'a sender'),(v_far_staff,'another tenant')) c(who,label) LOOP
+    PERFORM pg_temp.act_as(v_case.who);
+    RETURN NEXT throws_ok(format('SELECT api.client_api_keys_usage_v1(%L)',jsonb_build_object('key_id',v_sandbox_id)),
+      '42501','client_api_keys:not_allowed','usage refuses ' || v_case.label);
+  END LOOP;
+  PERFORM pg_temp.act_as(v_peer);
+  PERFORM public.client_api_keys_stop_v1(jsonb_build_object('key_id',v_sandbox_id));
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)),
+    '401 invalid_token','revoked credentials cannot replay');
+
   -- The switch.
   PERFORM pg_temp.act_as(v_staff);
   PERFORM public.client_api_keys_switch_v1(jsonb_build_object('client_id', v_peer_client, 'enabled', FALSE));
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key, 'GET', '/api/v1/shipments/KEY-1')), '401 invalid_token', 'turning it off for a client stops its keys');
   v_result := public.client_api_keys_list_v1(jsonb_build_object('client_id', v_peer_client));
-  RETURN NEXT ok(v_result->'own_setting' = 'true'::jsonb AND v_result#>>'{items,0,problem}' = 'off', 'and the list says so');
+  RETURN NEXT ok(v_result->'own_setting' = 'true'::jsonb AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(v_result->'items') item
+    WHERE item->>'prefix' = left(v_peer_key, 12) AND item->>'problem' = 'off'), 'and the list says so');
   PERFORM public.client_api_keys_switch_v1(jsonb_build_object('client_id', v_peer_client, 'enabled', NULL));
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key, 'GET', '/api/v1/shipments/KEY-1')), '404 shipment_not_found', 'following the organization turns them on again');
   PERFORM public.client_api_keys_switch_v1('{"enabled":false}');
