@@ -51,9 +51,11 @@ export function ScopedAnnouncementBanners({ product = 'console' }: { product?: s
                   onClick={() => acknowledge.mutate({ id: row.id, kind: row.kind })}
                 />
               ) : null}
-              {acknowledge.isError && acknowledge.variables.id === row.id && acknowledge.variables.kind === row.kind && (
-                <span role="alert">{t('announcements.ackFailed')}</span>
-              )}
+              {acknowledge.isError &&
+                acknowledge.variables.id === row.id &&
+                acknowledge.variables.kind === row.kind && (
+                  <span role="alert">{t('announcements.ackFailed')}</span>
+                )}
               <time dateTime={row.starts_at}>
                 {fmtDateTime(row.starts_at, {
                   dateStyle: 'medium',
