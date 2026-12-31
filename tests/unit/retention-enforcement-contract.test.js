@@ -3,11 +3,11 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '../..');
 const migration = fs.readFileSync(
-  path.join(root, 'supabase/migrations/20261230101808_retention_enforcement_workers_v1.sql'),
+  path.join(root, 'supabase/migrations/20261231184608_retention_enforcement_workers_v1.sql'),
   'utf8',
 );
 const restoreMigration = fs.readFileSync(
-  path.join(root, 'supabase/migrations/20261230101818_retention_backup_restore_archive_v1.sql'),
+  path.join(root, 'supabase/migrations/20261231184618_retention_backup_restore_archive_v1.sql'),
   'utf8',
 );
 const schedule = fs.readFileSync(
@@ -16,8 +16,8 @@ const schedule = fs.readFileSync(
 );
 
 test('OPS-01 migrations use the required seconds suffixes and expose service workers', () => {
-  expect('20261230101808_retention_enforcement_workers_v1.sql').toMatch(/08_/);
-  expect('20261230101818_retention_backup_restore_archive_v1.sql').toMatch(/18_/);
+  expect('20261231184608_retention_enforcement_workers_v1.sql').toMatch(/08_/);
+  expect('20261231184618_retention_backup_restore_archive_v1.sql').toMatch(/18_/);
   expect(migration).toMatch(/CREATE TABLE IF NOT EXISTS public\.retention_policy_rules/);
   expect(migration).toMatch(/CREATE OR REPLACE FUNCTION public\.run_retention_enforcement_v1/);
   expect(migration).toMatch(/CREATE OR REPLACE FUNCTION public\.retention_delete_batch_v1/);

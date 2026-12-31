@@ -1,0 +1,329 @@
+-- OPS-01: row-driven personal-data retention enforcement.
+-- Policies are data rows validated at write time. The worker is service-only,
+-- bounded, idempotent, and preserves held or referenced shared records.
+
+BEGIN;
+SET LOCAL lock_timeout = '30s';
+SET LOCAL search_path = public, extensions, pg_temp;
+
+-- Age alone cannot establish the end of operational need or an investigation.
+ALTER TABLE public.recipients ADD COLUMN IF NOT EXISTS retention_closed_at TIMESTAMPTZ;
+ALTER TABLE public.marketing_demo_requests ADD COLUMN IF NOT EXISTS retention_closed_at TIMESTAMPTZ;
+ALTER TABLE public.fieldops_v2_incidents ADD COLUMN IF NOT EXISTS retention_closed_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS public.retention_policy_rules (
+  rule_key TEXT PRIMARY KEY,
+  category TEXT NOT NULL,
+  relation_name TEXT NOT NULL,
+  timestamp_column TEXT NOT NULL,
+  retention_days INTEGER NOT NULL CHECK (retention_days BETWEEN 0 AND 2190),
+  state_column TEXT,
+  state_values TEXT[] NOT NULL DEFAULT '{}',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1),
+  config JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(config) = 'object'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS retention_policy_rules_enabled_idx
+  ON public.retention_policy_rules (enabled, category, rule_key);
+
+INSERT INTO public.settings_category_registry (category, description, side_effecting, safe_missing_behavior)
+VALUES ('retention_policy', 'Retention rules for screened deletion targets', TRUE, 'hard_fail')
+ON CONFLICT (category) DO NOTHING;
+
+INSERT INTO public.schema_registry (category, version, schema, description, examples, is_active)
+VALUES (
+  'retention_policy', 1,
+  '{"type":"object","required":["rule_key","category","relation_name","timestamp_column","retention_days"],"properties":{"rule_key":{"type":"string","pattern":"^[a-z][a-z0-9_]{1,100}$"},"category":{"type":"string"},"relation_name":{"type":"string"},"timestamp_column":{"type":"string"},"retention_days":{"type":"integer","minimum":0,"maximum":2190},"state_column":{"type":["string","null"]},"state_values":{"type":"array","items":{"type":"string"}},"config":{"type":"object"}}}'::jsonb,
+  'OPS-01 schema for row-driven retention rules. Database trigger validates relation and column contracts.',
+  '[{"rule_key":"demo_requests","category":"demo_requests","relation_name":"public.marketing_demo_requests","timestamp_column":"retention_closed_at","retention_days":30}]'::jsonb,
+  TRUE
+)
+ON CONFLICT (category, version) DO UPDATE SET schema = EXCLUDED.schema,
+  description = EXCLUDED.description, examples = EXCLUDED.examples, is_active = TRUE;
+UPDATE public.schema_registry SET is_active = (version = 1) WHERE category = 'retention_policy';
+
+CREATE TABLE IF NOT EXISTS public.retention_legal_holds (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  relation_name TEXT NOT NULL,
+  record_id UUID NOT NULL,
+  organization_id UUID,
+  reason TEXT NOT NULL CHECK (btrim(reason) <> ''),
+  starts_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ends_at TIMESTAMPTZ,
+  released_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (ends_at IS NULL OR ends_at > starts_at)
+);
+CREATE INDEX IF NOT EXISTS retention_legal_holds_lookup_idx
+  ON public.retention_legal_holds (relation_name, record_id, organization_id)
+  WHERE released_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.retention_erasure_replay (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  relation_name TEXT NOT NULL,
+  record_id UUID NOT NULL,
+  organization_id UUID,
+  erased_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE NULLS NOT DISTINCT (relation_name, record_id, organization_id)
+);
+CREATE INDEX IF NOT EXISTS retention_erasure_replay_cutoff_idx
+  ON public.retention_erasure_replay (erased_at)
+  INCLUDE (id);
+
+SELECT public.enforce_service_only_rls_v1('public.retention_policy_rules');
+SELECT public.enforce_service_only_rls_v1('public.retention_legal_holds');
+SELECT public.enforce_service_only_rls_v1('public.retention_erasure_replay');
+
+CREATE OR REPLACE FUNCTION public.validate_retention_policy_rule_v1()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+  v_rel regclass;
+BEGIN
+  IF NEW.rule_key !~ '^[a-z][a-z0-9_]{1,100}$'
+     OR NEW.category !~ '^[a-z][a-z0-9_]{1,100}$'
+     OR NEW.relation_name !~ '^public\.[a-z][a-z0-9_]{0,62}$'
+     OR NEW.timestamp_column !~ '^[a-z][a-z0-9_]{0,62}$'
+     OR NEW.state_column IS NOT NULL AND NEW.state_column !~ '^[a-z][a-z0-9_]{0,62}$' THEN
+    RAISE EXCEPTION 'retention rule identifiers are invalid' USING ERRCODE = '22023';
+  END IF;
+  IF NEW.enabled AND NEW.config @> '{"catalog_only":true}' THEN
+    RAISE EXCEPTION 'Catalog-only rule lacks an erasure contract: %', NEW.rule_key USING ERRCODE = '22023';
+  END IF;
+  IF NEW.enabled THEN
+    v_rel := to_regclass(NEW.relation_name);
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_class c
+      JOIN pg_attribute id ON id.attrelid = c.oid AND id.attname = 'id' AND id.atttypid = 'uuid'::regtype
+      JOIN pg_attribute ts ON ts.attrelid = c.oid AND ts.attname = NEW.timestamp_column
+      LEFT JOIN pg_attribute st ON st.attrelid = c.oid AND st.attname = NEW.state_column
+      WHERE c.oid = v_rel AND c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+        AND ts.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype)
+        AND (NEW.state_column IS NULL OR st.attnum IS NOT NULL)
+        AND (NOT NEW.config ? 'state_key' OR st.atttypid = 'jsonb'::regtype)
+    ) THEN
+      RAISE EXCEPTION 'Invalid retention table, UUID id, timestamp or state column: %', NEW.rule_key USING ERRCODE = '22023';
+    END IF;
+  END IF;
+  IF (NEW.state_column IS NULL) <> (cardinality(NEW.state_values) = 0)
+     OR (NEW.config ? 'state_key' AND (NEW.state_column IS NULL
+         OR coalesce(NEW.config->>'state_key','') !~ '^[a-z][a-z0-9_]{0,62}$')) THEN
+    RAISE EXCEPTION 'Invalid retention state filter: %', NEW.rule_key USING ERRCODE = '22023';
+  END IF;
+  NEW.updated_at := now();
+  RETURN NEW;
+END;
+$function$;
+
+CREATE TRIGGER retention_policy_rules_validate
+  BEFORE INSERT OR UPDATE ON public.retention_policy_rules
+  FOR EACH ROW EXECUTE FUNCTION public.validate_retention_policy_rule_v1();
+
+CREATE OR REPLACE FUNCTION public.retention_is_held_v1(
+  p_relation_name TEXT,
+  p_record_id UUID,
+  p_organization_id UUID,
+  p_now TIMESTAMPTZ
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SET search_path TO pg_catalog, public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.retention_legal_holds h
+    WHERE h.relation_name = p_relation_name
+      AND h.record_id = p_record_id
+      AND h.released_at IS NULL
+      AND (h.starts_at <= p_now)
+      AND (h.ends_at IS NULL OR h.ends_at > p_now)
+      AND (h.organization_id IS NULL OR p_organization_id IS NULL OR h.organization_id = p_organization_id)
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION public.retention_is_shared_v1(p_relation regclass, p_record_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SET search_path TO pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+  v_fk RECORD;
+  v_exists BOOLEAN;
+BEGIN
+  FOR v_fk IN
+    SELECT n.nspname AS child_schema, c.relname AS child_table,
+           a.attname AS child_column
+    FROM pg_constraint f
+    JOIN pg_class c ON c.oid = f.conrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute target ON target.attrelid = f.confrelid AND target.attnum = ANY(f.confkey)
+    JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = f.conkey[array_position(f.confkey, target.attnum)]
+    WHERE f.contype = 'f' AND f.confrelid = p_relation
+      AND target.attname = 'id'
+      AND c.relkind IN ('r', 'p')
+  LOOP
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I = $1)',
+      v_fk.child_schema, v_fk.child_table, v_fk.child_column)
+      INTO v_exists USING p_record_id;
+    IF v_exists THEN RETURN TRUE; END IF;
+  END LOOP;
+  RETURN FALSE;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.retention_delete_batch_v1(
+  p_rule_key TEXT, p_limit INTEGER, p_now TIMESTAMPTZ
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public, pg_temp
+SET lock_timeout TO '5s'
+AS $function$
+DECLARE
+  r public.retention_policy_rules;
+  v_table TEXT;
+  v_deleted INTEGER;
+BEGIN
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 THEN
+    RAISE EXCEPTION 'Retention enforcement batch must be between 1 and 50000' USING ERRCODE = '22023';
+  END IF;
+  SELECT * INTO r FROM public.retention_policy_rules WHERE rule_key = p_rule_key AND enabled FOR SHARE;
+  IF NOT FOUND THEN RETURN 0; END IF;
+  SELECT relname INTO v_table FROM pg_class
+  WHERE oid = to_regclass(r.relation_name) AND relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p');
+  IF v_table IS NULL THEN
+    RAISE EXCEPTION 'enabled retention relation disappeared: %', r.relation_name USING ERRCODE = 'XX001';
+  END IF;
+
+  EXECUTE format($sql$
+    WITH doomed AS (
+      SELECT t.tableoid, t.ctid, t.id
+      FROM public.%1$I t
+      WHERE t.%2$I <= $1 - make_interval(days => $2)
+        AND ($3 IS NULL OR (to_jsonb(t) #>> array_remove(ARRAY[$3, $4], NULL)) = ANY($5))
+        AND NOT public.retention_is_held_v1($6, t.id, (to_jsonb(t)->>'organization_id')::uuid, $1)
+        AND NOT public.retention_is_shared_v1($6::regclass, t.id)
+      ORDER BY t.%2$I, t.id
+      LIMIT $7 FOR UPDATE SKIP LOCKED
+    ), erased AS (
+      DELETE FROM public.%1$I t USING doomed d
+      WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
+      RETURNING t.tableoid, t.id, (to_jsonb(t)->>'organization_id')::uuid AS org
+    )
+    INSERT INTO public.retention_erasure_replay(relation_name, record_id, organization_id, erased_at)
+    SELECT 'public.' || c.relname, e.id, e.org, $1 FROM erased e JOIN pg_class c ON c.oid = e.tableoid
+    ON CONFLICT (relation_name, record_id, organization_id) DO UPDATE
+      SET erased_at = greatest(retention_erasure_replay.erased_at, EXCLUDED.erased_at)
+  $sql$, v_table, r.timestamp_column)
+  USING coalesce(p_now, now()), r.retention_days, r.state_column, r.config->>'state_key',
+        r.state_values, r.relation_name, p_limit;
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
+END;
+$function$;
+
+-- The existing cache worker must respect disabled policies and holds too.
+
+CREATE OR REPLACE FUNCTION public.cleanup_expired_address_code_registry_v1(
+  p_limit INTEGER DEFAULT 1000, p_now TIMESTAMPTZ DEFAULT now()
+)
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 THEN
+    RAISE EXCEPTION 'Address-code registry cleanup batch must be between 1 and 50000' USING ERRCODE = '22023';
+  END IF;
+  RETURN public.retention_delete_batch_v1('address_code_registry', p_limit, p_now);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.run_retention_enforcement_v1(
+  p_limit INTEGER DEFAULT 1000, p_now TIMESTAMPTZ DEFAULT now()
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO pg_catalog, public, pg_temp
+SET lock_timeout TO '5s'
+AS $function$
+DECLARE
+  v_counts JSONB;
+  v_deleted BIGINT;
+BEGIN
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 THEN
+    RAISE EXCEPTION 'Retention enforcement batch must be between 1 and 50000' USING ERRCODE = '22023';
+  END IF;
+  WITH batches AS MATERIALIZED (
+    SELECT rule_key, public.retention_delete_batch_v1(rule_key, p_limit, p_now) AS deleted
+    FROM public.retention_policy_rules WHERE enabled ORDER BY rule_key
+  )
+  SELECT jsonb_object_agg(rule_key, deleted), sum(deleted) INTO v_counts, v_deleted FROM batches;
+  RETURN jsonb_build_object('status', 'completed', 'deleted', coalesce(v_deleted, 0),
+    'by_rule', coalesce(v_counts, '{}'), 'as_of', coalesce(p_now, now()));
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.cleanup_expired_address_code_registry_v1(INTEGER,TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.cleanup_expired_address_code_registry_v1(INTEGER,TIMESTAMPTZ) TO service_role;
+REVOKE ALL ON FUNCTION public.run_retention_enforcement_v1(INTEGER, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.run_retention_enforcement_v1(INTEGER, TIMESTAMPTZ) TO service_role;
+REVOKE ALL ON FUNCTION public.retention_delete_batch_v1(TEXT,INTEGER,TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_delete_batch_v1(TEXT,INTEGER,TIMESTAMPTZ) TO service_role;
+REVOKE ALL ON FUNCTION public.validate_retention_policy_rule_v1() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.retention_is_held_v1(TEXT, UUID, UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.retention_is_shared_v1(REGCLASS, UUID) FROM PUBLIC, anon, authenticated;
+
+-- Only rows whose relation exists are enabled. This keeps the policy catalog
+-- complete across installations that omit optional product modules.
+INSERT INTO public.retention_policy_rules
+  (rule_key, category, relation_name, timestamp_column, retention_days, state_column, state_values, enabled, config)
+SELECT x.rule_key, x.category, x.relation_name, x.timestamp_column, x.retention_days,
+       x.state_column, x.state_values, to_regclass(x.relation_name) IS NOT NULL, x.config
+FROM (VALUES
+  ('staff_contacts','staff_contacts','public.recipients','retention_closed_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
+  ('demo_requests','demo_requests','public.marketing_demo_requests','retention_closed_at',30,NULL::text,ARRAY[]::text[],'{}'::jsonb),
+  ('address_code_registry','shipments','public.address_code_registry','expires_at',0,NULL::text,ARRAY[]::text[],'{"explicit_expiry":true}'::jsonb),
+  ('signup_rejected','demo_requests','public.tenant_signup_requests','updated_at',30,'status',ARRAY['rejected'],'{}'::jsonb),
+  ('signup_approved','demo_requests','public.tenant_signup_requests','updated_at',90,'status',ARRAY['approved'],'{}'::jsonb),
+  ('driver_applicants','driver_applicants','public.marketplace_participant_requests','updated_at',90,'status',ARRAY['withdrawn','rejected'],'{}'::jsonb),
+  ('driver_health','driver_health','public.fieldops_v2_pre_shift_passes','created_at',30,NULL::text,ARRAY[]::text[],'{}'::jsonb),
+  ('field_incidents','field_incidents','public.fieldops_v2_incidents','retention_closed_at',365,'metadata',ARRAY['closed','resolved'],'{"state_key":"retention_state"}'::jsonb),
+  ('bank_accounts','bank_accounts','public.bank_accounts','updated_at',90,'is_active',ARRAY['false'],'{"preserve_reconciled":true}'::jsonb),
+  ('support_feedback','support_feedback','public.feedback_events','submitted_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
+  ('marketplace_disputes','marketplace','public.marketplace_disputes','resolved_at',365,'status',ARRAY['resolved','rejected'],'{}'::jsonb),
+  ('message_templates','communications','public.message_templates','archived_at',365,'archived',ARRAY['true'],'{}'::jsonb),
+  ('audit_metadata','audit_metadata','public.audit_table_changes','created_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
+  ('settings_metadata','audit_metadata','public.settings_resolution_log','resolved_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
+  ('communications','communications','public.comms_attempts','timestamp',90,'status',ARRAY['delivered','failed','cancelled'],'{}'::jsonb)
+) AS x(rule_key,category,relation_name,timestamp_column,retention_days,state_column,state_values,config)
+ON CONFLICT (rule_key) DO UPDATE SET category = EXCLUDED.category,
+  relation_name = EXCLUDED.relation_name, timestamp_column = EXCLUDED.timestamp_column,
+  retention_days = EXCLUDED.retention_days, state_column = EXCLUDED.state_column,
+  state_values = EXCLUDED.state_values, enabled = EXCLUDED.enabled, config = EXCLUDED.config;
+
+INSERT INTO public.retention_policy_rules
+  (rule_key, category, relation_name, timestamp_column, retention_days, enabled, config)
+VALUES
+  ('shipment_records','shipments','public.shipments','created_at',365,FALSE,'{"catalog_only":true,"reason":"requires terminal shipment lifecycle and artifact ownership"}'),
+  ('driver_emergency_contacts','driver_contacts','public.driver_profiles','updated_at',7,FALSE,'{"catalog_only":true,"reason":"requires metadata projection redaction"}'),
+  ('driver_operations','driver_operations','public.driver_compliance_events','created_at',365,FALSE,'{"catalog_only":true,"reason":"uses partition policy and operational closure"}'),
+  ('sign_in_audit','sign_in_audit','public.audit_events','created_at',90,FALSE,'{"catalog_only":true,"reason":"provider and FK-protected audit path"}'),
+  ('automation_qa','automation_qa','public.qa_runs','created_at',90,FALSE,'{"catalog_only":true,"reason":"external evidence custody must be resolved"}')
+ON CONFLICT (rule_key) DO UPDATE SET category = EXCLUDED.category,
+  relation_name = EXCLUDED.relation_name, timestamp_column = EXCLUDED.timestamp_column,
+  retention_days = EXCLUDED.retention_days, enabled = EXCLUDED.enabled, config = EXCLUDED.config;
+
+COMMENT ON TABLE public.retention_policy_rules IS 'Schema-validated row-driven retention rules. Disabled optional relations remain catalogued.';
+COMMENT ON TABLE public.retention_legal_holds IS 'Scoped legal holds checked before every retention delete.';
+COMMENT ON TABLE public.retention_erasure_replay IS 'Minimal replay ledger preventing erased rows from returning after restore.';
+
+SELECT cron.schedule('retention_enforcement_worker_daily', '23 2 * * *',
+  'SELECT public.run_retention_enforcement_v1(5000, now())');
+
+COMMIT;
