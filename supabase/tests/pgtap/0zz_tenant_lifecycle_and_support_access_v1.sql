@@ -67,6 +67,7 @@ DECLARE
   old_run_step uuid := gen_random_uuid();
   args jsonb := jsonb_build_object('organization_id', acme, 'reason', 'Case 17', 'minutes', 15);
   request_id uuid;
+  checkpoint_sql text := format('UPDATE public.organization_lifecycle SET erase_after = erase_after WHERE organization_id = %L', other);
   session jsonb;
   scope jsonb;
   session_id uuid;
@@ -300,8 +301,17 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.support_access_revoke_v1(%L)', acme), '42501', 'support_access_revoke_denied', 'other tenant cannot revoke');
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT is(api.ui_tenant_support_alert_v1() ->> 'staff_name', 'Staff One', 'own tenant sees the operator');
+  RESET ROLE;
+  INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason)
+  VALUES ('public.tenant_support_access_requests', request_id, acme, 'Preserve ticket');
+  SET LOCAL ROLE authenticated;
   RETURN NEXT is(api.support_access_revoke_v1(acme) ->> 'sessions_ended', '1', 'revoked immediately');
   RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'alert disappears');
+  RESET ROLE;
+  RETURN NEXT is((SELECT ARRAY[status, ticket_reference] FROM public.tenant_support_access_requests WHERE id = request_id),
+    ARRAY['revoked', 'T-17'], 'revocation ends access and preserves held evidence');
+  UPDATE public.retention_legal_holds SET released_at = now() WHERE organization_id = acme AND record_id = request_id;
+  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(public.current_user_org_id(), home, 'tenant access ends immediately');
   RETURN NEXT throws_ok(format('SELECT api.support_access_start_approved_v1(%L)', request_id), '42501', 'support_access_request_not_approved', 'cannot replay revoked approval');
@@ -445,16 +455,16 @@ BEGIN
     'request', 'pending', 'fixture', NULL, '{"ticket_reference":"T-99"}', 'Private');
   INSERT INTO public.organization_lifecycle (organization_id, status, erase_step) VALUES (other, 'closed', 9999)
   ON CONFLICT (organization_id) DO UPDATE SET status = 'closed', erase_step = 9999;
-  IF to_regclass('public.retention_legal_holds') IS NOT NULL THEN
-    INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason, released_at)
-    VALUES ('public.tenant_support_access_requests', request_id, other, 'Synthetic', statement_timestamp() + interval '1 day');
-    RETURN NEXT throws_ok(format('UPDATE public.organization_lifecycle SET erase_after = erase_after WHERE organization_id = %L', other),
-      '55000', 'tenant_erasure_legal_hold', 'the support trigger independently checks the hold');
-    RETURN NEXT throws_ok(format('SELECT public.tenant_erase_batch_v1(%L)', other), '55000', 'tenant_erasure_legal_hold', 'future release still blocks');
-    RETURN NEXT is((SELECT ticket_reference FROM public.tenant_support_access_requests WHERE id = request_id), 'T-99', 'held ticket unchanged');
-    UPDATE public.retention_legal_holds SET released_at = now()
-    WHERE relation_name = 'public.tenant_support_access_requests' AND record_id = request_id AND organization_id = other;
-  END IF;
+  ALTER FUNCTION public.retention_is_held_v1(text,uuid,uuid,timestamptz) RENAME TO held_fixture_v1;
+  RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_preflight_unavailable', 'a missing retention helper prevents scrubbing');
+  ALTER FUNCTION public.held_fixture_v1(text,uuid,uuid,timestamptz) RENAME TO retention_is_held_v1;
+  INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason, released_at)
+  VALUES ('public.tenant_support_access_requests', request_id, other, 'Synthetic', statement_timestamp() + interval '1 day');
+  RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_legal_hold', 'the support trigger independently checks the hold');
+  RETURN NEXT throws_ok(format('SELECT public.tenant_erase_batch_v1(%L)', other), '55000', 'tenant_erasure_legal_hold', 'future release still blocks');
+  RETURN NEXT is((SELECT ticket_reference FROM public.tenant_support_access_requests WHERE id = request_id), 'T-99', 'held ticket unchanged');
+  UPDATE public.retention_legal_holds SET released_at = now()
+  WHERE relation_name = 'public.tenant_support_access_requests' AND record_id = request_id AND organization_id = other;
   RETURN NEXT ok(public.tenant_erase_batch_v1(other), 'a late batch completes after release');
   RETURN NEXT is((SELECT ARRAY[reason, ticket_reference] FROM public.tenant_support_access_requests WHERE id = request_id),
     ARRAY['Erased', 'Erased'], 'a resumed batch erases support text');
