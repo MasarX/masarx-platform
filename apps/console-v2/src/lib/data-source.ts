@@ -8418,6 +8418,7 @@ export const delete_alert_rule_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdap
 
 export const test_alert_rule_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.test_alert_rule_v1);
 
+export const record_incident_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.record_incident_v1);
 export const acknowledge_ops_alert_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.acknowledge_ops_alert_v1);
 
 export const resolve_ops_alert_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.resolve_ops_alert_v1);

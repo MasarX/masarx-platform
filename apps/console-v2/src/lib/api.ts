@@ -1445,6 +1445,7 @@ export const pause_alert_rule_v1 = (args: Record<string, unknown>) => ds.pause_a
 export const resume_alert_rule_v1 = (args: Record<string, unknown>) => ds.resume_alert_rule_v1(args);
 export const delete_alert_rule_v1 = (args: Record<string, unknown>) => ds.delete_alert_rule_v1(args);
 export const test_alert_rule_v1 = (args: Record<string, unknown>) => ds.test_alert_rule_v1(args);
+export const record_incident_v1 = ds.record_incident_v1;
 export const acknowledge_ops_alert_v1 = (args: Record<string, unknown>) => ds.acknowledge_ops_alert_v1(args);
 export const resolve_ops_alert_v1 = (args: Record<string, unknown>) => ds.resolve_ops_alert_v1(args);
 
@@ -3339,6 +3340,7 @@ export const api = {
   assign_task_v1, open_ops_session_v1,
   // Phase C6 — PLATFORM
   create_alert_rule_v1, update_alert_rule_v1, pause_alert_rule_v1, resume_alert_rule_v1,
+  record_incident_v1,
   delete_alert_rule_v1, test_alert_rule_v1, acknowledge_ops_alert_v1, resolve_ops_alert_v1,
   toggle_feature_flag_v1, engage_kill_switch_v1, release_kill_switch_v1,
   set_rollout_v1, bulk_toggle_feature_flags_v1, create_feature_flag_v1, update_feature_flag_v1,

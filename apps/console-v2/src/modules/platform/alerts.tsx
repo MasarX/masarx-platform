@@ -102,6 +102,7 @@ import {
 } from './alerts-live';
 import { ToolTabPanel, ToolTabs } from './tool-tabs';
 import { AlertOperations } from './alert-operations';
+import { OpenIncident } from './incident-actions';
 
 // ---------- Domain types (UI-shaped) ----------
 //
@@ -856,6 +857,7 @@ export function AlertsModule() {
   const drawer = useDrawer();
   const modal = useModal();
   const [tab, setTab] = useState<'open' | 'rules' | 'history' | 'operations'>('open');
+  const [incidentId, setIncidentId] = useState<string>();
   const [focusedRuleId, setFocusedRuleId] = useState<string | null>(null);
 
   const rulesQuery = useResourceList<AlertRule>('alert_rules');
@@ -1107,19 +1109,26 @@ export function AlertsModule() {
     drawer.open({
       title: <bdi>{row.name}</bdi>,
       body: (
-        <AlertDetail
-          row={row}
-          ruleAction={
-            rule ? (
-              <Button
-                label={t('platformAlerts.live.openRule')}
-                iconName="right"
-                kind="ghost"
-                onClick={() => openRuleDrawer(rule)}
-              />
-            ) : null
-          }
-        />
+        <>
+          <AlertDetail
+            row={row}
+            ruleAction={
+              rule ? (
+                <Button
+                  label={t('platformAlerts.live.openRule')}
+                  iconName="right"
+                  kind="ghost"
+                  onClick={() => openRuleDrawer(rule)}
+                />
+              ) : null
+            }
+          />
+          <OpenIncident alertId={row.id} onOpen={(id) => {
+            setIncidentId(id);
+            setTab('operations');
+            drawer.close();
+          }} />
+        </>
       ),
       footer: row.state === 'resolved' ? undefined : <OpsAlertActions id={row.id} state={row.state} onDone={drawer.close} />,
     });
@@ -1611,7 +1620,7 @@ export function AlertsModule() {
   ];
 
   const throttledCount = ruleDirectory.filter((r) => r.is_throttled).length;
-  const activeQuery = tab === 'open' ? opsAlertsQuery : tab === 'rules' ? rulesQuery : triggersQuery;
+  const activeQuery = tab === 'open' || tab === 'operations' ? opsAlertsQuery : tab === 'rules' ? rulesQuery : triggersQuery;
 
   return (
     <div className="page">
@@ -1685,7 +1694,7 @@ export function AlertsModule() {
             <OpenAlertsTable rows={openAlerts} onOpen={openAlertDrawer} />
           </section>
         ) : tab === 'operations' ? (
-          <AlertOperations />
+          <AlertOperations alerts={opsAlerts} selected={incidentId} onSelect={setIncidentId} />
         ) : tab === 'rules' ? (
           <DataTable<DecoratedRule>
             columns={COLUMNS}

@@ -32,6 +32,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.saas_set_cancellation_v1(boolean,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_set_plan_state_v1(uuid,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.acknowledge_ops_alert_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
+  ('api.record_incident_v1(text,uuid,uuid,uuid,text,text,text,timestamp with time zone)', '{authenticated}', 'tenant alerts.read and alerts.write, scoped incident and source checks', 'postgres'),
   ('api.add_support_tag_v1(jsonb)', '{authenticated}', 'reviewed: Console V2 tag editor via apps/console-v2/src/modules/support/cases.tsx (support.write)', 'unverified'),
   ('api.adjust_api_gateway_rate_limit_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.apply_settlement_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
