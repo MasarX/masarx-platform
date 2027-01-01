@@ -203,6 +203,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const workflowRunId = getString(url.searchParams.get("workflow_run_id") ?? body.workflow_run_id);
   const resource = getString(url.searchParams.get("resource") ?? body.resource);
   const id = getString(url.searchParams.get("id") ?? body.id);
+  if (resource === "platform_export") corsHeaders["cache-control"] = "private, no-store";
   if (workflowRunId && resource === "platform_export") {
     return withCorsJson(400, { error: "Conflicting download resources." }, corsHeaders);
   }
@@ -301,14 +302,11 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const { data, error } = await userClient.rpc("platform_export_download_v1", { p_job_id: jobId });
     const artifact = asRecord(data);
     const bucket = "platform-exports";
-    const key = artifact?.key;
+    const key = `${bucket}/${jobId}/export.json`;
     const deadline = Date.parse(getString(artifact?.expires_at));
-    // Unlike generic downloads there is no client TTL or minimum lifetime.
     const seconds = Math.min(120, Math.floor((deadline - Date.now()) / 1000));
     if (error || artifact?.job_id !== jobId || artifact.bucket !== bucket ||
-        typeof key !== "string" || !key.startsWith(bucket + "/") ||
-        !canonicalStorageKey(key.slice(bucket.length + 1), jobId, { write: true }) ||
-        !Number.isFinite(seconds) || seconds < 1) {
+        artifact.key !== key || !Number.isFinite(seconds) || seconds < 1) {
       return withCorsJson(404, { error: "Platform export is unavailable." }, corsHeaders);
     }
 
@@ -331,7 +329,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
       expires_at: new Date(exp * 1000).toISOString(),
-    }, { ...corsHeaders, "cache-control": "no-store" });
+    }, corsHeaders);
   }
 
   if (resource === "shipment_pod_asset") {

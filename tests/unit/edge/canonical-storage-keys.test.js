@@ -260,7 +260,7 @@ describe('platform export downloads', () => {
   const now = Date.UTC(2026, 11, 30);
   const id = randomUUID();
   const bucket = 'platform-exports';
-  const key = `${bucket}/${id}/archive.jsonl`;
+  const key = `${bucket}/${id}/export.json`;
   const deadline = seconds => new Date(now + seconds * 1000).toISOString();
   const record = { job_id: id, bucket, key, expires_at: deadline(16.5) };
 
@@ -292,6 +292,7 @@ describe('platform export downloads', () => {
         }),
       }),
     );
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
     return { response, signedUrl };
   }
 
@@ -302,7 +303,6 @@ describe('platform export downloads', () => {
       url: signedUrl, expires_at: deadline(ttl),
       correlation_id: expect.any(String), request_id: expect.any(String), trace_id: expect.any(String),
     });
-    expect(response.headers.get('cache-control')).toBe('no-store');
     expect(rpc).toHaveBeenCalledWith('platform_export_download_v1', { p_job_id: id });
     expect(from).toHaveBeenCalledWith(bucket);
     expect(createSignedUrls).toHaveBeenCalledWith([key], ttl);
@@ -314,6 +314,7 @@ describe('platform export downloads', () => {
     ['denied', null],
     ['wrong job', { ...record, job_id: randomUUID() }],
     ['another bucket', { ...record, bucket: 'labels' }],
+    ['another file in the job folder', { ...record, key: `${key}.bak` }],
     ['another job folder', { ...record, key: `${bucket}/${foreignKey}` }],
     ['traversal', { ...record, key: `${bucket}/${id}/../file` }],
     ['encoded traversal', { ...record, key: `${bucket}/${id}/%2e%2e/file` }],

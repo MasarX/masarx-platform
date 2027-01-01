@@ -110,7 +110,8 @@ CREATE TABLE public.platform_export_jobs (
   CONSTRAINT platform_export_jobs_artifact_ck CHECK (
     (artifact_bucket IS NULL AND artifact_key IS NULL AND artifact_expires_at IS NULL)
     OR (artifact_bucket IS NOT NULL AND artifact_bucket = 'platform-exports'
-        AND artifact_key IS NOT NULL AND artifact_expires_at IS NOT NULL)
+        AND artifact_key IS NOT DISTINCT FROM ('platform-exports/' || id::text || '/export.json')
+        AND artifact_expires_at IS NOT NULL)
   ),
   CONSTRAINT platform_export_jobs_artifact_expiry_ck CHECK (artifact_expires_at IS NULL OR artifact_expires_at > created_at)
 );
@@ -325,6 +326,7 @@ BEGIN
   SELECT * INTO v_job FROM public.platform_export_jobs WHERE id = p_job_id AND requested_by = auth.uid() FOR SHARE;
   IF v_job.id IS NULL THEN RAISE EXCEPTION 'export_job_not_found' USING ERRCODE = 'P0002'; END IF;
   IF v_job.status <> 'ready' OR v_job.artifact_expires_at IS NULL OR v_job.artifact_expires_at <= clock_timestamp()
+     OR v_job.artifact_key IS DISTINCT FROM ('platform-exports/' || p_job_id::text || '/export.json')
      OR NOT public.platform_export_scope_open_v1(p_job_id)
      OR NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = v_job.artifact_bucket AND public IS FALSE) THEN
     RAISE EXCEPTION 'export_artifact_unavailable' USING ERRCODE = '22023';

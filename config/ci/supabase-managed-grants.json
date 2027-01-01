@@ -321,7 +321,7 @@
     },
     {
       "file": "supabase/migrations/20261230112802_platform_cross_tenant_export_jobs_v1.sql",
-      "sha256": "ecf7d8e9da72495d914be0a837782a4981b4792c44a7c345654a9e88e731ecc8",
+      "sha256": "9acd8d69ab0950866325eabe17290cb22e2eb03a0fb6470531e1657e9a28a241",
       "reason": "Restrictive policies on storage.objects and storage.buckets deny direct access to platform-exports for anon, authenticated and ui_rpc_executor. No ownership or managed role grants change."
     }
   ]

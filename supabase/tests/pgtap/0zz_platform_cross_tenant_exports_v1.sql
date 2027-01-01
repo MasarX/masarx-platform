@@ -181,14 +181,19 @@ BEGIN
   SET LOCAL ROLE service_role;
   RETURN NEXT throws_like(format(complete_job, artifact || '{"artifact_bucket":"labels"}'::jsonb),
     'signed_artifact_scope_invalid%', 'a different bucket cannot be published');
-  RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('artifact_key', 'platform-exports/' || job || '/rows')),
+  RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('artifact_key', 'platform-exports/' || job || '/export.json')),
     'signed_artifact_scope_invalid%', 'another job cannot supply the artifact');
+  RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('artifact_key', export_key || '.bak')),
+    'signed_artifact_scope_invalid%', 'only export.json can be published inside the job folder');
   RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('artifact_key', export_key || '/../rows')),
     'signed_artifact_scope_invalid%', 'a traversal cannot escape the job folder');
   RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('artifact_expires_at', expiry + interval '1 day')),
     'signed_artifact_invalid%', 'a worker cannot set more than a day of availability');
   RETURN NEXT throws_like(format(complete_job, artifact), 'export_artifact_unavailable%', 'a missing file cannot be published');
   PERFORM set_config('request.method', 'POST', true);
+  IF to_regprocedure('api.platform_export_begin_upload_v1(uuid)') IS NOT NULL THEN
+    RETURN NEXT ok(api.platform_export_begin_upload_v1(redaction_job), 'the worker reserves the upload');
+  END IF;
   INSERT INTO storage.objects (bucket_id, name, owner, owner_id) VALUES ('platform-exports', export_key, staff, staff::text);
   RETURN NEXT throws_ok(format(complete_job, artifact || jsonb_build_object('artifact_expires_at', now() - interval '1 second')),
     '22023', 'signed_artifact_invalid', 'an uploaded but expired artifact cannot be published');
