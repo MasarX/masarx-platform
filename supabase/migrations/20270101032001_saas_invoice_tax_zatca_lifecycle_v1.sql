@@ -14,9 +14,7 @@ BEGIN
 END;
 $prerequisite$;
 
--------------------------------------------------------------------------------
 -- 1) Row-driven tax configuration and lifecycle lookups.
--------------------------------------------------------------------------------
 CREATE TABLE public.saas_tax_jurisdiction_templates (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   code TEXT NOT NULL UNIQUE CHECK (code = lower(btrim(code)) AND code <> ''),
@@ -123,9 +121,7 @@ CROSS JOIN (VALUES
 WHERE ld.category = 'saas_tax_exemption_code'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
--------------------------------------------------------------------------------
 -- 2) Invoice snapshots, tax rows and ZATCA lifecycle state.
--------------------------------------------------------------------------------
 ALTER TABLE public.saas_invoices
   ADD COLUMN IF NOT EXISTS tax_jurisdiction_id UUID REFERENCES public.saas_tax_jurisdictions(id),
   ADD COLUMN IF NOT EXISTS tax_code TEXT,
@@ -210,9 +206,7 @@ CREATE POLICY saas_invoice_tax_rows_internal ON public.saas_invoice_tax_rows
 CREATE POLICY saas_invoice_zatca_events_internal ON public.saas_invoice_zatca_events
   AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
 
--------------------------------------------------------------------------------
 -- 3) Seed tenant rows and preserve existing invoice snapshots.
--------------------------------------------------------------------------------
 INSERT INTO public.saas_tax_jurisdictions
   (organization_id, code, country_code, currency, name_en, name_ar, vat_number_pattern, is_default)
 SELECT o.id, t.code, t.country_code, t.currency, t.name_en, t.name_ar, t.vat_number_pattern, TRUE
@@ -256,9 +250,7 @@ INSERT INTO public.saas_invoice_tax_rows (invoice_id, organization_id, jurisdict
 SELECT i.id, i.organization_id, j.code, i.tax_code, i.tax_treatment, i.tax_rate, i.subtotal, i.tax_amount, i.currency
 FROM public.saas_invoices i JOIN public.saas_tax_jurisdictions j ON j.id = i.tax_jurisdiction_id;
 
--------------------------------------------------------------------------------
 -- 4) Tenant row seeding, validation and authoritative tax resolution.
--------------------------------------------------------------------------------
 CREATE FUNCTION public.saas_tax_ensure_organization_v1(p_organization_id UUID)
 RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE v_template public.saas_tax_jurisdiction_templates%ROWTYPE; v_jurisdiction UUID;
@@ -315,10 +307,12 @@ RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg
   FROM public.saas_tax_jurisdictions j
   JOIN public.saas_tax_rates r ON r.jurisdiction_id = j.id AND r.currency = j.currency
     AND p_at >= r.effective_from AND (r.effective_to IS NULL OR p_at <= r.effective_to)
+  LEFT JOIN public.saas_subscriptions s ON s.organization_id = j.organization_id
+  LEFT JOIN public.saas_plan_versions v ON v.id = s.plan_version_id
   WHERE j.organization_id = p_org AND j.is_default
-    -- An approved FX pair permits the jurisdiction's percentage in the plan
-    -- currency. Prices already use that currency and must not be converted twice.
-    AND (p_currency IS NULL OR j.currency = upper(p_currency) OR public.saas_fx_rate_v1(j.currency, p_currency,
+    -- VAT is a percentage of the plan price. Only use the jurisdiction as
+    -- the FX source before the organization has a subscription.
+    AND (p_currency IS NULL OR public.saas_fx_rate_v1(COALESCE(v.currency, j.currency), p_currency,
       public.resolve_settings('saas_billing_policy', 'global', NULL)) > 0)
     AND p_at >= j.active_from AND (j.active_to IS NULL OR p_at <= j.active_to)
   ORDER BY r.effective_from DESC, r.updated_at DESC, r.id DESC LIMIT 1;
@@ -392,9 +386,7 @@ $function$;
 CREATE TRIGGER saas_invoice_tax_row_guard BEFORE INSERT OR UPDATE ON public.saas_invoice_tax_rows
 FOR EACH ROW EXECUTE FUNCTION public.saas_invoice_tax_row_guard_v1();
 
--------------------------------------------------------------------------------
 -- 5) Replace issuance and quote paths with row-driven tax resolution.
--------------------------------------------------------------------------------
 CREATE FUNCTION public.saas_issue_invoice_tax_v1(
   p_org UUID, p_plan_version UUID, p_line_kind TEXT, p_amount NUMERIC, p_start TIMESTAMPTZ, p_end TIMESTAMPTZ,
   p_now TIMESTAMPTZ, p_treatment TEXT DEFAULT 'standard', p_exemption_code TEXT DEFAULT NULL,
@@ -593,9 +585,7 @@ EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range OR inva
 END;
 $function$;
 
--------------------------------------------------------------------------------
 -- 6) Idempotent ZATCA transitions and safe readback.
--------------------------------------------------------------------------------
 CREATE FUNCTION public.saas_invoice_zatca_transition_v1(
   p_invoice_id UUID, p_action TEXT, p_uuid UUID DEFAULT NULL, p_qr_code TEXT DEFAULT NULL,
   p_xml TEXT DEFAULT NULL, p_reason_code TEXT DEFAULT NULL, p_operation_key TEXT DEFAULT NULL
@@ -775,9 +765,7 @@ BEGIN
 END;
 $function$;
 
--------------------------------------------------------------------------------
 -- 7) Profile VAT validation, contracts and grants.
--------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION api.saas_save_billing_profile_v1(p_profile JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE v_org UUID := public.current_user_org_id(); v_vat TEXT := NULLIF(left(btrim(p_profile->>'vat_number'), 50), ''); v_currency TEXT; v_jurisdiction UUID;

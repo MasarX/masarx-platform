@@ -89,10 +89,10 @@
   },
   {
     "file": "20270101032001_saas_invoice_tax_zatca_lifecycle_v1.sql",
-    "sha256": "d5e089f48dc04499370ac99e04efab67c9ccfd6118e45e894ca1685496f0341e",
+    "sha256": "f8404007eabc2a79f9ddffa0b8d015d951f032b6a03d20fa1c9be93a6e639b79",
     "issue": 3000,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:27:04Z",
+    "approvedAt": "2027-01-01T04:25:41Z",
     "reason": "Adds tenant VAT and ZATCA snapshots after #3059, backfills legacy tax lines from recorded amounts, and preserves invoice identity, paging, FX policy and renewal receipts. No existing invoice or payment is removed."
   },
   {

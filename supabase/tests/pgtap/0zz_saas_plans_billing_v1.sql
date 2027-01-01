@@ -297,9 +297,29 @@ SELECT ok(api.saas_change_plan_v1(pg_temp.uid(72), 'month', 1) @>
 SELECT ok(api.saas_invoices_json_v1() #> '{rows,0}' @>
   '{"currency":"USD","total":25.20,"taxes":[{"currency":"USD","tax_amount":2.70}]}'::jsonb,
   'the issued invoice and tax line agree with the FX quote');
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1('{"fx_policy":{"rates":{}}}', true) $$,
+  'platform withdraws the SAR to USD rate');
+SELECT pg_temp.act_as(pg_temp.uid(11));
+SELECT throws_ok($$ SELECT api.saas_change_plan_v1(pg_temp.uid(72), 'month',
+  (api.saas_billing_overview_v1() #>> '{subscription,version}')::integer) $$,
+  '22023', 'saas_fx_currency_mismatch', 'A cannot switch to USD after the rate is withdrawn');
 RESET ROLE;
 SELECT is((public.saas_tax_configuration_v1(pg_temp.uid(1), 'SAR')->>'rate')::numeric, 0.15,
   'changing B’s rate leaves A’s jurisdiction intact');
+SELECT is(public.saas_tax_configuration_v1(pg_temp.uid(2), 'SAR'), NULL::jsonb,
+  'the jurisdiction currency cannot authorize an unapproved switch back to SAR');
+CREATE TEMP TABLE bill08_due AS
+SELECT current_period_end AS due FROM saas_subscriptions WHERE organization_id = pg_temp.uid(2);
+SELECT public.saas_billing_run_v1(due) FROM bill08_due;
+SELECT is((SELECT status FROM saas_billing_run_receipts WHERE organization_id = pg_temp.uid(2)
+  AND subscription_period_end = (SELECT due FROM bill08_due) AND attempt_count = 1), 'succeeded',
+  'the existing USD subscription renews on its first attempt without an FX rate');
+SELECT is((SELECT count(*) FROM saas_invoices i JOIN saas_invoice_tax_rows t ON t.invoice_id = i.id
+  WHERE i.organization_id = pg_temp.uid(2) AND i.period_start = (SELECT due FROM bill08_due)
+    AND i.plan_version_id = pg_temp.uid(72) AND i.currency = 'USD' AND i.total = 112
+    AND t.currency = 'USD' AND t.taxable_amount = 100 AND t.rate = 0.12 AND t.tax_amount = 12),
+  1::bigint, 'the USD renewal records one full-price invoice and its 12% VAT line');
 
 SELECT * FROM finish();
 ROLLBACK;
