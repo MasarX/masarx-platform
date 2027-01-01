@@ -9,6 +9,9 @@ const {
   withFixtureAdminContext,
 } = require('./helpers/tenant-utils');
 
+const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
+const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures');
+
 const describeIfDb = DATABASE_URL ? describe : describe.skip;
 
 async function expectDenied(client, sql, params, code = '42501') {
@@ -36,6 +39,100 @@ describeIfDb('identity contract runtime', () => {
 
   afterAll(async () => {
     await pool.end();
+  });
+
+  // Only release the first writer once PostgreSQL confirms the actual dependency.
+  async function commitWhileBlocked(holder, waiter, write) {
+    const pending = Promise.allSettled([write]);
+    const deadline = performance.now() + 5000;
+    while (performance.now() < deadline) {
+      const { rows: [lock] } = await holder.query(
+        'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked', [waiter.processID],
+      );
+      if (lock.blocked) {
+        await holder.query('COMMIT');
+        const [outcome] = await pending;
+        expect(outcome.status).toBe('rejected');
+        return outcome.reason;
+      }
+    }
+    throw new Error('The hierarchy writers did not serialize on the endpoint');
+  }
+
+  async function withHierarchy(run) {
+    assertLoopbackOnly({ DATABASE_URL }, 'hierarchy concurrency fixture');
+    const first = await pool.connect();
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    try {
+      await client.query("SET LOCAL statement_timeout = '8s'");
+      const { slug } = getIntegrationFixtureProfile().organizations.alpha;
+      const fixture = await first.query(
+        `INSERT INTO public.hierarchy_nodes (id, organization_id, node_type, node_key, label_en, label_ar)
+         SELECT n.id, o.id, n.kind, n.id::text, 'Test', 'اختبار'
+         FROM unnest($1::uuid[], ARRAY['region', 'branch', 'hub']) AS n(id, kind)
+         CROSS JOIN public.organizations o WHERE o.slug = $2 RETURNING organization_id`,
+        [ids, slug],
+      );
+      expect(fixture.rowCount).toBe(3);
+      await run(first, client, ids, fixture.rows[0].organization_id);
+    } finally {
+      try {
+        await first.query('ROLLBACK');
+        await client.query('ROLLBACK');
+        await first.query('DELETE FROM public.hierarchy_nodes WHERE id = ANY($1::uuid[])', [ids]);
+      } finally {
+        first.release();
+      }
+    }
+  }
+
+  test.each(['read committed', 'repeatable read'])('a newly attached child cannot move across tenants at %s', async (isolation) => {
+    await withHierarchy(async (first, second, [parent, child], org) => {
+      if (isolation === 'repeatable read') await second.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const otherOrg = await createOrganization(second, 'Other tenant');
+      await first.query('BEGIN');
+      await first.query('INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id) VALUES ($1, $2)', [parent, child]);
+      const failure = await commitWhileBlocked(first, second, second.query(
+        'UPDATE public.hierarchy_nodes SET organization_id = $1 WHERE id = $2', [otherOrg.id, child],
+      ));
+      // At repeatable read the trigger cannot see the new edge. The FK must catch it.
+      if (failure.code === '23503') {
+        expect(failure.constraint).toBe('hierarchy_edges_child_fk');
+      } else if (isolation === 'repeatable read') {
+        expect(failure.code).toBe('40001');
+      } else {
+        expect(failure).toMatchObject({ code: '23514', message: 'detach hierarchy node before changing organization or type' });
+      }
+      const { rows } = await first.query(
+        `SELECT n.organization_id FROM public.hierarchy_edges e JOIN public.hierarchy_nodes n ON n.id = e.child_node_id
+         WHERE e.parent_node_id = $1 AND e.child_node_id = $2`, [parent, child],
+      );
+      expect(rows).toEqual([{ organization_id: org }]);
+    });
+  });
+
+  test('reparenting validates the committed parent type and still permits healthy edits', async () => {
+    await withHierarchy(async (first, second, [parent, child, candidate]) => {
+      const { rows: [edge] } = await first.query(
+        'INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id) VALUES ($1, $2) RETURNING id', [parent, child],
+      );
+      const reparent = 'UPDATE public.hierarchy_edges SET parent_node_id = $1 WHERE id = $2 RETURNING parent_node_id';
+      await first.query('BEGIN');
+      await first.query("UPDATE public.hierarchy_nodes SET node_type = 'team' WHERE id = $1", [candidate]);
+      const failure = await commitWhileBlocked(first, second, second.query(reparent, [candidate, edge.id]));
+      expect(failure).toMatchObject({ code: '23514', message: 'invalid hierarchy parent-child types: team -> branch' });
+      const { rows } = await first.query('SELECT parent_node_id FROM public.hierarchy_edges WHERE id = $1', [edge.id]);
+      expect(rows).toEqual([{ parent_node_id: parent }]);
+
+      await first.query("UPDATE public.hierarchy_nodes SET node_type = 'hub' WHERE id = $1", [candidate]);
+      expect((await first.query(reparent, [candidate, edge.id])).rows).toEqual([{ parent_node_id: candidate }]);
+      const edit = await first.query("UPDATE public.hierarchy_nodes SET label_en = 'Updated' WHERE id = $1 RETURNING label_en", [child]);
+      expect(edit.rows).toEqual([{ label_en: 'Updated' }]);
+      const path = await first.query(
+        'SELECT ancestor_node_id FROM public.hierarchy_closure WHERE descendant_node_id = $1 AND depth = 1', [child],
+      );
+      expect(path.rows).toEqual([{ ancestor_node_id: candidate }]);
+    });
   });
 
   test('shared resolver handles JSON-array fallbacks and rejects non-string entries', async () => {

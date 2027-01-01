@@ -1,7 +1,7 @@
 -- ACC-01 part 1: multi-organization membership and hierarchy security contract.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(41);
+SELECT plan(43);
 
 SELECT ok(to_regclass('public.organization_memberships') IS NOT NULL, 'organization memberships table exists');
 SELECT ok(to_regclass('public.hierarchy_nodes') IS NOT NULL, 'hierarchy nodes table exists');
@@ -77,6 +77,11 @@ SELECT ok((SELECT count(*) FROM public.hierarchy_closure c JOIN public.hierarchy
 SELECT is((SELECT count(*) FROM public.hierarchy_edges
            WHERE parent_node_id = (SELECT id FROM public.hierarchy_nodes WHERE node_type = 'platform')
              AND child_node_id = '8a7b1c0d-3011-4311-8311-300000000011'), 1::bigint, 'platform to B edge exists');
+SELECT ok((SELECT e.parent_scope = p.edge_scope AND e.child_scope = c.edge_scope
+           FROM public.hierarchy_edges e JOIN public.hierarchy_nodes p ON p.id = e.parent_node_id
+           JOIN public.hierarchy_nodes c ON c.id = e.child_node_id
+           WHERE p.node_type = 'platform' AND c.id = '8a7b1c0d-3011-4311-8311-300000000011'),
+          'platform links have two non-null scope keys even though the root has no tenant');
 SELECT is((SELECT count(*) FROM public.hierarchy_closure
            WHERE ancestor_node_id = (SELECT id FROM public.hierarchy_nodes WHERE node_type = 'platform')
              AND descendant_node_id IN ('8a7b1c0d-3011-4311-8311-300000000011', '8a7b1c0d-3006-4306-8306-300000000006')),
@@ -93,6 +98,15 @@ SELECT throws_ok(
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', jsonb_build_object('sub', '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'role', 'authenticated')::text, true);
+WITH edited AS (
+  UPDATE public.hierarchy_edges SET parent_scope = 'forged', child_scope = 'forged', metadata = '{"verified":true}'
+  WHERE parent_node_id = '8a7b1c0d-3001-4301-8301-300000000001' AND child_node_id = '8a7b1c0d-3003-4303-8303-300000000003'
+  RETURNING *
+)
+SELECT ok((SELECT e.parent_scope = p.edge_scope AND e.child_scope = c.edge_scope AND e.metadata = '{"verified":true}'::jsonb
+           FROM edited e JOIN public.hierarchy_nodes p ON p.id = e.parent_node_id
+           JOIN public.hierarchy_nodes c ON c.id = e.child_node_id),
+          'an owner can edit an edge but cannot supply either scope key');
 SELECT ok(public.is_in_scope_v1((SELECT id FROM public.hierarchy_nodes WHERE node_key = 'acc01-branch-a'), '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'user A is in branch A scope');
 SELECT ok(NOT public.is_in_scope_v1('8a7b1c0d-3004-4304-8304-300000000004', '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'user A is outside branch B scope');
 SELECT is((SELECT count(*) FROM public.hierarchy_edges
