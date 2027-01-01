@@ -158,22 +158,26 @@ describe('public API catalog', () => {
   const inline = { ...probe, ...row };
 
   test('resolves inline healthz alongside split entries without publishing private routes', () => {
-    fs.mkdirSync(path.join(functionsRoot, probe.name));
-    fs.writeFileSync(path.join(functionsRoot, probe.name, 'index.ts'), 'if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) return;');
+    const browser = { ...probe, name: 'fixture-browser' };
+    const split = { name: browser.name, surface: 'browser-only', route: { ...route, path: `/functions/v1/${browser.name}` } };
+    const registry = { functions: [browser, inline], public_api_catalog: [split] };
+    for (const { name } of registry.functions) {
+      fs.mkdirSync(path.join(functionsRoot, name));
+      fs.writeFileSync(path.join(functionsRoot, name, 'index.ts'), 'if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) return;');
+    }
     expect(source.checkSourceAgainstRegistry({ functions: [inline] }, { functionsRoot })).toEqual([]);
     expect(source.checkSourceAgainstRegistry({ functions: [probe], public_api_catalog: [row] }, { functionsRoot })).toEqual([]);
+    expect(source.checkSourceAgainstRegistry(registry, { functionsRoot })).toEqual([]);
     const file = path.join(functionsRoot, 'registry.json');
-    const registry = catalog.readJson(edge.DEFAULT_REGISTRY_PATH);
-    registry.functions.push(inline);
     fs.writeFileSync(file, JSON.stringify(registry));
     const entries = catalog.loadRegistry(file);
-    expect(entries.at(-1)).toEqual(inline);
-    expect(edge.loadRegistry(file, { strict: true, includeCatalogMetadata: true }).at(-1)).toEqual({
-      name: probe.name, enabled: true, authMode: probe.auth_mode, surface: row.surface, route,
-    });
-    const { audit, ...published } = catalog.buildArtifacts(entries, spec);
-    expect(JSON.parse(audit).entries.at(-1)).toMatchObject({ edge_function: probe.name, methods: route.methods, published: false });
-    expect(JSON.stringify(published)).not.toMatch(/healthz|label-designer-assets/);
+    expect(entries).toEqual([{ ...browser, ...split }, inline]);
+    const deployed = edge.loadRegistry(file, { strict: true, includeCatalogMetadata: true });
+    expect(deployed).toEqual([split, row].map(entry => ({ ...entry, enabled: true, authMode: probe.auth_mode })));
+    const { audit, ...published } = catalog.buildArtifacts(entries, { info: {}, paths: {}, components: { schemas: {}, securitySchemes: {} } });
+    const privateRoute = (edge_function, surface) => ({ edge_function, surface, methods: ['GET', 'HEAD', 'OPTIONS'], published: false });
+    expect(JSON.parse(audit).entries).toMatchObject([privateRoute(browser.name, 'browser-only'), privateRoute(probe.name, 'internal')]);
+    expect(JSON.stringify(published)).not.toMatch(/healthz|fixture-browser/);
     expect(catalog.buildSurfaceDoc([{ ...inline, enabled: false, surface: 'public' }])).not.toContain(route.path);
     expect(catalog.buildSurfaceDoc([{ ...inline, surface: 'public', route: { ...route, published: false } }])).not.toContain(route.path);
   });
