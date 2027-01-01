@@ -25,6 +25,8 @@ SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1
 SELECT ok(NOT has_table_privilege(role_name, 'public.tenant_export_registry_v1', 'SELECT,INSERT,UPDATE,DELETE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_rows_v1(uuid,text,uuid,integer)', 'EXECUTE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_manifest_v1(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege(role_name, 'public.tenant_export_slice_v1(uuid,text,text,integer,boolean)', 'EXECUTE')
+  AND NOT has_function_privilege(role_name, 'public.tenant_export_result_v1(uuid,text,text,integer,boolean,text)', 'EXECUTE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_checksum_v1()', 'EXECUTE'),
   role_name || ' has no direct registry or helper access')
 FROM unnest(ARRAY['anon','authenticated','service_role']) role_name;
@@ -143,6 +145,23 @@ INSERT INTO storage.objects (bucket_id, name)
 SELECT 'fieldops-evidence', id || '/pod/export.jpg' FROM export_orgs;
 INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key)
 SELECT peer, 'fieldops-evidence', id || '/pod/export.jpg' FROM export_orgs;
+CREATE TEMP TABLE export_shared AS SELECT 'shared-' || gen_random_uuid() || '.csv' name;
+INSERT INTO storage.objects (bucket_id, name) SELECT 'tabular-imports', name FROM export_shared;
+INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key)
+SELECT id, 'tabular-imports', name FROM export_orgs CROSS JOIN export_shared;
+
+CREATE TEMP TABLE export_related AS SELECT id org, gen_random_uuid() profile, gen_random_uuid() verification,
+  gen_random_uuid() capability, gen_random_uuid() revision FROM export_orgs;
+INSERT INTO public.mapping_config_revisions (id, mapping_config_id, revision, promoted_to_version, after_value)
+SELECT a.revision, e.mapping_id, 1, 2, jsonb_build_object('files', jsonb_build_array(
+  jsonb_build_object('signed_url', 'synthetic', 'download', 'https://example.test/file?X-Amz-Signature=' || gen_random_uuid(),
+    'signedUrl', 'synthetic', 'keep', 7))) FROM export_related a JOIN export_provider_rows e ON e.organization_id = a.org;
+INSERT INTO public.marketplace_participant_profiles (id, organization_id, participant_type_key, display_name)
+SELECT profile, org, 'provider_tenant', 'Export Provider' FROM export_related;
+INSERT INTO public.marketplace_verification_records (id, participant_profile_id, document_type_key)
+SELECT verification, profile, 'licence' FROM export_related;
+INSERT INTO public.marketplace_participant_capabilities (id, participant_profile_id, capability_key)
+SELECT capability, profile, 'delivery' FROM export_related;
 SET LOCAL session_replication_role = origin;
 
 -- Exact membership for each tenant, including denial to BOTH parties on conflicting run ownership.
@@ -167,6 +186,17 @@ FROM export_calls c CROSS JOIN export_orgs o CROSS JOIN LATERAL (VALUES
 SELECT is_empty($$SELECT id FROM export_results WHERE dataset_key = 'outbound_calls'
   AND row_data ?| ARRAY['headers','response_headers','url']$$, 'calls omit raw headers and potentially signed URLs');
 
+SELECT is_empty($$SELECT id FROM export_results WHERE dataset_key = 'storage_objects'
+  AND row_data->>'name' = (SELECT name FROM export_shared)$$, 'neither tenant can export a shared unprefixed key');
+SELECT is(EXISTS (SELECT FROM export_results r WHERE r.org = o.id AND r.dataset_key = f.dataset AND r.id = f.id),
+  a.org = o.id, f.dataset || ' follows its tenant-owned parent')
+FROM export_related a CROSS JOIN export_orgs o CROSS JOIN LATERAL (VALUES
+  ('mapping_config_revisions', a.revision), ('marketplace_verification_records', a.verification),
+  ('marketplace_participant_capabilities', a.capability)
+) f(dataset, id);
+SELECT is(r.row_data #> '{after_value,files,0}', '{"signed_url":"[REDACTED]","signedUrl":"[REDACTED]","download":"[REDACTED]","keep":7}'::jsonb,
+  'signed URLs are scrubbed by key and by value inside arrays') FROM export_related a
+LEFT JOIN export_results r ON r.org = a.org AND r.dataset_key = 'mapping_config_revisions' AND r.id = a.revision;
 SELECT is((SELECT array_agg(r.row_data->>'name') FROM export_results r WHERE r.org = o.id AND r.dataset_key = 'storage_objects'),
   ARRAY[o.id || '/pod/export.jpg'], 'a foreign artifact reference cannot claim the tenant folder') FROM export_orgs o;
 SELECT is((SELECT array_agg(r.id) FROM export_results r WHERE r.org = o.id AND r.dataset_key = 'organization'),

@@ -430,7 +430,7 @@ export function tenant_export_page_v1(
   after: string | null,
   limit: number,
 ): Promise<ExportPage> {
-  return callOrSeed('tenant_export_page_v1', { p_dataset: dataset, p_after: after, p_limit: limit }, () => {
+  return callOrSeed('tenant_export_page_v2', { p_dataset: dataset, p_after: after, p_limit: limit }, () => {
     const rows = seedDataset(dataset);
     const start = after ? rows.findIndex((row) => row.id === after) + 1 : 0;
     const page = rows.slice(start, start + limit);

@@ -10,6 +10,7 @@ CREATE TABLE public.tenant_export_registry_v1 (
   source_schema text NOT NULL DEFAULT 'public',
   source_table text NOT NULL,
   id_column text NOT NULL DEFAULT 'id',
+  key_columns text[] NOT NULL DEFAULT ARRAY['id'],
   scope_mode text NOT NULL CHECK (scope_mode IN ('direct', 'relation', 'scope', 'workflow', 'outbound', 'request_org', 'storage_path')),
   tenant_column text,
   relation_table text,
@@ -51,6 +52,11 @@ VALUES
   ('organization', 'organizations', 'id', 'direct', 'id', NULL, NULL, 'public', 10),
   ('senders', 'senders', 'id', 'relation', NULL, 'clients', 'client_id', 'public', 40),
   ('mapping_configs', 'mapping_configs', 'id', 'scope', NULL, NULL, NULL, 'public', 165),
+  ('mapping_config_revisions', 'mapping_config_revisions', 'id', 'relation', NULL, 'mapping_configs', 'mapping_config_id', 'public', 166),
+  ('marketplace_verification_records', 'marketplace_verification_records', 'id', 'relation', NULL, 'marketplace_participant_profiles', 'participant_profile_id', 'public', 361),
+  ('marketplace_participant_capabilities', 'marketplace_participant_capabilities', 'id', 'relation', NULL, 'marketplace_participant_profiles', 'participant_profile_id', 'public', 362),
+  ('marketplace_participant_memberships', 'marketplace_participant_memberships', 'id', 'relation', NULL, 'marketplace_participant_profiles', 'participant_profile_id', 'public', 363),
+  ('marketplace_availability_windows', 'marketplace_availability_windows', 'id', 'relation', NULL, 'marketplace_participant_profiles', 'participant_profile_id', 'public', 364),
   ('provider_auth_configs', 'provider_auth_configs', 'id', 'relation', NULL, 'providers', 'provider_id', 'public', 170),
   ('operation_templates', 'operation_templates', 'id', 'relation', NULL, 'providers', 'provider_id', 'public', 175),
   ('rate_limits', 'rate_limits', 'id', 'relation', NULL, 'providers', 'provider_id', 'public', 176),
@@ -87,6 +93,13 @@ UPDATE public.tenant_export_registry_v1
 SET transform = 'storage', redacted_columns = ARRAY['owner', 'owner_id']::text[]
 WHERE dataset_key = 'storage_objects';
 
+-- The UUID alone need not be unique on partitioned tables. Preserve index order for the remaining key.
+UPDATE public.tenant_export_registry_v1 r SET key_columns = ARRAY[r.id_column] || ARRAY(
+  SELECT a.attname::text FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(num, pos)
+  JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
+  WHERE i.indrelid = format('%I.%I', r.source_schema, r.source_table)::regclass AND i.indisprimary
+    AND k.pos <= i.indnkeyatts AND a.attname <> r.id_column ORDER BY k.pos);
+
 -- Config and audit rows may carry secrets in JSONB. Redact whole credential-bearing columns
 -- by name, while retaining integration, webhook, workflow and audit metadata.
 UPDATE public.tenant_export_registry_v1 r
@@ -94,7 +107,7 @@ SET redacted_columns = (
   SELECT COALESCE(array_agg(c.column_name ORDER BY c.ordinal_position), '{}'::text[])
   FROM information_schema.columns c
   WHERE c.table_schema = r.source_schema AND c.table_name = r.source_table
-    AND c.column_name ~* '(secret|token|password|credential|private_key|access_key|api_key|hmac|authorization)'
+    AND c.column_name ~* '(secret|token|password|credential|private_key|access_key|api_key|hmac|authorization|code_hash|signed_url|signed_link)'
 )
 WHERE r.source_schema = 'public';
 
@@ -115,7 +128,9 @@ DECLARE
   v_key text;
   v_item jsonb;
 BEGIN
-  IF p_value IS NULL OR jsonb_typeof(p_value) IN ('null', 'boolean', 'number', 'string') THEN
+  IF jsonb_typeof(p_value) = 'string' AND (p_value #>> '{}') ~* '([?&](token|sig(nature)?|x-(amz|goog)-signature|access_token|api_key)=|/object/sign/)' THEN
+    RETURN to_jsonb('[REDACTED]'::text);
+  ELSIF p_value IS NULL OR jsonb_typeof(p_value) IN ('null', 'boolean', 'number', 'string') THEN
     RETURN p_value;
   ELSIF jsonb_typeof(p_value) = 'array' THEN
     SELECT COALESCE(jsonb_agg(public.tenant_export_redact_jsonb_v1(value) ORDER BY ordinality), '[]'::jsonb)
@@ -126,7 +141,7 @@ BEGIN
   FOR v_key, v_item IN SELECT key, value FROM jsonb_each(p_value) LOOP
     v_result := v_result || jsonb_build_object(
       v_key,
-      CASE WHEN regexp_replace(lower(v_key), '[^a-z0-9]', '', 'g') ~ '(secret|token|password|credential|privatekey|accesskey|apikey|hmac|authorization|cookie|otp|signingkey|sessionkey|vaultid)'
+      CASE WHEN regexp_replace(lower(v_key), '[^a-z0-9]', '', 'g') ~ '(secret|token|password|credential|privatekey|accesskey|apikey|hmac|authorization|cookie|otp|signingkey|sessionkey|vaultid|codehash|signedurl|signedlink)'
         THEN to_jsonb('[REDACTED]'::text) ELSE public.tenant_export_redact_jsonb_v1(v_item) END);
   END LOOP;
   RETURN v_result;
@@ -182,11 +197,16 @@ BEGIN
           (SELECT a.id::text FROM public.alert_triggers a WHERE a.organization_id = $1))
         AND (%1$I.shipment_id IS NULL OR (%1$I.shipment_id IN (SELECT s.id FROM public.shipments s WHERE s.organization_id = $1)
           AND NOT EXISTS (SELECT 1 FROM public.shipments x WHERE x.id = %1$I.shipment_id AND x.organization_id <> $1)))
-        AND COALESCE((
-          SELECT (%2$s) IS TRUE FROM public.workflow_run_steps st JOIN public.workflow_runs r ON r.id = st.workflow_run_id
-          WHERE st.id = %1$I.workflow_run_step_id
-        ), NULLIF(%1$I.context->>'organization_id', '') IS NOT NULL OR NULLIF(%1$I.context#>>'{payload,organization_id}', '') IS NOT NULL
-          OR %1$I.context->>'alert_trigger_id' IS NOT NULL OR %1$I.shipment_id IS NOT NULL)
+        AND EXISTS (
+          SELECT 1 FROM public.workflow_run_steps st JOIN public.workflow_runs r ON r.id = st.workflow_run_id
+          WHERE st.id = %1$I.workflow_run_step_id AND (%2$s OR (
+            -- A legacy bridge can lack ownership. Only a concrete call owner can fill the gap.
+            (NULLIF(%1$I.context->>'organization_id', '') IS NOT NULL OR NULLIF(%1$I.context#>>'{payload,organization_id}', '') IS NOT NULL
+              OR %1$I.context->>'alert_trigger_id' IS NOT NULL OR %1$I.shipment_id IS NOT NULL)
+            AND COALESCE(NULLIF(r.context->>'organization_id', ''), NULLIF(r.context#>>'{payload,organization_id}', ''),
+              NULLIF(r.context->>'client_id', ''), NULLIF(r.context#>>'{label_print,organization_id}', '')) IS NULL
+            AND EXISTS (SELECT FROM public.workflow_templates g WHERE g.id = r.workflow_template_id
+              AND g.scope_type = 'global' AND g.scope_id IS NULL))))
       )$sql$, CASE WHEN p_entry.source_table = 'outbound_calls' THEN p_alias ELSE 'o' END, v_run);
       IF p_entry.source_table = 'outbound_calls' THEN RETURN v_call; END IF;
       RETURN format('EXISTS (SELECT 1 FROM public.outbound_calls o WHERE o.id = %I.outbound_call_id AND %s)', p_alias, v_call);
@@ -225,8 +245,10 @@ BEGIN
             AND COALESCE(mpr.approved_organization_id, mpr.requested_organization_id) = $1)
         WHEN %1$I.name LIKE ''bundles/%%'' THEN %1$I.name LIKE ''bundles/'' || $1::text || ''/%%''
         WHEN pg_input_is_valid(split_part(%1$I.name, ''/'', 1), ''uuid'') THEN %1$I.name LIKE $1::text || ''/%%''
-        ELSE EXISTS (SELECT 1 FROM public.artifacts a
-          WHERE a.organization_id = $1 AND a.storage_bucket = %1$I.bucket_id AND a.storage_key = %1$I.name)
+        ELSE (%1$I.bucket_id, %1$I.name) IN (
+          SELECT a.storage_bucket, a.storage_key FROM public.artifacts a WHERE a.organization_id = $1
+            AND NOT EXISTS (SELECT FROM public.artifacts b WHERE b.storage_bucket = a.storage_bucket
+              AND b.storage_key = a.storage_key AND b.organization_id IS DISTINCT FROM $1))
         END', p_alias);
   END CASE;
   RAISE EXCEPTION 'tenant_export_scope_mode_unknown' USING ERRCODE = '22023';
@@ -235,14 +257,19 @@ $function$;
 REVOKE ALL ON FUNCTION public.tenant_export_scope_sql_v1(public.tenant_export_registry_v1, text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_export_scope_sql_v1(public.tenant_export_registry_v1, text) TO postgres;
 
-CREATE OR REPLACE FUNCTION public.tenant_export_rows_v1(p_organization_id uuid, p_dataset text, p_after uuid, p_limit integer)
-RETURNS TABLE (id uuid, row_data jsonb) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+CREATE FUNCTION public.tenant_export_slice_v1(p_organization_id uuid, p_dataset text, p_after text, p_limit integer, p_legacy boolean)
+RETURNS TABLE (id uuid, row_data jsonb, row_cursor text) LANGUAGE plpgsql STABLE
+SET search_path TO public, extensions, pg_temp SET timezone TO 'UTC'
 AS $function$
 DECLARE
   v_entry public.tenant_export_registry_v1;
   v_limit integer := LEAST(GREATEST(COALESCE(p_limit, 500), 1), 1000);
   v_expr text;
   v_sql text;
+  v_key jsonb;
+  v_cols text;
+  v_after_cols text;
+  v_cursor text;
 BEGIN
   IF p_organization_id IS NULL THEN
     RAISE EXCEPTION 'tenant_export_organization_required' USING ERRCODE = '22023';
@@ -257,11 +284,43 @@ BEGIN
   ELSE
     v_expr := 'public.tenant_export_redact_jsonb_v1(to_jsonb(t) - $4::text[])';
   END IF;
-  v_sql := format('SELECT t.%1$I, %2$s FROM %3$I.%4$I t WHERE ($2 IS NULL OR t.%1$I > $2) AND (%5$s) ORDER BY t.%1$I LIMIT $3',
-    v_entry.id_column, v_expr, v_entry.source_schema, v_entry.source_table,
-    public.tenant_export_scope_sql_v1(v_entry, 't'));
-  RETURN QUERY EXECUTE v_sql USING p_organization_id, p_after, v_limit, v_entry.redacted_columns;
+  SELECT string_agg(format('t.%I', k), ', ' ORDER BY n), string_agg(format('c.%I', k), ', ' ORDER BY n),
+    'jsonb_build_object(' || string_agg(format('%L, t.%I', k, k), ', ' ORDER BY n) || ')::text'
+    INTO v_cols, v_after_cols, v_cursor FROM unnest(v_entry.key_columns) WITH ORDINALITY a(k,n);
+  IF v_entry.key_columns && v_entry.redacted_columns THEN
+    RAISE EXCEPTION 'export_key_not_safe' USING ERRCODE = '22023';
+  END IF;
+  IF p_legacy OR cardinality(v_entry.key_columns) = 1 THEN
+    v_cursor := 't.id::text';
+    IF p_after IS NOT NULL THEN v_key := jsonb_build_object('id', p_after::uuid); END IF;
+  ELSIF p_after IS NOT NULL THEN
+    v_key := p_after::jsonb;
+    IF jsonb_typeof(v_key) <> 'object' OR v_key - v_entry.key_columns <> '{}'::jsonb
+       OR NOT (jsonb_strip_nulls(v_key) ?& v_entry.key_columns) THEN
+      RAISE EXCEPTION 'export_cursor_invalid' USING ERRCODE = '22023';
+    END IF;
+  END IF;
+  -- Compare native primary-key types. UUID-only clients must finish the whole boundary group.
+  v_sql := format($sql$
+    SELECT t.id, %1$s, %2$s FROM (SELECT * FROM (
+      SELECT t.* FROM %3$I.%4$I t CROSS JOIN jsonb_populate_record(NULL::%3$I.%4$I, COALESCE($2, '{}'::jsonb)) c
+      WHERE ($2 IS NULL OR %5$s) AND (%6$s)
+      ORDER BY %7$s FETCH FIRST $3 ROWS WITH TIES
+    ) page LIMIT 1001) t ORDER BY %8$s$sql$,
+    v_expr, v_cursor, v_entry.source_schema, v_entry.source_table,
+    CASE WHEN p_legacy THEN 't.id > c.id' ELSE format('ROW(%s) > ROW(%s)', v_cols, v_after_cols) END,
+    public.tenant_export_scope_sql_v1(v_entry, 't'), CASE WHEN p_legacy THEN 't.id' ELSE v_cols END, v_cols);
+  RETURN QUERY EXECUTE v_sql USING p_organization_id, v_key, v_limit, v_entry.redacted_columns;
+  GET DIAGNOSTICS v_limit = ROW_COUNT;
+  IF v_limit > 1000 THEN RAISE EXCEPTION 'export_full_cursor_required' USING ERRCODE = '22023'; END IF;
 END;
+$function$;
+REVOKE ALL ON FUNCTION public.tenant_export_slice_v1(uuid, text, text, integer, boolean) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.tenant_export_rows_v1(p_organization_id uuid, p_dataset text, p_after uuid, p_limit integer)
+RETURNS TABLE (id uuid, row_data jsonb) LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+  SELECT r.id, r.row_data FROM public.tenant_export_slice_v1(p_organization_id, p_dataset, p_after::text, p_limit, true) r;
 $function$;
 REVOKE ALL ON FUNCTION public.tenant_export_rows_v1(uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_export_rows_v1(uuid, text, uuid, integer) TO postgres;
@@ -305,38 +364,55 @@ $function$;
 REVOKE ALL ON FUNCTION public.tenant_export_manifest_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_export_manifest_v1(uuid) TO postgres;
 
-CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+CREATE FUNCTION public.tenant_export_result_v1(v_org uuid, p_dataset text, p_after text, p_limit integer, p_legacy boolean, p_action text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_org uuid := public.assert_own_tenant_v1('organizations.write');
   v_limit integer := LEAST(GREATEST(COALESCE(p_limit, 500), 1), 1000);
   v_rows jsonb;
   v_count integer;
-  v_last uuid;
+  v_last text;
   v_manifest_checksum text := public.tenant_export_checksum_v1();
   v_checksum text;
 BEGIN
-  SELECT COALESCE(jsonb_agg(r.row_data ORDER BY r.id), '[]'::jsonb), count(*)::integer,
-         (array_agg(r.id ORDER BY r.id DESC))[1]
+  SELECT COALESCE(jsonb_agg(r.row_data ORDER BY r.ordinality), '[]'::jsonb), count(*)::integer,
+         (array_agg(r.row_cursor ORDER BY r.ordinality DESC))[1]
     INTO v_rows, v_count, v_last
-  FROM public.tenant_export_rows_v1(v_org, p_dataset, p_after, v_limit) r;
+  FROM public.tenant_export_slice_v1(v_org, p_dataset, p_after, v_limit, p_legacy) WITH ORDINALITY r;
   v_checksum := encode(digest(v_rows::text, 'sha256'), 'hex');
   IF p_after IS NULL THEN
     PERFORM public.log_decision(v_org, 'tenant_export', 'organization', v_org, p_dataset, 'exported',
       'tenant_export_page_v1', public.current_correlation_id(), jsonb_build_object(
         'actor_user_id', auth.uid(), 'manifest_version', 1,
         'manifest_checksum', v_manifest_checksum, 'page_checksum', v_checksum));
-    PERFORM public.audit_sensitive_access_v1('security.sensitive_exported', 'tenant_dataset', p_dataset,
+    PERFORM public.audit_sensitive_access_v1(p_action, 'tenant_dataset', p_dataset,
       jsonb_build_object('dataset', p_dataset, 'page_size', v_limit), v_org);
   END IF;
   RETURN jsonb_build_object(
-    'rows', v_rows, 'next', CASE WHEN v_count = v_limit THEN v_last END,
-    'cursor', CASE WHEN v_count = v_limit THEN v_last END,
+    'rows', v_rows, 'next', CASE WHEN v_count >= v_limit THEN v_last END,
+    'cursor', CASE WHEN v_count >= v_limit THEN v_last END,
     'manifest_version', 1,
     'manifest_checksum', v_manifest_checksum, 'checksum', v_checksum);
 END;
 $function$;
+
+REVOKE ALL ON FUNCTION public.tenant_export_result_v1(uuid, text, text, integer, boolean, text) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+  SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset,
+    p_after::text, p_limit, true, 'security.sensitive_exported');
+$function$;
+
+CREATE FUNCTION api.tenant_export_page_v2(p_dataset text, p_after text DEFAULT NULL, p_limit integer DEFAULT 500)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+  SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset,
+    p_after, p_limit, false, 'security.sensitive_exported');
+$function$;
+REVOKE ALL ON FUNCTION api.tenant_export_page_v2(text, text, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION api.tenant_export_page_v2(text, text, integer) TO authenticated;
 
 REVOKE ALL ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) TO authenticated;
