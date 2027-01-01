@@ -99,8 +99,15 @@ docker start "$edge" >/dev/null
 
 docker run --rm -i --network "$network" -e JWT_SECRET -e MASARX_RELEASE_SHA --entrypoint node "$image" - <<'NODE'
 const assert = require('node:assert/strict');
-const { createHmac } = require('node:crypto');
+const { createHmac, randomUUID } = require('node:crypto');
+const { dev_smoke } = require('./edge-bundle/functions.json');
 const gateway = 'http://edge:9000';
+let stage = 'dispatcher startup';
+
+async function assertMissingBearer(response) {
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: 'Invalid JWT' });
+}
 
 async function main() {
   const path = gateway + '/functions/v1/release-info';
@@ -111,7 +118,9 @@ async function main() {
     if (!up) await new Promise(resolve => setTimeout(resolve, 1000));
   }
   assert.ok(up, 'Edge dispatcher failed to start');
-  assert.equal((await req(path)).status, 401);
+  stage = 'release-info without bearer';
+  await assertMissingBearer(await req(path));
+  stage = 'signed release-info';
   const now = Math.floor(Date.now() / 1000);
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const token = claims => {
@@ -125,23 +134,43 @@ async function main() {
   assert.equal(reply.status, 200);
   assert.equal(reply.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await reply.json(), { commit: process.env.MASARX_RELEASE_SHA, api_caller_egress_mode: 'dev_direct' });
+  stage = 'outbound probe';
   assert.equal((await req(gateway + '/outbound-probe-ack')).status, 200);
 
-  const call = bearer => req(gateway + '/functions/v1/api-caller', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(bearer && { Authorization: 'Bearer ' + bearer }) },
+  stage = 'api-caller smoke registry';
+  const smoke = dev_smoke['api-caller'];
+  assert.equal(smoke.method, 'POST');
+  assert.equal(smoke.field, 'error.code');
+  assert.equal(smoke.status, 403);
+  const call = (bearer, id) => req(gateway + '/functions/v1/api-caller', {
+    method: smoke.method,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': id, ...(bearer && { Authorization: 'Bearer ' + bearer }) },
     body: '{}',
   });
+  stage = 'api-caller without bearer';
+  await assertMissingBearer(await call(undefined, randomUUID()));
+
   const anonymous = token({ role: 'anon', aud: 'anon' });
-  for (const [bearer, status, error] of [
-    [undefined, 401, 'Invalid JWT'],
-    [anonymous, 403, 'Unauthorized role'],
-    [jwt, 422, 'Provide exactly one of job_id or batch'],
+  for (const [bearer, status, code] of [
+    [anonymous, smoke.status, smoke.value],
+    [jwt, 422, 'invalid_invocation'],
   ]) {
-    const result = await call(bearer);
+    const id = randomUUID();
+    const trace = id.replaceAll('-', '');
+    stage = `api-caller expected HTTP ${status}`;
+    const result = await call(bearer, id);
+    stage += `, received HTTP ${result.status}`;
     assert.equal(result.status, status);
-    assert.deepEqual(await result.json(), { error });
+    stage = `api-caller HTTP ${status} response headers`;
+    assert.equal(result.headers.get('x-request-id'), id);
+    assert.equal(result.headers.get('x-correlation-id'), id);
+    assert.match(result.headers.get('traceparent'), new RegExp(`^00-${trace}-(?!0{16})[a-f0-9]{16}-01$`));
+    stage = `api-caller HTTP ${status} error envelope`;
+    assert.deepEqual(await result.json(), {
+      ok: false, error: { code }, request_id: id, correlation_id: id, trace_id: trace,
+    });
   }
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+// Assertion diffs and JSON parse errors can include untrusted response data.
+main().catch(() => { console.error('Edge smoke failed at ' + stage); process.exitCode = 1; });
 NODE
