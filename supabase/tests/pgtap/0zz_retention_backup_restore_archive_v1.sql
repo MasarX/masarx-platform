@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path = public, extensions, pgtap, pg_temp;
 SET LOCAL timezone = 'UTC';
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(62);
+SELECT plan(71);
 
 SELECT ok((SELECT count(*) = 5 AND bool_and(c.relrowsecurity)
     AND bool_and(NOT has_table_privilege('service_role', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE'))
@@ -119,6 +119,52 @@ UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
 SELECT is((SELECT replay_erasure_after_restore_v1(id,digest) FROM proof),
   (SELECT jsonb_build_object('restore_id',id,'events_seen',5,'rows_deleted',3,'status','verified') FROM proof),
   'later events extend the same session without losing earlier counts');
+
+-- A dispute has no organization_id. The event must identify both roles
+-- independently of the restored row, including after a prior receipt.
+SAVEPOINT dispute_test;
+SELECT set_config('app.organization_onboarding_source','provision_demo_accounts_v1',true);
+INSERT INTO public.organizations(id,name,slug)
+  SELECT org,'Synthetic opener','opener-'||org FROM sample
+  UNION ALL SELECT other,'Synthetic counterparty','party-'||other FROM sample
+  UNION ALL SELECT id,'Synthetic third party','third-'||id FROM sample;
+SELECT set_config('app.organization_onboarding_source','',true);
+UPDATE retention_policy_rules SET enabled=true WHERE rule_key='marketplace_disputes';
+INSERT INTO marketplace_disputes(id,opened_by_organization_id,counterparty_organization_id,title)
+  SELECT id,org,other,'Synthetic dispute' FROM sample;
+SAVEPOINT incomplete_parties;
+INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,record_key)
+  SELECT 'public.marketplace_disputes','public.marketplace_disputes',id,jsonb_build_object('id',id) FROM sample;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  '22023','Invalid composite erasure key','ID-only dispute events cannot authorize deletion');
+SELECT is((SELECT count(*) FROM marketplace_disputes JOIN sample USING(id)),1::bigint,'unscoped replay leaves the dispute intact');
+ROLLBACK TO incomplete_parties;
+INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,record_key)
+  SELECT 'public.marketplace_disputes','public.marketplace_disputes',id,
+    jsonb_build_object('id',id,'opened_by_organization_id',org,'counterparty_organization_id',other) FROM sample;
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
+INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,starts_at)
+  SELECT 'public.organizations',org,org,'party hold','2001-01-01Z' FROM sample;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','an opener hold blocks replay');
+UPDATE retention_legal_holds SET record_id=other,organization_id=other FROM sample WHERE reason='party hold';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','a counterparty hold blocks replay');
+UPDATE retention_legal_holds SET released_at=now() WHERE reason='party hold';
+SELECT is((SELECT replay_erasure_after_restore_v1(id,digest)->>'rows_deleted' FROM proof),'4',
+  'matching opener and counterparty allow one deletion after release');
+SELECT is((SELECT count(*) FROM marketplace_disputes JOIN sample USING(id)),0::bigint,'the exact dispute is absent');
+INSERT INTO marketplace_disputes(id,opened_by_organization_id,counterparty_organization_id,title)
+  SELECT id,other,org,'Reversed roles' FROM sample;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','reversed roles cannot match an earlier receipt');
+UPDATE marketplace_disputes d SET opened_by_organization_id=s.org,counterparty_organization_id=s.id
+  FROM sample s WHERE d.id=s.id;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','same opener with a different counterparty cannot verify');
+SELECT is((SELECT counterparty_organization_id FROM marketplace_disputes JOIN sample USING(id)),
+  (SELECT id FROM sample),'an unrelated dispute with a reused ID survives');
+ROLLBACK TO dispute_test;
 
 -- The same reference guard applies on restore, including polymorphic ledger links.
 SAVEPOINT finance_test;

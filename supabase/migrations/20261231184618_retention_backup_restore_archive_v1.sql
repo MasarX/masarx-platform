@@ -355,15 +355,33 @@ BEGIN
         IF to_regclass(format('%I.%I', v_schema, v_group.leaf_name)) IS DISTINCT FROM v_leaf THEN
           RAISE EXCEPTION 'Restore target changed' USING ERRCODE = '55000';
         END IF;
-        -- Round-trip through the actual column types to reject incomplete,
-        -- non-UTC, malformed and extended keys even when no row is present.
-        EXECUTE format($q$
-          SELECT EXISTS (SELECT FROM public.retention_erasure_replay e WHERE e.id = ANY($1) AND (
-            public.retention_record_key_v1($2, to_jsonb(jsonb_populate_record(NULL::%I.%I, e.record_key)))
-              IS DISTINCT FROM e.record_key
-            OR (e.record_key ? 'organization_id' AND e.record_key->>'organization_id'
-                  IS DISTINCT FROM e.organization_id::text)))
-        $q$, v_schema, v_group.leaf_name) INTO v_invalid USING v_group.ids, v_root;
+        IF v_root = 'public.marketplace_disputes'::regclass THEN
+          -- The UUID primary key omits both parties. Never infer either party
+          -- from a restored row or accept a single-tenant event for disputes.
+          SELECT EXISTS (
+            SELECT FROM public.retention_erasure_replay e
+            CROSS JOIN LATERAL jsonb_to_record(e.record_key)
+              AS k(opened_by_organization_id uuid, counterparty_organization_id uuid)
+            WHERE e.id = ANY(v_group.ids) AND (
+              e.organization_id IS NOT NULL OR k.opened_by_organization_id IS NULL
+              OR k.counterparty_organization_id IS NULL
+              OR k.opened_by_organization_id = k.counterparty_organization_id
+              OR e.record_key <> jsonb_build_object('id', e.record_id,
+                'opened_by_organization_id', k.opened_by_organization_id,
+                'counterparty_organization_id', k.counterparty_organization_id)
+            )
+          ) INTO v_invalid;
+        ELSE
+          -- Round-trip through the actual column types to reject incomplete,
+          -- non-UTC, malformed and extended keys even when no row is present.
+          EXECUTE format($q$
+            SELECT EXISTS (SELECT FROM public.retention_erasure_replay e WHERE e.id = ANY($1) AND (
+              public.retention_record_key_v1($2, to_jsonb(jsonb_populate_record(NULL::%I.%I, e.record_key)))
+                IS DISTINCT FROM e.record_key
+              OR (e.record_key ? 'organization_id' AND e.record_key->>'organization_id'
+                    IS DISTINCT FROM e.organization_id::text)))
+          $q$, v_schema, v_group.leaf_name) INTO v_invalid USING v_group.ids, v_root;
+        END IF;
         IF v_invalid THEN RAISE EXCEPTION 'Invalid composite erasure key' USING ERRCODE = '22023'; END IF;
 
         -- Attribute a physical deletion to the latest event exactly once.
@@ -377,7 +395,14 @@ BEGIN
             DELETE FROM ONLY %1$I.%2$I t USING events e
             WHERE e.ordinal = 1 AND t.id = e.record_id
               AND (to_jsonb(t)->>'organization_id')::uuid IS NOT DISTINCT FROM e.organization_id
-              AND public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key
+              AND CASE WHEN $2 = 'public.marketplace_disputes'::regclass THEN
+                -- Only the validated, role-specific three-field key is accepted.
+                to_jsonb(t) @> e.record_key AND NOT EXISTS (
+                  SELECT FROM unnest(ARRAY[(e.record_key->>'opened_by_organization_id')::uuid,
+                                           (e.record_key->>'counterparty_organization_id')::uuid]) party(id)
+                  WHERE public.retention_is_held_v1('public.organizations', party.id, party.id, statement_timestamp())
+                )
+              ELSE public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key END
               AND NOT public.retention_is_held_v1(e.root_relation_name, t.id, e.organization_id, statement_timestamp())
               AND NOT public.retention_is_held_v1($3, t.id, e.organization_id, statement_timestamp())
               AND NOT public.retention_is_held_v1($4, t.id, e.organization_id, statement_timestamp())
@@ -398,7 +423,8 @@ BEGIN
       ELSE
         EXECUTE format($q$
           SELECT EXISTS (SELECT FROM ONLY %I.%I t JOIN public.retention_erasure_replay e ON t.id = e.record_id
-            WHERE e.id = ANY($1) AND public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key)
+            WHERE e.id = ANY($1) AND ($2 = 'public.marketplace_disputes'::regclass
+              OR public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key))
         $q$, v_schema, v_group.leaf_name) INTO v_invalid USING v_group.ids, v_root;
         IF v_invalid THEN RAISE EXCEPTION 'Erasure replay incomplete' USING ERRCODE = 'XX001'; END IF;
       END IF;
