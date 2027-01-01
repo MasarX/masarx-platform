@@ -12,6 +12,27 @@
 - Synthetic DEV sweep roles live in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and are provisioned by `operation=dev-sweep-users` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
 - `operation=dev-sweep-capture` in the same workflow captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
 
+#### Enrolled synthetic DEV slots
+
+Run the [slot seed](scripts/deploy/dev-slot-journeys.mjs) inside the private operator process after a completed migration. Use the reviewed checkout with locked development dependencies. The operator must attest a synthetic DEV target from its own trusted inventory, including the canonical enrollment UUID, decimal database system identifier as a string, and full release commit. Never derive the expected values from the connection being checked.
+
+Supply a fresh, dedicated, connected `pg.Client` from this checkout using the existing private migration connection. Keep it bound to one authenticated server session, with a finite connection timeout and no query or parameter logging. The operator supplies `passwords` as a JSON string from its private secret store. Generate a separate random password once for each [journey account](scripts/deploy/dev-journey-accounts.cjs) and retain the same set across retries. Keep all inputs and results in memory, out of command arguments, logs, workflow outputs and artifacts.
+
+```js
+import { seedDevSlotJourneys } from './scripts/deploy/dev-slot-journeys.mjs';
+
+async function seedJourneys(db, enrollment, passwords) {
+  try {
+    const { environment, synthetic, slotId, systemIdentifier, release } = enrollment;
+    return await seedDevSlotJourneys(db, { environment, synthetic, slotId, systemIdentifier, release }, passwords);
+  } finally {
+    await db.end();
+  }
+}
+```
+
+Use the returned `organizationId`, `clientId`, `senderId`, tracking `reference` and `phoneLast3` only in private checks. For Console and Portal sign-in, call `journeyAccounts(slotId, passwords)` in the same process. The slot seed creates only the sweep tenant, its client, senders, tracking fixtures and scoped logins. Auth and application writes commit together. It never resets existing passwords or removes data. On a refusal, inspect the named stage and reconcile any drift before retrying. After a lost commit response, reconnect and repeat with the same inputs. FieldOps and owner accounts remain separate.
+
 ## Checks
 
 CI/CD has exactly three workflow files, one role each. `scripts/ci-hosted/selfcheck.cjs` refuses a fourth.
@@ -39,6 +60,8 @@ In the last two, the `admit` job maps the event, ref and operation to one lane, 
 | Daily 05:41 | DEV database size report |
 
 Provider certification, load performance, the renderer rehearsal, the iOS accessibility audit, cache warming and the DEV sweep capture are manual. Their schedules were disabled on 2026-12-18.
+
+On protected `main`, select `operation=migration-recovery` in [Scheduled security and health](.github/workflows/scheduled-security-health.yml) to [rehearse interrupted DEV migrations](config/ops/images/dev-runtime/rehearse-recovery.sh). The job builds the candidate from the dispatch commit and preserves a stopped synthetic PG17 database and its Edge bundle in private runner volumes. It interrupts a test-only pending apply on a copy, checks that retry resumes cron and refuses partial state, then restores both volumes into a fresh pair. Success requires matching identity, sentinel, ledger, receipt, proof login, cron, bundle and Edge API checks. The job publishes nothing and deletes the volumes on exit. This exercises same-candidate recovery only. Historical upgrades and live rollback remain unverified.
 
 The deep security check writes its audit artifacts to the runner temporary directory and evaluates the live report against the expiring accepted-risk signatures in [`config/ci/security-audit-baseline.json`](config/ci/security-audit-baseline.json). GHCR retention stays dry-run by default for manual dispatch and prunes only on scheduled runs or an explicit manual opt-in.
 

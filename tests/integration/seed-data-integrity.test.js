@@ -1,4 +1,12 @@
-const { Pool } = require('pg');
+const { randomBytes, randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { Client, Pool } = require('pg');
+const { createClient } = require('@supabase/supabase-js');
+const { stackEnvironment } = require('../../scripts/ci/nightly-local.cjs');
+const { cleanDatabase } = require('../../scripts/deploy/dev-synthetic-fixture.cjs');
+const { accountKeys, formatUuid, journeyAccounts, sweepFixtureKeys } = require('../../scripts/deploy/dev-journey-accounts.cjs');
+const roles = require('../../config/dev/sweep-roles.json');
 
 const DATABASE_URL = process.env.DATABASE_URL || (['postgresql',":","/","/",'postgres',":",'postgres',"@",'localhost',":",'54322',"/",'postgres'].join(""));
 const pool = new Pool({ connectionString: DATABASE_URL });
@@ -120,4 +128,126 @@ describe('Seed Data Integrity', () => {
     const keys = rows.map((row) => row.mapping_key);
     expect(keys).toEqual(expect.arrayContaining(['global::ack_success_v1', 'global::ack_async_v1']));
   });
+});
+
+// Use the real enrollment tables only for this session. The shared disposable stack must
+// never become an enrolled slot. Only the test adapter maps the slot schema to pg_temp.
+async function enrollment(db, slotId) {
+  const { inventory } = await import('../../config/ops/images/dev-runtime/migrate.mjs');
+  const { seal } = await import('../../config/ops/images/dev-runtime/profile.mjs');
+  const ddl = readFileSync(join(__dirname, '../../config/ops/images/dev-runtime/enroll.sql'), 'utf8');
+  const tables = ddl.slice(ddl.indexOf('CREATE TABLE'), ddl.indexOf('CREATE ROLE'))
+    .replaceAll('CREATE TABLE', 'CREATE TEMP TABLE').replaceAll('masarx_dev_slot.', '');
+  await db.query(tables);
+  await db.query('CREATE TEMP TABLE cron_pause (singleton boolean)');
+  const release = randomBytes(20).toString('hex');
+  const ledger = inventory(join(__dirname, '../../supabase/migrations'));
+  const { rows: [slot] } = await db.query(`INSERT INTO pg_temp.identity (slot_id, system_identifier)
+    SELECT $1, system_identifier::text FROM pg_catalog.pg_control_system() RETURNING system_identifier`, [slotId]);
+  await db.query(`INSERT INTO pg_temp.migration_ledger (ordinal, version, file, digest)
+    SELECT n, entry->>'version', entry->>'file', entry->>'digest'
+    FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS rows(entry, n)`, [JSON.stringify(ledger)]);
+  await db.query('INSERT INTO pg_temp.releases (commit_sha, migration_count, inventory) VALUES ($1,$2,$3)',
+    [release, ledger.length, seal(ledger)]);
+  await db.query('UPDATE pg_temp.state SET current_commit = $1', [release]);
+  return { environment: 'dev', synthetic: true, slotId, systemIdentifier: slot.system_identifier, release };
+}
+
+test('committed DEV sweep logins can sign in with their exact scopes and survive a repeated seed', async () => {
+  const { journeyFixture } = await import('../../scripts/deploy/dev-sweep-users.mjs');
+  const { seedDevSlotJourneys } = await import('../../scripts/deploy/dev-slot-journeys.mjs');
+  const { DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY } = process.env;
+  const local = stackEnvironment({ DB_URL: DATABASE_URL, API_URL: SUPABASE_URL,
+    ANON_KEY: SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: SUPABASE_SERVICE_ROLE_KEY });
+  const url = new URL(local.DATABASE_URL);
+  expect(process.env.TEST_FIXTURE_MUTATION_MODE).toBe('local');
+  expect(url.pathname).toBe('/postgres');
+  url.username = 'supabase_admin';
+  const db = new Client({ connectionString: url.href, connectionTimeoutMillis: 5000, query_timeout: 25000 });
+  const slotId = randomUUID();
+  const { organizationId, clientId, shipmentKey } = sweepFixtureKeys(slotId);
+  const passwords = JSON.stringify(Object.fromEntries(accountKeys.map(key => [key, randomBytes(28).toString('hex') + 'Aa1!'])));
+  const accounts = journeyAccounts(slotId, passwords);
+  const emails = Object.values(accounts).map(a => a.email);
+  const outsider = randomUUID();
+  const query = db.query.bind(db);
+  let committed = false;
+  await db.connect();
+  try {
+    const target = await enrollment(db, slotId);
+    let fail = true;
+    db.query = (sql, args) => {
+      if (fail && sql.includes('INSERT INTO public.users')) throw new Error('Injected after Auth insert');
+      return query(sql.replaceAll('masarx_dev_slot.', 'pg_temp.'), args);
+    };
+    const run = () => seedDevSlotJourneys(db, target, passwords);
+    await expect(run()).rejects.toThrow(/membership/);
+    expect((await query('SELECT 1 FROM public.organizations WHERE id = $1', [organizationId])).rowCount).toBe(0);
+    expect((await query('SELECT 1 FROM auth.users WHERE email = ANY($1)', [emails])).rowCount).toBe(0);
+    fail = false;
+
+    await query(`INSERT INTO auth.users (id, email, raw_app_meta_data)
+      VALUES ($1, $2, '{"fixture":"unrelated"}'::jsonb)`, [outsider, emails.at(-1)]);
+    await expect(run()).rejects.toThrow(/ownership/);
+    expect((await query('SELECT 1 FROM public.clients WHERE id = $1', [clientId])).rowCount).toBe(0);
+    const untouched = await query(`UPDATE auth.users SET email = $3 WHERE id = $1 AND email = $2
+      AND encrypted_password IS NULL AND raw_app_meta_data = '{"fixture":"unrelated"}'::jsonb`, [outsider, emails.at(-1), outsider + '@example.invalid']);
+    expect(untouched.rowCount).toBe(1);
+    const fixture = await run();
+    committed = true;
+    expect(fixture).toMatchObject({ organizationId, clientId, reference: shipmentKey.toUpperCase() });
+    const before = await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails]);
+    expect(before.rowCount).toBe(accountKeys.length);
+    expect(await run()).toEqual(fixture);
+    expect((await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails])).rows).toEqual(before.rows);
+    expect((await query(`SELECT 1 FROM auth.users WHERE id = $1 AND encrypted_password IS NULL
+      AND raw_app_meta_data = '{"fixture":"unrelated"}'::jsonb`, [outsider])).rowCount).toBe(1);
+
+    for (const [key, account] of Object.entries(accounts)) {
+      const client = createClient(local.SUPABASE_URL, local.SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(5000) }) },
+      });
+      const login = await client.auth.signInWithPassword({ email: account.email, password: account.password });
+      expect(Boolean(login.data.session)).toBe(true);
+      const { data } = await client.schema('api').rpc('ui_me_v1');
+      const role = account.scopeId ? 'sender_user' : key;
+      expect(data?.user?.id).toBe(login.data.user.id);
+      expect(data.user.user_type).toBe(role);
+      expect(data.org.id).toBe(organizationId);
+      expect(data.access_scope).toMatchObject({ scope_type: roles[role].scope, scope_id: account.scopeId ?? null });
+      expect(data.capabilities).toEqual(expect.arrayContaining(roles[role].required));
+      expect(data.capabilities.every(cap => [...roles[role].required, ...roles[role].optional].includes(cap))).toBe(true);
+    }
+    const after = await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails]);
+    const changed = { ...JSON.parse(passwords), dispatcher: randomBytes(28).toString('hex') };
+    await expect(seedDevSlotJourneys(db, target, JSON.stringify(changed))).rejects.toThrow(/ownership/);
+    await expect(run()).resolves.toEqual(fixture);
+    expect((await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails])).rows).toEqual(after.rows);
+  } finally {
+    try {
+      await query('DELETE FROM auth.users WHERE id = $1', [outsider]);
+      // Only this run's verified tenant and identities, including the onboarding defaults.
+      if (committed) {
+        const owned = await query(`DELETE FROM public.users WHERE organization_id = $1
+          AND email = ANY($2) RETURNING id`, [organizationId, emails]);
+        expect(owned.rowCount).toBe(accountKeys.length);
+        const removed = await query(`DELETE FROM auth.users WHERE id = ANY($1::uuid[]) AND email = ANY($2)
+          AND raw_app_meta_data->>'dev_design_sweep' = ANY($3) RETURNING id`,
+        [owned.rows.map(u => u.id), emails, accountKeys]);
+        expect(removed.rowCount).toBe(accountKeys.length);
+        const { namespace, suffix } = journeyFixture(slotId);
+        const other = accounts.sender_user_other.shipment.tracking_number;
+        const deleted = await query(`DELETE FROM public.shipments WHERE organization_id = $1 AND client_id = $2
+          AND id = $3::uuid AND tracking_number = $4 AND sender_id = $5`,
+        [organizationId, clientId, other, other, accounts.sender_user_other.scopeId]);
+        expect(deleted.rowCount).toBe(1);
+        await cleanDatabase(db, { organizationId, clientId, shipmentId: formatUuid(shipmentKey),
+          tag: `${namespace}-${suffix}`, email: emails[0] });
+        expect((await query('SELECT 1 FROM public.organizations WHERE id = $1', [organizationId])).rowCount).toBe(0);
+      }
+    } finally {
+      await db.end();
+    }
+  }
 });

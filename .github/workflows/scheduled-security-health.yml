@@ -28,6 +28,7 @@ name: Scheduled security and health
           - load-performance
           - provider-certification
           - renderer-rehearsal
+          - migration-recovery
           - fieldops-ios-a11y
           - console-v2-auth-stack
           - console-v2-auth-qualification
@@ -116,13 +117,44 @@ jobs:
           case "$lane" in
             console-v2-auth-stack|console-v2-worker|renderer-rehearsal|load-performance|fieldops-ios-a11y)
               [[ "$GITHUB_REF_TYPE" == branch && "$GITHUB_REF" == refs/heads/?* ]] || refuse 'This check runs only on a branch.' ;;
-            security-health|warm-caches|provider-certification|console-v2-auth-qualification|\
+            security-health|warm-caches|provider-certification|migration-recovery|console-v2-auth-qualification|\
             dev-database-size|dev-edge-startup|dev-diagnostic|dev-outbound-probe|dev-sweep-users|dev-sweep-capture)
               [[ "$GITHUB_REF" == refs/heads/main ]] || refuse 'This operation runs only on main.' ;;
             *) refuse 'Unknown operation.' ;;
           esac
           printf 'lane=%s\n' "$lane" >> "$GITHUB_OUTPUT"
           printf 'Lane: %s\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+
+  migration-recovery:
+    name: Rehearse isolated DEV migration recovery
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'migration-recovery' && github.event_name == 'workflow_dispatch' && github.repository == 'MasarX/masarx-platform' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Build the candidate locally and rehearse on disposable copies
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          here=config/ops/images/dev-runtime
+          candidate="migration-recovery:$GITHUB_SHA"
+          docker buildx build --platform linux/amd64 --load --provenance=false --sbom=false \
+            --file "$here/migrate.Dockerfile" --build-arg "SOURCE_SHA=$GITHUB_SHA" \
+            --tag "$candidate" .
+          trap 'docker image rm "$candidate" >/dev/null' EXIT
+          image="$(docker image inspect --format '{{.Id}}' "$candidate")"
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          bash "$here/smoke-migrate.sh" "$image" "$GITHUB_SHA" --rehearse-recovery
 
   codeql:
     name: CodeQL (${{ matrix.language }})

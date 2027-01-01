@@ -9,6 +9,9 @@ const HOSTS = ['console', 'console-v2', 'kong', 'landing', 'portal'];
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9]{1,62}$/;
 export const sha256 = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 
+export const LOCK = 1849679201;
+export const seal = rows => sha256(JSON.stringify(rows));
+
 function keysAre(value, keys) {
   return value && Object.keys(value).sort().join(',') === keys.join(',');
 }

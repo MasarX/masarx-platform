@@ -11,7 +11,7 @@ import cron from '../../../../scripts/ci-hosted/cron-pause.cjs';
 import diagnostics from '../../../../scripts/ci-hosted/diagnostics.cjs';
 import approvals from '../../../../config/deploy/destructive-migrations.json' with { type: 'json' };
 import baseline from './migration-baseline.json' with { type: 'json' };
-import { COMMIT, sha256 } from './profile.mjs';
+import { COMMIT, LOCK, seal, sha256 } from './profile.mjs';
 
 const proofRole = 'masarx_dev_proof';
 const serviceRoles = ['supabase_auth_admin', 'supabase_storage_admin', 'authenticator'];
@@ -22,7 +22,6 @@ const migrationDir = 'supabase/migrations';
 const migrationLogin = 'supabase_admin';
 const connection = `postgresql://${migrationLogin}@db:5432/postgres?sslmode=disable`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOCK = 1849679201;
 const firstReceiptRevision = '20261114121000';
 const childOutputChars = 64 * 1024;
 
@@ -51,7 +50,6 @@ export function inventory(dir) {
   return rows;
 }
 
-const seal = rows => sha256(JSON.stringify(rows));
 const isPrefix = (expected, ledger) => expected.length <= ledger.length
   && expected.every((row, index) => row.version === ledger[index].version
     && row.file === ledger[index].file && row.digest === ledger[index].digest);
