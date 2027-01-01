@@ -1,7 +1,6 @@
 // tenants.ts: tenant lifecycle, support access and account export. Live mode calls the
 // `api` RPCs; seed mode keeps the same shapes in memory.
 import { liveRpc, seed, sleep } from '../data-source';
-import { getSupabaseClient } from '../supabase';
 
 export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
 export type TenantHealth = 'good' | 'attention' | 'blocked';
@@ -14,6 +13,7 @@ export interface TenantRow extends Record<string, unknown> {
   slug: string | null;
   lifecycle_status: TenantStatus;
   lifecycle_reason: string | null;
+  erase_pending?: boolean;
   lifecycle_changed_at: string | null;
   closure_scheduled_for: string | null;
   billing_status: string | null;
@@ -85,15 +85,8 @@ export interface TenantLifecycleResult {
   action: TenantAction;
   lifecycle_status: TenantStatus;
   closure_scheduled_for: string | null;
-  /** False while an erasure still has work left; call again to continue. */
   done: boolean;
-  /** Stored files to delete before that next call. */
-  files?: StoredFile[] | null;
-}
-
-export interface StoredFile {
-  bucket: string;
-  name: string;
+  erase_pending?: boolean;
 }
 
 export interface ExportPage {
@@ -250,7 +243,7 @@ const SEED_RESULT: Record<TenantAction, TenantStatus> = {
   schedule_closure: 'closing',
   cancel_closure: 'active',
   close: 'closed',
-  erase: 'erased',
+  erase: 'closed',
 };
 
 const SEED_DATASETS: Array<[key: string, resource: string]> = [
@@ -296,7 +289,8 @@ export function ui_platform_tenant_detail_v1(organizationId: string): Promise<Te
     const tenant = seedTenant(organizationId);
     return {
       tenant,
-      allowed_actions: tenant.is_own_organization ? [] : SEED_ACTIONS[tenant.lifecycle_status],
+      allowed_actions:
+        tenant.is_own_organization || tenant.erase_pending ? [] : SEED_ACTIONS[tenant.lifecycle_status],
       history: demo().history[organizationId] ?? [],
       sessions: seedSessions(organizationId),
       support_session_max_minutes: 240,
@@ -306,19 +300,25 @@ export function ui_platform_tenant_detail_v1(organizationId: string): Promise<Te
 }
 
 export function tenant_lifecycle_change_v1(args: TenantLifecycleArgs): Promise<TenantLifecycleResult> {
-  return callOrSeed('tenant_lifecycle_change_v1', { p_args: args }, () => {
+  const pending = args.action === 'erase';
+  const request = pending ? { ...args, action: 'request_erase' } : args;
+  return callOrSeed('tenant_lifecycle_change_v1', { p_args: request }, () => {
     const tenant = seedTenant(args.organization_id);
+    tenant.erase_pending = pending;
     tenant.lifecycle_status = SEED_RESULT[args.action];
-    tenant.lifecycle_reason = args.reason;
-    tenant.lifecycle_changed_at = new Date().toISOString();
-    tenant.closure_scheduled_for = args.action === 'schedule_closure' ? ahead(NOTICE_DAYS * DAY) : null;
+    const at = new Date().toISOString();
+    if (!pending) {
+      tenant.lifecycle_reason = args.reason;
+      tenant.lifecycle_changed_at = at;
+      tenant.closure_scheduled_for = args.action === 'schedule_closure' ? ahead(NOTICE_DAYS * DAY) : null;
+    }
     tenant.health =
       tenant.lifecycle_status === 'active' || tenant.lifecycle_status === 'closing' ? 'good' : 'blocked';
     const history = (demo().history[tenant.id] ??= []);
     history.unshift({
       id: `his_${history.length + 1}_${tenant.id}`,
-      at: tenant.lifecycle_changed_at,
-      action: args.action,
+      at,
+      action: request.action,
       reason: args.reason,
       actor_name: SEED_USER,
     });
@@ -328,22 +328,10 @@ export function tenant_lifecycle_change_v1(args: TenantLifecycleArgs): Promise<T
       action: args.action,
       lifecycle_status: tenant.lifecycle_status,
       closure_scheduled_for: tenant.closure_scheduled_for,
-      done: true,
+      done: !pending,
+      erase_pending: pending,
     };
   });
-}
-
-/** Deletes stored files. The server lets staff delete only the files it listed for a running erasure. */
-export async function deleteTenantFiles(files: StoredFile[]): Promise<void> {
-  const client = getSupabaseClient();
-  if (!client) throw new Error('Deleting files needs a signed-in session');
-  for (const bucket of new Set(files.map((file) => file.bucket))) {
-    const names = files.filter((file) => file.bucket === bucket).map((file) => file.name);
-    const { data, error } = await client.storage.from(bucket).remove(names);
-    if (error) throw error;
-    // A refused file is left out of the answer without an error. Without this check the erasure would never end.
-    if (!data?.length) throw new Error(`No file was deleted from ${bucket}`);
-  }
 }
 
 export function support_access_start_v1(args: {

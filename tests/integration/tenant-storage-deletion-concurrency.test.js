@@ -18,7 +18,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
   const original = randomUUID();
   const replacement = randomUUID();
   const authorize = token => worker.query(
-    'SELECT api.tenant_storage_authorize_deletion_v1($1,$2) AS allowed', [id, token],
+    'SELECT public.tenant_storage_authorize_deletion_v1($1,$2) AS allowed', [id, token],
   );
   const acknowledge = token => worker.query(
     'SELECT api.tenant_storage_record_deletion_v1($1,$2,true) AS accepted', [id, token],
@@ -53,6 +53,10 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
         AND to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NOT NULL
         AND to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NOT NULL AS present`,
     )).rows[0].present;
+    await writer.query(
+      `INSERT INTO public.tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
+       SELECT organization_id,changed_at,$2,'Synthetic',now() FROM public.organization_lifecycle WHERE organization_id=$1`, [org, randomUUID()],
+    );
     await writer.query('SELECT public.tenant_storage_enqueue_v1($1)', [org]);
     await expect(worker.query('UPDATE storage.objects SET name=$1 WHERE bucket_id=$2 AND name=$3',
       [randomUUID() + '/escaped', org, key])).rejects.toMatchObject({ code: '55P03' });

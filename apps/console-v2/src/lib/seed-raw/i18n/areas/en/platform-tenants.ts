@@ -45,6 +45,7 @@ const messages = {
     access: { view: 'View only', changes: 'Can make changes' },
     session: { active: 'Active', ended: 'Ended', expired: 'Expired' },
     panel: {
+      erasePending: 'Erasure pending',
       usage: 'Usage',
       attention: 'Needs attention',
       nothing: 'Nothing needs attention',
@@ -61,6 +62,7 @@ const messages = {
       ownOrganization: 'This is your own organization.',
     },
     action: {
+      request_erase: 'Erasure requested',
       suspend: 'Suspend',
       reactivate: 'Reactivate',
       schedule_closure: 'Schedule closure',
@@ -92,13 +94,14 @@ const messages = {
         other: '{count} minutes',
       },
       allowChanges: 'Allow changes',
-      erasing: 'Erasing. This can take several minutes, so keep this page open.',
-      eraseFailed: 'The erasure stopped before the end. Try again to continue it.',
+      erasing: 'Submitting erasure request…',
+      eraseFailed: 'Could not confirm the request. Check the tenant status before retrying.',
       confirmName: 'Type {name} to confirm',
       cancel: 'Cancel',
       failed: 'That did not work. Nothing was changed. Try again.',
     },
     done: {
+      request_erase: 'Erasure queued for {name}. You can close this page.',
       suspend: '{name} is suspended',
       reactivate: '{name} is active',
       schedule_closure: '{name} is scheduled to close',

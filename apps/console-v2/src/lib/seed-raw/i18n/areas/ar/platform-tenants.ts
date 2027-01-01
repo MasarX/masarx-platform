@@ -47,6 +47,7 @@ const messages: CatalogShape<typeof English> = {
     access: { view: 'عرض فقط', changes: 'يمكن إجراء تغييرات' },
     session: { active: 'نشط', ended: 'منتهٍ', expired: 'انتهى وقته' },
     panel: {
+      erasePending: 'المحو قيد الانتظار',
       usage: 'الاستخدام',
       attention: 'يحتاج إلى انتباه',
       nothing: 'لا شيء يحتاج إلى انتباه',
@@ -63,6 +64,7 @@ const messages: CatalogShape<typeof English> = {
       ownOrganization: 'هذه منظّمتك.',
     },
     action: {
+      request_erase: 'طُلب محو البيانات',
       suspend: 'إيقاف',
       reactivate: 'إعادة التفعيل',
       schedule_closure: 'جدولة الإغلاق',
@@ -94,13 +96,14 @@ const messages: CatalogShape<typeof English> = {
         other: '{count} دقيقة',
       },
       allowChanges: 'السماح بإجراء تغييرات',
-      erasing: 'جارٍ المحو. قد يستغرق ذلك عدة دقائق، فأبقِ هذه الصفحة مفتوحة.',
-      eraseFailed: 'توقّف المحو قبل اكتماله. حاول مرة أخرى للمتابعة.',
+      erasing: 'جارٍ إرسال طلب المحو…',
+      eraseFailed: 'تعذّر تأكيد الطلب. تحقّق من حالة المستأجر قبل إعادة المحاولة.',
       confirmName: 'اكتب {name} للتأكيد',
       cancel: 'إلغاء',
       failed: 'لم تنجح العملية ولم يتغيّر شيء. حاول مرة أخرى.',
     },
     done: {
+      request_erase: 'أُدرج طلب محو بيانات {name} في قائمة الانتظار. يمكنك إغلاق الصفحة.',
       suspend: 'تم إيقاف {name}',
       reactivate: 'تم تفعيل {name}',
       schedule_closure: 'تمت جدولة إغلاق {name}',

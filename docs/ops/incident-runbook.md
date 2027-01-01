@@ -52,6 +52,14 @@ curl --silent --show-error --max-time 5 --write-out '\n%{http_code} %{time_total
 - **Edge Functions:** there is no automatic rollback. Republish the last good frozen artifact with [deploy-frozen-edge.cjs](../../scripts/edge/deploy-frozen-edge.cjs), as in [Promote frozen Edge Functions](production-release.md#promote-frozen-edge-functions). Check that it works with the current schema first.
 - **DEV:** `dev-health` restores the ingress itself. See [Post-deploy health and rollback](../../DELIVERY.md#post-deploy-health-and-rollback) for the outcomes that need an operator.
 
+### Pending tenant erasure
+
+The feature ships off. The database job `tenant_erasure_tick` is inactive and scheduled ingress requires `TENANT_STORAGE_ERASURE_ENABLED=true`. Only enable after separate approval and verification of the retention holds, support audits, relational preflight, ownership registry, deletion queue, mixed-export cleanup proof and Edge worker in the same project. Use the project gateway anon JWT in `SUPABASE_ANON_KEY` and a dedicated random 32–128 character base64url secret in `TENANT_STORAGE_ERASURE_TOKEN` on ingress and Edge. Keep both in runtime secret bindings. Never supply a service key to ingress.
+
+Check the scheduled Worker and the time of the last authenticated claim in `tenant_erasure_worker_v1`. After two missed minutes new requests and continuation stop. Check the closure timestamp, next run, failure SQLSTATE and aggregate ledger states for the organization. Three consecutive SQL failures pause that request with a null next run. Investigate the recorded SQLSTATE, holds, ownership and dead leases before resuming through a reviewed repair. Never clear a lease, delete Storage metadata, advance a cursor or mark an organization erased by hand. To pause new work, disable the database job and ingress binding. An already authorized Storage call can still complete.
+
+For a rollback, leave both switches off and preserve the queue and ledger. Correct Storage policies in a forward migration. Never restore browser access to erasure lists or mixed exports. Before resuming, verify that pending or failed export cleanup and late uploads block completion and that the directory and detail views agree on pending requests.
+
 ## Database and Auth
 
 **Triage**

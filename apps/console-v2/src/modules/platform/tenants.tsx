@@ -87,8 +87,16 @@ function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
       label: label('status'),
       sortable: true,
       filterable: true,
-      searchText: (row) => t(`platformTenants.status.${row.lifecycle_status}`),
-      render: (_raw, row) => <TenantStatusChip status={row.lifecycle_status} />,
+      searchText: (row) =>
+        row.erase_pending
+          ? t('platformTenants.panel.erasePending')
+          : t(`platformTenants.status.${row.lifecycle_status}`),
+      render: (_raw, row) =>
+        row.erase_pending ? (
+          <Chip size="xs" kind="warn" label={t('platformTenants.panel.erasePending')} />
+        ) : (
+          <TenantStatusChip status={row.lifecycle_status} />
+        ),
     },
     {
       key: 'health',
@@ -253,13 +261,25 @@ function LifecycleForm({
       confirmName={NEEDS_NAME.has(action) ? tenant.name : undefined}
       onCancel={onClose}
       onSubmit={async (reason, confirmName) => {
-        await change.mutateAsync({
+        const result = await change.mutateAsync({
           organization_id: tenant.id,
           action,
           reason,
           ...(confirmName === undefined ? {} : { confirm_name: confirmName }),
         });
-        pushToast(fill(t(`platformTenants.done.${action}`), { name: tenant.name }), 'good');
+        const queued = action === 'erase';
+        if (
+          !result.ok ||
+          result.organization_id !== tenant.id ||
+          result.action !== action ||
+          (queued
+            ? result.done !== false || result.erase_pending !== true || result.lifecycle_status !== 'closed'
+            : !result.done)
+        ) {
+          throw new Error('Unconfirmed lifecycle change');
+        }
+        const message = queued ? 'request_erase' : action;
+        pushToast(fill(t(`platformTenants.done.${message}`), { name: tenant.name }), 'good');
         onClose();
       }}
     />
@@ -300,6 +320,7 @@ function TenantPanel({
     <div data-testid="tenant-panel">
       <div className="tenant-actions">
         <TenantStatusChip status={tenant.lifecycle_status} />
+        {tenant.erase_pending ? <span role="status">{panel('erasePending')}</span> : null}
         {tenant.lifecycle_reason ? <bdi>{tenant.lifecycle_reason}</bdi> : null}
       </div>
       {tenant.is_own_organization ? <p className="tenant-note">{panel('ownOrganization')}</p> : null}

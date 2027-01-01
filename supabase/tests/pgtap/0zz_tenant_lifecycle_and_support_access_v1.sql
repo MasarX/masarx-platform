@@ -3,6 +3,22 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SELECT no_plan();
+\ir ../helpers/tenant_erasure_fixture.psql
+SELECT ok(NOT has_function_privilege(r, 'public.tenant_erasure_tick_v1()', 'EXECUTE')
+  AND NOT has_function_privilege(r, 'public.tenant_storage_enqueue_v1(uuid,integer)', 'EXECUTE')
+  AND NOT has_function_privilege(r, 'public.tenant_storage_authorize_deletion_v1(uuid,uuid)', 'EXECUTE')
+  AND NOT has_table_privilege(r, 'public.tenant_erasure_worker_v1', 'SELECT,INSERT,UPDATE,DELETE'),
+  r || ' cannot start or bypass a staff request') FROM unnest(ARRAY['authenticated','anon','service_role','ui_rpc_executor']) r;
+
+-- A raised denial rolls the audit row back. A temporary sequence still
+-- observes the attempted event without changing the RPC error contract.
+CREATE TEMP SEQUENCE lifecycle_denials;
+CREATE FUNCTION pg_temp.observe_lifecycle_denial() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM nextval('pg_temp.lifecycle_denials'); RETURN NEW; END;
+$$;
+CREATE TRIGGER observe_lifecycle_denial AFTER INSERT ON public.audit_events FOR EACH ROW
+  WHEN (NEW.action = 'organization_lifecycle.denied' AND NEW.reason = 'confirm_name_mismatch'
+    AND NEW.outcome = 'denied') EXECUTE FUNCTION pg_temp.observe_lifecycle_denial();
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true), set_config('request.jwt.claim.role', 'authenticated', true),
@@ -43,6 +59,8 @@ DECLARE
   result jsonb;
   mapping uuid := gen_random_uuid();
   passes int := 0;
+  lease record;
+  request jsonb := jsonb_build_object('organization_id',acme,'action','request_erase','reason','Requested','confirm_name','Lifecycle Acme');
   token text := gen_random_uuid()::text;
   change text := 'SELECT api.tenant_lifecycle_change_v1(%L::jsonb)';
 BEGIN
@@ -136,7 +154,7 @@ BEGIN
   RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', home, 'action', 'suspend', 'reason', 'x')), '22023', 'own_organization',
     'staff cannot suspend their own organization');
   RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'suspend', 'reason', ' ')), '22023', 'reason_required', 'a reason is required');
-  RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'x', 'confirm_name', 'Lifecycle Acme')),
+  RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'request_erase', 'reason', 'x', 'confirm_name', 'Lifecycle Acme')),
     '22023', 'tenant_action_not_allowed', 'an active tenant cannot be erased');
 
   -- Suspension blocks people and machines. Only staff can lift it.
@@ -186,6 +204,13 @@ BEGIN
     'tenant_user_required%', 'nor close the account as the customer');
   RETURN NEXT is(api.ui_tenant_account_v1() -> 'can_manage', 'false'::jsonb, 'the account page is read-only for them');
 
+  RESET ROLE;
+  IF to_regprocedure('public.audit_append_attributed_v1(uuid,text,text,text,text,text,jsonb,jsonb,text,uuid,uuid,uuid,text,boolean)') IS NOT NULL THEN
+    RETURN NEXT ok(EXISTS (SELECT FROM audit_events e WHERE e.organization_id = acme AND e.actor_user_id = staff
+      AND e.action = 'organization_lifecycle.read' AND to_jsonb(e)->>'support_session_id' = session_id::text
+      AND to_jsonb(e)->>'authorization_mode' = 'support_session'),'active account read retains support attribution');
+  END IF;
+  SET LOCAL ROLE authenticated;
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/ui_list_resource_v1'), 'a view-only session reads lists');
   RETURN NEXT ok(request_guard.support_session_allows_v1('GET', '/shipments'), 'and records');
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/support_access_end_v1'), 'and can be ended');
@@ -283,32 +308,117 @@ BEGIN
   RETURN NEXT throws_like('SELECT api.ui_me_v1()', '%organization_closed%', 'its users are told it is closed');
 
   PERFORM pg_temp.act_as(staff);
-  result := api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme'));
-  RETURN NEXT is((SELECT string_agg(replace(replace(f ->> 'name', acme::text, 'org'), acme_application::text, 'application'), ' ' ORDER BY f ->> 'name' COLLATE "C")
-      FROM jsonb_array_elements(result -> 'files') f WHERE f ->> 'name' NOT LIKE '%/designer/%'),
-    (SELECT string_agg(replace(replace(n, acme::text, 'org'), acme_application::text, 'application'), ' ' ORDER BY n COLLATE "C") FROM unnest(ARRAY[
-      acme || '/pod/photo.jpg', 'bundles/' || acme || '/labels.pdf', acme || '/lc-import-' || acme || '.csv', 'driver-applications/' || acme_application || '/licence.jpg']) n),
-    'an erasure starts with the stored files of the tenant');
-  RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme')) -> 'done',
-    'false'::jsonb, 'it does not finish while files remain');
-  -- The Storage API deletes with the rights of the caller.
-  PERFORM set_config('storage.allow_delete_query', 'true', true);
+  RETURN NEXT throws_ok(format(change, request || '{"action":"erase"}'), '22023',
+    'tenant_erasure_client_upgrade_required','old clients cannot start a blind loop');
+  RETURN QUERY SELECT throws_ok(format(change, request || jsonb_build_object('reason',v)), '22023',
+    'reason_required','erase requires nonblank text') FROM jsonb_array_elements('["","\t\n ",false,{},42]') v;
+  RETURN NEXT throws_ok(format(change, request || '{"confirm_name":"Other"}'), '22023',
+    'confirm_name_mismatch','erase requires the exact name');
+  PERFORM pg_temp.act_as(other_admin);
+  RETURN NEXT throws_like(format(change, request), '%platform_staff_required%', 'another tenant cannot submit');
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_ok(format(change, request), '55000','tenant_erasure_unavailable','no configured worker');
+  RESET ROLE;
+  RETURN NEXT is((SELECT last_value FROM pg_temp.lifecycle_denials),3::bigint,'incorrect names for schedule, close and erase attempted denial audits');
+  RETURN NEXT ok(EXISTS (SELECT FROM audit_events e WHERE e.actor_user_id = staff AND e.organization_id = acme
+    AND e.action = 'organization_lifecycle.read' AND e.resource_id = acme::text
+    AND to_jsonb(e)->>'support_session_id' IS NULL),'direct staff detail read is audited without a support session');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id = acme),
+    'closing and refused actions do not enqueue');
+  SET LOCAL ROLE service_role;
+  PERFORM api.tenant_storage_claim_deletions_v1(1);
+  RESET ROLE;
+  INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason)
+    VALUES ('public.organizations',acme,acme,'Synthetic legal hold');
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT throws_ok(format(change,request),'55000','tenant_erasure_legal_hold','hold blocks request');
+  RESET ROLE;
+  UPDATE retention_legal_holds SET released_at = now() WHERE record_id = acme;
+  PERFORM public.tenant_storage_orphan_scan_v1(acme);
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at)
+    SELECT acme,changed_at FROM organization_lifecycle WHERE organization_id = acme;
+  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id,status,lease_token,lease_until,delete_authorized_at)
+    SELECT acme,bucket_id,name,id,'processing',gen_random_uuid(),'infinity',now() FROM storage.objects WHERE name = acme || '/pod/photo.jpg'
+    RETURNING * INTO STRICT lease;
+  PERFORM set_config('storage.allow_delete_query','true',true),set_config('request.method','DELETE',true),
+    set_config('request.jwt.claim.role','service_role',true),set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',lease.lease_token)::text,true);
+  RETURN NEXT throws_ok(format('DELETE FROM storage.objects WHERE id=%L',lease.object_id),'42501','storage_delete_permit_invalid','legacy permit cannot spend an unconfirmed scan');
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(staff);
+  result := api.tenant_lifecycle_change_v1(request);
+  RETURN NEXT ok(result @> '{"done":false,"erase_pending":true,"lifecycle_status":"closed"}'
+    AND NOT result ? 'files', 'one request queues work and returns no object paths');
+  PERFORM pg_temp.act_as(staff2);
+  RETURN NEXT is(api.tenant_lifecycle_change_v1(request || '{"reason":"Duplicate"}'),result,'replay is idempotent');
+  RETURN NEXT ok(api.ui_platform_tenant_detail_v1(acme) @> '{"tenant":{"erase_pending":true},"allowed_actions":[]}'
+    AND jsonb_array_length(api.ui_platform_tenant_detail_v1(acme)->'allowed_actions') = 0, 'drawer shows pending without another erase');
+  PERFORM set_config('storage.allow_delete_query','true',true);
   PERFORM pg_temp.act_as(other_admin);
   DELETE FROM storage.objects WHERE name LIKE '%' || acme || '%';
   GET DIAGNOSTICS passes = ROW_COUNT;
-  RETURN NEXT is(passes, 0, 'another tenant cannot delete them');
-  PERFORM pg_temp.act_as(staff);
-  DELETE FROM storage.objects WHERE bucket_id IS NOT NULL;
-  GET DIAGNOSTICS passes = ROW_COUNT;
-  RETURN NEXT is(passes, jsonb_array_length(result -> 'files'), 'staff can delete exactly those files');
-  passes := 0;
-  LOOP
-    result := api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme'));
-    passes := passes + 1;
-    EXIT WHEN (result ->> 'done')::boolean OR passes > 20;
-  END LOOP;
-  RETURN NEXT is(result ->> 'lifecycle_status', 'erased', 'staff erase it');
+  RETURN NEXT is(passes,0,'another tenant cannot delete them');
   RESET ROLE;
+  -- Even a stale pre-upgrade list cannot confer visibility or delete rights.
+  UPDATE organization_lifecycle SET erase_files = jsonb_build_array(jsonb_build_object(
+    'bucket','fieldops-evidence','name',acme || '/pod/photo.jpg')) WHERE organization_id = acme;
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT ok(NOT has_function_privilege('authenticated','public.tenant_files_to_erase_v1()','EXECUTE') AND NOT EXISTS (
+    SELECT FROM storage.objects WHERE name = acme || '/pod/photo.jpg'), 'no legacy file list or read access');
+  DELETE FROM storage.objects WHERE name LIKE '%' || acme || '%';
+  GET DIAGNOSTICS passes = ROW_COUNT;
+  RETURN NEXT is(passes,0,'staff cannot delete tenant objects');
+  RESET ROLE;
+  PERFORM pg_temp.act_as(NULL);
+  PERFORM set_config('request.jwt.claim.role','service_role',true);
+  RETURN NEXT throws_ok(format('DELETE FROM storage.objects WHERE id=%L',lease.object_id),'42501','storage_delete_permit_invalid','confirmation does not revive an old permit');
+  RETURN NEXT is((SELECT count(*) FROM decision_log WHERE organization_id = acme AND decision_point = 'request_erase'
+    AND decision_outcome = 'queued' AND decision_inputs->>'actor_user_id' = staff::text AND decision_reason = 'Requested'),
+    1::bigint,'queue decision preserves original authority');
+  RETURN NEXT is((SELECT count(*) FROM tenant_storage_deletion_ledger_v1 WHERE organization_id = acme
+    AND object_name IN (acme || '/pod/photo.jpg','bundles/' || acme || '/labels.pdf',acme || '/lc-import-' || acme || '.csv',
+      'driver-applications/' || acme_application || '/licence.jpg')),4::bigint,'includes legacy and canonical objects');
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
+    VALUES (other,now(),staff,'Synthetic stale closure','-infinity');
+  FOR n IN 1..3 LOOP
+    PERFORM public.tenant_erasure_tick_v1();
+    UPDATE tenant_storage_requests_v1 SET next_run_at = '-infinity' WHERE organization_id = other AND next_run_at IS NOT NULL;
+  END LOOP;
+  RETURN NEXT ok((SELECT next_run_at IS NULL AND failure_count = 3 AND last_failure = '22023'
+    FROM tenant_storage_requests_v1 WHERE organization_id = other),'permanent closure mismatch stops after three attempts');
+  UPDATE tenant_storage_requests_v1 SET failure_count = 2, last_failure = '55P03' WHERE organization_id = acme;
+  PERFORM public.tenant_erasure_tick_v1();
+  RETURN NEXT ok((SELECT failure_count = 0 AND last_failure IS NULL FROM tenant_storage_requests_v1
+    WHERE organization_id = acme),'healthy neighbor progresses and clears transient failures');
+  RETURN NEXT ok(EXISTS (SELECT FROM auth.users WHERE id = admin) AND EXISTS (
+    SELECT FROM organization_lifecycle WHERE organization_id = acme AND status = 'closed' AND erase_step = 0),
+    'pending work blocks relational changes');
+  FOR lease IN SELECT * FROM api.tenant_storage_claim_deletions_v1(100) LOOP
+    RETURN NEXT ok(lease.organization_id = acme AND api.tenant_storage_authorize_deletion_v1(lease.id,lease.lease_token),
+      'worker needs a permit for the requested tenant');
+    PERFORM set_config('request.method','DELETE',true), set_config('request.jwt.claim.role','service_role',true),
+      set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',lease.lease_token)::text,true);
+    DELETE FROM storage.objects WHERE (bucket_id,name) = (lease.bucket_id,lease.object_name);
+    RETURN NEXT ok(api.tenant_storage_record_deletion_v1(lease.id,lease.lease_token,true),'worker records confirmed absence');
+  END LOOP;
+  PERFORM set_config('request.headers','{}',true), set_config('request.method','',true);
+  UPDATE tenant_erasure_worker_v1 SET last_claim_at = '-infinity';
+  PERFORM public.tenant_erasure_tick_v1();
+  RETURN NEXT ok(EXISTS (SELECT FROM auth.users WHERE id = admin),'stale dispatcher blocks even an empty queue');
+  PERFORM api.tenant_storage_claim_deletions_v1(1);
+  INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason)
+    VALUES ('public.users',admin,acme,'Synthetic late hold');
+  PERFORM public.tenant_erasure_tick_v1();
+  RETURN NEXT ok(EXISTS (SELECT FROM auth.users WHERE id = admin),'late hold blocks even after all receipts');
+  UPDATE retention_legal_holds SET released_at = now() WHERE record_id = admin;
+  FOR n IN 1..20 LOOP
+    PERFORM public.tenant_erasure_tick_v1();
+    EXIT WHEN EXISTS (SELECT FROM organization_lifecycle WHERE organization_id = acme AND status = 'erased');
+  END LOOP;
+  RETURN NEXT ok(EXISTS (SELECT FROM organization_lifecycle WHERE organization_id = acme AND status = 'erased'
+    AND changed_by = staff AND reason = 'Requested') AND EXISTS (SELECT FROM decision_log WHERE organization_id = acme
+    AND decision_point = 'erase' AND decision_outcome = 'erased' AND decision_inputs->>'actor_user_id' = staff::text),
+    'server finishes without a browser and attributes completion to the original staff member');
   RETURN NEXT is((SELECT count(*)::int FROM public.recipients WHERE organization_id = acme AND (name <> 'Erased' OR phone_number NOT LIKE '+999%')), 0, 'recipients are anonymous');
   RETURN NEXT is((SELECT count(*)::int FROM public.recipients WHERE organization_id = acme), 2, 'their rows stay for the shipments');
   RETURN NEXT is((SELECT raw_input || COALESCE(line1, '') FROM public.addresses WHERE id = acme_address), 'Erased', 'addresses are erased');

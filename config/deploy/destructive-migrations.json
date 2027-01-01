@@ -86,5 +86,21 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:30:00Z",
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
+  },
+  {
+    "file": "20270101023008_tenant_erasure_continuation_v1.sql",
+    "sha256": "82af1673ba81f825a834785e2e8abcabc416d0197a7e98f601291b87bd56cf4c",
+    "issue": 3007,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T03:42:04Z",
+    "reason": "Invalidates legacy scan approvals and constrains scan_complete to live staff-confirmed requests so stale leases cannot authorize deletion. No rows or objects are deleted by migration. Keep both switches off and correct eligibility by rolling forward."
+  },
+  {
+    "file": "20270101023018_retire_browser_tenant_erasure_v1.sql",
+    "sha256": "c6e2770057aae57243e1376c761f352bd9f28e445423a3a5a892413bdeaabcf6",
+    "issue": 3007,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T03:09:12Z",
+    "reason": "Removes the two browser erasure policies on storage.objects, narrows the evidence and label read policies and revokes access to the obsolete file list. No rows or objects are deleted. Keep server erasure disabled and roll forward if a policy needs correction."
   }
 ]

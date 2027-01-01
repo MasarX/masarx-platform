@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(29);
+SELECT plan(32);
 
 CREATE TEMP TABLE lpr(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO lpr(key) VALUES ('org_a'), ('org_b'), ('staff'), ('provider'), ('provider_a'), ('provider_b');
@@ -82,16 +82,46 @@ SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('org_a')), 
 SELECT ok(NOT has_function_privilege(r, 'public.tenant_erase_logs_v1(uuid,integer)', 'EXECUTE'), r || ' cannot erase logs directly') FROM unnest(ARRAY['authenticated', 'service_role']) r;
 INSERT INTO organization_lifecycle(organization_id, status) VALUES (pg_temp.i('org_a'), 'closed') ON CONFLICT (organization_id) DO UPDATE SET status = 'closed';
 SELECT set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.i('staff'), 'role', 'authenticated')::text, true), set_config('request.jwt.claim.sub', pg_temp.i('staff')::text, true), set_config('request.jwt.claim.role', 'authenticated', true);
-CREATE FUNCTION pg_temp.erase() RETURNS text LANGUAGE plpgsql AS $$
-DECLARE r jsonb;
+\ir ../helpers/tenant_erasure_fixture.psql
+-- A mixed export can lose its cleanup proof between phases. Keep the real
+-- storage readiness check and vary only the private export response.
+CREATE TABLE IF NOT EXISTS public.platform_export_job_tenants (organization_id uuid);
+CREATE TEMP TABLE export_proof(remaining integer);
+INSERT INTO export_proof VALUES (0);
+CREATE OR REPLACE FUNCTION public.platform_export_erasure_ready_v1(p_organization_id uuid)
+RETURNS boolean LANGUAGE sql VOLATILE AS $$
+  UPDATE pg_temp.export_proof SET remaining = remaining - 1
+    WHERE p_organization_id = pg_temp.i('org_a') RETURNING remaining >= 0;
+$$;
+REVOKE ALL ON FUNCTION public.platform_export_erasure_ready_v1(uuid) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+CREATE FUNCTION pg_temp.erase() RETURNS SETOF text LANGUAGE plpgsql AS $$
+DECLARE state text;
 BEGIN
-  FOR n IN 1..40 LOOP
-    r := api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', pg_temp.i('org_a'), 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Logs org_a'));
-    EXIT WHEN (r->>'done')::boolean;
+  PERFORM api.tenant_storage_claim_deletions_v1(1);
+  PERFORM api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', pg_temp.i('org_a'),
+    'action', 'request_erase', 'reason', 'Requested', 'confirm_name', 'Logs org_a'));
+  FOR phase IN 1..3 LOOP
+    FOR n IN 1..40 LOOP
+      UPDATE pg_temp.export_proof SET remaining = phase - 1;
+      PERFORM public.tenant_erasure_tick_v1();
+      EXIT WHEN (SELECT remaining < 0 FROM pg_temp.export_proof);
+    END LOOP;
+    RETURN NEXT ok((SELECT remaining = -1 FROM pg_temp.export_proof) AND EXISTS (
+      SELECT FROM organization_lifecycle WHERE organization_id = pg_temp.i('org_a') AND status = 'closed'
+        AND (phase <> 1 OR erase_step = 0))
+      AND pg_temp.left('archive.api_call_log_lpr_archived','org_a') = CASE WHEN phase < 3 THEN 3 ELSE 0 END,
+      (ARRAY['pending export blocks relational work','in-flight cleanup blocks log deletion',
+             'late upload blocks final completion'])[phase]);
   END LOOP;
-  RETURN r->>'lifecycle_status';
+  UPDATE pg_temp.export_proof SET remaining = 120;
+  FOR n IN 1..40 LOOP
+    PERFORM public.tenant_erasure_tick_v1();
+    SELECT status INTO state FROM public.organization_lifecycle WHERE organization_id = pg_temp.i('org_a');
+    EXIT WHEN state = 'erased';
+  END LOOP;
+  RETURN NEXT is(state, 'erased', 'confirmed cleanup lets the server finish');
 END $$;
-SELECT is(pg_temp.erase(), 'erased', 'staff erase the organization');
+SELECT * FROM pg_temp.erase();
 CREATE TEMP TABLE lpr_place(name text, a int, b int);
 INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.api_call_log_lpr_archived', 0, 3), ('archive.audit_table_changes_lpr_old', 1, 1), ('archive.finance_events_lpr', 1, 1);
 SELECT is(ARRAY[pg_temp.left(name, 'org_a'), pg_temp.left(name, 'org_b')], ARRAY[a, b], name || CASE a WHEN 0 THEN ': its rows are gone, those of the other one stay' ELSE ' stays as it was' END) FROM lpr_place;

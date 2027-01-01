@@ -6,7 +6,7 @@ import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
 import * as tenants from '@/lib/data-source/tenants';
-import * as supabase from '@/lib/supabase';
+import * as source from '@/lib/data-source';
 import { TenantsModule } from '@/modules/platform/tenants';
 
 const go = vi.fn();
@@ -130,25 +130,7 @@ describe('TenantsModule', () => {
     await waitFor(() => expect(start.mock.calls[0]?.[0]).toMatchObject({ allow_changes: true }));
   });
 
-  it('keeps calling until the erasure is finished', async () => {
-    await tenants.tenant_lifecycle_change_v1({
-      organization_id: 'org_seed_paused',
-      action: 'close',
-      reason: 'x',
-    });
-    const step = {
-      ok: true,
-      organization_id: 'org_seed_paused',
-      action: 'erase' as const,
-      closure_scheduled_for: null,
-    };
-    const files = [{ bucket: 'labels', name: 'a.pdf' }];
-    const deleted = vi.spyOn(tenants, 'deleteTenantFiles').mockResolvedValue();
-    const change = vi
-      .spyOn(tenants, 'tenant_lifecycle_change_v1')
-      .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false, files })
-      .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false })
-      .mockResolvedValueOnce({ ...step, lifecycle_status: 'erased', done: true });
+  async function submitErase() {
     renderWithProviders(<TenantsModule />, { identity: staff });
     const { user, panel } = await openTenant('Najd Couriers');
     await user.click(within(panel).getByRole('button', { name: 'Erase personal data' }));
@@ -156,28 +138,56 @@ describe('TenantsModule', () => {
     await user.type(within(form).getByLabelText('Reason'), 'Requested');
     await user.type(within(form).getByLabelText('Type Najd Couriers to confirm'), 'Najd Couriers');
     await user.click(within(form).getByRole('button', { name: 'Erase personal data' }));
+    return { panel, form };
+  }
+
+  it('submits once and keeps the closed tenant pending without browser deletion', async () => {
+    await tenants.tenant_lifecycle_change_v1({
+      organization_id: 'org_seed_paused',
+      action: 'close',
+      reason: 'x',
+    });
+    const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1');
+    const { panel } = await submitErase();
     await waitFor(() => expect(screen.queryByTestId('tenant-form-erase')).toBeNull());
-    expect(change).toHaveBeenCalledTimes(3);
-    expect(deleted.mock.calls).toEqual([[files]]);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(await within(panel).findByText('Erasure pending')).toBeInTheDocument();
+    expect(within(panel).getByText('Closed')).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Erase personal data' })).toBeNull();
   });
 
-  it('deletes the listed files of a tenant, and stops when the server refuses', async () => {
-    const remove = vi.fn(async (names: string[]): Promise<{ data: unknown[]; error: null }> => ({
-      data: names,
-      error: null,
-    }));
-    const from = vi.fn((_bucket: string) => ({ remove }));
-    vi.spyOn(supabase, 'getSupabaseClient').mockReturnValue({ storage: { from } } as never);
-    const files = [
-      { bucket: 'labels', name: 'a.pdf' },
-      { bucket: 'fieldops-evidence', name: 'b.jpg' },
-      { bucket: 'labels', name: 'c.pdf' },
-    ];
-    await tenants.deleteTenantFiles(files);
-    expect(from.mock.calls).toEqual([['labels'], ['fieldops-evidence']]);
-    expect(remove.mock.calls).toEqual([[['a.pdf', 'c.pdf']], [['b.jpg']]]);
-    remove.mockResolvedValue({ data: [], error: null });
-    await expect(tenants.deleteTenantFiles(files)).rejects.toThrow('No file was deleted from labels');
+  it('does not repeat a legacy response or announce completion when the queue receipt is missing', async () => {
+    const organization_id = 'org_seed_paused';
+    await tenants.tenant_lifecycle_change_v1({ organization_id, action: 'close', reason: 'x' });
+    const legacy = {
+      ok: true,
+      organization_id,
+      action: 'erase' as const,
+      lifecycle_status: 'closed' as const,
+      closure_scheduled_for: null,
+      done: false,
+      files: [{ bucket: 'labels', name: 'private-example.pdf' }],
+    };
+    const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1').mockResolvedValueOnce(legacy);
+    const { panel, form } = await submitErase();
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Could not confirm the request');
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/private-example/)).toBeNull();
+    expect(within(panel).queryByText('Erasure pending')).toBeNull();
+  });
+
+  it('uses a distinct request action so older databases cannot start a browser erasure', async () => {
+    const args = {
+      organization_id: 'org_seed_paused',
+      action: 'erase' as const,
+      reason: 'Requested',
+      confirm_name: 'Najd Couriers',
+    };
+    const rpc = vi.spyOn(source, 'liveRpc').mockRejectedValue(new Error('tenant_action_not_allowed'));
+    await expect(tenants.tenant_lifecycle_change_v1(args)).rejects.toThrow('tenant_action_not_allowed');
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('tenant_lifecycle_change_v1', {
+      p_args: { ...args, action: 'request_erase' },
+    });
   });
 
   it('ends an active visit from the support tab', async () => {

@@ -18,8 +18,9 @@ SELECT is((SELECT array_agg(p.oid::regprocedure::text ORDER BY p.proname) FROM p
           ARRAY['api.tenant_storage_authorize_deletion_v1(uuid,uuid)','api.tenant_storage_claim_deletions_v1(integer)',
                 'api.tenant_storage_record_deletion_v1(uuid,uuid,boolean,text)'],'exact service worker entry points in api');
 SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_guard_delete_v1()','EXECUTE'),'guard is trigger-only');
-SELECT throws_ok('SELECT api.tenant_storage_claim_deletions_v1(501)',
-  '22023','invalid_storage_limit','oversize claim rejected');
+SELECT is((SELECT active FROM cron.job WHERE jobname = 'tenant_erasure_tick'),false,'erasure scheduler ships disabled');
+SELECT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1())
+  AND NOT EXISTS (SELECT FROM public.tenant_erasure_worker_v1), 'disabled worker cannot claim or report ready');
 SELECT throws_ok('SELECT public.tenant_storage_orphan_scan_v1(gen_random_uuid(),NULL)',
   '22023','invalid_storage_scan','unbounded scan rejected');
 
@@ -60,6 +61,10 @@ BEGIN
   END IF;
 END;
 $fixture$;
+
+\ir ../helpers/tenant_erasure_fixture.psql
+SELECT throws_ok('SELECT api.tenant_storage_claim_deletions_v1(501)',
+  '22023','invalid_storage_limit','oversize claim rejected');
 
 -- Exercise the exact Storage trigger on synthetic rows, without changing
 -- Storage metadata or disabling Storage's own direct-delete protection.
@@ -122,6 +127,13 @@ BEGIN
   RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'partial page blocks completion after release');
   RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
     b || '/escaped',bucket,a || '/third'),'42501','storage_path_reserved_for_erasure','unscanned source cannot move');
+  RETURN NEXT throws_ok(format('UPDATE tenant_storage_requests_v1 SET scan_complete=true WHERE organization_id=%L',a),
+    '23514',NULL,'an unconfirmed scan cannot become eligible');
+  FOR n IN 1..9 LOOP
+    RETURN NEXT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1(1)), 'unconfirmed work never consumes a lease');
+  END LOOP;
+  UPDATE tenant_storage_requests_v1 SET requested_by = gen_random_uuid(), request_reason = 'Synthetic consent',
+    next_run_at = clock_timestamp() WHERE organization_id = a;
   RETURN NEXT is(tenant_storage_orphan_scan_v1(a,1),1,'remaining orphan classified without enqueueing more');
   UPDATE retention_legal_holds SET released_at = clock_timestamp() + interval '1 day' WHERE record_id = a;
   RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
@@ -274,6 +286,8 @@ BEGIN
   INSERT INTO support_messages(support_case_id,organization_id,direction,channel,artifact_id)
     VALUES (ticket,other,'outbound','in_app',doc);
   ALTER TABLE support_messages ENABLE TRIGGER trg_support_messages_storage_v1;
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
+    SELECT organization_id,changed_at,gen_random_uuid(),'Synthetic consent',now() FROM organization_lifecycle WHERE organization_id IN (b,c,other);
   PERFORM tenant_storage_enqueue_v1(other);
   RETURN NEXT ok(NOT tenant_storage_ready_v1(other),'foreign links block the referencing tenant too');
   RETURN NEXT ok(NOT tenant_storage_exclusive_v1(c,bucket,c || '/support'),
@@ -283,7 +297,11 @@ BEGIN
   INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id)
     SELECT c,bucket_id,name,id FROM storage.objects WHERE bucket_id = 'label-render-assets' AND name = legacy
     RETURNING id INTO stale;
-  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1();
+  UPDATE tenant_storage_requests_v1 SET scan_complete=false,requested_by=NULL,request_reason=NULL,next_run_at=NULL WHERE organization_id=other;
+  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,next_attempt_at)
+    VALUES(other,bucket,other || '/legacy','-infinity');
+  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1(1);
+  RETURN NEXT is(next_lease.id,stale,'a confirmed neighbor gets the limited slot ahead of unconfirmed work');
   RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(stale,next_lease.lease_token),
     'a stale sole claim does not authorize a shared legacy logo');
   RETURN NEXT is((SELECT status FROM tenant_storage_deletion_ledger_v1 WHERE id = stale),'dead',
