@@ -1262,6 +1262,8 @@ WHERE member.function_oid IS NULL
 ORDER BY entry.signature, caller.role_name;
 
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('public.organization_membership_can_manage_v1(uuid)', '{authenticated}', 'RLS helper limits hierarchy membership management to platform users and active organization administrators', 'postgres'),
+  ('public.is_in_scope_v1(uuid,uuid)', '{authenticated}', 'RLS helper rejects subject substitution unless the caller is a platform user', 'postgres'),
   ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres');
 
 SELECT is_empty(

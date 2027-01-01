@@ -79,6 +79,10 @@ CREATE TEMP TABLE definer_permission_no_check (
 );
 
 INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('public.organization_membership_can_manage_v1(uuid)',
+   'Returns only whether the caller is platform staff or has an active administrative membership in the supplied organization.'),
+  ('public.is_in_scope_v1(uuid,uuid)',
+   'Rejects subject substitution by non-platform callers and tests only their own path to the supplied node.'),
   ('public.support_message_is_customer_facing_v1(text,text)',
    'RLS helper derives the caller organization from the authenticated session and reads only customer-facing lookup metadata; no organization ID is accepted from the caller.'),
   ('api.check_my_plan_entitlement_v1(text)',
