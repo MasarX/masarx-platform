@@ -1,6 +1,6 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { logStructured, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, logStructured, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   asString,
   readClientIp,
@@ -64,6 +64,7 @@ const createServiceClient = () => {
       schema: DRIVER_SIGNUP_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
       },

@@ -97,6 +97,9 @@ test.each([
       createClient.mockClear();
       expect((await invoke(requestUrl)).status).toBe(200);
       expect(createClient.mock.calls.map(([url]) => url)).toEqual(Array(clientCount).fill(configuredOrigin));
+      for (const [, , options] of createClient.mock.calls) {
+        expect(options.global.fetch).toBe(shared.fetchSupabase);
+      }
     }
   }
 });

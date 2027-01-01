@@ -1,11 +1,12 @@
 import postgres from "npm:postgres@3.4.9";
-import { readEnv } from "./mod.mjs";
+import { EdgeRequestTimeout, readEnv, withSupabaseQueryDeadline } from "./mod.mjs";
 
 export type HotpathMode = "rest_rpc" | "direct_pooler";
 
 type HotpathRpcResult<T> = {
   data: T | null;
   error: Error | null;
+  timedOut?: boolean;
   transport: "direct_pooler";
 };
 
@@ -74,7 +75,7 @@ const createHotpathSql = async (): Promise<HotpathSql | null> => {
     onnotice: () => {},
   });
   try {
-    await sql`select 1`;
+    await withSupabaseQueryDeadline(sql`select 1`);
     return sql;
   } catch (error) {
     try {
@@ -128,18 +129,18 @@ export const executeHotpathRpc = async <T = unknown>(
 
     switch (functionName) {
       case "resolve_settings_merged": {
-        const rows = await sql.unsafe<{ value: T }[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<{ value: T }[]>(
           "select public.resolve_settings_merged($1::text, $2::text, $3::uuid) as value",
           [
             args.p_category ?? null,
             args.p_scope_type ?? null,
             args.p_scope_id ?? null,
           ],
-        );
+        ));
         return { data: rows[0]?.value ?? null, error: null, transport: "direct_pooler" };
       }
       case "request_label_generation_bulk_compact_v1": {
-        const rows = await sql.unsafe<{ value: T }[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<{ value: T }[]>(
           "select public.request_label_generation_bulk_compact_v1($1::jsonb, $2::text, $3::uuid, $4::text, $5::text) as value",
           [
             toJsonArg(args.p_shipments),
@@ -148,11 +149,11 @@ export const executeHotpathRpc = async <T = unknown>(
             args.p_requested_source ?? null,
             args.p_job_purpose ?? null,
           ],
-        );
+        ));
         return { data: rows[0]?.value ?? null, error: null, transport: "direct_pooler" };
       }
       case "request_label_generation_target_v1": {
-        const rows = await sql.unsafe<{ value: T }[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<{ value: T }[]>(
           "select public.request_label_generation_target_v1($1::text, $2::uuid, $3::text, $4::uuid, $5::text, $6::uuid, $7::text) as value",
           [
             args.p_target_type ?? null,
@@ -163,11 +164,11 @@ export const executeHotpathRpc = async <T = unknown>(
             args.p_target_box_id ?? null,
             args.p_job_purpose ?? null,
           ],
-        );
+        ));
         return { data: rows[0]?.value ?? null, error: null, transport: "direct_pooler" };
       }
       case "request_label_generation_target_for_step_v1": {
-        const rows = await sql.unsafe<{ value: T }[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<{ value: T }[]>(
           "select public.request_label_generation_target_for_step_v1($1::uuid, $2::text, $3::uuid, $4::text, $5::uuid, $6::text, $7::uuid, $8::text) as value",
           [
             args.p_workflow_run_step_id ?? null,
@@ -179,11 +180,11 @@ export const executeHotpathRpc = async <T = unknown>(
             args.p_target_box_id ?? null,
             args.p_job_purpose ?? null,
           ],
-        );
+        ));
         return { data: rows[0]?.value ?? null, error: null, transport: "direct_pooler" };
       }
       case "request_label_generation_bulk_compact_for_step_v1": {
-        const rows = await sql.unsafe<{ value: T }[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<{ value: T }[]>(
           "select public.request_label_generation_bulk_compact_for_step_v1($1::uuid, $2::jsonb, $3::text, $4::uuid, $5::text, $6::text) as value",
           [
             args.p_workflow_run_step_id ?? null,
@@ -193,61 +194,61 @@ export const executeHotpathRpc = async <T = unknown>(
             args.p_requested_source ?? null,
             args.p_job_purpose ?? null,
           ],
-        );
+        ));
         return { data: rows[0]?.value ?? null, error: null, transport: "direct_pooler" };
       }
       case "lease_and_compose_label_payloads_compact": {
-        const rows = await sql.unsafe<T[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<T[]>(
           "select * from public.lease_and_compose_label_payloads_compact($1::uuid[], $2::int, $3::int)",
           [
             args.p_job_ids ?? [],
             args.p_lease_seconds ?? null,
             args.p_max_jobs ?? null,
           ],
-        );
+        ));
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "lease_label_jobs_by_ids_compact": {
-        const rows = await sql.unsafe<T[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<T[]>(
           "select * from public.lease_label_jobs_by_ids_compact($1::uuid[], $2::int, $3::int)",
           [
             args.p_job_ids ?? [],
             args.p_lease_seconds ?? null,
             args.p_max_jobs ?? null,
           ],
-        );
+        ));
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "lease_label_jobs_by_ids": {
-        const rows = await sql.unsafe<T[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<T[]>(
           "select * from public.lease_label_jobs_by_ids($1::uuid[], $2::int, $3::int)",
           [
             args.p_job_ids ?? [],
             args.p_lease_seconds ?? null,
             args.p_max_jobs ?? null,
           ],
-        );
+        ));
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "compose_label_payloads": {
-        const rows = await sql.unsafe<T[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<T[]>(
           "select * from public.compose_label_payloads($1::uuid[])",
           [args.p_job_ids ?? []],
-        );
+        ));
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "get_label_jobs_status": {
-        const rows = await sql.unsafe<T[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<T[]>(
           "select * from public.get_label_jobs_status($1::uuid[])",
           [args.p_job_ids ?? []],
-        );
+        ));
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "complete_label_jobs": {
-        const rows = await sql.unsafe<{ value: T }[]>(
+        const rows = await withSupabaseQueryDeadline(sql.unsafe<{ value: T }[]>(
           "select public.complete_label_jobs($1::jsonb) as value",
           [toJsonArg(args.p_results)],
-        );
+        ));
         return { data: rows[0]?.value ?? null, error: null, transport: "direct_pooler" };
       }
       default:
@@ -261,6 +262,7 @@ export const executeHotpathRpc = async <T = unknown>(
     return {
       data: null,
       error: wrapError(error),
+      timedOut: error instanceof EdgeRequestTimeout,
       transport: "direct_pooler",
     };
   }

@@ -60,6 +60,10 @@ describe('tenant-signup-intake auth hardening', () => {
     await expect(observe('persistence',async()=>value)).resolves.toBe(value);
     await expect(observe('auto_approve',async()=>{throw failure;})).rejects.toBe(failure);
   });
+  let fetchSupabase;
+  beforeAll(async () => {
+    ({ fetchSupabase } = await import('../../../supabase/functions/_shared/mod.mjs'));
+  });
   const loadServiceFactory = (createClient, overrides = {}) => {
     const ts = require('typescript');
     const ast = ts.createSourceFile(functionPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -88,7 +92,7 @@ describe('tenant-signup-intake auth hardening', () => {
     const js = ts.transpileModule([...declarations.values()].join('\n'), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText;
-    const env = { SUPABASE_URL: 'https://fixture.invalid', SUPABASE_SERVICE_KEY: 'service.fixture.jwt',
+    const env = { fetchSupabase, SUPABASE_URL: 'https://fixture.invalid', SUPABASE_SERVICE_KEY: 'service.fixture.jwt',
       SUPABASE_ANON_KEY: 'anon.fixture.jwt', EDGE_SUPABASE_SECRET_KEY: '', TENANT_SIGNUP_RPC_SCHEMA: 'api', ...overrides };
     return new Function(...Object.keys(env), 'createClient', 'asString', js + ';return createServiceClient;')(...Object.values(env), createClient, asString);
   };
@@ -101,7 +105,7 @@ describe('tenant-signup-intake auth hardening', () => {
     const createClient = jest.fn(() => client);
     expect(loadServiceFactory(createClient, overrides)()).toBe(client);
     expect(createClient).toHaveBeenCalledWith('https://fixture.invalid', key,
-      { auth: { persistSession: false }, db: { schema: 'api' }, global: { headers: { apikey } } });
+      { auth: { persistSession: false }, db: { schema: 'api' }, global: { fetch: fetchSupabase, headers: { apikey } } });
   });
   test.each([{ SUPABASE_URL: '' }, { SUPABASE_SERVICE_KEY: '' }])('actual tenant factory fails closed before construction (%j)', overrides => {
     const createClient = jest.fn();

@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
@@ -90,6 +90,7 @@ const createUserClient = (token: string) => {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: "api" },
     global: {
+      fetch: fetchSupabase,
       headers: {
         Authorization: `Bearer ${token}`,
         apikey: SUPABASE_ANON_KEY,
@@ -110,6 +111,7 @@ const createServiceClient = () => {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: "api" },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
         ...(isJwtLike(serviceKey) ? { Authorization: `Bearer ${serviceKey}` } : {}),

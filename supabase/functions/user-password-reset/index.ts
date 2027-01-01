@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   AUTH_CALLBACK_PATH,
@@ -42,6 +42,7 @@ const newClient = (key: string, bearer: string | null) =>
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: "api" },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: key,
         ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),

@@ -1,3 +1,4 @@
+import { fetchSupabase } from "./_shared/mod.mjs";
 import { turnstileHostnameFailure, verifyMarketingTurnstile } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
@@ -122,6 +123,7 @@ const createServiceClient = () => {
       schema: TENANT_SIGNUP_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
       },

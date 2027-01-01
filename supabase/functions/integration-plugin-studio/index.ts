@@ -1,4 +1,4 @@
-import { withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { previewRuntimeMapping } from "./studio-mapping-preview.mjs";
 import { submitStudioTest } from "./studio-test-submit.mjs";
@@ -168,6 +168,7 @@ const createUserClient = (supabaseUrl: string, token: string) =>
     },
     db: { schema: "api" },
     global: {
+      fetch: fetchSupabase,
       headers: {
         Authorization: `Bearer ${token}`,
         apikey: SUPABASE_ANON_KEY,
@@ -1196,6 +1197,7 @@ const buildStudioReview = async (
       readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", ["SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY"]);
     if (!SUPABASE_URL || !key) throw createHttpError(503, "Mapping preview unavailable", "studio.preview.unavailable");
     const privateClient = createClient(SUPABASE_URL, key, {
+      global: { fetch: fetchSupabase },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       db: { schema: "api" },
     });
@@ -1810,6 +1812,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         `${supabaseUrl.replace(/\/+$/g, "")}/functions/v1`;
       // Match the existing Edge secret/JWT key-plane contract. Never return this client or material.
       const privateClient = createClient(SUPABASE_URL, key, {
+        global: { fetch: fetchSupabase },
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
         db: { schema: "api" },
       });

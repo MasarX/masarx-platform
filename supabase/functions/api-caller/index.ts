@@ -1,4 +1,4 @@
-import { withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { authorizeApiCallerOperation, authorizeEdgeRequest } from "./auth.mjs";
 import { clientSignatureHeaders } from "./client-signature.mjs";
@@ -120,7 +120,7 @@ const CI_SIMULATED_PROVIDER = {
 const ALLOW_DEV_DIRECT_EGRESS = EDGE_ENVIRONMENT === "dev" &&
   Object.values(GUARDED_EGRESS_PROXY_ENV).every((key) => Deno.env.get(key) === undefined);
 const RENDERER_TRANSPORT_HEADER = "x-masarx-renderer-transport";
-const fetchWorkerRpc = createInlineWakeRpcFetch(SUPABASE_URL, "api-caller");
+const fetchWorkerRpc = createInlineWakeRpcFetch(SUPABASE_URL, "api-caller", fetchSupabase);
 const createWorkerClient = (headers: Record<string, string>) =>
   createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false },

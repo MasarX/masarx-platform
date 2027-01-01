@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
@@ -55,7 +55,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const userClient = createClient(url, anonKey, {
       db: { schema: "api" },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { headers: { Authorization: "Bearer " + token } },
+      global: { fetch: fetchSupabase, headers: { Authorization: "Bearer " + token } },
       accessToken: async () => token,
     });
     const prepared = await userClient.rpc("prepare_fieldops_reassignment_v1", {
@@ -74,6 +74,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     // No caller actor/org/task/workflow input crosses the service boundary.
     // The SDK uses the selected service JWT or secret key as its matching apikey.
     const serviceClient = createClient(url, serviceKey, {
+      global: { fetch: fetchSupabase },
       db: { schema: "api" },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });

@@ -1,4 +1,4 @@
-const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
+const { expectEdgeEnvelope } = require('./response-contract-helpers');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,7 +34,13 @@ function start({ slotAnswer = { data: slot }, sendAnswer = { data: { ok: true, r
     Deno: { serve: (handler) => { serve = handler; } },
     require(name) {
       if (name.startsWith('npm:@supabase')) {
-        return { createClient: (_url, apiKey, options) => { clients.push([apiKey, options.global?.headers.Authorization]); return { rpc, storage: { from: () => ({ upload, remove }) } }; } };
+        return {
+          createClient: (_url, apiKey, options) => {
+            const authorization = new Headers(options.global?.headers).get('authorization');
+            clients.push({ apiKey, authorization, fetch: options.global?.fetch });
+            return { rpc, storage: { from: () => ({ upload, remove }) } };
+          },
+        };
       }
       return name.endsWith('/cors.mjs') ? cors : { ...shared, readEnv: (name) => env[name] || '' };
     },
@@ -58,7 +64,10 @@ test('stores the bytes at the place the database gave and sends them as the call
   expect(app.rpc.mock.calls.map(([name, value]) => [name, { ...value.p_args }])).toEqual([
     ['support_case_file_slot_v1', args], ['support_case_file_send_v1', args]]);
   expect(app.upload).toHaveBeenCalledWith(key, expect.anything(), { contentType: 'image/png', upsert: false });
-  expect(app.clients).toEqual([['anon', 'Bearer caller'], ['service', undefined]]);
+  expect(app.clients).toEqual([
+    { apiKey: 'anon', authorization: 'Bearer caller', fetch: shared.fetchSupabase },
+    { apiKey: 'service', authorization: null, fetch: shared.fetchSupabase },
+  ]);
   expect(app.remove).not.toHaveBeenCalled();
 });
 

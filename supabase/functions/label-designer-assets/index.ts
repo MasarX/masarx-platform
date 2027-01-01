@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { DOMParser } from "npm:@xmldom/xmldom@0.9.12";
 import { isPngContainer, isJpegContainer } from "./_shared/raster-images.mjs";
-import { canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
@@ -389,7 +389,7 @@ const createUserClient = (token: string) => {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY } },
+    global: { fetch: fetchSupabase, headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON_KEY } },
     accessToken: async () => token,
   });
 };
@@ -398,6 +398,7 @@ const createStorageClient = (token: string) => {
   if (!SUPABASE_URL) throw new Error("missing_supabase_config");
   if (SUPABASE_SERVICE_KEY) {
     return createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
+      global: { fetch: fetchSupabase },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       db: { schema: "api" },
     });

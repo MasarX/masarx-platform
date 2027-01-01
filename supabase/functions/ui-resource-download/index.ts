@@ -1,4 +1,4 @@
-import { withEdgeResponseContext } from "../_shared/mod.mjs";
+import { fetchSupabase, withEdgeResponseContext } from "../_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { canonicalStorageKey, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
@@ -211,7 +211,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { fetch: fetchSupabase, headers: { Authorization: `Bearer ${token}` } },
   });
 
   const expiresRaw = Number.parseInt(String(body.expires_seconds ?? url.searchParams.get("expires_seconds") ?? ""), 10);
@@ -221,6 +221,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   );
 
   const serviceClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    global: { fetch: fetchSupabase },
     auth: { persistSession: false },
     db: { schema: "api" },
   });
