@@ -22,6 +22,29 @@ SELECT 'print', public.invoke_label_renderer_print_sync_v1(gen_random_uuid(), ge
 SELECT ok(receipt @> '{"status":202,"completed":false}'::jsonb AND receipt ? 'edge_job_id',
   kind || ' accepts the request during the deployment window') FROM rollout_receipts;
 
+SELECT is(o.organization_id, CASE WHEN r.kind = 'render' THEN public.marketplace_system_org_id_v1() ELSE f.org END,
+  r.kind || ' uses its verified workflow owner even with a shared renderer binding')
+FROM rollout_receipts r CROSS JOIN renderer_rollout_fixture f
+LEFT JOIN public.outbound_calls o ON o.id = (r.receipt->>'edge_job_id')::uuid;
+SELECT throws_ok(format('UPDATE public.outbound_calls SET organization_id = %L WHERE id = %L',
+  CASE WHEN r.kind = 'render' THEN f.org ELSE public.marketplace_system_org_id_v1() END, r.receipt->>'edge_job_id'),
+  '23514', NULL, r.kind || ' cannot be moved to the other renderer scope')
+FROM rollout_receipts r CROSS JOIN renderer_rollout_fixture f;
+SELECT throws_ok(format('UPDATE public.outbound_calls SET target_id = gen_random_uuid() WHERE id = %L', receipt->>'edge_job_id'),
+  '23514', NULL, 'the renderer target must match the bound reference') FROM rollout_receipts WHERE kind = 'render';
+SELECT throws_ok(format('UPDATE public.outbound_calls SET body = jsonb_build_object(''organization_id'', %L::uuid) WHERE id = %L',
+  f.org, r.receipt->>'edge_job_id'), '23514', NULL, 'a global bridge cannot be reused for a tenant payload')
+FROM rollout_receipts r CROSS JOIN renderer_rollout_fixture f WHERE r.kind = 'render';
+SELECT set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
+SELECT throws_ok(format($copy$
+  INSERT INTO public.outbound_calls(call_type, target_type, target_id, method, url, body, status,
+    renderer_request_id, renderer_credential_ref, context)
+  SELECT call_type, target_type, target_id, method, url, body, status,
+    nextval('public.outbound_request_id_seq'), renderer_credential_ref, context
+  FROM public.outbound_calls WHERE id = %L
+$copy$, receipt->>'edge_job_id'), '23514', NULL, 'copying renderer fields into an automatic wrapper cannot grant system scope')
+FROM rollout_receipts WHERE kind = 'render';
+
 CREATE TEMP TABLE previous_worker_claims AS
 SELECT r.kind, (r.receipt->>'request_id')::bigint AS request_id, claim.*
 FROM rollout_receipts r CROSS JOIN LATERAL public.claim_edge_job_by_id_v1((r.receipt->>'edge_job_id')::uuid) claim;

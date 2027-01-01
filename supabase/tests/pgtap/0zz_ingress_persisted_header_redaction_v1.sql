@@ -1135,6 +1135,14 @@ INSERT INTO public.outbound_calls (
   ('f5000000-0000-0000-0000-000000001904', 'provider_api', 'provider', 'f6000000-0000-0000-0000-000000001904', 'POST', 'https://provider.test/null', NULL, '{}', NULL, '{"api_gateway_request_id":"f7000000-0000-0000-0000-000000001904"}', 'f8000000-0000-0000-0000-000000001901', now()),
   ('f5000000-0000-0000-0000-000000001905', 'provider_api', 'provider', 'f6000000-0000-0000-0000-000000001905', 'POST', 'https://provider.test/malformed', '"historical-malformed-provider-headers"', '{}', '"historical-malformed-response-headers"', '{"api_gateway_request_id":"f7000000-0000-0000-0000-000000001905"}', 'f8000000-0000-0000-0000-000000001901', now() + interval '1 second');
 
+-- Replica fixtures bypass the queue guard on insert. Give each synthetic
+-- provider a real owner before exercising the ordinary redaction updates.
+INSERT INTO public.providers(id, organization_id, name, provider_type)
+SELECT target_id, 'f1000000-0000-0000-0000-000000001901', 'Redaction ' || target_id, 'http'
+FROM public.outbound_calls WHERE workflow_run_step_id = 'f8000000-0000-0000-0000-000000001901';
+UPDATE public.outbound_calls SET organization_id = 'f1000000-0000-0000-0000-000000001901'
+WHERE workflow_run_step_id = 'f8000000-0000-0000-0000-000000001901';
+
 SET LOCAL session_replication_role = origin;
 
 CREATE TEMP TABLE pgtap_ingress_backfill_first AS

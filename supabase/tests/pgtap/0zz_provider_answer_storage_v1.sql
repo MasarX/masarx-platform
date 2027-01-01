@@ -48,8 +48,8 @@ BEGIN
   UPDATE public.workflow_run_steps SET step_status = 'completed', operation_completed_at = now() WHERE workflow_run_id = v_run AND sequence_order < v_step.sequence_order;
   UPDATE public.workflow_run_steps SET step_status = 'in_progress', operation_started_at = now() WHERE id = v_step.id;
   UPDATE public.workflow_runs SET workflow_status = 'in_progress' WHERE id = v_run;
-  INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, headers, body, status, priority, retry_count, max_retries, scheduled_at, correlation_id, workflow_run_step_id, context)
-  VALUES (v_call, 'provider_api', 'provider', k.provider, 'POST', 'https://example.invalid/x', '{}', k.body, 'pending_edge', 100, 0, p_limit, now(), gen_random_uuid(), v_step.id,
+  INSERT INTO public.outbound_calls (id, organization_id, call_type, target_type, target_id, method, url, headers, body, status, priority, retry_count, max_retries, scheduled_at, correlation_id, workflow_run_step_id, context)
+  VALUES (v_call, k.org, 'provider_api', 'provider', k.provider, 'POST', 'https://example.invalid/x', '{}', k.body, 'pending_edge', 100, 0, p_limit, now(), gen_random_uuid(), v_step.id,
     k.context || jsonb_strip_nulls(jsonb_build_object('organization_id', k.org, 'client_id', k.client, 'api_gateway_request_id', v_request, 'api_gateway_route_id', k.route)));
   SET LOCAL session_replication_role = origin;
   UPDATE public.api_gateway_requests SET outbound_call_id = v_call WHERE id = v_request;
@@ -92,15 +92,26 @@ $$;
 -- The other kinds of calls: a change of a shipment, a message, an update to a client and a label.
 CREATE TEMP TABLE simple AS SELECT s.*, gen_random_uuid() AS id, gen_random_uuid() AS token FROM (
   (SELECT 'change of a shipment' AS kind, 'provider_api' AS call_type, r.provider_id AS target, r.id AS route, '{}'::jsonb AS answer FROM api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_update_v1' ORDER BY r.id LIMIT 1)
-  UNION ALL SELECT m.kind, m.call_type, CASE WHEN m.call_type <> 'client_webhook' THEN (SELECT id FROM providers ORDER BY id LIMIT 1) END, NULL, m.answer FROM (VALUES ('WhatsApp message', 'comms_whatsapp', '{"messages": [{"id": "wamid.1"}]}'::jsonb), ('SMS', 'comms_sms', '{"id": "1"}'), ('email', 'comms_email', '{"id": "1"}'), ('update to a client', 'client_webhook', '{}'), ('label', 'provider_api', '{"ok": true}')) AS m(kind, call_type, answer)) s;
+  UNION ALL SELECT m.kind, m.call_type, CASE WHEN m.call_type <> 'client_webhook' THEN (SELECT id FROM providers WHERE public.outbound_provider_in_organization_v1(id, (SELECT org FROM f)) ORDER BY id LIMIT 1) END, NULL, m.answer FROM (VALUES ('WhatsApp message', 'comms_whatsapp', '{"messages": [{"id": "wamid.1"}]}'::jsonb), ('SMS', 'comms_sms', '{"id": "1"}'), ('email', 'comms_email', '{"id": "1"}'), ('update to a client', 'client_webhook', '{}')) AS m(kind, call_type, answer)) s;
 CREATE TEMP TABLE requests AS SELECT id AS call, gen_random_uuid() AS id FROM simple WHERE route IS NOT NULL;
 INSERT INTO api_gateway_requests (id, organization_id, client_id, sender_id, source_id, correlation_id, route_id, method, path, request_headers, request_body, received_at) SELECT q.id, org, client, sender, source, gen_random_uuid(), s.route, 'PUT', '/x', '{}', '{}', now() FROM requests q JOIN simple s ON s.id = q.call, f;
 CREATE TEMP TABLE simple_run AS SELECT start_workflow_run((SELECT id FROM workflow_templates WHERE name = 'api_gateway_shipment_update_default_v1' AND scope_type = 'global'), jsonb_build_object('organization_id', org, 'client_id', client)) AS id FROM f;
 SET LOCAL session_replication_role = replica;
-INSERT INTO outbound_calls (id, call_type, target_type, target_id, method, url, headers, body, status, priority, retry_count, max_retries, scheduled_at, correlation_id, workflow_run_step_id, renderer_credential_ref, context, edge_lease_token, lease_expires_at)
-SELECT s.id, s.call_type, CASE WHEN s.call_type = 'client_webhook' THEN 'client' ELSE 'provider' END, COALESCE(s.target, client), 'POST', 'https://example.invalid/x', '{}', '{}', 'in_progress_edge', 100, 0, 3, now(), gen_random_uuid(), (SELECT w.id FROM workflow_run_steps w JOIN simple_run r ON r.id = w.workflow_run_id ORDER BY w.sequence_order LIMIT 1), CASE WHEN s.kind = 'label' THEN gen_random_uuid() END,
+INSERT INTO outbound_calls (id, organization_id, call_type, target_type, target_id, method, url, headers, body, status, priority, retry_count, max_retries, scheduled_at, correlation_id, workflow_run_step_id, context, edge_lease_token, lease_expires_at)
+SELECT s.id, org, s.call_type, CASE WHEN s.call_type = 'client_webhook' THEN 'client' ELSE 'provider' END, COALESCE(s.target, client), 'POST', 'https://example.invalid/x', '{}', '{}', 'in_progress_edge', 100, 0, 3, now(), gen_random_uuid(), (SELECT w.id FROM workflow_run_steps w JOIN simple_run r ON r.id = w.workflow_run_id ORDER BY w.sequence_order LIMIT 1),
   jsonb_strip_nulls(jsonb_build_object('organization_id', org, 'client_id', client, 'api_gateway_request_id', q.id, 'api_gateway_route_id', s.route, 'api_gateway_path_params', jsonb_build_object('shipmentId', tracking, 'packageId', tracking))), s.token, now() + interval '5 minutes' FROM simple s LEFT JOIN requests q ON q.call = s.id, f;
 SET LOCAL session_replication_role = origin;
+-- Use a real renderer bridge and lease for the label-specific settlement path.
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SELECT public.upsert_label_provider_settings_v1('global', NULL, jsonb_build_object('version', 1, 'providers',
+  jsonb_build_array(jsonb_build_object('name', 'answer-fixture', 'invoke_url',
+    'https://renderer.example.test/functions/v1/label-renderer', 'invoke_secret', encode(gen_random_bytes(20), 'hex')))),
+  'Synthetic renderer answer');
+CREATE TEMP TABLE label_receipt AS SELECT public.invoke_label_renderer(1, jsonb_build_object('organization_id', org)) AS receipt FROM f;
+INSERT INTO simple(kind, call_type, answer, id, token)
+SELECT 'label', 'provider_api', '{"ok":true}', claim.job_id, claim.lease_token
+FROM label_receipt r CROSS JOIN LATERAL public.claim_edge_job_by_id_v1((r.receipt->>'edge_job_id')::uuid) claim;
+SELECT set_config('request.jwt.claims', '', true);
 SELECT is((SELECT count(*)::int FROM simple), 6, 'six other kinds of calls');
 SELECT is(pg_temp.as_caller(format('SELECT api.mark_claimed_edge_job_success_v1(%L, %L, 200, ''{}'', %L, 5)', id, token, answer)), 'done', kind || ': the answer is stored') FROM simple;
 SELECT is(o.status || ' ' || o.response_status_code || ' ' || (o.context ? 'answer_not_processed')::text, 'completed 200 false', s.kind || ': and processed') FROM simple s JOIN outbound_calls o USING (id);

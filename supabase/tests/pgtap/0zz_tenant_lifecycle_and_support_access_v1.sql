@@ -29,6 +29,7 @@ DECLARE
   other_admin uuid := gen_random_uuid();
   acme_client uuid := gen_random_uuid();
   other_client uuid := gen_random_uuid();
+  acme_provider uuid := gen_random_uuid();
   acme_address uuid := gen_random_uuid();
   acme_shipment uuid := gen_random_uuid();
   acme_device uuid := gen_random_uuid();
@@ -61,6 +62,8 @@ BEGIN
     user_type = EXCLUDED.user_type, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
   INSERT INTO public.clients (id, organization_id, name, slug, status)
   VALUES (acme_client, acme, 'Acme Client', 'lc-' || acme_client, 'active'), (other_client, other, 'Other Client', 'lc-' || other_client, 'active');
+  INSERT INTO public.providers (id, organization_id, name, provider_type)
+  VALUES (acme_provider, acme, 'Lifecycle provider', 'http');
   INSERT INTO public.recipients (organization_id, client_id, name, phone_number, preferred_language)
   VALUES (acme, acme_client, 'Synthetic Person A', '+966500000001', 'ar'), (acme, acme_client, 'Synthetic Person B', '+966500000002', 'ar'),
     (other, other_client, 'Synthetic Person C', '+966500000003', 'ar');
@@ -109,9 +112,10 @@ BEGIN
   INSERT INTO public.support_cases (id, organization_id, subject, metadata)
   VALUES (acme_case, acme, 'Synthetic subject', '{"requester_name": "Synthetic Person A", "source": "portal"}');
   INSERT INTO public.support_messages (organization_id, support_case_id, direction, channel, body) VALUES (acme, acme_case, 'inbound', 'portal', 'Synthetic body');
-  INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, workflow_run_step_id, shipment_id)
-  VALUES (acme_call, 'sms', 'shipment', acme_shipment, 'POST', 'https://example.test', gen_random_uuid(), acme_shipment);
-  INSERT INTO public.comms_attempts (outbound_call_id, provider_id, attempt_number, status) VALUES (acme_call, gen_random_uuid(), 1, 'sent');
+  INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, workflow_run_step_id, shipment_id, context)
+  VALUES (acme_call, 'sms', 'provider', acme_provider, 'POST', 'https://example.test', gen_random_uuid(), acme_shipment,
+    jsonb_build_object('organization_id', acme));
+  INSERT INTO public.comms_attempts (outbound_call_id, provider_id, attempt_number, status) VALUES (acme_call, acme_provider, 1, 'sent');
   SET LOCAL session_replication_role = origin;
 
   SET LOCAL ROLE authenticated;

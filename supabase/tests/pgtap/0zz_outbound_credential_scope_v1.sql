@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(26);
+SELECT plan(27);
 
 SELECT ok(origin IS NOT DISTINCT FROM expected, 'origin of ' || COALESCE(url, 'NULL'))
   FROM (
@@ -54,6 +54,7 @@ DECLARE
   v_step public.workflow_run_steps%ROWTYPE;
   v_response public.workflow_handler_response;
   v_job UUID;
+  v_unscoped_job UUID;
   v_lease UUID := gen_random_uuid();
   v_result JSONB;
   v_mapping UUID;
@@ -119,14 +120,31 @@ BEGIN
       FROM public.workflow_run_steps s JOIN public.workflow_runs r ON r.id = s.workflow_run_id WHERE s.id = %L$q$,
       v_operation_b, v_step.id),
     '42501', 'outbound_provider_outside_organization', 'a step cannot run the operation of another tenant');
+  RETURN NEXT throws_ok(format($q$
+    INSERT INTO public.outbound_calls (call_type, target_type, target_id, method, url, context, workflow_run_step_id)
+    VALUES ('provider_api', 'provider', %L, 'POST', 'https://b.example.test/v1/send',
+      jsonb_build_object('organization_id', %L::uuid, 'operation_template_id', %L::uuid), %L)
+    $q$, v_provider_b, v_org_a, v_operation_b, v_step.id),
+    '23514', NULL, 'a new job cannot target a private provider of another tenant');
+
+  -- Stage two independent pre-guard jobs and restore the guard before
+  -- exercising credential lookup. Neither job has a materialized owner.
+  SET CONSTRAINTS ALL IMMEDIATE;
+  ALTER TABLE public.outbound_calls DISABLE TRIGGER trg_outbound_calls_tenant;
+  INSERT INTO public.outbound_calls (call_type, target_type, target_id, method, url, context, workflow_run_step_id)
+  VALUES ('provider_api', 'provider', v_provider_b, 'POST', 'https://b.example.test/v1/send',
+    jsonb_build_object('organization_id', v_org_a, 'operation_template_id', v_operation_b), v_step.id)
+  RETURNING id INTO v_job;
+  PERFORM set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
   INSERT INTO public.outbound_calls (call_type, target_type, target_id, method, url, context)
   VALUES ('provider_api', 'provider', v_provider_b, 'POST', 'https://b.example.test/v1/send',
-    jsonb_build_object('organization_id', v_org_a, 'operation_template_id', v_operation_b))
-  RETURNING id INTO v_job;
+    jsonb_build_object('operation_template_id', v_operation_b))
+  RETURNING id INTO v_unscoped_job;
+  ALTER TABLE public.outbound_calls ENABLE TRIGGER trg_outbound_calls_tenant;
+  PERFORM set_config('app.workflow_run_id', v_run.id::text, true), set_config('app.workflow_run_step_id', v_step.id::text, true);
   RETURN NEXT is(pg_temp.spec_error(v_job), 'outbound_provider_outside_organization',
     'a job of one tenant gets no credential of another tenant');
-  UPDATE public.outbound_calls SET context = jsonb_build_object('operation_template_id', v_operation_b) WHERE id = v_job;
-  RETURN NEXT is(pg_temp.spec_error(v_job), 'outbound_provider_outside_organization',
+  RETURN NEXT is(pg_temp.spec_error(v_unscoped_job), 'outbound_provider_outside_organization',
     'a job without a known organization gets no tenant credential');
   v_result := public.worker_action_call_supplier_api(NULL, jsonb_build_object('operation_template_id', v_operation_b),
     jsonb_build_object('organization_id', v_org_a));
