@@ -100,8 +100,53 @@ REVOKE ALL ON FUNCTION api.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UU
 GRANT EXECUTE ON FUNCTION api.audit_sensitive_access_v1(TEXT, TEXT, TEXT, JSONB, UUID)
   TO service_role;
 
--- Account exports are paged. Emit once at the first page so one export action has
--- one durable audit event instead of one event per page.
+-- A caller can start at any cursor. Summarize the first page once and also
+-- audit every continuation that returns data, before releasing the page.
+CREATE FUNCTION public.audit_tenant_export_page_v1(
+  p_organization_id UUID, p_dataset TEXT, p_first_page BOOLEAN, p_page_size INTEGER,
+  p_row_count INTEGER, p_extra JSONB DEFAULT '{}'::jsonb
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_sequence JSONB := '{}'::jsonb;
+BEGIN
+  IF p_first_page IS NULL OR p_page_size IS NULL OR p_page_size < 1
+     OR p_row_count IS NULL OR p_row_count < 0 THEN
+    RAISE EXCEPTION 'Invalid export page counts' USING ERRCODE = '22023';
+  END IF;
+  IF NOT p_first_page AND p_row_count = 0 THEN RETURN; END IF;
+
+  -- Only the server's sequence can be shared between the two ledgers.
+  IF p_extra->>'export_sequence' IS NOT NULL THEN
+    IF jsonb_typeof(p_extra->'export_sequence') <> 'number' OR p_extra->>'export_sequence' !~ '^-?[0-9]+$' THEN
+      RAISE EXCEPTION 'Invalid export sequence' USING ERRCODE = '22023';
+    END IF;
+    v_sequence := jsonb_build_object('export_sequence', (p_extra->>'export_sequence')::bigint);
+  END IF;
+  IF p_first_page THEN
+    IF p_extra->>'manifest_version' !~ '^[1-9][0-9]*$'
+       OR p_extra->>'manifest_checksum' !~ '^[0-9a-fA-F]{64}$'
+       OR p_extra->>'page_checksum' !~ '^[0-9a-fA-F]{64}$' THEN
+      RAISE EXCEPTION 'Invalid export manifest metadata' USING ERRCODE = '22023';
+    END IF;
+    PERFORM public.log_decision(p_organization_id, 'tenant_export', 'organization', p_organization_id,
+      p_dataset, 'exported', 'tenant_export_page_v1', public.current_correlation_id(),
+      jsonb_strip_nulls(jsonb_build_object('actor_user_id', auth.uid(),
+        'manifest_version', (p_extra->>'manifest_version')::integer,
+        'manifest_checksum', p_extra->>'manifest_checksum', 'page_checksum', p_extra->>'page_checksum')) || v_sequence);
+  END IF;
+  PERFORM public.audit_sensitive_access_v1('security.sensitive_exported', 'tenant_dataset', p_dataset,
+    jsonb_build_object('dataset', p_dataset, 'page_size', p_page_size,
+      'row_count', p_row_count, 'first_page', p_first_page) || v_sequence, p_organization_id);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.audit_tenant_export_page_v1(UUID, TEXT, BOOLEAN, INTEGER, INTEGER, JSONB)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(
   p_dataset TEXT, p_after UUID DEFAULT NULL, p_limit INTEGER DEFAULT 500
 )
@@ -120,12 +165,7 @@ BEGIN
   SELECT COALESCE(jsonb_agg(r.row_data ORDER BY r.id), '[]'::jsonb), count(*), (array_agg(r.id ORDER BY r.id DESC))[1]
     INTO v_rows, v_count, v_last
     FROM public.tenant_export_rows_v1(v_org, p_dataset, p_after, v_limit) r;
-  IF p_after IS NULL THEN
-    PERFORM public.log_decision(v_org, 'tenant_export', 'organization', v_org, p_dataset, 'exported',
-      'tenant_export_page_v1', public.current_correlation_id(), jsonb_build_object('actor_user_id', auth.uid()));
-    PERFORM public.audit_sensitive_access_v1('security.sensitive_exported', 'tenant_dataset', p_dataset,
-      jsonb_build_object('dataset', p_dataset, 'page_size', v_limit), v_org);
-  END IF;
+  PERFORM public.audit_tenant_export_page_v1(v_org, p_dataset, p_after IS NULL, v_limit, v_count);
   RETURN jsonb_build_object('rows', v_rows, 'next', CASE WHEN v_count = v_limit THEN v_last END);
 END;
 $function$;

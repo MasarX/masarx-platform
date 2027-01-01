@@ -46,7 +46,7 @@ describe('AUD-04 domain write audit migration', () => {
 
   test('keeps the pgTAP fixture transactional and complete', () => {
     const fixture = read(pgtapPath);
-    expect(fixture).toContain('SELECT plan(30)');
+    expect(fixture).toContain('SELECT plan(60)');
     expect(fixture.trim()).toMatch(/ROLLBACK;$/);
   });
 
@@ -70,10 +70,28 @@ describe('AUD-04 domain write audit migration', () => {
     expect(sql).toContain(`ON public.${table}\n  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1('${table}')`);
   });
 
-  test('audits paged account exports once at the first page', () => {
-    const body = sql.split('CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(')[1].split('$function$;')[0];
-    const firstPage = body.split('IF p_after IS NULL THEN')[1].split('END IF;')[0];
-    expect(firstPage).toContain("public.audit_sensitive_access_v1('security.sensitive_exported', 'tenant_dataset', p_dataset,");
-    expect(body.match(/public\.audit_sensitive_access_v1\(/g)).toHaveLength(1);
+  test('passes every authorized export page to the private helper before returning it', () => {
+    const body = sql.split('CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(')[1]
+      .split('$function$;')[0].replace(/\s+/g, ' ');
+    expect(body).toContain("public.assert_own_tenant_v1('organizations.write')");
+    expect(body.match(/public\.audit_tenant_export_page_v1\(/g)).toHaveLength(1);
+    expect(body).not.toMatch(/public\.(log_decision|audit_sensitive_access_v1)\(/);
+    expect(body).toContain([
+      'FROM public.tenant_export_rows_v1(v_org, p_dataset, p_after, v_limit) r;',
+      'PERFORM public.audit_tenant_export_page_v1(v_org, p_dataset, p_after IS NULL, v_limit, v_count);',
+      'RETURN jsonb_build_object(',
+    ].join(' '));
+  });
+
+  test('keeps decision summaries first-page only and audits all pages except empty continuations', () => {
+    const helper = sql.split('CREATE FUNCTION public.audit_tenant_export_page_v1(')[1]
+      .split('$function$;')[0].replace(/\s+/g, ' ');
+    expect(helper).toContain('SECURITY INVOKER SET search_path TO pg_catalog, pg_temp');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.audit_tenant_export_page_v1(UUID, TEXT, BOOLEAN, INTEGER, INTEGER, JSONB)\n  FROM PUBLIC, anon, authenticated, service_role;');
+    expect(helper).toContain('IF NOT p_first_page AND p_row_count = 0 THEN RETURN; END IF;');
+    expect(helper.match(/public\.log_decision\(/g)).toHaveLength(1);
+    expect(helper.match(/public\.audit_sensitive_access_v1\(/g)).toHaveLength(1);
+    expect(helper).toMatch(/IF p_first_page THEN .*public\.log_decision\(p_organization_id, 'tenant_export'.* END IF; PERFORM public\.audit_sensitive_access_v1\('security\.sensitive_exported', 'tenant_dataset', p_dataset,/);
+    expect(helper).not.toMatch(/\|\| p_extra\b|\bp_extra \|\|/);
   });
 });
