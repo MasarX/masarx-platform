@@ -162,6 +162,26 @@ SELECT is(public.retention_delete_batch_v1('marketplace_disputes',50,now()),0,
 SELECT is(pg_temp.expire(50,'2000-03-01 11:59:59.999999Z'),0::bigint,'one microsecond before twelve calendar months');
 SELECT is(pg_temp.expire(1,now()),0::bigint,'a one-row budget cannot split a pair');
 
+-- Both starts postdate statement_timestamp(). Check the live event and the
+-- shared parent predicate independently, then roll back for the healthy run.
+SAVEPOINT late_holds;
+DO $$
+BEGIN
+  INSERT INTO public.retention_legal_holds(relation_name,record_id,reason,starts_at)
+    SELECT 'public.marketplace_events',e.id,'Late event',clock_timestamp()
+      FROM snapshot_events e JOIN cases x ON e.resource_id = x.dispute
+      WHERE x.kind = 'due' AND e.event_type = 'dispute.opened'
+    UNION ALL SELECT 'public.marketplace_contracts',contract,'Late contract',clock_timestamp()
+      FROM cases WHERE kind = 'rejected';
+  IF pg_temp.expire(50,now()) <> 0 THEN
+    RAISE EXCEPTION 'Expiry ignored holds placed after statement start';
+  END IF;
+END;
+$$;
+SELECT is((SELECT count(*) FROM public.marketplace_events e JOIN cases x ON x.dispute = e.resource_id
+  WHERE x.kind IN ('due','rejected')),4::bigint,'late event and contract holds protect both eligible pairs');
+ROLLBACK TO late_holds;
+
 INSERT INTO public.retention_legal_holds(relation_name,record_id,organization_id,reason)
   SELECT 'public.organizations',buyer,buyer,'Party' FROM parties;
 SELECT is(pg_temp.expire(2,'2000-03-01 12:00Z'),0::bigint,'current buyer hold overrides historical cutoff');
@@ -181,6 +201,9 @@ SELECT results_eq($$SELECT l.record_id FROM public.retention_erasure_replay l
     JOIN snapshot_events e ON e.id = l.record_id JOIN public.marketplace_disputes d ON d.id = e.resource_id
     WHERE l.root_relation_name = 'public.marketplace_events' AND l.relation_name = l.root_relation_name
       AND l.organization_id = d.opened_by_organization_id AND l.record_key->>'dispute_id' = d.id::text
+      AND l.record_key->>'request_id' = d.request_id::text
+      AND l.record_key->>'contract_id' = d.contract_id::text
+      AND l.record_key->>'work_package_id' = d.work_package_id::text
       AND l.record_key->>'opened_by_organization_id' = d.opened_by_organization_id::text
       AND l.record_key->>'counterparty_organization_id' = d.counterparty_organization_id::text
       AND l.record_key->>'event_type' = e.event_type AND NOT l.record_key ?| ARRAY['payload','resolution','description']
@@ -200,6 +223,51 @@ $$;
 SELECT throws_ok($$SELECT public.retention_dispute_event_batch_v1('restore',4,now(),ids[1:3]) FROM replay$$,
   '22023','Unproven dispute event ledger pair','a missing ledger entry fails even without restored rows');
 SELECT is(pg_temp.restore_events(),0::bigint,'all four absent events are a no-op');
+
+SAVEPOINT absent_held;
+INSERT INTO public.retention_legal_holds(relation_name,record_id,organization_id,reason)
+  SELECT 'public.marketplace_contracts',contract,supplier,'Absent pair' FROM cases,parties WHERE kind = 'due';
+SELECT throws_ok('SELECT pg_temp.restore_events()','55000','Held or changed dispute event ownership',
+  'a held contract denies receipts for two absent events');
+ROLLBACK TO absent_held;
+SAVEPOINT absent_blocked;
+INSERT INTO public.settlement_batches(organization_id,kind,scope_type,subject_type,subject_id,status)
+  SELECT buyer,'payout','marketplace_contract','marketplace_contract',contract,'open'
+  FROM cases,parties WHERE kind = 'due';
+SELECT throws_ok('SELECT pg_temp.restore_events()','XX001','Dispute event replay incomplete',
+  'a new settlement on a surviving parent denies absent receipts');
+ROLLBACK TO absent_blocked;
+
+SAVEPOINT referenced_missing;
+INSERT INTO public.domain_events(organization_id,event_type,resource_type,resource_id,payload)
+  SELECT supplier,'dispute.resolved','marketplace_event',e.id,'{}'
+    FROM originals e CROSS JOIN parties WHERE e.event_type = 'dispute.resolved';
+SELECT throws_ok('SELECT pg_temp.restore_events()','XX001','Dispute event replay incomplete',
+  'domain evidence for an absent closure blocks a completely absent group');
+INSERT INTO public.marketplace_events SELECT * FROM originals WHERE event_type = 'dispute.opened';
+SELECT throws_ok('SELECT pg_temp.restore_events()','XX001','Dispute event replay incomplete',
+  'domain evidence for an absent closure protects its restored opener');
+SELECT is((SELECT count(*) FROM public.marketplace_events JOIN originals USING (id)),2::bigint,
+  'the referenced pair and independent control both remain intact');
+ROLLBACK TO referenced_missing;
+
+SAVEPOINT missing_opener;
+INSERT INTO public.marketplace_events SELECT * FROM originals WHERE event_type <> 'dispute.opened';
+INSERT INTO public.domain_events(organization_id,event_type,resource_type,resource_id,payload)
+  SELECT outsider,'dispute.opened','other',gen_random_uuid(),jsonb_build_object('refs',jsonb_build_array(e.id))
+  FROM originals e CROSS JOIN parties WHERE e.event_type = 'dispute.opened';
+SELECT throws_ok('SELECT pg_temp.restore_events()','XX001','Dispute event replay incomplete',
+  'nested references to absent openers protect restored closures');
+ROLLBACK TO missing_opener;
+
+SAVEPOINT replaced_closure;
+INSERT INTO public.marketplace_events SELECT * FROM originals WHERE event_type = 'dispute.opened';
+INSERT INTO public.marketplace_events(created_at,organization_id,actor_user_id,resource_type,resource_id,event_type,payload)
+  SELECT created_at,organization_id,actor_user_id,resource_type,resource_id,event_type,payload
+  FROM originals WHERE event_type = 'dispute.resolved';
+SELECT throws_ok('SELECT pg_temp.restore_events()','XX001','Dispute event replay incomplete',
+  'a new closure under a different UUID cannot replace a missing ledger member');
+ROLLBACK TO replaced_closure;
 
 -- A snapshot with a different owner or payload under an erased UUID must fail
 -- even if another complete pair qualifies. Each failure must be atomic.
@@ -255,7 +323,7 @@ SELECT throws_ok('SELECT pg_temp.restore_events()','55000','Held or changed disp
   'an organization hold stops both role orientations');
 UPDATE public.retention_legal_holds SET relation_name = 'public.marketplace_contracts',record_id = contract
   FROM cases WHERE kind = 'rejected' AND reason = 'Restore';
-SELECT throws_ok('SELECT pg_temp.restore_events()','XX001','Dispute event replay incomplete',
+SELECT throws_ok('SELECT pg_temp.restore_events()','55000','Held or changed dispute event ownership',
   'a new parent hold reuses the live custody checks');
 UPDATE public.retention_legal_holds SET released_at = now() WHERE reason = 'Restore';
 SELECT is(pg_temp.restore_events(),4::bigint,'both released original pairs replay');
@@ -265,6 +333,10 @@ SELECT is((SELECT count(*) FROM public.retention_erasure_replay l JOIN originals
 SELECT is(public.retention_delete_batch_v1('marketplace_disputes',50,now()),2,
   'after event removal the existing parent worker can expire both production cases');
 SELECT is(pg_temp.restore_events(),0::bigint,'replay remains idempotent with the disputes also absent');
+INSERT INTO public.retention_legal_holds(relation_name,record_id,organization_id,reason)
+  SELECT 'public.marketplace_work_packages',work,buyer,'Absent dispute' FROM cases,parties WHERE kind = 'due';
+SELECT throws_ok('SELECT pg_temp.restore_events()','55000','Held or changed dispute event ownership',
+  'the recorded work hold survives the absence of the dispute and events');
 SELECT results_eq($$SELECT kind FROM cases x LEFT JOIN public.marketplace_disputes d ON d.id = x.dispute
   WHERE d.id IS NULL ORDER BY 1$$,$$VALUES ('due'::text),('rejected')$$,'all other disputes survive');
 SELECT ok(EXISTS (SELECT FROM public.marketplace_events e JOIN parties p ON p.outsider = e.organization_id

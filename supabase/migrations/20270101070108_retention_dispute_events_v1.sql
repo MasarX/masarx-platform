@@ -12,16 +12,17 @@ ALTER TABLE public.retention_policy_rules ADD CONSTRAINT retention_no_generic_ma
 -- even a re-reviewed case cannot be mistaken for the erased version. Retain
 -- neither the dispute narrative nor a copy of the event payload.
 CREATE FUNCTION public.retention_dispute_event_key_v1(
-  e public.marketplace_events, d public.marketplace_disputes
+  e public.marketplace_events, d public.marketplace_disputes, p_work uuid
 ) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path TO pg_catalog, pg_temp SET timezone TO 'UTC'
 AS $function$
   SELECT jsonb_build_object('id', e.id, 'dispute_id', d.id, 'event_type', e.event_type,
+    'request_id', d.request_id, 'contract_id', d.contract_id, 'work_package_id', p_work,
     'opened_by_organization_id', d.opened_by_organization_id,
     'counterparty_organization_id', d.counterparty_organization_id,
     'dispute_sha256', encode(sha256(convert_to(to_jsonb(d)::text,'UTF8')),'hex'),
     'event_sha256', encode(sha256(convert_to(to_jsonb(e)::text,'UTF8')),'hex'));
 $function$;
-REVOKE ALL ON FUNCTION public.retention_dispute_event_key_v1(public.marketplace_events,public.marketplace_disputes)
+REVOKE ALL ON FUNCTION public.retention_dispute_event_key_v1(public.marketplace_events,public.marketplace_disputes,uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 
 -- Keep one lock order, dependency scan and closure test for live and restored
@@ -40,6 +41,7 @@ DECLARE
   v_replay boolean := p_ids IS NOT NULL;
   v_fk record;
   v_has_fk boolean := false;
+  v_hold_at timestamptz;
 BEGIN
   IF (v_events AND p_relation <> 'public.marketplace_disputes') OR p_relation IS NULL
      OR p_relation NOT IN ('public.bank_accounts','public.marketplace_disputes') THEN
@@ -97,28 +99,44 @@ BEGIN
     IF v_replay THEN RAISE EXCEPTION 'Unproven dispute history' USING ERRCODE = '55000'; END IF;
     RETURN;
   END IF;
+  -- The policy or hold lock can wait past statement start. Keep the original
+  -- cutoff for age and historical holds, and also check custody after locking.
+  v_hold_at := clock_timestamp();
   RETURN QUERY
-  WITH candidates AS MATERIALIZED (
-    SELECT b.id, b.organization_id AS org, b.key, ARRAY[b.id] AS anchors
+  WITH ledger AS MATERIALIZED (
+    SELECT (l.record_key->>'dispute_id')::uuid AS dispute, l.record_id AS event_id,
+      (l.record_key->>'request_id')::uuid AS request_id, (l.record_key->>'contract_id')::uuid AS contract_id,
+      (l.record_key->>'work_package_id')::uuid AS work_id, l.organization_id, l.record_key
+    FROM public.retention_erasure_replay l WHERE v_replay AND l.id = ANY(p_ids)
+  ), candidates AS MATERIALIZED (
+    SELECT b.id, b.organization_id AS org, b.key, ARRAY[b.id] AS anchors, NULL::uuid AS work_id
     FROM public.bank_accounts b
     WHERE p_relation = 'public.bank_accounts'
       AND b.retention_closed_at <= p_now - make_interval(days => p_days)
       AND public.retention_bank_eligible_v1(b, p_now)
     UNION ALL
-    SELECT d.id, d.opened_by_organization_id, NULL, ARRAY[d.id,d.request_id,d.contract_id,w.id]
+    SELECT d.id, d.opened_by_organization_id, NULL, ARRAY[d.id,d.request_id,d.contract_id,w.id], w.id
     FROM public.marketplace_disputes d
     JOIN public.marketplace_work_packages w ON w.contract_id = d.contract_id
     WHERE p_relation = 'public.marketplace_disputes'
       -- February 29 advances to February 28. Subtracting from the cutoff misses it.
       AND d.retention_closed_at + make_interval(months => p_months) <= p_now
-      AND (NOT v_replay OR d.id IN (SELECT (l.record_key->>'dispute_id')::uuid
-        FROM public.retention_erasure_replay l WHERE l.id = ANY(p_ids)))
+      AND (NOT v_replay OR (d.id,d.request_id,d.contract_id,w.id) IN
+        (SELECT l.dispute,l.request_id,l.contract_id,l.work_id FROM ledger l))
       AND public.retention_dispute_eligible_v1(d, p_now)
+      AND (NOT v_events OR public.retention_dispute_eligible_v1(d, v_hold_at))
       AND NOT EXISTS (SELECT FROM public.marketplace_work_packages extra
         WHERE extra.contract_id = d.contract_id AND extra.id <> w.id)
+    -- A missing dispute has no current graph to inspect. Still screen the
+    -- recorded anchors. Never substitute these for a surviving, ineligible case.
+    UNION ALL
+    SELECT DISTINCT l.dispute, l.organization_id, NULL::text,
+      ARRAY[l.dispute,l.request_id,l.contract_id,l.work_id], l.work_id
+    FROM ledger l WHERE NOT EXISTS (SELECT FROM public.marketplace_disputes d WHERE d.id = l.dispute)
   ), event_ids AS MATERIALIZED (
     SELECT c.id, e.id AS anchor FROM candidates c JOIN public.marketplace_events e ON e.resource_id = c.id
-    WHERE v_events
+    WHERE v_events AND NOT v_replay
+    UNION ALL SELECT l.dispute, l.event_id FROM ledger l
   ), anchors AS MATERIALIZED (
     SELECT c.id, unnest(c.anchors) AS anchor FROM candidates c
     UNION ALL SELECT a.id, a.anchor FROM event_ids a
@@ -212,7 +230,9 @@ BEGIN
       AND r.field IN ('bank_account_key','default_bank_account_key') AND (r.org IS NULL OR r.org = c.org)
     UNION ALL SELECT c.id FROM candidates c JOIN public.decision_log l ON l.resource_id = c.id
     UNION ALL SELECT c.id FROM candidates c JOIN public.domain_events e ON e.resource_id = c.id
-    UNION ALL SELECT c.id FROM candidates c JOIN public.marketplace_events e ON e.resource_id = c.id WHERE NOT v_events
+    UNION ALL SELECT c.id FROM candidates c JOIN public.marketplace_events e ON e.resource_id = c.id
+      WHERE NOT v_events OR (v_replay AND NOT EXISTS (
+        SELECT FROM ledger l WHERE l.dispute = c.id AND l.event_id = e.id))
     UNION ALL SELECT a.id FROM event_ids a JOIN public.marketplace_events e ON e.resource_id = a.anchor
     UNION ALL SELECT a.id FROM (
       SELECT c.id, c.id AS anchor FROM candidates c WHERE v_events
@@ -220,15 +240,20 @@ BEGIN
     ) a JOIN evidence_refs h ON h.ref = a.anchor
     UNION ALL SELECT c.id FROM candidates c JOIN public.marketplace_reputation_events e ON e.subject_resource_id = c.id
   ), eligible AS MATERIALIZED (
-    SELECT c.id FROM candidates c WHERE NOT EXISTS (SELECT FROM blocked b WHERE b.id = c.id)
+    SELECT c.id, c.work_id FROM candidates c WHERE NOT EXISTS (SELECT FROM blocked b WHERE b.id = c.id)
       AND (NOT v_has_fk OR NOT public.retention_is_shared_v1(p_relation::regclass, c.id))
   ),
   -- The platform RPCs emit exactly these two shapes in the same transactions
   -- as opening and closure. Validate every event before LIMIT, including
   -- malformed or foreign siblings. Restore may find just one member left.
   matching AS (
-    SELECT d.id AS dispute, d.retention_closed_at AS ended, e.id AS event_id, e.event_type,
-      coalesce(e.resource_type = 'marketplace_dispute' AND e.organization_id = d.opened_by_organization_id
+    SELECT a.id AS dispute, d.retention_closed_at AS ended, a.anchor AS event_id, e.event_type,
+      (NOT v_has_fk OR NOT public.retention_is_shared_v1('public.marketplace_events',a.anchor))
+      AND NOT EXISTS (SELECT FROM (VALUES (p_now),(v_hold_at)) t(at_time)
+        WHERE public.retention_is_held_v1('public.marketplace_events',a.anchor,NULL,t.at_time)
+           OR public.retention_is_held_v1('archive.marketplace_events',a.anchor,NULL,t.at_time))
+      AND ((v_replay AND e.id IS NULL) OR coalesce(e.resource_id = d.id
+        AND e.resource_type = 'marketplace_dispute' AND e.organization_id = d.opened_by_organization_id
         AND e.correlation_id IS NULL AND isfinite(e.created_at)
         AND ((e.event_type = 'dispute.opened' AND e.actor_user_id = d.opened_by_user_id
             AND e.created_at = d.created_at
@@ -236,22 +261,20 @@ BEGIN
           OR (e.event_type = 'dispute.' || d.status AND e.actor_user_id = d.resolved_by_user_id
             AND e.created_at = d.resolved_at
             AND e.payload = jsonb_build_object('resolved_by_user_id', d.resolved_by_user_id)))
-        AND NOT public.retention_is_held_v1('public.marketplace_events',e.id,NULL,p_now)
-        AND NOT public.retention_is_held_v1('archive.marketplace_events',e.id,NULL,p_now)
-        AND (NOT v_has_fk OR NOT public.retention_is_shared_v1('public.marketplace_events',e.id))
-        AND (NOT v_replay OR l.id IS NOT NULL),false) AS valid
-    FROM eligible candidate
-    JOIN public.marketplace_disputes d ON d.id = candidate.id
-    JOIN public.marketplace_requests r ON r.id = d.request_id
-    JOIN public.marketplace_events e ON e.resource_id = d.id
-    CROSS JOIN LATERAL (SELECT public.retention_dispute_event_key_v1(e,d) AS record_key) k
-    LEFT JOIN public.retention_erasure_replay l ON l.id = ANY(p_ids)
-      AND l.record_id = e.id AND l.organization_id = e.organization_id AND l.record_key = k.record_key
-    WHERE v_events AND isfinite(r.closed_at) AND r.closed_at + make_interval(months => p_months) <= p_now
+        AND (NOT v_replay OR (l.organization_id = e.organization_id
+          AND l.record_key = public.retention_dispute_event_key_v1(e,d,c.work_id))),false)) AS valid
+    FROM eligible c JOIN event_ids a ON a.id = c.id
+    LEFT JOIN public.marketplace_disputes d ON d.id = c.id
+    LEFT JOIN public.marketplace_requests r ON r.id = d.request_id
+    LEFT JOIN public.marketplace_events e ON e.id = a.anchor
+    LEFT JOIN ledger l ON l.event_id = a.anchor AND l.dispute = a.id
+    WHERE v_events AND ((v_replay AND d.id IS NULL) OR (
+      isfinite(r.closed_at) AND r.closed_at + make_interval(months => p_months) <= p_now
       AND NOT public.retention_is_held_v1('public.marketplace_disputes',d.id,NULL,p_now)
+      AND NOT public.retention_is_held_v1('public.marketplace_disputes',d.id,NULL,v_hold_at)))
   ), due AS (
     SELECT m.dispute FROM matching m GROUP BY m.dispute, m.ended
-    HAVING bool_and(m.valid) AND (v_replay OR (count(*) = 2 AND count(DISTINCT m.event_type) = 2))
+    HAVING count(*) = 2 AND bool_and(m.valid) AND (v_replay OR count(DISTINCT m.event_type) = 2)
     ORDER BY m.ended, m.dispute LIMIT CASE WHEN v_replay THEN p_event_limit ELSE p_event_limit / 2 END
   )
   SELECT e.id FROM eligible e WHERE NOT v_events
@@ -283,6 +306,7 @@ BEGIN
     SELECT l.*, k.*
     FROM public.retention_erasure_replay l
     CROSS JOIN LATERAL jsonb_to_record(l.record_key) AS k(
+      request_id uuid, contract_id uuid, work_package_id uuid,
       dispute_id uuid, opened_by_organization_id uuid, counterparty_organization_id uuid,
       event_type text, dispute_sha256 text, event_sha256 text)
     WHERE l.id = ANY(p_ids)
@@ -292,11 +316,14 @@ BEGIN
         AND count(*) FILTER (WHERE event_type IN ('dispute.resolved','dispute.rejected')) = 1
         AND count(DISTINCT opened_by_organization_id) = 1 AND count(DISTINCT counterparty_organization_id) = 1
         AND count(DISTINCT dispute_sha256) = 1
+        AND count(DISTINCT (request_id,contract_id,work_package_id)) = 1
         AND bool_and(coalesce(
           root_relation_name = 'public.marketplace_events' AND relation_name = root_relation_name
           AND organization_id = opened_by_organization_id AND organization_id <> counterparty_organization_id
+          AND request_id IS NOT NULL AND contract_id IS NOT NULL AND work_package_id IS NOT NULL
           AND dispute_id IS NOT NULL AND dispute_sha256 ~ '^[0-9a-f]{64}$' AND event_sha256 ~ '^[0-9a-f]{64}$'
           AND record_key = jsonb_build_object('id', record_id, 'dispute_id', dispute_id, 'event_type', event_type,
+            'request_id', request_id, 'contract_id', contract_id, 'work_package_id', work_package_id,
             'opened_by_organization_id', opened_by_organization_id,
             'counterparty_organization_id', counterparty_organization_id,
             'dispute_sha256', dispute_sha256, 'event_sha256', event_sha256),false)) AS valid
@@ -323,6 +350,7 @@ LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp SET timezone TO 'UTC' SE
 AS $function$
 DECLARE
   v_now timestamptz := least(p_now,statement_timestamp());
+  v_hold_at timestamptz;
   v_months integer;
   v_replay boolean := p_mode = 'restore';
   v_event_ids uuid[];
@@ -358,18 +386,24 @@ BEGIN
 
   IF NOT v_replay AND cardinality(v_event_ids) = 0 THEN RETURN; END IF;
   IF v_replay THEN
-    -- Even an absent member must not disguise changed ownership of its case,
-    -- a hold for either party, or a replacement event for the same dispute.
+    -- Check recorded custody even if the parent itself has already gone.
+    v_hold_at := clock_timestamp();
     IF EXISTS (
       SELECT FROM public.retention_erasure_replay l
       LEFT JOIN public.marketplace_disputes d ON d.id = (l.record_key->>'dispute_id')::uuid
+      CROSS JOIN (VALUES (v_now),(v_hold_at)) t(at_time)
       WHERE l.id = ANY(p_ids) AND (
-        public.retention_is_held_v1(l.relation_name,l.record_id,NULL,v_now)
-        OR public.retention_is_held_v1('archive.marketplace_events',l.record_id,NULL,v_now)
-        OR public.retention_is_held_v1('public.marketplace_disputes',(l.record_key->>'dispute_id')::uuid,NULL,v_now)
-        OR EXISTS (SELECT FROM unnest(ARRAY[l.organization_id,
-              (l.record_key->>'counterparty_organization_id')::uuid]) party(id)
-          WHERE public.retention_is_held_v1('public.organizations',party.id,party.id,v_now))
+        EXISTS (SELECT FROM (VALUES
+          (l.relation_name,l.record_id,NULL::uuid),
+          ('archive.marketplace_events',l.record_id,NULL),
+          ('public.marketplace_disputes',(l.record_key->>'dispute_id')::uuid,NULL),
+          ('public.marketplace_requests',(l.record_key->>'request_id')::uuid,NULL),
+          ('public.marketplace_contracts',(l.record_key->>'contract_id')::uuid,NULL),
+          ('public.marketplace_work_packages',(l.record_key->>'work_package_id')::uuid,NULL),
+          ('public.organizations',l.organization_id,l.organization_id),
+          ('public.organizations',(l.record_key->>'counterparty_organization_id')::uuid,
+            (l.record_key->>'counterparty_organization_id')::uuid)
+        ) h(rel,record_id,org) WHERE public.retention_is_held_v1(h.rel,h.record_id,h.org,t.at_time))
         OR (d.id IS NOT NULL AND (d.opened_by_organization_id <> l.organization_id
           OR d.counterparty_organization_id <> (l.record_key->>'counterparty_organization_id')::uuid
           OR encode(sha256(convert_to(to_jsonb(d)::text,'UTF8')),'hex') <> l.record_key->>'dispute_sha256'))
@@ -377,14 +411,21 @@ BEGIN
     ) THEN
       RAISE EXCEPTION 'Held or changed dispute event ownership' USING ERRCODE = '55000';
     END IF;
+    -- Scope returns both screened ledger IDs even for a partial restore.
+    -- Require complete proof before narrowing the deletion to present rows.
+    IF cardinality(v_event_ids) <> cardinality(p_ids) THEN
+      RAISE EXCEPTION 'Dispute event replay incomplete' USING ERRCODE = 'XX001';
+    END IF;
+    v_event_ids := ARRAY(SELECT e.id FROM public.marketplace_events e WHERE e.id = ANY(v_event_ids));
   END IF;
 
   -- Only bounded UUIDs cross statements. The writer barriers taken during
   -- selection stay in force through deletion and verification.
   WITH erased AS (
     DELETE FROM ONLY public.marketplace_events t USING public.marketplace_disputes d
+    JOIN public.marketplace_work_packages w ON w.contract_id = d.contract_id
     WHERE t.id = ANY(v_event_ids) AND t.resource_id = d.id
-    RETURNING t.id,t.resource_id,t.organization_id,public.retention_dispute_event_key_v1(t,d) AS record_key
+    RETURNING t.id,t.resource_id,t.organization_id,public.retention_dispute_event_key_v1(t,d,w.id) AS record_key
   ), logged AS (
     INSERT INTO public.retention_erasure_replay
       (root_relation_name,relation_name,record_id,organization_id,record_key)
