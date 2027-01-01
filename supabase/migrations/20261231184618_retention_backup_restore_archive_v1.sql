@@ -180,6 +180,9 @@ DECLARE
   v_remaining boolean;
   v_count integer;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'Archive expiry requires fresh custody reads' USING ERRCODE = '25000';
+  END IF;
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 THEN
     RAISE EXCEPTION 'Invalid archive batch' USING ERRCODE = '22023';
   END IF;
@@ -491,6 +494,16 @@ BEGIN
           v_leaf, p_restore_id, p_manifest, v_eligible;
     v_seen := v_seen + cardinality(v_group.ids);
   END LOOP;
+
+  -- DETACH loses parentage. Every replay key includes id, so even a renamed
+  -- archive with no history must have a current binding before proving absence.
+  IF EXISTS (
+    SELECT FROM pg_class c JOIN pg_attribute k ON k.attrelid = c.oid AND k.attname = 'id' AND NOT k.attisdropped
+    WHERE c.relnamespace = 'archive'::regnamespace AND c.relkind IN ('r','p','f','m')
+      AND NOT EXISTS (SELECT FROM public.retention_archive_copies a
+        WHERE a.leaf_oid = c.oid AND a.leaf_name = c.relname AND a.dropped_at IS NULL
+          AND a.root_oid = to_regclass('public.' || a.root_name))
+  ) THEN RAISE EXCEPTION 'Unproven detached copy' USING ERRCODE = '55000'; END IF;
 
   -- A receipt never proves absence. Scan every live descendant and all
   -- bound detached copies, once per root, even after late partition routing.
