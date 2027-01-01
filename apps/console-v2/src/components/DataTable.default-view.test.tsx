@@ -44,6 +44,22 @@ describe('DataTable defaultView', () => {
     expect(names(container)).toEqual(['Charlie', 'Alpha', 'Bravo']);
   });
 
+  it('keeps server pages in order even with a saved filter and sort', async () => {
+    const view = { sort: 'name', sortDir: 'desc', filters: { area: { op: 'eq', value: 'Finance' } } };
+    localStorage.setItem(KEY, JSON.stringify({ activeViewId: 'default', views: { default: view } }));
+    const { container } = renderWithProviders(
+      <DataTable
+        columns={COLUMNS}
+        rows={ROWS}
+        viewKey="default_view_test"
+        serverSearch={{ value: '', onChange: () => {} }}
+      />,
+    );
+    expect(names(container)).toEqual(['Alpha', 'Bravo', 'Charlie']);
+    await userEvent.click(screen.getByText('Rule'));
+    expect(names(container)).toEqual(['Alpha', 'Bravo', 'Charlie']);
+  });
+
   it('applies without a viewKey', () => {
     const { container } = renderWithProviders(
       <DataTable columns={COLUMNS} rows={ROWS} defaultView={{ groupBy: 'area' }} />,

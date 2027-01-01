@@ -3,7 +3,9 @@
 import { liveRpc, seed, sleep } from '../data-source';
 import { getSupabaseClient } from '../supabase';
 
-export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
+export const TENANT_STATUSES = ['active', 'suspended', 'closing', 'closed', 'erased'] as const;
+export type TenantStatus = (typeof TENANT_STATUSES)[number];
+export type TenantGroup = 'total' | 'active' | 'attention' | 'stopped';
 export type TenantHealth = 'good' | 'attention' | 'blocked';
 export type TenantAction =
   'suspend' | 'reactivate' | 'schedule_closure' | 'cancel_closure' | 'close' | 'erase';
@@ -39,6 +41,7 @@ export interface TenantDirectoryCursor {
 
 export interface TenantDirectoryQuery {
   search?: string;
+  group?: TenantGroup;
   lifecycle_status?: TenantStatus;
   billing_status?: string;
   cursor?: TenantDirectoryCursor | null;
@@ -48,6 +51,7 @@ export interface TenantDirectoryQuery {
 export interface TenantDirectoryResult {
   generated_at: string;
   tenants: TenantRow[];
+  counts?: Record<TenantGroup, number> | null;
   has_more: boolean;
   next_cursor: TenantDirectoryCursor | null;
 }
@@ -306,6 +310,7 @@ export function ui_platform_tenants_v1(options: TenantDirectoryQuery = {}): Prom
     'ui_platform_tenants_v1',
     {
       p_search: search,
+      p_group: options.group ?? null,
       p_status: options.lifecycle_status ?? null,
       p_billing_status: options.billing_status ?? null,
       p_cursor: options.cursor ?? null,
@@ -318,12 +323,26 @@ export function ui_platform_tenants_v1(options: TenantDirectoryQuery = {}): Prom
           .map((row) => row.organization_id),
       );
       const needle = search?.toLowerCase() ?? '';
-      const sorted = demo()
+      const matches = demo()
         .tenants.filter(
           (row) => !options.lifecycle_status || row.lifecycle_status === options.lifecycle_status,
         )
         .filter((row) => !options.billing_status || row.billing_status === options.billing_status)
-        .filter((row) => !needle || `${row.name} ${row.slug ?? ''} ${row.id}`.toLowerCase().includes(needle))
+        .filter(
+          (row) =>
+            !needle ||
+            row.name.toLowerCase().includes(needle) ||
+            row.slug?.toLowerCase().includes(needle) ||
+            row.id.toLowerCase().includes(needle),
+        );
+      const groups: Record<TenantGroup, (row: TenantRow) => boolean> = {
+        total: () => true,
+        active: (row) => row.lifecycle_status === 'active',
+        stopped: (row) => row.lifecycle_status === 'suspended' || row.lifecycle_status === 'closing',
+        attention: (row) => row.health === 'attention',
+      };
+      const sorted = matches
+        .filter(groups[options.group ?? 'total'])
         .map((row) => ({ ...row, support_session_active: active.has(row.id) }))
         .sort(
           (a, b) =>
@@ -345,6 +364,15 @@ export function ui_platform_tenants_v1(options: TenantDirectoryQuery = {}): Prom
       return {
         generated_at: new Date().toISOString(),
         tenants,
+        counts:
+          options.group && !after
+            ? {
+                total: matches.length,
+                active: matches.filter(groups.active).length,
+                stopped: matches.filter(groups.stopped).length,
+                attention: matches.filter(groups.attention).length,
+              }
+            : null,
         has_more: hasMore,
         next_cursor: hasMore
           ? {

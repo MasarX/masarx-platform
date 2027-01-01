@@ -190,7 +190,13 @@ export interface DataTableProps<T extends Record<string, unknown> = Record<strin
    * For a list the server filters, sorts and pages: the search box searches there, and the
    * filter, sort and export buttons, which only see the loaded rows, are left out.
    */
-  serverSearch?: { value: string; onChange: (next: string) => void };
+  serverSearch?: {
+    value: string;
+    onChange: (next: string) => void;
+    label?: string;
+    maxLength?: number;
+    state?: ReactNode;
+  };
 }
 
 // ---------- View stash shape (mirrors the demo localStorage schema) ----------
@@ -940,9 +946,11 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
     [sort, sortDir]
   );
 
+  // Old saved filters and column sorts cannot be applied to one page of a server result.
+  const remote = !!serverSearch;
   const processed = useMemo<T[]>(
-    () => applySort(applyFilters(rows, filters, deferredQuery)),
-    [applySort, applyFilters, rows, filters, deferredQuery]
+    () => remote ? rows : applySort(applyFilters(rows, filters, deferredQuery)),
+    [remote, applySort, applyFilters, rows, filters, deferredQuery]
   );
   // Grouping looks up every row's place; searching the list for each one is slow on long lists.
   const placeOf = useMemo(() => new Map(processed.map((r, i) => [r, i])), [processed]);
@@ -954,10 +962,10 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
       Object.fromEntries(
         Object.entries(getViews()).map(([id, v]) => [
           id,
-          applyFilters(rows, id === activeViewId ? filters : v.filters ?? {}, '').length,
+          remote ? rows.length : applyFilters(rows, id === activeViewId ? filters : v.filters ?? {}, '').length,
         ])
       ),
-    [getViews, applyFilters, rows, activeViewId, filters]
+    [remote, getViews, applyFilters, rows, activeViewId, filters]
   );
 
   const displayReferenceForRow = useCallback(
@@ -1696,7 +1704,9 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
           </span>
           <input
             type="text"
-            placeholder={t('shell.table.search')}
+            aria-label={serverSearch?.label}
+            maxLength={serverSearch?.maxLength}
+            placeholder={serverSearch?.label ?? t('shell.table.search')}
             value={serverSearch ? serverSearch.value : searchQuery}
             onChange={(e) => (serverSearch ? serverSearch.onChange : setSearchQuery)(e.target.value)}
           />
@@ -1755,8 +1765,8 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   // ---------- Render: filter chip row ----------
 
   function renderFilterRow(): ReactNode {
-    const filterEntries = Object.entries(filters);
-    const hasAny = filterEntries.length || sort || groupBy;
+    const filterEntries = remote ? [] : Object.entries(filters);
+    const hasAny = filterEntries.length || (!remote && sort) || groupBy;
     if (!hasAny) return null;
     return (
       <div className="dt-filters" style={{ display: 'flex' }}>
@@ -1782,7 +1792,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
             </span>
           );
         })}
-        {sort ? (
+        {!remote && sort ? (
           <span className="chip">
             <span>{fill(t('shell.table.sortChip'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' })}</span>
             <button
@@ -1903,7 +1913,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
               style={c.width ? { width: c.width } : undefined}
               title={c.editable ? fill(t('shell.table.editableColumn'), { label: c.label }) : c.label}
               onClick={
-                c.sortable !== false
+                !remote && c.sortable !== false
                   ? () => {
                       if (sort === c.key) {
                         setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -1921,7 +1931,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
                   {' ✎'}
                 </span>
               ) : null}
-              {sort === c.key ? (
+              {!remote && sort === c.key ? (
                 <span className="sort-mark">{sortDir === 'asc' ? '▲' : '▼'}</span>
               ) : null}
             </th>
@@ -2242,7 +2252,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
           {renderBody()}
         </table>
         {/* Beside the table: a cell spanning every column is as wide as the columns, wider than a phone. */}
-        {processed.length ? null : <StateView kind="empty" hint={emptyText} />}
+        {processed.length ? null : serverSearch?.state ?? <StateView kind="empty" hint={emptyText} />}
       </div>
       {/* Per-instance overlay nodes — render them so the hooks have a portal anchor. */}
       {drawer?.node ?? null}

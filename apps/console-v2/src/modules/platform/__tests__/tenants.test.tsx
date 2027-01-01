@@ -47,11 +47,35 @@ describe('TenantsModule', () => {
     renderWithProviders(<TenantsModule />, { identity: staff });
     expect(await screen.findByText('Rashed Logistics')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Suspended or closing/ }));
+    expect(await screen.findByText('Najd Couriers')).toBeInTheDocument();
     expect(screen.queryByText('Rashed Logistics')).toBeNull();
-    expect(screen.getByText('Najd Couriers')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^All 3$/ })).toBeInTheDocument();
   });
 
-  it('keeps tenants after the first bounded directory page available for management', async () => {
+  it('sends search and both statuses to the server, keeping the search field mounted', async () => {
+    const directory = vi.spyOn(tenants, 'ui_platform_tenants_v1');
+    const user = userEvent.setup();
+    renderWithProviders(<TenantsModule />, { identity: staff });
+    await screen.findByText('Rashed Logistics');
+    const search = screen.getByRole('textbox', { name: 'Search tenants' });
+    await user.type(search, 'najd');
+    await waitFor(() => expect(directory).toHaveBeenCalledWith(expect.objectContaining({ search: 'najd' })));
+    expect(await screen.findByText('Najd Couriers')).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Status' }), 'suspended');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Billing' }), 'trial');
+    expect(await screen.findByText('No tenants in this group')).toBeInTheDocument();
+    expect(directory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        search: 'najd',
+        lifecycle_status: 'suspended',
+        billing_status: 'trial',
+        cursor: null,
+      }),
+    );
+  });
+
+  it('fetches one page at a time and opens tenant 51 with the authorized actions', async () => {
     const seedRow = (await tenants.ui_platform_tenants_v1({ limit: 1 })).tenants[0];
     expect(seedRow).toBeDefined();
     const rows = Array.from({ length: 51 }, (_, index) => ({
@@ -59,6 +83,7 @@ describe('TenantsModule', () => {
       id: `org_many_${String(index + 1).padStart(3, '0')}`,
       name: `Tenant ${String(index + 1).padStart(3, '0')}`,
       is_own_organization: false,
+      lifecycle_status: 'active' as const,
     }));
     const directory = vi.spyOn(tenants, 'ui_platform_tenants_v1').mockImplementation(async (options = {}) => {
       const start = options.cursor ? Number(options.cursor.id.replace('cursor-', '')) + 1 : 0;
@@ -68,6 +93,7 @@ describe('TenantsModule', () => {
       return {
         generated_at: new Date().toISOString(),
         tenants: page,
+        counts: start ? null : { total: 51, active: 51, stopped: 0, attention: 0 },
         has_more: hasMore,
         next_cursor: hasMore
           ? {
@@ -81,7 +107,7 @@ describe('TenantsModule', () => {
     });
     const detail = vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue({
       tenant: rows[50]!,
-      allowed_actions: ['support_access'],
+      allowed_actions: ['support_access', 'suspend'],
       history: [],
       sessions: [],
       support_session_max_minutes: 240,
@@ -90,16 +116,43 @@ describe('TenantsModule', () => {
 
     renderWithProviders(<TenantsModule />, { identity: staff });
 
+    expect(await screen.findByText('Tenant 001')).toBeInTheDocument();
+    expect(screen.queryByText('Tenant 051')).toBeNull();
+    expect(directory).toHaveBeenCalledTimes(1);
+    const next = screen.getByRole('button', { name: 'Next page' });
+    const previous = screen.getByRole('button', { name: 'Previous page' });
+    expect(previous).toBeDisabled();
+    await userEvent.click(next);
     expect(await screen.findByText('Tenant 051')).toBeInTheDocument();
+    expect(screen.queryByText('Tenant 001')).toBeNull();
+    expect(screen.getByRole('button', { name: /^All 51$/ })).toBeInTheDocument();
+    expect(next).toBeDisabled();
     expect(directory).toHaveBeenCalledTimes(2);
     expect(directory.mock.calls[0]?.[0]).toMatchObject({ limit: 50, cursor: null });
     expect(directory.mock.calls[1]?.[0]).toMatchObject({
       limit: 50,
       cursor: expect.objectContaining({ id: 'cursor-49' }),
     });
-    await userEvent.click(screen.getByText('Tenant 051'));
+    await userEvent.click(previous);
+    expect(await screen.findByText('Tenant 001')).toBeInTheDocument();
+    await userEvent.click(next);
+    await screen.findByText('Tenant 051');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Status' }), 'active');
+    expect(await screen.findByText('Tenant 001')).toBeInTheDocument();
+    expect(directory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lifecycle_status: 'active', cursor: null }),
+    );
+    await userEvent.click(next);
+    await userEvent.click(await screen.findByText('Tenant 051'));
+    expect(directory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        lifecycle_status: 'active',
+        cursor: expect.objectContaining({ id: 'cursor-49' }),
+      }),
+    );
     expect(await screen.findByTestId('tenant-panel')).toBeInTheDocument();
     expect(detail).toHaveBeenCalledWith('org_many_051');
+    expect(screen.getByRole('button', { name: 'Suspend' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open as support' })).toBeInTheDocument();
   });
 
@@ -249,6 +302,8 @@ describe('TenantsModule', () => {
     renderWithProviders(<TenantsModule />, { locale: 'ar', identity: staff });
     expect((await screen.findAllByText('المستأجرون')).length).toBeGreaterThan(0);
     const { panel } = await openTenant('Najd Couriers');
+    expect(screen.getByLabelText('الصفحة التالية')).toBeDisabled();
+    expect(screen.getByLabelText('الصفحة السابقة')).toBeDisabled();
     expect(
       findUntranslated(panel, ['Contract under review', 'Demo Operator', 'Demo Admin', 'admin@example.test']),
     ).toEqual([]);
