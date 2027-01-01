@@ -98,7 +98,7 @@ function Rows() {
     <>
       <p data-testid="rows">{`${user.id}/${currentTenantId()}:${rows.data ?? '-'}`}</p>
       <button onClick={() => switchScope({ tenant: { id: 'org_b', label: 'B', rank: 2 } })}>Switch</button>
-      <button onClick={() => switchScope({ tenant: { id: 'org_a', label: 'Branch', rank: 2, scopeKey: 'hierarchy:branch', nodeId: 'branch' } })}>Branch</button>
+      <button onClick={() => switchScope({ tenant: branch })}>Branch</button>
       <button onClick={() => setOneTimeDialogToken('one-time-source-secret')}>Show token</button>
       {oneTimeDialogToken ? (
         <div role="dialog" data-testid="one-time-token-dialog">
@@ -142,15 +142,26 @@ async function emit(event: string, session: Session) {
   await act(async () => auth.emit?.(event, session));
 }
 
-const orgReceipt = { organization_id: 'org_b', node_id: 'root', scope_key: 'organization:org_b', label_en: 'B' };
-const branchReceipt = { organization_id: 'org_a', node_id: 'branch', scope_key: 'hierarchy:branch', label_en: 'East' };
-const saved = () => Object.keys(localStorage).filter(key => key.includes('.activeTenantScope.'))
-  .map(key => JSON.parse(localStorage.getItem(key)!).tenant);
+const branch = { id: 'org_a', rank: 2, scopeKey: 'hierarchy:branch', nodeId: 'branch' } as const;
+function receipt(organization_id: string, node_id: string, scope_key: string, label_en: string) {
+  return { organization_id, node_id, scope_key, label_en };
+}
+const orgReceipt = receipt('org_b', 'root', 'organization:org_b', 'B');
+const branchReceipt = receipt('org_a', 'branch', 'hierarchy:branch', 'East');
+const saved = () =>
+  Object.keys(localStorage)
+    .filter((key) => key.includes('.activeTenantScope.'))
+    .map((key) => JSON.parse(localStorage.getItem(key)!).tenant);
 
 function pendingSwitch() {
   let resolve!: (value: unknown) => void;
   let reject!: (error: Error) => void;
-  auth.rpc.mockReturnValueOnce(new Promise((accept, deny) => { resolve = accept; reject = deny; }));
+  auth.rpc.mockReturnValueOnce(
+    new Promise((accept, deny) => {
+      resolve = accept;
+      reject = deny;
+    }),
+  );
   return { resolve, reject };
 }
 
@@ -320,7 +331,7 @@ describe('IdentityProvider cache isolation', () => {
     expect(liveMetadataCache.workflowTemplateIds).toEqual({});
   });
 
-  it.each(['success', 'rejection'])('isolates a same-tenant branch and ignores a late %s from an earlier switch', async (late) => {
+  it.each(['success', 'rejection'])('keeps the latest branch on late %s', async (late) => {
     await open(identity('admin', 'org_a', 'platform'));
     const b = pendingSwitch();
     const c = pendingSwitch();
@@ -328,7 +339,10 @@ describe('IdentityProvider cache isolation', () => {
     readRows.mockResolvedValue('Branch rows');
     frames = [];
     await act(async () => screen.getByRole('button', { name: 'Branch' }).click());
-    expect(auth.rpc).toHaveBeenLastCalledWith('organization_switch_v1', { p_organization_id: 'org_a', p_node_id: 'branch' });
+    expect(auth.rpc).toHaveBeenLastCalledWith('organization_switch_v1', {
+      p_organization_id: 'org_a',
+      p_node_id: 'branch',
+    });
     expect(saved()).toEqual([]);
     await act(async () => c.resolve({ data: branchReceipt }));
     await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:Branch rows'));
@@ -340,11 +354,11 @@ describe('IdentityProvider cache isolation', () => {
     expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:Branch rows');
     expect(frames).not.toContain('admin/org_a:A rows');
     expect(liveMetadataCache.workflowTemplateIds).toEqual({});
-    expect(saved()).toEqual([{ id: 'org_a', nodeId: 'branch', label: 'East', rank: 2, scopeKey: 'hierarchy:branch' }]);
+    expect(saved()).toEqual([{ ...branch, label: 'East' }]);
     expect(readRows).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['sign out', 'replace account', 'reject after replacement'])('ignores late switches on %s', async (event) => {
+  it.each(['sign out', 'login', 'reject'])('ignores late results on %s', async (event) => {
     await open(identity('admin', 'org_a', 'platform'));
     const b = pendingSwitch();
     await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
@@ -358,7 +372,7 @@ describe('IdentityProvider cache isolation', () => {
     }
     const mounts = screenMounts;
     await act(async () => {
-      if (event.startsWith('reject')) b.reject(new Error('offline'));
+      if (event === 'reject') b.reject(new Error('offline'));
       else b.resolve({ data: orgReceipt });
     });
     expect(saved()).toEqual([]);
@@ -368,7 +382,7 @@ describe('IdentityProvider cache isolation', () => {
     else expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows');
   });
 
-  it.each(['denied', 'wrong node', 'wrong key', 'offline'])('keeps the old cache and reports %s', async (failure) => {
+  it.each(['denied', 'node_id', 'scope_key', 'offline'])('rejects %s safely', async (failure) => {
     const ar = failure === 'offline';
     await loadConsoleCatalog(ar ? 'ar' : 'en');
     if (ar) localStorage.setItem('console-v2.locale', 'ar');
@@ -378,11 +392,17 @@ describe('IdentityProvider cache isolation', () => {
     await act(async () => {
       if (ar) c.reject(new Error('offline'));
       else if (failure === 'denied') c.resolve({ error: { code: '42501' } });
-      else c.resolve({ data: { ...branchReceipt, [failure === 'wrong key' ? 'scope_key' : 'node_id']: 'sibling' } });
+      else
+        c.resolve({
+          data: { ...branchReceipt, [failure]: 'sibling' },
+        });
     });
-    expect(getToasts()).toEqual([expect.objectContaining({
-      tone: 'danger', message: expect.stringMatching(ar ? /تعذّر تبديل النطاق/ : /Couldn’t switch scope/),
-    })]);
+    expect(getToasts()).toEqual([
+      expect.objectContaining({
+        tone: 'danger',
+        message: expect.stringMatching(ar ? /تعذّر تبديل النطاق/ : /Couldn’t switch scope/),
+      }),
+    ]);
     expect(saved()).toEqual([]);
     expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:A rows');
     expect(readRows).toHaveBeenCalledTimes(1);
