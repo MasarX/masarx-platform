@@ -14,7 +14,7 @@ FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_
 
 -- Exercise Storage's real guard without deleting any Storage metadata. HTTP
 -- cleanup, including rollback, is covered by platform-export-erasure-e2e.
-CREATE TEMP TABLE deletion_probe (id uuid, bucket_id text, name text);
+CREATE TEMP TABLE deletion_probe (id uuid, bucket_id text, name text, version text, metadata jsonb);
 CREATE TRIGGER guard BEFORE DELETE ON deletion_probe
   FOR EACH ROW EXECUTE FUNCTION public.platform_export_guard_object_v1();
 
@@ -61,6 +61,9 @@ BEGIN
   UPDATE platform_export_jobs SET status = 'cancelled' WHERE id = cancelled;
   RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(cancelled)),'42501',refusal,
     'cancellation closes an outstanding upload');
+  RETURN NEXT throws_ok(format('INSERT INTO storage.objects(bucket_id,name,version,metadata) VALUES (%L,%L,%L,%L)',
+    'platform-exports',platform_export_key_v1(failed),gen_random_uuid()::text,'{"cacheControl":"max-age=3600"}'),
+    '42501',refusal,'an actual upload cannot commit cacheable bytes');
   EXECUTE format(write_object,platform_export_key_v1(failed));
   EXECUTE format(write_object,platform_export_key_v1(expired));
   RETURN NEXT throws_ok(format('UPDATE storage.objects SET name = %L WHERE bucket_id = %L AND name = %L',
@@ -106,6 +109,10 @@ BEGIN
     'a late upload cannot commit after closure');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(a),'outstanding writes and mixed objects block erasure');
   RETURN NEXT ok(platform_export_erasure_ready_v1(other),'independent tenant has no export blocker');
+  PERFORM tenant_storage_enqueue_v1(a);
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'the shared erasure gate consults export readiness');
+  RETURN NEXT ok(EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id=a AND scan_complete),
+    'the request reached the export gate after scanning ordinary files');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(b),'an open tenant is never ready');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(NULL),'missing tenant is never ready');
   RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_deletion_ledger_v1 WHERE bucket_id = 'platform-exports'),
