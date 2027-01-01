@@ -1,4 +1,6 @@
 const { randomUUID, createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { Pool } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
 const { assertDatabaseUrl, cleanupAutoOnboardingArtifacts, createOrganization, createUser,
@@ -35,6 +37,43 @@ afterEach(async () => {
   });
 });
 afterAll(() => pool.end());
+
+test('SCIM migration accepts scoped RBAC and rejects the JIT-only schema even without its scope ban', async () => {
+  const migration = name => readFileSync(join(__dirname, '../../supabase/migrations', name), 'utf8');
+  const scim = migration('20270101034516_enterprise_scim_assignment_eligibility_v1.sql');
+  const jit = migration('20261230101924_acc04_jit_access_windows_v1.sql');
+  const [guard] = scim.match(/DO \$prerequisites\$[\s\S]*?\$prerequisites\$;/);
+  // Recreate the JIT table protections and view on connection-local relations.
+  // Other prerequisites stay installed. No shared DDL or test ordering is needed.
+  const localize = sql => sql.replace(/\bpublic\.(rbac_user_role_assignments|rbac_effective_assignments_v1)\b/g, 'pg_temp.$1');
+  const [writer] = jit.match(/CREATE TRIGGER trg_rbac_user_role_assignments_set_effective_from_v1[^;]+;/);
+  const [view] = jit.match(/CREATE VIEW public\.rbac_effective_assignments_v1[^;]+;/);
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query(guard);
+    await db.query(`
+      CREATE TEMP TABLE rbac_user_role_assignments (LIKE public.rbac_user_role_assignments,
+        CONSTRAINT rbac_user_role_assignments_unscoped_ck CHECK (scope_node_id IS NULL));
+      ${localize(writer)}
+      ${localize(view)}
+      SAVEPOINT jit_only;
+    `);
+    await expect(db.query(localize(guard))).rejects.toMatchObject({
+      code: 'P0001', message: 'SCIM role integration requires removal of the temporary unscoped constraint',
+    });
+    await db.query(`
+      ROLLBACK TO SAVEPOINT jit_only;
+      ALTER TABLE pg_temp.rbac_user_role_assignments DROP CONSTRAINT rbac_user_role_assignments_unscoped_ck;
+    `);
+    await expect(db.query(localize(guard))).rejects.toMatchObject({
+      code: 'P0001', message: 'SCIM role integration requires JIT access windows followed by scoped effective assignments',
+    });
+  } finally {
+    await db.query('ROLLBACK');
+    db.release();
+  }
+});
 
 async function mutate({ key, operation, id = null, payload }, db = pool) {
   const digest = createHash('sha256').update(JSON.stringify([operation, id, payload])).digest('hex');

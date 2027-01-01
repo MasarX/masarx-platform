@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
-SELECT plan(38);
+SELECT plan(110);
 
 SELECT ok(NOT has_function_privilege(r,
   'public.enterprise_scim_sync_group_role_v1(uuid,uuid,uuid,text,text)', 'EXECUTE'),
@@ -144,6 +144,82 @@ FROM requests q JOIN results r USING (action);
 SELECT is((SELECT count(*) FROM audits WHERE idempotency_key LIKE 'success-%'), 3::bigint, 'one audit per success');
 SELECT is((SELECT count(*) FROM grants_now WHERE revoked_at IS NULL), 15::bigint, 'replay restores no grants');
 SELECT is((SELECT count(*) FROM memberships), 8::bigint, 'only deactivated group memberships remain');
+
+-- Exercise the same three exits while the effective view hides the grants.
+-- The second group keeps one SCIM grant live across each interruption.
+CREATE TEMP VIEW effective AS
+SELECT m.action, m.kind FROM public.rbac_effective_assignments_v1 e
+JOIN members m USING (user_id) JOIN fixture f ON f.org = e.organization_id AND f.role_id = e.role_id;
+INSERT INTO public.organization_memberships (organization_id, user_id)
+SELECT org, user_id FROM fixture CROSS JOIN members
+ON CONFLICT (organization_id, user_id) DO UPDATE SET is_active = TRUE, valid_from = now(), valid_to = NULL;
+
+CREATE FUNCTION pg_temp.interrupted_exit(interruption text, exit_action text) RETURNS SETOF text
+LANGUAGE plpgsql AS $$
+DECLARE
+  tag text := interruption || '-' || exit_action;
+  entries jsonb;
+  target uuid;
+  retained uuid;
+  operation text := CASE WHEN exit_action = 'delete' THEN 'group.delete' ELSE 'group.update' END;
+  payload jsonb;
+  response jsonb;
+BEGIN
+  SELECT jsonb_agg(jsonb_build_object('value', user_id)) INTO entries
+    FROM members WHERE action = exit_action AND kind IN ('owned','absent','manual');
+  target := (pg_temp.mutate(tag || '-create', 'group.create', NULL,
+    pg_temp.create_payload(tag, entries))->'body'->>'id')::uuid;
+  retained := (pg_temp.mutate(tag || '-keep', 'group.create', NULL, pg_temp.create_payload(tag || '-keep',
+    (SELECT jsonb_build_array(jsonb_build_object('value', user_id))
+       FROM members WHERE action = exit_action AND kind = 'absent')))->'body'->>'id')::uuid;
+  INSERT INTO public.enterprise_scim_group_members (organization_id, group_id, user_id)
+    SELECT org, target, user_id FROM members CROSS JOIN fixture WHERE action = exit_action AND blocked;
+  RETURN NEXT is((SELECT array_agg(kind ORDER BY kind) FROM effective WHERE action = exit_action),
+    ARRAY['absent','manual','owned'], tag || ' starts with two SCIM grants and one manual grant');
+
+  IF interruption = 'suspension' THEN
+    UPDATE public.organizations SET billing_status = 'suspended' WHERE id = (SELECT org FROM fixture);
+  ELSE
+    UPDATE public.organization_memberships SET is_active = FALSE WHERE organization_id = (SELECT org FROM fixture);
+  END IF;
+  RETURN NEXT is((SELECT count(*) FROM effective WHERE action = exit_action), 0::bigint, tag || ' hides all access');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.mutate(%L, ''group.create'', NULL, %L::jsonb)',
+    tag || '-retry', pg_temp.create_payload(tag || '-retry', entries)),
+    '23505', 'SCIM group role conflicts with an existing assignment', tag || ' cannot reuse a hidden grant');
+  payload := CASE exit_action
+    WHEN 'remove' THEN pg_temp.patch_payload('remove', (SELECT jsonb_agg(jsonb_build_object('value', user_id))
+      FROM members WHERE action = exit_action AND kind <> 'history'))
+    WHEN 'deactivate' THEN '{"operations":[{"op":"replace","path":"active","value":false}]}'::jsonb
+    ELSE '{}'::jsonb END;
+  response := pg_temp.mutate(tag || '-exit', operation, target, payload);
+  RETURN NEXT is(response->>'status', CASE WHEN exit_action = 'delete' THEN '204' ELSE '200' END, tag || ' succeeds');
+  RETURN NEXT is((SELECT count(*) FROM grants_now WHERE action = exit_action AND kind = 'owned'
+    AND revoked_at = now() AND metadata->>'idempotency_key' = tag || '-exit'
+    AND metadata->>'reason' = CASE exit_action WHEN 'remove' THEN 'group_member_removed'
+      WHEN 'deactivate' THEN 'group_deactivated' ELSE 'group_deleted' END),
+    1::bigint, tag || ' revokes the final owned grant with the exit reason');
+  RETURN NEXT is((SELECT count(*) FROM grants_now a JOIN originals o USING (id)
+    WHERE a.action = exit_action AND (a.blocked OR a.kind = 'manual') AND a.snapshot = o.snapshot),
+    5::bigint, tag || ' preserves manual, scoped and out-of-window grants');
+
+  IF interruption = 'suspension' THEN
+    UPDATE public.organizations SET billing_status = 'active' WHERE id = (SELECT org FROM fixture);
+  ELSE
+    UPDATE public.organization_memberships SET is_active = TRUE WHERE organization_id = (SELECT org FROM fixture);
+  END IF;
+  RETURN NEXT is((SELECT array_agg(kind ORDER BY kind) FROM effective WHERE action = exit_action),
+    ARRAY['absent','manual'], tag || ' restores only the other group and manual grant');
+  RETURN NEXT is(pg_temp.mutate(tag || '-exit', operation, target, payload), response, tag || ' replays after restoration');
+  RETURN NEXT is((SELECT count(*) FROM audits WHERE idempotency_key = tag || '-exit'), 1::bigint, tag || ' one audit');
+  RETURN NEXT is((SELECT count(*) FROM claims WHERE idempotency_key = tag || '-exit'), 1::bigint, tag || ' one claim');
+  RETURN NEXT is(pg_temp.mutate(tag || '-cleanup', 'group.delete', retained, '{}')->>'status',
+    '204', tag || ' removes the remaining group');
+  RETURN NEXT is((SELECT array_agg(kind ORDER BY kind) FROM effective WHERE action = exit_action),
+    ARRAY['manual'], tag || ' leaves only the manual grant');
+END;
+$$;
+SELECT result FROM cohorts CROSS JOIN unnest(ARRAY['suspension','inactive']) interruption
+CROSS JOIN LATERAL pg_temp.interrupted_exit(interruption, action) result;
 
 -- Unlike group changes, user deprovisioning crosses scope and ownership.
 CREATE TEMP TABLE deprovisioned AS

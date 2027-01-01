@@ -12,14 +12,40 @@ BEGIN
      OR to_regprocedure('public.enterprise_scim_mutate_v1(uuid,uuid,text,text,text,uuid,jsonb)') IS NULL THEN
     RAISE EXCEPTION 'SCIM role integration requires hierarchy, enterprise identity and atomic SCIM mutations';
   END IF;
-  -- The scoped migration can add nullable windows by itself. Require the JIT
-  -- writer as well as the final view that actually reads scope and both bounds.
+  -- JIT alone installs both the writer and a window-aware view. Its temporary
+  -- scope ban must be replaced by the hierarchy FK and active-node validator.
+  IF EXISTS (
+    SELECT FROM pg_constraint
+     WHERE conrelid = 'public.rbac_user_role_assignments'::regclass
+       AND conname = 'rbac_user_role_assignments_unscoped_ck'
+  ) THEN
+    RAISE EXCEPTION 'SCIM role integration requires removal of the temporary unscoped constraint';
+  END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
      WHERE tgrelid = 'public.rbac_user_role_assignments'::regclass
        AND tgname = 'trg_rbac_user_role_assignments_set_effective_from_v1'
        AND tgenabled IN ('O', 'A')
+  ) OR NOT EXISTS (
+    SELECT FROM pg_constraint
+     WHERE conrelid = 'public.rbac_user_role_assignments'::regclass
+       AND conname = 'rbac_user_role_assignments_scope_node_fk'
+       AND contype = 'f' AND convalidated AND confrelid = 'public.hierarchy_nodes'::regclass
+  ) OR NOT EXISTS (
+    SELECT FROM pg_trigger
+     WHERE tgrelid = 'public.rbac_user_role_assignments'::regclass
+       AND tgname = 'trg_rbac_user_role_assignments_scope_validate_v1'
+       AND tgfoid = to_regprocedure('public.rbac_user_role_assignments_scope_validate_v1()')
+       AND tgenabled IN ('O', 'A')
   ) OR (
+    SELECT count(DISTINCT d.refobjid)
+      FROM pg_rewrite r
+      JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+        AND d.refclassid = 'pg_proc'::regclass
+     WHERE r.ev_class = to_regclass('public.rbac_effective_assignments_v1')
+       AND d.refobjid IN (to_regprocedure('public.organization_access_open_v1(uuid)'),
+                          to_regprocedure('public.organization_membership_is_active_v1(uuid,uuid)'))
+  ) <> 2 OR (
     SELECT count(DISTINCT a.attname)
       FROM pg_rewrite r
       JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
@@ -81,23 +107,24 @@ BEGIN
     RETURN;
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM public.rbac_effective_assignments_v1 e
-     WHERE e.organization_id = p_organization_id AND e.user_id = p_user_id AND e.role_id = p_role_id
-  ) THEN
-    IF v_grant THEN
+  IF v_grant THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM public.rbac_effective_assignments_v1 e
+       WHERE e.organization_id = p_organization_id AND e.user_id = p_user_id AND e.role_id = p_role_id
+    ) THEN
       RAISE EXCEPTION 'SCIM group role conflicts with an existing assignment' USING ERRCODE = '23505';
     END IF;
-    RETURN;
-  END IF;
-
-  IF NOT v_grant THEN
+  ELSE
+    -- Suspension and inactive membership hide grants from the effective view.
+    -- Remove the current tenant grant so restoring access cannot revive it.
     UPDATE public.rbac_user_role_assignments
        SET revoked_at = now(), metadata = metadata || jsonb_build_object(
          'reason', p_reason, 'idempotency_key', p_idempotency_key)
      WHERE id = v_assignment_id AND organization_id = p_organization_id
        AND user_id = p_user_id AND role_id = p_role_id
-       AND revoked_at IS NULL AND metadata->>'source' = 'scim';
+       AND revoked_at IS NULL AND metadata->>'source' = 'scim'
+       AND scope_node_id IS NULL AND effective_from <= now()
+       AND (effective_to IS NULL OR effective_to > now());
   END IF;
 END;
 $function$;
