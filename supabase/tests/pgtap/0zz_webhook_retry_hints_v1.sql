@@ -140,6 +140,27 @@ SELECT is(api.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id', pg_
 
 SELECT is(pg_temp.retry_work(delivery_id), jsonb_build_object('ok', false, 'error', jsonb_build_object('code', block)),
   scenario || ' System Work refuses with the displayed reason') FROM retry_cases WHERE block IS NOT NULL;
+
+-- A foreign open binding disqualifies an otherwise retryable System Work item.
+RESET ROLE;
+INSERT INTO public.ops_quarantine(id, organization_id, resource_type, resource_id, status, reason)
+VALUES (pg_temp.id('binding'), pg_temp.id('other'), 'outbound_call', pg_temp.sample(), 'open', 'private-binding');
+SET LOCAL ROLE authenticated;
+SELECT ok(item @> '{"can_retry":false,"retry_block_reason":"delivery_unavailable","status":"dlq","organization_id":null}'
+  AND item::text !~ ('private-binding|' || pg_temp.id('other') || '|' || pg_temp.id('binding')),
+  'a conflicting binding disables System Work retry without disclosing foreign details')
+FROM pg_temp.work(pg_temp.sample()) item;
+SELECT throws_ok('SELECT pg_temp.retry_work(pg_temp.sample())', '42501', 'Quarantine ownership mismatch',
+  'System Work denies the same retry under lock');
+RESET ROLE;
+SELECT is((SELECT status FROM public.outbound_calls WHERE id = pg_temp.sample()), 'permanently_failed',
+  'the rejected action leaves the delivery untouched');
+SELECT is((SELECT status FROM public.ops_quarantine WHERE id = pg_temp.id('binding')), 'open',
+  'the rejected action leaves the foreign binding open');
+UPDATE public.ops_quarantine SET status = 'dismissed' WHERE id = pg_temp.id('binding');
+SET LOCAL ROLE authenticated;
+SELECT ok(pg_temp.work(pg_temp.sample()) @> '{"can_retry":true,"retry_block_reason":null}',
+  'a dismissed binding no longer prevents a retry');
 SELECT is(pg_temp.retry_work(pg_temp.sample())->>'status', 'retry_applied', 'System Work retries without legacy settings');
 
 -- Run inspector replays through the worker and read the result as the requester.
@@ -147,9 +168,12 @@ SELECT set_config('test.retry_job', api.client_delivery_replay_enqueue_v1(jsonb_
   'idempotency_key', gen_random_uuid(), 'items', jsonb_agg(jsonb_build_object('delivery_id', delivery_id, 'direction', 'outbound'))
 ))->>'job_id', true) FROM retry_cases WHERE scenario <> 'work';
 RESET ROLE;
-SELECT is(public.client_delivery_replay_process_v1(current_setting('test.retry_job')::uuid, 25)->>'status',
-  'completed', 'inspector replay completes');
+SELECT is(public.client_delivery_replay_process_v1(current_setting('test.retry_job')::uuid, 25)->'processed',
+  '10'::jsonb, 'worker processes all ten inspector items');
 SET LOCAL ROLE authenticated;
+SELECT ok(api.ui_get_client_delivery_replay_job_v1(jsonb_build_object('job_id', current_setting('test.retry_job')))
+  @> '{"ok":true,"job":{"status":"completed","total_items":10,"processed_items":10}}',
+  'authenticated requester sees the completed job and all ten processed items');
 WITH replay AS (
   SELECT api.ui_get_client_delivery_replay_job_v1(jsonb_build_object('job_id', current_setting('test.retry_job'))) #> '{job,items}' AS items
 )

@@ -106,6 +106,13 @@ BEGIN
         WHEN r.source_kind = 'outbound_call' AND (SELECT public.user_has_capability_v1('system.write')) IS NOT TRUE THEN
           CASE WHEN c.call_type = 'client_webhook' THEN '{"can_retry":false,"retry_block_reason":"system_write_required"}'::jsonb
             ELSE '{"can_retry":false}'::jsonb END
+        -- The System Work writer rejects conflicting open bindings before dispatch.
+        -- Probe the unique open resource key only for authorized rows on this page.
+        WHEN c.call_type = 'client_webhook' AND (SELECT public.user_has_capability_v1('webhooks.write'))
+          AND EXISTS (SELECT FROM public.ops_quarantine q
+            WHERE q.resource_type = r.source_kind AND q.resource_id = r.source_id
+              AND q.status = 'open' AND q.organization_id <> r.organization_id) THEN
+          '{"can_retry":false,"retry_block_reason":"delivery_unavailable"}'::jsonb
         WHEN c.call_type = 'client_webhook' THEN public.webhook_retry_hint_v1(c, r.organization_id)
         WHEN c.call_type IN ('comms_sms','comms_whatsapp','comms_email','comms_voice') THEN jsonb_build_object('can_retry',
           (SELECT public.user_has_capability_v1('comms.write')) AND c.shipment_id IS NOT NULL
