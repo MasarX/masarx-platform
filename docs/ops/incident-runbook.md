@@ -94,6 +94,10 @@ node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE"
 
 Inspect the associated export jobs through the database owner. Keep object keys, signed links, tenant lists and payloads out of logs. The export worker alone removes mixed files through Storage. A hold on any participating tenant blocks that deletion. Verify the hold was released by the responsible authority and let the next sweep retry. Never delete Storage metadata, remove a job or reassign its key to force progress.
 
+Before activation, verify the serving Storage version and backend against the combined integration proof. A CI image pin or a successful migration does not identify the serving backend. Keep the worker disabled until a synthetic backend failure leaves the same object and an empty `storage_deleted_at`, then a successful retry removes the backing bytes and metadata and commits the receipt.
+
+The guard accepts only [single-object DELETE](https://github.com/supabase/storage/blob/v1.70.3/src/http/routes/object/deleteObject.ts) with `storage.operation = storage.object.delete`. [Storage v1.70.3](https://github.com/supabase/storage/blob/v1.70.3/src/storage/object.ts#L140-L164) awaits the versioned backend delete inside the metadata transaction. A backend exception rolls back the receipt. Never substitute a bulk request. [S3 DeleteObjects](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html#API_DeleteObjects_Example_2) can report individual failures in an HTTP 200 response.
+
 When `upload_reserved_at` is set and `upload_object_id` is empty, leave erasure blocked. An HTTP timeout or a missing metadata row cannot prove that Storage stopped writing. Collect the following evidence in a restricted incident record before requesting reconciliation.
 
 1. Match the job ID, reservation time and worker invocation to the Storage request. Confirm the worker stopped, the job is terminal and every matching request finished or was aborted, including any retries.

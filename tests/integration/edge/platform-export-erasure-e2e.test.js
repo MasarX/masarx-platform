@@ -1,12 +1,56 @@
+const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { promisify } = require('node:util');
 const { Client } = require('pg');
 const { createClient } = require('@supabase/supabase-js');
+const { DISPOSABLE_VOLUME_PATTERN } = require('../../../scripts/ci-hosted/db-ephemeral.cjs');
 const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
 const { createAuthenticatedAal2FixtureToken } = require('../helpers/authenticated-aal2-fixture');
 const { getIntegrationFixtureProfile } = require('../helpers/integration-fixtures');
 
 const bucket = 'platform-exports';
 const keyFor = id => bucket + '/' + id + '/export.json';
+const run = promisify(execFile);
+
+// In the disposable CLI stack only, give the actual file adapter ENOTDIR
+// when it removes this version. Keep the original bytes and xattrs intact.
+function storageFile(job, version) {
+  const { WORKSPACE_NAME: project, TEST_FIXTURE_MUTATION_MODE: mode } = process.env;
+  const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  if (process.env.DOCKER_HOST && !process.env.DOCKER_HOST.startsWith('unix://')) throw new Error('Local Docker required');
+  if (mode !== 'local' || !project?.startsWith('hosted-') || !DISPOSABLE_VOLUME_PATTERN.test('supabase_db_' + project)
+    || !uuid.test(job) || !uuid.test(version)) throw new Error('Expected an isolated hosted Storage version');
+  return action => run('docker', ['exec', 'supabase_storage_' + project, 'node', '-e', `
+    const fs = require('node:fs');
+    const assert = require('node:assert/strict');
+    const [action, job, version] = process.argv.slice(1);
+    const env = process.env;
+    assert.equal(env.STORAGE_BACKEND, 'file');
+    assert.equal(env.GLOBAL_S3_BUCKET, 'stub');
+    assert.equal(env.TENANT_ID, 'stub');
+    const root = env.STORAGE_FILE_BACKEND_PATH || env.FILE_STORAGE_BACKEND_PATH;
+    assert.ok(root === '/mnt' || root === '/var/lib/storage');
+    const dir = root + '/stub/stub/platform-exports/platform-exports/' + job + '/export.json';
+    const saved = dir + '.saved';
+    if (action === 'block') {
+      assert.equal(fs.realpathSync(dir), dir);
+      assert.deepEqual(fs.readdirSync(dir), [version]);
+      assert.ok(fs.lstatSync(dir + '/' + version).isFile() && !fs.existsSync(saved));
+      fs.renameSync(dir, saved);
+      try { fs.writeFileSync(dir, version, { flag: 'wx' }); }
+      catch (error) { fs.renameSync(saved, dir); throw error; }
+    } else if (action === 'restore') {
+      assert.equal(fs.readFileSync(dir, 'utf8'), version);
+      assert.equal(fs.realpathSync(saved), saved);
+      fs.unlinkSync(dir);
+      fs.renameSync(saved, dir);
+    } else {
+      assert.equal(action, 'absent');
+      assert.throws(() => fs.statSync(dir + '/' + version), { code: 'ENOENT' });
+      assert.equal(fs.existsSync(saved), false);
+    }
+  `, action, job, version], { timeout: 5000 });
+}
 
 // Storage v1.70.3 takes this transaction lock after streaming bytes and
 // before committing metadata. Hold it to force that exact race, without sleeps.
@@ -43,11 +87,11 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     await response.body?.cancel();
     return response.ok;
   };
-  const sweep = async () => {
+  const sweep = async (expected = 204) => {
     await db.query("UPDATE public.cron_config SET enabled = true, last_run_at = NULL WHERE worker_name = 'platform_export_worker'");
     const response = await edge('platform-export-worker', API_CALLER_DB_JWT, {});
     await response.body?.cancel();
-    expect(response.status).toBe(204);
+    expect(response.status).toBe(expected);
   };
   const asStaff = async () => {
     await db.query('SET LOCAL ROLE authenticated');
@@ -138,7 +182,24 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     expect((await db.query('SELECT storage_deleted_at FROM public.platform_export_jobs WHERE id=$1', [job])).rows[0].storage_deleted_at).toBeNull();
     expect(await ready(closing)).toBe(false);
     await db.query('UPDATE public.retention_legal_holds SET released_at=statement_timestamp() WHERE id=$1', [hold]);
+    const evidence = async () => (await db.query(`SELECT o.id, o.version, j.storage_deleted_at,
+      public.platform_export_cleanup_allowed_v1(j.id) AS eligible FROM public.platform_export_jobs j
+      JOIN storage.objects o ON o.id=j.upload_object_id AND o.bucket_id=$2 AND o.name=$3 WHERE j.id=$1`,
+    [job, bucket, key])).rows;
+    const before = await evidence();
+    expect(before).toEqual([{ id: expect.any(String), version: expect.any(String), storage_deleted_at: null, eligible: true }]);
+    const file = storageFile(job, before[0].version);
+    await file('block');
+    try {
+      await sweep(502);
+      expect(await evidence()).toEqual(before);
+      expect(await ready(closing)).toBe(false);
+    } finally {
+      await file('restore');
+    }
+    expect((await files.download(key)).data).toBeTruthy();
     await sweep();
+    await file('absent');
     expect(await present(key)).toBe(0);
     expect((await db.query('SELECT storage_deleted_at IS NOT NULL AS deleted FROM public.platform_export_jobs WHERE id=$1',
       [job])).rows).toEqual([{ deleted: true }]);

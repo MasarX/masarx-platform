@@ -129,6 +129,26 @@ BEGIN
     'held objects cannot starve terminal cleanup during public drift even at batch size one');
   RETURN NEXT ok(sweep @> '{"bucket_blocked":true}' AND sweep->>'job' IS NULL AND (SELECT status = 'queued' FROM platform_export_jobs WHERE id = queued),
     'public drift leaves queued work unclaimed without aborting cleanup');
+  INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name FROM storage.objects
+    WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1((sweep->'cleanup'->>0)::uuid);
+  -- Storage awaits the backend after the row trigger, before commit. Prove
+  -- that a failure in this window rolls back both the row and its receipt.
+  BEGIN
+    DELETE FROM pg_temp.deletion_probe WHERE name = platform_export_key_v1(eligible);
+    IF NOT FOUND OR NOT EXISTS (SELECT FROM platform_export_jobs WHERE id = eligible AND storage_deleted_at IS NOT NULL)
+      THEN RAISE EXCEPTION 'guard did not stage a receipt'; END IF;
+    RAISE EXCEPTION 'synthetic backend failure' USING ERRCODE = '58030';
+  EXCEPTION WHEN SQLSTATE '58030' THEN
+    RETURN NEXT ok(EXISTS (SELECT FROM pg_temp.deletion_probe WHERE name = platform_export_key_v1(eligible))
+      AND (SELECT storage_deleted_at IS NULL FROM platform_export_jobs WHERE id = eligible)
+      AND public.platform_export_cleanup_allowed_v1(eligible),'backend failure leaves deletion pending and retryable');
+  END;
+  RETURN NEXT lives_ok(format(remove_object || ' WHERE name = %L',platform_export_key_v1(eligible)),
+    'the selected terminal object can pass the DELETE guard while public');
+  RETURN NEXT is((SELECT array_agg(id) FROM platform_export_jobs
+    WHERE id IN (failed,expired,eligible) AND storage_deleted_at IS NOT NULL),ARRAY[eligible],
+    'only the selected unheld job received a receipt');
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'the remaining probe is still protected by the peer hold');
   UPDATE retention_legal_holds SET released_at = now() WHERE id = hold_id;
   UPDATE platform_export_job_events SET metadata = '{}' WHERE job_id = failed AND event_type = 'requested';
   RETURN NEXT throws_ok(remove_object,'42501',refusal,'incomplete scope evidence blocks deletion');
