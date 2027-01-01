@@ -1,0 +1,34 @@
+-- The stack can replay before OPS-01 lands. Emulate the dependency only
+-- inside this rollback, and use its actual implementation whenever present.
+DO $fixture$
+BEGIN
+  IF (to_regclass('public.retention_legal_holds') IS NULL OR to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL)
+     AND public.tenant_storage_clear_v1(gen_random_uuid()) IS DISTINCT FROM FALSE THEN
+    RAISE EXCEPTION 'erasure allowed without retention evidence or relational preflight';
+  END IF;
+  IF to_regclass('public.retention_legal_holds') IS NULL THEN
+    CREATE TABLE public.retention_legal_holds (
+      relation_name TEXT, record_id UUID, organization_id UUID, reason TEXT, released_at TIMESTAMPTZ,
+      starts_at TIMESTAMPTZ DEFAULT now(), ends_at TIMESTAMPTZ
+    );
+    CREATE FUNCTION public.retention_is_held_v1(TEXT,UUID,UUID,TIMESTAMPTZ)
+    RETURNS BOOLEAN LANGUAGE sql AS $fn$
+      SELECT EXISTS (SELECT FROM public.retention_legal_holds WHERE relation_name = $1 AND record_id = $2
+        AND (organization_id IS NULL OR organization_id = $3)
+        AND (released_at IS NULL OR released_at > $4 OR released_at > statement_timestamp()));
+    $fn$;
+  END IF;
+  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN
+    -- Model only the organization-record case until the relational PR lands.
+    CREATE FUNCTION public.tenant_assert_erasure_unheld_v1(UUID)
+    RETURNS VOID LANGUAGE plpgsql AS $guard$
+    BEGIN
+      IF EXISTS (SELECT FROM public.retention_legal_holds h
+        WHERE h.relation_name = 'public.organizations' AND h.record_id = $1
+          AND public.retention_is_held_v1(h.relation_name,h.record_id,h.organization_id,clock_timestamp())) THEN
+        RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
+      END IF;
+    END;
+    $guard$;
+  END IF;
+END; $fixture$;
