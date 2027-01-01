@@ -374,7 +374,7 @@ The leased dispatcher attaches the renderer credentials when it sends the reques
 
 #### Print labels (`label_renderer_print`)
 
-This print example returns a bundle. Workflow readback resolves the nested `bundle.signed_url`, `bundle.file_url`, or `bundle.file_path` depending on the configured return mode. An HTTP error becomes `label_print_execute_http_error`. [Print request](../../../supabase/functions/label-renderer/index.ts#L191-L215), [workflow HTTP error handling](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L435-L453), [bundle print response](../../../supabase/functions/label-renderer/index.ts#L5265-L5285), [workflow URL readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L804-L824), [path readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L887-L900).
+This example uses `file_path_only` mode. Both `bundle.file_path` and `bundle.file_url` contain the storage path. In `signed_url` mode, successful signing also supplies `bundle.signed_url`. An HTTP error becomes `label_print_execute_http_error`. [Print request](../../../supabase/functions/label-renderer/index.ts#L219-L234), [workflow HTTP error handling](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L435-L453), [artifact fields](../../../supabase/functions/label-renderer/index.ts#L1204-L1210), [bundle print response](../../../supabase/functions/label-renderer/index.ts#L5049-L5063), [workflow URL readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L804-L824), [path readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L887-L900).
 
 ```json
 {
@@ -383,13 +383,13 @@ This print example returns a bundle. Workflow readback resolves the nested `bund
     "headers": {"content-type": "application/json", "authorization": "Bearer <gateway-token>", "x-masarx-renderer-token": "<renderer-token>"},
     "body": {"organization_id": "00000000-0000-4000-8000-0000000000a1", "print": {"organization_id": "00000000-0000-4000-8000-0000000000a1", "shipments": [{"shipment_id": "00000000-0000-4000-8000-0000000000a2"}]}}
   },
-  "response": {"status": 200, "body": {"status": "ok", "mode": "print_sync", "artifact_kind": "bundle", "bundle": {"file_path": "TEST-LABELS.pdf", "file_url": "https://storage.example.invalid/TEST-LABELS.pdf", "signed_url": null}}}
+  "response": {"status": 200, "body": {"status": "ok", "mode": "print_sync", "artifact_kind": "bundle", "bundle": {"file_path": "00000000-0000-4000-8000-0000000000a1/bundles/00000000-0000-4000-8000-0000000000a3.pdf", "file_url": "00000000-0000-4000-8000-0000000000a1/bundles/00000000-0000-4000-8000-0000000000a3.pdf", "signed_url": null}}}
 }
 ```
 
 #### Bundle labels (`label_renderer_bundle`)
 
-Bundle responses expose the corresponding artifact fields at the body root. A failed bundle can return an HTTP error with `status: failed` and `reason`. [Bundle request](../../../supabase/functions/label-renderer/index.ts#L217-L226), [bundle failure](../../../supabase/functions/label-renderer/index.ts#L5859-L5867), [artifact response](../../../supabase/functions/label-renderer/index.ts#L5941-L5958).
+Bundle responses expose the same artifact fields at the body root. With [no targets](../../../supabase/functions/label-renderer/index.ts#L5408-L5419), the renderer returns HTTP 200 with zero counts and no artifact. A failed bundle can return an HTTP error with `status: failed` and `reason`. [Bundle request](../../../supabase/functions/label-renderer/index.ts#L236-L245), [bundle failure](../../../supabase/functions/label-renderer/index.ts#L5366-L5373), [artifact response](../../../supabase/functions/label-renderer/index.ts#L5704-L5721).
 
 ```json
 {
@@ -398,13 +398,13 @@ Bundle responses expose the corresponding artifact fields at the body root. A fa
     "headers": {"content-type": "application/json", "authorization": "Bearer <gateway-token>", "x-masarx-renderer-token": "<renderer-token>"},
     "body": {"bundle": {"organization_id": "00000000-0000-4000-8000-0000000000a1", "label_ids": ["00000000-0000-4000-8000-0000000000a2"]}}
   },
-  "response": {"status": 200, "body": {"status": "ok", "file_path": "TEST-BUNDLE.pdf", "file_url": "https://storage.example.invalid/TEST-BUNDLE.pdf", "signed_url": null}}
+  "response": {"status": 200, "body": {"status": "ok", "file_path": "00000000-0000-4000-8000-0000000000a1/bundles/00000000-0000-4000-8000-0000000000a4.pdf", "file_url": "00000000-0000-4000-8000-0000000000a1/bundles/00000000-0000-4000-8000-0000000000a4.pdf", "signed_url": null}}
 }
 ```
 
 #### Process label jobs (`label_renderer_jobs`)
 
-A single-job response includes `status`, `job_id`, and the `file_url` for a successful render. A render failure can return HTTP 200 with body `status: failed`, `reason`, and `error_class`. HTTP 204 means the renderer leased no jobs. Batch calls return `counts` and `jobs`. The renderer records individual job outcomes in the database. [Lease request](../../../supabase/functions/label-renderer/index.ts#L6062-L6086), [single-job response](../../../supabase/functions/label-renderer/index.ts#L6155-L6187), [batch response](../../../supabase/functions/label-renderer/index.ts#L6190-L6236).
+HTTP 204 means the worker [leased no jobs](../../../supabase/functions/label-renderer/index.ts#L5921-L5923). A successful single-job response includes `status`, `job_id`, and the [storage path in `file_url`](../../../supabase/functions/label-renderer/index.ts#L3279-L3286). A recorded render failure returns HTTP 200 with `status: failed`, `state_persisted: true`, `reason`, and `error_class`. Batch calls return `counts` and `jobs`. If the renderer [cannot record the outcomes](../../../supabase/functions/label-renderer/index.ts#L5931-L5953), it returns HTTP 500 with `state_persisted: false`. [Lease request](../../../supabase/functions/label-renderer/index.ts#L93-L100), [single-job response](../../../supabase/functions/label-renderer/index.ts#L5954-L5978), [batch response](../../../supabase/functions/label-renderer/index.ts#L5998-L6020).
 
 ```json
 {
@@ -413,6 +413,6 @@ A single-job response includes `status`, `job_id`, and the `file_url` for a succ
     "headers": {"content-type": "application/json", "authorization": "Bearer <gateway-token>", "x-masarx-renderer-token": "<renderer-token>"},
     "body": {"organization_id": "00000000-0000-4000-8000-0000000000a1", "job_ids": ["00000000-0000-4000-8000-0000000000a2"], "max_jobs": 1}
   },
-  "response": {"status": 200, "body": {"status": "ok", "job_id": "00000000-0000-4000-8000-0000000000a2", "file_url": "https://storage.example.invalid/TEST-LABEL.pdf", "metadata": {}}}
+  "response": {"status": 200, "body": {"status": "ok", "job_id": "00000000-0000-4000-8000-0000000000a2", "file_url": "00000000-0000-4000-8000-0000000000a1/labels/00000000-0000-4000-8000-0000000000a2.pdf", "metadata": {}}}
 }
 ```
