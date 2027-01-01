@@ -176,6 +176,92 @@ describe('target-neutral label artifact contract', () => {
     };
   }
 
+  test('a locked terminal sibling committed after lease makes both renderer paths fail closed', async () => {
+    const { organizationId, routeRunId } = await seedTargetNeutralLabelFixture();
+    const { rows: [{ id }] } = await client.query(
+      `SELECT public.request_label_generation_target_v1(
+        'route', $1::uuid, 'route', NULL, 'renderer_collision', NULL, 'primary'
+      ) AS id`,
+      [routeRunId],
+    );
+    const { rows: [lease] } = await client.query(
+      `SELECT id, organization_id, status, jsonb_build_object(
+        'attempts', attempts, 'last_attempt_at', last_attempt_at, 'lease_expires_at', lease_expires_at
+      ) AS expected_lease FROM public.lease_label_job($1, 300, $2)`,
+      [organizationId, id],
+    );
+    expect(lease).toMatchObject({ id, organization_id: organizationId, status: 'in_progress' });
+    const { rows: [before] } = await client.query(
+      'SELECT public.compose_label_payload($1) AS payload', [id],
+    );
+    expect(before.payload.job.organization_id).toBe(organizationId);
+    expect(before.payload.payload.target.id).toBe(routeRunId);
+
+    const siblingOrg = randomUUID();
+    const other = await pool.connect();
+    try {
+      // Only B is committed. Its row must be visible to the original READ COMMITTED
+      // transaction even when the other connection owns an exclusive lock on B.
+      await other.query('BEGIN');
+      await other.query(
+        `INSERT INTO public.organizations (id, name, slug)
+         VALUES ($1, 'Renderer sibling', $2)`,
+        [siblingOrg, `renderer-sibling-${siblingOrg}`],
+      );
+      await other.query(
+        `INSERT INTO public.label_template_specs (
+           id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+         ) VALUES ($1, $1, 'renderer_sibling', 1, 'tenant', $1, '{}', '[]')`,
+        [siblingOrg],
+      );
+      await other.query(
+        `INSERT INTO public.label_jobs (
+           id, organization_id, template_id, template_version, template_snapshot, label_type,
+           target_type, target_id, idempotency_key, requested_source, status
+         ) VALUES ($1, $2, $2, 1, '{}', public.default_label_type_for_target_type('route_run'),
+           'route_run', gen_random_uuid(), $1::uuid::text, 'renderer_sibling', 'succeeded')`,
+        [id, siblingOrg],
+      );
+      await other.query('COMMIT');
+      await other.query('BEGIN');
+      const locked = await other.query(
+        'SELECT id FROM public.label_jobs WHERE id = $1 AND organization_id = $2 FOR UPDATE',
+        [id, siblingOrg],
+      );
+      expect(locked.rowCount).toBe(1);
+      await client.query("SET LOCAL lock_timeout = '500ms'");
+      await client.query('SET LOCAL ROLE edge_label_renderer_role');
+      const result = { job_id: id, status: 'failed', error_reason: 'fixture', expected_lease: lease.expected_lease };
+      for (const [sql, arg] of [
+        ['SELECT api.compose_label_payload($1)', id],
+        ['SELECT * FROM api.compose_label_payloads($1)', [id]],
+        ["SELECT public.complete_label_job($1, 'failed', NULL, NULL, NULL, 'fixture')", id],
+        ['SELECT api.complete_label_jobs($1)', JSON.stringify([result])],
+        ['SELECT api.complete_label_jobs($1)', JSON.stringify({ leased_results_v1: [result] })],
+      ]) {
+        await client.query('SAVEPOINT renderer_call');
+        await expect(client.query(sql, [arg])).rejects.toMatchObject({ code: '21000' });
+        await client.query('ROLLBACK TO SAVEPOINT renderer_call');
+      }
+      await client.query('RESET ROLE');
+      const { rows } = await client.query(
+        'SELECT organization_id, status FROM public.label_jobs WHERE id = $1', [id],
+      );
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(expect.arrayContaining([
+        { organization_id: organizationId, status: 'in_progress' },
+        { organization_id: siblingOrg, status: 'succeeded' },
+      ]));
+    } finally {
+      try {
+        await other.query('ROLLBACK');
+        await other.query('DELETE FROM public.organizations WHERE id = $1', [siblingOrg]);
+      } finally {
+        other.release();
+      }
+    }
+  });
+
   test('complete_label_job persists target-neutral outputs in label_artifacts without shipment-label pollution', async () => {
     const {
       organizationId,
@@ -237,6 +323,7 @@ describe('target-neutral label artifact contract', () => {
     } = await client.query(
       `SELECT
          id,
+         organization_id,
          target_type,
          target_id,
          target_box_id,
@@ -262,6 +349,7 @@ describe('target-neutral label artifact contract', () => {
     for (const artifact of artifactRows) {
       const expected = completedJobs.find((job) => job.jobId === artifact.source_label_job_id);
       expect(expected).toBeTruthy();
+      expect(artifact.organization_id).toBe(organizationId);
       expect(artifact.target_id).toBe(expected.targetId);
       expect(artifact.target_box_id).toBeNull();
       expect(artifact.file_url).toBe(`labels/target-neutral/${expected.fileName}`);
