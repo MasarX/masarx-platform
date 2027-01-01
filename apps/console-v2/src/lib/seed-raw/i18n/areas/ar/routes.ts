@@ -99,6 +99,7 @@ const messages: CatalogShape<typeof English> = {
       '/platform/commands': 'الأوامر',
       '/platform/records': 'كل السجلات',
       '/platform/alerts': 'التنبيهات',
+      '/platform/slo': 'اتفاقيات مستوى الخدمة وميزانية الأخطاء',
       '/platform/feature-flags': 'أعلام الميزات',
       '/platform/releases': 'الإصدارات',
       '/support/cases': 'حالات الدعم',

@@ -99,6 +99,7 @@ const messages = {
       '/platform/commands': 'Commands',
       '/platform/records': 'All records',
       '/platform/alerts': 'Alerts',
+      '/platform/slo': 'SLO error budget',
       '/platform/feature-flags': 'Feature flags',
       '/platform/releases': 'Releases',
       '/support/cases': 'Support cases',

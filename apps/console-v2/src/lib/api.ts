@@ -19,6 +19,7 @@ import type {
 } from './data-source';
 
 // ---------- Generic registry-driven reads ----------
+export { ui_slo_windows_v1, type SloSummary } from './data-source';
 export interface ListOpts {
   filter?: Record<string, unknown>;
   sort?: { key: string; dir?: 'asc' | 'desc' };

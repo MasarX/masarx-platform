@@ -5542,6 +5542,8 @@ const buildSeedResourceMap = (): ResourceMap => ({
   labels: seed.labels,
   provider_health_latest: seed.provider_health_metrics,
   circuit_breaker_dashboard: seed.circuit_breaker_state,
+  get ops_probe_samples() { return seed.dashboardSamples(); },
+  get ops_slo_alert_events() { return seed.dashboardEvents(); },
   provider_auth_configs: _projectIntegrationCredentialDirectory(seed),
   providers: seed.providers,
   mapping_configs: seed.mapping_configs,
@@ -6577,6 +6579,16 @@ export function normalizeDeliverySlotWindow(row: Record<string, unknown>): Deliv
     window_end_local: end,
     remaining: Number.isFinite(remaining) ? remaining : null,
   };
+}
+
+export interface SloSummary {
+  service_id: string;
+  failures: Record<number, number | null>;
+  samples: { id: string; sampled_at: string; success: boolean; latency_ms?: number | null; failure_code?: string | null }[];
+}
+export async function ui_slo_windows_v1(services: { id: string; step: number; spans: number[] }[]): Promise<SloSummary[]> {
+  const live = await liveRpc<SloSummary[]>('ui_slo_windows_v1', { p_services: services });
+  return live ? live.data ?? [] : seed.dashboardWindows(services);
 }
 
 export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: ListOpts = {}): Promise<ListResult<T>> {
