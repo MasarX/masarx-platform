@@ -1677,6 +1677,25 @@ export function useTestAlertRule() {
     mutationFn: (args: Record<string, unknown>) => api.test_alert_rule_v1(args),
   });
 }
+export function useRecordIncident() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.record_incident_v1,
+    onSettled: async (result, _error, input) => {
+      // A failed response can mean a stale edit or a lost acknowledgement.
+      const id = result ?? input.p_incident_id;
+      if (!id) return;
+      const opts = { filter: { incident_id: id } };
+      await Promise.all([
+        client.invalidateQueries({ queryKey: qk.list('incident_aggregate') }),
+        ...['incident_timeline', 'alert_incident_links', 'postmortems'].map((resource) =>
+          client.invalidateQueries({ queryKey: qk.completeList(resource, opts) }),
+        ),
+      ]);
+    },
+  });
+}
+
 export function useAcknowledgeOpsAlert() {
   const qc = useQueryClient();
   return useMutation({

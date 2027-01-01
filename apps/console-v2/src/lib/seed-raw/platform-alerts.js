@@ -429,7 +429,7 @@ export const ops_alerts = [
     source: 'rule:alr_warehouse_transfer_stuck',
     message: 'Warehouse transfer wht_2026_apr_22_n stuck for 6h',
   },
-];
+].map((alert) => ({ ...alert, organization_id: 'org_rashed' }));
 
 // Track 5 OBS-06/OBS-09 lifecycle snapshots. These rows mirror the SQL
 // projections and keep the demo seam useful without inventing UI-only state.

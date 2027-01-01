@@ -2026,3 +2026,75 @@ export async function force_password_reset_v1(
   const { merged } = requireFunctionMutationResult(data, 'user-password-reset', ['password_reset_intent_id']);
   return merged;
 }
+
+export type IncidentCommand = {
+  p_action: 'open' | 'link' | 'note' | 'investigating' | 'mitigated' | 'resolved' | 'draft' | 'published';
+  p_request_id: string;
+  p_incident_id?: string;
+  p_alert_id?: string;
+  p_summary?: string;
+  p_root_cause?: string;
+  p_corrective_action?: string;
+  p_revision?: string;
+};
+
+export async function record_incident_v1(args: IncidentCommand): Promise<string> {
+  const live = await liveRpc<string>('record_incident_v1', args);
+  if (live) {
+    const id = asNonEmptyString(live.data);
+    if (!id || (args.p_incident_id && args.p_incident_id !== id)) throw new Error('Invalid incident result');
+    return id;
+  }
+  if (!SEED_MODE_ENABLED || !hasCapability('alerts.write') || !hasCapability('alerts.read')) {
+    throw new Error('Alert write access required');
+  }
+  const resources = RESOURCE_DATA();
+  const org = state.user.organization_id;
+  const action = args.p_action;
+  const alert = resources.ops_alerts.find((row) => row.id === args.p_alert_id && row.organization_id === org);
+  const existing = resources.alert_incident_links.find(
+    (row) => row.organization_id === org && alert && row.ops_alert_id === alert.id,
+  );
+  if (existing && (action === 'open' || existing.incident_id === args.p_incident_id)) {
+    return String(existing.incident_id);
+  }
+  if ((action === 'link' || action === 'open') && (!alert || existing)) throw new Error('Unavailable alert');
+  const now = new Date().toISOString();
+  const id = args.p_incident_id ?? nextResourceId('incident');
+  const scope = { organization_id: org, incident_id: id };
+  const belongs = (row: ResourceRow) => row.organization_id === org && row.incident_id === id;
+  if (action === 'open') {
+    resources.incident_aggregate.unshift({
+      id, organization_id: org, incident_key: 'INC-' + id, title: alert?.message,
+      severity: alert?.severity, status: 'open', created_at: now, started_at: now,
+    });
+  }
+  const incident = resources.incident_aggregate.find((row) => row.id === id && row.organization_id === org);
+  if (!incident) throw new Error('Unavailable incident');
+  const report = resources.postmortems.find(belongs);
+  if (action === 'open' || action === 'link') {
+    resources.alert_incident_links.push({ ...scope, id: nextResourceId('link'), ops_alert_id: alert?.id });
+  } else if (action === 'draft') {
+    const draft = {
+      ...scope, status: action, summary: args.p_summary, root_cause: args.p_root_cause,
+      corrective_actions: args.p_corrective_action?.split('\n') ?? [], updated_at: now,
+    };
+    if (report) Object.assign(report, draft);
+    else resources.postmortems.push({ ...draft, id: nextResourceId('postmortem') });
+    incident.postmortem_status = action;
+  } else if (action === 'published' && report) {
+    Object.assign(report, { status: action, published_at: now, updated_at: now });
+    incident.postmortem_status = action;
+    incident.status = 'closed';
+  } else if (action !== 'note') {
+    incident.status = action;
+    if (action === 'resolved' || action === 'mitigated') incident[action + '_at'] = now;
+  }
+  resources.incident_timeline.push({
+    ...scope, id: args.p_request_id, event_type: action, occurred_at: now,
+    summary: args.p_summary ?? alert?.message ?? report?.summary,
+  });
+  incident.timeline_event_count = resources.incident_timeline.filter(belongs).length;
+  incident.linked_alert_count = resources.alert_incident_links.filter(belongs).length;
+  return id;
+}

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { IncidentActions } from './incident-actions';
 import { useCompleteResourceList } from '@/lib/queries';
 import { useI18n } from '@/lib/i18n';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -17,9 +18,16 @@ const tone = (status: string): ChipKind =>
         ? 'warn'
         : 'neutral';
 
-export function AlertOperations() {
+export function AlertOperations({
+  alerts,
+  selected,
+  onSelect,
+}: {
+  alerts: Row[];
+  selected?: string;
+  onSelect: (id: string) => void;
+}) {
   const { t, fmtDateTime, fmtNumber } = useI18n();
-  const [selected, setSelected] = useState<string>();
   const steps = useCompleteResourceList<Row>('alert_escalation_steps');
   const silences = useCompleteResourceList<Row>('alert_silences');
   const maintenance = useCompleteResourceList<Row>('alert_maintenance_windows');
@@ -196,14 +204,17 @@ export function AlertOperations() {
         </h2>
         <DataTable
           rows={incidentRows}
-          onRowClick={(row) => setSelected(String(row.id))}
+          onRowClick={(row) => onSelect(String(row.id))}
           columns={incidentColumns}
           viewKey="incident_aggregate"
           entityKind="incident"
           allowSelection={false}
           emptyText={t('platformAlerts.alertOperations.noIncidents')}
         />
-        {incident && <IncidentDetails incident={incident} />}
+        {incident && <IncidentDetails key={String(incident.id)} incident={incident} alerts={alerts} />}
+        {selected && !incident && !incidents.isFetching && (
+          <StateView kind="error" onRetry={() => void incidents.refetch()} />
+        )}
       </section>
       <section aria-labelledby="alert-operations-escalation" className="tool-section">
         <h2 id="alert-operations-escalation" className="section-eyebrow">
@@ -241,48 +252,82 @@ export function AlertOperations() {
   );
 }
 
-function IncidentDetails({ incident }: { incident: Row }) {
-  const { fmtDateTime } = useI18n();
+function IncidentDetails({ incident, alerts }: { incident: Row; alerts: Row[] }) {
+  const { t, fmtDateTime } = useI18n();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const text = (key: string) => t('platformAlerts.alertOperations.' + key);
   const opts = { filter: { incident_id: incident.id } };
   const timeline = useCompleteResourceList<Row>('incident_timeline', opts);
   const links = useCompleteResourceList<Row>('alert_incident_links', opts);
   const postmortems = useCompleteResourceList<Row>('postmortems', opts);
   const queries = [timeline, links, postmortems];
+  const ready = queries.every((query) => query.isSuccess);
+  useEffect(() => {
+    if (ready) heading.current?.focus();
+  }, [ready]);
   const failed = queries.find((query) => query.isError);
   if (failed) return <StateView kind="error" onRetry={() => void failed.refetch()} />;
   if (queries.some((query) => query.isLoading)) return <StateView kind="loading" />;
   const belongs = (row: Row) =>
     row.incident_id === incident.id && row.organization_id === incident.organization_id;
   const report = asRows(postmortems.data).find(belongs);
+  const linked = asRows(links.data).filter(belongs);
+  const ids = new Set(linked.map((row) => row.ops_alert_id));
+  const available = alerts.filter(
+    (row) => row.organization_id === incident.organization_id && !ids.has(row.id),
+  );
+  const events = new Map([
+    ['note', text('workflow.added')],
+    ['link', text('workflow.linked')],
+    ...['open', 'investigating', 'mitigated', 'resolved', 'draft', 'published'].map(
+      (status): [string, string] => [status, text('values.' + status)],
+    ),
+  ]);
   return (
-    <div aria-live="polite">
-      <h3>
-        <bdi>{String(incident.incident_key)}</bdi>
+    <section aria-labelledby="incident-heading" className="tool-section" style={{ overflowWrap: 'anywhere' }}>
+      <h3 id="incident-heading" ref={heading} tabIndex={-1}>
+        <bdi>{String(incident.incident_key)}</bdi> · <bdi>{String(incident.title)}</bdi>
       </h3>
-      <ol>
+      <h4>{text('timeline')}</h4>
+      <ol aria-live="polite">
         {asRows(timeline.data)
           .filter(belongs)
           .sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)))
           .map((event) => (
             <li key={String(event.id)}>
-              {fmtDateTime(String(event.occurred_at))} · <bdi>{String(event.summary)}</bdi>
+              <bdi>{fmtDateTime(String(event.occurred_at))}</bdi>{' '}
+              <strong>{events.get(String(event.event_type))}</strong> · <bdi>{String(event.summary)}</bdi>
             </li>
           ))}
       </ol>
-      {asRows(links.data)
-        .filter(belongs)
-        .map((link) => (
-          <div key={String(link.id)}>
-            {[link.ops_alert_id, link.alert_trigger_id].filter(Boolean).map((id) => (
-              <bdi key={String(id)}>{String(id)} </bdi>
-            ))}
-          </div>
-        ))}
+      <h4>{text('linkedAlerts')}</h4>
+      {linked.map((link) => (
+        <div key={String(link.id)}>
+          {[link.ops_alert_id, link.alert_trigger_id].filter(Boolean).map((id) => (
+            <bdi key={String(id)}>{String(id)} </bdi>
+          ))}
+        </div>
+      ))}
+      {(report || incident.status === 'resolved') && <h4>{text('postmortem')}</h4>}
       {report && (
-        <p>
-          <bdi>{String(report.summary ?? '—')}</bdi>
-        </p>
+        <dl className="kvgrid" aria-live="polite">
+          {[
+            ['summary', report.summary],
+            ['cause', report.root_cause],
+            ['action', Array.isArray(report.corrective_actions) && report.corrective_actions.join(' · ')],
+          ].map(([key, value]) =>
+            value ? (
+              <div className="kvgrid__row" key={String(key)}>
+                <dt className="kvgrid__key">{text('workflow.' + key)}</dt>
+                <dd className="kvgrid__val" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                  <bdi>{String(value)}</bdi>
+                </dd>
+              </div>
+            ) : null,
+          )}
+        </dl>
       )}
-    </div>
+      <IncidentActions incident={incident} alerts={available} report={report} />
+    </section>
   );
 }
