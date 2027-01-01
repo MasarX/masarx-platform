@@ -10,6 +10,9 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
   const [org, id, hold, objectId, original, replacement] = Array.from({ length: 6 }, () => randomUUID());
   const key = org + '/race';
   const heldKey = org + '/held';
+  const legacy = 'legacy/' + org;
+  const vacant = legacy + '-vacant';
+  const ordinary = legacy + '-ordinary';
   let hasPreflight = false;
   const locked = query => expect(query).rejects.toMatchObject({ code: '55P03' });
   const denied = query => expect(query).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
@@ -25,9 +28,12 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await worker.query('BEGIN');
     await worker.query('INSERT INTO storage.buckets(id,name) VALUES ($1,$1)', [org]);
     await worker.query('INSERT INTO storage.objects(bucket_id,name) VALUES ($1,$2)', [org, key]);
+    await worker.query('INSERT INTO storage.objects(bucket_id,name) VALUES ($1,$2),($1,$3)', [org, legacy, ordinary]);
     await writer.query("BEGIN; SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1'");
     await writer.query("INSERT INTO public.organizations(id,name,slug) VALUES ($1,'Storage race',$2)", [org, 'race-' + org]);
     await writer.query("INSERT INTO public.organization_lifecycle(organization_id,status) VALUES ($1,'closed')", [org]);
+    await writer.query(`INSERT INTO public.storage_object_ambiguity_v1(bucket_id,object_name,organization_id)
+      VALUES ($1::text,$2,$1::uuid),($1::text,$3,$1::uuid)`, [org, legacy, vacant]);
     await writer.query("SELECT public.register_storage_object_ownership_v1('labels',$1,$2,'artifacts',$3)", [heldKey, org, objectId]);
     await writer.query('COMMIT; BEGIN');
     hasPreflight = (await writer.query(`SELECT to_regclass('public.retention_legal_holds') IS NOT NULL
@@ -40,6 +46,11 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await worker.query('SAVEPOINT approval');
     await locked(worker.query('UPDATE public.marketplace_participant_requests SET approved_organization_id=$1 WHERE id=$1', [org]));
     await worker.query('ROLLBACK TO approval');
+    // Only the quarantine rows are visible, not the first request held by writer.
+    for (const [from, to] of [[legacy, legacy + '-escaped'], [ordinary, vacant]]) {
+      await locked(worker.query('UPDATE storage.objects SET name=$1 WHERE bucket_id=$2 AND name=$3', [to, org, from]));
+      await worker.query('ROLLBACK TO approval');
+    }
     await locked(worker.query('UPDATE storage.objects SET name=$1 WHERE bucket_id=$2 AND name=$3', [randomUUID() + '/escaped', org, key]));
     await worker.query('ROLLBACK');
     await worker.query('CREATE TEMP TABLE deletion_probe(id uuid, bucket_id text, name text)');
@@ -50,7 +61,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await worker.query("SET request.method='DELETE'; SET storage.operation='storage.object.delete'; SET request.jwt.claim.role='service_role'; SET request.headers=''");
     await locked(attempt());
     await locked(register());
-    await writer.query('COMMIT');
+    await checkFirstEnqueueCommit(writer, worker, org, legacy, vacant, objectId);
     await expect(register()).rejects.toMatchObject({ code: '42501', message: 'storage_path_reserved_for_erasure' });
 
     // Model a worker holding authorization issued before a preflight outage.
@@ -120,3 +131,31 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     }
   }
 });
+
+async function checkFirstEnqueueCommit(writer, worker, org, legacy, vacant, objectId) {
+  // Keep the Storage schema branch of the real triggers, without committing a
+  // Storage object or bypassing its direct-delete protection for cleanup.
+  await worker.query('BEGIN ISOLATION LEVEL REPEATABLE READ; RESET ROLE');
+  const request = 'SELECT organization_id FROM public.tenant_storage_requests_v1 WHERE organization_id=$1';
+  expect((await worker.query(request, [org])).rows).toEqual([]);
+  await worker.query(`CREATE TABLE storage.snapshot_probe(id uuid, bucket_id text, name text);
+    CREATE TRIGGER move_guard AFTER UPDATE ON storage.snapshot_probe
+      FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_write_v1();
+    CREATE TRIGGER delete_guard BEFORE DELETE ON storage.snapshot_probe
+      FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1()`);
+  await worker.query('INSERT INTO storage.snapshot_probe VALUES ($1,$2,$3)', [objectId, org, legacy]);
+  await writer.query('COMMIT');
+  expect((await writer.query(request, [org])).rows).toEqual([{ organization_id: org }]);
+  expect((await worker.query(request, [org])).rows).toEqual([]);
+
+  await worker.query('SAVEPOINT before_change');
+  await expect(worker.query('UPDATE storage.snapshot_probe SET name=$1', [vacant]))
+    .rejects.toMatchObject({ code: '42501', message: 'storage_path_reserved_for_erasure' });
+  await worker.query('ROLLBACK TO before_change');
+  await expect(worker.query('DELETE FROM storage.snapshot_probe'))
+    .rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
+  await worker.query('ROLLBACK TO before_change');
+  expect((await worker.query('SELECT * FROM storage.snapshot_probe')).rows)
+    .toEqual([{ id: objectId, bucket_id: org, name: legacy }]);
+  await worker.query('ROLLBACK');
+}
