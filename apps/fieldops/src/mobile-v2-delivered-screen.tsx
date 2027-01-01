@@ -28,8 +28,8 @@ export interface MobileV2DeliveredReceipt {
   readonly parcelsExpected: number | null;
   /** Cash kept, already formatted; null when the stop had none. */
   readonly cash: string | null;
-  /** The proof is on this phone and goes out when it is online. */
-  readonly waitingToSend: boolean;
+  /** Both queued states are durable. A deferred closeout already reached the server for an attempt. */
+  readonly proofStatus: "confirmed" | "queued" | "deferred";
 }
 
 export interface MobileV2DeliveredNextStop {
@@ -51,8 +51,17 @@ export function MobileV2DeliveredScreen(props: {
   const copy = props.strings.delivered;
   const number = (value: number): string => formatMobileV2Number(value, props.locale);
   const partial = receipt.parcelsExpected !== null;
-  const tone = partial ? "warning" : "success";
-  const titleText = partial ? copy.partialTitle : copy.title;
+  const deferred = receipt.proofStatus === "deferred";
+  const tone = partial || deferred ? "warning" : "success";
+  const titleText = deferred
+    ? (partial ? copy.partialPendingTitle : copy.pendingTitle)
+    : (partial ? copy.partialTitle : copy.title);
+  const proof = {
+    confirmed: { icon: "cloud-check", label: copy.proofSaved, tone: "success" },
+    queued: { icon: "wifi-off", label: copy.waitingToSend, tone: "warning" },
+    deferred: { icon: "cloud-up", label: copy.savedLocally, tone: "warning" },
+  } as const;
+  const chip = proof[receipt.proofStatus];
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: MOBILE_V2_SPACING["4xl"] }}>
@@ -65,10 +74,10 @@ export function MobileV2DeliveredScreen(props: {
               borderRadius: 44,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: partial ? t.warningSoft : t.successSoft,
+              backgroundColor: tone === "warning" ? t.warningSoft : t.successSoft,
             }}
           >
-            <FxIcon name="check" size={44} color={t[tone]} />
+            <FxIcon name={deferred ? "clock" : "check"} size={44} color={t[tone]} />
           </View>
           <StatusText
             politeness="polite"
@@ -92,8 +101,8 @@ export function MobileV2DeliveredScreen(props: {
               </FxChip>
             ) : null}
             {receipt.cash !== null ? <FxChip theme={t} tone="accent" icon="cash">{receipt.cash}</FxChip> : null}
-            <FxChip theme={t} tone={receipt.waitingToSend ? "warning" : "success"} icon={receipt.waitingToSend ? "wifi-off" : "cloud-check"}>
-              {receipt.waitingToSend ? copy.waitingToSend : copy.proofSaved}
+            <FxChip theme={t} tone={chip.tone} icon={chip.icon}>
+              {chip.label}
             </FxChip>
           </FxRow>
         </View>

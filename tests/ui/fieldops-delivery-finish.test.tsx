@@ -7,6 +7,9 @@ import { MOBILE_V2_POD_DEFAULT_POLICY } from "../../apps/fieldops/src/mobile-v2-
 import { MOBILE_V2_THEMES } from "../../apps/fieldops/src/mobile-v2-themes";
 import { AR_STRINGS, EN_STRINGS } from "../../apps/fieldops/src/i18n";
 
+jest.mock("../../apps/fieldops/src/mobile-v2-icon", () => ({
+  FxIcon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
+}));
 let mockScan: ((result: { data: string }) => void) | undefined;
 jest.mock("react-native", () => jest.requireActual("react-native-web"), { virtual: true });
 jest.mock("expo-camera", () => ({
@@ -106,7 +109,7 @@ test("the fail view keeps Save off until the reason has its note", () => {
   ]);
 });
 
-const receipt = { customer: "Test Recipient", time: "11:34 AM", parcels: 2, parcelsExpected: null, cash: "320 SAR", waitingToSend: false };
+const receipt = { customer: "Test Recipient", time: "11:34 AM", parcels: 2, parcelsExpected: null, cash: "320 SAR", proofStatus: "confirmed" as const };
 
 test("the confirmation says where the proof is and leads to the next stop", () => {
   const onGoToNext = jest.fn();
@@ -115,13 +118,33 @@ test("the confirmation says where the proof is and leads to the next stop", () =
   const view = render(<MobileV2DeliveredScreen {...base} receipt={receipt} next={next} />);
   expect(screen.getByText(EN_STRINGS.delivered.title)).toBeInTheDocument();
   expect(screen.getByText(EN_STRINGS.delivered.proofSaved)).toBeInTheDocument();
+  expect(screen.getByTestId("icon-cloud-check")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Go to stop 4" }));
   expect(onGoToNext).toHaveBeenCalledTimes(1);
 
-  view.rerender(<MobileV2DeliveredScreen {...base} receipt={{ ...receipt, parcels: 1, parcelsExpected: 2, waitingToSend: true }} next={null} />);
+  view.rerender(<MobileV2DeliveredScreen {...base} receipt={{ ...receipt, parcels: 1, parcelsExpected: 2, proofStatus: "queued" }} next={null} />);
   expect(screen.getByText(EN_STRINGS.delivered.partialTitle)).toBeInTheDocument();
   expect(screen.getByText("Parcels: 1 of 2")).toBeInTheDocument();
   expect(screen.getByText(EN_STRINGS.delivered.waitingToSend)).toBeInTheDocument();
+  expect(screen.getByTestId("icon-wifi-off")).toBeInTheDocument();
   expect(screen.queryByText(EN_STRINGS.delivered.proofSaved)).toBeNull();
   expect(screen.queryByRole("button", { name: /Go to stop/ })).toBeNull();
+});
+
+test.each([
+  ["en-SA", EN_STRINGS, null],
+  ["ar-SA", AR_STRINGS, 3],
+] as const)("deferred proof in %s shows pending sync without claiming success or asking to reconnect", (locale, strings, parcelsExpected) => {
+  const copy = strings.delivered;
+  render(<MobileV2DeliveredScreen
+    theme={MOBILE_V2_THEMES.hivis} strings={strings} locale={locale}
+    receipt={{ ...receipt, proofStatus: "deferred", parcelsExpected }} next={null}
+    onGoToNext={noop} onBackToTasks={noop}
+  />);
+  expect(screen.getByText(parcelsExpected === null ? copy.pendingTitle : copy.partialPendingTitle)).toBeInTheDocument();
+  expect(screen.getByText(copy.savedLocally)).toBeInTheDocument();
+  expect(screen.getByTestId("icon-clock")).toBeInTheDocument();
+  expect(screen.getByTestId("icon-cloud-up")).toBeInTheDocument();
+  for (const icon of ["wifi-off", "cloud-check", "check"]) expect(screen.queryByTestId(`icon-${icon}`)).toBeNull();
+  for (const label of [copy.title, copy.partialTitle, copy.waitingToSend, copy.proofSaved]) expect(screen.queryByText(label)).toBeNull();
 });
