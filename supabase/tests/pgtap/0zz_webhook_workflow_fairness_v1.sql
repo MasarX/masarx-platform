@@ -86,11 +86,37 @@ WITH cadence AS (
 UPDATE public.settings s SET cached_value = c.value FROM cadence c WHERE s.settings_version_id = c.id;
 UPDATE public.cron_config SET enabled = true, batch_size = 3 WHERE worker_name = 'webhook_processor_worker';
 
--- A newer account must not monopolize 10,000 turns before a returning tenant runs.
-INSERT INTO public.async_queue_fairness_state(organization_id, queue_name, virtual_finish, last_claimed_at)
-SELECT org, 'webhook_inbox', CASE label WHEN 'small' THEN 10000 ELSE 0 END,
-       CASE label WHEN 'small' THEN now() - interval '1 minute' ELSE now() END
+-- Sustain both backlogs by releasing each engine lease without advancing the step.
+-- Age claim times between ticks because now() is fixed inside this transaction.
+SELECT plan(52);
+INSERT INTO public.async_queue_fairness_state(organization_id, queue_name, last_claimed_at)
+SELECT org, 'webhook_inbox', CASE label WHEN 'small' THEN now() - interval '1 minute' ELSE now() END
 FROM tenants WHERE label <> 'inline';
+UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{queues,webhook_inbox,token_budget,tokens}', '100')
+WHERE category = 'async_queue_fairness_policy' AND scope_id = (SELECT org FROM tenants WHERE label = 'busy');
+CREATE TEMP TABLE awards(org uuid NOT NULL);
+DO $$
+DECLARE claim jsonb;
+BEGIN
+  FOR tick IN 1..18 LOOP
+    SELECT q INTO STRICT claim FROM public.claim_webhook_workflows_v1(1, public.paused_organization_ids_v1(), true, NULL, '{}') q;
+    INSERT INTO awards VALUES ((claim->>'organization_id')::uuid);
+    PERFORM public.webhook_workflow_lease_v1(claim, (claim->>'workflow_run_id')::uuid, true);
+    UPDATE public.async_queue_fairness_state SET last_claimed_at = last_claimed_at - interval '1 second'
+    WHERE queue_name = 'webhook_inbox' AND organization_id IN (SELECT org FROM tenants WHERE label <> 'inline');
+  END LOOP;
+END;
+$$;
+SELECT is((SELECT jsonb_object_agg(label, wins) FROM (
+  SELECT label, count(*) AS wins FROM awards JOIN tenants USING (org) GROUP BY label) counts),
+  '{"busy":12,"small":6}'::jsonb, '18 untargeted single-slot claims serve continuously ready tenants at exactly 2:1');
+UPDATE public.settings s SET cached_value = v.value FROM public.settings_versions v WHERE s.settings_version_id = v.id
+  AND s.category = 'async_queue_fairness_policy' AND s.scope_id = (SELECT org FROM tenants WHERE label = 'busy');
+
+-- A newer account must not monopolize 10,000 turns before a returning tenant runs.
+UPDATE public.async_queue_fairness_state a SET tokens_used = 0, virtual_finish = CASE t.label WHEN 'small' THEN 10000 ELSE 0 END,
+  last_claimed_at = CASE t.label WHEN 'small' THEN now() - interval '1 minute' ELSE now() END
+FROM tenants t WHERE t.label <> 'inline' AND a.organization_id = t.org AND a.queue_name = 'webhook_inbox';
 -- Observe the tuple lock at reservation time, before progression takes
 -- its own blocking FOR UPDATE. All test step tuples are transaction-local.
 CREATE TEMP TABLE observed_locks(step uuid, locked boolean);
@@ -104,7 +130,6 @@ END;
 $$;
 CREATE TRIGGER observe_first_step BEFORE UPDATE OF queue_lease_token ON public.webhook_inbox
   FOR EACH ROW WHEN (NEW.queue_claimed_by LIKE 'workflow:%') EXECUTE FUNCTION pg_temp.observe_first_step();
-SELECT plan(51);
 SELECT is((SELECT count(DISTINCT child) FROM jobs), 10::bigint, 'each delivery has a distinct follow-up');
 SELECT is((SELECT count(*) FROM jobs j JOIN public.webhook_inbox i ON i.id = j.inbox
            WHERE i.workflow_run_id = j.entry AND i.processing_status = 'in_progress' AND j.label <> 'inline'),

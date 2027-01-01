@@ -54,37 +54,24 @@ CREATE INDEX webhook_workflow_active_lease_idx
   ON public.webhook_inbox (organization_id, queue_lease_expires_at)
   WHERE queue_lease_expires_at IS NOT NULL;
 
-CREATE OR REPLACE FUNCTION public.async_queue_active_count_v1(
-  p_queue_name TEXT,
-  p_organization_id UUID
-)
-RETURNS INTEGER
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
-DECLARE v_count INTEGER;
+CREATE OR REPLACE FUNCTION public.async_queue_active_count_v1(p_queue_name text, p_organization_id uuid)
+RETURNS integer LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp AS $$
 BEGIN
   IF p_queue_name = 'outbound_calls' THEN
-    SELECT count(*) INTO v_count FROM public.outbound_calls
-     WHERE organization_id = p_organization_id AND status = 'pending'
-       AND renderer_credential_ref IS NULL
-       AND lease_expires_at > now();
+    RETURN (SELECT count(*) FROM public.outbound_calls
+      WHERE organization_id = p_organization_id AND status = 'pending'
+        AND renderer_credential_ref IS NULL AND lease_expires_at > now());
   ELSIF p_queue_name = 'webhook_inbox' THEN
-    SELECT count(*) INTO v_count FROM public.webhook_inbox
-     WHERE organization_id = p_organization_id
-       AND queue_lease_expires_at > now();
+    RETURN (SELECT count(*) FROM public.webhook_inbox
+      WHERE organization_id = p_organization_id AND queue_lease_expires_at > now());
   ELSIF p_queue_name = 'tabular_import' THEN
-    SELECT count(*) INTO v_count FROM public.tabular_import_runs
-     WHERE organization_id = p_organization_id AND status = 'processing'
-       AND queue_lease_expires_at > now();
-  ELSE
-    RETURN 0;
+    RETURN (SELECT count(*) FROM public.tabular_import_runs
+      WHERE organization_id = p_organization_id AND status = 'processing' AND queue_lease_expires_at > now());
   END IF;
-  RETURN COALESCE(v_count, 0);
+  RETURN 0;
 END;
-$function$;
+$$;
 
 REVOKE ALL ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID)
   FROM PUBLIC, anon, authenticated;
@@ -169,18 +156,24 @@ BEGIN
       SELECT org, public.async_queue_policy_v1(org, 'webhook_inbox') AS policy
       FROM (SELECT DISTINCT org FROM ready) t
     ), clocks AS (
-      -- A returning tenant gets at most one service quantum of catch-up.
       SELECT t.*, s.last_claimed_at, COALESCE(s.virtual_finish, 0) AS finish,
-             COALESCE(max(s.virtual_finish) OVER (), 0) - min(1 / (t.policy->>'weight')::numeric) OVER () AS floor
+             round(1 / (t.policy->>'weight')::numeric, 12) AS quantum
       FROM tenants t LEFT JOIN public.async_queue_fairness_state s
         ON s.organization_id = t.org AND s.queue_name = 'webhook_inbox'
       WHERE t.policy IS NOT NULL
+    ), starts AS (
+      -- Continuously ready tenants cannot lag the latest service start.
+      SELECT *, max(finish - quantum) OVER () AS latest_start FROM clocks
+    ), ranked AS (
+      -- Let a returning tenant start one turn before the next earned turn.
+      SELECT *, min(finish) FILTER (WHERE finish >= latest_start) OVER () - min(quantum) OVER () AS floor
+      FROM starts
     ), turns AS (
-      SELECT r.*, c.policy, c.last_claimed_at, c.floor,
+      SELECT r.*, c.policy, c.last_claimed_at, c.floor, c.quantum,
              greatest(c.finish, c.floor) + (row_number() OVER (
                PARTITION BY r.org ORDER BY r.created_at, r.inbox_id, r.child, r.run_created, r.id
-             ) - 1) / (c.policy->>'weight')::numeric AS turn
-      FROM ready r JOIN clocks c USING (org)
+             ) - 1) * c.quantum AS turn
+      FROM ready r JOIN ranked c USING (org)
     )
     SELECT * FROM turns ORDER BY turn, last_claimed_at NULLS FIRST, org
   LOOP
@@ -249,7 +242,7 @@ BEGIN
 
     PERFORM public.system_work_charge_v1('events_received', candidate.org, 1);
     UPDATE public.async_queue_fairness_state
-    SET virtual_finish = greatest(virtual_finish, candidate.floor) + 1 / (candidate.policy->>'weight')::numeric,
+    SET virtual_finish = greatest(virtual_finish, candidate.floor) + candidate.quantum,
         window_started_at = CASE WHEN reset_window THEN now() ELSE window_started_at END,
         tokens_used = CASE WHEN reset_window THEN 1 ELSE tokens_used + 1 END,
         last_claimed_at = now(), updated_at = now()
@@ -558,32 +551,19 @@ DECLARE
   v_progress jsonb;
   v_claim jsonb;
 BEGIN
-  SELECT wr.id
-  INTO v_run_id
-  FROM public.workflow_runs wr
+  SELECT wr.id INTO v_run_id FROM public.workflow_runs wr
   WHERE wr.workflow_status IN ('pending', 'in_progress', 'waiting')
     AND public.workflow_is_ordinary_v1(wr)
     AND (p_workflow_run_id IS NULL OR wr.id = p_workflow_run_id)
     AND NOT (wr.id = ANY(COALESCE(p_excluded_run_ids, ARRAY[]::uuid[])))
     AND (v_paused IS NULL OR public.workflow_run_organization_v1(wr.context, wr.workflow_template_id) = ANY (v_paused) IS NOT TRUE)
     AND EXISTS (
-      SELECT 1
-      FROM public.workflow_run_steps wrs
-      WHERE wrs.workflow_run_id = wr.id
-        AND wrs.step_status = 'pending'
-        AND wrs.run_at <= now()
+      SELECT FROM public.workflow_run_steps wrs
+      WHERE wrs.workflow_run_id = wr.id AND wrs.step_status = 'pending' AND wrs.run_at <= now()
     )
-  ORDER BY
-    CASE wr.workflow_status
-      WHEN 'in_progress' THEN 0
-      WHEN 'waiting' THEN 1
-      WHEN 'pending' THEN 2
-      ELSE 3
-    END,
-    wr.updated_at ASC,
-    wr.created_at ASC
-  LIMIT 1
-  FOR UPDATE SKIP LOCKED;
+  ORDER BY CASE wr.workflow_status WHEN 'in_progress' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END,
+           wr.updated_at ASC, wr.created_at ASC
+  LIMIT 1 FOR UPDATE SKIP LOCKED;
 
   IF v_run_id IS NULL THEN
     SELECT q INTO v_claim
