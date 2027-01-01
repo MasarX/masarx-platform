@@ -46,7 +46,7 @@ import {
 } from 'react';
 import { toCsvRow } from '@masarx/ui/csv';
 import * as api from '@/lib/api';
-import { fill, useI18n, useT } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { usePhone } from '@/lib/usePhone';
 import { Icon } from '@/components/Icon';
@@ -541,17 +541,17 @@ export function downloadCsv(filename: string, csv: string): void {
   URL.revokeObjectURL(url);
 }
 
-function exportSelectionCsv<T extends Record<string, unknown>>(
+function exportRowsCsv<T extends Record<string, unknown>>(
   rows: T[],
   cols: Array<DataTableColumn<T>>,
-  tCount: (path: string, count: number) => string
+  tCount: (path: string, count: number) => string,
+  filename: string
 ): void {
-  if (!rows.length) return;
   const visible = cols.filter((c) => !c.hidden);
   const head = toCsvRow(visible.map((c) => c.label));
   const lines = rows.map((r) => toCsvRow(visible.map((c) => r[c.key])));
   const csv = [head, ...lines].join('\n');
-  downloadCsv(`selection-${Date.now()}.csv`, csv);
+  downloadCsv(`${filename}-${Date.now()}.csv`, csv);
   pushToast(tCount('shell.table.exported', rows.length), 'good');
 }
 
@@ -708,10 +708,12 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   // Standalone fallback drawer for decision-trail when useDrawer hook isn't wired.
   const [dtRow, setDtRow] = useState<T | null>(null);
 
-  // Keep `rows` in sync when caller-supplied rows change identity.
-  useEffect(() => {
+  // Discard inline edits before rendering a different page, even for a single frame.
+  const [sourceRows, setSourceRows] = useState(rows0);
+  if (sourceRows !== rows0) {
+    setSourceRows(rows0);
     setRows(rows0);
-  }, [rows0]);
+  }
 
   const lastColumnSchemaKeyRef = useRef(columnSchemaKey);
   const latestColsRef = useRef(cols0);
@@ -1030,7 +1032,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         label: t('shell.table.exportSelected'),
         icon: 'download',
         kind: 'ghost',
-        onClick: (rs) => exportSelectionCsv(rs, columns, tCount),
+        onClick: (rs) => { if (rs.length) exportRowsCsv(rs, columns, tCount, 'selection'); },
       },
       {
         label: t('shell.table.copyReferences'),
@@ -1587,14 +1589,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   // ---------- CSV (full table) ----------
 
   function exportCsv() {
-    const cols = visibleColumns;
-    const head = toCsvRow(cols.map((c) => c.label));
-    const lines = processed.map((r) =>
-      toCsvRow(cols.map((c) => (r as Record<string, unknown>)[c.key]))
-    );
-    const csv = [head, ...lines].join('\n');
-    downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);
-    pushToast(tCount('shell.table.exported', processed.length), 'good');
+    exportRowsCsv(processed, visibleColumns, tCount, viewKey || 'table');
   }
 
   function saveCurrentToView() {
@@ -1619,6 +1614,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   }
 
   // ---------- Scroll listener for virtualization ----------
+  const [viewportH, setViewportH] = useState(600);
 
   useEffect(() => {
     if (!virtualize || rows.length < VIRTUALIZE_THRESHOLD) return;
@@ -1630,13 +1626,19 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         ticking = true;
         requestAnimationFrame(() => {
           const top = Math.floor(host.scrollTop / rowHeight / SCROLL_STEP) * SCROLL_STEP;
+          setViewportH(host.clientHeight || 600);
           setWindowStart(Math.max(0, top - OVERSCAN));
           ticking = false;
         });
       }
     };
+    const observer = new ResizeObserver(onScroll);
+    observer.observe(host);
     host.addEventListener('scroll', onScroll);
-    return () => host.removeEventListener('scroll', onScroll);
+    return () => {
+      observer.disconnect();
+      host.removeEventListener('scroll', onScroll);
+    };
   }, [virtualize, rows.length, rowHeight]);
 
   // ---------- Render: toolbar ----------
@@ -2201,7 +2203,6 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
 
     // Virtualized window
     if (virtualize && processed.length >= VIRTUALIZE_THRESHOLD) {
-      const viewportH = tableHostRef.current?.clientHeight || 600;
       const window = getVirtualTableWindow(processed.length, windowStart, viewportH, rowHeight);
       const win = processed.slice(window.start, window.end);
       return (
