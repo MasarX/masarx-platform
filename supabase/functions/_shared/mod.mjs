@@ -710,13 +710,13 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
 };
 
 // Apply the shared transport envelope around legacy handlers while preserving their domain payloads.
-export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
+export const withEdgeResponseContext = (handler, options = {}) => async (req, serverInfo) => {
   const edge = createEdgeResponseContext(req, options);
   edge.problemDetails = options.problemDetails === true;
   try {
     const contextualRequest = requestWithResponseContext(req, edge);
     if (!contextualRequest) return safeErrorResponse(500, edge, "request_context_failed");
-    return await withResponseContext(await handler(contextualRequest), edge, options);
+    return await withResponseContext(await handler(contextualRequest, serverInfo), edge, options);
   } catch {
     return safeErrorResponse(500, edge, "internal_error");
   }

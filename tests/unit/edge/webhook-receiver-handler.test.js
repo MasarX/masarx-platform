@@ -146,6 +146,31 @@ async function expectRateLimit(response) {
   });
 }
 
+test('shared wrapper forwards server connection metadata unchanged while formatting a 429 problem', async () => {
+  const { withEdgeResponseContext } = await import('../../../supabase/functions/_shared/mod.mjs');
+  const remoteAddr = Object.freeze({ hostname: '203.0.113.42', port: 443, transport: 'tcp' });
+  const serverInfo = Object.freeze({ remoteAddr });
+  const traceId = BODY_ID.replaceAll('-', '');
+  const req = request({ headers: { traceparent: `00-${traceId}-00f067aa0ba902b7-01` } });
+  let observed;
+  const wrapped = withEdgeResponseContext((contextualRequest, info) => {
+    observed = { info, headers: contextualRequest.headers };
+    return Response.json(limited.body, {
+      status: limited.status,
+      headers: { ...limited.headers, 'content-type': 'application/json', 'x-correlation-id': CANONICAL_ID },
+    });
+  }, { problemDetails: true });
+
+  const response = await wrapped(req, serverInfo);
+  expect(observed.info).toBe(serverInfo);
+  expect(observed.info.remoteAddr).toBe(remoteAddr);
+  expect(observed.headers.get('x-request-id')).toBe(REQUEST_ID);
+  expect(response.headers.get('x-request-id')).toBe(REQUEST_ID);
+  expect(response.headers.get('traceparent')).toBe(observed.headers.get('traceparent'));
+  expect(response.headers.get('traceparent').split('-')[1]).toBe(traceId);
+  await expectRateLimit(response);
+});
+
 describe('gateway full entrypoint auth composition', () => {
   const intake = '/rest/v1/rpc/workflow_intake_api_gateway_v1';
   const progress = '/rest/v1/rpc/progress_api_gateway_request_workflow_v1';
