@@ -382,10 +382,10 @@ describe('SystemWork controls', () => {
   const openActions = async () =>
     userEvent.click(await screen.findByRole('button', { name: /row actions/i }));
 
-  it.each([undefined, false, true])(
+  it.each([undefined, null, false, true])(
     'requires explicit outbound retry eligibility (%s)',
     async (can_retry) => {
-      const provider = {
+      const provider: work.DlqRow = {
         ...webhook,
         source_kind: 'outbound_call',
         queue_key: 'messages_and_calls',
@@ -405,7 +405,7 @@ describe('SystemWork controls', () => {
   it.each(['retry', 'cancel'] as const)(
     'binds %s to the canonical source returned by the read RPC',
     async (action) => {
-      const row = action === 'cancel' ? queued : webhook;
+      const row: work.DlqRow = { ...(action === 'cancel' ? queued : webhook), can_retry: null };
       const rpc = vi.spyOn(source, 'liveRpc').mockImplementation(async (name, args) => {
         if (name === 'ui_system_work_action_v1') return { data: { ok: true, status: action + '_applied' } };
         if (name !== 'ui_system_work_v1') return null;

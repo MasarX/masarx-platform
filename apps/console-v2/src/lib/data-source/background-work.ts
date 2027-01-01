@@ -93,7 +93,7 @@ export interface DlqRow extends Record<string, unknown> {
   created_at: string;
   updated_at?: string;
   organization_id?: string | null;
-  can_retry?: boolean;
+  can_retry?: boolean | null;
   source_kind?: string | null;
   source_id?: string | null;
 }
