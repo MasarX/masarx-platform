@@ -3,7 +3,7 @@
 // untyped JS (seed-raw/navigation.js), so we narrow it here in one place.
 import { normalizeWorkResourceKey, resourceKeyFromNavigationHref } from '@masarx/ui/work-count-tiles';
 import * as api from '@/lib/api';
-import { formatCapabilityRequirement } from '@/lib/capabilities';
+import { CAP, formatCapabilityRequirement } from '@/lib/capabilities';
 import { englishT, fill, type Translate } from '@/lib/i18n';
 import type { Locale } from '@/lib/i18n-catalog';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
@@ -246,6 +246,7 @@ const CANONICAL_ROUTE_CAPABILITIES: Partial<Record<RoutePath, string>> = {
   '/insights/domain-events': 'observability.read',
   '/insights/resolutions': 'observability.read',
   '/platform/access': 'access_policy.read',
+  '/platform/announcements': CAP.SYSTEM_WRITE,
   '/integrations/catalog': 'integration_plugins.read',
   '/integrations/automation': 'automation_marketplace.read',
   '/integrations/customer-migration': 'integration_plugins.read',

@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
 import { useI18n } from '@/lib/i18n';
+import { CAP } from '@/lib/capabilities';
 import { useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
 const PRODUCTS = ['console', 'portal', 'fieldops'] as const;
@@ -45,15 +46,23 @@ function toIso(value: string): string {
   return value ? new Date(value.endsWith('Z') ? value : `${value}:00Z`).toISOString() : '';
 }
 export function AnnouncementsModule() {
-  const { locale, t } = useI18n();
   const identity = useIdentity();
+  const tenant = identity.isTenantUser() && identity.user.organization_id;
+  if (!identity.hasCapability(CAP.SYSTEM_WRITE) || (!identity.isPlatformUser() && !tenant)) {
+    return <StateView kind="denied" capability={CAP.SYSTEM_WRITE} />;
+  }
+  return <AnnouncementEditor organizationId={tenant || null} />;
+}
+
+function AnnouncementEditor({ organizationId }: { organizationId: string | null }) {
+  const { locale, t } = useI18n();
   const client = useQueryClient();
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const query = useActiveAnnouncements('console');
   const save = useMutation({
     mutationFn: async () => {
       const args = {
-        organization_id: draft.organization_id || null,
+        organization_id: organizationId ?? (draft.organization_id || null),
         title_en: draft.title_en,
         title_ar: draft.title_ar,
         body_en: draft.body_en,
@@ -84,7 +93,6 @@ export function AnnouncementsModule() {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
   const canPublish =
-    identity.isAuthenticated &&
     draft.title_en.trim() &&
     draft.title_ar.trim() &&
     draft.body_en.trim() &&
@@ -125,10 +133,15 @@ export function AnnouncementsModule() {
                 </select>
               </label>
             </div>
-            <label>
-              {t('announcements.organization')}
-              <input value={draft.organization_id} onChange={(e) => set('organization_id', e.target.value)} />
-            </label>
+            {!organizationId && (
+              <label>
+                {t('announcements.organization')}
+                <input
+                  value={draft.organization_id}
+                  onChange={(e) => set('organization_id', e.target.value)}
+                />
+              </label>
+            )}
             <div className="form-grid form-grid--2">
               <label>
                 {t('announcements.titleEn')}
