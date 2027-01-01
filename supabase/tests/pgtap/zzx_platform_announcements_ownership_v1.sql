@@ -13,12 +13,13 @@ CREATE TEMP TABLE announcement_fixture (
   global_announcement UUID NOT NULL,
   tenant_announcement UUID NOT NULL,
   global_maintenance UUID NOT NULL,
-  tenant_maintenance UUID NOT NULL
+  tenant_maintenance UUID NOT NULL,
+  prior_notice UUID NOT NULL
 );
 GRANT SELECT ON announcement_fixture TO authenticated;
 INSERT INTO announcement_fixture VALUES (
   gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
-  gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
+  gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
 );
 
 INSERT INTO public.organizations (id, name, slug)
@@ -122,6 +123,28 @@ SELECT is(
 ) FROM announcement_fixture;
 RESET ROLE;
 
+-- now() is fixed for this transaction. Include older notices so a snapshot
+-- taken before set_updated_at() cannot accidentally match the saved edit.
+INSERT INTO public.platform_announcements
+  (id, organization_id, title_en, title_ar, body_en, body_ar, starts_at, created_at, updated_at)
+SELECT prior_notice, org_a, 'Old', 'قديم', 'Body', 'المحتوى', now(), now() - interval '1 day', now() - interval '1 day'
+FROM announcement_fixture;
+INSERT INTO public.maintenance_windows
+  (id, organization_id, title_en, title_ar, body_en, body_ar, starts_at, ends_at, created_at, updated_at)
+SELECT prior_notice, org_a, 'Old', 'قديم', 'Body', 'المحتوى', now(), now() + interval '1 day',
+  now() - interval '1 day', now() - interval '1 day'
+FROM announcement_fixture;
+
+CREATE TEMP VIEW saved_notices AS
+  SELECT 'platform_announcements'::text AS table_name, a.id, to_jsonb(a) AS snapshot
+  FROM public.platform_announcements a JOIN announcement_fixture f
+    ON a.id IN (f.global_announcement, f.tenant_announcement, f.prior_notice)
+  UNION ALL
+  SELECT 'maintenance_windows', m.id, to_jsonb(m)
+  FROM public.maintenance_windows m JOIN announcement_fixture f
+    ON m.id IN (f.global_maintenance, f.tenant_maintenance, f.prior_notice);
+CREATE TEMP TABLE inserted_notices AS SELECT * FROM saved_notices;
+
 SELECT pg_temp.act(tenant_b) FROM announcement_fixture;
 SET LOCAL ROLE authenticated;
 SELECT throws_ok(
@@ -172,6 +195,12 @@ SELECT ok(
   )->>'timezone') = 'Asia/Riyadh',
   'tenant A can update its own maintenance window with an IANA display zone'
 ) FROM announcement_fixture;
+SELECT is((api.ui_platform_announcement_upsert_v1(
+  pg_temp.announcement_args(prior_notice, org_a, 'edited', 'UTC', '{}', TRUE)
+)->>'updated_at')::timestamptz, now(), 'announcement edit refreshes the previous timestamp') FROM announcement_fixture;
+SELECT is((api.ui_maintenance_window_upsert_v1(
+  pg_temp.maintenance_args(prior_notice, org_a, 'edited', 'UTC', '{}', TRUE)
+)->>'updated_at')::timestamptz, now(), 'maintenance edit refreshes the previous timestamp') FROM announcement_fixture;
 SELECT throws_ok(
   format(
     'SELECT api.ui_platform_announcement_upsert_v1(%L::jsonb)',
@@ -224,6 +253,20 @@ SELECT ok(
 ) FROM announcement_fixture;
 RESET ROLE;
 
+SELECT is((SELECT count(*) FROM inserted_notices), 6::bigint, 'all six notices were stored');
+SELECT bag_eq(
+  $$ SELECT c.table_name, c.op, c.pk, c.row_old, c.row_new
+     FROM public.audit_table_changes c JOIN inserted_notices i
+       ON c.table_name = i.table_name AND c.pk->>'id' = i.id::text
+     WHERE c.schema_name = 'public' $$,
+  $$ SELECT table_name, 'INSERT'::text AS op, jsonb_build_object('id', id) AS pk, NULL::jsonb AS row_old, snapshot AS row_new
+     FROM inserted_notices
+     UNION ALL
+     SELECT i.table_name, 'UPDATE', jsonb_build_object('id', i.id), i.snapshot, s.snapshot
+     FROM inserted_notices i JOIN saved_notices s USING (table_name, id) $$,
+  'each notice has exactly one insert and one edit with the stored old and final rows, including updated_at'
+);
+
 -- Use the transaction timestamp so expiry and acknowledgement never depend on the calendar.
 UPDATE public.platform_announcements a SET starts_at = now() - interval '1 hour',
   ends_at = now(), auto_clear = (a.organization_id IS NULL), requires_ack = TRUE
@@ -270,6 +313,7 @@ SELECT ok(pg_temp.visible('fieldops', tenant_maintenance) AND pg_temp.visible('c
 SELECT is(api.ui_announcement_acknowledge_v1(tenant_announcement)->>'ok', 'true', 'acknowledge the visible notice') FROM announcement_fixture;
 SELECT is(api.ui_announcement_acknowledge_v1(tenant_announcement)->>'ok', 'true', 'repeated acknowledgement succeeds') FROM announcement_fixture;
 SELECT is(api.ui_announcement_acknowledge_v1(tenant_maintenance, 'maintenance')->>'ok', 'true', 'acknowledge maintenance') FROM announcement_fixture;
+SELECT is(api.ui_announcement_acknowledge_v1(tenant_maintenance, 'maintenance')->>'ok', 'true', 'repeated maintenance acknowledgement succeeds') FROM announcement_fixture;
 SELECT ok(NOT pg_temp.visible('portal', tenant_announcement) AND NOT pg_temp.visible('fieldops', tenant_maintenance),
   'acknowledged rows leave the active list') FROM announcement_fixture;
 SELECT throws_ok('SELECT * FROM public.platform_announcements', '42501', NULL, 'no direct table access');
@@ -277,6 +321,18 @@ RESET ROLE;
 SELECT is((SELECT count(*) FROM public.platform_announcement_acknowledgements ack JOIN announcement_fixture f
   ON ack.user_id = f.tenant_a AND (ack.announcement_id = f.tenant_announcement OR ack.maintenance_window_id = f.tenant_maintenance)),
   2::bigint, 'exactly one receipt per row and account');
+-- A discarded attempt generates a different receipt ID. Scope by user so
+-- those phantom inserts cannot be filtered out by joining on the saved ID.
+SELECT bag_eq(
+  $$ SELECT c.op, c.pk, c.row_old, c.row_new
+     FROM public.audit_table_changes c JOIN announcement_fixture f
+       ON COALESCE(c.row_new, c.row_old)->>'user_id' = f.tenant_a::text
+     WHERE c.schema_name = 'public' AND c.table_name = 'platform_announcement_acknowledgements' $$,
+  $$ SELECT 'INSERT'::text AS op, jsonb_build_object('id', ack.id) AS pk, NULL::jsonb AS row_old, to_jsonb(ack) AS row_new
+     FROM public.platform_announcement_acknowledgements ack JOIN announcement_fixture f
+       ON ack.user_id = f.tenant_a AND (ack.announcement_id = f.tenant_announcement OR ack.maintenance_window_id = f.tenant_maintenance) $$,
+  'repeated acknowledgements audit exactly the two saved receipts with their final timestamps'
+);
 
 -- A global audience can span tenants. Each recipient should see both notices but no recipient list.
 UPDATE public.platform_announcements a SET ends_at = now() + interval '1 hour',

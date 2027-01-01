@@ -73,6 +73,14 @@ VALUES
   ('public', 'platform_announcement_acknowledgements', TRUE, FALSE, TRUE, 'Per-user acknowledgement receipt for announcements and maintenance windows.')
 ON CONFLICT (table_schema, table_name) DO NOTHING;
 SELECT * FROM public.apply_table_contracts('public');
+-- Register before reconciliation so only rows actually written by ON CONFLICT
+-- are audited, with the final timestamps from the BEFORE UPDATE triggers.
+CREATE TRIGGER audit_row_change AFTER INSERT OR UPDATE OR DELETE ON public.platform_announcements
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_row_change AFTER INSERT OR UPDATE OR DELETE ON public.maintenance_windows
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_row_change AFTER INSERT OR UPDATE OR DELETE ON public.platform_announcement_acknowledgements
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
 SELECT * FROM public.ensure_audit_triggers();
 
 -- Both the read and receipt paths must admit the same active account and audience.
