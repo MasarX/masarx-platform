@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const { toCsvRow } = require("@masarx/ui/csv");
 
 const migration =
   "supabase/migrations/20261230102114_portal_client_audit_explorer_v1.sql";
@@ -57,7 +58,9 @@ test.each(["csv", "jsonl"])(
   "%s queues only applied filters, then fetches just that job",
   async (format) => {
     const content =
-      format === "csv" ? `\ufeffaction\r\n' =1+2` : JSON.stringify(row);
+      format === "csv"
+        ? `\ufeffcategory,action,reason\r\n${toCsvRow(["fixture", row.action, row.reason])}`
+        : JSON.stringify(row);
     mockRpc
       .mockResolvedValueOnce({ data: { ...queued, content: "private" } })
       .mockResolvedValueOnce({ data: { id, status: "running" } })
@@ -88,7 +91,10 @@ test.each(["csv", "jsonl"])(
     expect(file.headers.get("content-disposition")).toContain(
       "audit." + format,
     );
-    expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(content));
+    const bytes = Buffer.from(await file.arrayBuffer());
+    expect(bytes).toEqual(Buffer.from(content));
+    if (format === "csv")
+      expect(bytes.toString()).toContain(`fixture,' =1+2,"'@SUM(1,2)"`);
   },
 );
 
