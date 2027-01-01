@@ -1,5 +1,5 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
-import { decodeJwtPayload, logStructured, parseRequestBody, readClientIp, readEnv, resolveCorrelationId, resolveTraceContext, toResponseBody, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { decodeJwtPayload, logStructured, markEdgeResponsePassThrough, parseRequestBody, readClientIp, readEnv, resolveCorrelationId, resolveTraceContext, toResponseBody, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { selectRpcAuthAttempts } from "./rpc-auth.mjs";
 import {
   LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
@@ -496,5 +496,5 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return json(500, { ok: false, error: { code: "rpc_failed" } }, responseHeaders);
   }
 
-  return json(200, { ok: true, id: publicId }, responseHeaders);
+  return markEdgeResponsePassThrough(json(200, { ok: true, id: publicId }, responseHeaders));
 }));
