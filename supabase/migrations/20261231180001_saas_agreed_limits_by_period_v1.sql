@@ -136,16 +136,32 @@ $function$;
 
 -- Take the exclusive counterpart before reading any tenant policy for the bulk switch.
 CREATE OR REPLACE FUNCTION api.saas_save_billing_settings_v1(p_policy JSONB, p_enforced BOOLEAN)
-RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_actor TEXT := 'saas_save_billing_settings_v1:' || auth.uid();
   v_row RECORD;
+  v_schema_version INTEGER;
+  v_normalized JSONB;
 BEGIN
   PERFORM public.saas_require_platform_v1();
   PERFORM public.assert_capability_v1('saas_plans.write');
+  IF p_enforced IS NULL THEN
+    RAISE EXCEPTION 'saas_enforcement_required' USING ERRCODE = '22023';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('saas_entitlements_policy', 0));
-  IF p_policy IS DISTINCT FROM public.resolve_settings('saas_billing_policy', 'global', NULL) THEN
-    PERFORM public.upsert_settings_value_v1('saas_billing_policy', 'global', NULL, p_policy, v_actor, 1, 'Billing settings changed');
+  -- Use the installed schema, never the shape supplied by an older client.
+  SELECT version INTO STRICT v_schema_version FROM public.schema_registry
+    WHERE category = 'saas_billing_policy' AND is_active;
+  IF v_schema_version = 2 THEN
+    v_normalized := public.saas_normalize_billing_policy_v2(p_policy);
+  ELSIF v_schema_version = 1 AND NOT (p_policy ? 'fx_policy') THEN
+    v_normalized := p_policy;
+  ELSE
+    RAISE EXCEPTION 'saas_billing_policy_invalid' USING ERRCODE = '22023';
+  END IF;
+  IF v_normalized IS DISTINCT FROM public.resolve_settings('saas_billing_policy', 'global', NULL) THEN
+    PERFORM public.upsert_settings_value_v1('saas_billing_policy', 'global', NULL, v_normalized,
+      v_actor, v_schema_version, 'Billing settings changed');
   END IF;
   -- Organizations with agreed limits hold their own copy of the switch.
   FOR v_row IN SELECT scope_type, scope_id, cached_value FROM public.settings

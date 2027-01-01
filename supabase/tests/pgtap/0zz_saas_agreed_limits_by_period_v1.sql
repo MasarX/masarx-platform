@@ -39,6 +39,8 @@ CREATE TEMP TABLE original AS SELECT '{
 SELECT upsert_settings_value_v1('saas_entitlements_policy','tenant',pg_temp.uid(1),policy,
   'test:agreed_limits',1,'Contract fixture') FROM original;
 SELECT pg_temp.act_as(12);
+SELECT throws_ok($$ SELECT api.saas_save_billing_settings_v1('{}', NULL) $$, '42501', NULL,
+  'tenant authorization is checked before validating a missing enforcement choice');
 SELECT throws_ok($$ SELECT api.saas_admin_organization_v1(pg_temp.uid(1)) $$, '42501', NULL,
   'tenant staff cannot read another organization’s policy');
 SELECT throws_ok($$ SELECT api.saas_save_agreed_limits_v1(pg_temp.uid(1),
@@ -115,6 +117,17 @@ SELECT lives_ok($$ SELECT api.saas_save_agreed_limits_v1(pg_temp.uid(2), '{"clie
 RESET ROLE;
 SELECT is(resolve_settings('saas_entitlements_policy','tenant',pg_temp.uid(2))->'limits',
   '[{"metric_key":"clients.active","period":"month","max":3}]'::jsonb, 'legacy creation remains monthly');
+-- Give the global policy a cap too, so both scope checks detect a lost limits array.
+SELECT upsert_settings_value_v1('saas_entitlements_policy', 'global', NULL,
+  jsonb_set(resolve_settings('saas_entitlements_policy', 'global', NULL), '{limits}',
+    '[{"metric_key":"users.active","period":"year","max":700,"unit":"account"}]'),
+  'test:agreed_limits', 1, 'Global cap fixture');
+CREATE TEMP VIEW policy_state AS
+  SELECT s.category, s.scope_type, s.scope_id, s.cached_value, s.settings_version_id,
+    (SELECT count(*) FROM settings_versions sv WHERE sv.category = s.category
+      AND sv.scope_type = s.scope_type AND sv.scope_id IS NOT DISTINCT FROM s.scope_id) AS versions
+  FROM settings s WHERE s.category IN ('saas_entitlements_policy', 'saas_billing_policy');
+CREATE TEMP TABLE before_enable AS TABLE policy_state;
 SELECT pg_temp.act_as(13);
 SELECT throws_ok($$ SELECT api.saas_save_agreed_limits_v1(pg_temp.uid(2), '{"clients.active":4}', 'stale') $$,
   '22023', NULL, 'an unversioned save cannot silently replace an existing monthly cap');
@@ -126,5 +139,49 @@ SELECT throws_ok($$ SELECT api.saas_save_agreed_limits_v1(pg_temp.uid(1), (SELEC
 RESET ROLE;
 SELECT is(resolve_settings('saas_entitlements_policy','tenant',pg_temp.uid(1))->>'enforcement_mode',
   'hard_fail', 'a stale edit does not undo the switch');
+SELECT results_eq(
+  $$ SELECT scope_type, scope_id, cached_value FROM policy_state WHERE category = 'saas_entitlements_policy'
+     ORDER BY scope_type, scope_id $$,
+  $$ SELECT scope_type, scope_id, cached_value || '{"enforcement_mode":"hard_fail"}'::jsonb
+     FROM before_enable WHERE category = 'saas_entitlements_policy' ORDER BY scope_type, scope_id $$,
+  'explicit true changes only enforcement on global and tenant policies');
+CREATE TEMP TABLE enforced AS TABLE policy_state;
+SELECT pg_temp.act_as(13);
+SELECT throws_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set(api.saas_admin_overview_v1()->'billing_policy', '{invoice_prefix}', '"NULLTEST"'), NULL) $$,
+  '22023', 'saas_enforcement_required', 'a missing choice cannot disable enforcement or write billing settings');
+RESET ROLE;
+SELECT results_eq($$ SELECT * FROM policy_state ORDER BY category, scope_type, scope_id $$,
+  $$ SELECT * FROM enforced ORDER BY category, scope_type, scope_id $$,
+  'NULL leaves billing, global and tenant values, caps, version pointers and history counts unchanged');
+
+SELECT pg_temp.act_as(13);
+SELECT throws_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set(api.saas_admin_overview_v1()->'billing_policy', '{fx_policy}',
+    '{"mode":"explicit_rates","rates":{"SAR_USD":-1}}'), FALSE) $$,
+  '22023', 'saas_billing_policy_invalid', 'invalid FX cannot be combined with an enforcement change');
+RESET ROLE;
+SELECT results_eq($$ SELECT * FROM policy_state ORDER BY category, scope_type, scope_id $$,
+  $$ SELECT * FROM enforced ORDER BY category, scope_type, scope_id $$,
+  'invalid FX changes neither policy nor version history');
+
+SELECT pg_temp.act_as(13);
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set((api.saas_admin_overview_v1()->'billing_policy') - 'fx_policy', '{invoice_prefix}', '"CAPS"'), FALSE) $$,
+  'an older client can explicitly disable enforcement and update the invoice prefix');
+RESET ROLE;
+SELECT results_eq(
+  $$ SELECT scope_type, scope_id, cached_value FROM policy_state WHERE category = 'saas_entitlements_policy'
+     ORDER BY scope_type, scope_id $$,
+  $$ SELECT scope_type, scope_id, cached_value || '{"enforcement_mode":"log_only"}'::jsonb
+     FROM enforced WHERE category = 'saas_entitlements_policy' ORDER BY scope_type, scope_id $$,
+  'explicit false preserves global and tenant caps, metadata and inactive settings');
+SELECT is(resolve_settings('saas_billing_policy', 'global', NULL),
+  (SELECT jsonb_set(cached_value, '{invoice_prefix}', '"CAPS"') FROM enforced WHERE category = 'saas_billing_policy'),
+  'a legacy save retains the entire installed policy including any FX settings');
+SELECT is((SELECT sv.schema_version FROM settings_versions sv JOIN policy_state s ON s.settings_version_id = sv.id
+    WHERE s.category = 'saas_billing_policy'),
+  (SELECT version FROM schema_registry WHERE category = 'saas_billing_policy' AND is_active),
+  'a legacy client cannot downgrade the active billing schema');
 SELECT * FROM finish();
 ROLLBACK;
