@@ -62,7 +62,10 @@ SELECT ok(
 SELECT format('CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)', name || '_lpr_old', name || '_p0', '1990-01-01', '1990-02-01') FROM lpr_table \gexec
 SELECT pg_temp.log(name, '1990-01-15') FROM lpr_table;
 CREATE TEMP TABLE lpr_archive AS SELECT * FROM archive_old_partitions();
-SELECT is((SELECT archived_to FROM lpr_archive a WHERE a.partition_name = t.name || '_lpr_old'), CASE WHEN stays THEN 'archive.' || name || '_lpr_old' ELSE 'deleted' END, name || CASE WHEN stays THEN ': an old partition goes to the archive' ELSE ': an old partition is dropped' END) FROM lpr_table t;
+SELECT is((SELECT archived_to FROM lpr_archive a WHERE a.partition_name = t.name || '_lpr_old'), CASE WHEN stays THEN 'archive.' || name || '_lpr_old' ELSE 'deleted' END, name || CASE WHEN stays THEN ': an old partition goes to the archive' ELSE ': an old partition is dropped' END) FROM lpr_table t WHERE name <> 'audit_table_changes';
+SELECT ok(NOT EXISTS (SELECT 1 FROM lpr_archive WHERE table_name = 'audit_table_changes')
+  AND EXISTS (SELECT 1 FROM pg_inherits WHERE inhparent = 'public.audit_table_changes_p0'::regclass
+    AND inhrelid = 'public.audit_table_changes_lpr_old'::regclass), 'raw partitions remain attached for verified prefix purge');
 SELECT is((SELECT count(*)::int FROM lpr_archive WHERE table_name = 'settings_resolution_log' AND partition_name <> 'settings_resolution_log_lpr_old'), 0, 'settings resolutions of the last 12 months stay');
 
 -- Earlier partitions that are in the archive already, and one of the finance ledger, which has its own period.
@@ -93,7 +96,7 @@ BEGIN
 END $$;
 SELECT is(pg_temp.erase(), 'erased', 'staff erase the organization');
 CREATE TEMP TABLE lpr_place(name text, a int, b int);
-INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.api_call_log_lpr_archived', 0, 3), ('archive.audit_table_changes_lpr_old', 1, 1), ('archive.finance_events_lpr', 1, 1);
+INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.api_call_log_lpr_archived', 0, 3), ('public.audit_table_changes_lpr_old', 1, 1), ('archive.finance_events_lpr', 1, 1);
 SELECT is(ARRAY[pg_temp.left(name, 'org_a'), pg_temp.left(name, 'org_b')], ARRAY[a, b], name || CASE a WHEN 0 THEN ': its rows are gone, those of the other one stay' ELSE ' stays as it was' END) FROM lpr_place;
 SELECT is((SELECT string_agg(name || ' ' || pg_temp.left(name, 'org_a') || ' ' || (pg_temp.left(name, 'org_b') > 0), ', ' ORDER BY name) FROM lpr_table WHERE name IN ('settings_resolution_log', 'provider_health_logs')),
   'provider_health_logs 0 true, settings_resolution_log 0 true', 'so are its settings resolutions and provider health records');
