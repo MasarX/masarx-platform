@@ -186,6 +186,7 @@
     "ajv-formats": "^3.0.1",
     "arabic-persian-reshaper": "^1.0.1",
     "autoprefixer": "^10.7.0",
+    "bcryptjs": "3.0.3",
     "bidi-js": "^1.1.0",
     "brace-expansion": "2.1.7",
     "cross-env": "^10.1.0",

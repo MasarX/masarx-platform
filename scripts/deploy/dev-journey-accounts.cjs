@@ -14,8 +14,9 @@ function sweepFixtureKeys(projectRef) {
   const digest = createHash('sha256').update('dev-design-sweep:' + projectRef).digest('hex');
   const shipmentKey = createHash('sha256').update('dev-design-sweep-shipment:' + projectRef).digest('hex').slice(0, 32);
   const organizationKey = digest.slice(0, 32);
+  const clientId = formatUuid(createHash('sha256').update('dev-design-sweep-client:' + projectRef).digest('hex').slice(0, 32));
   return {
-    suffix: digest.slice(0, 16), organizationKey, organizationId: formatUuid(organizationKey),
+    suffix: digest.slice(0, 16), organizationKey, organizationId: formatUuid(organizationKey), clientId,
     senderKey: digest.slice(32), shipmentKey,
   };
 }
@@ -86,4 +87,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { accountKeys, isDevDispatcherWorkflow, isSweepPassword, journeyAccounts, sweepEmail, sweepFixtureKeys };
+module.exports = { accountKeys, formatUuid, isDevDispatcherWorkflow, isSweepPassword, journeyAccounts, sweepEmail, sweepFixtureKeys };
