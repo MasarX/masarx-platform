@@ -35,7 +35,12 @@ VALUES ('public', 'audit_export_jobs', TRUE, FALSE, FALSE, 'Short-lived artifact
 CREATE FUNCTION public.audit_export_csv_cell_v1(p_value TEXT)
 RETURNS TEXT LANGUAGE sql IMMUTABLE SET search_path TO public, pg_temp
 AS $function$
-  SELECT '"' || replace(CASE WHEN COALESCE(p_value, '') ~ '^[=+\-@\t\r]' THEN '''' || p_value ELSE COALESCE(p_value, '') END, '"', '""') || '"';
+  -- Match @masarx/ui/csv, including JS whitespace and C0 controls (Postgres text excludes NUL).
+  SELECT CASE WHEN cell ~ '[",\r\n]' THEN '"' || replace(cell, '"', '""') || '"' ELSE cell END
+  FROM (SELECT CASE
+    WHEN p_value COLLATE "C" ~ '^[\u0001-\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*[=+@-]|^[\t\r\n]'
+      AND p_value COLLATE "C" !~ '^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$'
+    THEN '''' || p_value ELSE COALESCE(p_value, '') END AS cell) guarded;
 $function$;
 REVOKE ALL ON FUNCTION public.audit_export_csv_cell_v1(TEXT) FROM PUBLIC, anon, authenticated, service_role;
 

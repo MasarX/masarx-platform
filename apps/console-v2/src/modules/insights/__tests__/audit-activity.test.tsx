@@ -52,7 +52,16 @@ describe('audit entries', () => {
     const csv = auditCsv([event({ resource_label: '=HYPERLINK("x")', reason: 'one, two' })]);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(csv).toContain('"one, two"');
-    expect(csv.split('\r\n')[1]).toMatch(/"7","ab12"$/);
+    expect(csv.split('\r\n')[1]).toMatch(/,7,ab12$/);
+  });
+
+  it('guards formulas after whitespace and controls while preserving signed numbers', () => {
+    const csv = auditCsv([
+      event({ resource_label: ' \u00a0\u001f=1', reason: '\n@cmd' }),
+      event({ resource_label: '-.5e+2', reason: '+12' }),
+    ]);
+    expect(csv).toContain(`,' \u00a0\u001f=1,"'\n@cmd",`);
+    expect(csv).toContain(',-.5e+2,+12,');
   });
 });
 

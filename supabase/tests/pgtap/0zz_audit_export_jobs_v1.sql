@@ -63,13 +63,17 @@ SELECT is(manifest->>'signature',
   encode(extensions.hmac(convert_to((manifest - 'signature' - 'signature_algorithm')::text || '|' ||
     (manifest->>'chain_hash'), 'UTF8'), (SELECT key_bytes FROM signing_fx), 'sha256'), 'hex'),
   'the signature can be checked after the chain advances') FROM public.audit_export_jobs, export_fx WHERE id = valid_id;
-INSERT INTO public.audit_events (organization_id, category, action, outcome, actor_type, resource_type, resource_label)
-  SELECT org_id, 'fixture', 'fixture.csv', 'success', 'service', 'test', '=unsafe' FROM export_fx;
+INSERT INTO public.audit_events (organization_id, category, action, outcome, actor_type,
+  source_app, resource_type, resource_id, resource_label, reason)
+  SELECT org_id, 'fixture', 'fixture.csv', 'success', 'service',
+    '=unsafe', '-.5e+2', '+12', E' \u00a0\u001f=1', E'\n@cmd' FROM export_fx;
 INSERT INTO public.audit_export_jobs (organization_id, requested_by, format, filters_snapshot)
   SELECT org_id, user_id, 'csv', '{"action":"fixture.csv"}'::jsonb FROM export_fx;
 SELECT is(public.process_audit_export_jobs_v1(1), 1, 'CSV work completes after a failed job');
 SELECT ok(row_count = 1 AND starts_with(content, chr(65279) || 'created_at,category,action,')
-  AND strpos(content, '"''=unsafe"') > 0, 'CSV includes the header and escapes formula cells')
+  AND strpos(content, E',''=unsafe,-.5e+2,+12,'' \u00a0\u001f=1,"''\n@cmd",') > 0
+  AND manifest->>'checksum_sha256' = encode(extensions.digest(convert_to(content, 'UTF8'), 'sha256'), 'hex'),
+  'CSV includes the header, guards formulas, preserves signed numbers and hashes the final bytes')
   FROM public.audit_export_jobs, export_fx WHERE organization_id = org_id AND format = 'csv';
 SELECT * FROM finish();
 ROLLBACK;
