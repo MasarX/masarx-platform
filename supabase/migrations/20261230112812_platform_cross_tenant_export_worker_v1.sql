@@ -169,32 +169,4 @@ GRANT EXECUTE ON FUNCTION
   api.platform_export_fail_v1(jsonb)
   TO service_role;
 
-DO $menu$
-DECLARE v_row record;
-  v_item constant jsonb := '{
-    "id":"platform-exports", "key":"platform-exports", "icon":"download",
-    "label":"Cross-tenant exports", "label_ar":"تصدير متعدد المستأجرين",
-    "href":"/platform/exports", "route":"/platform/exports",
-    "capability":"platform_exports.create", "required_scope_type":"platform"
-  }';
-BEGIN
-  FOR v_row IN
-    SELECT s.scope_type, s.scope_id, sv.schema_version,
-      jsonb_set(sv.value, '{apps,console,sections}', (
-        SELECT jsonb_agg(CASE WHEN section ->> 'id' = 'platform' AND jsonb_typeof(section -> 'items') = 'array'
-          AND NOT (section -> 'items' @> '[{"id":"platform-exports"}]'::jsonb)
-          THEN jsonb_set(section, '{items}', (section -> 'items') || jsonb_build_array(v_item))
-          ELSE section END ORDER BY position)
-        FROM jsonb_array_elements(sv.value #> '{apps,console,sections}') WITH ORDINALITY AS sections(section, position))) AS value
-    FROM public.settings s JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
-    WHERE s.category = 'ui_navigation'
-      AND sv.value #> '{apps,console,sections}' @> '[{"id":"platform","items":[]}]'::jsonb
-      AND NOT (sv.value #> '{apps,console,sections}' @> '[{"id":"platform","items":[{"id":"platform-exports"}]}]'::jsonb)
-  LOOP
-    PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_row.value,
-      'migration:20261230112812_platform_cross_tenant_export_worker_v1.sql', v_row.schema_version,
-      'Add audited cross-tenant export workflow to the Console menu');
-  END LOOP;
-END;
-$menu$;
 COMMIT;

@@ -38,15 +38,34 @@ $$;
 REVOKE ALL ON FUNCTION public.platform_export_text_v1(jsonb), public.platform_export_staff_v1()
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
--- Publish the capability without adding it to directory readers. Existing
--- global access policy assignments and explicit denies decide who holds it.
+-- Register a platform-only role without assigning anyone or changing directory readers.
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, status, metadata)
+SELECT id, 'platform_exports.create', 'Create cross-tenant exports', 'active', '{"resource":"platform_exports","action":"create"}'
+FROM public.lookup_definitions WHERE category = 'rbac_permission'
+ON CONFLICT (lookup_definition_id, value) DO NOTHING;
+
+INSERT INTO public.rbac_role_templates (key, name, metadata)
+VALUES ('platform_exporter', 'Platform exporter', '{"scope_type":"platform"}')
+ON CONFLICT (key) DO NOTHING;
+
+-- The super-admin template mirrors every active permission, including this one.
+INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id)
+SELECT t.id, p.id FROM public.rbac_role_templates t
+JOIN public.lookup_definitions d ON d.category = 'rbac_permission'
+JOIN public.lookup_values p ON p.lookup_definition_id = d.id AND p.organization_id IS NULL
+WHERE t.key IN ('platform_exporter', 'super_admin') AND p.value = 'platform_exports.create' AND p.status = 'active'
+ON CONFLICT (role_template_id, permission_id) DO NOTHING;
+
 SELECT public.upsert_settings_value_v1('access_control_policy', s.scope_type, s.scope_id,
-  jsonb_set(v.value, '{capabilities}', (v.value->'capabilities') ||
+  jsonb_set(jsonb_set(v.value, '{capabilities}', (v.value->'capabilities') ||
     '[{"key":"platform_exports.create","label":"Create cross-tenant exports"}]'::jsonb),
+    '{roles}', (v.value->'roles') ||
+    '[{"key":"platform_exporter","label":"Platform exporter","capability_keys":["platform_exports.create"]}]'::jsonb),
   'migration:20261230112802_platform_cross_tenant_export_jobs_v1.sql', v.schema_version, 'Register the platform export capability')
 FROM public.settings s JOIN public.settings_versions v ON v.id = s.settings_version_id AND v.scope_hash = s.scope_hash
 WHERE s.category = 'access_control_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL
-  AND NOT (v.value->'capabilities' @> '[{"key":"platform_exports.create"}]'::jsonb);
+  AND NOT (v.value->'capabilities' @> '[{"key":"platform_exports.create"}]'::jsonb)
+  AND NOT (v.value->'roles' @> '[{"key":"platform_exporter"}]'::jsonb);
 
 CREATE TABLE public.platform_export_redaction_policies (
   policy_key text PRIMARY KEY,

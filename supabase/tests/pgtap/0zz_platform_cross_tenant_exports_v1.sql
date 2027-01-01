@@ -2,6 +2,15 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SELECT no_plan();
+
+SELECT is((SELECT array_agg(t.key ORDER BY t.key) FROM public.rbac_role_template_permissions tp
+  JOIN public.rbac_role_templates t ON t.id = tp.role_template_id AND t.is_active
+  JOIN public.lookup_values p ON p.id = tp.permission_id AND p.status = 'active'
+  JOIN public.lookup_definitions d ON d.id = p.lookup_definition_id AND d.category = 'rbac_permission'
+  WHERE p.value = 'platform_exports.create'), ARRAY['platform_exporter','super_admin'], 'only export and all-permission templates hold the grant');
+SELECT is(public.resolve_capabilities_v1(public.resolve_settings_merged('access_control_policy', 'global', NULL),
+  ARRAY['platform_exporter']), ARRAY['platform_exports.create'], 'the exporter role holds only the export capability');
+
 CREATE FUNCTION pg_temp.act_as(p_user uuid, p_role text DEFAULT 'authenticated') RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true),
     set_config('request.jwt.claim.role', p_role, true),
@@ -65,10 +74,16 @@ BEGIN
   INSERT INTO auth.users (id, email) SELECT id, id || '@example.test' FROM unnest(ARRAY[staff, admin, peer, reader]) id;
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
     VALUES (staff, home, staff || '@example.test', 'Export Staff', 'super_admin', 'active', 'platform'),
-           (peer, home, peer || '@example.test', 'Export Peer', 'super_admin', 'active', 'platform'),
+           (peer, home, peer || '@example.test', 'Export Peer', 'ops_admin', 'active', 'platform'),
            (reader, home, reader || '@example.test', 'Directory Reader', 'ops_admin', 'active', 'platform'),
            (admin, target, admin || '@example.test', 'Export Admin', 'ops_admin', 'active', 'tenant')
     ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
+  -- Only this fixture receives the limited role, through the normal per-user assignment.
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'global', NULL,
+    jsonb_set(v.value, '{assignments,user_id}', COALESCE(v.value #> '{assignments,user_id}', '{}') ||
+      jsonb_build_object(peer, jsonb_build_array('platform_exporter'))), v.schema_version, 'Test platform exporter')
+  FROM public.settings s JOIN public.settings_versions v ON v.id = s.settings_version_id AND v.scope_hash = s.scope_hash
+  WHERE s.category = 'access_control_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
   INSERT INTO public.clients (id, organization_id, name, slug, status)
     VALUES (target_client, target, 'Export Client', 'export-' || target_client, 'active');
   INSERT INTO public.addresses (
@@ -108,7 +123,9 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_events WHERE job_id = job AND event_type = 'requested'), 1, 'the request is audited once');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(peer);
+  RETURN NEXT ok(NOT public.user_has_capability_v1('organizations.read'), 'exporter does not need directory access');
   RETURN NEXT is(api.ui_platform_export_jobs_v1() -> 'jobs', '[]'::jsonb, 'another exporter sees no requests');
+  RETURN NEXT is(api.platform_export_enqueue_v1(args) ->> 'status', 'queued', 'assigned exporter can request a job');
   RETURN NEXT throws_like(format('SELECT api.platform_export_cancel_v1(%L::jsonb)', jsonb_build_object('job_id', job)),
     'export_job_not_found%', 'a peer cannot cancel someone else''s request');
   PERFORM pg_temp.act_as(staff);
