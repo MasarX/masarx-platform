@@ -1,10 +1,11 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
+-- Require the retention foundation before changing any saved cursor.
+SELECT 'public.retention_legal_holds'::regclass, 'public.retention_is_held_v1(text,uuid,uuid,timestamptz)'::regprocedure;
 
 ALTER TABLE public.marketing_demo_requests
   ADD COLUMN organization_id uuid REFERENCES public.organizations(id);
-CREATE INDEX marketing_demo_requests_organization_idx
-  ON public.marketing_demo_requests (organization_id, id) WHERE organization_id IS NOT NULL;
+CREATE INDEX marketing_demo_requests_organization_idx ON public.marketing_demo_requests (organization_id, id) WHERE organization_id IS NOT NULL;
 COMMENT ON COLUMN public.marketing_demo_requests.organization_id IS
   'Verified tenant conversion only. Unlinked public leads remain subject to the intake retention policy.';
 
@@ -32,8 +33,7 @@ CREATE TRIGGER guard_demo_conversion
   BEFORE INSERT OR UPDATE OF organization_id ON public.marketing_demo_requests
   FOR EACH ROW EXECUTE FUNCTION public.guard_demo_conversion_v1();
 
--- Old step 8 can already have deleted the only record of a code. Require
--- reconciliation before running the new steps and resuming the saved page.
+-- Require reconciliation when old step 8 could already have removed the only record of a code.
 ALTER TABLE public.organization_lifecycle
   ADD COLUMN erase_resume_step integer,
   ADD COLUMN erase_resume_after uuid,
@@ -625,7 +625,8 @@ END;
 $logs$;
 
 CREATE OR REPLACE FUNCTION public.tenant_erase_batch_v1(p_organization_id uuid, p_batch integer DEFAULT 500)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+SET app.audit_raw_operation TO 'erase' AS $function$
 DECLARE
   v_started timestamptz := clock_timestamp();
   v_state public.organization_lifecycle;

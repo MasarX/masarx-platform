@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(52);
+SELECT plan(55);
 
 CREATE TEMP TABLE ids (key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO ids(key) SELECT unnest(ARRAY['a','b','ac','bc','log','demo','unowned','other','template','rule','held']);
@@ -101,11 +101,15 @@ FROM unnest(ARRAY[NULL, 0, -1, 5001]) n;
 
 ALTER TABLE retention_legal_holds RENAME TO absent_holds;
 SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','missing store');
+SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','logs without store');
 ALTER TABLE absent_holds RENAME TO retention_legal_holds;
 ALTER FUNCTION retention_is_held_v1(text,uuid,uuid,timestamptz) RENAME TO absent_helper;
 SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','missing helper');
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','batch without helper');
 ALTER FUNCTION absent_helper(text,uuid,uuid,timestamptz) RENAME TO retention_is_held_v1;
-SELECT ok((SELECT erase_step = 0 FROM organization_lifecycle WHERE organization_id = pg_temp.i('a'))
+SELECT ok((SELECT 'app.audit_raw_operation=erase' = ANY(proconfig) FROM pg_proc
+  WHERE oid = 'tenant_erase_batch_v1(uuid,integer)'::regprocedure), 'preserve the signed audit erasure mode');
+SELECT ok((SELECT erase_step = 0 AND erase_after = '00000000-0000-0000-0000-000000000000' AND erase_files IS NULL FROM organization_lifecycle WHERE organization_id = pg_temp.i('a'))
   AND (SELECT is_active FROM bank_accounts WHERE id = pg_temp.i('held'))
   AND (SELECT count(*) = 3 FROM settings_resolution_log WHERE organization_id = pg_temp.i('a') AND id = pg_temp.i('log')),
   'missing dependencies preserve data and cursor');
