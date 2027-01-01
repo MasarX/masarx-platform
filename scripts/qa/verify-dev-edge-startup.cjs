@@ -32,6 +32,7 @@ const expectedStatus = {
   'fieldops-android-integrity-verify': [405],
   'contactless-pod-intake': [403],
   'tenant-signup-console-request': [204],
+  'tenant-storage-erasure': [405],
   'tenant-user-invite': [204],
   'user-password-reset': [204],
   'integration-plugin-studio': [204],

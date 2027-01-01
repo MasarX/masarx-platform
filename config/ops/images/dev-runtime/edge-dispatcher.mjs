@@ -56,6 +56,7 @@ const workerKeys = {
   'tenant-signup-intake': [serviceRole, 'TENANT_SIGNUP_CORS_ALLOW_ORIGINS', 'TENANT_SIGNUP_IP_HASH_SALT',
     'TENANT_SIGNUP_TURNSTILE_SECRET_KEY'],
   'tenant-signup-review': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors],
+  'tenant-storage-erasure': [serviceRole, 'TENANT_STORAGE_ERASURE_TOKEN', 'TENANT_STORAGE_ERASURE_BACKEND'],
   'tenant-user-invite': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
   'ui-resource-download': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
   'user-password-reset': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
