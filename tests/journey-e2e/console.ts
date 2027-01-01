@@ -21,6 +21,19 @@ function pattern(label: string, values: Record<string, string> = {}) {
   }).join(''));
 }
 
+export async function signInToConsole(page: Page, baseURL: string, path: string, language: 'en' | 'ar',
+  operator: { email: string; password: string }) {
+  const { guard, login } = copy[language];
+  await page.addInitScript((value) => localStorage.setItem('console-v2.locale', value), language);
+  await page.goto(new URL(path, baseURL).href);
+  await page.getByRole('region', { name: guard.signInTitle }).getByRole('button', { name: guard.signIn, exact: true }).click();
+  await page.getByLabel(login.email, { exact: true }).fill(operator.email);
+  await page.getByLabel(login.password, { exact: true }).fill(operator.password);
+  await page.getByRole('button', { name: login.submit, exact: true }).click();
+  await expect(page.getByRole('banner').first()).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
+}
+
 /** An operator sets the delivery day, plans the route and assigns it to a driver. */
 export async function dispatchShipment(page: Page, { baseURL, language, operator, trackingNumber, driverName, day }: {
   baseURL: string;
@@ -30,20 +43,12 @@ export async function dispatchShipment(page: Page, { baseURL, language, operator
   driverName: string;
   day: string;
 }) {
-  const { common, guard, login, shipments, routePlans, dispatch } = copy[language];
+  const { common, shipments, routePlans, dispatch } = copy[language];
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const open = (path: string) => page.goto(new URL(path, baseURL).href);
   const drawer = page.getByRole('dialog');
 
-  await page.addInitScript((value) => localStorage.setItem('console-v2.locale', value), language);
-  await open('/operate/shipments');
-  await page.getByRole('region', { name: guard.signInTitle }).getByRole('button', { name: guard.signIn, exact: true }).click();
-  await page.getByLabel(login.email, { exact: true }).fill(operator.email);
-  await page.getByLabel(login.password, { exact: true }).fill(operator.password);
-  await button(login.submit).click();
-  await expect(page.getByRole('banner').first()).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
-
+  await signInToConsole(page, baseURL, '/operate/shipments', language, operator);
   await open('/operate/shipments');
   await page.getByRole('row').filter({ hasText: trackingNumber }).click();
   await button(shipments.footer.reschedule).click();

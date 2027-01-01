@@ -6040,8 +6040,24 @@ export interface ComponentHealthRow {
   sort_order: number;
   status?: ComponentHealthStatus;
 }
-export interface ComponentHealthIncidentRow { id: string; component_id: string; title_en: string; title_ar: string; status: string; started_at: string; }
-export interface ComponentHealthMaintenanceRow { id: string; component_id: string; title_en: string; title_ar: string; status: string; starts_at: string; ends_at: string; }
+interface ComponentHealthEvent {
+  // Tenant readers receive public events without their internal IDs or private fields.
+  id?: string;
+  component_id: string;
+  title_en: string;
+  title_ar: string;
+  summary_en?: string;
+  summary_ar?: string;
+}
+export interface ComponentHealthIncidentRow extends ComponentHealthEvent {
+  status: 'active' | 'resolved';
+  started_at: string;
+}
+export interface ComponentHealthMaintenanceRow extends ComponentHealthEvent {
+  status: 'scheduled' | 'completed' | 'cancelled';
+  starts_at: string;
+  ends_at: string;
+}
 export interface ComponentHealthRegistryList {
   components: ComponentHealthRow[];
   incidents?: ComponentHealthIncidentRow[];
@@ -6051,7 +6067,11 @@ export interface ComponentHealthMutation { ok: boolean; id: string; status?: Com
 
 export async function component_health_registry_list_v1(): Promise<ComponentHealthRegistryList> {
   const live = await liveRpc<ComponentHealthRegistryList>('component_health_registry_list_v1');
-  if (live) return live.data ?? { components: [] };
+  if (live) {
+    if (!Array.isArray(live.data?.components) || !Array.isArray(live.data.incidents) || !Array.isArray(live.data.maintenance))
+      throw new Error('Invalid component health registry');
+    return live.data;
+  }
   if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC component_health_registry_list_v1');
   return { components: (((seed as Record<string, unknown>).component_health_registry ?? []) as ComponentHealthRow[]) };
 }
