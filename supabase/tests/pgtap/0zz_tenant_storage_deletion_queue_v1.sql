@@ -10,7 +10,7 @@ SELECT ok(NOT EXISTS (
 SELECT ok(NOT EXISTS (
   SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor']) caller
-  WHERE n.nspname IN ('public','api') AND (p.proname LIKE 'tenant_storage_%' OR p.proname = 'storage_path_tenant_v1')
+  WHERE n.nspname IN ('public','api') AND p.proname LIKE 'tenant_storage_%'
     AND has_function_privilege(caller,p.oid,'EXECUTE')
 ), 'no client can invoke an internal helper or worker API');
 SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_dispatchable_v1(public.tenant_storage_requests_v1)',
@@ -69,11 +69,15 @@ BEGIN
   RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id = a)
     AND NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),'scan alone cannot initiate a delete');
   INSERT INTO marketplace_participant_requests(id,requested_participant_type_key,requested_organization_id,email,full_name,organization_name)
-    SELECT id,'freelancer_driver',org,id || '@example.test','Driver','Test' FROM (VALUES (driver,a),(ticket,c)) d(id,org);
+    SELECT id,'freelancer_driver',org,id || '@example.test','Driver','Test' FROM (VALUES (driver,a),(ticket,c),(doc,c)) d(id,org);
   INSERT INTO driver_application_document_attempts(request_id,retry_key,reviewed_at,review_revision,requested_types,manifest,manifest_hash)
     SELECT id,gen_random_uuid(),now(),1,'[]',jsonb_build_array(jsonb_build_object('storage_bucket',bucket,'storage_key',path)),'test'
     FROM (VALUES (driver,first_key),(ticket,c || '/driver-applications/' || ticket || '/doc')) d(id,path);
-  UPDATE marketplace_participant_requests SET approved_organization_id = other WHERE id = ticket;
+  RETURN NEXT ok(tenant_storage_exclusive_v1(a,bucket,first_key) AND NOT tenant_storage_exclusive_v1(a,bucket,first_key || '-unlisted'),
+    'only the exact immutable manifest entry can pass for a matching request');
+  INSERT INTO storage.buckets(id,name,public) VALUES ('fieldops-evidence','fieldops-evidence',FALSE) ON CONFLICT DO NOTHING;
+  INSERT INTO storage.objects(bucket_id,name) VALUES ('fieldops-evidence','driver-applications/' || doc || '/old');
+  UPDATE marketplace_participant_requests SET approved_organization_id = other WHERE id IN (ticket,doc);
   RETURN NEXT is((SELECT count(*) FROM storage_object_ambiguity_v1 WHERE object_name = c || '/driver-applications/' || ticket || '/doc'
     AND organization_id IN (c,other)),2::bigint,'approval quarantines both manifest tenants');
   INSERT INTO storage.objects(bucket_id,name) VALUES (bucket,a || '/initial');
@@ -287,6 +291,11 @@ BEGIN
     'an indirect foreign reference invalidates a canonical claim');
   RETURN NEXT is(tenant_storage_enqueue_v1(c),0,
     'unscoped legacy, malformed, oversized and indirectly shared claims never enter the queue');
+  RETURN NEXT ok(tenant_storage_ambiguous_v1('fieldops-evidence','driver-applications/' || doc || '/old',c)
+    AND tenant_storage_ambiguous_v1('fieldops-evidence','driver-applications/' || doc || '/old',other),
+    'legacy evidence without a tenant prefix blocks both tenants after reassignment');
+  RETURN NEXT throws_ok(format('UPDATE marketplace_participant_requests SET approved_organization_id=%L WHERE id=%L',b,doc),
+    '42501','storage_path_reserved_for_erasure','pending legacy evidence cannot change tenants');
   INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id)
     SELECT c,bucket_id,name,id FROM storage.objects WHERE bucket_id = 'label-render-assets' AND name = legacy
     RETURNING id INTO stale;
