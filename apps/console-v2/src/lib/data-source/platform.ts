@@ -52,7 +52,7 @@ import {
   type UserSessionRow,
   withRequiredLiveStringField,
 } from '../data-source';
-import { isRoleUuid, validRoleAssignments } from '../role-scope';
+import { inRoleWindow, isRoleUuid, validRoleAssignments } from '../role-scope';
 import { hostedInviteRedirect } from '../hosted-redirect';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
@@ -188,10 +188,11 @@ async function writeRole(rpcName: RoleRpc, args: RoleWrite) {
       idempotent_no_op: false,
     }) as RbacUserRoleAssignmentMutationResult;
   }
-  const result = withRequiredLiveStringField<RbacUserRoleAssignmentMutationResult>(
-    live, ids, 'rbac_user_role_assignment_id', rpcName + ' did not return role assignment evidence',
-  );
-  const assignmentId = result.rbac_user_role_assignment_id;
+  const absent = live.rbac_user_role_assignment_id === null;
+  if (absent && (!revoke || requestedId || live.action !== 'noop' || live.scope_node_id !== scope ||
+    (!byKey && 'role_key' in live) || live.effective_from != null || live.effective_to != null)) throw new Error(rpcName + ' invalid absent assignment');
+  const assignmentId = absent ? null : requireLiveStringField(live, ids, rpcName + ' did not return role assignment evidence');
+  const result = { ...live, rbac_user_role_assignment_id: assignmentId } as RbacUserRoleAssignmentMutationResult;
   for (const key of ids) {
     if (key in live) assertReadbackValue(live[key], requestedId ?? assignmentId, key, rpcName);
   }
@@ -201,15 +202,15 @@ async function writeRole(rpcName: RoleRpc, args: RoleWrite) {
   })) {
     if (expected && key in live) assertReadbackValue(live[key], expected, key, rpcName);
   }
-  if (scope && !revoke && (!(Date.parse(String(live.effective_from)) <= Date.now()) ||
-      (live.effective_to != null && !(Date.parse(String(live.effective_to)) > Date.now())))) {
+  if (scope && !revoke && (live.effective_from == null || !inRoleWindow(live))) {
     throw new Error(rpcName + ' invalid grant window');
   }
-  if (scope && (live.ok !== true || !isRoleUuid(live.role_id) || live.rbac_user_role_assignment_id !== assignmentId ||
+  if ((scope || absent) && (live.ok !== true || live.rbac_user_role_assignment_id !== assignmentId ||
+      (!isRoleUuid(live.role_id) && !(absent && byKey && !('role_id' in live))) ||
       !isRoleUuid(byKey ? live.target_user_id : live.user_id) || (byKey && live.role_key !== roleKey) ||
-      ![revoke ? 'revoked' : 'granted', 'noop'].includes(String(live.action)) ||
+      (live.action !== (revoke ? 'revoked' : 'granted') && live.action !== 'noop') ||
       live.idempotent_no_op !== (live.action === 'noop') ||
-      !isRoleUuid(assignmentId) || !isRoleUuid(live.correlation_id) || !isRoleUuid(live.settings_resolution_id))) {
+      (!absent && !isRoleUuid(assignmentId)) || !isRoleUuid(live.correlation_id) || !isRoleUuid(live.settings_resolution_id))) {
     throw new Error(rpcName + ' missing scoped role audit evidence');
   }
   if (args.effective_to && Date.parse(String(live.effective_to)) !== Date.parse(String(args.effective_to))) {
@@ -219,19 +220,21 @@ async function writeRole(rpcName: RoleRpc, args: RoleWrite) {
   const directory = lifecycle?.directory;
   // The Users reader does not require access_policy.read. Bind the exact directory
   // row to the decision below, without relying on the cross-scope role-key rollup.
-  if (directory && (scope || 'active_role_assignments' in directory)) {
+  if (directory && (scope || absent || 'active_role_assignments' in directory)) {
     const rows = directory.active_role_assignments;
     if (!validRoleAssignments(rows) || directory.id !== userId || lifecycle?.user?.id !== userId ||
       lifecycle?.user?.organization_id !== directory.organization_id ||
       (args.organization_id && directory.organization_id !== args.organization_id)) {
       throw new Error(rpcName + ' invalid role directory readback');
     }
-    const matches = rows.filter((row) => row.id === assignmentId ||
-      (row.role_key === roleKey && row.scope_node_id === scope));
+    const matches = rows.filter((row) => row.id === assignmentId || row.role_key === roleKey);
     if (revoke ? matches.length > 0 : matches.length !== 1 || matches[0].id !== assignmentId ||
       matches[0].role_key !== roleKey || matches[0].scope_node_id !== scope) {
       throw new Error(rpcName + ' conflicting role directory readback');
     }
+  } else if (absent) {
+    if (byKey || !userId || !roleId) throw new Error(rpcName + ' missing role directory');
+    await requireAbsentRole(rpcName, userId, roleId, args.organization_id);
   } else await requireLiveRbacAssignmentReadback(rpcName, {
     assignmentId,
     targetUserId: userId ?? asNonEmptyString(live.target_user_id ?? live.user_id),
@@ -244,17 +247,44 @@ async function writeRole(rpcName: RoleRpc, args: RoleWrite) {
   });
   if (byKey && userId) {
     await requireLiveUserSecurityActionReadback(rpcName, userId, rpcName, result, args.reason, {
-      roleKey, assignmentId, scopeNodeId: scope,
+      roleKey, assignmentId, scopeNodeId: scope, organizationId: directory?.organization_id,
     });
   }
   return result;
 }
 
-export function rbac_grant_role_v1(args: RbacGrantArgs) {
+// History includes revoked assignments. Verify every page for the exact tuple,
+// including siblings, before accepting a receipt without an assignment ID.
+async function requireAbsentRole(rpcName: string, user_id: string, role_id: string, organization_id?: string) {
+  const { role } = await requireLiveRbacRoleReadback(rpcName, role_id, { args: { organization_id } });
+  assertReadbackValue(role.id, role_id, 'role.id', rpcName);
+  const seen = new Set<string>();
+  for (;;) {
+    const offset = seen.size;
+    const page = (await liveRpc<ResourceRow>('ui_list_resource_v1', {
+      p_resource: 'rbac_user_role_assignments', p_filters: compactRecord({ user_id, role_id, organization_id }),
+      p_offset: offset, p_limit: 100, p_sort: null,
+    }))?.data;
+    if (!page || page.offset !== offset || !Array.isArray(page.items) ||
+        page.items.some(row => row?.user_id !== user_id || row.role_id !== role_id ||
+          row.organization_id !== role.organization_id || !isRoleUuid(row.id) || typeof row.revoked_at !== 'string' ||
+          !Number.isFinite(Date.parse(row.revoked_at)))) throw new Error(rpcName + ' conflicting assignment history');
+    for (const row of page.items) seen.add(row.id);
+    if (seen.size !== offset + page.items.length) throw new Error(rpcName + ' repeated assignment history');
+    if (page.has_more === false && page.total === seen.size) return;
+    if (page.has_more !== true || !page.items.length) throw new Error(rpcName + ' incomplete assignment history');
+  }
+}
+
+export async function rbac_grant_role_v1(
+  args: RbacGrantArgs,
+): Promise<RbacUserRoleAssignmentMutationResult> {
   return writeRole('rbac_grant_role_v1', args);
 }
 
-export function rbac_revoke_role_v1(args: RbacRevokeArgs) {
+export async function rbac_revoke_role_v1(
+  args: RbacRevokeArgs,
+): Promise<RbacUserRoleAssignmentMutationResult> {
   return writeRole('rbac_revoke_role_v1', args);
 }
 
@@ -1102,6 +1132,7 @@ export async function requireLiveUserSecurityActionReadback(
     roleKey?: string | null;
     assignmentId?: string | null;
     scopeNodeId?: string | null;
+    organizationId?: unknown;
     inviteEmail?: string | null;
     inviteEmailSent?: boolean | null;
     sendInviteEmailRequested?: boolean | null;
@@ -1182,14 +1213,18 @@ export async function requireLiveUserSecurityActionReadback(
         (rowCarriesAssignmentResource && resourceId === expectedAssignmentId) ||
         (!readbackAssignmentId && !rowCarriesAssignmentResource);
       if (expected?.scopeNodeId !== undefined) {
+        const absent = expected.assignmentId === null;
         if ((inputs.scope_node_id ?? null) !== expected.scopeNodeId ||
-          (expected.scopeNodeId && ((inputs.effective_to ?? null) !== (result.effective_to ?? null) ||
+          (absent && (resourceType !== 'user' || resourceId !== targetUserId || inputs.scope_node_id !== expected.scopeNodeId ||
+            (!isRoleUuid(expected.organizationId) || row.organization_id !== expected.organizationId) ||
+            inputs.noop_reason !== (result.role_id === undefined ? 'role_key_not_found' : undefined))) ||
+          ((absent || expected.scopeNodeId) && ((inputs.effective_to ?? null) !== (result.effective_to ?? null) ||
             inputs.effective_from !== result.effective_from || inputs.idempotent_no_op !== result.idempotent_no_op ||
             row.decision_outcome !== result.action || inputs.role_id !== result.role_id ||
             inputs.target_user_id !== targetUserId || inputs.role_key !== expectedRoleKey)) ||
           ('scope_node_id' in row && row.scope_node_id !== expected.scopeNodeId) ||
           (rowCarriesAssignmentResource && resourceId !== expectedAssignmentId) ||
-          (expected.scopeNodeId && !rowCarriesAssignmentResource && !readbackAssignmentId) ||
+          (!absent && expected.scopeNodeId && !rowCarriesAssignmentResource && !readbackAssignmentId) ||
           (readbackAssignmentId && readbackAssignmentId !== expectedAssignmentId)) return false;
       }
       const roleMatches = !expectedRoleKey || roleKey === expectedRoleKey;
@@ -1388,8 +1423,7 @@ async function requireLiveRbacAssignmentReadback(
   if (expectedStatus === 'active') {
     const now = Date.now();
     const active = scopedRows.find((row) => !asNonEmptyString(row.revoked_at) &&
-      (row.effective_from == null || Date.parse(String(row.effective_from)) <= now) &&
-      (row.effective_to == null || Date.parse(String(row.effective_to)) > now) &&
+      inRoleWindow(row, now) &&
       (!effectiveTo || Date.parse(String(row.effective_to)) === Date.parse(effectiveTo)));
     if (!active) {
       throw new Error(`${rpcName} backend readback missing active rbac assignment`);
@@ -1950,12 +1984,18 @@ export async function revoke_session_v1(
   };
 }
 
-export async function grant_user_role_v1(args: DataSourceGrantUserRoleArgs) {
-  return { target_user_id: args.target_user_id, role_key: args.role_key, ...await writeRole('grant_user_role_v1', args) };
+export async function grant_user_role_v1(
+  args: DataSourceGrantUserRoleArgs,
+): Promise<Record<string, unknown>> {
+  const result: Record<string, unknown> = await writeRole('grant_user_role_v1', args);
+  return { ok: true, target_user_id: args.target_user_id, role_key: args.role_key, ...result };
 }
 
-export async function revoke_user_role_v1(args: DataSourceRevokeUserRoleArgs) {
-  return { target_user_id: args.target_user_id, role_key: args.role_key, ...await writeRole('revoke_user_role_v1', args) };
+export async function revoke_user_role_v1(
+  args: DataSourceRevokeUserRoleArgs,
+): Promise<Record<string, unknown>> {
+  const result: Record<string, unknown> = await writeRole('revoke_user_role_v1', args);
+  return { ok: true, target_user_id: args.target_user_id, role_key: args.role_key, ...result };
 }
 
 export async function suspend_user_v1(

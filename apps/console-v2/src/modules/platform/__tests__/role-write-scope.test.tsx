@@ -6,45 +6,19 @@ import * as api from '@/lib/api';
 import { AccessModule } from '../access';
 import { UsersModule } from '../users';
 
-const org = '00000000-0000-4000-8000-000000000011';
-const node = '00000000-0000-4000-8000-000000000012';
-const sibling = '00000000-0000-4000-8000-000000000013';
-const assignment = '00000000-0000-4000-8000-000000000014';
-const person = {
-  organization_id: org,
-  id: 'usr_test',
-  full_name: 'Test Operator',
-  email: 'ops@example.test',
-  status: 'active',
-};
+const [org, node, sibling, assignment] = [1, 2, 3, 4].map((n) => '00000000-0000-4000-8000-00000000001' + n);
+const person = { organization_id: org, id: 'usr', full_name: 'Test', email: 'a@t.test', status: 'active' };
 const role = { organization_id: org, id: 'role_test', key: 'finance', name: 'Finance', is_active: true };
 const tenant = { id: org, nodeId: node, scopeKey: 'hierarchy:' + node, rank: 2 as const };
+const byKey = { organization_id: org, target_user_id: person.id, role_key: role.key };
+const byId = { organization_id: org, user_id: person.id, role_id: role.id, scope_node_id: node };
+const branch = { id: node, organization_id: org, is_active: true, label_en: 'East', label_ar: 'الشرق' };
 
-function fixture(active: string | null = null, type = 'branch') {
-  const assignments = active
-    ? [
-        {
-          id: assignment,
-          scope_node_id: active,
-          role_key: role.key,
-          organization_id: org,
-          user_id: person.id,
-          role_id: role.id,
-          revoked_at: null,
-        },
-      ]
-    : [];
+function fixture(active?: string, node_type = 'branch', window = {}) {
+  const row = { ...byId, id: assignment, role_key: role.key, scope_node_id: active, revoked_at: null };
+  const assignments = active ? [{ ...row, ...window }] : [];
   const data: Record<string, unknown[]> = {
-    hierarchy_nodes: [
-      {
-        id: node,
-        organization_id: org,
-        is_active: true,
-        node_type: type,
-        label_en: 'East',
-        label_ar: 'الشرق',
-      },
-    ],
+    hierarchy_nodes: [{ ...branch, node_type }],
     users: [person],
     user_directory: [{ ...person, active_role_keys: ['finance'], active_role_assignments: assignments }],
     rbac_user_role_assignments: assignments,
@@ -64,17 +38,10 @@ function surface(selection: typeof tenant, access = false) {
   const capabilities = access
     ? ['access_policy.read', 'access_policy.approve']
     : ['users.read', 'users.manage'];
-  return (
-    <IdentityProvider
-      mockValue={{
-        user: { access_scope_type: 'platform', organization_id: org },
-        scope: { tenant: selection },
-        capabilities,
-      }}
-    >
-      {access ? <AccessModule /> : <UsersModule />}
-    </IdentityProvider>
-  );
+  const user = { access_scope_type: 'platform' as const, organization_id: org };
+  const mockValue = { user, scope: { tenant: selection }, capabilities };
+  const module = access ? <AccessModule /> : <UsersModule />;
+  return <IdentityProvider mockValue={mockValue}>{module}</IdentityProvider>;
 }
 
 async function openRoles(selection = tenant, locale: 'en' | 'ar' = 'en') {
@@ -82,6 +49,13 @@ async function openRoles(selection = tenant, locale: 'en' | 'ar' = 'en') {
   fireEvent.click((await screen.findByText(person.full_name)).closest('tr')!);
   fireEvent.click(await screen.findByTestId('users-drawer-tab-roles'));
   return rendered;
+}
+
+async function openAssignees() {
+  renderWithProviders(surface(tenant, true));
+  fireEvent.click(await screen.findByTestId('access-tab-roles'));
+  fireEvent.click((await screen.findAllByText(/^finance$/))[0]);
+  return screen.findByTestId('rbac-role-drawer-assignees');
 }
 
 afterEach(() => {
@@ -101,26 +75,19 @@ it.each(['en', 'ar'] as const)(
     const action = within(await screen.findByTestId('users-role-row-finance')).getByRole('button');
     expect(action).toHaveAccessibleName(locale === 'en' ? /East/ : /الشرق/);
     fireEvent.click(action);
-    await waitFor(() =>
-      expect(grant).toHaveBeenCalledWith({
-        target_user_id: person.id,
-        role_key: role.key,
-        organization_id: org,
-        scope_node_id: node,
-      }),
-    );
+    await waitFor(() => expect(grant).toHaveBeenCalledWith({ ...byKey, scope_node_id: node }));
     rerender(surface({ ...tenant, id: sibling }));
     expect(screen.queryByTestId('users-drawer-roles')).toBeNull();
   },
 );
 
 it('keeps the organization control unscoped even when the picker supplied a root node ID', async () => {
-  fixture(null, 'org');
+  fixture(undefined, 'org');
   const grant = vi.spyOn(api, 'grant_user_role_v1').mockRejectedValue(new Error('denied'));
   await openRoles({ ...tenant, scopeKey: 'organization:' + org });
   expect(await screen.findByTestId('users-drawer-roles')).toHaveTextContent('Entire organization · East');
   fireEvent.click(within(await screen.findByTestId('users-role-row-finance')).getByRole('button'));
-  await waitFor(() => expect(grant).toHaveBeenCalledWith({ target_user_id: person.id, role_key: role.key }));
+  await waitFor(() => expect(grant).toHaveBeenCalledWith(byKey));
 });
 
 it('revokes the exact user assignment by role key', async () => {
@@ -128,15 +95,8 @@ it('revokes the exact user assignment by role key', async () => {
   const revoke = vi.spyOn(api, 'revoke_user_role_v1').mockRejectedValue(new Error('denied'));
   await openRoles();
   fireEvent.click(within(await screen.findByTestId('users-role-row-finance')).getByRole('button'));
-  await waitFor(() =>
-    expect(revoke).toHaveBeenCalledWith({
-      target_user_id: person.id,
-      role_key: role.key,
-      organization_id: org,
-      scope_node_id: node,
-      assignment_id: assignment,
-    }),
-  );
+  const expected = { ...byKey, scope_node_id: node, assignment_id: assignment };
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith(expected));
 });
 
 it('does not offer to revoke or replace a sibling assignment', async () => {
@@ -168,14 +128,7 @@ it('grants by role ID and discards the captured dialog on switch', async () => {
   fireEvent.click(button);
   expect(await screen.findByTestId('rbac-grant-modal-body')).toHaveTextContent('Hierarchy node · East');
   fireEvent.click(screen.getByRole('button', { name: 'Grant' }));
-  await waitFor(() =>
-    expect(grant).toHaveBeenCalledWith({
-      organization_id: org,
-      user_id: person.id,
-      role_id: role.id,
-      scope_node_id: node,
-    }),
-  );
+  await waitFor(() => expect(grant).toHaveBeenCalledWith(byId));
   rerender(surface({ ...tenant, id: sibling }, true));
   expect(screen.queryByTestId('rbac-grant-modal-body')).toBeNull();
 });
@@ -183,22 +136,19 @@ it('grants by role ID and discards the captured dialog on switch', async () => {
 it('confirms the node, assignment and operator reason in the role drawer', async () => {
   fixture(node);
   const revoke = vi.spyOn(api, 'rbac_revoke_role_v1').mockRejectedValue(new Error('denied'));
-  renderWithProviders(surface(tenant, true));
-  fireEvent.click(await screen.findByTestId('access-tab-roles'));
-  fireEvent.click((await screen.findAllByText(/^finance$/))[0]);
-  const list = await screen.findByTestId('rbac-role-drawer-assignees');
+  const list = await openAssignees();
   fireEvent.click(within(list).getByRole('button', { name: 'Revoke' }));
   expect(await screen.findByTestId('rbac-revoke-modal-body')).toHaveTextContent('Hierarchy node · East');
   fireEvent.change(screen.getByTestId('rbac-revoke-reason'), { target: { value: 'Rotation' } });
   fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
-  await waitFor(() =>
-    expect(revoke).toHaveBeenCalledWith({
-      organization_id: org,
-      scope_node_id: node,
-      assignment_id: assignment,
-      role_id: role.id,
-      user_id: person.id,
-      reason: 'Rotation',
-    }),
-  );
+  const expected = { ...byId, assignment_id: assignment, reason: 'Rotation' };
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith(expected));
 });
+
+it.each([{ effective_to: '2000-01-01T00:00Z' }, { effective_from: '2099-01-01T00:00Z' }])(
+  'excludes out-of-window assignments %j',
+  async (window) => {
+    fixture(node, 'branch', window);
+    expect(await openAssignees()).toHaveTextContent(/no active assignees/i);
+  },
+);

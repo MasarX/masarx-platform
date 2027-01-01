@@ -18,6 +18,11 @@ const USERS_COPY = { en, ar };
 const FSI = '\u2068';
 const PDI = '\u2069';
 const LAYLA_ID = 'usr_ops_admin_layla';
+const writeArgs = (role_key: string) => ({
+  organization_id: 'org_rashed',
+  target_user_id: LAYLA_ID,
+  role_key,
+});
 const LAYLA_EMAIL = 'layla.ops@rashed-logistics.example';
 const TEMPLATE_KEY = 'fleet_manager';
 const CUSTOM_KEY = 'night_lead';
@@ -141,7 +146,7 @@ describe.each(['en', 'ar'] as const)('Users roles tab role names in %s (#2324)',
       await user.click(button);
 
       await waitFor(() => expect(grant).toHaveBeenCalled());
-      expect(grant.mock.calls[0]?.[0]).toEqual({ target_user_id: LAYLA_ID, role_key: key });
+      expect(grant.mock.calls[0]?.[0]).toEqual(writeArgs(key));
       await waitFor(() =>
         expect(toast).toHaveBeenCalledWith(
           copy.usersModule.roleGrantedToast
@@ -174,7 +179,7 @@ describe.each(['en', 'ar'] as const)('Users roles tab role names in %s (#2324)',
       await user.click(button);
 
       await waitFor(() => expect(revoke).toHaveBeenCalled());
-      expect(revoke.mock.calls[0]?.[0]).toEqual({ target_user_id: LAYLA_ID, role_key: key });
+      expect(revoke.mock.calls[0]?.[0]).toEqual(writeArgs(key));
       await waitFor(() =>
         expect(toast).toHaveBeenCalledWith(
           copy.usersModule.roleRevokedToast

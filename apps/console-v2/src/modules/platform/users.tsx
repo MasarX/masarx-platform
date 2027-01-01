@@ -1774,7 +1774,8 @@ function UsersSurface({ roleScope, activeOrganizationId, requestedOrganizationId
       {
         target_user_id: user.id,
         role_key: role.key,
-        ...(roleScope.nodeId && { organization_id: activeOrganizationId, scope_node_id: roleScope.nodeId }),
+        organization_id: activeOrganizationId,
+        ...(roleScope.nodeId && { scope_node_id: roleScope.nodeId }),
       },
       {
         onSuccess: () =>
@@ -1793,7 +1794,8 @@ function UsersSurface({ roleScope, activeOrganizationId, requestedOrganizationId
         target_user_id: user.id,
         role_key: role.key,
         ...(assignmentId && { assignment_id: assignmentId }),
-        ...(roleScope.nodeId && { organization_id: activeOrganizationId, scope_node_id: roleScope.nodeId }),
+        organization_id: activeOrganizationId,
+        ...(roleScope.nodeId && { scope_node_id: roleScope.nodeId }),
       },
       {
         onSuccess: () =>

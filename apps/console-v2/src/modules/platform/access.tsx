@@ -34,6 +34,7 @@ import { Icon } from '@/components/Icon';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { useModal, useDrawer } from '@/hooks/useOverlay';
+import { inRoleWindow } from '@/lib/role-scope';
 import { useRoleScope, type RoleScope } from './use-role-scope';
 import { useUrlSource } from '@/lib/url-params';
 import { useIdentity } from '@/lib/identity';
@@ -647,7 +648,8 @@ function AccessSurface({ roleScope, tenantId, requestedScope }: {
     accessReadQueryOptions,
   );
   const assignments = (assignmentsQuery.data?.rows ?? []).filter((row) =>
-    roleScope.valid && row.organization_id === tenantId && (row.scope_node_id ?? null) === (roleScope.nodeId ?? null),
+    roleScope.valid && row.organization_id === tenantId && (!!row.revoked_at || inRoleWindow(row)) &&
+    (row.scope_node_id ?? null) === (roleScope.nodeId ?? null),
   );
   const templatesQuery = useResourceList<RbacRoleTemplateRow>(
     'rbac_role_templates',
@@ -1291,7 +1293,7 @@ function AccessSurface({ roleScope, tenantId, requestedScope }: {
               if (!selectedUser || !selectedRole || selectedRole.organization_id !== tenantId ||
                 selectedUser.organization_id !== tenantId) return;
               const occupied = assignmentsQuery.data?.rows.some((row) => row.user_id === userId &&
-                row.role_id === roleId && !row.revoked_at &&
+                row.role_id === roleId && !row.revoked_at && inRoleWindow(row) &&
                 (row.scope_node_id ?? null) !== (roleScope.nodeId ?? null));
               if (occupied) return pushToast(t('platformUsers.rolesTab.scopeConflict'), 'danger');
               grantRole.mutate(
@@ -1327,7 +1329,7 @@ function AccessSurface({ roleScope, tenantId, requestedScope }: {
   };
 
   const openRevokeAssignment = (assignment: RbacUserRoleAssignmentRow) => {
-    if (!assignments.includes(assignment) || assignment.revoked_at) return;
+    if (!assignments.includes(assignment) || assignment.revoked_at || !inRoleWindow(assignment)) return;
     let reason = '';
     modal.open({
       title: fill(t('platformAccess.accessModule.revokeRole'), {

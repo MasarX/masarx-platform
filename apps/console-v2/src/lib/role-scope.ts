@@ -20,3 +20,10 @@ export function validRoleAssignments(rows: unknown): rows is ActiveRoleAssignmen
     )
   );
 }
+
+export function inRoleWindow(row: Record<string, unknown>, now = Date.now()) {
+  return (
+    (row.effective_from == null || Date.parse(String(row.effective_from)) <= now) &&
+    (row.effective_to == null || Date.parse(String(row.effective_to)) > now)
+  );
+}
