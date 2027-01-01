@@ -301,6 +301,11 @@ const auditEvent = (seq, minutes, action, resource, more = {}) => ({
   resource_id: resource[1],
   resource_label: resource[2] ?? null,
   reason: null,
+  on_behalf_of_user_id: null,
+  on_behalf_of_name: null,
+  support_session_id: null,
+  authorization_mode: 'direct',
+  allow_changes: false,
   changes: null,
   metadata: {},
   correlation_id: `cor_audit_${seq}`,
@@ -308,8 +313,24 @@ const auditEvent = (seq, minutes, action, resource, more = {}) => ({
   hash: seq.toString(16).padStart(64, '0'),
   ...more,
 });
-const automatic = { actor_type: 'system', actor_user_id: null, actor_name: null, source_app: null };
+const automatic = { actor_type: 'system', authorization_mode: 'system', actor_user_id: null, actor_name: null, source_app: null };
 export const audit_events = [
+  auditEvent(1017, 1, 'tenant_support_sessions.read', ['tenant_support_sessions', 'org_rashed']),
+  auditEvent(1016, 2, 'tenant_support_sessions.ended', ['tenant_support_sessions', 'ses_support_1'], {
+    actor_user_id: 'usr_tenant_admin', actor_name: 'Lina Omar',
+  }),
+  auditEvent(1015, 3, 'tenant_support_sessions.started', ['tenant_support_sessions', 'ses_support_1', 'Support visit'], {
+    actor_type: 'platform', actor_user_id: 'usr_support_1', actor_name: 'Maha Al-Qahtani',
+    on_behalf_of_user_id: 'usr_admin_rashed', on_behalf_of_name: 'Rashed Al-Otaibi',
+    support_session_id: 'ses_support_1', authorization_mode: 'support_session', allow_changes: true,
+    reason: 'Investigate delivery exception',
+  }),
+  auditEvent(1014, 4, 'tenant_support_sessions.expired', ['tenant_support_sessions', 'ses_support_2'], automatic),
+  auditEvent(1013, 5, 'organization_lifecycle.read', ['organization_lifecycle', 'org_rashed'], {
+    actor_type: 'platform', actor_user_id: 'usr_support_1', actor_name: 'Maha Al-Qahtani',
+    on_behalf_of_user_id: 'usr_admin_rashed', on_behalf_of_name: 'Rashed Al-Otaibi',
+    support_session_id: 'ses_support_2', authorization_mode: 'support_session',
+  }),
   auditEvent(1012, 6, 'settings.setting_updated', ['setting', 'set_dispatch', 'dispatch_policy'], { changes: { version: { from: 3, to: 4 } }, reason: 'Longer evening shift' }),
   auditEvent(1011, 21, 'access.user_role_created', ['user_role', 'urr_301', 'Dispatcher'], { changes: { user_id: { from: null, to: 'usr_disp_2' }, role_id: { from: null, to: 'role_dispatcher' } } }),
   auditEvent(1010, 34, 'audit.log_exported', ['audit_log', null], { metadata: { rows: 214 } }),
@@ -319,7 +340,7 @@ export const audit_events = [
   auditEvent(1006, 420, 'customers.client_updated', ['client', 'cli_example', 'Example Parcel'], { source_app: 'portal', changes: { sla_tier: { from: 'standard', to: 'priority' }, billing_settings: { hidden: true } } }),
   auditEvent(1005, 900, 'settings.feature_flag_updated', ['feature_flag', 'flag_routes', 'route_preview'], { actor_type: 'platform', actor_user_id: null, actor_name: null, source_app: null, changes: { rollout_percentage: { from: 10, to: 50 } } }),
   auditEvent(1004, 1500, 'fleet.driver_created', ['driver', 'drv_118', 'DRV-118'], { changes: { status: { from: null, to: 'active' } } }),
-  auditEvent(1003, 2900, 'operations.shipment_updated', ['shipment', 'shp_9381301', 'MSX9381301'], { actor_type: 'service', actor_user_id: null, actor_name: null, source_app: null, changes: { status: { from: 'created', to: 'canceled' } } }),
+  auditEvent(1003, 2900, 'operations.shipment_updated', ['shipment', 'shp_9381301', 'MSX9381301'], { actor_type: 'service', authorization_mode: 'service', actor_user_id: null, actor_name: null, source_app: null, changes: { status: { from: 'created', to: 'canceled' } } }),
   auditEvent(1002, 5200, 'access.user_updated', ['user', 'usr_disp_2'], { changes: { status: { from: 'active', to: 'suspended' }, email: { hidden: true } } }),
   auditEvent(1001, 20000, 'organization.branch_created', ['branch', 'br_north', 'Riyadh North'], { changes: { name: { from: null, to: 'Riyadh North' }, is_active: { from: null, to: true } } }),
 ];

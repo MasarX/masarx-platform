@@ -20,6 +20,11 @@ const event = (more: Partial<AuditEvent>): AuditEvent => ({
   actor_type: 'user',
   actor_user_id: 'usr_1',
   actor_name: 'Example Person',
+  on_behalf_of_user_id: null,
+  on_behalf_of_name: null,
+  support_session_id: null,
+  authorization_mode: 'direct',
+  allow_changes: false,
   source_app: 'portal',
   resource_type: 'client',
   resource_id: 'cli_1',
@@ -46,23 +51,45 @@ describe('audit entries', () => {
     ]);
   });
 
+  it('exports the actor and represented user separately from the affected record', () => {
+    const csv = auditCsv([
+      event({
+        actor_type: 'platform',
+        actor_user_id: 'agent',
+        actor_name: 'Agent',
+        resource_id: 'affected',
+        on_behalf_of_user_id: 'member',
+        on_behalf_of_name: '=Member',
+        authorization_mode: 'support_session',
+        support_session_id: 'visit',
+      }),
+    ]);
+    const [header, row] = csv.split('\r\n');
+    expect(header).toMatch(
+      /on_behalf_of_user_id,on_behalf_of_name,support_session_id,authorization_mode,allow_changes$/,
+    );
+    expect(row).toContain('"agent","Agent"');
+    expect(row).toContain('"affected"');
+    expect(row).toMatch(/"member","'=Member","visit","support_session","false"$/);
+  });
+
   it('exports text a spreadsheet will not run, with the entry number and seal', () => {
     const csv = auditCsv([event({ resource_label: '=HYPERLINK("x")', reason: 'one, two' })]);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(csv).toContain('"one, two"');
-    expect(csv.split('\r\n')[1]).toMatch(/"7","ab12"$/);
+    expect(csv.split('\r\n')[1]).toMatch(/"7","ab12","","","","direct","false"$/);
   });
 });
 
 describe('AuditActivity', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
-  const open = (locale: 'en' | 'ar' = 'en', address = '/') => {
+  const open = (locale: 'en' | 'ar' = 'en', address = '/', capabilities = ['all']) => {
     const router = createRouter({
       routeTree: createRootRoute({ component: AuditModule }),
       history: createMemoryHistory({ initialEntries: [address] }),
     });
-    renderWithProviders(<RouterProvider router={router as never} />, { locale, capabilities: ['all'] });
+    renderWithProviders(<RouterProvider router={router as never} />, { locale, capabilities });
     return router;
   };
   /** A cell's text; the filter lists hold the same words. */
@@ -76,6 +103,125 @@ describe('AuditActivity', () => {
     expect(within(row).getByText('Refused')).toBeInTheDocument();
     // MasarX staff appear to an organization without a name.
     expect(screen.getByText('MasarX support')).toBeInTheDocument();
+  });
+
+  it('keeps the support agent and represented tenant identity visible', async () => {
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByText('Support visit'));
+    const entry = await screen.findByTestId('audit-entry');
+    expect(within(entry).getByText('Maha Al-Qahtani')).toBeInTheDocument();
+    expect(within(entry).getByText('Rashed Al-Otaibi')).toBeInTheDocument();
+    expect(within(entry).getByText('Support session', { selector: 'bdi' })).toBeInTheDocument();
+    expect(within(entry).getByText('Changes allowed')).toBeInTheDocument();
+  });
+
+  it('keeps both server-provided identities when display names are unavailable', async () => {
+    vi.spyOn(insights, 'listAuditEvents').mockResolvedValue({
+      rows: [
+        event({
+          actor_type: 'platform',
+          actor_user_id: 'agent-id',
+          actor_name: null,
+          authorization_mode: 'support_session',
+          support_session_id: 'visit-id',
+          on_behalf_of_user_id: 'member-id',
+        }),
+      ],
+      next_cursor: null,
+    });
+    const user = userEvent.setup();
+    open('en', '/', ['audit_log.read']);
+    await user.click(await screen.findByText('Example Parcel'));
+    const entry = within(await screen.findByTestId('audit-entry'));
+    expect(entry.getByText('Who').parentElement).toHaveTextContent('agent-id');
+    expect(entry.getByText('On behalf of').parentElement).toHaveTextContent('member-id');
+    expect(entry.getByText('Authorizing support session').parentElement).toHaveTextContent('visit-id');
+  });
+
+  it('shows the agent and represented user for a read-only visit in Arabic', async () => {
+    const user = userEvent.setup();
+    open('ar', '/', ['audit_log.read']);
+    expect(await screen.findByText('عرض سجل وصول الدعم')).toBeInTheDocument();
+    await user.click(screen.getByText('عرض دورة حياة المستأجر'));
+    const entry = await screen.findByTestId('audit-entry');
+    expect(document.documentElement.dir).toBe('rtl');
+    for (const label of [
+      'Maha Al-Qahtani',
+      'Rashed Al-Otaibi',
+      'جلسة دعم',
+      'للقراءة فقط',
+      'ses_support_2',
+      'دورة حياة المستأجر',
+    ]) {
+      expect(within(entry).getByText(label, { selector: 'bdi' })).toBeInTheDocument();
+    }
+    expect(findUntranslated(entry)).toEqual([]);
+  });
+
+  it.each([
+    ['Support access ended', 'Lina Omar', 'Direct access', 'ses_support_1'],
+    ['Support access expired', 'Automatic', 'Automatic', 'ses_support_2'],
+  ])('separates the actor from the affected visit for %s', async (action, who, authority, visit) => {
+    const user = userEvent.setup();
+    open('en', '/', ['audit_log.read']);
+    await user.click(await screen.findByText(action));
+    const entry = within(await screen.findByTestId('audit-entry'));
+    expect(entry.getByText('Who').parentElement).toHaveTextContent(who);
+    expect(entry.getByText('Authorization').parentElement).toHaveTextContent(authority);
+    expect(entry.getByText('Affected support session').parentElement).toHaveTextContent(visit);
+    expect(entry.queryByText('On behalf of')).toBeNull();
+    expect(entry.queryByText('Authorizing support session')).toBeNull();
+    expect(entry.queryByText('Change access')).toBeNull();
+    expect(entry.queryByText('Maha Al-Qahtani')).toBeNull();
+  });
+
+  it('filters support activity by authorization and represented user on the server', async () => {
+    const list = vi.spyOn(insights, 'listAuditEvents');
+    const user = userEvent.setup();
+    const router = open();
+    await screen.findByText('Support access ended');
+    await user.click(screen.getByRole('button', { name: 'Filters' }));
+    await screen.findByRole('option', { name: 'Support session' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Authorization' }), 'support_session');
+    await waitFor(() =>
+      expect(list.mock.lastCall?.[0]).toMatchObject({ authorization_mode: 'support_session' }),
+    );
+    await waitFor(() => expect(cell('Support access ended')).toBeNull());
+    // Updating the address must not request a second page with a different time boundary.
+    expect(
+      list.mock.calls.filter(([filters]) => filters.authorization_mode === 'support_session'),
+    ).toHaveLength(1);
+    expect(cell('Tenant lifecycle viewed')).toBeInTheDocument();
+    expect(cell('Support access history viewed')).toBeNull();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'On behalf of' }), 'usr_admin_rashed');
+    await waitFor(() =>
+      expect(list.mock.lastCall?.[0]).toMatchObject({
+        authorization_mode: 'support_session',
+        on_behalf_of_user_id: 'usr_admin_rashed',
+      }),
+    );
+    expect(router.state.location.search).toEqual({
+      authorization: 'support_session',
+      represented: 'usr_admin_rashed',
+    });
+    await user.click(screen.getByRole('button', { name: 'Remove filter: Authorization: Support session' }));
+    await waitFor(() =>
+      expect(list.mock.lastCall?.[0]).toEqual({
+        from: expect.any(String),
+        on_behalf_of_user_id: 'usr_admin_rashed',
+      }),
+    );
+    expect(cell('Support access started')).toBeInTheDocument();
+    expect(cell('Role changed')).toBeNull();
+  });
+
+  it('opens a represented-user link without matching direct actions by the same person', async () => {
+    open('en', '/?represented=usr_admin_rashed', ['audit_log.read']);
+    await screen.findByText('Tenant lifecycle viewed');
+    expect(cell('Support access started')).toBeInTheDocument();
+    expect(cell('Support access history viewed')).toBeNull();
+    expect(cell('Support access ended')).toBeNull();
   });
 
   it('filters and searches on the server', async () => {

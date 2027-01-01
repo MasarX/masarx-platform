@@ -27,14 +27,33 @@ export function AuditEntry({
   const { t, fmtDateTime, fmtNumber } = useI18n();
   const text = (key: string) => t(`insightsAudit.entry.${key}`);
   const changes = auditFieldChanges(event);
+  const record = words.record(event);
+  const viaSupport = event.authorization_mode === 'support_session';
+  // Session lifecycle events target a visit. A history read targets the organization.
+  const affectsVisit =
+    event.resource_type === 'tenant_support_sessions' && event.resource_id !== event.organization_id;
   const facts: Array<[string, string | null]> = [
     ['when', fmtDateTime(event.created_at)],
     ['who', words.actor(event)],
+    ['onBehalfOf', viaSupport ? event.on_behalf_of_name || event.on_behalf_of_user_id : null],
+    [
+      'authorization',
+      event.authorization_mode ? t(`insightsAudit.authorization.${event.authorization_mode}`) : null,
+    ],
+    [
+      'allowChanges',
+      viaSupport
+        ? event.allow_changes
+          ? t('insightsAudit.activity.allowed')
+          : t('insightsAudit.activity.readOnly')
+        : null,
+    ],
+    ['supportSession', viaSupport ? event.support_session_id : null],
     ['app', words.app(event) || null],
     ['area', words.area(event.category)],
     ['organization', showOrganization ? event.organization_id : null],
-    ['record', words.record(event) || null],
-    ['recordId', event.resource_id],
+    ['record', record === event.resource_id ? null : record],
+    [affectsVisit ? 'affectedSession' : 'recordId', event.resource_id],
     ['result', words.outcome(event)],
     ['reason', event.reason],
     ['reference', event.correlation_id],
