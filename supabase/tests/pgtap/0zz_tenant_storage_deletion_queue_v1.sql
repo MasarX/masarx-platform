@@ -23,13 +23,12 @@ SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_guard
 SELECT is((SELECT active FROM cron.job WHERE jobname = 'tenant_erasure_tick'),false,'erasure scheduler ships disabled');
 SELECT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1())
   AND NOT EXISTS (SELECT FROM public.tenant_erasure_worker_v1), 'disabled worker cannot claim or report ready');
+\ir ../helpers/tenant_storage_fixture.psql
+SELECT throws_ok('SELECT api.tenant_storage_claim_deletions_v1(501)',
+  '22023','invalid_storage_limit','oversize claim rejected');
 SELECT throws_ok('SELECT public.tenant_storage_orphan_scan_v1(gen_random_uuid(),NULL)',
   '22023','invalid_storage_scan','unbounded scan rejected');
 
-\ir ../helpers/tenant_storage_fixture.psql
-\ir ../helpers/tenant_erasure_fixture.psql
-SELECT throws_ok('SELECT api.tenant_storage_claim_deletions_v1(501)',
-  '22023','invalid_storage_limit','oversize claim rejected');
 -- Exercise the exact Storage trigger on synthetic rows, without changing
 -- Storage metadata or disabling Storage's own direct-delete protection.
 SELECT ok(EXISTS (SELECT FROM pg_trigger WHERE tgrelid = 'storage.objects'::regclass
