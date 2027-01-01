@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
-SELECT plan(101);
+SELECT plan(104);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'signed manifests exist');
 SELECT is((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -95,15 +95,20 @@ INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name
   SELECT ingress, 'public', 'webhook_inbox', 'INSERT', '{"headers":{"authorization":"synthetic"}}' FROM fx;
 ALTER TABLE public.audit_table_changes ENABLE TRIGGER a00_ingress_persistence_redaction;
 SELECT ok((SELECT pg_temp.intact(ingress) FROM fx), 'an append does not invalidate the prior signed prefix');
+SET LOCAL ROLE service_role;
+SET LOCAL application_name = 'audit.raw.sanitize';
+SELECT throws_ok('UPDATE public.audit_table_changes SET row_new = row_new WHERE organization_id = (SELECT ingress FROM fx) AND seq = 2',
+  '42501', NULL, 'a forged label cannot authorize the ingress trigger to sanitize a raw row');
+RESET ROLE;
+SET LOCAL application_name = 'audit.test';
 SELECT is(public.backfill_ingress_persisted_redaction_v1(1) #>> '{updated,audit_table_changes}', '1',
   'authorized bounded ingress repair still runs');
+SELECT is(current_setting('application_name'), 'audit.test', 'ingress repair restores the caller label');
 SELECT ok((SELECT pg_temp.intact(ingress) AND redaction_signature IS NOT NULL
   AND row_new #>> '{headers,authorization}' IS NULL FROM public.audit_table_changes a JOIN fx
   ON a.organization_id = ingress WHERE seq = 2), 'repaired rows verify with signed evidence');
 
-SELECT pg_temp.add_raw(expired, '1900-01-03') FROM fx;
-SELECT pg_temp.add_raw(expired, '1900-01-04') FROM fx;
-SELECT pg_temp.add_raw(expired, '1900-01-05') FROM fx;
+SELECT pg_temp.add_raw(expired, d) FROM fx, generate_series('1900-01-03'::timestamptz, '1900-01-05', '1 day') d;
 SELECT ok((SELECT count(*) = 3 AND min(seq) = 1 AND max(seq) = 3 AND count(hash) = 3
   FROM public.audit_table_changes JOIN fx ON organization_id = expired), 'all three expired rows are chained');
 SELECT is((SELECT a.previous_hash FROM public.audit_table_changes a JOIN fx ON organization_id = expired WHERE seq = 2),
@@ -185,7 +190,7 @@ SELECT public.enforce_service_only_rls_v1('public.audit_integrity_future'::regcl
 SELECT throws_ok('TRUNCATE public.audit_integrity_future', '42501', NULL,
   'new leaves inherit protection through the partition maintenance helper');
 SET LOCAL ROLE service_role;
-SET LOCAL app.audit_raw_operation = 'erase';
+SET LOCAL application_name = 'audit.raw.erase';
 SELECT throws_ok('UPDATE public.audit_table_changes SET row_new = NULL WHERE organization_id = (SELECT expired FROM fx)',
   '42501', NULL, 'a spoofed maintenance setting cannot authorize erasure');
 SELECT throws_ok('DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT expired FROM fx) AND seq = 2',
@@ -193,7 +198,7 @@ SELECT throws_ok('DELETE FROM public.audit_table_changes WHERE organization_id =
 SELECT throws_ok('DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT expired FROM fx) AND seq = 1',
   '42501', NULL, 'even the first row must go through atomic prefix purge');
 RESET ROLE;
-RESET app.audit_raw_operation;
+SET LOCAL application_name = 'audit.test';
 SELECT is((SELECT count(*) FROM public.audit_table_changes JOIN fx ON organization_id = expired),
   3::bigint, 'denied direct writes leave all rows in place');
 
@@ -309,8 +314,7 @@ SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 0::bigint,
 SELECT ok((SELECT pg_temp.intact(expired) FROM fx), 'the new suffix continues from the purged hash');
 
 -- Exercise the real eraser, including an old prefix followed by new operational rows.
-SELECT pg_temp.add_raw(erased, '1900-01-07') FROM fx;
-SELECT pg_temp.add_raw(erased, '1900-01-08') FROM fx;
+SELECT pg_temp.add_raw(erased, d) FROM fx, generate_series('1900-01-07'::timestamptz, '1900-01-08', '1 day') d;
 SELECT set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
 INSERT INTO public.organizations (id, name, slug)
   SELECT id, 'Audit fixture', 'raw-' || id FROM fx, unnest(ARRAY[org, other, erased]) id;
@@ -324,6 +328,7 @@ BEGIN
     EXIT WHEN public.tenant_erase_batch_v1((SELECT erased FROM fx), 20);
   END LOOP;
 END $erase$;
+SELECT is(current_setting('application_name'), 'audit.test', 'tenant erasure restores the caller label');
 SELECT ok((SELECT count(DISTINCT redaction_signature) = 2 AND bool_and(row_new IS NULL)
   FROM public.audit_table_changes JOIN fx ON organization_id = erased WHERE seq IN (1, 2)),
   'tenant erasure signs each cleared row separately');

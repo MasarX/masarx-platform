@@ -4,10 +4,8 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
 ALTER TABLE public.audit_table_changes
-  ADD COLUMN seq BIGINT,
-  ADD COLUMN previous_hash TEXT,
-  ADD COLUMN hash TEXT,
-  ADD COLUMN redaction_signature TEXT;
+  ADD COLUMN seq BIGINT, ADD COLUMN previous_hash TEXT,
+  ADD COLUMN hash TEXT, ADD COLUMN redaction_signature TEXT;
 CREATE INDEX audit_table_changes_org_seq ON public.audit_table_changes (organization_id, seq);
 
 ALTER TABLE public.audit_trail_heads
@@ -15,16 +13,14 @@ ALTER TABLE public.audit_trail_heads
   ADD COLUMN table_changes_last_seq BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN table_changes_last_hash TEXT NOT NULL DEFAULT '',
   ADD COLUMN table_changes_merkle_root TEXT NOT NULL DEFAULT '',
-  ADD COLUMN table_changes_last_sealed_at TIMESTAMPTZ,
-  ADD COLUMN table_changes_manifest_id UUID,
+  ADD COLUMN table_changes_last_sealed_at TIMESTAMPTZ, ADD COLUMN table_changes_manifest_id UUID,
   ADD COLUMN table_changes_purged_through_seq BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN table_changes_purged_hash TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE public.audit_seal_manifests (
   id UUID PRIMARY KEY,
   organization_id UUID NOT NULL,
-  sealed_seq BIGINT NOT NULL,
-  purged_through_seq BIGINT NOT NULL,
+  sealed_seq BIGINT NOT NULL, purged_through_seq BIGINT NOT NULL,
   head_snapshot JSONB NOT NULL,
   signature TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
@@ -101,13 +97,14 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.audit_table_change_chain_v1() FROM PUBLIC, anon, authenticated, service_role;
 
--- The tenant eraser already sets its own mode. Both paths also require owner privileges.
-ALTER FUNCTION public.backfill_ingress_persisted_redaction_v1(INTEGER) SET app.audit_raw_operation TO 'sanitize';
+-- Function SET restores the caller's label. Labels select a shape, never confer owner privileges.
+ALTER FUNCTION public.backfill_ingress_persisted_redaction_v1(INTEGER) SET application_name TO 'audit.raw.sanitize';
+ALTER FUNCTION public.tenant_erase_batch_v1(UUID, INTEGER) SET application_name TO 'audit.raw.erase';
 
 CREATE FUNCTION public.audit_table_changes_guard_v1() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp SET timezone TO 'UTC' AS $$
 DECLARE
-  v_mode TEXT := current_setting('app.audit_raw_operation', true);
+  v_mode TEXT := current_setting('application_name');
   v_key BYTEA;
   v_mutable TEXT[] := ARRAY['row_old', 'row_new', 'request_context'];
 BEGIN
@@ -121,9 +118,9 @@ BEGIN
     RETURN OLD;
   END IF;
   IF TG_OP = 'UPDATE' AND to_jsonb(NEW) - v_mutable = to_jsonb(OLD) - v_mutable AND (
-      (v_mode = 'erase' AND NEW.row_old IS NULL AND NEW.row_new IS NULL
+      (v_mode = 'audit.raw.erase' AND NEW.row_old IS NULL AND NEW.row_new IS NULL
         AND NEW.request_context IS NOT DISTINCT FROM OLD.request_context)
-      OR (v_mode = 'sanitize'
+      OR (v_mode = 'audit.raw.sanitize'
         AND NEW.row_old IS NOT DISTINCT FROM public.redact_ingress_audit_row_v1(OLD.table_name, OLD.row_old)
         AND NEW.row_new IS NOT DISTINCT FROM public.redact_ingress_audit_row_v1(OLD.table_name, OLD.row_new)
         AND NEW.request_context IS NOT DISTINCT FROM public.redact_ingress_persisted_json_v1(OLD.request_context))
@@ -182,10 +179,8 @@ DECLARE
   h public.audit_trail_heads;
   m public.audit_seal_manifests;
   v_key BYTEA := public.audit_seal_key_v1();
-  v_checked BIGINT;
-  v_problem BIGINT;
-  v_last TEXT;
-  v_sealed_hash TEXT;
+  v_checked BIGINT; v_problem BIGINT;
+  v_last TEXT; v_sealed_hash TEXT;
   v_event_invalid BOOLEAN;
   v_sealed public.audit_trail_heads;
 BEGIN

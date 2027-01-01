@@ -105,6 +105,7 @@ test('raw audit activation is additive and leaves event sealing independent of t
   expect(sqlRisk(retention)).toBe('');
   expect(chain).toContain("FROM vault.decrypted_secrets WHERE name = 'audit_seal_signing_key'");
   expect(chain + retention).not.toContain('app.audit_seal_signing_key');
+  expect(chain + retention).not.toMatch(/\bSET\s+app\./i);
   expect(chain + retention).not.toContain('FUNCTION public.seal_audit_events_v1');
   expect(retention).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
   expect(retention).toMatch(/CREATE TRIGGER audit_table_changes_guard BEFORE UPDATE OR DELETE[\s\S]*DROP TRIGGER audit_raw_delete_paused ON public\.audit_table_changes;\s+DROP FUNCTION public\.audit_raw_delete_paused_v1\(\);/);
