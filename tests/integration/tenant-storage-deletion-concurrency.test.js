@@ -14,7 +14,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
   const hold = randomUUID();
   const heldKey = org + '/held';
   const objectId = randomUUID();
-  let hasRetention = false;
+  let hasPreflight = false;
   const original = randomUUID();
   const replacement = randomUUID();
   const authorize = token => worker.query(
@@ -31,6 +31,11 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
   try {
     await worker.connect();
     await worker.query("SET lock_timeout = '200ms'");
+    // Start with a source outside the first page. Roll the synthetic object
+    // and bucket back together, without deleting any Storage metadata.
+    await worker.query('BEGIN');
+    await worker.query('INSERT INTO storage.buckets(id,name) VALUES ($1,$1)', [org]);
+    await worker.query('INSERT INTO storage.objects(bucket_id,name) VALUES ($1,$2)', [org, key]);
     await writer.query('BEGIN');
     await writer.query("SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1'");
     await writer.query("INSERT INTO public.organizations(id,name,slug) VALUES ($1,'Storage race',$2)", [org, 'race-' + org]);
@@ -43,16 +48,24 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     // A first registration racing the very first enqueue must see the
     // reservation after the closed tenant row is released.
     await writer.query('BEGIN');
+    hasPreflight = (await writer.query(
+      `SELECT to_regclass('public.retention_legal_holds') IS NOT NULL
+        AND to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NOT NULL
+        AND to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NOT NULL AS present`,
+    )).rows[0].present;
     await writer.query('SELECT public.tenant_storage_enqueue_v1($1)', [org]);
+    await expect(worker.query('UPDATE storage.objects SET name=$1 WHERE bucket_id=$2 AND name=$3',
+      [randomUUID() + '/escaped', org, key])).rejects.toMatchObject({ code: '55P03' });
+    await worker.query('ROLLBACK');
     await expect(register()).rejects.toMatchObject({ code: '55P03' });
     await writer.query('COMMIT');
     await expect(register()).rejects.toMatchObject({ code: '42501', message: 'storage_path_reserved_for_erasure' });
 
     // Simulate the authorized handoff in a second session, without deleting
-    // any Storage metadata. OPS-01 may be absent on the isolated stack.
-    hasRetention = (await writer.query(
-      "SELECT to_regclass('public.retention_legal_holds') IS NOT NULL AS present",
-    )).rows[0].present;
+    // any Storage metadata. Emulate a completed scan before an outage.
+    if (!hasPreflight) await writer.query(
+      'UPDATE public.tenant_storage_requests_v1 SET scan_complete=true WHERE organization_id=$1', [org],
+    );
     await writer.query(
       `INSERT INTO public.tenant_storage_deletion_ledger_v1
         (organization_id,bucket_id,object_name,object_id,status,attempts,lease_token,lease_until,next_attempt_at,delete_authorized_at)
@@ -73,7 +86,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
       [JSON.stringify({ 'x-tenant-storage-lease': hold })],
     );
     const attempt = () => worker.query('DELETE FROM pg_temp.deletion_probe');
-    if (!hasRetention) {
+    if (!hasPreflight) {
       await expect(attempt()).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
     } else {
       await writer.query("SET lock_timeout = '200ms'");
@@ -136,7 +149,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     try {
       await worker.query('ROLLBACK');
       await writer.query('ROLLBACK');
-      if (hasRetention) await writer.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);
+      if (hasPreflight) await writer.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);
       await writer.query('DELETE FROM public.tenant_storage_deletion_ledger_v1 WHERE organization_id=$1', [org]);
       await writer.query('DELETE FROM public.tenant_storage_requests_v1 WHERE organization_id=$1', [org]);
       await writer.query('DELETE FROM public.organizations WHERE id=$1', [org]);
