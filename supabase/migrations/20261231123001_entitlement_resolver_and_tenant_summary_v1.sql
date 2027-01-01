@@ -12,26 +12,31 @@ ON CONFLICT (name) DO NOTHING;
 
 CREATE FUNCTION public.ui_entitlement_state_v1(p_summary jsonb, p_billing_status text)
 RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $function$
+  -- An excluded feature denies just that feature. Only a usage overage
+  -- can limit other operations, even when the policy enforces both.
+  WITH checks AS (
+    SELECT item, item->>'kind' IN ('gauge', 'meter') AND item->'within_plan' = 'false'::jsonb AS over_quota
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_summary->'usage') = 'array'
+      THEN p_summary->'usage' ELSE '[]'::jsonb END) item
+  )
   SELECT CASE
-    WHEN jsonb_typeof(p_summary->'usage') IS DISTINCT FROM 'array'
-      OR jsonb_typeof(p_summary #> '{subscription,status}') IS DISTINCT FROM 'string'
+    WHEN jsonb_typeof(p_summary #> '{subscription,status}') IS DISTINCT FROM 'string'
       OR lower(trim(p_summary #>> '{subscription,status}')) NOT IN ('active', 'trialing', 'past_due', 'suspended')
       OR coalesce(lower(trim(p_billing_status)), '') NOT IN ('active', 'trial', 'suspended') THEN 'unknown'
-    -- Only expand arrays after checking their shape. Missing keys produce SQL NULL.
-    WHEN p_summary->'usage' = '[]'::jsonb OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements(p_summary->'usage') item
-      WHERE jsonb_typeof(item->'within_plan') IS DISTINCT FROM 'boolean'
-         OR jsonb_typeof(item->'enforced') IS DISTINCT FROM 'boolean'
+    WHEN count(*) = 0 OR bool_or(
+      coalesce(item->>'kind', '') NOT IN ('gauge', 'meter', 'feature')
+      OR jsonb_typeof(item->'within_plan') IS DISTINCT FROM 'boolean'
+      OR jsonb_typeof(item->'enforced') IS DISTINCT FROM 'boolean'
     ) THEN 'unknown'
     WHEN lower(trim(p_billing_status)) = 'suspended'
       OR lower(trim(p_summary #>> '{subscription,status}')) = 'suspended' THEN 'suspended'
     WHEN lower(trim(p_summary #>> '{subscription,status}')) = 'past_due' THEN 'past_due'
-    WHEN p_summary->'usage' @> '[{"within_plan":false,"enforced":true}]' THEN 'hard_limit'
+    WHEN bool_or(over_quota AND item->'enforced' = 'true'::jsonb) THEN 'hard_limit'
     WHEN lower(trim(p_billing_status)) = 'trial'
       OR lower(trim(p_summary #>> '{subscription,status}')) = 'trialing' THEN 'trial'
-    WHEN p_summary->'usage' @> '[{"within_plan":false}]' THEN 'soft_limit'
+    WHEN bool_or(over_quota) THEN 'soft_limit'
     ELSE 'healthy'
-  END;
+  END FROM checks;
 $function$;
 REVOKE ALL ON FUNCTION public.ui_entitlement_state_v1(jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
 
@@ -77,8 +82,19 @@ BEGIN
         item @> '{"reason":"no_subscription","allowed":true,"within_plan":true,"enforced":false,"plan_version_id":null,"limit":null}'
       ELSE
         item->>'plan_version_id' = v_plan::text
-        AND jsonb_typeof(item->'reason') = 'string'
-        AND btrim(item->>'reason') NOT IN ('', 'no_subscription')
+        AND CASE
+          WHEN v_status = 'suspended' THEN
+            item @> '{"reason":"subscription_suspended","within_plan":false,"limit":null}'
+          WHEN e.kind = 'feature' THEN
+            item->'limit' = 'null'::jsonb AND item->'used' = 'null'::jsonb
+            AND item->>'reason' = CASE WHEN item->'within_plan' = 'true'::jsonb THEN 'included' ELSE 'not_in_plan' END
+          WHEN item->'limit' = 'null'::jsonb THEN
+            item @> '{"reason":"unlimited","within_plan":true}'
+          ELSE
+            jsonb_typeof(item->'used') = 'number'
+            AND item->'within_plan' = to_jsonb(item->'used' <= item->'limit')
+            AND item->>'reason' = CASE WHEN item->'within_plan' = 'true'::jsonb THEN 'within_limit' ELSE 'limit_reached' END
+        END
         AND item->'allowed' = to_jsonb(item->'within_plan' = 'true'::jsonb OR item->'enforced' = 'false'::jsonb)
       END
     ) IS TRUE)
@@ -120,16 +136,11 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002'; END IF;
   v_summary := public.saas_organization_plan_summary_v1(v_org);
   v_state := public.resolve_tenant_entitlement_state_v1(v_org, v_summary, v_billing);
+  -- Plan names, dates and usage belong to the capability-checked billing APIs.
   RETURN jsonb_build_object(
     'organization_id', v_org,
     'state', v_state,
-    'recovery_href', '/portal/billing',
-    'subscription_status', v_summary #>> '{subscription,status}',
-    'plan_key', v_summary #>> '{subscription,plan,plan_key}',
-    'plan_name_en', v_summary #>> '{subscription,plan,name_en}',
-    'plan_name_ar', v_summary #>> '{subscription,plan,name_ar}',
-    'current_period_end', v_summary #>> '{subscription,current_period_end}',
-    'usage', coalesce(v_summary->'usage', '[]'::jsonb));
+    'recovery_href', '/portal/billing');
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.ui_entitlement_summary_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;

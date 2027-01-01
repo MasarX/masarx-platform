@@ -983,7 +983,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_execute_zone_override_request_v1(text,text,text[],text,integer,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_export_audit_events_v1(jsonb,uuid)', '{authenticated}', 'audit trail reader; audit_reader_org_v1 checks audit_log.read and the organization', 'postgres'),
   ('public.ui_filter_distinct_values_v1(text,text,text,integer)', '{authenticated}', 'audit-static: caller checks and resource allow-list; owner is subject to RLS', 'ui_rpc_executor'),
-  ('public.ui_entitlement_summary_v1(uuid)', '{authenticated}', 'tenant scope checked before reading plan and usage, platform access checked separately', 'postgres'),
+  ('public.ui_entitlement_summary_v1(uuid)', '{authenticated}', 'operational state only, tenant scope checked and platform access checked separately', 'postgres'),
   ('public.ui_filter_operators_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_freeze_route_plan_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_get_driver_kyc_file_v1(uuid)', '{authenticated}', 'needs fleet.write in the caller tenant', 'postgres'),

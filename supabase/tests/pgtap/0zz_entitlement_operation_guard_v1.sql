@@ -5,42 +5,42 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT no_plan();
 
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":true,"enforced":false}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'active'),
   'healthy',
   'active tenants remain writable'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":true,"enforced":false}]}', 'trial'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'trial'),
   'trial',
   'trial tenants retain operational writes'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":false,"enforced":false}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":false,"enforced":false}]}', 'active'),
   'soft_limit',
   'soft limits warn without blocking operational writes'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":false,"enforced":true}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":false,"enforced":true}]}', 'active'),
   'hard_limit',
   'enforced limits resolve to a read-only state'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"past_due"},"usage":[{"within_plan":true,"enforced":false}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"past_due"},"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'active'),
   'past_due',
   'past-due billing resolves to a read-only state'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":true,"enforced":false}]}', 'suspended'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'suspended'),
   'suspended',
   'suspended billing resolves to a read-only state'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"canceled"},"usage":[{"within_plan":true,"enforced":false}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"canceled"},"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'active'),
   'unknown',
   'unknown subscription states fail closed'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":null,"usage":[{"within_plan":true,"enforced":false}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":null,"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'active'),
   'unknown',
   'missing subscription state fails closed'
 );
@@ -50,7 +50,7 @@ SELECT is(
   'missing entitlement summary and billing state fail closed'
 );
 SELECT is(
-  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":true}]}', 'active'),
+  public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":true}]}', 'active'),
   'unknown',
   'malformed usage rows fail closed'
 );
@@ -62,19 +62,21 @@ FROM (VALUES
   ('{"subscription":{"status":"trialing"},"usage":[]}', 'empty usage on trial'),
   ('{"subscription":{"status":"active"},"usage":null}', 'null usage'),
   ('{"subscription":{"status":"active"},"usage":{}}', 'non-array usage'),
+  ('{"subscription":{"status":"active"},"usage":[{"within_plan":true,"enforced":false}]}', 'missing kind'),
+  ('{"subscription":{"status":"active"},"usage":[{"kind":"other","within_plan":true,"enforced":false}]}', 'unknown kind'),
   ('{"subscription":{"status":"active"},"usage":[null]}', 'null usage row'),
-  ('{"subscription":{"status":"active"},"usage":[{"enforced":true}]}', 'missing within_plan'),
-  ('{"subscription":{"status":"active"},"usage":[{"within_plan":null,"enforced":true}]}', 'null within_plan'),
-  ('{"subscription":{"status":"trialing"},"usage":[{"within_plan":true,"enforced":"false"}]}', 'nonboolean enforced on trial'),
-  ('{"subscription":{"status":"active"},"usage":[{"within_plan":"yes","enforced":true}]}', 'nonboolean within_plan'),
-  ('{"subscription":{"status":"active"},"usage":[{"within_plan":false,"enforced":true},{}]}', 'malformed row after a limit'),
-  ('{"usage":[{"within_plan":true,"enforced":false}]}', 'missing subscription')
+  ('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","enforced":true}]}', 'missing within_plan'),
+  ('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":null,"enforced":true}]}', 'null within_plan'),
+  ('{"subscription":{"status":"trialing"},"usage":[{"kind":"gauge","within_plan":true,"enforced":"false"}]}', 'nonboolean enforced on trial'),
+  ('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":"yes","enforced":true}]}', 'nonboolean within_plan'),
+  ('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":false,"enforced":true},{}]}', 'malformed row after a limit'),
+  ('{"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', 'missing subscription')
 ) AS invalid(summary, label);
-SELECT is(public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"within_plan":true,"enforced":false}]}', NULL),
+SELECT is(public.ui_entitlement_state_v1('{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":true,"enforced":false}]}', NULL),
   'unknown', 'missing billing status fails closed');
 
 SELECT is(public.ui_entitlement_state_v1(
-  '{"subscription":{"status":"active"},"usage":[{"within_plan":false,"enforced":true}]}', 'trial'),
+  '{"subscription":{"status":"active"},"usage":[{"kind":"gauge","within_plan":false,"enforced":true}]}', 'trial'),
   'hard_limit', 'billing trial cannot mask a hard limit');
 SELECT ok(NOT has_function_privilege(role_name, sig, 'EXECUTE'), role_name || ' cannot call ' || sig)
 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) role_name
@@ -97,25 +99,33 @@ FROM unnest(ARRAY['public.saas_billing_profiles', 'public.saas_subscription_even
 CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() org, gen_random_uuid() other_org, gen_random_uuid() home,
   gen_random_uuid() staff, gen_random_uuid() reviewer, gen_random_uuid() outsider,
   gen_random_uuid() admin_id, gen_random_uuid() driver_id, gen_random_uuid() plan_id,
+  gen_random_uuid() client_id, gen_random_uuid() sender_id, gen_random_uuid() client_user, gen_random_uuid() sender_user,
   gen_random_uuid() normal, gen_random_uuid() limited;
 GRANT SELECT ON fixture TO authenticated;
 INSERT INTO public.organizations (id, name, slug, billing_status)
 SELECT org, 'Guard test', 'guard-' || left(org::text, 8), 'active' FROM fixture
 UNION ALL SELECT home, 'Staff home', 'home-' || left(home::text, 8), 'active' FROM fixture
 UNION ALL SELECT other_org, 'Other test', 'other-' || left(other_org::text, 8), 'active' FROM fixture;
-INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
-SELECT id, tenant, id || '@example.test', 'Synthetic user', kind, 'active', scope
-FROM fixture, LATERAL (VALUES (admin_id, org, 'ops_admin', 'tenant'), (driver_id, org, 'driver', 'tenant'),
-  (outsider, other_org, 'ops_admin', 'tenant'), (staff, home, 'super_admin', 'platform'),
-  (reviewer, home, 'ops_admin', 'platform')) u(id, tenant, kind, scope);
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+SELECT client_id, org, 'Guard client', 'guard-' || left(client_id::text, 8), 'active' FROM fixture;
+INSERT INTO public.senders (id, client_id, name, status)
+SELECT sender_id, client_id, 'Guard sender', 'active' FROM fixture;
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+SELECT id, tenant, id || '@example.test', 'Synthetic user', kind, 'active', scope, scope_id
+FROM fixture, LATERAL (VALUES (admin_id, org, 'ops_admin', 'tenant', NULL), (driver_id, org, 'driver', 'tenant', NULL),
+  (client_user, org, 'client_admin', 'client', client_id), (sender_user, org, 'sender_user', 'sender', sender_id),
+  (outsider, other_org, 'ops_admin', 'tenant', NULL), (staff, home, 'super_admin', 'platform', NULL),
+  (reviewer, home, 'ops_admin', 'platform', NULL)) u(id, tenant, kind, scope, scope_id);
 INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id)
 SELECT org, admin_id, r.role_id FROM fixture,
   LATERAL public.provision_rbac_roles_from_templates_v1(org, ARRAY['ops_admin'], NULL) r
 ON CONFLICT DO NOTHING;
+INSERT INTO public.saas_entitlements (key, kind, name_en, name_ar)
+VALUES ('guard.optional', 'feature', 'Optional feature', 'ميزة اختيارية');
 INSERT INTO public.saas_plans (id, plan_key, name_en, name_ar, status)
 SELECT plan_id, 'guard_test', 'Guard', 'تجربة', 'active' FROM fixture;
 INSERT INTO public.saas_plan_versions (id, plan_id, version, price_month, entitlements, published_at)
-SELECT normal, plan_id, 1, 100, '{}'::jsonb, now() FROM fixture
+SELECT normal, plan_id, 1, 100, '{"shipments.created":1,"guard.optional":false}'::jsonb, now() FROM fixture
 UNION ALL SELECT limited, plan_id, 2, 100, '{"users.active":0}'::jsonb, now() FROM fixture;
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE plpgsql AS $$
@@ -159,7 +169,9 @@ BEGIN
   RETURN NEXT is(visit #>> '{session,status}', 'active', label || 'session started');
   RETURN NEXT is(public.is_platform_user(), false, label || 'no platform bypass');
   RETURN NEXT is(api.ui_entitlement_summary_v1()->>'organization_id', f.org::text, label || 'default follows support');
-  RETURN NEXT is(api.ui_entitlement_summary_v1(f.org)->>'state', p_state, label || 'visited tenant state');
+  RETURN NEXT is(api.ui_entitlement_summary_v1(f.org),
+    jsonb_build_object('organization_id', f.org, 'state', p_state, 'recovery_href', '/portal/billing'),
+    label || 'visited tenant state without billing details');
   RETURN NEXT throws_ok(format('SELECT api.ui_entitlement_summary_v1(%L)', f.home),
     '42501', 'tenant_entitlement_forbidden', label || 'home organization inaccessible');
   RETURN NEXT throws_ok(format('SELECT api.ui_entitlement_summary_v1(%L)', f.other_org),
@@ -229,6 +241,7 @@ SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','disab
 RESET ROLE;
 UPDATE public.feature_flags SET enabled = true WHERE name = 'saas_unenrolled_operations';
 SELECT public.saas_start_subscription_v1(org, normal, 'month', NULL, 0, true, now()) FROM fixture;
+SELECT public.saas_count_usage_v1(org, 'shipments.created', now(), 1) FROM fixture;
 CREATE TEMP TABLE invoice AS SELECT id FROM public.saas_invoices WHERE organization_id = (SELECT org FROM fixture);
 GRANT SELECT ON invoice TO authenticated;
 WITH baseline AS (
@@ -244,6 +257,52 @@ FROM baseline, LATERAL (VALUES
   (jsonb_set(summary, '{usage,0,reason}', '"no_subscription"'), 'enrolled metric claims no subscription')
 ) AS cases(broken, label);
 
+-- The zero-quantity meter check is at the cap. A contradictory claim
+-- about the count must fail closed, even under report-only enforcement.
+WITH baseline AS (
+  SELECT org, public.saas_organization_plan_summary_v1(org) AS summary FROM fixture
+), meter AS (
+  SELECT org, summary, ARRAY['usage', (n - 1)::text] AS path
+  FROM baseline, jsonb_array_elements(summary->'usage') WITH ORDINALITY AS entries(item, n)
+  WHERE item->>'key' = 'shipments.created'
+)
+SELECT is(public.resolve_tenant_entitlement_state_v1(org,
+  jsonb_set(summary, path || ARRAY['used'], '2'), 'active'), 'unknown', 'meter count contradicts within_limit')
+FROM meter;
+
+-- Break the actual feature row, independent of catalog sort order.
+WITH baseline AS (
+  SELECT org, public.saas_organization_plan_summary_v1(org) AS summary FROM fixture
+), feature AS (
+  SELECT org, summary, ARRAY['usage', (n - 1)::text] AS path
+  FROM baseline, jsonb_array_elements(summary->'usage') WITH ORDINALITY AS entries(item, n)
+  WHERE item->>'key' = 'guard.optional'
+)
+SELECT is(public.resolve_tenant_entitlement_state_v1(org, broken, 'active'), 'unknown', label)
+FROM feature, LATERAL (VALUES
+  (summary #- path, 'missing optional feature'),
+  (summary #- (path || ARRAY['enforced']), 'missing enforcement on optional feature'),
+  (jsonb_set(summary, path || ARRAY['reason'], '"limit_reached"'), 'feature claims usage overage'),
+  (jsonb_set(summary, path || ARRAY['kind'], '"meter"'), 'feature masquerades as meter')
+) AS cases(broken, label);
+
+-- Strict equality rejects every extra key, including nested usage figures.
+SELECT pg_temp.act_as(driver_id) FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(),
+  jsonb_build_object('organization_id', org, 'state', 'healthy', 'recovery_href', '/portal/billing'),
+  'driver sees only operational state') FROM fixture;
+SELECT throws_ok('SELECT api.saas_billing_overview_v1()', '42501', NULL, 'driver cannot read figures');
+SELECT pg_temp.act_as(client_user) FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(org),
+  jsonb_build_object('organization_id', org, 'state', 'healthy', 'recovery_href', '/portal/billing'),
+  'client sees only operational state') FROM fixture;
+SELECT throws_ok('SELECT api.saas_billing_overview_v1()', '42501', NULL, 'client cannot read figures');
+SELECT pg_temp.act_as(sender_user) FROM fixture;
+SELECT is(public.ui_entitlement_summary_v1(org),
+  jsonb_build_object('organization_id', org, 'state', 'healthy', 'recovery_href', '/portal/billing'),
+  'sender sees only operational state through the public function') FROM fixture;
+SELECT throws_ok('SELECT api.saas_billing_overview_v1()', '42501', NULL, 'sender cannot read figures');
+
 -- This RPC delegates to a system helper that temporarily rewrites claim.role.
 -- The original database role must still be subject to the organization's guard.
 SELECT pg_temp.act_as(admin_id) FROM fixture;
@@ -252,7 +311,16 @@ SELECT throws_ok('SELECT public.ui_entitlement_summary_v1(other_org) FROM fixtur
 SELECT throws_ok('SELECT api.ui_entitlement_summary_v1(other_org) FROM fixture',
   '42501', 'tenant_entitlement_forbidden', 'scoped wrapper refuses cross-tenant access');
 SELECT is(api.ui_entitlement_summary_v1(org), api.ui_entitlement_summary_v1(), 'explicit own tenant matches default') FROM fixture;
-SELECT is(api.ui_entitlement_summary_v1()->>'state', 'healthy', 'healthy plan');
+SELECT is(api.check_my_plan_entitlement_v1('guard.optional'),
+  '{"key":"guard.optional","allowed":true,"reason":"not_in_plan"}'::jsonb, 'feature exclusion is report-only');
+SELECT is(api.ui_entitlement_summary_v1(),
+  jsonb_build_object('organization_id', org, 'state', 'healthy', 'recovery_href', '/portal/billing'),
+  'no quota warning or figures for a billing reader at the meter cap with an excluded feature') FROM fixture;
+SELECT ok(api.saas_billing_overview_v1() @> '{
+  "subscription":{"plan":{"plan_key":"guard_test"}},
+  "usage":[{"key":"shipments.created","used":1,"limit":1,"within_plan":true},
+           {"key":"guard.optional","kind":"feature","within_plan":false,"enforced":false,"reason":"not_in_plan"}]
+}'::jsonb, 'authorized reader gets the plan and figures through billing');
 SELECT lives_ok($$SELECT api.create_manual_task_v1('general_task','Test','healthy')$$, 'healthy write');
 SELECT * FROM pg_temp.check_support('healthy', true);
 RESET ROLE;
@@ -278,8 +346,22 @@ RESET ROLE;
 SELECT public.upsert_settings_value_v1('saas_entitlements_policy', 'tenant', org,
   '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[]}'::jsonb,
   'pgtap', 1, 'Exercise enforced usage') FROM fixture;
+UPDATE public.saas_subscriptions SET plan_version_id = normal FROM fixture WHERE organization_id = org;
 SET LOCAL ROLE authenticated;
-SELECT is(api.ui_entitlement_summary_v1()->>'state', 'hard_limit', 'over an enforced limit');
+SELECT is(api.check_my_plan_entitlement_v1('guard.optional'),
+  '{"key":"guard.optional","allowed":false,"reason":"not_in_plan"}'::jsonb, 'hard enforcement denies the feature');
+SELECT is(api.ui_entitlement_summary_v1()->>'state', 'healthy', 'feature denial alone imposes no quota restriction');
+SELECT lives_ok($$SELECT api.create_manual_task_v1('general_task','Test','feature')$$, 'unrelated write still works');
+RESET ROLE;
+SELECT public.saas_count_usage_v1(org, 'shipments.created', now(), 1) FROM fixture;
+SET LOCAL ROLE authenticated;
+SELECT is(api.ui_entitlement_summary_v1()->>'state', 'hard_limit', 'actual meter overage with excluded feature');
+SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','meter')$$,
+  '42501', 'tenant_entitlement_read_only', 'meter overage blocks a write');
+RESET ROLE;
+UPDATE public.saas_subscriptions SET plan_version_id = limited FROM fixture WHERE organization_id = org;
+SET LOCAL ROLE authenticated;
+SELECT is(api.ui_entitlement_summary_v1()->>'state', 'hard_limit', 'actual gauge overage with excluded feature');
 SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','hard')$$,
   '42501', 'tenant_entitlement_read_only', 'hard limit blocks a real write');
 SELECT lives_ok($$SELECT api.saas_save_billing_profile_v1('{"legal_name":"Test","billing_email":"test@example.test"}')$$,
@@ -290,9 +372,12 @@ SELECT ok(public.is_platform_user() AND public.user_has_capability_v1('organizat
 SELECT throws_ok('SELECT api.ui_entitlement_summary_v1(org) FROM fixture',
   '42501', 'tenant_entitlement_forbidden', 'directory access alone cannot read plan usage');
 SELECT pg_temp.act_as(staff) FROM fixture;
-SELECT is(api.ui_entitlement_summary_v1(p_organization_id => org)->>'state', 'hard_limit', 'picker tenant A') FROM fixture;
-SELECT is(api.ui_entitlement_summary_v1(other_org)->>'state', 'healthy', 'picker tenant B has its own state') FROM fixture;
-SELECT is(api.ui_entitlement_summary_v1(other_org)->>'organization_id', other_org::text, 'picker returns B, not home') FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(p_organization_id => org),
+  jsonb_build_object('organization_id', org, 'state', 'hard_limit', 'recovery_href', '/portal/billing'),
+  'picker tenant A has no billing details') FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(other_org),
+  jsonb_build_object('organization_id', other_org, 'state', 'healthy', 'recovery_href', '/portal/billing'),
+  'picker tenant B has its own state without billing details') FROM fixture;
 SELECT is(api.ui_entitlement_summary_v1(org)->>'state', 'hard_limit', 'switching back to A restores its state') FROM fixture;
 SELECT is(api.ui_entitlement_summary_v1()->>'organization_id', home::text, 'picker does not mutate home') FROM fixture;
 SELECT throws_ok($$SELECT api.ui_entitlement_summary_v1('00000000-0000-0000-0000-000000000000')$$,
@@ -309,6 +394,7 @@ RESET ROLE;
 UPDATE public.saas_subscriptions SET status = 'past_due', plan_version_id = normal
   FROM fixture WHERE organization_id = org;
 SET LOCAL ROLE authenticated;
+SELECT is(api.ui_entitlement_summary_v1()->>'state', 'past_due', 'past due overrides meter overage and feature denial');
 SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','late')$$,
   '42501', 'tenant_entitlement_read_only', 'past due blocks a real write');
 SELECT * FROM pg_temp.check_support('past_due', false);
@@ -327,6 +413,7 @@ SELECT is((SELECT count(*) FROM public.route_runs WHERE organization_id = (SELEC
   'only the healthy visit created a route');
 UPDATE public.saas_subscriptions SET status = 'suspended' WHERE organization_id = (SELECT org FROM fixture);
 SET LOCAL ROLE authenticated;
+SELECT is(api.ui_entitlement_summary_v1()->>'state', 'suspended', 'suspension overrides quota and feature state');
 SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','suspended')$$,
   '42501', 'tenant_entitlement_read_only', 'suspension blocks a real write');
 SELECT lives_ok('SELECT api.saas_set_cancellation_v1(false)', 'suspended user can keep a subscription');
@@ -357,7 +444,7 @@ SELECT lives_ok($$SELECT api.saas_save_billing_profile_v1('{"legal_name":"Test",
   'missing subscription allows recovery');
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.tasks WHERE organization_id = (SELECT org FROM fixture)
-  AND task_type_key = 'general_task'), 4::bigint, 'only new, healthy, trial and soft-limit tasks persisted');
+  AND task_type_key = 'general_task'), 5::bigint, 'only new, healthy, trial, soft-limit and feature-excluded tasks persisted');
 -- Trial enrollment is durable evidence even without invoices.
 SELECT public.saas_start_subscription_v1(other_org, normal, 'month', NULL, 7, false, now()) FROM fixture;
 DELETE FROM public.saas_subscriptions WHERE organization_id = (SELECT other_org FROM fixture);
