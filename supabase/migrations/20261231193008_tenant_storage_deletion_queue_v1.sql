@@ -18,7 +18,7 @@ CREATE TABLE public.tenant_storage_deletion_ledger_v1 (
   bucket_id TEXT NOT NULL,
   object_name TEXT NOT NULL,
   object_id UUID,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','failed','dead','deleted')),
+  status TEXT NOT NULL DEFAULT 'pending',
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 8),
   lease_token UUID,
   lease_until TIMESTAMPTZ,
@@ -34,6 +34,26 @@ CREATE TABLE public.tenant_storage_deletion_ledger_v1 (
   CHECK (delete_authorized_at IS NULL OR status = 'processing'),
   CHECK ((status = 'deleted') = (deleted_at IS NOT NULL))
 );
+INSERT INTO public.lookup_definitions(category,description)
+VALUES ('tenant_storage_deletion_status','Progress of a tenant Storage deletion') ON CONFLICT DO NOTHING;
+INSERT INTO public.lookup_values(lookup_definition_id,value,label,description,sort_order,is_default,status)
+SELECT d.id,v.value,v.label,v.description,v.sort_order,v.value = 'pending','active'
+FROM public.lookup_definitions d CROSS JOIN (VALUES
+  ('pending','Pending','Awaiting a worker',10),
+  ('processing','Processing','A worker holds the lease',20),
+  ('failed','Failed','Waiting to retry',30),
+  ('dead','Blocked','Needs investigation',40),
+  ('deleted','Deleted','Confirmed absent from Storage',50)
+) v(value,label,description,sort_order)
+WHERE d.category = 'tenant_storage_deletion_status'
+ON CONFLICT (lookup_definition_id,value) DO NOTHING;
+INSERT INTO public.lookup_column_contracts(table_schema,table_name,column_name,lookup_category)
+VALUES ('public','tenant_storage_deletion_ledger_v1','status','tenant_storage_deletion_status')
+ON CONFLICT ON CONSTRAINT lookup_column_contracts_unique DO NOTHING;
+CREATE TRIGGER trg_lookup_contract_tenant_storage_deletion_ledger_v1
+BEFORE INSERT OR UPDATE OF status ON public.tenant_storage_deletion_ledger_v1
+FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+
 CREATE INDEX tenant_storage_queue_due_v1 ON public.tenant_storage_deletion_ledger_v1
   (next_attempt_at, id) WHERE status IN ('pending','failed','processing');
 CREATE INDEX tenant_storage_queue_org_v1 ON public.tenant_storage_deletion_ledger_v1 (organization_id, status);
@@ -220,7 +240,8 @@ BEGIN
   RETURN NOT EXISTS (
     SELECT FROM public.retention_legal_holds h
     WHERE (h.organization_id IS NULL OR h.organization_id = p_org)
-      AND h.released_at IS NULL
+      -- Check every recorded relation, including physical partition names.
+      -- OPS-01 owns both the release instant and statement-time protection.
       AND public.retention_is_held_v1(h.relation_name,h.record_id,p_org,clock_timestamp()) IS NOT FALSE);
 END;
 $$;
@@ -345,6 +366,42 @@ BEGIN
 END;
 $$;
 
+-- Multi-delete in Storage v1.70.3 deletes metadata in its transaction
+-- before calling the backing store. Recheck the original permit here and
+-- retain lifecycle, ledger and legal-hold locks until Storage commits.
+-- A denied or rolled-back delete leaves the lease available for a failure
+-- outcome or bounded expiry recovery. Never log request headers or tokens.
+CREATE FUNCTION public.tenant_storage_guard_delete_v1()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  v_token TEXT := NULLIF(current_setting('request.headers',TRUE),'')::jsonb->>'x-tenant-storage-lease';
+  v_id UUID;
+  d public.tenant_storage_deletion_ledger_v1;
+BEGIN
+  SELECT id INTO v_id FROM public.tenant_storage_deletion_ledger_v1
+    WHERE (bucket_id,object_name) = (OLD.bucket_id,OLD.name);
+  IF v_id IS NULL AND v_token IS NULL THEN
+    -- Ordinary Storage traffic outside requested erasures is unchanged.
+    IF NOT EXISTS (SELECT FROM public.tenant_storage_requests_v1 r
+        WHERE r.organization_id = public.storage_path_tenant_v1(OLD.bucket_id,OLD.name)
+          OR r.organization_id = (SELECT o.organization_id FROM public.storage_object_ownership_v1 o
+              WHERE (o.bucket_id,o.object_name) = (OLD.bucket_id,OLD.name))) THEN
+      RETURN OLD;
+    END IF;
+  ELSIF v_id IS NOT NULL AND current_setting('request.jwt.claim.role',TRUE) = 'service_role'
+      AND current_setting('request.method',TRUE) = 'DELETE'
+      AND v_token ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN
+    d := public.tenant_storage_lease_v1(v_id,v_token::uuid);
+    IF d.delete_authorized_at IS NOT NULL AND d.object_id = OLD.id
+       AND (d.bucket_id,d.object_name) = (OLD.bucket_id,OLD.name)
+       AND d.lease_until > clock_timestamp() THEN RETURN OLD; END IF;
+  END IF;
+  RAISE EXCEPTION 'storage_delete_permit_invalid' USING ERRCODE = '42501';
+END;
+$$;
+CREATE TRIGGER tenant_storage_guard_delete_v1 BEFORE DELETE ON storage.objects
+  FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1();
+
 CREATE FUNCTION public.tenant_storage_record_deletion_v1(
   p_id UUID, p_lease_token UUID, p_success BOOLEAN, p_error TEXT DEFAULT NULL
 ) RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
@@ -407,7 +464,7 @@ REVOKE ALL ON FUNCTION public.storage_path_tenant_v1(TEXT,TEXT), public.tenant_s
   public.tenant_storage_ambiguous_v1(TEXT,TEXT,UUID), public.tenant_storage_path_safe_v1(UUID,TEXT,TEXT),
   public.tenant_storage_reference_conflict_v1(UUID,TEXT,TEXT), public.tenant_storage_exclusive_v1(UUID,TEXT,TEXT),
   public.tenant_storage_unclassified_v1(UUID,INTEGER), public.tenant_storage_clear_v1(UUID),
-  public.tenant_storage_lease_v1(UUID,UUID)
+  public.tenant_storage_lease_v1(UUID,UUID), public.tenant_storage_guard_delete_v1()
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON FUNCTION public.tenant_storage_enqueue_v1(UUID,INTEGER),
   public.tenant_storage_orphan_scan_v1(UUID,INTEGER), public.tenant_storage_ready_v1(UUID),
