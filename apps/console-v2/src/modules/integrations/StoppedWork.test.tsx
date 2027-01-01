@@ -1,5 +1,5 @@
 // Background work tabs: what each action sends, what a refusal says, who sees what, and Arabic.
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearToasts, getToasts } from '@/components/toastStore';
@@ -8,6 +8,13 @@ import * as source from '@/lib/data-source';
 import * as work from '@/lib/data-source/background-work';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
+import { IdentityProvider } from '@/lib/identity';
+import {
+  enqueueClientDeliveryReplay,
+  readClientDeliveryDetail,
+  readClientDeliveryReplayJob,
+} from '@/lib/data-source/client-delivery';
+import { EventsList } from './StoppedWork';
 import { HealthPage } from './health-page';
 import { scheduleWords } from './SystemWork';
 
@@ -44,6 +51,7 @@ const rows = (...list: Array<Record<string, unknown>>) => ({ rows: list, total: 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   clearToasts();
   go.mockReset();
@@ -233,3 +241,308 @@ it.each(['messages', 'events', 'labels', 'driver', 'system'])(
     expect(findUntranslated(document.body, ['SHP'])).toEqual([]);
   },
 );
+
+describe('client delivery inspection and replay', () => {
+  const write = [...READ, CAP.WEBHOOKS_WRITE];
+  const event = { id: 'one', direction: 'sent', status: 'failed', name: 'Shop', can_retry: true };
+  const outbound = { delivery_id: 'one', direction: 'outbound' } as const;
+  const detail = { ...outbound, organization_id: 'org', client_id: 'client', status: 'permanently_failed' };
+  const queued = { data: { ok: true, job_id: 'job', status: 'queued' } };
+  const list = (client = 'client', caps = write, tenant = 'org') => (
+    <IdentityProvider
+      mockValue={{
+        capabilities: caps,
+        scope: { tenant: { id: tenant, rank: 2 } },
+        user: { access_scope_type: 'client', access_scope_id: client },
+      }}
+    >
+      <EventsList />
+    </IdentityProvider>
+  );
+  const pick = async (id: string) => userEvent.click(await screen.findByLabelText('Select delivery ' + id));
+  const submit = async () => userEvent.click(await screen.findByRole('button', { name: 'Replay selected' }));
+  const inspect = async () => {
+    await userEvent.click(await screen.findByText('Shop'));
+    await userEvent.click(await screen.findByText('Inspect delivery'));
+  };
+
+  it('uses the scoped detail RPC, origin only and redacted request, response and timeline for readers', async () => {
+    vi.spyOn(work, 'listWork').mockResolvedValue(rows(event));
+    const privateValue = crypto.randomUUID();
+    const call = vi.spyOn(source, 'liveRpc').mockResolvedValue({
+      data: {
+        ok: true,
+        delivery: {
+          ...detail,
+          request_url: 'https://example.test/' + privateValue,
+          request_headers: { Authorization: privateValue },
+          request_body: { nested: [{ token: privateValue }] },
+          response_headers: { Cookie: privateValue },
+          response_body: { safe: 'ack', password: privateValue },
+          attempt_timeline: [{ attempt: 1, code: 'Bearer ' + privateValue }],
+        },
+      },
+    });
+    renderWithProviders(list('client', READ));
+    expect(await screen.findByText('Shop')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Select delivery one')).toBeNull();
+    await inspect();
+    expect(await screen.findByText('https://example.test')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('ack');
+    expect(document.body).not.toHaveTextContent(privateValue);
+    expect(screen.queryByText('Replay delivery')).toBeNull();
+    expect(call).toHaveBeenCalledWith('ui_get_client_delivery_detail_v1', { p_args: outbound });
+  });
+
+  it('rejects stale scope, unsuccessful envelopes, missing RPCs and unexpected job items', async () => {
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce({ data: { ok: true, delivery: detail } })
+      .mockResolvedValueOnce({ data: { ok: false, job_id: 'wrong', status: 'queued' } })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        data: {
+          ok: true,
+          job: {
+            id: 'job',
+            status: 'completed',
+            total_items: 1,
+            processed_items: 1,
+            items: [{ ...outbound, delivery_id: 'other', outcome: 'success' }],
+          },
+        },
+      });
+    await expect(readClientDeliveryDetail(outbound, 'org', 'other')).rejects.toThrow('unavailable');
+    await expect(enqueueClientDeliveryReplay([outbound], 'key')).rejects.toThrow('not accepted');
+    await expect(readClientDeliveryReplayJob('job', [outbound])).rejects.toThrow('unavailable');
+    await expect(readClientDeliveryReplayJob('job', [outbound])).rejects.toThrow('unavailable');
+    await expect(
+      enqueueClientDeliveryReplay(
+        Array.from({ length: 101 }, (_, i) => ({ ...outbound, delivery_id: String(i) })),
+        'key',
+      ),
+    ).rejects.toThrow('Invalid');
+    expect(rpc).toHaveBeenCalledTimes(4);
+  });
+
+  it('deduplicates by direction and ID, including over the wire', async () => {
+    const rpc = vi.spyOn(source, 'liveRpc').mockResolvedValue(queued);
+    await enqueueClientDeliveryReplay([outbound, outbound], 'key');
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('client_delivery_replay_enqueue_v1', {
+      p_args: { items: [outbound], idempotency_key: 'key' },
+    });
+  });
+
+  it('polls one mixed job until completion and shows every outcome without resending', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const read = vi.spyOn(work, 'listWork').mockImplementation(async (_list, { direction }) => {
+      const row = { ...event, direction, can_retry: direction === 'sent' };
+      return rows(row, { ...row, id: 'two' });
+    });
+    const items = [outbound, { ...outbound, delivery_id: 'two' }];
+    const batch = [...items, ...items.map((item) => ({ ...item, direction: 'inbound' }))];
+    const job = { id: 'job', total_items: 4 };
+    show('events', write);
+    await pick('one');
+    await pick('two');
+    await userEvent.click(screen.getByRole('button', { name: 'Received' }));
+    await pick('one');
+    await pick('two');
+    const call = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce(queued)
+      .mockResolvedValueOnce({
+        data: {
+          ok: true,
+          job: {
+            ...job,
+            status: 'running',
+            processed_items: 1,
+            items: batch.map((item, i) => ({ ...item, outcome: i === 0 ? 'success' : null })),
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          ok: true,
+          job: {
+            ...job,
+            status: 'completed',
+            processed_items: 4,
+            items: batch.map((item, i) => ({
+              ...item,
+              outcome: ['success', 'conflict', 'skipped', 'failed'][i],
+            })),
+          },
+        },
+      });
+    await submit();
+    expect(await screen.findByText(/Processed 1/)).toBeInTheDocument();
+    expect(call).toHaveBeenNthCalledWith(1, 'client_delivery_replay_enqueue_v1', {
+      p_args: { items: batch, idempotency_key: expect.any(String) },
+    });
+    expect(call).toHaveBeenNthCalledWith(2, 'ui_get_client_delivery_replay_job_v1', {
+      p_args: { job_id: 'job' },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(await screen.findByText(/Processed 4/)).toBeInTheDocument();
+    const results = screen.getByRole('region', { name: 'Replay job' });
+    expect(
+      within(results)
+        .getAllByRole('listitem')
+        .map((x) => x.textContent?.trim()),
+    ).toEqual([
+      'Sent one · Requeued',
+      'Sent two · Conflict',
+      'Received one · Skipped',
+      'Received two · Failed',
+    ]);
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('blocks unsafe sent deliveries and honors catalog retry refusals in the drawer', async () => {
+    vi.spyOn(work, 'listWork').mockResolvedValue(
+      rows(
+        { ...event, retry_block_reason: 'webhook_destination_inactive' },
+        { ...event, id: 'two', name: 'Other', can_retry: false },
+        { ...event, id: 'three', name: 'Waiting', status: 'retrying' },
+      ),
+    );
+    show('events', write);
+    await screen.findByText('Shop');
+    expect(screen.queryByLabelText(/Select delivery/)).toBeNull();
+    await userEvent.click(screen.getByText('Shop'));
+    expect(await screen.findByText('The destination is inactive or paused.')).toBeInTheDocument();
+    expect(screen.queryByText('Try again')).toBeNull();
+  });
+
+  it('keeps the key after an uncertain enqueue and retries denied reads without another write', async () => {
+    vi.spyOn(work, 'listWork').mockResolvedValue(rows(event));
+    show('events', write);
+    await pick('one');
+    const call = vi
+      .spyOn(source, 'liveRpc')
+      .mockRejectedValueOnce(new Error('private problem'))
+      .mockResolvedValueOnce(queued)
+      .mockRejectedValueOnce(new Error('Capability denied: private problem'))
+      .mockResolvedValueOnce({
+        data: {
+          ok: true,
+          job: {
+            id: 'job',
+            status: 'cancelled',
+            total_items: 1,
+            processed_items: 0,
+            items: [{ ...outbound, outcome: null }],
+          },
+        },
+      })
+      .mockResolvedValueOnce(queued)
+      .mockResolvedValueOnce(null);
+    await submit();
+    await screen.findByText(/Replay unconfirmed/);
+    await submit();
+    await screen.findByText('You do not have access to events.');
+    expect(document.body).not.toHaveTextContent('private problem');
+    expect(call.mock.calls[0]).toEqual(call.mock.calls[1]);
+    await userEvent.click(screen.getByText('Check progress'));
+    await userEvent.click(await screen.findByText('Dismiss results'));
+    await pick('one');
+    await submit();
+    await screen.findByText(/Progress unavailable/);
+    expect(call.mock.calls[4][1]).not.toEqual(call.mock.calls[0][1]);
+    expect(call.mock.calls.map(([rpc]) => rpc).filter((rpc) => rpc.includes('enqueue'))).toHaveLength(3);
+  });
+
+  it('pauses automatic reads after five minutes, supports manual refresh and stops on scope change', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(work, 'listWork').mockResolvedValue(rows(event));
+    const view = renderWithProviders(list());
+    await pick('one');
+    const job = {
+      id: 'job',
+      status: 'queued',
+      total_items: 1,
+      processed_items: 0,
+      items: [{ ...outbound, outcome: null }],
+    };
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce(queued)
+      .mockResolvedValue({ data: { ok: true, job } });
+    await submit();
+    await screen.findByText(/Processed 0/);
+    await act(() => vi.advanceTimersByTimeAsync(360000));
+    await screen.findByText(/Automatic updates paused/);
+    expect(rpc).toHaveBeenCalledTimes(32);
+    await userEvent.click(screen.getByText('Check progress'));
+    expect(rpc).toHaveBeenCalledTimes(33);
+    view.rerender(list('next'));
+    expect(screen.queryByText('Replay job')).toBeNull();
+  });
+
+  it('inspects and replays a received failure in Arabic with the inbound contract', async () => {
+    vi.spyOn(work, 'listWork').mockImplementation(async (_, { direction }) =>
+      direction === 'sent' ? rows() : rows({ ...event, direction, can_retry: false }),
+    );
+    renderWithProviders(list(), { locale: 'ar' });
+    await userEvent.click(screen.getByRole('button', { name: 'المستلمة' }));
+    await userEvent.click(await screen.findByText('Shop'));
+    const inbound = { ...outbound, direction: 'inbound' };
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce({
+        data: { ok: true, delivery: { ...detail, ...inbound, status: 'dead_letter' } },
+      })
+      .mockResolvedValueOnce(queued)
+      .mockResolvedValueOnce(null);
+    await userEvent.click(await screen.findByText('فحص التسليم'));
+    await userEvent.click(await screen.findByRole('button', { name: 'إعادة تسليم' }));
+    await screen.findByText(/تعذر عرض التقدم/);
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(rpc).toHaveBeenNthCalledWith(1, 'ui_get_client_delivery_detail_v1', { p_args: inbound });
+    expect(rpc).toHaveBeenNthCalledWith(2, 'client_delivery_replay_enqueue_v1', {
+      p_args: { items: [inbound], idempotency_key: expect.any(String) },
+    });
+  });
+
+  it('does not fetch without read access and hides the detail when the RPC denies it', async () => {
+    const read = vi.spyOn(work, 'listWork').mockResolvedValue(rows(event));
+    const view = renderWithProviders(list('client', [CAP.WEBHOOKS_WRITE]));
+    expect(read).not.toHaveBeenCalled();
+    view.rerender(list());
+    await userEvent.click(await screen.findByText('Shop'));
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockRejectedValue(new Error('Capability denied: internal detail'));
+    await userEvent.click(await screen.findByText('Inspect delivery'));
+    await waitFor(() => expect(document.querySelector('.state--denied')).toBeInTheDocument());
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('ui_get_client_delivery_detail_v1', { p_args: outbound });
+    expect(document.body).not.toHaveTextContent('internal detail');
+    expect(screen.queryByText('Replay delivery')).toBeNull();
+  });
+
+  it('drops selection on client changes and ignores late detail after tenant changes', async () => {
+    vi.spyOn(work, 'listWork').mockResolvedValue(rows(event));
+    let resolve!: (response: { data: unknown }) => void;
+    const response = new Promise<{ data: unknown }>((done) => {
+      resolve = done;
+    });
+    vi.spyOn(source, 'liveRpc').mockReturnValue(response);
+    const view = renderWithProviders(list());
+    await pick('one');
+    view.rerender(list('other'));
+    expect(screen.queryByText('Replay selected')).toBeNull();
+    await inspect();
+    view.rerender(list('other', write, 'next'));
+    await act(async () =>
+      resolve({
+        data: { ok: true, delivery: { ...detail, client_id: 'other', request_body: 'late' } },
+      }),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body).not.toHaveTextContent('late');
+  });
+});
