@@ -11,6 +11,7 @@ Production is paused and no uptime monitor reads that file yet. Until one does, 
 | `edge-api-caller` burn, `outbound_wake_relay_blocked`, `outbound_wake_scheduler_stale`, egress proxy errors     | [Outbound relay and egress proxy](#outbound-relay-and-egress-proxy) |
 | `edge-label-renderer` burn, waiting or stopped labels, `state_persisted: false`                                 | [Label renderer](#label-renderer)                                   |
 | `console-v2`, `portal`, `console` or `landing` probe, slow LCP or INP, browser error spike                      | [Web surfaces](#web-surfaces)                                       |
+| `fieldops_mobile` sync or outbox SLO, retry burst or growing queue                           | [FieldOps mobile](#fieldops-mobile)                                |
 
 ## First steps
 
@@ -182,6 +183,15 @@ WHERE j.jobname = 'label_renderer_dispatch' AND d.start_time > now() - interval 
 Check that the older version works with the current database schema and API. After the rollback, probe `/` and sign in once.
 
 **Landing archive.** Download and verify `landing.tar.gz` using [Landing archive retention and rollback](../../DELIVERY.md#landing-archive-retention-and-rollback). Stop if the checksum or attestation fails. Extract it into an empty directory and publish that directory with the `pages deploy` command in [Promote frozen Edge Functions](production-release.md#promote-frozen-edge-functions).
+
+## FieldOps mobile
+
+Compare the `fieldops_mobile` targets with `api.read_fieldops_mobile_telemetry_rollups_v1` for the affected tenant, window, cohort and app version. Exclude idle drains. Divide total successes by completed attempts, weight mean duration by sample count, and take the largest outbox depth. Treat missing samples as unknown.
+
+1. Rising offline counts with healthy probes suggest a device or access-point issue. If retries rise on a healthy network, check API and session errors. For growing queues, check reconnect failures and refused writes.
+2. Correlate attempts by idempotency key and W3C `traceparent`. Keep customer data out of logs.
+3. Ask the driver to reconnect and use **Sync now**. Replay is idempotent. Never clear a live outbox to improve metrics. Clear a rejected dead row only after recording and understanding the refusal.
+4. If one version or device cohort is affected, stop its rollout and ship a targeted fix behind the existing rollout configuration.
 
 ## Close the incident
 

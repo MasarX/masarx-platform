@@ -31,6 +31,8 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { OutboxStore, RpcExecutor } from "@masarx/mobile-core";
 import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 import { createFieldOpsSyncScheduler } from "./mobile-fieldops-sync";
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
+import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
 import {
   mobileV2BatchScopeFromPolicyContext,
   persistMobileV2BatchSnapshot,
@@ -658,23 +660,7 @@ export async function callRpc<TParams extends Record<string, unknown>>(
   if (input.supabase === null) {
     throw new Error(`mobile_v2_rpc:${input.name} requires a connected supabase client`);
   }
-  // Trace-context per call. supabase-js v2 has no per-rpc HTTP header hook,
-  // so we publish via two channels:
-  //   - mutation hooks pass p_idempotency_key in the body; the server side
-  //     maps that to decision_log.correlation_id (see
-  //     202605120300_fieldops_mobile_v2_write_rpcs_pack_v1.sql:245).
-  //   - rpc.start / rpc.end events into the local log stream so external
-  //     aggregators can group by traceId across surfaces.
-  const trace = newMobileV2TraceContext();
-  const startedAt = typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
-  emitMobileV2TraceEvent("rpc.start", {
-    rpc: input.name,
-    schema: input.schema ?? "public",
-    correlationId: trace.correlationId,
-    traceparent: trace.traceparent,
-  });
+  // Emit lifecycle events at the fetch boundary so logs and HTTP use one trace.
   const schema = input.schema ?? "public";
   // supabase-js exposes the schema-scoped client via .schema(...) which
   // returns a typed builder; .rpc() is the universal entry point either way.
@@ -687,36 +673,20 @@ export async function callRpc<TParams extends Record<string, unknown>>(
     const text = message || "unknown";
     emitMobileV2TraceEvent("rpc.error", {
       rpc: input.name,
-      correlationId: trace.correlationId,
+      correlationId: newMobileV2TraceContext().correlationId,
       durationMs: 0,
       message: code === "42501" ? code : text,
     });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
   }
   const { data, error, status } = await client.rpc(input.name, params);
-  const durationMs =
-    (typeof performance !== "undefined" && typeof performance.now === "function"
-      ? performance.now()
-      : Date.now()) - startedAt;
   if (error !== null && error !== undefined) {
-    emitMobileV2TraceEvent("rpc.error", {
-      rpc: input.name,
-      correlationId: trace.correlationId,
-      durationMs: Math.round(durationMs),
-      message: error.code === "42501" ? error.code : error.message ?? "unknown",
-    });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} failed — ${error.message ?? "unknown"}`), {
       code: error.code,
       details: error.details,
       status,
     });
   }
-  emitMobileV2TraceEvent("rpc.end", {
-    rpc: input.name,
-    correlationId: trace.correlationId,
-    durationMs: Math.round(durationMs),
-    ok: true,
-  });
   return data;
 }
 
@@ -898,6 +868,7 @@ export async function callRpcOrEnqueue(
     );
   }
   const outbox = ctx.outbox;
+  const scope = mobileTelemetryScope();
   try {
     return await callRpc({
       supabase: ctx.supabase,
@@ -920,6 +891,12 @@ export async function callRpcOrEnqueue(
       // logged but never masks the original RPC error.
       try {
         await outbox.enqueue({ rpc: rpcName, args: params });
+        if (scope === mobileTelemetryScope()) void bufferMobileTelemetryEvent({
+          event_type: "mobile.outbox",
+          captured_at: new Date().toISOString(),
+          metadata: { source: "rpc", status: "queued" },
+          outbox_state: "pending",
+        }).catch(() => undefined);
         if (typeof error === "object" && error !== null) queuedOfflineErrors.add(error);
         emitMobileV2TraceEvent("rpc.outbox.enqueued", { rpc: rpcName });
       } catch (enqueueError) {
@@ -1027,6 +1004,7 @@ export async function drainMobileV2Outbox(params: {
     // the client is connected.
     return { attempted: 0, succeeded: 0, failed: 0, dead: 0 };
   }
+  const scope = mobileTelemetryScope();
   const trigger: MobileSyncTrigger = params.trigger ?? (force === true ? "manual" : "auto");
   let resolvedPolicy: MobileSyncPolicy | undefined = syncPolicy;
   if (resolvedPolicy === undefined && readSyncPolicy !== undefined) {
@@ -1054,7 +1032,10 @@ export async function drainMobileV2Outbox(params: {
   const executeTransport = createSupabaseExecutor(supabase);
   const deviceId = params.deviceId;
   const trackEntry = deviceId ? createFieldOpsOutboxEntryExecutor(supabase, async () => deviceId) : null;
+  const startedAt = Date.now();
+  let retries = 0;
   const executeEntry = async (entry: MobileV2OutboxEntryView, execute: RpcExecutor) => {
+    if ((entry.attempt_count ?? 0) > 0) retries += 1;
     const attempt = { ...entry, args: entry.args ?? {} };
     if (!trackEntry || !isReportableOutboxEntry(attempt)) {
       return execute(attempt.rpc, attempt.args, attempt.transport);
@@ -1064,6 +1045,15 @@ export async function drainMobileV2Outbox(params: {
     return trackEntry({ ...attempt, args }, (rpc, params) =>
       callRpc({ supabase, schema: "api", name: rpc, params }));
   };
+  function recordDrain(state: "success" | "failure") {
+    const sync_duration_ms = Math.max(0, Date.now() - startedAt);
+    if (scope !== mobileTelemetryScope()) return;
+    void outbox.countPending().then(outbox_depth => scope === mobileTelemetryScope() ? bufferMobileTelemetryEvent({
+      event_type: "mobile.outbox", captured_at: new Date().toISOString(),
+      metadata: { source: "drain", status: state }, sync_state: state, sync_duration_ms,
+      outbox_state: state, outbox_depth, retry_count: retries,
+    }) : undefined).catch(() => { /* An unavailable store cannot change the sync result. */ });
+  }
   emitMobileV2TraceEvent("rpc.outbox.drain.start", {
     limit: limit ?? policyOptions?.limit ?? null,
     force: force === true,
@@ -1086,7 +1076,7 @@ export async function drainMobileV2Outbox(params: {
         limit: effectiveLimit,
         force: force === true,
         shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection) && isRetryableRpcError(error),
-        ...(trackEntry ? { executeEntry } : {}),
+        executeEntry,
         ...(onSucceeded !== undefined ? { onSucceeded } : {}),
         ...(policyOptions !== undefined
           ? { backoff: policyOptions.backoff, maxAttempts: policyOptions.maxAttempts }
@@ -1099,11 +1089,13 @@ export async function drainMobileV2Outbox(params: {
       failed: result.failed,
       dead: result.dead,
     });
+    if (result.attempted > 0) recordDrain(result.succeeded === result.attempted ? "success" : "failure");
     return result;
   } catch (error) {
     emitMobileV2TraceEvent("rpc.outbox.drain.error", {
       message: readRpcErrorFields(error).message ?? String(error),
     });
+    recordDrain("failure");
     throw error;
   }
 }

@@ -11,6 +11,7 @@ import { createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection } from "./mo
 import { createRouteDepartureExecutor } from "./mobile-route-departure";
 
 import { addMobileNetworkFailureBreadcrumb } from "./mobile-crash-reporting";
+import { newMobileV2TraceContext } from "./mobile-v2-trace-context";
 import { logDebugFailure, logMobileRequestTrace } from "./mobile-debug";
 import { isJwtPrivilegedRole, resolveJwtRole } from "./mobile-jwt";
 import { getPublicConfigFromExpo, resolveExpoExtra, type ExpoExtra } from "./mobile-public-config";
@@ -229,6 +230,7 @@ function ensureBackgroundClient() {
     supabaseUrl: publicConfig.supabaseUrl,
     supabaseAnonKey: publicConfig.supabaseAnonKey,
     storage: backgroundStorage,
+    getTraceContext: newMobileV2TraceContext,
     onRequestTrace: logMobileRequestTrace,
     onSessionRevoked: async () => {
       await stopBackgroundLocationTracking();

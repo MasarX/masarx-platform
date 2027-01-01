@@ -7,6 +7,15 @@
     "web_vitals": "Real-user page speed at p75, separate from the document response time in latency_p95_ms.",
     "burn_rate": "Error rate divided by the error budget rate. An alert fires only while both its windows are above burn_rate."
   },
+  "fieldops_mobile": {
+    "source": "api.read_fieldops_mobile_telemetry_rollups_v1",
+    "window_days": 30,
+    "sync_success_rate": 0.99,
+    "sync_avg_duration_ms": 3000,
+    "outbox_success_rate": 0.99,
+    "outbox_depth_max": 100,
+    "runbook_anchor": "docs/ops/incident-runbook.md#fieldops-mobile"
+  },
   "services": [
     {
       "id": "api-ingress",

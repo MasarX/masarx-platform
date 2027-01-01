@@ -1,3 +1,4 @@
+import { emitMobileV2RpcTrace } from "./mobile-v2-trace-context";
 import { redactOutboxErrorText } from "@masarx/mobile-core";
 import { redactMobileLogText, sanitizeMobileLogValue } from "./mobile-log-redaction";
 import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
@@ -6,7 +7,10 @@ const MOBILE_DEBUG_FAILURE_EVENT = "mobile.debug_failure";
 
 // HTTP completion is transport evidence, not business-operation acceptance.
 export function logMobileRequestTrace(event: import("@masarx/auth/mobile").MobileRequestTraceEvent) {
+  emitMobileV2RpcTrace(event);
+  if (event.url.endsWith("/rest/v1/rpc/ingest_fieldops_mobile_telemetry_v1")) return;
   void bufferMobileTelemetryEvent({
+    traceparent: event.traceparent,
     event_type: "mobile.http." + event.phase,
     captured_at: new Date().toISOString(),
     metadata: {

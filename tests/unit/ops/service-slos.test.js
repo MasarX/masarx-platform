@@ -172,3 +172,16 @@ test('runbook links resolve and every service is listed in its alert table', () 
     expect(row).toContain(`(#${anchor.split('#')[1]})`);
   }
 });
+
+test('FieldOps targets match tenant rollup indicators and stay separate from uptime probes', () => {
+  const mobile = spec.fieldops_mobile;
+  expect(mobile.source).toBe('api.read_fieldops_mobile_telemetry_rollups_v1');
+  expect(mobile.window_days).toBe(30);
+  for (const rate of [mobile.sync_success_rate, mobile.outbox_success_rate]) {
+    expect(rate).toBeGreaterThanOrEqual(0.99);
+    expect(rate).toBeLessThan(1);
+  }
+  expect(positiveInteger(mobile.sync_avg_duration_ms) && positiveInteger(mobile.outbox_depth_max)).toBe(true);
+  expect(anchors.has(mobile.runbook_anchor.split('#')[1])).toBe(true);
+  expect(spec.services.some(service => service.surface === 'fieldops-mobile')).toBe(false);
+});

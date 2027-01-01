@@ -10,17 +10,9 @@
 //    end-to-end propagation applies to scripts; mobile-FE propagation is a
 //    follow-up."
 //
-// supabase-js v2 does not expose a per-call HTTP header hook, so we publish
-// the correlation_id + traceparent via:
-//   1. The existing `p_idempotency_key` body parameter — server-side already
-//      maps it to `decision_log.correlation_id` (see
-//      202605120300_fieldops_mobile_v2_write_rpcs_pack_v1.sql:245).
-//   2. A structured console.debug event under tag MV2-RPC so the local
-//      log stream picks it up and aggregators can group by traceId.
-//
-// All helpers are pure; safe to import from any RN target (Web / iOS /
-// Android via Hermes).
-
+// FieldOps supplies this context to createMobileClient's fetch wrapper.
+// Emit the exact transport IDs, including for concurrent calls to the same RPC.
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
 
 /** RFC 4122 UUID v4 string. */
@@ -30,6 +22,7 @@ export type MobileV2Uuid = string;
 export type MobileV2Traceparent = string;
 
 export interface MobileV2TraceContext {
+  readonly isCurrent: () => boolean;
   readonly correlationId: MobileV2Uuid;
   readonly traceId: string;
   readonly parentId: string;
@@ -80,11 +73,13 @@ export function newSpanId(): string {
 
 /** Build a complete trace context for one RPC invocation. */
 export function newMobileV2TraceContext(): MobileV2TraceContext {
+  const scope = mobileTelemetryScope();
   const correlationId = newMobileV2Uuid();
   const traceId = uuidToTraceId(correlationId);
   const parentId = newSpanId();
   const flags = "01"; // sampled
   return Object.freeze({
+    isCurrent: () => scope === mobileTelemetryScope(),
     correlationId,
     traceId,
     parentId,
@@ -130,4 +125,12 @@ export function emitMobileV2TraceEvent(
   } catch {
     /* never propagate a logging failure into the caller */
   }
+}
+
+export function emitMobileV2RpcTrace(event: import("@masarx/auth/mobile").MobileRequestTraceEvent): void {
+  const rpc = /\/rest\/v1\/rpc\/([a-zA-Z0-9_]+)$/.exec(event.url)?.[1];
+  if (rpc) emitMobileV2TraceEvent(`rpc.${event.phase}`, {
+    rpc, correlationId: event.correlationId, traceparent: event.traceparent,
+    status: event.status, durationMs: event.durationMs,
+  });
 }

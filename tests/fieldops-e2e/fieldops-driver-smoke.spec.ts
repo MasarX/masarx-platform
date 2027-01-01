@@ -2265,6 +2265,72 @@ test('a driver incident persists and reopens with an Arabic receipt', { tag: [ho
   }, evidence);
 });
 
+test('signed-in telemetry survives disconnect and a lost acknowledgement, then drains once',
+  { tag: [hosted, '@proof'] }, async ({ page, context }) => {
+    const { drivers: [driver], organizationId } = fixture();
+    const key = `fieldops_telemetry_events_v1.${organizationId}.${driver.id}`;
+    const ingest = 'ingest_fieldops_mobile_telemetry_v1';
+    const queue = () => page.evaluate(storageKey => {
+      const rows: { idempotency_key: string; event_type: string; offline?: boolean }[] =
+        JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+      return rows.filter(row => row.event_type === 'mobile.connectivity' && row.offline).map(row => row.idempotency_key);
+    }, key);
+    await page.goto('/');
+    await expect(tasksTab(page)).toBeVisible();
+    await expect.poll(queue).toEqual([]);
+    await context.setOffline(true);
+    await expect.poll(queue).toHaveLength(1);
+    const [id] = await queue();
+    expect(id).toMatch(opaqueId);
+    const containsEvent = (request: Request) => request.method() === 'POST' &&
+      request.postDataJSON().p_events.some((event: { idempotency_key: string }) => event.idempotency_key === id);
+    // Commit the first batch on the disposable backend but drop its acknowledgement.
+    const url = `${apiOrigin()}/rest/v1/rpc/${ingest}`;
+    let firstAccepted = 0;
+    await page.route(url, async route => {
+      if (!containsEvent(route.request()) || firstAccepted) return route.fallback();
+      const result = await route.fetch();
+      expect(result.ok()).toBe(true);
+      firstAccepted = (await result.json()).accepted;
+      await route.abort('internetdisconnected');
+    });
+    const [failed] = await Promise.all([
+      page.waitForEvent('requestfailed', request => request.url() === url && containsEvent(request)),
+      context.setOffline(false),
+    ]);
+    expect(firstAccepted).toBeGreaterThan(0);
+    expect(await queue()).toContain(id);
+    await context.setOffline(true);
+    await expect.poll(queue).toHaveLength(2);
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => rpc(ingest)(response) && containsEvent(response.request())),
+      context.setOffline(false),
+    ]);
+    expect(saved.ok()).toBe(true);
+    const { received, accepted, deduped } = await saved.json();
+    expect(received).toBe(saved.request().postDataJSON().p_events.length);
+    expect(accepted + deduped).toBe(received);
+    // The queue is capped. Count the exact overlap after new requests during reconnect.
+    const keys = (request: Request): string[] => request.postDataJSON().p_events.map(
+      (event: { idempotency_key: string }) => event.idempotency_key,
+    );
+    const committed = new Set(keys(failed));
+    const replay = keys(saved.request()).filter(key => committed.has(key));
+    expect(replay).toContain(id);
+    expect(deduped).toBe(replay.length);
+    expect(saved.request().headers().traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+    expect(saved.request().headers().traceparent).not.toBe(failed.headers().traceparent);
+    await expect.poll(queue).toEqual([]);
+    const db = disposableDatabase();
+    await db.connect();
+    try {
+      const { rows } = await db.query(
+        'SELECT organization_id, user_id, offline FROM public.fieldops_mobile_telemetry_events WHERE idempotency_key = $1', [id],
+      );
+      expect(rows).toEqual([{ organization_id: organizationId, user_id: driver.id, offline: true }]);
+    } finally { await db.end(); }
+  });
+
 test('an Arabic Outbox replays a queued driver return and stays drained on reload', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
   const { drivers, organizationId } = fixture();
   const [driver] = drivers;

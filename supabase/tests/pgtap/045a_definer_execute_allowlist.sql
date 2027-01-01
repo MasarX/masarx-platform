@@ -14,6 +14,8 @@ CREATE TEMP TABLE definer_execute_allowlist (
 
 -- A role reachable through PUBLIC or role membership is an EXECUTE grant here.
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('api.ingest_fieldops_mobile_telemetry_v1(jsonb)', '{authenticated}', 'authenticated tenant-scoped telemetry ingest with idempotency and server-side redaction', 'postgres'),
+  ('api.read_fieldops_mobile_telemetry_rollups_v1(jsonb)', '{authenticated}', 'authenticated tenant-scoped sync and outbox SLO rollups', 'postgres'),
   ('api.check_my_plan_entitlement_v1(text)', '{authenticated}', 'reviewed: answers yes or no for the caller''s own organization', 'postgres'),
   ('api.saas_admin_organization_v1(uuid)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_admin_overview_v1()', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),

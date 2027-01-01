@@ -163,7 +163,8 @@ import { EmptyState } from "./src/components/EmptyState";
 import { MOBILE_TEST_IDS } from "./src/mobile-test-ids";
 import { useRowDirection, useTextStart } from "./src/mobile-shell-rtl";
 import { LocationScreen as LocationCaptureControls } from "./src/screens/LocationScreen";
-import { clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
+import { newMobileV2TraceContext } from "./src/mobile-v2-trace-context";
+import { bindMobileTelemetryScope, bufferMobileTelemetryEvent, flushFieldOpsMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
 import { sanitizeMobileUiEventsForEnqueue } from "./src/mobile-ui-event-log";
 import {
   type MobileAddressPolicy,
@@ -1519,8 +1520,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         supabaseUrl: publicConfig.supabaseUrl,
         supabaseAnonKey: publicConfig.supabaseAnonKey,
         storage,
+        getTraceContext: newMobileV2TraceContext,
         onRequestTrace: logMobileRequestTrace,
         onRequestFailure: (context) => {
+          if (context.url.endsWith("/rest/v1/rpc/ingest_fieldops_mobile_telemetry_v1")) return;
           addMobileNetworkFailureBreadcrumb(context);
           const { method, url, status, statusText, correlationId, traceparent, error } = context;
           const transportError = error
@@ -1605,6 +1608,32 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       }
     },
   } : null, [offlineScopeKey, offlineUserId, offlineOrganizationId, client]);
+
+  React.useLayoutEffect(() => {
+    if (!offlineScopeBound || !offlineStoreScope) return;
+    bindMobileTelemetryScope({
+      ...offlineStoreScope, device_cohort: Platform.OS, app_version: Constants.expoConfig?.version,
+    });
+    return () => bindMobileTelemetryScope(null);
+  }, [offlineScopeBound, offlineStoreScope]);
+
+  React.useEffect(() => {
+    if (!offlineScopeBound || !offlineStoreScope || !network.state) return;
+    if (!network.online) {
+      void bufferMobileTelemetryEvent({
+        event_type: "mobile.connectivity", captured_at: new Date().toISOString(),
+        metadata: {}, network_state: "offline", offline: true,
+      });
+      return;
+    }
+    const flush = () => {
+      void flushFieldOpsMobileTelemetryEvents({ supabase: client, assertCurrent: offlineStoreScope.assertCurrent })
+        .catch(() => { /* Retain the queue for the next tick without reporting a failure into itself. */ });
+    };
+    flush();
+    const interval = setInterval(flush, 60_000);
+    return () => clearInterval(interval);
+  }, [client, offlineScopeBound, offlineStoreScope, network.online, network.state]);
 
   // Native rows from app versions without owners are settled at start, before anyone can sign in.
   const prepareStores = React.useCallback(
@@ -6645,11 +6674,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   clearQueryCache: () => queryClient.clear(),
                 });
                 setMobileCrashReportingUser(null);
-                try {
-                  await clearMobileTelemetryEvents();
-                } catch (error) {
-                  logDebugFailure("failed to clear telemetry during diagnostics clear", error);
-                }
                 await clearStoredDeviceState(storage);
                 queryClient.clear();
               }}

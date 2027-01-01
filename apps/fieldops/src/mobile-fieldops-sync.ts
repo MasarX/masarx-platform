@@ -1,3 +1,5 @@
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
+import type { MobileTelemetryEvent } from "./mobile-telemetry";
 import type { KeyValueStore, OutboxEnqueueInput, OutboxEntry, OutboxStore } from "@masarx/mobile-core";
 import { stableStringify } from "@masarx/mobile-core";
 
@@ -39,6 +41,12 @@ export type FieldOpsDeltaSyncOptions<T> = {
   readonly shouldRetry?: (error: unknown) => boolean;
   readonly sleep?: (milliseconds: number) => Promise<void>;
   readonly signal?: AbortSignal;
+  /** Optional bounded telemetry sink. It receives no change payloads. */
+  readonly telemetry?: (event: MobileTelemetryEvent) => void;
+  readonly telemetryDimensions?: {
+    readonly networkState?: MobileTelemetryEvent["network_state"];
+    readonly deviceCohort?: string; readonly appVersion?: string; readonly traceparent?: string;
+  };
 };
 
 export type FieldOpsDeltaSyncResult = {
@@ -134,6 +142,7 @@ async function defaultSleep(milliseconds: number): Promise<void> {
 async function readWithRetry<T>(
   read: () => Promise<T>,
   options: Pick<FieldOpsDeltaSyncOptions<T>, "maxAttempts" | "backoff" | "shouldRetry" | "sleep">,
+  onRetry: () => void,
 ): Promise<T> {
   const maxAttempts = boundedInteger(options.maxAttempts, DEFAULT_MAX_ATTEMPTS, 1, 10);
   const baseMs = boundedInteger(options.backoff?.baseMs, DEFAULT_BACKOFF_BASE_MS, 1, DEFAULT_BACKOFF_MAX_MS);
@@ -147,6 +156,7 @@ async function readWithRetry<T>(
     } catch (error) {
       attempt += 1;
       if (attempt >= maxAttempts || !shouldRetry(error)) throw error;
+      onRetry();
       await sleep(Math.min(maxMs, baseMs * 2 ** (attempt - 1)));
     }
   }
@@ -164,6 +174,22 @@ export async function syncFieldOpsDelta<T>(options: FieldOpsDeltaSyncOptions<T>)
   const current = inFlightDeltaSync.get(identity);
   if (current) return current;
 
+  const scope = mobileTelemetryScope();
+  const runStartedAt = Date.now();
+  let retryCount = 0;
+  const reportTelemetry = (state: "success" | "failure") => {
+    if (scope !== mobileTelemetryScope() || (scope.identity && (scope.identity.user_id !== options.scope.userId
+      || scope.identity.organization_id !== options.scope.organizationId))) return;
+    const { networkState = "unknown", deviceCohort, appVersion, traceparent } = options.telemetryDimensions ?? {};
+    try {
+      options.telemetry?.({
+        event_type: "mobile.sync", captured_at: new Date().toISOString(), metadata: { status: state },
+        network_state: networkState, offline: networkState === "offline",
+        device_cohort: deviceCohort, app_version: appVersion, traceparent,
+        sync_state: state, sync_duration_ms: Math.max(0, Date.now() - runStartedAt), retry_count: retryCount,
+      });
+    } catch { /* Diagnostics cannot change the sync outcome. */ }
+  };
   const run = (async (): Promise<FieldOpsDeltaSyncResult> => {
     const pageSize = boundedInteger(options.pageSize, DEFAULT_PAGE_SIZE, 1, 500);
     const maxPages = boundedInteger(options.maxPages, DEFAULT_MAX_PAGES, 1, 1_000);
@@ -183,6 +209,7 @@ export async function syncFieldOpsDelta<T>(options: FieldOpsDeltaSyncOptions<T>)
       const page = await readWithRetry(
         () => options.read({ watermark, limit: pageSize, signal: options.signal }),
         options,
+        () => { retryCount += 1; },
       );
       if (!page || typeof page !== "object" || !Array.isArray(page.changes) || typeof page.watermark !== "string") {
         throw new Error("FieldOps sync response is invalid; retained data was not changed.");
@@ -227,12 +254,16 @@ export async function syncFieldOpsDelta<T>(options: FieldOpsDeltaSyncOptions<T>)
     }
 
     if (!complete) throw new Error("FieldOps sync exceeded its page limit; retained data was not changed.");
+    reportTelemetry("success");
     return { previousWatermark, watermark, pages, received, applied, skippedDuplicates };
   })();
 
   inFlightDeltaSync.set(identity, run);
   try {
     return await run;
+  } catch (error) {
+    reportTelemetry("failure");
+    throw error;
   } finally {
     if (inFlightDeltaSync.get(identity) === run) inFlightDeltaSync.delete(identity);
   }
