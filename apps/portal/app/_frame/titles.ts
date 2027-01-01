@@ -54,6 +54,7 @@ const TITLES: Record<string, string> = {
   "/workflows/templates/*": "template",
   "/workflows/bindings": "templates",
   "/workflows/overlaps": "templates",
+  "/billing": "billing",
   "/account": "account",
   "/account/team": "team",
   "/account/updates": "statusUpdates",

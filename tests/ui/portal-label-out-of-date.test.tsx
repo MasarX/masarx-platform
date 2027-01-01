@@ -10,13 +10,16 @@ jest.mock("@masarx/api", () => ({
   ...jest.requireActual("@masarx/api"),
   createUiClient: () => mockClient,
 }));
+jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: jest.fn() }) }));
 jest.mock("@masarx/auth/browser", () => ({
   createBrowserClient: () => ({
     auth: { getSession: async () => ({ data: { session: null } }) },
   }),
 }));
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { PortalRecovery } from "../../apps/portal/app/billing/recovery";
 import { Designer } from "../../apps/portal/app/labels/designer/_parts/designer";
 import { renderPortal } from "./portal-test-utils";
 
@@ -104,3 +107,26 @@ test.each([
     );
   },
 );
+
+test.each(["ctrlKey", "metaKey"])("restriction removes the designer's window save shortcut (%s)", async modifier => {
+  serve([draft("current", null)]);
+  function Page() {
+    const [blocked, restrict] = useState(false);
+    return <>
+      <button onClick={() => restrict(true)}>Restrict</button>
+      <PortalRecovery access={{ scope: null, state: blocked ? "past_due" : "healthy", canRead: false, canManage: false }}>
+        <Designer testIdPrefix="labels" searchParams={{ draft_id: "current" }} />
+      </PortalRecovery>
+    </>;
+  }
+  await renderPortal(<Page />);
+  await screen.findByTestId("labels-publish-draft");
+  const save = () => fireEvent.keyDown(window, { key: "s", [modifier]: true });
+  const updates = () => mockRpc.mock.calls.filter(([name]) => name === "label_designer_update_draft");
+  save();
+  await waitFor(() => expect(updates()).toHaveLength(1));
+  await act(async () => { fireEvent.click(screen.getByText("Restrict")); });
+  save();
+  expect(updates()).toHaveLength(1);
+  expect(screen.queryByTestId("labels-publish-draft")).toBeNull();
+});

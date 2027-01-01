@@ -448,6 +448,35 @@ async function assertRoute(page: Page, driver: Driver, other: Driver, tasks: { t
   await expect(routeStop(page, other)).toHaveCount(0);
 }
 
+test('a blocked driver can recheck access and resume the assigned route', { tag: hosted }, async ({ page }) => {
+  const { organizationId } = fixture();
+  const name = 'ui_entitlement_summary_v1';
+  const url = `${apiOrigin()}/rest/v1/rpc/${name}`;
+  // Simulate a temporary suspension on this page only. Retry must reach the real tenant RPC.
+  await page.route(url, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    const summary = await response.json();
+    expect(summary.organization_id).toBe(organizationId);
+    await route.fulfill({ response, json: { ...summary, state: 'suspended' } });
+  });
+  await page.goto('/');
+  await expect(page.getByText(EN_STRINGS.billing.suspended, { exact: true })).toBeVisible();
+  await expect(page.getByText(EN_STRINGS.billing.contact, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: EN_STRINGS.billing.open })).toHaveCount(0);
+  await expect(tasksTab(page)).toHaveCount(0);
+  await page.unroute(url);
+  const [restored] = await Promise.all([
+    page.waitForResponse(rpc(name)),
+    page.getByRole('button', { name: EN_STRINGS.billing.retry, exact: true }).click(),
+  ]);
+  expect(restored.request().postDataJSON()).toEqual({ p_organization_id: organizationId });
+  expect(await restored.json()).toMatchObject({ organization_id: organizationId, state: 'healthy' });
+  await expect(tasksTab(page)).toBeVisible();
+  await expect(page.getByText(EN_STRINGS.billing.suspended)).toHaveCount(0);
+});
+
 test('each signed-in driver sees only their assigned stop', { tag: hosted }, async ({ browser, page, baseURL }, info) => {
   const evidence: CaseEvidence = { drivers: fixture().drivers, rpcs: [] };
   const [driver, other] = evidence.drivers;

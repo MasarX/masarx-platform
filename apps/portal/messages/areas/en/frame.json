@@ -81,6 +81,7 @@
     }
   },
   "titles": {
+    "billing": "Plan and usage",
     "home": "Home",
     "signIn": "Sign in",
     "notFound": "Page not found",

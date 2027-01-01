@@ -159,7 +159,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     { ...process.env, NEXT_PUBLIC_SUPABASE_URL: supabaseUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: supabaseAnonKey },
     {
       hosted: hostedBuild,
-      optionalUrls: ["EXPO_PUBLIC_DRIVER_SIGNUP_URL", "NEXT_PUBLIC_DRIVER_SIGNUP_URL"],
+      optionalUrls: ["EXPO_PUBLIC_PORTAL_BILLING_URL", "EXPO_PUBLIC_DRIVER_SIGNUP_URL", "NEXT_PUBLIC_DRIVER_SIGNUP_URL"],
     }
   );
 
@@ -309,6 +309,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       NEXT_PUBLIC_SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN,
       NEXT_PUBLIC_SENTRY_ENVIRONMENT: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT,
       NEXT_PUBLIC_AUTH_METHODS: process.env.NEXT_PUBLIC_AUTH_METHODS,
+      EXPO_PUBLIC_PORTAL_BILLING_URL: process.env.EXPO_PUBLIC_PORTAL_BILLING_URL,
       NEXT_PUBLIC_DRIVER_SIGNUP_URL: process.env.EXPO_PUBLIC_DRIVER_SIGNUP_URL ?? process.env.NEXT_PUBLIC_DRIVER_SIGNUP_URL,
       NEXT_PUBLIC_LOCALE: process.env.NEXT_PUBLIC_LOCALE,
     },

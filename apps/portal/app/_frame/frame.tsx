@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { createUiClient, type UiNavigationSection, type UiNotification } from "@masarx/api";
+import { canWriteOperations, createUiClient, type UiNavigationSection, type UiNotification } from "@masarx/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getUiDefaults } from "@masarx/config";
 import { cn, reportUiEvent, resolveCapabilitySet } from "@masarx/ui/client";
@@ -19,6 +19,9 @@ import {
 } from "../../../../packages/ui/src/navigation-preferences";
 import { useReadRegistry } from "../../../../packages/ui/src/read-registry-client";
 import { useHydrated } from "../../../../packages/ui/src/hooks/use-hydrated";
+import { normalizePath } from "../../../../packages/ui/src/navigation-paths";
+import { billingScope, type BillingAccess } from "../billing/decision";
+import { BillingContext, PortalRecovery, useBillingAccess } from "../billing/recovery";
 import { Icon, isIconName } from "../_kit";
 import { AccountMenu, useScopeName, type Account } from "./account-menu";
 import { BrandMark } from "./brand";
@@ -32,6 +35,7 @@ const Search = React.lazy(loadSearch);
 const { navigation: defaults, layout } = getUiDefaults();
 
 export type FrameProps = {
+  billing?: BillingAccess;
   appName: string;
   locale: string;
   basePath: string;
@@ -58,15 +62,24 @@ export function Frame(props: FrameProps) {
       defaultLayoutMode={layout.mode}
       layoutModeOptions={[...layout.modeOptions]}
     >
-      <FrameBody {...props} />
+      {props.billing ? <CheckedFrame {...props} billing={props.billing} /> : <FrameBody {...props} />}
     </NavigationStateProvider>
   );
 }
 
-function FrameBody({ appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
+function CheckedFrame(props: FrameProps & { billing: BillingAccess }) {
+  const { billing, account, organizationId } = props;
+  const scope = billingScope(account.id, organizationId, account.scopeType, account.scopeId);
+  const access = useBillingAccess(billing, scope, account.id, organizationId);
+  return <FrameBody {...props} billing={access} />;
+}
+
+function FrameBody({ billing, appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: Omit<FrameProps, "billing"> & { billing?: BillingAccess | null }) {
   const t = useTranslations("portal.frame");
   const pathname = usePathname() ?? "/";
   const router = useRouter();
+  const blocked = billing !== undefined && !canWriteOperations(billing?.state);
+  const isBilling = normalizePath(pathname, basePath) === "/billing";
   const queryClient = useQueryClient();
   const hydrated = useHydrated();
   const scopeName = useScopeName();
@@ -80,7 +93,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
   const notificationsQuery = useQuery({
     queryKey: ["portal-notifications", userId, organizationId, scopeType, scopeId],
     queryFn: () => notificationClient.listNotifications(50),
-    enabled: Boolean(userId),
+    enabled: Boolean(userId) && !blocked,
     staleTime: 30_000,
   });
 
@@ -129,7 +142,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
   );
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || isEditableTarget(event.target)) return;
+      if (blocked || event.defaultPrevented || event.repeat || isEditableTarget(event.target)) return;
       const shortcut = shortcuts.find(({ combo }) => matchesShortcut(event, combo));
       if (!shortcut) return;
       event.preventDefault();
@@ -137,7 +150,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shortcuts]);
+  }, [blocked, shortcuts]);
 
   // At lg the page scrolls in its own box, which the browser does not reset between pages.
   React.useEffect(() => {
@@ -179,7 +192,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
           onClick={() => setSearchOpen(true)}
           onPointerEnter={() => void loadSearch()}
           onFocus={() => void loadSearch()}
-          disabled={!hydrated}
+          disabled={!hydrated || blocked}
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-[var(--ui-radius-control)] text-[13px] text-ui-ink hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent lg:h-[34px] lg:w-80 lg:justify-start lg:border lg:border-ui-border lg:bg-ui-highlight lg:px-3 lg:text-ui-muted"
           data-testid="portal-navigation-command-palette"
         >
@@ -190,8 +203,8 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
           </kbd>
         </button>
         <ThemeMenu className="max-sm:hidden" />
-        <AccountMenu account={account} capabilities={capabilities} scopes={registry?.scopes ?? []} onShortcuts={() => setShortcutsOpen(true)} />
-        <NotificationCenter
+        <AccountMenu showBilling={billing?.canRead && !isBilling} account={account} capabilities={capabilities} scopes={registry?.scopes ?? []} onShortcuts={() => setShortcutsOpen(true)} />
+        {!blocked && <NotificationCenter
           notifications={notifications}
           unreadCount={notificationsQuery.data?.unread_count ?? 0}
           onMarkRead={markNotificationRead}
@@ -201,7 +214,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
             if (notification.route) router.push(notification.route);
           }}
           timeZone={account.details.find((detail) => /time.?zone/i.test(detail.key))?.value || "UTC"}
-        />
+        />}
       </header>
 
       <Drawer open={menuOpen} onOpenChange={setMenuOpen}>
@@ -247,13 +260,17 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
         </aside>
         <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col focus:outline-none">
           <div ref={content} className="min-w-0 flex-1 overflow-x-clip px-4 pb-8 pt-4 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden lg:px-6 print:overflow-visible print:p-0" data-testid="portal-app-shell-content">
-            {children}
+            {billing === undefined ? children : billing === null ? (
+              <div role="status" aria-busy="true">{t("states.loading")}</div>
+            ) : isBilling && billing.state ? (
+              <BillingContext.Provider value={billing}>{children}</BillingContext.Provider>
+            ) : <PortalRecovery access={billing}>{children}</PortalRecovery>}
           </div>
         </main>
       </div>
 
       <KeyboardShortcutsHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} shortcuts={shortcuts} title={t("shortcuts.title")} />
-      {searchOpen ? (
+      {searchOpen && !blocked ? (
         <React.Suspense fallback={null}>
           <Search
             onClose={() => setSearchOpen(false)}

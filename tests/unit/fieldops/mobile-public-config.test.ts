@@ -26,6 +26,7 @@ describe("mobile public config", () => {
   test("maps and trims Expo extra values before resolving public config", () => {
     const extra = {
       NEXT_PUBLIC_APP_NAME: "  Field Ops  ",
+      EXPO_PUBLIC_PORTAL_BILLING_URL: " https://portal.example.test/billing ",
       NEXT_PUBLIC_SUPABASE_URL: " https://example.supabase.co ",
       NEXT_PUBLIC_SUPABASE_ANON_KEY: " anon-key ",
       NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL: " https://functions.example/functions/v1 ",
@@ -56,6 +57,7 @@ describe("mobile public config", () => {
     expect(forwarded.NEXT_PUBLIC_APP_BASE_PATH).toBeUndefined();
     expect(forwarded.NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL).toBeUndefined();
     expect(resolved.NEXT_PUBLIC_APP_NAME).toBe("Field Ops");
+    expect(resolved.portalBillingUrl).toBe("https://portal.example.test/billing");
   });
 
   test("treats missing, empty, and non-string extra values as undefined", () => {

@@ -10,6 +10,7 @@ import {
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
 import { resolvePortalAppName } from "./_frame/app-name";
+import { billingAccess } from "./billing/access";
 import { PortalFrame } from "./_frame/portal-frame";
 import { PortalGate } from "./_frame/gate";
 import { PortalMessages } from "./_frame/messages";
@@ -43,7 +44,10 @@ const RootLayout = createRootLayout({
   ...app,
   testIdPrefix: "portal",
   authMode: "optional",
-  frame: PortalFrame,
+  frame: async ({ context, children }) => {
+    const billing = context.hasSession && !context.contextError ? await billingAccess(context) : undefined;
+    return <PortalFrame context={context} billing={billing}>{children}</PortalFrame>;
+  },
   gate: PortalGate,
   messagesProvider: PortalMessages,
 });
