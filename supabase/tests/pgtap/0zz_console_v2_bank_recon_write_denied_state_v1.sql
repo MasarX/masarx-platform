@@ -6,7 +6,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(24);
+SELECT plan(26);
 
 DO $$
 DECLARE
@@ -359,6 +359,18 @@ SELECT is(
 
 SELECT set_config('request.jwt.claim.sub', current_setting('test.cv2_bank_recon_ops_user'), true);
 SET LOCAL ROLE authenticated;
+
+SELECT throws_ok(
+  format('SELECT api.ui_record_bank_statement_event_v1(%L::jsonb)', jsonb_build_object(
+    'bank_account_id', candidate.id, 'bank_account_key', candidate.key,
+    'direction', 'in', 'amount', 123.45, 'currency', 'sar',
+    'idempotency_key', 'cv2-bank-recon-conflicting-account'
+  )), '23514', NULL, candidate.description
+)
+FROM (VALUES
+  (current_setting('test.cv2_bank_recon_bank_account'), 'unknown-key', 'Console cannot discard a conflicting key'),
+  ('invalid', current_setting('test.cv2_bank_recon_bank_account_key'), 'Console cannot fall back from a malformed UUID')
+) AS candidate(id, key, description);
 
 SELECT ok(
   (
