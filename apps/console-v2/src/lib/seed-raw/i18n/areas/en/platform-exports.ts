@@ -3,6 +3,7 @@ const messages = {
     eyebrow: 'Platform',
     title: 'Cross-tenant exports',
     platformOnly: 'Only platform staff can create cross-tenant exports.',
+    supportBlocked: 'End the support session to access cross-tenant exports.',
     loadFailed: 'Export jobs could not be loaded',
     newTitle: 'Request an export',
     asyncHint: 'Runs in the background and is audited.',

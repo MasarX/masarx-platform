@@ -4,7 +4,7 @@ import { Chip, type ChipKind } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
-import { CAP } from '@/lib/capabilities';
+import { CAP, PLATFORM_EXPORT_PERMISSIONS, canAccessPlatformExports } from '@/lib/capabilities';
 import {
   useCancelCrossTenantExport,
   useCrossTenantExportJobs,
@@ -18,7 +18,7 @@ import {
   type RedactionPolicy,
 } from '@/lib/data-source/cross-tenant-exports';
 import { useI18n } from '@/lib/i18n';
-import { useCapability, useIdentity } from '@/lib/identity';
+import { useIdentity } from '@/lib/identity';
 import { usePlatformTenants } from '@/lib/tenant-queries';
 const STATUS_KIND: Record<string, ChipKind> = {
   queued: 'info',
@@ -124,6 +124,7 @@ function ExportRequestForm({ tenantRows }: { tenantRows: Array<{ id: string; nam
           type="submit"
           kind="primary"
           label={t('platformExports.create')}
+          capability={CAP.PLATFORM_EXPORTS_CREATE}
           disabled={!ready || enqueue.isPending}
         />
       </div>
@@ -191,7 +192,7 @@ function JobRow({ job }: { job: CrossTenantExportJob }) {
             size="sm"
             label={t('platformExports.download')}
             onClick={() => void download()}
-            capability={CAP.ORGANIZATIONS_READ}
+            capability={CAP.PLATFORM_EXPORTS_CREATE}
           />
         ) : null}
         {canCancel ? (
@@ -201,7 +202,7 @@ function JobRow({ job }: { job: CrossTenantExportJob }) {
             label={t('platformExports.cancel')}
             disabled={cancel.isPending}
             onClick={() => cancel.mutate(job.id)}
-            capability={CAP.ORGANIZATIONS_READ}
+            capability={CAP.PLATFORM_EXPORTS_CREATE}
           />
         ) : null}
       </div>
@@ -210,9 +211,8 @@ function JobRow({ job }: { job: CrossTenantExportJob }) {
 }
 export function CrossTenantExportsModule() {
   const { t } = useI18n();
-  const { isPlatformUser } = useIdentity();
-  const canRead = useCapability(CAP.ORGANIZATIONS_READ);
-  const allowed = canRead && isPlatformUser();
+  const identity = useIdentity();
+  const allowed = canAccessPlatformExports(identity);
   const tenants = usePlatformTenants(allowed);
   const jobs = useCrossTenantExportJobs(allowed);
   return (
@@ -225,8 +225,14 @@ export function CrossTenantExportsModule() {
       {!allowed ? (
         <StateView
           kind="denied"
-          capability={canRead ? undefined : CAP.ORGANIZATIONS_READ}
-          hint={t('platformExports.platformOnly')}
+          capability={PLATFORM_EXPORT_PERMISSIONS.find((cap) => !identity.hasCapability(cap))}
+          hint={
+            identity.supportSession
+              ? t('platformExports.supportBlocked')
+              : !identity.isPlatformUser()
+                ? t('platformExports.platformOnly')
+                : undefined
+          }
         />
       ) : tenants.isLoading || jobs.isLoading ? (
         <StateView kind="loading" />

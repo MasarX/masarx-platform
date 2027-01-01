@@ -5,6 +5,7 @@ const messages: CatalogShape<typeof English> = {
     eyebrow: 'المنصّة',
     title: 'تصدير متعدد المستأجرين',
     platformOnly: 'يمكن لموظفي المنصّة فقط إنشاء تصديرات متعددة المستأجرين.',
+    supportBlocked: 'أنهِ جلسة الدعم للوصول إلى التصديرات متعددة المستأجرين.',
     loadFailed: 'تعذّر تحميل مهام التصدير',
     newTitle: 'طلب تصدير',
     asyncHint: 'يعمل في الخلفية ويُسجّل في سجل التدقيق.',

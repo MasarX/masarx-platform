@@ -188,6 +188,9 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة الاستلامات",
     request: "طلب استلام الشحنات",
   },
+  platform_exports: {
+    create: "إنشاء تصديرات متعددة المستأجرين",
+  },
   provider_auth: {
     read: "قراءة مصادقة المزوّدين",
   },

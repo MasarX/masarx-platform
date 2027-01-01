@@ -3,7 +3,7 @@
 // untyped JS (seed-raw/navigation.js), so we narrow it here in one place.
 import { normalizeWorkResourceKey, resourceKeyFromNavigationHref } from '@masarx/ui/work-count-tiles';
 import * as api from '@/lib/api';
-import { formatCapabilityRequirement } from '@/lib/capabilities';
+import { CAP, canAccessPlatformExports, formatCapabilityRequirement } from '@/lib/capabilities';
 import { englishT, fill, type Translate } from '@/lib/i18n';
 import type { Locale } from '@/lib/i18n-catalog';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
@@ -246,6 +246,7 @@ const CANONICAL_ROUTE_CAPABILITIES: Partial<Record<RoutePath, string>> = {
   '/insights/domain-events': 'observability.read',
   '/insights/resolutions': 'observability.read',
   '/platform/access': 'access_policy.read',
+  '/platform/exports': CAP.PLATFORM_EXPORTS_CREATE,
   '/integrations/catalog': 'integration_plugins.read',
   '/integrations/automation': 'automation_marketplace.read',
   '/integrations/customer-migration': 'integration_plugins.read',
@@ -415,6 +416,7 @@ export interface NavAccessContext {
   hasCapability: (capability?: string | null) => boolean;
   currentScopeType?: () => AccessScopeType;
   isPlatformUser?: () => boolean;
+  supportSession?: { id: string } | null;
 }
 
 export function navItemRequiredCapabilities(item: NavItem): string[] {
@@ -434,6 +436,7 @@ function hasRequiredScope(item: NavItem, identity: NavAccessContext): boolean {
 }
 
 export function canAccessNavItem(item: NavItem, identity: NavAccessContext): boolean {
+  if (routePathPart(item.routePath) === '/platform/exports') return canAccessPlatformExports(identity);
   const requiredCapabilities = navItemRequiredCapabilities(item);
   const hasRequiredCapability =
     requiredCapabilities.length === 0 ||
