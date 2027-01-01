@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(98);
+SELECT plan(104);
 SELECT has_table('public', 'system_work_queue_items', 'queue projection exists');
 SELECT has_table('public', 'system_work_action_log', 'append-only action ledger exists');
 SELECT has_function('public', 'ui_system_work_v1', ARRAY['jsonb'], 'redacted projection function exists');
@@ -10,46 +10,27 @@ SELECT has_function('public', 'system_work_live_queue_v1', ARRAY['uuid','text','
 SELECT has_function('public', 'system_work_apply_source_action_v1', ARRAY['text', 'uuid', 'text', 'text'], 'canonical queue action helper exists');
 SELECT function_privs_are(ns::name, fn::name, ARRAY['jsonb'], 'authenticated', ARRAY['EXECUTE'], ns || '.' || fn || ' is callable')
 FROM unnest(ARRAY['public','api']) ns CROSS JOIN unnest(ARRAY['ui_system_work_v1','ui_system_work_action_v1']) fn;
-SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_queue_items', 'SELECT'), 'authenticated cannot read raw queue rows');
-SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_worker_state', 'SELECT'), 'authenticated cannot read global worker state');
-SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_action_log', 'SELECT'), 'authenticated cannot read action log details');
-SELECT ok(NOT has_function_privilege('authenticated', 'public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure, 'EXECUTE'), 'raw projection is not callable by authenticated clients');
-SELECT ok(position('payload' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) = 0, 'projection does not expose raw payload');
-SELECT ok(position('reason_detail' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) = 0, 'projection does not expose raw reason detail');
-SELECT ok(position('q.*' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) = 0, 'projection selects an explicit redacted column set');
-SELECT ok(position('WHERE v_platform' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) > 0, 'worker state is platform-only');
-SELECT ok(position('idempotency_key' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0, 'control requires idempotency key');
-SELECT ok(position('dedupe_scope' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0, 'control scopes idempotency to the resource boundary');
-SELECT ok(position('ON CONFLICT (dedupe_scope, idempotency_key) DO NOTHING' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0, 'concurrent actions are atomically deduplicated');
-SELECT ok(position('system_work_apply_source_action_v1' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0, 'item controls call the canonical action helper');
-SELECT ok(position('An item or a complete source is required' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0, 'unbound projection rows fail closed');
-SELECT ok(position('system_work_worker_state' in pg_get_functiondef('public.check_throttle(text)'::regprocedure)) > 0, 'check_throttle reads the SystemWork pause state');
-SELECT ok(position('Worker paused by SystemWork operator' in pg_get_functiondef('public.check_throttle(text)'::regprocedure)) > 0, 'paused workers are ineligible');
-SELECT ok(position('app.force_worker' in pg_get_functiondef('public.check_throttle(text)'::regprocedure)) > 0, 'worker cadence force override remains present');
-SELECT ok(position('source_kind' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'projection rows carry canonical source binding');
-SELECT ok(position(source_table in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0,
-  'live projection reads ' || source_table)
-FROM unnest(ARRAY['domain_events','webhook_inbox','outbound_calls','label_jobs','workflow_trigger_fires']) source_table;
-SELECT ok(position('enqueue_ops_quarantine' in pg_get_functiondef('public.system_work_apply_source_action_v1(text, uuid, uuid, text, text)'::regprocedure)) > 0, 'quarantine uses canonical quarantine ledger');
-SELECT ok(position('organization_id' in pg_get_functiondef('public.system_work_apply_source_action_v1(text, uuid, text, text)'::regprocedure)) > 0, 'canonical action helper resolves tenant ownership');
-SELECT is((SELECT provolatile::text FROM pg_proc WHERE oid = 'public.ui_system_work_v1(jsonb)'::regprocedure),
-  's', 'neither platform nor tenant reads may write');
-SELECT is((SELECT provolatile::text FROM pg_proc WHERE oid = 'public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure),
-  's', 'the underlying projection is read-only');
-SELECT ok(NOT has_function_privilege('authenticated', 'public.system_work_apply_source_action_v1(text,uuid,uuid,text,text)', 'EXECUTE'),
-  'authenticated cannot invoke the canonical helper directly');
-SELECT ok(has_function_privilege('service_role', 'public.system_work_apply_source_action_v1(text,uuid,uuid,text,text)', 'EXECUTE'),
-  'service role retains the canonical helper');
-SELECT ok(position('INSERT INTO public.system_work_queue_items' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) = 0, 'tenant-capable read contains no projection writes');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_' || t, 'SELECT'), 'no raw read of ' || t)
+FROM unnest(ARRAY['queue_items','worker_state','action_log']) t;
+SELECT ok(NOT has_function_privilege('authenticated', 'public.system_work_live_queue_v1(uuid,text,uuid)', 'EXECUTE'), 'raw projection stays internal');
+SELECT ok(position(term in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) = 0, 'read excludes ' || term)
+FROM unnest(ARRAY['payload','reason_detail','q.*','INSERT INTO public.system_work_queue_items']) term;
+SELECT ok(position(term in pg_get_functiondef(fn::regprocedure)) > 0, fn || ' includes ' || term)
+FROM (VALUES
+  ('public.ui_system_work_v1(jsonb)', ARRAY['WHERE v_platform','''jobs'', v_jobs']),
+  ('public.ui_system_work_action_v1(jsonb)', ARRAY['idempotency_key','dedupe_scope','ON CONFLICT (dedupe_scope, idempotency_key) DO NOTHING',
+    'system_work_apply_source_action_v1','An item or a complete source is required','WHERE organization_id = v_org',
+    'ON CONFLICT (organization_id, source_kind, source_id) DO NOTHING']),
+  ('public.check_throttle(text)', ARRAY['system_work_worker_state','Worker paused by SystemWork operator','app.force_worker']),
+  ('public.system_work_live_queue_v1(uuid,text,uuid)', ARRAY['source_kind','domain_events','webhook_inbox','outbound_calls','label_jobs','workflow_trigger_fires']),
+  ('public.system_work_apply_source_action_v1(text,uuid,uuid,text,text)', ARRAY['enqueue_ops_quarantine','organization_id = p_organization_id']),
+  ('public.system_work_apply_source_action_v1(text,uuid,text,text)', ARRAY['organization_id'])
+) f(fn,terms) CROSS JOIN unnest(terms) term;
+SELECT is((SELECT provolatile::text FROM pg_proc WHERE oid = fn::regprocedure), 's', fn || ' is read-only')
+FROM unnest(ARRAY['public.ui_system_work_v1(jsonb)','public.system_work_live_queue_v1(uuid,text,uuid)']) fn;
+SELECT is(has_function_privilege(role_name::name, 'public.system_work_apply_source_action_v1(text,uuid,uuid,text,text)', 'EXECUTE'),
+  permitted, 'canonical helper access for ' || role_name) FROM (VALUES ('authenticated',false), ('service_role',true)) roles(role_name,permitted);
 SELECT has_function('public', 'system_work_apply_source_action_v1', ARRAY['text', 'uuid', 'uuid', 'text', 'text'], 'organization-scoped canonical action helper exists');
-SELECT ok(position('WHERE organization_id = v_org' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0,
-  'projection action updates are organization-scoped');
-SELECT ok(position('ON CONFLICT (organization_id, source_kind, source_id) DO NOTHING' in pg_get_functiondef('public.ui_system_work_action_v1(jsonb)'::regprocedure)) > 0,
-  'projection upserts use the organization-scoped queue key');
-SELECT ok(position('organization_id = p_organization_id' in pg_get_functiondef('public.system_work_apply_source_action_v1(text, uuid, uuid, text, text)'::regprocedure)) > 0,
-  'canonical source lookup is organization-scoped');
-SELECT ok(position('''jobs'', v_jobs' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) > 0,
-  'platform reads preserve scheduled-job data');
 
 CREATE TEMP TABLE system_work_collision_ids ON COMMIT DROP AS
 SELECT gen_random_uuid() AS organization_a, gen_random_uuid() AS organization_b, gen_random_uuid() AS source_id;
@@ -59,6 +40,18 @@ SELECT org, gen_random_uuid() AS client, gen_random_uuid() AS shipment, gen_rand
 FROM system_work_collision_ids CROSS JOIN LATERAL unnest(ARRAY[organization_a, organization_b]) org;
 INSERT INTO public.organizations (id, name, slug)
 SELECT org, 'SystemWork collision ' || org, 'system-work-' || left(org::text, 8) FROM label_fixtures;
+-- Extending a category must not silently expand the operator contract.
+INSERT INTO public.lookup_values (lookup_definition_id, value, label)
+SELECT id, 'extra', 'Extra' FROM public.lookup_definitions WHERE category IN ('system_work_action','system_work_scope','system_work_source');
+SELECT throws_ok($$INSERT INTO public.system_work_action_log(dedupe_scope,action,reason_digest,idempotency_key)
+  VALUES ('test','extra','','')$$, '23514', NULL, 'unrecognized action refused');
+SELECT throws_ok($$INSERT INTO public.system_work_queue_items(id,organization_id,source_kind,source_id)
+  SELECT gen_random_uuid(),organization_a,'extra',source_id FROM system_work_collision_ids$$, '23514', NULL, 'unrecognized source refused');
+SELECT lives_ok($$INSERT INTO public.system_work_noisy_neighbor_policy(scope_type,queue_key) VALUES ('system','labels')$$, 'system policy accepts null scope');
+SELECT throws_ok(format($$UPDATE public.system_work_noisy_neighbor_policy SET scope_type=%L, scope_id=%L WHERE queue_key='labels'$$, kind, org),
+  '23514', CASE WHEN kind = 'extra' THEN 'Invalid lookup value for public.system_work_noisy_neighbor_policy.scope_type: "extra" is not an allowed value for category "system_work_scope"' END,
+  'invalid policy scope ' || kind)
+FROM (VALUES ('extra',NULL::uuid),('tenant',NULL),('system',gen_random_uuid())) invalid(kind,org);
 INSERT INTO public.clients (id, organization_id, name, slug, status)
 SELECT client, org, 'Synthetic', 'sw-' || client, 'active' FROM label_fixtures;
 INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)

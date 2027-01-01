@@ -3,10 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
-ALTER TABLE public.system_work_queue_items
-  ADD COLUMN source_kind TEXT NOT NULL CHECK (source_kind IN
-    ('domain_event', 'webhook_inbox', 'outbound_call', 'label_job', 'workflow_trigger_fire')),
-  ADD COLUMN source_id UUID NOT NULL;
+ALTER TABLE public.system_work_queue_items ADD COLUMN source_id UUID NOT NULL;
 CREATE UNIQUE INDEX system_work_queue_items_source_uidx
   ON public.system_work_queue_items (organization_id, source_kind, source_id);
 
