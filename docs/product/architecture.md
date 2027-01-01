@@ -64,6 +64,8 @@ When a call gets no stored result before its lease ends, `requeue_expired_edge_j
 - **Internal**: `domain_events` ledger captures shipment actions, address updates, and other system triggers. `run_domain_events_worker()` consults `domain_event_policy` settings and starts the configured workflow template.
 - **Completion**: Workflow status transitions update `domain_events` and emit `decision_log` entries automatically.
 
+SystemWork applies per-organization concurrency and rolling-minute limits when `run_domain_events_worker()` dispatches requests and `run_workflow_run_triggers_worker()` starts linked runs. Processing events linked to the same run share one slot. Terminal runs, including stopped runs, release concurrency without refunding minute credit. Claimed fires and started fires with active target workflows occupy linked-run slots. Only a fresh start uses the minute budget. The worker compares its unique `system_work_claim_id` with the stored workflow context and marks idempotent replays as skipped. Inline settings approvals share the request budget after deduplication. When the worker or tenant is paused, busy or at capacity, the settings request rolls back with retryable HTTP 429 (`system_work_requests_busy`). A busy or capped tenant keeps its pending work and other tenants can fill the batch. Without an enabled tenant or system policy, the existing worker batch limit applies.
+
 The live tables-only dataflows reflecting this pattern are kept in:
 
 - `docs/product/diagrams/subsystems-tables-engine-first.mmd`
