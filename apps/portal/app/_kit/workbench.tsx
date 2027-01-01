@@ -17,6 +17,7 @@ import {
   ModalContent,
   ModalTitle,
   reportUiEvent,
+  useBrowserExport,
 } from "@masarx/ui/client";
 import { ActionButton, Blank, buttonClasses, Chip, fieldClasses, LoadingRows, type Tone } from "./parts";
 import { Icon, type IconName } from "./icons";
@@ -430,7 +431,9 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     if (first && writeUrlState("", { ...readUrlState(window.location.search), page: 1 }) === "") openSaved(first);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the views have arrived
   }, [ready, stored.ready]);
-  const exportRows = () => {
+  const requestExport = useBrowserExport();
+  const exportRows = async () => {
+    if (!(await requestExport(picked.length ? "table_selected_csv" : "table_visible_csv"))) return;
     const list = picked.length ? picked : rows;
     const csv = toCsv([
       visible.map((column) => column.label),

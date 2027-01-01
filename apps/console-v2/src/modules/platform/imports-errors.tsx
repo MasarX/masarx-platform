@@ -1,19 +1,8 @@
 // imports-errors.tsx: the errors of one import, with a file to work from.
+import { downloadBrowserExport } from '@/lib/browser-export';
 import { Button } from '@/components/Button';
 import { fill, useI18n } from '@/lib/i18n';
 import { importErrorsCsv, type ImportErrorRow } from './imports-list';
-
-function saveCsv(name: string, csv: string) {
-  // The byte order mark makes Excel read Arabic text correctly.
-  const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
 
 export function ImportErrors({
   errors,
@@ -50,7 +39,14 @@ export function ImportErrors({
           kind="primary"
           iconName="download"
           label={t('platformImports.errors.download')}
-          onClick={() => saveCsv(fileName, importErrorsCsv(errors, labels))}
+          onClick={() =>
+            void downloadBrowserExport(
+              t,
+              'import_errors_csv',
+              fileName,
+              `\uFEFF${importErrorsCsv(errors, labels)}`,
+            )
+          }
         />
       </div>
       <p className="state__hint" style={{ margin: '4px 0 8px' }}>

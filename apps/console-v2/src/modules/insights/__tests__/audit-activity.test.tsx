@@ -78,6 +78,27 @@ describe('AuditActivity', () => {
     expect(screen.getByText('MasarX support')).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'Browser export requested'],
+    ['ar', 'طُلب تصدير ملف من المتصفح'],
+  ] as const)('describes a browser request without claiming file delivery (%s)', async (locale, label) => {
+    vi.spyOn(insights, 'listAuditEvents').mockResolvedValue({
+      rows: [
+        event({
+          category: 'security',
+          action: 'security.sensitive_exported',
+          resource_type: 'browser_export_request',
+          resource_id: null,
+          resource_label: null,
+          metadata: { phase: 'requested', export_kind: 'ledger_csv' },
+        }),
+      ],
+      next_cursor: null,
+    });
+    open(locale);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
   it('filters and searches on the server', async () => {
     const list = vi.spyOn(insights, 'listAuditEvents');
     const user = userEvent.setup();

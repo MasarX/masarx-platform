@@ -1,7 +1,9 @@
+import { auditBrowserExport, type BrowserExportKind } from "./browser-export";
 import { createBrowserClient } from "@masarx/auth/browser";
 import { getPublicConfig } from "@masarx/config";
 import { createUiClientFromSupabase } from "./ui-client";
 
+export type { BrowserExportKind } from "./browser-export";
 export { normalizeUiScopeType } from "./scope-normalize";
 export { normalizeUiScope } from "./scope-normalize";
 export { isRetriableNetworkError, isRetriableSupabaseError } from "./retry";
@@ -1390,6 +1392,16 @@ export {
   type TabularImportRowOverrides,
 } from "./tabular-import";
 
+
+/** Server downloads already have their own audit boundary. Only use for locally built files. */
+export async function confirmBrowserExport(kind: BrowserExportKind): Promise<boolean> {
+  try {
+    return await auditBrowserExport(createBrowserClient(), kind);
+  } catch {
+    // Callers show a localized failure without exposing RPC diagnostics.
+    return false;
+  }
+}
 
 export function createUiClient() {
   return createUiClientFromSupabase(createBrowserClient());

@@ -38,6 +38,7 @@ export function useAuditWords(personName: (userId: unknown) => string | null) {
   const settingValueText = useSettingValueText();
   return useMemo(() => {
     const action = (code: string, resourceType?: string): string => {
+      if (resourceType === 'browser_export_request') return t('insightsAudit.event.browser_export_request');
       const known = catalogLabel(t, 'insightsAudit.event', code);
       if (known) return known;
       const rest = code.slice(code.indexOf('.') + 1);

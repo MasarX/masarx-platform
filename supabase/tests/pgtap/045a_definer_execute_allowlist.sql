@@ -153,6 +153,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.release_kill_switch_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3)', 'unverified'),
   ('api.remove_branch_member_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.reopen_support_case_v1(jsonb)', '{authenticated}', 'reviewed: Console V2 reopen action via apps/console-v2/src/modules/support/cases.tsx (support.write)', 'unverified'),
+  ('api.request_browser_export_v1(text)', '{authenticated}', 'Active caller only, session-derived organization and client, fixed export request kinds', 'postgres'),
   ('api.request_capability_grant_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.request_label_reprint(uuid,text,uuid,text)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.request_zone_override_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),

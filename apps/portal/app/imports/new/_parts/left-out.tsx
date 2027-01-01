@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { ActionButton, Card } from "../../../_kit";
+import { useBrowserExport } from "@masarx/ui/client";
 import { saveCsv } from "./shipment-file";
 import type { LeftOut } from "./use-upload";
 
@@ -18,6 +19,7 @@ export function LeftOutCard({
   why: (row: LeftOut) => string;
 }) {
   const t = useTranslations("portal.import");
+  const requestExport = useBrowserExport();
   if (!rows.length) return null;
   return (
     <Card
@@ -26,7 +28,8 @@ export function LeftOutCard({
         <ActionButton
           size="sm"
           icon="download"
-          onClick={() =>
+          onClick={async () => {
+            if (!(await requestExport("import_excluded_csv"))) return;
             saveCsv(
               `${name.replace(/\.\w+$/, "")}-${t("run.fileSuffix")}.csv`,
               [
@@ -36,8 +39,8 @@ export function LeftOutCard({
                   why(entry),
                 ]),
               ],
-            )
-          }
+            );
+          }}
         >
           {t("run.download")}
         </ActionButton>

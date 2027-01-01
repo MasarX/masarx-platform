@@ -7,6 +7,7 @@
 // All buttons gate on `mappings.write` (mirrors backend RLS on
 // public.mapping_configs per supabase/migrations/202601071220:104).
 
+import { downloadBrowserExport } from '@/lib/browser-export';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -2004,15 +2005,11 @@ export function MappingModule() {
     {
       label: t('integrationsMapping.mappingModule.bulkExportJson'),
       icon: 'download',
-      onClick: (rs) => {
-        const blob = new Blob([JSON.stringify(rs, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `mapping-configs-${Date.now()}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        pushToast(tCount('integrationsMapping.mappingModule.exportedMappings', rs.length), 'good');
+      onClick: async (rs) => {
+        const saved = await downloadBrowserExport(
+          t, 'mapping_configs_json', `mapping-configs-${Date.now()}.json`, JSON.stringify(rs, null, 2),
+        );
+        if (saved) pushToast(tCount('integrationsMapping.mappingModule.exportedMappings', rs.length), 'good');
       },
     },
   ];

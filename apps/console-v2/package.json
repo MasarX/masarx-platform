@@ -33,6 +33,7 @@
     "verify": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
+    "@masarx/api": "0.1.0",
     "@masarx/config": "0.1.0",
     "@masarx/ui": "0.1.0",
     "@radix-ui/react-dialog": "^1.3.1",

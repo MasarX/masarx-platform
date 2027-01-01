@@ -487,6 +487,7 @@ const messages: CatalogShape<typeof English> = {
       group: 'تجميع',
       columnsCount: 'الأعمدة · {shown}/{total}',
       densityActive: 'الكثافة · {density}',
+      exportFailed: 'لم يكتمل التصدير. حاول مرة أخرى.',
       exportCsv: 'تصدير CSV',
       saveView: 'حفظ الإعدادات الحالية في العرض',
       views: 'طرق العرض',

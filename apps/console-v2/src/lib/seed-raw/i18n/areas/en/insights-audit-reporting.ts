@@ -40,6 +40,7 @@ const messages = {
       settings: 'Settings',
     },
     event: {
+      browser_export_request: 'Browser export requested',
       audit_log_exported: 'Audit log exported',
     },
     actorType: {
