@@ -112,6 +112,17 @@ BEGIN
   RETURN NEXT is((SELECT count(DISTINCT target_workflow_run_id)::int FROM public.workflow_trigger_fires
       WHERE organization_id = healthy AND fire_status = 'started'), 4, 'an uncapped tenant can fill the fire batch');
 
+  -- Stopping the target releases that slot. A separate outstanding claim still blocks dispatch.
+  PERFORM public.workflow_mark_run_stopped(target_workflow_run_id, 'dispatch fixture')
+    FROM public.workflow_trigger_fires WHERE organization_id = capped AND fire_status = 'started';
+  UPDATE public.workflow_trigger_fires SET fire_status = 'claimed' WHERE id = (
+    SELECT id FROM public.workflow_trigger_fires WHERE organization_id = capped AND fire_status = 'pending'
+    ORDER BY created_at DESC LIMIT 1);
+  RETURN NEXT is(pg_temp.dispatch_tick(), ARRAY['completed','completed'], 'tick with a claimed fire');
+  RETURN NEXT is((SELECT count(*)::int FROM public.workflow_trigger_fires WHERE organization_id = capped
+    AND fire_status = 'pending' AND attempts = 0), 1, 'a claimed fire consumes the slot released by a stopped run');
+  UPDATE public.workflow_trigger_fires SET fire_status = 'pending' WHERE organization_id = capped AND fire_status = 'claimed';
+
   -- Real completion releases concurrency, but cannot return minute capacity.
   FOR n IN 1..2 LOOP
     UPDATE public.workflow_runs SET workflow_status = 'completed', completed_at = now()

@@ -103,6 +103,14 @@ test('concurrent claimants skip one busy tenant, then hand off each queue after 
       // No committed test data. The competing session needs only the tenant key.
       await contender.query('BEGIN');
       expect(await tryClaims(contender, busy)).toEqual({ request: true, fire: true });
+      await worker.query('SAVEPOINT inline_request');
+      await expect(worker.query(
+        `INSERT INTO public.domain_events (organization_id, event_type, resource_type, resource_id)
+         SELECT $1, 'settings_change.requested', 'settings_version', settings_version_id
+         FROM public.settings WHERE category = 'domain_event_policy' AND scope_type = 'tenant' AND scope_hash = $1`,
+        [busy],
+      )).rejects.toMatchObject({ code: 'PT429', message: 'system_work_requests_busy' });
+      await worker.query('ROLLBACK TO inline_request');
       await tick(worker);
       expect(await states(worker, busy)).toEqual({ request: 'pending', fire: 'pending', attempts: 0 });
       const started = { request: 'processing', fire: 'started', attempts: 1 };

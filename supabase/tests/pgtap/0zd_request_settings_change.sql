@@ -2,7 +2,7 @@
 SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(6);
+SELECT plan(12);
 
 CREATE FUNCTION pg_temp.settings_request_tap() RETURNS SETOF TEXT LANGUAGE plpgsql AS $$
 DECLARE
@@ -75,6 +75,8 @@ BEGIN
     )
   );
 
+  INSERT INTO public.system_work_noisy_neighbor_policy
+    (scope_type, scope_id, queue_key, max_inflight, max_per_minute) VALUES ('tenant', v_org, 'requests', 1, 1);
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
@@ -114,6 +116,32 @@ BEGIN
     1,
     'settings_change.requested starts the inline approval workflow'
   );
+  RETURN NEXT is(public.system_work_capacity_v1('requests', v_org, 0, 1), 0,
+    'inline approval spent the shared request minute');
+  INSERT INTO public.domain_events (organization_id, event_type, resource_type, resource_id)
+    VALUES (v_org, 'settings_change.requested', 'settings_version', v_sv);
+  RETURN NEXT is((SELECT count(*)::int FROM public.domain_events d JOIN public.domain_events first_event
+      ON first_event.id = v_event AND first_event.workflow_run_id = d.workflow_run_id
+      WHERE d.resource_id = v_sv AND d.status = 'skipped'), 1,
+    'a duplicate still resolves the original run when the budget is exhausted');
+
+  UPDATE public.system_work_noisy_neighbor_policy SET max_inflight = 2 WHERE scope_id = v_org AND queue_key = 'requests';
+  RETURN NEXT throws_ok(format(
+    $request$SELECT * FROM public.request_settings_change_v1('domain_event_policy', 'tenant', %L,
+      jsonb_build_object('events', jsonb_build_object('integration.busy',
+        jsonb_build_object('workflow_template_id', gen_random_uuid()))), 'refused by minute')$request$, v_org),
+    'PT429', 'system_work_requests_busy', 'minute exhaustion is retryable');
+  UPDATE public.system_work_noisy_neighbor_policy SET max_inflight = 1, max_per_minute = 2
+    WHERE scope_id = v_org AND queue_key = 'requests';
+  RETURN NEXT throws_ok(format(
+    $request$SELECT * FROM public.request_settings_change_v1('domain_event_policy', 'tenant', %L,
+      jsonb_build_object('events', jsonb_build_object('integration.busy',
+        jsonb_build_object('workflow_template_id', gen_random_uuid()))), 'refused by concurrency')$request$, v_org),
+    'PT429', 'system_work_requests_busy', 'an active approval also blocks dispatch with minute credit left');
+  RETURN NEXT is((SELECT count(*)::int FROM public.settings_versions WHERE scope_id = v_org
+      AND change_reason IN ('refused by minute', 'refused by concurrency')), 0, 'neither refusal leaves a settings version');
+  RETURN NEXT is((SELECT count(*)::int FROM public.domain_events WHERE organization_id = v_org
+      AND event_type = 'settings_change.requested' AND resource_id <> v_sv), 0, 'neither refusal leaves an orphan event');
 END $$;
 SELECT * FROM pg_temp.settings_request_tap();
 

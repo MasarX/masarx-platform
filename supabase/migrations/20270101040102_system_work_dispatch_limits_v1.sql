@@ -11,6 +11,22 @@ CREATE INDEX IF NOT EXISTS workflow_trigger_fires_started_target_v1
   ON public.workflow_trigger_fires (organization_id, target_workflow_run_id)
   WHERE fire_status = 'started';
 
+-- Inline approvals and queued events share exactly the same lock and count.
+CREATE FUNCTION public.system_work_request_capacity_v1(p_org uuid, p_requested integer)
+RETURNS integer LANGUAGE plpgsql VOLATILE SET search_path TO pg_catalog, pg_temp AS $function$
+DECLARE
+  active_count integer;
+BEGIN
+  IF public.system_work_try_lock_v1('requests', p_org) IS NOT TRUE THEN RETURN 0; END IF;
+  SELECT count(*) INTO active_count FROM public.domain_events
+  WHERE organization_id = p_org AND status = 'processing';
+  RETURN public.system_work_capacity_v1('requests', p_org, active_count, p_requested);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.system_work_request_capacity_v1(uuid, integer)
+  FROM PUBLIC, anon, authenticated, service_role, edge_api_caller_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.system_work_request_capacity_v1(uuid, integer) TO postgres;
+
 CREATE OR REPLACE FUNCTION public.run_domain_events_worker()
  RETURNS json
  LANGUAGE plpgsql
@@ -32,7 +48,6 @@ DECLARE
     v_org UUID;
     v_resolved_org UUID;
     v_left integer;
-    v_active integer;
     v_allow integer;
     v_count integer;
     v_budget jsonb := '{}'::jsonb;
@@ -102,12 +117,7 @@ BEGIN
             END IF;
             v_allow := (v_budget->>v_org::text)::integer;
             IF v_allow IS NULL THEN
-                v_allow := 0;
-                IF public.system_work_try_lock_v1('requests', v_org) THEN
-                    SELECT count(*) INTO v_active FROM public.domain_events
-                    WHERE organization_id = v_org AND status = 'processing';
-                    v_allow := public.system_work_capacity_v1('requests', v_org, v_active, v_left);
-                END IF;
+                v_allow := public.system_work_request_capacity_v1(v_org, v_left);
                 v_budget := jsonb_set(v_budget, ARRAY[v_org::text], to_jsonb(COALESCE(v_allow, 0)));
             END IF;
             v_count := COALESCE((v_started->>v_org::text)::integer, 0);
@@ -296,10 +306,7 @@ BEGIN
     v_max_completed_at := NULL;
 
     WITH eligible AS (
-      SELECT
-        wr.id,
-        wr.completed_at,
-        wr.context
+      SELECT wr.id, wr.completed_at, wr.context
       FROM public.workflow_runs wr
       WHERE wr.workflow_template_id = v_trigger.source_workflow_template_id
         AND wr.completed_at IS NOT NULL
@@ -310,20 +317,9 @@ BEGIN
     ),
     ins AS (
       INSERT INTO public.workflow_trigger_fires (
-        organization_id,
-        workflow_run_trigger_id,
-        source_workflow_run_id,
-        fire_status,
-        created_at,
-        updated_at
+        organization_id, workflow_run_trigger_id, source_workflow_run_id, fire_status, created_at, updated_at
       )
-      SELECT
-        v_trigger.organization_id,
-        v_trigger.id,
-        e.id,
-        'pending',
-        now(),
-        now()
+      SELECT v_trigger.organization_id, v_trigger.id, e.id, 'pending', now(), now()
       FROM eligible e
       LEFT JOIN public.workflow_templates wt ON wt.id = v_trigger.source_workflow_template_id
       WHERE public.workflow_run_in_scope_v1(
@@ -372,7 +368,8 @@ BEGIN
             + (SELECT count(*) FROM public.workflow_trigger_fires f
                 JOIN public.workflow_runs r ON r.id = f.target_workflow_run_id
                 WHERE f.organization_id = v_org AND f.fire_status = 'started'
-                  AND r.workflow_status IN ('pending', 'in_progress', 'waiting', 'continue')
+                  AND r.workflow_status NOT IN ('completed', 'failed', 'cancelled', 'canceled', 'succeeded',
+                                                'timeout', 'timed_out', 'stopped', 'skipped')
                   AND public.workflow_run_organization_v1(r.context, r.workflow_template_id) = v_org::text)
           INTO v_active;
           v_allow := public.system_work_capacity_v1('linked_runs', v_org, v_active, v_left);
@@ -427,14 +424,8 @@ BEGIN
           WHERE id = v_fire.id;
 
           PERFORM public.log_decision(
-            v_trigger.organization_id,
-            'workflow_trigger',
-            'workflow_trigger_fire',
-            v_fire.id,
-            'fire',
-            'skipped',
-            'workflow_run_triggers_worker',
-            v_context,
+            v_trigger.organization_id, 'workflow_trigger', 'workflow_trigger_fire', v_fire.id,
+            'fire', 'skipped', 'workflow_run_triggers_worker', v_context,
             jsonb_build_object(
               'workflow_run_trigger_id', v_trigger.id,
               'source_workflow_run_id', v_fire.source_workflow_run_id
@@ -474,14 +465,8 @@ BEGIN
         WHERE id = v_fire.id;
 
         PERFORM public.log_decision(
-          v_trigger.organization_id,
-          'workflow_trigger',
-          'workflow_trigger_fire',
-          v_fire.id,
-          'fire',
-          'started',
-          'workflow_run_triggers_worker',
-          v_context,
+          v_trigger.organization_id, 'workflow_trigger', 'workflow_trigger_fire', v_fire.id,
+          'fire', 'started', 'workflow_run_triggers_worker', v_context,
           jsonb_build_object(
             'workflow_run_trigger_id', v_trigger.id,
             'source_workflow_run_id', v_fire.source_workflow_run_id,
@@ -500,14 +485,8 @@ BEGIN
           WHERE id = v_fire.id;
 
           PERFORM public.log_decision(
-            v_fire.organization_id,
-            'workflow_trigger',
-            'workflow_trigger_fire',
-            v_fire.id,
-            'fire',
-            'error',
-            'workflow_run_triggers_worker',
-            v_context,
+            v_fire.organization_id, 'workflow_trigger', 'workflow_trigger_fire', v_fire.id,
+            'fire', 'error', 'workflow_run_triggers_worker', v_context,
             jsonb_build_object(
               'workflow_run_trigger_id', v_fire.workflow_run_trigger_id,
               'source_workflow_run_id', v_fire.source_workflow_run_id
@@ -536,5 +515,105 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.run_workflow_run_triggers_worker() FROM PUBLIC, anon, authenticated, edge_api_caller_role, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.run_workflow_run_triggers_worker() TO service_role;
+
+-- This AFTER INSERT trigger must deliver a review task synchronously. A
+-- retryable refusal rolls back the request, including its settings version.
+CREATE OR REPLACE FUNCTION public.settings_change_requested_inline_approval_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO public, workflow_handlers, extensions, pg_temp AS $function$
+DECLARE
+  v_policy jsonb;
+  v_template uuid;
+  v_run_id uuid;
+  v_progress jsonb;
+  v_task_id uuid;
+  v_org uuid;
+  v_resolved_org uuid;
+  v_existing_run uuid;
+  v_existing_org uuid;
+BEGIN
+  IF TG_OP <> 'INSERT' OR NEW.event_type <> 'settings_change.requested'
+     OR NEW.status IS DISTINCT FROM 'pending' THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.resource_type IS DISTINCT FROM 'settings_version' OR NEW.resource_id IS NULL THEN
+    RAISE EXCEPTION 'settings_change.requested requires settings_version resource lineage';
+  END IF;
+  IF NOT EXISTS (SELECT FROM public.settings_versions WHERE id = NEW.resource_id) THEN
+    RAISE EXCEPTION 'settings_change.requested referenced settings_version % was not found', NEW.resource_id;
+  END IF;
+  v_resolved_org := public.settings_version_resolved_organization_v1(NEW.resource_id);
+  v_org := COALESCE(NEW.organization_id, v_resolved_org);
+  IF v_org IS NULL THEN
+    RAISE EXCEPTION 'settings_change.requested could not resolve organization_id';
+  END IF;
+  IF v_resolved_org IS NOT NULL AND v_org IS DISTINCT FROM v_resolved_org THEN
+    RAISE EXCEPTION 'settings_change.requested organization_id % does not match settings_version organization %',
+      v_org, v_resolved_org;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext('settings_change.requested:' || NEW.resource_id::text));
+  SELECT de.workflow_run_id, de.organization_id INTO v_existing_run, v_existing_org FROM public.domain_events de
+  WHERE de.id <> NEW.id AND de.event_type = NEW.event_type
+    AND de.resource_type = NEW.resource_type AND de.resource_id = NEW.resource_id
+    AND de.workflow_run_id IS NOT NULL AND de.status IN ('processing', 'completed', 'failed')
+  ORDER BY de.created_at LIMIT 1;
+  IF v_existing_run IS NOT NULL THEN
+    IF v_existing_org IS DISTINCT FROM v_org THEN
+      RAISE EXCEPTION 'settings_change.requested organization mismatch' USING ERRCODE = '42501';
+    END IF;
+    UPDATE public.domain_events SET status = 'skipped', workflow_run_id = v_existing_run,
+      error_reason = 'duplicate settings_change.requested event for settings_version',
+      processed_at = now(), updated_at = now() WHERE id = NEW.id;
+    RETURN NEW;
+  END IF;
+
+  IF public.system_work_request_capacity_v1(v_org, 1) IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'system_work_requests_busy' USING ERRCODE = 'PT429', HINT = 'Retry the settings request later.';
+  END IF;
+  v_policy := public.resolve_domain_event_policy(v_org, NEW.event_type);
+  v_template := NULLIF(v_policy->>'workflow_template_id', '')::uuid;
+  IF v_template IS NULL THEN
+    RAISE EXCEPTION 'settings_change.requested missing workflow_template_id policy';
+  END IF;
+
+  v_run_id := public.start_workflow_run(v_template, jsonb_strip_nulls(jsonb_build_object(
+    'organization_id', v_org, 'domain_event_id', NEW.id, 'event_type', NEW.event_type,
+    'resource_type', NEW.resource_type, 'resource_id', NEW.resource_id, 'payload', NEW.payload,
+    'trigger_source', 'domain_event', 'correlation_id', NEW.correlation_id
+  )) || jsonb_strip_nulls(COALESCE(v_policy->'context_patch', '{}'::jsonb) - 'organization_id'));
+  UPDATE public.domain_events SET status = 'processing', organization_id = v_org,
+    workflow_run_id = v_run_id, processed_at = now(), updated_at = now() WHERE id = NEW.id;
+  PERFORM public.system_work_charge_v1('requests', v_org, 1);
+  PERFORM public.log_decision(
+    p_organization_id := v_org, p_decision_category := 'domain_event',
+    p_resource_type := 'domain_event', p_resource_id := NEW.id,
+    p_decision_point := 'dispatch', p_decision_outcome := 'enqueued',
+    p_performed_by_system := 'settings_change_requested_inline_approval_v1',
+    p_correlation_id := NEW.correlation_id,
+    p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
+      'workflow_run_id', v_run_id, 'workflow_template_id', v_template,
+      'event_type', NEW.event_type, 'resource_type', NEW.resource_type, 'resource_id', NEW.resource_id
+    )), p_decision_reason := NULL
+  );
+
+  v_progress := public.progress_workflow_run_until_wait_v1(v_run_id, '{}'::jsonb, 1000, 3);
+  SELECT mrt.id INTO v_task_id FROM public.manual_review_tasks mrt
+  WHERE mrt.task_type = 'settings_approval' AND mrt.resource_type = 'settings_version'
+    AND mrt.resource_id = NEW.resource_id AND NULLIF(mrt.metadata->>'workflow_run_id', '')::uuid = v_run_id
+  ORDER BY mrt.created_at DESC LIMIT 1;
+  IF v_task_id IS NULL THEN
+    RAISE EXCEPTION 'settings_change.requested did not create settings_approval manual review task (event_id=%, workflow_run_id=%, progress=%)',
+      NEW.id, v_run_id, v_progress;
+  END IF;
+  IF public.settings_approval_review_queue_task_sync_v1(v_task_id) IS NULL THEN
+    RAISE EXCEPTION 'settings_change.requested did not project settings_approval into Review Queue tasks (event_id=%, manual_review_task_id=%)',
+      NEW.id, v_task_id;
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.settings_change_requested_inline_approval_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.settings_change_requested_inline_approval_v1() TO service_role;
 
 COMMIT;
