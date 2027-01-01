@@ -1,0 +1,189 @@
+const { randomBytes, randomUUID } = require('node:crypto');
+const { createEdgeDbJwt } = require('../../../scripts/ops/workspace/edge-db-jwt');
+
+const base = 'https://isolated.example.test';
+const caller = (role = 'edge_api_caller_role', ttlSec = 600) =>
+  createEdgeDbJwt({ secret: randomBytes(32), role, nowSec: 2_000_000_000, ttlSec });
+const jwt = caller();
+const serviceKey = randomBytes(32).toString('hex');
+const job = { id: randomUUID(), status: 'processing', datasets: ['users'], tenant_ids: [randomUUID()] };
+const key = id => `platform-exports/${id}/export.json`;
+const bucket = '/storage/v1/object/platform-exports';
+const rpc = name => `/rest/v1/rpc/platform_export_${name}_v1`;
+const request = token => new Request(base, {
+  method: 'POST', headers: token ? { authorization: 'Bearer ' + token } : {},
+  body: JSON.stringify({ job_id: randomUUID(), datasets: ['addresses'], tenant_ids: [randomUUID()] }),
+});
+let createExportWorker;
+let createOutboundWakeHandler;
+
+beforeAll(async () => {
+  ({ createExportWorker } = await import('../../../supabase/functions/platform-export-worker/worker.mjs'));
+  ({ createOutboundWakeHandler } = await import('../../../supabase/functions/outbound-wake/relay.mjs'));
+});
+beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000));
+afterEach(() => jest.restoreAllMocks());
+
+function setup(replies = {}, callerJwt = jwt) {
+  const paths = [];
+  const fetchImpl = jest.fn(async (url, init) => {
+    const path = url.slice(base.length);
+    paths.push(path);
+    if (replies[path]) return replies[path](init);
+    if (path === rpc('dispatch')) return Response.json({ job });
+    if (path === rpc('read_page')) return Response.json({
+      rows: [{ id: randomUUID(), organization_id: job.tenant_ids[0] }], next: null, tenant_id: job.tenant_ids[0], dataset: 'users',
+    });
+    if (path === rpc('fail')) return Response.json({ id: job.id, status: 'failed' });
+    if (path === rpc('complete')) return Response.json({ id: job.id, status: 'ready' });
+    if (path === bucket || path === bucket + '/' + key(job.id)) return Response.json({});
+    throw new Error('unexpected call');
+  });
+  const handler = createExportWorker({ supabaseUrl: base, serviceKey, callerJwt, fetchImpl });
+  const calls = path => fetchImpl.mock.calls.filter(([url]) => url === base + path).map(([, init]) => init);
+  return { handler, fetchImpl, paths, calls };
+}
+
+test('scheduled relay reaches the authenticated worker with an empty outbound queue, never on inline signals', async () => {
+  const worker = setup({ [rpc('dispatch')]: () => Response.json({}) });
+  const tasks = [];
+  const routes = [];
+  const handler = createOutboundWakeHandler({
+    supabaseUrl: base, dbJwt: jwt, anonKey: randomUUID(), sweepExports: true, waitUntil: task => tasks.push(task),
+    fetchImpl: async (url, init) => {
+      routes.push(url);
+      if (url.endsWith('/platform-export-worker')) return worker.handler(new Request(url, init));
+      return Response.json(false);
+    },
+  });
+  handler(new Request(base + '?inline=1', { method: 'POST' }));
+  await Promise.all(tasks);
+  expect(worker.paths).toEqual([]);
+  handler(request(caller('authenticated')));
+  handler(request());
+  await Promise.all(tasks);
+  expect(routes.filter(url => url.endsWith('/platform-export-worker'))).toEqual([base + '/functions/v1/platform-export-worker']);
+  expect(worker.paths).toEqual([rpc('dispatch')]);
+  expect(worker.calls(rpc('dispatch'))[0].body).toBe('{}');
+});
+
+test.each([
+  ['missing', null, jwt], ['wrong signature', caller(), jwt], ['unconfigured', jwt, ''],
+  ...[caller('authenticated'), caller('edge_api_caller_role', -1)].map(token => ['invalid claims', token, token]),
+])('denies %s before accessing any service', async (_case, token, expected) => {
+  const { handler, paths } = setup({}, expected);
+  expect((await handler(request(token))).status).toBe(403);
+  expect(paths).toEqual([]);
+});
+
+test('uses only claimed scopes, preserves numeric precision, follows the cursor and completes exactly once', async () => {
+  const tenants = [job.tenant_ids[0], randomUUID()];
+  const datasets = ['users', 'clients'];
+  const rows = Array.from({ length: 200 }, () => randomUUID()).sort().map(id => ({ id, organization_id: tenants[0] }));
+  const last = rows.at(-1).id;
+  const { handler, paths, calls, fetchImpl } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets, tenant_ids: tenants, reason: 'omit-me' } }),
+    [rpc('read_page')]: ({ body }) => {
+      const { p_dataset: dataset, p_organization_id: tenant_id, p_after } = JSON.parse(body);
+      const first = dataset === 'users' && tenant_id === tenants[0] && !p_after;
+      const page = { dataset, tenant_id, rows: first ? rows : [], next: first ? last : null };
+      return new Response(JSON.stringify(page).replace('{"id":', '{"amount":9007199254740993,"id":'));
+    },
+  });
+  const response = await handler(request(jwt));
+  expect(response.status).toBe(204);
+  expect(await response.text()).toBe('');
+  expect(paths).toEqual([rpc('dispatch'), ...Array(5).fill(rpc('read_page')), bucket + '/' + key(job.id), rpc('complete')]);
+  const args = calls(rpc('read_page')).map(init => JSON.parse(init.body));
+  expect(args.map(a => [a.p_organization_id, a.p_dataset, a.p_after])).toEqual([
+    [tenants[0], 'users', null], [tenants[0], 'users', last], [tenants[0], 'clients', null],
+    [tenants[1], 'users', null], [tenants[1], 'clients', null],
+  ]);
+  expect(args.every(a => a.p_limit === 200 && a.p_job_id === job.id)).toBe(true);
+  for (const [, init] of fetchImpl.mock.calls) {
+    expect(init.redirect).toBe('error');
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(init.headers.authorization === 'Bearer ' + serviceKey).toBe(true);
+  }
+  const [upload] = calls(bucket + '/' + key(job.id));
+  expect(upload.headers['x-upsert']).toBe('false');
+  const text = await upload.body.get('').text();
+  expect(text).toContain('9007199254740993');
+  expect(text).not.toContain('omit-me');
+  expect(JSON.parse(text).pages).toHaveLength(5);
+  expect(JSON.parse(calls(rpc('complete'))[0].body)).toEqual({ p_args: {
+    job_id: job.id, row_count: 200, artifact_bucket: 'platform-exports', artifact_key: key(job.id),
+    artifact_expires_at: new Date(Date.now() + 3600000).toISOString(),
+  } });
+});
+
+test.each([
+  ['inactive policy', () => new Response('private detail', { status: 400 })],
+  ['oversized response', () => new Response('', { headers: { 'content-length': 9 * 1024 * 1024 } })],
+  ['wrong tenant', () => Response.json({ dataset: 'users', tenant_id: randomUUID(), rows: [], next: null })],
+  ['wrong dataset', () => Response.json({ dataset: 'clients', tenant_id: job.tenant_ids[0], rows: [], next: null })],
+  ['bad cursor', () => Response.json({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [], next: randomUUID() })],
+  ['foreign row', () => Response.json({
+    dataset: 'users', tenant_id: job.tenant_ids[0], rows: [{ id: randomUUID(), organization_id: randomUUID() }], next: null,
+  })],
+  ['missing row scope', () => Response.json({
+    dataset: 'users', tenant_id: job.tenant_ids[0], rows: [{ id: randomUUID() }], next: null,
+  })],
+])('fails closed without upload or sensitive errors for %s', async (_case, reply) => {
+  const { handler, paths, calls } = setup({ [rpc('read_page')]: reply });
+  const response = await handler(request(jwt));
+  expect(response.status).toBe(502);
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('fail')]);
+  expect(JSON.parse(calls(rpc('fail'))[0].body)).toEqual({ p_args: { job_id: job.id, error_code: 'export_read_failed' } });
+  expect(await response.text()).not.toContain('private detail');
+});
+
+test('accepts organization and client-scoped sender rows from their selected pages', async () => {
+  const { handler, calls } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: ['organization', 'senders'] } }),
+    [rpc('read_page')]: ({ body }) => {
+      const { p_dataset: dataset, p_organization_id: tenant_id } = JSON.parse(body);
+      const row = dataset === 'organization' ? { id: tenant_id } : { id: randomUUID(), client_id: randomUUID() };
+      return Response.json({ dataset, tenant_id, rows: [row], next: null });
+    },
+  });
+  expect((await handler(request(jwt))).status).toBe(204);
+  expect(JSON.parse(calls(rpc('complete'))[0].body).p_args.row_count).toBe(2);
+});
+
+test('a timed-out page leaves a separate failure budget and no artifact', async () => {
+  const controller = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 55000 ? controller.signal : timeout(ms));
+  const { handler, calls, paths } = setup({
+    [rpc('read_page')]: ({ signal }) => {
+      controller.abort();
+      signal.throwIfAborted();
+    },
+  });
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('fail')]);
+  const [failure] = calls(rpc('fail'));
+  expect(failure.signal.aborted).toBe(false);
+  expect(JSON.parse(failure.body).p_args.error_code).toBe('worker_timeout');
+});
+
+test.each([true, false])('removes an upload only after confirmed failure = %s', async confirmed => {
+  const { handler, calls } = setup({
+    [rpc('complete')]: () => { throw new Error('lost reply'); },
+    [rpc('fail')]: () => confirmed ? Response.json({ id: job.id, status: 'failed' }) : new Response('', { status: 400 }),
+  });
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(calls(bucket)).toHaveLength(confirmed ? 1 : 0);
+  if (confirmed) expect(calls(bucket)[0]).toMatchObject({ method: 'DELETE', body: JSON.stringify({ prefixes: [key(job.id)] }) });
+});
+
+test('reconciles cancelled and expired objects with no job, rejects arbitrary object paths', async () => {
+  const cleanup = [randomUUID(), randomUUID()];
+  const { handler, calls } = setup({ [rpc('dispatch')]: () => Response.json({ cleanup }) });
+  expect((await handler(request(jwt))).status).toBe(204);
+  expect(JSON.parse(calls(bucket)[0].body)).toEqual({ prefixes: cleanup.map(key) });
+  cleanup.push('../outside');
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(calls(bucket)).toHaveLength(1);
+});

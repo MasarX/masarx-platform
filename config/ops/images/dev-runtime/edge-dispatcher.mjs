@@ -48,6 +48,7 @@ const workerKeys = {
   'organization-profile': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors],
   'outbound-probe-ack': [],
   'outbound-wake': ['API_CALLER_DB_JWT'],
+  'platform-export-worker': [serviceRole, 'API_CALLER_DB_JWT'],
   'public-shipment-tracking': [serviceRole, 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS',
     'PUBLIC_TRACKING_IP_HASH_SALT', 'PUBLIC_TRACKING_TURNSTILE_SECRET_KEY'],
   'resource-import-studio': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors],

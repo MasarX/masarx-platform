@@ -1,0 +1,66 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
+SELECT no_plan();
+
+SELECT ok(NOT has_function_privilege(r, 'api.platform_export_dispatch_v1()', 'EXECUTE'),
+  r || ' cannot claim jobs, read scopes or obtain cleanup targets')
+FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor','edge_api_caller_role']) r;
+
+CREATE FUNCTION pg_temp.check_export_dispatch() RETURNS SETOF text LANGUAGE plpgsql AS $test$
+DECLARE
+  org uuid := gen_random_uuid();
+  actor uuid := gen_random_uuid();
+  denied uuid := gen_random_uuid();
+  abandoned uuid := gen_random_uuid();
+  pending uuid := gen_random_uuid();
+  stopped uuid := gen_random_uuid();
+  result jsonb;
+BEGIN
+  PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+  INSERT INTO public.organizations (id, name, slug) VALUES (org, 'Synthetic dispatch', 'export-' || org);
+  PERFORM set_config('app.organization_onboarding_source', '', true);
+  INSERT INTO auth.users (id, email) VALUES (actor, actor || '@example.test');
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
+    VALUES (actor, org, actor || '@example.test', 'Synthetic worker', 'ops_admin', 'active', 'platform')
+    ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id,
+      user_type = EXCLUDED.user_type, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
+  INSERT INTO public.platform_export_jobs
+    (id, requested_by, ticket_reference, reason, redaction_policy, status, created_at, started_at) VALUES
+    (denied, actor, 'S1', 'private', 'standard', 'queued', now() - interval '2 hours', NULL),
+    (abandoned, actor, 'S2', 'private', 'strict', 'processing', now() - interval '1 hour', now() - interval '30 minutes'),
+    (pending, actor, 'S3', 'private', 'strict', 'queued', now(), NULL),
+    (stopped, actor, 'S4', 'private', 'strict', 'cancelled', now(), NULL);
+  INSERT INTO public.platform_export_job_tenants (job_id, organization_id)
+    SELECT id, org FROM public.platform_export_jobs WHERE requested_by = actor;
+  INSERT INTO public.platform_export_job_datasets (job_id, dataset)
+    SELECT id, 'clients' FROM public.platform_export_jobs WHERE requested_by = actor;
+  UPDATE public.platform_export_redaction_policies SET active = false WHERE policy_key = 'standard';
+  UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'platform_export_worker';
+
+  SET LOCAL ROLE service_role;
+  PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  result := api.platform_export_dispatch_v1();
+  RETURN NEXT is(result->'job', jsonb_build_object('id', pending, 'status', 'processing',
+    'tenant_ids', jsonb_build_array(org), 'datasets', jsonb_build_array('clients')),
+    'a revoked request cannot starve eligible jobs or expose request metadata');
+  RETURN NEXT is(api.platform_export_dispatch_v1(), '{}'::jsonb, 'duplicate wakes share the throttle');
+  RESET ROLE;
+  RETURN NEXT is((SELECT error_code FROM public.platform_export_jobs WHERE id = denied),
+    'export_scope_unavailable', 'revoked policy fails before any page read');
+  RETURN NEXT is((SELECT error_code FROM public.platform_export_jobs WHERE id = abandoned),
+    'worker_timeout', 'a lost worker does not strand a processing job');
+  RETURN NEXT is((SELECT status FROM public.platform_export_jobs WHERE id = stopped),
+    'cancelled', 'cancelled jobs stay cancelled');
+  UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'platform_export_worker';
+  SET LOCAL ROLE service_role;
+  RETURN NEXT is(api.platform_export_dispatch_v1()->'job', 'null'::jsonb, 'later wake cannot steal a live claim');
+  RESET ROLE;
+  RETURN NEXT is((SELECT count(*) FROM public.platform_export_job_events
+    WHERE job_id = pending AND event_type = 'started'), 1::bigint, 'one claim creates one start event');
+END;
+$test$;
+SELECT * FROM pg_temp.check_export_dispatch();
+SELECT * FROM finish();
+ROLLBACK;
