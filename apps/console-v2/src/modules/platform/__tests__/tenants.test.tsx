@@ -60,6 +60,58 @@ describe('TenantsModule', () => {
     expect(within(panel).getByText('tenant_access_blocked')).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'Blocked', 'Health details', 'Show dimensions'],
+    ['ar', 'متوقّفة', 'تفاصيل السلامة', 'عرض الأبعاد'],
+  ] as const)(
+    'preserves status without score details on older %s responses',
+    async (locale, status, title, toggle) => {
+      const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
+      const row = detail.tenant;
+      delete row.health_score;
+      delete row.health_dimensions;
+      delete row.health_reason_codes;
+      delete row.health_policy_scope;
+      vi.spyOn(tenants, 'ui_platform_tenants_v1').mockResolvedValue({
+        generated_at: row.created_at,
+        tenants: [row],
+      });
+      vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
+      renderWithProviders(<TenantsModule />, { locale, identity: staff });
+      expect(await screen.findByText(status)).toBeVisible();
+      const { panel } = await openTenant(row.name);
+      expect(within(panel).getByText(status)).toBeVisible();
+      expect(within(panel).queryByText(title)).toBeNull();
+      expect(within(panel).queryByText(toggle)).toBeNull();
+      expect(document.body).not.toHaveTextContent(/undefined|NaN/);
+    },
+  );
+
+  it.each([
+    ['en', false, 'Show dimensions', 'Failed work', 'Shipment volume', 130],
+    ['ar', true, 'عرض الأبعاد', 'الأعمال الفاشلة', 'حجم الشحنات', 110],
+  ] as const)(
+    'shows the share of enabled weight in %s',
+    async (locale, disableVolume, toggle, label, volume, total) => {
+      const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
+      const row = detail.tenant;
+      row.health_policy_scope = 'tenant';
+      row.health_dimensions = row
+        .health_dimensions!.filter(({ key }) => !disableVolume || key !== 'volume')
+        .map((dimension) => (dimension.key === 'failed_work' ? { ...dimension, weight: 40 } : dimension));
+      vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
+      renderWithProviders(<TenantsModule />, { locale, identity: staff });
+      const { user, panel } = await openTenant(row.name);
+      expect(document.documentElement.dir).toBe(locale === 'ar' ? 'rtl' : 'ltr');
+      await user.click(within(panel).getByText(toggle));
+      const share = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 }).format(
+        40 / total,
+      );
+      expect(within(panel).getByText(label).closest('li')).toHaveTextContent(share);
+      expect(Boolean(within(panel).queryByText(volume))).toBe(!disableVolume);
+    },
+  );
+
   it('shows only the actions the server allows', async () => {
     renderWithProviders(<TenantsModule />, { identity: staff });
     const { panel } = await openTenant('Najd Couriers');

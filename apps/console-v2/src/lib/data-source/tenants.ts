@@ -34,10 +34,11 @@ export interface TenantRow extends Record<string, unknown> {
   failed_webhooks_7d: number;
   failed_runs_7d: number;
   health: TenantHealth;
-  health_score: number;
-  health_reason_codes: string[];
-  health_dimensions: TenantHealthDimension[];
-  health_policy_scope: 'global' | 'tenant';
+  // Older RPCs return only the status. A null score means no scorable dimensions.
+  health_score?: number | null;
+  health_reason_codes?: string[];
+  health_dimensions?: TenantHealthDimension[];
+  health_policy_scope?: 'global' | 'tenant';
   support_session_active: boolean;
 }
 
