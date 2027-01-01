@@ -16,7 +16,7 @@ test('DEV journeys require both verified publications and use only the protected
   const provision = readWorkflow('scheduled-security-health.yml').jobs['dev-sweep-users'];
   expect(provision.steps.find(step => step.run).env.DEV_SWEEP_JOURNEY_PASSWORDS)
     .toBe('${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}');
-  expect(job.needs).toEqual(['admit', 'console', 'portal', 'dev-health', 'api-caller-proof']);
+  expect(job.needs).toEqual(['admit', 'select-dev-target', 'console', 'portal', 'dev-health', 'api-caller-proof']);
   expect(job.if).toContain("needs.admit.outputs.lane == 'train' && !cancelled() && github.repository == 'MasarX/masarx-platform'");
   expect(job.if).toContain("needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != ''");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });

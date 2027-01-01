@@ -13,7 +13,7 @@ test('DEV label renderer verification runs after Edge deploy independently of th
   const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const probe = jobs['label-render-probe'];
   const command = 'node scripts/deploy/dev-label-render-probe.cjs';
-  expect(probe.needs).toEqual(['admit', 'database']);
+  expect(probe.needs).toEqual(['admit', 'select-dev-target', 'database']);
   expect(probe.environment.name).toBe('dev');
   expect(probe.if).toContain("needs.admit.outputs.lane == 'train'");
   expect(probe.if).toContain("needs.database.result == 'success'");
@@ -25,9 +25,9 @@ test('DEV label renderer verification runs after Edge deploy independently of th
   expect(jobs.database.outputs.edge_deployed).toBe("${{ steps.deploy.outcome == 'success' }}");
   expect(jobs.database.steps).not.toContainEqual(expect.objectContaining({ run: command }));
   for (const name of ['console', 'portal', 'landing']) {
-    expect(jobs[name].needs).toEqual(['admit', 'verify-dev-bundle', 'database']);
+    expect(jobs[name].needs).toEqual(['admit', 'select-dev-target', 'verify-dev-bundle', 'database']);
   }
-  expect(jobs.ingress.needs).toEqual(['admit', 'database']);
+  expect(jobs.ingress.needs).toEqual(['admit', 'select-dev-target', 'database']);
   expect(jobs.summary.needs).toContain('label-render-probe');
 });
 

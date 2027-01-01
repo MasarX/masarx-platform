@@ -21,7 +21,8 @@ const inputNames = [
 
 test('admits only manual main runs and checks out their exact SHA', () => {
   // Admission refuses this operation away from main (nightly-workflow.test.js).
-  expect(publish.if).toBe("needs.admit.outputs.lane == 'fieldops-play-internal'");
+  expect(publish.if).toBe("${{ needs.admit.outputs.lane == 'fieldops-play-internal' && !cancelled() && "
+    + "needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) }}");
   expect(publish.environment).toBe('play-internal');
   expect(publish.permissions).toEqual({ contents: 'read', actions: 'read', checks: 'read' });
   expect(checkout.with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
