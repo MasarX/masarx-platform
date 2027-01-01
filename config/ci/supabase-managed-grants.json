@@ -321,7 +321,7 @@
     },
     {
       "file": "supabase/migrations/20261231184618_retention_backup_restore_archive_v1.sql",
-      "sha256": "a79d8d60bfb55dfe046f233bbf8b8a7a32428f5f6e53cc0e6d500d765e909079",
+      "sha256": "1db267ca73e913ec22123e99cd0105463be273b71a41072e077a7ca723acf909",
       "reason": "Archive expiry drops only an empty, locked table in the literal archive schema after matching its owner-captured OID and policy approval. The function quotes the leaf name, uses RESTRICT and issues no dynamic grants."
     }
   ]

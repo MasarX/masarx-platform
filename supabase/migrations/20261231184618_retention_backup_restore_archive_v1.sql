@@ -4,6 +4,11 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = pg_catalog, public, pg_temp;
 
+-- A timestamp assigned before COMMIT cannot establish snapshot visibility.
+-- Do not backfill old events with the migration transaction's identity.
+ALTER TABLE public.retention_erasure_replay ADD COLUMN origin_xid xid8;
+ALTER TABLE public.retention_erasure_replay ALTER COLUMN origin_xid SET DEFAULT pg_current_xact_id();
+
 CREATE TABLE public.retention_backup_expiry (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   provider text NOT NULL CHECK (btrim(provider) <> ''),
@@ -12,6 +17,7 @@ CREATE TABLE public.retention_backup_expiry (
   organization_id uuid,
   created_at timestamptz NOT NULL CHECK (isfinite(created_at)),
   expires_at timestamptz NOT NULL CHECK (expires_at BETWEEN created_at AND created_at + interval '720 hours'),
+  visibility pg_snapshot,
   inventory_ref text NOT NULL CHECK (btrim(inventory_ref) <> ''),
   registered_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   destroyed_at timestamptz,
@@ -69,15 +75,15 @@ REVOKE ALL ON TABLE public.retention_backup_expiry, public.retention_backup_inve
 
 CREATE FUNCTION public.register_backup_expiry_v1(
   p_provider text, p_kind text, p_source text, p_created timestamptz,
-  p_expires timestamptz, p_inventory_ref text, p_org uuid DEFAULT NULL
+  p_expires timestamptz, p_inventory_ref text, p_org uuid DEFAULT NULL, p_visibility pg_snapshot DEFAULT NULL
 ) RETURNS uuid LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE v_id uuid;
 BEGIN
   INSERT INTO public.retention_backup_expiry
-    (provider, source_kind, source_id, created_at, expires_at, inventory_ref, organization_id)
-  VALUES (p_provider, p_kind, p_source, p_created, p_expires, p_inventory_ref, p_org)
+    (provider, source_kind, source_id, created_at, expires_at, inventory_ref, organization_id, visibility)
+  VALUES (p_provider, p_kind, p_source, p_created, p_expires, p_inventory_ref, p_org, p_visibility)
   ON CONFLICT (provider, source_kind, source_id) DO NOTHING RETURNING id INTO v_id;
   IF FOUND THEN
     INSERT INTO public.retention_backup_inventory VALUES (v_id);
@@ -86,6 +92,7 @@ BEGIN
     JOIN public.retention_backup_inventory i ON i.backup_id = b.id
     WHERE (b.provider, b.source_kind, b.source_id) = (p_provider, p_kind, p_source)
       AND (b.created_at, b.expires_at, b.inventory_ref) = (p_created, p_expires, p_inventory_ref)
+      AND b.visibility::text IS NOT DISTINCT FROM p_visibility::text
       AND b.organization_id IS NOT DISTINCT FROM p_org AND b.destroyed_at IS NULL FOR UPDATE;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Conflicting or incomplete provider inventory' USING ERRCODE = '22023';
@@ -197,11 +204,6 @@ BEGIN
     RETURN 'within_archive_window';
   END IF;
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
-  IF EXISTS (
-    SELECT FROM public.retention_legal_holds h
-    WHERE h.relation_name IN (r.relation_name, 'public.' || a.leaf_name, 'archive.' || a.leaf_name)
-      AND public.retention_is_held_v1(h.relation_name, h.record_id, h.organization_id, statement_timestamp())
-  ) THEN RETURN 'legal_hold'; END IF;
   EXECUTE format('LOCK TABLE ONLY archive.%I IN ACCESS EXCLUSIVE MODE', a.leaf_name);
   IF to_regclass(r.relation_name) IS DISTINCT FROM a.root_oid::regclass
      OR to_regclass('archive.' || a.leaf_name) IS DISTINCT FROM a.leaf_oid::regclass
@@ -219,6 +221,8 @@ BEGIN
     WITH candidates AS MATERIALIZED (
       SELECT t.ctid, t.id FROM ONLY archive.%1$I t
       WHERE t.%2$I < $1 AND NOT public.retention_is_shared_v1($2, t.id)
+        AND NOT EXISTS (SELECT FROM unnest(ARRAY[$4, $5, $6]) h(rel)
+          WHERE public.retention_is_held_v1(h.rel, t.id, (to_jsonb(t)->>'organization_id')::uuid, statement_timestamp()))
       ORDER BY t.%2$I, t.id LIMIT $3
     ), erased AS (
       DELETE FROM ONLY archive.%1$I t USING candidates c WHERE t.ctid = c.ctid
@@ -229,7 +233,7 @@ BEGIN
       (root_relation_name, relation_name, record_id, organization_id, record_key)
     SELECT $4, $5, id, org, record_key FROM erased
   $q$, a.leaf_name, r.timestamp_column)
-  USING a.partition_end, a.root_oid::regclass, p_limit, r.relation_name, 'archive.' || a.leaf_name;
+  USING a.partition_end, a.root_oid::regclass, p_limit, r.relation_name, 'archive.' || a.leaf_name, 'public.' || a.leaf_name;
   GET DIAGNOSTICS v_count = ROW_COUNT;
   UPDATE public.retention_archive_copies SET expiry_rule = p_rule, approval = v_approval WHERE history_id = p_history;
   EXECUTE format('SELECT EXISTS (SELECT FROM ONLY archive.%I)', a.leaf_name) INTO v_remaining;
@@ -251,7 +255,7 @@ DECLARE v_id uuid;
 BEGIN
   PERFORM FROM public.retention_backup_expiry b JOIN public.retention_backup_inventory i ON i.backup_id = b.id
     WHERE b.id = p_backup AND b.source_kind IN ('database_snapshot','point_in_time')
-      AND b.organization_id IS NULL AND b.destroyed_at IS NULL AND b.expires_at > statement_timestamp()
+      AND b.visibility IS NOT NULL AND b.organization_id IS NULL AND b.destroyed_at IS NULL AND b.expires_at > statement_timestamp()
       AND p_isolation_ref <> p_outbound_disabled_ref FOR SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Invalid restore source or isolation evidence' USING ERRCODE = '22023'; END IF;
   INSERT INTO public.retention_restore_sessions(backup_id, isolation_ref, outbound_disabled_ref)
@@ -260,23 +264,26 @@ BEGIN
 END;
 $$;
 
--- Compute independently against the current restricted ledger outside the
--- snapshot. Include equality at the cutoff to avoid losing boundary events.
-CREATE FUNCTION public.retention_replay_manifest_v1(p_snapshot timestamptz, p_limit integer DEFAULT 50000)
+-- Compute on the authoritative source, using the consistent backup's own
+-- pg_current_snapshot(). Include in-flight and later top-level transactions.
+CREATE FUNCTION public.retention_replay_manifest_v1(p_snapshot pg_snapshot, p_limit integer DEFAULT 50000)
 RETURNS bytea LANGUAGE plpgsql STABLE
 SET search_path = pg_catalog, pg_temp
 SET timezone = 'UTC'
 AS $$
 DECLARE v_digest bytea;
 BEGIN
-  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 OR p_snapshot IS NULL OR NOT isfinite(p_snapshot) THEN
-    RAISE EXCEPTION 'Invalid replay bounds' USING ERRCODE = '22023';
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50000 OR p_snapshot IS NULL
+     OR EXISTS (SELECT FROM public.retention_erasure_replay WHERE origin_xid IS NULL) THEN
+    RAISE EXCEPTION 'Invalid replay bounds or missing transaction provenance' USING ERRCODE = '22023';
   END IF;
-  SELECT sha256(convert_to(jsonb_build_array(p_snapshot,
+  SELECT sha256(convert_to(jsonb_build_array(p_snapshot::text,
+    (SELECT jsonb_agg(to_jsonb(h) ORDER BY h.id) FROM public.retention_legal_holds h),
+    (SELECT jsonb_agg(to_jsonb(r) - 'updated_at' ORDER BY r.rule_key) FROM public.retention_policy_rules r),
     jsonb_agg(to_jsonb(events) ORDER BY events.erased_at, events.id))::text, 'UTF8'))
   INTO v_digest FROM (
     SELECT e.* FROM public.retention_erasure_replay e
-    WHERE e.erased_at >= p_snapshot LIMIT p_limit + 1
+    WHERE NOT pg_visible_in_snapshot(e.origin_xid, p_snapshot) LIMIT p_limit + 1
   ) events HAVING count(*) BETWEEN 1 AND p_limit AND max(events.erased_at) <= statement_timestamp();
   IF v_digest IS NULL THEN
     RAISE EXCEPTION 'Missing, future or oversized erasure ledger' USING ERRCODE = '22023';
@@ -295,16 +302,22 @@ SET timezone = 'UTC'
 SET lock_timeout = '5s'
 AS $$
 DECLARE
-  v_snapshot timestamptz;
+  v_snapshot pg_snapshot;
   v_group record;
   v_schema text;
   v_root regclass;
   v_leaf regclass;
+  v_scan regclass;
+  v_eligible uuid[];
+  v_rule public.retention_policy_rules;
   v_invalid boolean;
   v_seen integer := 0;
   v_deleted bigint;
 BEGIN
-  SELECT b.created_at INTO v_snapshot
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'Replay requires fresh custody reads' USING ERRCODE = '25000';
+  END IF;
+  SELECT b.visibility INTO v_snapshot
   FROM public.retention_restore_sessions s
   JOIN public.retention_backup_expiry b ON b.id = s.backup_id
   JOIN public.retention_backup_inventory i ON i.backup_id = b.id
@@ -312,122 +325,191 @@ BEGIN
   FOR UPDATE OF s FOR SHARE OF b, i;
   IF NOT FOUND THEN RAISE EXCEPTION 'Missing active restore source' USING ERRCODE = '22023'; END IF;
   LOCK TABLE public.retention_erasure_replay, public.retention_legal_holds,
-    public.retention_policy_rules, public.retention_archive_copies IN SHARE MODE;
+    public.retention_policy_rules, public.retention_archive_copies, public.archiving_history IN SHARE MODE;
   IF p_manifest IS DISTINCT FROM public.retention_replay_manifest_v1(v_snapshot, p_limit) THEN
-    RAISE EXCEPTION 'Erasure ledger does not match external manifest' USING ERRCODE = 'XX001';
+    RAISE EXCEPTION 'Erasure ledger or protections do not match external manifest' USING ERRCODE = 'XX001';
   END IF;
-  FOR pass IN 1..2 LOOP
-    FOR v_group IN
-      SELECT e.root_relation_name AS root_name, split_part(e.relation_name,'.',2) AS leaf_name,
-             bool_and(e.relation_name ~ '^(public|archive)\.[a-z][a-z0-9_]{0,62}$') AS qualified,
-             array_agg(e.id) AS ids
-      FROM public.retention_erasure_replay e WHERE e.erased_at >= v_snapshot
-      GROUP BY 1,2 ORDER BY 1,2
+  IF EXISTS (
+    SELECT FROM public.retention_erasure_replay e WHERE NOT pg_visible_in_snapshot(e.origin_xid, v_snapshot)
+    GROUP BY e.root_relation_name, e.organization_id, e.record_key
+    HAVING count(DISTINCT split_part(e.relation_name,'.',2)) > 1
+  ) THEN RAISE EXCEPTION 'Ambiguous erasure placement' USING ERRCODE = '22023'; END IF;
+  FOR v_group IN
+    SELECT e.root_relation_name AS root_name, split_part(e.relation_name,'.',2) AS leaf_name,
+           bool_and(e.relation_name ~ '^(public|archive)\.[a-z][a-z0-9_]{0,62}$') AS qualified,
+           array_agg(e.id) AS ids
+    FROM public.retention_erasure_replay e WHERE NOT pg_visible_in_snapshot(e.origin_xid, v_snapshot)
+    GROUP BY 1,2 ORDER BY 1,2
+  LOOP
+    IF NOT v_group.qualified OR v_group.root_name !~ '^public\.[a-z][a-z0-9_]{0,62}$' THEN
+      RAISE EXCEPTION 'Unsupported restore target' USING ERRCODE = '22023';
+    END IF;
+    -- Restored policies may predate validation. Recheck every enabled alias
+    -- and the original public leaf even after a move to the archive schema.
+    PERFORM public.assert_retention_batch_target_v1(r.rule_key, r.relation_name, r.config),
+            public.assert_retention_batch_target_v1(r.rule_key, 'public.' || v_group.leaf_name, r.config)
+      FROM public.retention_policy_rules r WHERE r.relation_name = v_group.root_name AND r.enabled;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported restore target' USING ERRCODE = '22023'; END IF;
+    v_root := to_regclass(v_group.root_name);
+    IF v_root IS NULL THEN RAISE EXCEPTION 'Missing restore root' USING ERRCODE = '22023'; END IF;
+    EXECUTE format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE', v_root);
+    IF EXISTS (SELECT FROM public.archiving_history h WHERE h.action='archive' AND h.outcome='success'
+      AND h.table_name IN (v_group.root_name, split_part(v_group.root_name,'.',2))
+      AND NOT EXISTS (SELECT FROM public.retention_archive_copies a WHERE a.history_id=h.id
+        AND 'public.' || a.root_name=v_group.root_name AND a.leaf_name=h.partition_name)) THEN
+      RAISE EXCEPTION 'Unbound archive history' USING ERRCODE = '55000';
+    END IF;
+    FOR v_scan IN SELECT a.leaf_oid::regclass FROM public.retention_archive_copies a
+      WHERE 'public.' || a.root_name = v_group.root_name AND a.dropped_at IS NULL
     LOOP
-      IF NOT v_group.qualified OR v_group.root_name !~ '^public\.[a-z][a-z0-9_]{0,62}$' THEN
-        RAISE EXCEPTION 'Unsupported restore target' USING ERRCODE = '22023';
+      EXECUTE format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE', v_scan);
+      IF NOT EXISTS (SELECT FROM public.retention_archive_copies a
+        WHERE a.leaf_oid = v_scan AND a.root_oid = v_root AND a.dropped_at IS NULL
+          AND to_regclass('archive.' || a.leaf_name) = v_scan) THEN
+        RAISE EXCEPTION 'Unproven detached copy' USING ERRCODE = '55000';
       END IF;
-      -- Restored policies may predate validation. Recheck every enabled alias
-      -- and the original public leaf even after a move to the archive schema.
-      PERFORM public.assert_retention_batch_target_v1(r.rule_key, r.relation_name, r.config),
-              public.assert_retention_batch_target_v1(r.rule_key, 'public.' || v_group.leaf_name, r.config)
-        FROM public.retention_policy_rules r WHERE r.relation_name = v_group.root_name AND r.enabled;
-      IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported restore target' USING ERRCODE = '22023'; END IF;
-      v_root := to_regclass(v_group.root_name);
-      -- A restored snapshot can predate or follow a partition move. Never
-      -- guess between a detached copy and a new public table of the same name.
-      IF to_regclass('public.' || v_group.leaf_name) IS NOT NULL
-         AND to_regclass('archive.' || v_group.leaf_name) IS NOT NULL THEN
-        RAISE EXCEPTION 'Ambiguous restore target' USING ERRCODE = '22023';
-      END IF;
-      SELECT n.nspname, c.oid INTO v_schema, v_leaf
-      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relname = v_group.leaf_name AND c.relkind = 'r' AND (
-        (n.nspname = 'public' AND coalesce(pg_partition_root(c.oid), c.oid) = v_root)
-        OR (n.nspname = 'archive' AND NOT c.relispartition AND EXISTS (
-          SELECT FROM public.retention_archive_copies a
-          WHERE a.root_oid = v_root AND a.leaf_oid = c.oid AND a.leaf_name = c.relname
-            AND 'public.' || a.root_name = v_group.root_name AND a.dropped_at IS NULL
-        )));
-      IF NOT FOUND THEN RAISE EXCEPTION 'Missing or unproven restore target' USING ERRCODE = '22023'; END IF;
-      IF pass = 1 THEN
-        EXECUTE format('LOCK TABLE ONLY %I.%I IN SHARE ROW EXCLUSIVE MODE', v_schema, v_group.leaf_name);
-        IF to_regclass(format('%I.%I', v_schema, v_group.leaf_name)) IS DISTINCT FROM v_leaf THEN
-          RAISE EXCEPTION 'Restore target changed' USING ERRCODE = '55000';
-        END IF;
-        IF v_root = 'public.marketplace_disputes'::regclass THEN
-          -- The UUID primary key omits both parties. Never infer either party
-          -- from a restored row or accept a single-tenant event for disputes.
-          SELECT EXISTS (
-            SELECT FROM public.retention_erasure_replay e
-            CROSS JOIN LATERAL jsonb_to_record(e.record_key)
-              AS k(opened_by_organization_id uuid, counterparty_organization_id uuid)
-            WHERE e.id = ANY(v_group.ids) AND (
-              e.organization_id IS NOT NULL OR k.opened_by_organization_id IS NULL
-              OR k.counterparty_organization_id IS NULL
-              OR k.opened_by_organization_id = k.counterparty_organization_id
-              OR e.record_key <> jsonb_build_object('id', e.record_id,
-                'opened_by_organization_id', k.opened_by_organization_id,
-                'counterparty_organization_id', k.counterparty_organization_id)
-            )
-          ) INTO v_invalid;
-        ELSE
-          -- Round-trip through the actual column types to reject incomplete,
-          -- non-UTC, malformed and extended keys even when no row is present.
-          EXECUTE format($q$
-            SELECT EXISTS (SELECT FROM public.retention_erasure_replay e WHERE e.id = ANY($1) AND (
-              public.retention_record_key_v1($2, to_jsonb(jsonb_populate_record(NULL::%I.%I, e.record_key)))
-                IS DISTINCT FROM e.record_key
-              OR (e.record_key ? 'organization_id' AND e.record_key->>'organization_id'
-                    IS DISTINCT FROM e.organization_id::text)))
-          $q$, v_schema, v_group.leaf_name) INTO v_invalid USING v_group.ids, v_root;
-        END IF;
-        IF v_invalid THEN RAISE EXCEPTION 'Invalid composite erasure key' USING ERRCODE = '22023'; END IF;
+    END LOOP;
+    -- A restored snapshot can predate or follow a partition move. Never
+    -- guess between a detached copy and a new public table of the same name.
+    IF to_regclass('public.' || v_group.leaf_name) IS NOT NULL
+       AND to_regclass('archive.' || v_group.leaf_name) IS NOT NULL THEN
+      RAISE EXCEPTION 'Ambiguous restore target' USING ERRCODE = '22023';
+    END IF;
+    SELECT n.nspname, c.oid INTO v_schema, v_leaf
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relname = v_group.leaf_name AND c.relkind = 'r' AND (
+      (n.nspname = 'public' AND coalesce(pg_partition_root(c.oid), c.oid) = v_root)
+      OR (n.nspname = 'archive' AND NOT c.relispartition AND EXISTS (
+        SELECT FROM public.retention_archive_copies a
+        WHERE a.root_oid = v_root AND a.leaf_oid = c.oid AND a.leaf_name = c.relname
+          AND 'public.' || a.root_name = v_group.root_name AND a.dropped_at IS NULL
+      )));
+    IF NOT FOUND THEN RAISE EXCEPTION 'Missing or unproven restore target' USING ERRCODE = '22023'; END IF;
+    -- The shared reference helper resolves id-based FKs only. Do not let
+    -- CASCADE or SET NULL operate through an alternate unique key.
+    IF EXISTS (SELECT FROM pg_constraint f WHERE f.contype = 'f'
+      AND f.confrelid IN (v_root, v_leaf) AND NOT EXISTS (
+        SELECT FROM pg_attribute a WHERE a.attrelid = f.confrelid
+          AND a.attnum = ANY(f.confkey) AND a.attname = 'id')) THEN
+      RAISE EXCEPTION 'Unsupported alternate-key dependency' USING ERRCODE = '55000';
+    END IF;
+    IF v_root = 'public.marketplace_disputes'::regclass THEN
+      -- The UUID primary key omits both parties. Never infer either party
+      -- from a restored row or accept a single-tenant event for disputes.
+      SELECT EXISTS (
+        SELECT FROM public.retention_erasure_replay e
+        CROSS JOIN LATERAL jsonb_to_record(e.record_key)
+          AS k(opened_by_organization_id uuid, counterparty_organization_id uuid)
+        WHERE e.id = ANY(v_group.ids) AND (
+          e.organization_id IS NOT NULL OR k.opened_by_organization_id IS NULL
+          OR k.counterparty_organization_id IS NULL
+          OR k.opened_by_organization_id = k.counterparty_organization_id
+          OR e.record_key <> jsonb_build_object('id', e.record_id,
+            'opened_by_organization_id', k.opened_by_organization_id,
+            'counterparty_organization_id', k.counterparty_organization_id)
+        )
+      ) INTO v_invalid;
+    ELSE
+      -- Round-trip through the actual column types to reject incomplete,
+      -- non-UTC, malformed and extended keys even when no row is present.
+      EXECUTE format($q$
+        SELECT EXISTS (SELECT FROM public.retention_erasure_replay e WHERE e.id = ANY($1) AND (
+          public.retention_record_key_v1($2, to_jsonb(jsonb_populate_record(NULL::%I.%I, e.record_key)))
+            IS DISTINCT FROM e.record_key
+          OR (e.record_key ? 'organization_id' AND e.record_key->>'organization_id'
+                IS DISTINCT FROM e.organization_id::text)))
+      $q$, v_schema, v_group.leaf_name) INTO v_invalid USING v_group.ids, v_root;
+    END IF;
+    IF v_invalid THEN RAISE EXCEPTION 'Invalid composite erasure key' USING ERRCODE = '22023'; END IF;
 
-        -- Attribute a physical deletion to the latest event exactly once.
-        -- Every historical event still receives its own durable receipt.
-        EXECUTE format($q$
-          WITH events AS MATERIALIZED (
-            SELECT e.*, row_number() OVER (PARTITION BY e.organization_id, e.record_key
-              ORDER BY e.erased_at DESC, e.id DESC) AS ordinal
-            FROM public.retention_erasure_replay e WHERE e.id = ANY($1)
-          ), erased AS (
-            DELETE FROM ONLY %1$I.%2$I t USING events e
-            WHERE e.ordinal = 1 AND t.id = e.record_id
-              AND (to_jsonb(t)->>'organization_id')::uuid IS NOT DISTINCT FROM e.organization_id
-              AND CASE WHEN $2 = 'public.marketplace_disputes'::regclass THEN
-                -- Only the validated, role-specific three-field key is accepted.
-                to_jsonb(t) @> e.record_key AND NOT EXISTS (
-                  SELECT FROM unnest(ARRAY[(e.record_key->>'opened_by_organization_id')::uuid,
-                                           (e.record_key->>'counterparty_organization_id')::uuid]) party(id)
-                  WHERE public.retention_is_held_v1('public.organizations', party.id, party.id, statement_timestamp())
-                )
-              ELSE public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key END
-              AND NOT public.retention_is_held_v1(e.root_relation_name, t.id, e.organization_id, statement_timestamp())
-              AND NOT public.retention_is_held_v1($3, t.id, e.organization_id, statement_timestamp())
-              AND NOT public.retention_is_held_v1($4, t.id, e.organization_id, statement_timestamp())
-              AND NOT public.retention_is_shared_v1($2, t.id)
-              AND ($2 = $5 OR NOT public.retention_is_shared_v1($5, t.id))
-            RETURNING e.id
-          )
-          INSERT INTO public.retention_restore_replays AS rr (restore_id, erasure_id, rows_deleted, manifest)
-          SELECT $6, e.id, count(d.id), $7 FROM events e LEFT JOIN erased d USING (id) GROUP BY e.id
-          ON CONFLICT (restore_id, erasure_id) DO UPDATE SET
-            rows_deleted = rr.rows_deleted + excluded.rows_deleted,
-            manifest = excluded.manifest, replayed_at = excluded.replayed_at
-          WHERE excluded.rows_deleted > 0 OR rr.manifest IS DISTINCT FROM excluded.manifest
-        $q$, v_schema, v_group.leaf_name)
-        USING v_group.ids, v_root, 'public.' || v_group.leaf_name, 'archive.' || v_group.leaf_name,
-              v_leaf, p_restore_id, p_manifest;
-        v_seen := v_seen + cardinality(v_group.ids);
-      ELSE
-        EXECUTE format($q$
-          SELECT EXISTS (SELECT FROM ONLY %I.%I t JOIN public.retention_erasure_replay e ON t.id = e.record_id
-            WHERE e.id = ANY($1) AND ($2 = 'public.marketplace_disputes'::regclass
-              OR public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key))
-        $q$, v_schema, v_group.leaf_name) INTO v_invalid USING v_group.ids, v_root;
-        IF v_invalid THEN RAISE EXCEPTION 'Erasure replay incomplete' USING ERRCODE = 'XX001'; END IF;
+    v_eligible := NULL;
+    IF v_root IN ('public.bank_accounts'::regclass, 'public.marketplace_disputes'::regclass) THEN
+      -- Only the shared financial worker can establish related custody. An
+      -- older restore without that contract cannot authorize any deletion.
+      v_eligible := '{}';
+      IF EXISTS (SELECT FROM public.retention_archive_copies a WHERE a.dropped_at IS NULL
+          AND (a.root_name = 'finance_events' OR a.root_oid = 'public.finance_events'::regclass))
+        OR EXISTS (
+          -- A legacy ledger partition may have neither its original name
+          -- nor a history row. Its polymorphic reference columns still matter.
+          SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          JOIN pg_attribute a ON a.attrelid=c.oid AND NOT a.attisdropped
+          WHERE n.nspname='archive' AND c.relkind IN ('r','p','f')
+            AND a.attname IN ('account_id','subject_id','occurred_at')
+          GROUP BY c.oid HAVING count(*)=3
+        ) THEN
+        RAISE EXCEPTION 'Unreconciled finance archive' USING ERRCODE = '55000';
       END IF;
+      IF to_regprocedure('public.retention_financial_candidates_v1(text,timestamptz,integer,integer)') IS NOT NULL
+         AND to_regprocedure('public.retention_finance_history_missing_v1()') IS NOT NULL THEN
+        SELECT * INTO STRICT v_rule FROM public.retention_policy_rules
+          WHERE relation_name = v_group.root_name AND enabled;
+        IF NOT public.retention_finance_history_missing_v1() THEN
+          SELECT ARRAY(SELECT c.id FROM public.retention_financial_candidates_v1(
+            v_group.root_name, statement_timestamp(), v_rule.retention_days,
+            (v_rule.config->>'retention_months')::integer) c
+            JOIN public.retention_erasure_replay e ON c.id = e.record_id WHERE e.id = ANY(v_group.ids))
+          INTO v_eligible;
+        END IF;
+      END IF;
+    END IF;
+
+    -- Attribute a physical deletion to the latest event exactly once.
+    -- Every historical event still receives its own durable receipt.
+    EXECUTE format($q$
+      WITH events AS MATERIALIZED (
+        SELECT e.*, row_number() OVER (PARTITION BY e.organization_id, e.record_key
+          ORDER BY e.erased_at DESC, e.id DESC) AS ordinal
+        FROM public.retention_erasure_replay e WHERE e.id = ANY($1)
+      ), erased AS (
+        DELETE FROM ONLY %1$I.%2$I t USING events e
+        WHERE e.ordinal = 1 AND t.id = e.record_id AND ($8 IS NULL OR t.id = ANY($8))
+          AND (to_jsonb(t)->>'organization_id')::uuid IS NOT DISTINCT FROM e.organization_id
+          AND CASE WHEN $2 = 'public.marketplace_disputes'::regclass THEN
+            -- Only the validated, role-specific three-field key is accepted.
+            to_jsonb(t) @> e.record_key AND NOT EXISTS (
+              SELECT FROM unnest(ARRAY[(e.record_key->>'opened_by_organization_id')::uuid,
+                                       (e.record_key->>'counterparty_organization_id')::uuid]) party(id)
+              WHERE public.retention_is_held_v1('public.organizations', party.id, party.id, statement_timestamp())
+            )
+          ELSE public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key END
+          AND NOT public.retention_is_held_v1(e.root_relation_name, t.id, e.organization_id, statement_timestamp())
+          AND NOT public.retention_is_held_v1($3, t.id, e.organization_id, statement_timestamp())
+          AND NOT public.retention_is_held_v1($4, t.id, e.organization_id, statement_timestamp())
+          AND NOT public.retention_is_shared_v1($2, t.id)
+          AND ($2 = $5 OR NOT public.retention_is_shared_v1($5, t.id))
+        RETURNING e.id
+      )
+      INSERT INTO public.retention_restore_replays AS rr (restore_id, erasure_id, rows_deleted, manifest)
+      SELECT $6, e.id, count(d.id), $7 FROM events e LEFT JOIN erased d USING (id) GROUP BY e.id
+      ON CONFLICT (restore_id, erasure_id) DO UPDATE SET
+        rows_deleted = rr.rows_deleted + excluded.rows_deleted,
+        manifest = excluded.manifest, replayed_at = excluded.replayed_at
+      WHERE excluded.rows_deleted > 0 OR rr.manifest IS DISTINCT FROM excluded.manifest
+    $q$, v_schema, v_group.leaf_name)
+    USING v_group.ids, v_root, 'public.' || v_group.leaf_name, 'archive.' || v_group.leaf_name,
+          v_leaf, p_restore_id, p_manifest, v_eligible;
+    v_seen := v_seen + cardinality(v_group.ids);
+  END LOOP;
+
+  -- A receipt never proves absence. Scan every live descendant and all
+  -- bound detached copies, once per root, even after late partition routing.
+  FOR v_group IN
+    SELECT e.root_relation_name AS root_name, array_agg(e.id) AS ids
+    FROM public.retention_erasure_replay e WHERE NOT pg_visible_in_snapshot(e.origin_xid, v_snapshot)
+    GROUP BY 1
+  LOOP
+    v_root := v_group.root_name::regclass;
+    FOR v_scan IN
+      SELECT v_root UNION ALL SELECT a.leaf_oid::regclass FROM public.retention_archive_copies a
+      WHERE 'public.' || a.root_name = v_group.root_name AND a.dropped_at IS NULL
+    LOOP
+      EXECUTE format($q$
+        SELECT EXISTS (SELECT FROM %s t JOIN public.retention_erasure_replay e ON t.id = e.record_id
+          WHERE e.id = ANY($1) AND ($2 = 'public.marketplace_disputes'::regclass
+            OR public.retention_record_key_v1($2, to_jsonb(t)) = e.record_key))
+      $q$, v_scan) INTO v_invalid USING v_group.ids, v_root;
+      IF v_invalid THEN RAISE EXCEPTION 'Erasure replay incomplete' USING ERRCODE = 'XX001'; END IF;
     END LOOP;
   END LOOP;
   SELECT sum(rows_deleted) INTO v_deleted FROM public.retention_restore_replays
@@ -441,12 +523,12 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION
-  public.register_backup_expiry_v1(text,text,text,timestamptz,timestamptz,text,uuid),
+  public.register_backup_expiry_v1(text,text,text,timestamptz,timestamptz,text,uuid,pg_snapshot),
   public.expire_backup_metadata_v1(uuid,timestamptz,text,text),
   public.capture_retention_archive_v1(),
   public.expire_archive_partitions_v1(uuid,text,integer),
   public.start_retention_restore_v1(uuid,text,text),
-  public.retention_replay_manifest_v1(timestamptz,integer),
+  public.retention_replay_manifest_v1(pg_snapshot,integer),
   public.replay_erasure_after_restore_v1(uuid,bytea,integer)
 FROM PUBLIC, anon, authenticated, service_role;
 COMMIT;

@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path = public, extensions, pgtap, pg_temp;
 SET LOCAL timezone = 'UTC';
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(71);
+SELECT plan(94);
 
 SELECT ok((SELECT count(*) = 5 AND bool_and(c.relrowsecurity)
     AND bool_and(NOT has_table_privilege('service_role', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE'))
@@ -56,7 +56,11 @@ SELECT throws_ok($$SELECT register_backup_expiry_v1('test','object_copy','missin
 
 -- Use the transaction start as the single clock anchor for the active copy.
 CREATE TEMP TABLE source AS SELECT register_backup_expiry_v1('test','database_snapshot','active',
-  now() - interval '1 day',now() + interval '1 day','inventory') AS id, now() - interval '1 day' AS cutoff;
+  now() - interval '1 day',now() + interval '1 day','inventory',NULL,'100:110:105') AS id,
+  '100:110:105'::pg_snapshot AS cutoff;
+SELECT throws_ok($$SELECT start_retention_restore_v1(register_backup_expiry_v1('test','database_snapshot',
+  'unknown',now(),now()+interval '1 day','inventory'),'isolated','offline')$$,
+  '22023',NULL,'a timestamp without snapshot visibility cannot authorize replay');
 SELECT throws_ok($$SELECT start_retention_restore_v1((SELECT id FROM source),'isolated','')$$,
   '23514', NULL, 'outbound isolation evidence is mandatory');
 SELECT throws_ok($$SELECT start_retention_restore_v1((SELECT id FROM copies WHERE k='due'),'a','b')$$,
@@ -75,6 +79,22 @@ INSERT INTO retention_policy_rules(rule_key,category,relation_name,timestamp_col
 CREATE TEMP TABLE sample AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS org, gen_random_uuid() AS other;
 INSERT INTO replay_fixture SELECT id,org,t FROM sample
   CROSS JOIN unnest(ARRAY['2001-01-01 00:00:00.000001Z'::timestamptz,'2001-01-31Z','2001-02-01Z']) t;
+-- Transaction 105 started before capture and was still in progress. 106
+-- was already visible and its key has since been reused. 110 started later.
+SAVEPOINT overlap;
+INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,organization_id,record_key,origin_xid,erased_at)
+  SELECT 'public.replay_fixture','public.' || tableoid::regclass::text, id, organization_id, to_jsonb(t),
+    CASE WHEN created_at < '2001-01-02Z' THEN '105' WHEN created_at < '2001-02-01Z' THEN '106' ELSE '110' END::xid8,
+    CASE WHEN created_at < '2001-02-01Z' THEN now()-interval '2 days' ELSE now() END FROM replay_fixture t;
+SELECT is((SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM session_fixture),
+  (SELECT jsonb_build_object('restore_id',id,'events_seen',2,'rows_deleted',2,'status','verified') FROM session_fixture),
+  'in-flight and later transactions both replay regardless of their event timestamps');
+SELECT results_eq($$SELECT created_at FROM replay_fixture$$,$$VALUES ('2001-01-31Z'::timestamptz)$$,
+  'a deletion visible at capture cannot authorize deletion of a reused key');
+UPDATE retention_erasure_replay SET origin_xid=NULL WHERE origin_xid='105';
+SELECT throws_ok($$SELECT retention_replay_manifest_v1(cutoff) FROM session_fixture$$,
+  '22023',NULL,'unknown transaction provenance prevents proof');
+ROLLBACK TO overlap;
 CREATE TEMP TABLE original AS SELECT * FROM replay_jan WHERE created_at < '2001-01-02Z';
 SET LOCAL timezone = 'Asia/Riyadh';
 SELECT is(retention_delete_batch_v1('replay_fixture',10,'2001-04-15Z'),1,'only the first timestamp is eligible');
@@ -91,9 +111,22 @@ SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest,1) FROM proo
 SELECT is((SELECT count(*) FROM retention_restore_replays),0::bigint,'no receipts for an incomplete batch');
 INSERT INTO retention_legal_holds(relation_name, record_id, organization_id, reason, starts_at)
   SELECT 'public.replay_fixture',id,org,'root','2001-01-01Z' FROM sample;
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
+SAVEPOINT omit_hold;
+DELETE FROM retention_legal_holds WHERE reason='root';
 SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
-  'XX001', NULL, 'held target blocks verification');
+  'XX001','Erasure ledger or protections do not match external manifest','omitted current hold invalidates import');
+ROLLBACK TO omit_hold;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','held target blocks verification');
 UPDATE retention_legal_holds SET released_at=now() WHERE reason='root';
+UPDATE retention_policy_rules SET enabled=false WHERE rule_key='replay_fixture';
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
+UPDATE retention_policy_rules SET enabled=true WHERE rule_key='replay_fixture';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure ledger or protections do not match external manifest','stale enabled policy cannot authorize deletion');
+SELECT is((SELECT count(*) FROM replay_fixture),4::bigint,'failed imports left every row intact');
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
 SELECT is((SELECT replay_erasure_after_restore_v1(id,digest,2) FROM proof),
   (SELECT jsonb_build_object('restore_id',id,'events_seen',2,'rows_deleted',1,'status','verified') FROM proof),
   'two distinct erasures of one UTC key delete exactly one physical row');
@@ -122,6 +155,8 @@ SELECT is((SELECT replay_erasure_after_restore_v1(id,digest) FROM proof),
 
 -- A dispute has no organization_id. The event must identify both roles
 -- independently of the restored row, including after a prior receipt.
+CREATE TEMP TABLE financial_contract AS SELECT
+  to_regprocedure('public.retention_financial_candidates_v1(text,timestamptz,integer,integer)') IS NOT NULL AS installed;
 SAVEPOINT dispute_test;
 SELECT set_config('app.organization_onboarding_source','provision_demo_accounts_v1',true);
 INSERT INTO public.organizations(id,name,slug)
@@ -130,8 +165,32 @@ INSERT INTO public.organizations(id,name,slug)
   UNION ALL SELECT id,'Synthetic third party','third-'||id FROM sample;
 SELECT set_config('app.organization_onboarding_source','',true);
 UPDATE retention_policy_rules SET enabled=true WHERE rule_key='marketplace_disputes';
-INSERT INTO marketplace_disputes(id,opened_by_organization_id,counterparty_organization_id,title)
-  SELECT id,org,other,'Synthetic dispute' FROM sample;
+CREATE TEMP TABLE graph AS SELECT *,gen_random_uuid() actor,gen_random_uuid() profile,gen_random_uuid() req,
+  gen_random_uuid() offer,gen_random_uuid() award,gen_random_uuid() contract,gen_random_uuid() work FROM sample;
+INSERT INTO users(id,organization_id,email,full_name,user_type,status,access_scope_type)
+  SELECT actor,org,actor||'@example.test','Synthetic','ops_admin','active','tenant' FROM graph;
+INSERT INTO marketplace_participant_profiles(id,organization_id,participant_type_key,display_name)
+  SELECT profile,other,'freelancer_driver','Synthetic' FROM graph;
+INSERT INTO marketplace_requests(id,requester_organization_id,request_kind_key,title,status,closed_at)
+  SELECT req,org,'capacity_block','Synthetic','completed','1999-01-01Z' FROM graph;
+INSERT INTO marketplace_offers(id,request_id,supplier_participant_profile_id,supplier_organization_id,pricing)
+  SELECT offer,req,profile,other,'{"amount":1,"currency":"SAR"}' FROM graph;
+INSERT INTO marketplace_awards(id,request_id,offer_id,requester_organization_id,supplier_organization_id,supplier_participant_profile_id)
+  SELECT award,req,offer,org,other,profile FROM graph;
+INSERT INTO marketplace_contracts(id,request_id,award_id,requester_organization_id,supplier_organization_id,
+  supplier_participant_profile_id,status,completed_at)
+  SELECT contract,req,award,org,other,profile,'completed','1999-01-01Z' FROM graph;
+INSERT INTO marketplace_work_packages(id,contract_id,request_id,award_id,requester_organization_id,supplier_organization_id,
+  supplier_participant_profile_id,status,completed_at)
+  SELECT work,contract,req,award,org,other,profile,'completed','1999-01-01Z' FROM graph;
+INSERT INTO marketplace_disputes(id,request_id,contract_id,work_package_id,opened_by_organization_id,
+  counterparty_organization_id,status,title,resolved_by_user_id,resolved_at,created_at,updated_at)
+  SELECT id,req,contract,work,org,other,'resolved','Synthetic',actor,'2000-01-01Z','1998-01-01Z','2000-01-01Z' FROM graph;
+DO $$ BEGIN
+  IF (SELECT installed FROM financial_contract) THEN
+    UPDATE marketplace_disputes SET retention_closed_at=resolved_at WHERE id=(SELECT id FROM sample);
+  END IF;
+END $$;
 SAVEPOINT incomplete_parties;
 INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,record_key)
   SELECT 'public.marketplace_disputes','public.marketplace_disputes',id,jsonb_build_object('id',id) FROM sample;
@@ -142,20 +201,40 @@ ROLLBACK TO incomplete_parties;
 INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,record_key)
   SELECT 'public.marketplace_disputes','public.marketplace_disputes',id,
     jsonb_build_object('id',id,'opened_by_organization_id',org,'counterparty_organization_id',other) FROM sample;
-UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
 INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,starts_at)
   SELECT 'public.organizations',org,org,'party hold','2001-01-01Z' FROM sample;
-SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
   'XX001','Erasure replay incomplete','an opener hold blocks replay');
 UPDATE retention_legal_holds SET record_id=other,organization_id=other FROM sample WHERE reason='party hold';
-SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
   'XX001','Erasure replay incomplete','a counterparty hold blocks replay');
+UPDATE retention_legal_holds SET relation_name='public.marketplace_contracts',record_id=contract FROM graph WHERE reason='party hold';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  'XX001','Erasure replay incomplete','a related contract hold blocks replay');
 UPDATE retention_legal_holds SET released_at=now() WHERE reason='party hold';
-SELECT is((SELECT replay_erasure_after_restore_v1(id,digest)->>'rows_deleted' FROM proof),'4',
-  'matching opener and counterparty allow one deletion after release');
-SELECT is((SELECT count(*) FROM marketplace_disputes JOIN sample USING(id)),0::bigint,'the exact dispute is absent');
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
+SAVEPOINT invalid_roles;
+UPDATE retention_erasure_replay e SET record_key=jsonb_build_object('id',s.id,
+  'opened_by_organization_id',s.other,'counterparty_organization_id',s.org) FROM sample s
+  WHERE e.root_relation_name='public.marketplace_disputes';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  'XX001','Erasure replay incomplete','the same two parties in reversed roles cannot authorize a cleared row');
+ROLLBACK TO invalid_roles;
+SAVEPOINT with_event;
+SELECT marketplace_append_event_v1(org,'marketplace_dispute',id,'dispute.opened','{}') FROM sample;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','retained dispute evidence blocks replay even after release');
+ROLLBACK TO with_event;
+SELECT CASE WHEN installed THEN is((SELECT replay_erasure_after_restore_v1(id,digest)->>'rows_deleted' FROM proof),'4',
+  'cleared dispute with matching roles is deleted after release')
+  ELSE throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+    'XX001','Erasure replay incomplete','missing dispute custody helper blocks even an otherwise eligible row') END
+  FROM financial_contract;
+SELECT is((SELECT count(*) FROM marketplace_disputes JOIN sample USING(id)),CASE WHEN installed THEN 0 ELSE 1 END::bigint,
+  'deletion requires affirmative dispute clearance') FROM financial_contract;
 INSERT INTO marketplace_disputes(id,opened_by_organization_id,counterparty_organization_id,title)
-  SELECT id,other,org,'Reversed roles' FROM sample;
+  SELECT id,other,org,'Reversed roles' FROM sample ON CONFLICT (id) DO UPDATE
+  SET opened_by_organization_id=excluded.opened_by_organization_id,counterparty_organization_id=excluded.counterparty_organization_id;
 SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
   'XX001','Erasure replay incomplete','reversed roles cannot match an earlier receipt');
 UPDATE marketplace_disputes d SET opened_by_organization_id=s.org,counterparty_organization_id=s.id
@@ -178,12 +257,49 @@ INSERT INTO public.bank_accounts(id,organization_id,key,currency,is_active,creat
   SELECT id,org,'restore','sar',false,'2000-01-01Z','2000-02-01Z' FROM sample;
 INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,organization_id,record_key)
   SELECT 'public.bank_accounts','public.bank_accounts',id,org,jsonb_build_object('id',id) FROM sample;
+DO $$ BEGIN
+  IF (SELECT installed FROM financial_contract) THEN
+    INSERT INTO organization_lifecycle(organization_id,status,changed_at) SELECT org,'closed','2000-03-01Z' FROM sample
+      ON CONFLICT (organization_id) DO UPDATE SET status=excluded.status,changed_at=excluded.changed_at;
+    UPDATE bank_accounts SET retention_closed_at='2000-03-01Z' WHERE id=(SELECT id FROM sample);
+  END IF;
+END $$;
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
+SAVEPOINT alternate_key;
+CREATE TABLE public.account_link(id uuid PRIMARY KEY,org uuid,key text,
+  FOREIGN KEY (org,key) REFERENCES bank_accounts(organization_id,key) ON DELETE CASCADE);
+INSERT INTO account_link SELECT other,org,'restore' FROM sample;
+INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason)
+  SELECT 'public.account_link',other,org,'child hold' FROM sample;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  '55000','Unsupported alternate-key dependency','an alternate key cannot cascade through a held child');
+SELECT is((SELECT count(*) FROM account_link),1::bigint,'alternate-key dependent remains');
+ROLLBACK TO alternate_key;
+SAVEPOINT referenced;
 INSERT INTO public.finance_events(organization_id,event_type,direction,amount,currency,
   account_type,account_id,subject_type,subject_id,occurred_at)
   SELECT org,'bank_statement','in',1,'sar','bank_account',id,'bank_account',id,'2001-01-01Z' FROM sample;
 SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
   'XX001', NULL, 'a polymorphic finance reference still protects a restored bank account');
 SELECT is((SELECT count(*) FROM public.bank_accounts b JOIN sample s USING (id)),1::bigint,'the referenced account remains');
+ALTER TABLE finance_events_p0 DETACH PARTITION finance_events_restore_test;
+ALTER TABLE finance_events_restore_test RENAME TO detached_reference;
+ALTER TABLE detached_reference SET SCHEMA archive;
+INSERT INTO archiving_history(table_name,partition_name,action,policy,partition_end,outcome,executed_at)
+  VALUES ('finance_events','detached_reference','archive','archive','2001-02-01Z','success','2001-03-01Z');
+DELETE FROM archiving_history WHERE partition_name='detached_reference';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  '55000','Unreconciled finance archive','trusted finance binding survives history loss and a nonstandard name');
+SELECT is((SELECT count(*) FROM archive.detached_reference JOIN bank_accounts ON account_id=bank_accounts.id),
+  1::bigint,'the detached reference and its account both survive');
+DELETE FROM retention_archive_copies WHERE leaf_name='detached_reference';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  '55000','Unreconciled finance archive','an unregistered legacy ledger under a different name still blocks deletion');
+ROLLBACK TO referenced;
+SELECT CASE WHEN installed THEN is((SELECT replay_erasure_after_restore_v1(id,digest)->>'rows_deleted' FROM proof),'4',
+  'cleared unreferenced account is eligible')
+  ELSE throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+    'XX001','Erasure replay incomplete','missing bank custody helper fails closed') END FROM financial_contract;
 ROLLBACK TO finance_test;
 
 INSERT INTO replay_fixture TABLE original;
@@ -234,7 +350,7 @@ UPDATE public.retention_policy_rules SET relation_name='public.replay_fixture', 
 ALTER TABLE public.retention_policy_rules ENABLE TRIGGER retention_policy_rules_validate;
 SELECT throws_ok($$SELECT expire_archive_partitions_v1(id,'audit_metadata') FROM movement$$,
   '22023','Audit retention requires prefix-only purge','archive expiry rejects a repurposed audit rule');
-SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
   '22023','Audit retention requires prefix-only purge','a second enabled alias cannot bypass prefix-only audit purge');
 ROLLBACK TO stale_audit_rule;
 SAVEPOINT stale_audit_leaf;
@@ -245,22 +361,53 @@ SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_ma
 ROLLBACK TO stale_audit_leaf;
 INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,starts_at)
   SELECT 'public.replay_jan',id,org,'before move','2001-01-01Z' FROM sample;
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'legal_hold',
+SAVEPOINT mixed;
+INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,starts_at)
+  SELECT 'public.replay_fixture',gen_random_uuid(),other,'different record','2001-01-01Z' FROM sample;
+INSERT INTO archive.replay_jan SELECT id,other,'2001-01-15Z' FROM sample;
+SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture',1) FROM movement),'pending',
+  'a held tenant and an unrelated root hold do not starve an eligible tenant');
+SELECT results_eq($$SELECT * FROM archive.replay_jan$$,$$TABLE original$$,'only the held copy survives');
+ROLLBACK TO mixed;
+SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'blocked',
   'original public leaf hold survives the archive move');
-SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
-  'XX001', NULL, 'public leaf hold also blocks replay after archive move');
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  'XX001','Erasure replay incomplete','public leaf hold also blocks replay after archive move');
 UPDATE retention_legal_holds SET relation_name='archive.replay_jan' WHERE reason='before move';
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'legal_hold',
+SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'blocked',
   'current archive leaf hold protects the copy');
-SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
-  'XX001', NULL, 'archive leaf hold blocks replay');
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  'XX001','Erasure replay incomplete','archive leaf hold blocks replay');
 UPDATE retention_legal_holds SET relation_name='public.replay_fixture' WHERE reason='before move';
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'legal_hold',
+SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'blocked',
   'root hold protects a detached copy');
 UPDATE retention_legal_holds SET released_at=now() WHERE reason='before move';
+UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
 SELECT is((SELECT replay_erasure_after_restore_v1(id,digest)->>'rows_deleted' FROM proof),'4',
   'after hold release replay finds the moved target');
 SELECT is((SELECT count(*) FROM archive.replay_jan),0::bigint,'the restored target has been removed from archive');
+SAVEPOINT rerouted;
+CREATE TABLE public.replay_replacement PARTITION OF replay_fixture FOR VALUES FROM ('2001-01-01Z') TO ('2001-02-01Z');
+INSERT INTO replay_fixture TABLE original;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','a late restore into a different live partition invalidates the receipt');
+SAVEPOINT conflicting_origins;
+INSERT INTO retention_erasure_replay(root_relation_name,relation_name,record_id,organization_id,record_key)
+  SELECT 'public.replay_fixture','public.replay_replacement',id,organization_id,to_jsonb(t) FROM original t;
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,retention_replay_manifest_v1(cutoff)) FROM proof$$,
+  '22023','Ambiguous erasure placement','two different placements for the same full key require investigation');
+ROLLBACK TO conflicting_origins;
+ALTER TABLE replay_fixture DETACH PARTITION replay_replacement;
+ALTER TABLE replay_replacement SET SCHEMA archive;
+INSERT INTO archiving_history(table_name,partition_name,action,policy,partition_end,outcome,executed_at)
+  VALUES ('replay_fixture','replay_replacement','archive','archive','2001-02-01Z','success','2001-03-01Z');
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  'XX001','Erasure replay incomplete','a second detached copy also invalidates the receipt');
+SELECT results_eq($$TABLE archive.replay_replacement$$,$$TABLE original$$,'ambiguous placement is never silently erased');
+DELETE FROM retention_archive_copies WHERE leaf_name='replay_replacement';
+SELECT throws_ok($$SELECT replay_erasure_after_restore_v1(id,digest) FROM proof$$,
+  '55000','Unbound archive history','an unverified move cannot establish absence');
+ROLLBACK TO rerouted;
 SAVEPOINT missing_archive;
 DROP TABLE archive.replay_jan;
 SELECT throws_ok($$SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement$$,
