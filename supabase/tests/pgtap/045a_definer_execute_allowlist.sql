@@ -868,6 +868,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_support_requests_v1(uuid)', '{authenticated}', 'Platform writer reviewing pending support requests', 'postgres'),
   ('public.ui_tenant_support_alert_v1()', '{authenticated}', 'Tenant administrators in their own organization only', 'postgres'),
   ('public.support_access_end_v1(uuid)', '{authenticated}', 'reviewed: caller check assert_platform_staff_v1', 'postgres'),
+  ('public.support_access_approve_v1(uuid,uuid)', '{authenticated}', 'Separate platform approver confirms the requested tenant identity', 'postgres'),
   ('public.support_access_start_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_platform_staff_v1', 'postgres'),
   ('public.support_case_file_send_v1(jsonb)', '{authenticated}', 'needs support.write and a case the caller may write', 'postgres'),
   ('public.support_case_file_slot_v1(jsonb)', '{authenticated}', 'needs support.write and a case the caller may write', 'postgres'),
