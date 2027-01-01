@@ -14,6 +14,8 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('assert_effective_setting_change_v1',
+   'Requires active caller scope, management, category capability and direct-change permission before mutating (20261230111706_acc03_settings_governance_v1.sql).'),
   ('effective_settings_can_read_v1',
    'Checks the caller role, active organization and hierarchy scope of an active settings target (20261230111616_acc03_effective_settings_resolver_v1.sql).'),
   ('assert_feature_flags_write_v1',

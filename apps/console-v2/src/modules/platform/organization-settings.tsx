@@ -14,7 +14,7 @@ import { useI18n } from '@/lib/i18n';
 import { scopeT } from '@/lib/i18n-catalog';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { useResourceList } from '@/lib/queries';
-import { useOrganizationSettings } from './_organization-settings-queries';
+import { useOrganizationSettings, useOrganizationSettingsHierarchy } from './_organization-settings-queries';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { OrganizationProfileForm } from './organization-profile-form';
@@ -49,10 +49,12 @@ const PREVIEW_ROWS = 10;
 
 function SettingCards({ categories, organizationId }: { categories: string[]; organizationId: string }) {
   const { t } = useI18n();
-  const query = useOrganizationSettings(categories);
+  const query = useOrganizationSettings(categories, organizationId);
+  const hierarchy = useOrganizationSettingsHierarchy(categories, organizationId);
   const [editing, setEditing] = useState<string | null>(null);
-  if (query.isPending) return <StateView kind="loading" />;
+  if (query.isPending || hierarchy.isPending) return <StateView kind="loading" />;
   if (query.isError) return <StateView kind="error" onRetry={() => void query.refetch()} />;
+  if (hierarchy.isError) return <StateView kind="error" onRetry={() => void hierarchy.refetch()} />;
   const rows = categories.flatMap((category) => query.data.find((row) => row.category === category) ?? []);
   if (rows.length === 0)
     return <StateView kind="empty" hint={t('platformOrganizationSettings.noSettings')} />;
@@ -60,6 +62,7 @@ function SettingCards({ categories, organizationId }: { categories: string[]; or
     <OrganizationSettingCard
       key={row.category}
       row={row}
+      hierarchy={hierarchy.data[row.category]}
       organizationId={organizationId}
       editing={editing === row.category}
       onEdit={setEditing}

@@ -7,11 +7,12 @@ import type { SettingsChangePreviewResult } from '@/components/SettingsChangeFor
 import { pushToast } from '@/components/toastStore';
 import { useModal } from '@/hooks/useOverlay';
 import type { OrganizationSettingRow } from '@/lib/api';
+import type { EffectiveSettingHierarchy } from '@/lib/data-source/settings-hierarchy';
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { scopeT } from '@/lib/i18n-catalog';
 import { useApplySettingsValue, useProposeSettingsChange } from '@/lib/queries';
-import { useResetOrganizationSetting } from './_organization-settings-queries';
+import { useEffectiveSettingChange, useResetOrganizationSetting } from './_organization-settings-queries';
 import { SettingChangeForm } from './setting-change-form';
 import { isRecord, settingName } from './setting-labels';
 import { SettingValue } from './setting-value';
@@ -77,20 +78,34 @@ function CurrentValue({ row }: { row: OrganizationSettingRow }) {
   );
 }
 
+function useSettingChanges(hierarchy?: EffectiveSettingHierarchy) {
+  const legacy = useApplySettingsValue();
+  const change = useEffectiveSettingChange();
+  if (!hierarchy) return { apply: legacy, change };
+  const apply = {
+    isPending: change.isPending,
+    mutateAsync: ({ value, justification }: Parameters<typeof legacy.mutateAsync>[0]) =>
+      change.mutateAsync({ hierarchy, action: 'override', p_value: value, p_change_reason: justification }),
+  };
+  return { apply, change };
+}
+
 function EditForm({
   editor,
   row,
   organizationId,
+  hierarchy,
   onDone,
 }: {
   editor: OrganizationSettingEditor;
   row: OrganizationSettingRow;
   organizationId: string;
+  hierarchy?: EffectiveSettingHierarchy;
   onDone: () => void;
 }) {
   const { t: translate } = useI18n();
   const t = scopeT(translate, 'platformOrganizationSettings');
-  const apply = useApplySettingsValue();
+  const { apply } = useSettingChanges(hierarchy);
   const [draft, setDraft] = useState<Draft>(() => editor.toDraft(row.value));
   const [problem, setProblem] = useState('');
   const value = editor.toValue(draft);
@@ -133,13 +148,58 @@ function EditForm({
   );
 }
 
+function InheritancePath({ hierarchy }: { hierarchy: EffectiveSettingHierarchy }) {
+  const { t: translate, locale } = useI18n();
+  const t = scopeT(translate, 'platformOrganizationSettings');
+  const labelFor = (step: EffectiveSettingHierarchy['lineage'][number]) =>
+    (locale === 'ar' ? step.label_ar : step.label_en) ??
+    t(step.layer === 'system' ? 'platformDefault' : 'ownValue');
+  const governing = hierarchy.lineage.find((step) => step.node_id === hierarchy.lock_node_id);
+  return (
+    <div data-testid="organization-setting-inheritance" style={{ marginBlockStart: 'var(--s-3)' }}>
+      <span className="field__label">{t('inheritance')}</span>
+      <ol style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 'var(--s-1)' }}>
+        {hierarchy.lineage.map((step) => {
+          const winner = hierarchy.winning_node_id === step.node_id;
+          return (
+            <li
+              key={step.node_id}
+              style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--s-2)', alignItems: 'center' }}
+            >
+              <bdi style={{ flex: 1, overflowWrap: 'anywhere' }}>{labelFor(step)}</bdi>
+              <Chip
+                size="xs"
+                kind={winner ? 'good' : 'neutral'}
+                label={t(winner ? 'effective' : 'inherits')}
+              />
+              {step.is_pinned ? <Chip size="xs" kind="info" label={t('pinned')} /> : null}
+              {step.is_locked ? <Chip size="xs" kind="warn" label={t('locked')} /> : null}
+            </li>
+          );
+        })}
+      </ol>
+      {hierarchy.locked && governing ? (
+        <p className="field__hint" style={{ marginBlockStart: 'var(--s-2)', marginBlockEnd: 0 }}>
+          {fill(t('lockedBy'), { layer: labelFor(governing) })}
+        </p>
+      ) : hierarchy.inherited ? (
+        <p className="field__hint" style={{ marginBlockStart: 'var(--s-2)', marginBlockEnd: 0 }}>
+          {t('inheritedHint')}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function OrganizationSettingCard({
-  row,
+  row: legacy,
+  hierarchy,
   organizationId,
   editing,
   onEdit,
 }: {
   row: OrganizationSettingRow;
+  hierarchy?: EffectiveSettingHierarchy;
   organizationId: string;
   /** One card is open at a time, so a view keeps one main button. */
   editing: boolean;
@@ -149,13 +209,34 @@ export function OrganizationSettingCard({
   const t = scopeT(translate, 'platformOrganizationSettings');
   const modal = useModal();
   const propose = useProposeSettingsChange();
-  const apply = useApplySettingsValue();
+  const { apply, change } = useSettingChanges(hierarchy);
   const reset = useResetOrganizationSetting();
+  const row = hierarchy
+    ? { ...legacy, value: hierarchy.value, value_redacted: hierarchy.value_redacted }
+    : legacy;
   const editor = ORGANIZATION_SETTING_EDITORS[row.category];
   const name = settingName(row.category, translate);
-  const own = row.in_force === 'tenant';
+  const own = hierarchy ? !hierarchy.inherited : row.in_force === 'tenant';
   // Company details have no platform default to go back to.
-  const canReset = own && !row.requires_approval && row.platform_value !== null;
+  const canReset = hierarchy
+    ? hierarchy.can_reset
+    : own && !row.requires_approval && row.platform_value !== null;
+  const local = hierarchy?.lineage.find((step) => step.node_id === hierarchy.target_node_id);
+  const editable = row.can_change && !row.requires_approval && !row.value_redacted;
+  const canGovern = editable && hierarchy?.can_govern && local?.has_value;
+  const canChange = hierarchy ? editable && hierarchy.can_override && !hierarchy.locked : row.can_change;
+  const toggleGovernance = (kind: 'lock' | 'pin') => {
+    if (!hierarchy || !local || !canGovern || change.isPending) return;
+    const isLocked = kind === 'lock' ? !local.is_locked : local.is_locked;
+    const isPinned = kind === 'pin' ? !local.is_pinned : local.is_pinned;
+    change.mutate(
+      { hierarchy, action: 'governance', p_is_locked: isLocked, p_is_pinned: isPinned },
+      {
+        onSuccess: () => pushToast(t('governanceSaved'), 'good'),
+        onError: () => pushToast(t('saveFailed'), 'danger'),
+      },
+    );
+  };
 
   const openGenericForm = () => {
     const scope = { tenant: { id: organizationId } };
@@ -182,6 +263,7 @@ export function OrganizationSettingCard({
                 pushToast(t('requested'), 'good');
                 modal.close();
               }
+              if (hierarchy && result?.diff) return { ...result, diff: { ...result.diff, from: row.value } };
               return result;
             } catch {
               return undefined;
@@ -207,25 +289,25 @@ export function OrganizationSettingCard({
     });
   };
 
+  const resetKey = hierarchy ? 'removeOverride' : 'reset';
   const confirmReset = () =>
     modal.open({
-      title: t('resetTitle'),
-      body: <p>{fill(t('resetBody'), { name })}</p>,
+      title: t(`${resetKey}Title`),
+      body: <p>{fill(t(`${resetKey}Body`), { name })}</p>,
       footer: (
         <>
           <Button kind="ghost" label={translate('common.cancel')} onClick={() => modal.close()} />
           <Button
             kind="primary"
-            label={t('reset')}
+            label={t(resetKey)}
             onClick={() => {
               modal.close();
-              reset.mutate(
-                { category: row.category },
-                {
-                  onSuccess: () => pushToast(t('resetDone'), 'good'),
-                  onError: (error) => pushToast(t(problemKey(error)), 'danger'),
-                },
-              );
+              const callbacks = {
+                onSuccess: () => pushToast(t(`${resetKey}Done`), 'good'),
+                onError: (error: Error) => pushToast(t(problemKey(error)), 'danger'),
+              };
+              if (hierarchy) change.mutate({ hierarchy, action: 'reset' }, callbacks);
+              else reset.mutate({ category: row.category }, callbacks);
             }}
           />
         </>
@@ -242,6 +324,23 @@ export function OrganizationSettingCard({
           <Chip size="xs" kind={own ? 'info' : 'neutral'} label={t(own ? 'ownValue' : 'platformDefault')} />
         )}
         {row.requires_approval ? <Chip size="xs" kind="warn" label={t('needsApproval')} /> : null}
+        {canGovern &&
+          local &&
+          !editing &&
+          (['lock', 'pin'] as const).map((kind) => (
+            <Button
+              key={kind}
+              size="sm"
+              kind="ghost"
+              disabled={change.isPending}
+              label={
+                kind === 'lock'
+                  ? t(local.is_locked ? 'unlock' : 'lock')
+                  : t(local.is_pinned ? 'unpin' : 'pin')
+              }
+              onClick={() => toggleGovernance(kind)}
+            />
+          ))}
         <span style={{ flex: 1 }} />
         {editing ? null : (
           <>
@@ -249,8 +348,8 @@ export function OrganizationSettingCard({
               <Button
                 size="sm"
                 kind="ghost"
-                label={t('reset')}
-                disabled={!row.can_change || reset.isPending}
+                label={t(resetKey)}
+                disabled={!canChange || reset.isPending || change.isPending}
                 onClick={confirmReset}
               />
             ) : null}
@@ -259,18 +358,26 @@ export function OrganizationSettingCard({
               iconName="edit"
               label={t(row.requires_approval ? 'requestChange' : 'change')}
               ariaLabel={fill(t(row.requires_approval ? 'requestChangeOf' : 'changeOf'), { name })}
-              disabled={!row.can_change}
-              title={row.can_change ? undefined : t('cannotChange')}
+              disabled={!canChange || change.isPending}
+              title={canChange ? undefined : t('cannotChange')}
               onClick={() => (editor ? onEdit(row.category) : openGenericForm())}
             />
           </>
         )}
       </div>
-      {editing && editor ? (
-        <EditForm editor={editor} row={row} organizationId={organizationId} onDone={() => onEdit(null)} />
+      {editing && editor && canChange ? (
+        <EditForm
+          key={hierarchy?.settings_version_id}
+          hierarchy={hierarchy}
+          editor={editor}
+          row={row}
+          organizationId={organizationId}
+          onDone={() => onEdit(null)}
+        />
       ) : (
         <CurrentValue row={row} />
       )}
+      {hierarchy ? <InheritancePath hierarchy={hierarchy} /> : null}
       {modal.node}
     </section>
   );

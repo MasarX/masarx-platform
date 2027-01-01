@@ -1,14 +1,21 @@
 // The organization settings page's reads and profile save. They live with the page, so no other screen loads them.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from '@/lib/api';
+import * as hierarchy from '@/lib/data-source/settings-hierarchy';
 import { qk, refreshCompleteListQueries, refreshListQueries } from '@/lib/queries';
 
 /** Settings the user's own organization may set, with the platform default next to its own value. */
-export function useOrganizationSettings(categories: string[], enabled = true) {
+export function useOrganizationSettings(categories: string[], organizationId: string) {
   return useQuery<api.OrganizationSettingRow[]>({
-    queryKey: qk.organizationSettings(categories),
+    queryKey: [...qk.organizationSettings(categories), organizationId],
     queryFn: () => api.readOrganizationSettings(categories),
-    enabled,
+  });
+}
+
+export function useOrganizationSettingsHierarchy(categories: string[], organizationId: string) {
+  return useQuery({
+    queryKey: [...qk.organizationSettings(categories), 'hierarchy', organizationId],
+    queryFn: () => hierarchy.readOrganizationSettingsHierarchy(categories),
   });
 }
 
@@ -22,6 +29,14 @@ export function useResetOrganizationSetting() {
         qc.invalidateQueries({ queryKey: qk.organizationSettings() }),
         qc.invalidateQueries({ queryKey: qk.resolveSettingsCategory(vars.category) }),
       ]),
+  });
+}
+
+export function useEffectiveSettingChange() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: hierarchy.changeEffectiveSetting,
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.organizationSettings() }),
   });
 }
 
