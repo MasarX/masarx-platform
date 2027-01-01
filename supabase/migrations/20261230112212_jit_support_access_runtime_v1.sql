@@ -19,6 +19,9 @@ AS $$
     'can_end', p_can_end AND (p_session).ended_at IS NULL AND (p_session).expires_at > statement_timestamp())
 $$;
 
+REVOKE ALL ON FUNCTION public.support_session_json_v1(public.tenant_support_sessions, boolean) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.support_session_json_v1(public.tenant_support_sessions, boolean) TO postgres;
+
 -- Both the legacy start RPC and the approved-start RPC insert here. Consume the
 -- matching approval atomically before either can return a session or its scopes.
 CREATE FUNCTION public.bind_support_approval_v1() RETURNS trigger
@@ -27,7 +30,7 @@ AS $function$
 DECLARE
   approval public.tenant_support_access_requests;
 BEGIN
-  UPDATE public.tenant_support_access_requests r SET status = 'started', updated_at = statement_timestamp()
+  UPDATE public.tenant_support_access_requests r SET status = 'started'
   WHERE r.organization_id = NEW.organization_id AND r.requested_by = NEW.staff_user_id
     AND r.status = 'approved' AND r.approved_by <> NEW.staff_user_id
     AND r.reason = NEW.reason AND r.allow_changes = NEW.allow_changes
@@ -44,6 +47,7 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.bind_support_approval_v1() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.bind_support_approval_v1() TO postgres;
 CREATE TRIGGER bind_support_approval BEFORE INSERT ON public.tenant_support_sessions
   FOR EACH ROW EXECUTE FUNCTION public.bind_support_approval_v1();
 
@@ -131,6 +135,9 @@ AS $$
       WHERE p.pronamespace = 'api'::regnamespace AND p.proname = substr(p_path, 6)), FALSE)
   END FROM visit), TRUE)
 $$;
+
+REVOKE ALL ON FUNCTION request_guard.support_session_allows_v1(text, text) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION request_guard.support_session_allows_v1(text, text) TO authenticated;
 
 REVOKE ALL ON FUNCTION public.support_access_start_approved_v1(uuid), public.ui_tenant_support_alert_v1(),
   public.ui_support_requests_v1(uuid) FROM PUBLIC, anon, service_role;

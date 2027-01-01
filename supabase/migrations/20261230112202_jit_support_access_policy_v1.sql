@@ -58,12 +58,20 @@ CROSS JOIN (VALUES
 WHERE d.category = 'tenant_support_access_request_status'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
+-- Use the same Unicode whitespace set for the RPC and ledger, independent of database locale.
+CREATE FUNCTION public.support_access_text_v1(p_text text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT NULLIF(btrim(p_text, U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'), '')
+$$;
+REVOKE ALL ON FUNCTION public.support_access_text_v1(text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.support_access_text_v1(text) TO postgres;
+
 CREATE TABLE public.tenant_support_access_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   requested_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
-  reason text NOT NULL CHECK (btrim(reason) <> ''),
-  ticket_reference text NOT NULL,
+  reason text NOT NULL CHECK (public.support_access_text_v1(reason) IS NOT NULL),
+  ticket_reference text NOT NULL CHECK (public.support_access_text_v1(ticket_reference) IS NOT NULL),
   support_case_id uuid REFERENCES public.support_cases(id) ON DELETE SET NULL,
   requested_resource_scopes jsonb NOT NULL,
   allow_changes boolean NOT NULL DEFAULT false,
@@ -75,9 +83,6 @@ CREATE TABLE public.tenant_support_access_requests (
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  CONSTRAINT tenant_support_access_requests_link_ck CHECK (
-    btrim(ticket_reference) <> ''
-  ),
   CONSTRAINT tenant_support_access_requests_scopes_ck CHECK (jsonb_typeof(requested_resource_scopes) = 'array'),
   CONSTRAINT tenant_support_access_requests_status_ck CHECK (status = lower(status))
 );
@@ -87,15 +92,25 @@ ALTER TABLE public.tenant_support_sessions
   ADD COLUMN IF NOT EXISTS requested_resource_scopes jsonb
     NOT NULL DEFAULT '["support.read"]'::jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS tenant_support_sessions_request_idx
-  ON public.tenant_support_sessions (support_access_request_id)
-  WHERE support_access_request_id IS NOT NULL;
+  ON public.tenant_support_sessions (support_access_request_id);
+CREATE INDEX tenant_support_access_requests_requester_idx ON public.tenant_support_access_requests (requested_by);
+CREATE INDEX tenant_support_access_requests_approver_idx ON public.tenant_support_access_requests (approved_by);
 CREATE INDEX tenant_support_access_requests_org_idx
   ON public.tenant_support_access_requests (organization_id, created_at DESC);
 CREATE INDEX tenant_support_access_requests_case_idx
-  ON public.tenant_support_access_requests (support_case_id) WHERE support_case_id IS NOT NULL;
+  ON public.tenant_support_access_requests (support_case_id);
 CREATE UNIQUE INDEX tenant_support_access_requests_pending_idx
   ON public.tenant_support_access_requests (organization_id, requested_by)
   WHERE status IN ('pending', 'approved');
+
+INSERT INTO public.lookup_column_contracts (table_schema, table_name, column_name, lookup_category)
+VALUES ('public', 'tenant_support_access_requests', 'status', 'tenant_support_access_request_status');
+CREATE TRIGGER trg_lookup_contract_tenant_support_access_requests
+  BEFORE INSERT OR UPDATE OF status ON public.tenant_support_access_requests
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+CREATE TRIGGER trg_tenant_support_access_requests_set_updated_at
+  BEFORE UPDATE ON public.tenant_support_access_requests
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 ALTER TABLE public.tenant_support_access_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.tenant_support_access_requests FROM PUBLIC, anon, authenticated, service_role;
@@ -142,16 +157,25 @@ AS $function$
 DECLARE
   v_actor uuid := public.assert_platform_staff_v1('organizations.write');
   v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
-  v_reason text := NULLIF(btrim(p_args ->> 'reason'), '');
-  v_ticket text := NULLIF(btrim(p_args ->> 'ticket_reference'), '');
+  v_reason text := public.support_access_text_v1(p_args ->> 'reason');
+  v_ticket text := public.support_access_text_v1(p_args ->> 'ticket_reference');
   v_case uuid := NULLIF(p_args ->> 'support_case_id', '')::uuid;
   v_minutes integer := COALESCE((p_args ->> 'minutes')::integer, 60);
   v_scopes jsonb := public.support_access_requested_scopes_v1(p_args -> 'resource_scopes');
   v_id uuid;
 BEGIN
   IF v_org IS NULL OR v_reason IS NULL OR jsonb_typeof(p_args -> 'reason') <> 'string'
-     OR (p_args ? 'allow_changes' AND jsonb_typeof(p_args -> 'allow_changes') <> 'boolean') THEN RAISE EXCEPTION 'support_access_request_invalid' USING ERRCODE = '22023'; END IF;
-  IF v_ticket IS NULL OR jsonb_typeof(p_args -> 'ticket_reference') <> 'string' THEN RAISE EXCEPTION 'support_access_ticket_required' USING ERRCODE = '22023'; END IF;
+     OR (p_args ? 'allow_changes' AND jsonb_typeof(p_args -> 'allow_changes') <> 'boolean') THEN
+    RAISE EXCEPTION 'support_access_request_invalid' USING ERRCODE = '22023';
+  END IF;
+  IF v_ticket IS NULL OR jsonb_typeof(p_args -> 'ticket_reference') <> 'string' THEN
+    RAISE EXCEPTION 'support_access_ticket_required' USING ERRCODE = '22023';
+  END IF;
+  -- Serialize new free text with closure, including the first lifecycle transition.
+  PERFORM 1 FROM public.organizations WHERE id = v_org FOR SHARE;
+  IF NOT FOUND OR EXISTS (SELECT FROM public.organization_lifecycle WHERE organization_id = v_org AND status IN ('closed', 'erased')) THEN
+    RAISE EXCEPTION 'tenant_not_available' USING ERRCODE = 'P0002';
+  END IF;
   IF v_case IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.support_cases c WHERE c.id = v_case AND c.organization_id = v_org) THEN
     RAISE EXCEPTION 'support_access_case_not_found' USING ERRCODE = '42501';
   END IF;
@@ -162,7 +186,7 @@ BEGIN
   IF NOT (v_scopes ? 'support.read') OR (v_scopes ? 'support.write') IS DISTINCT FROM COALESCE((p_args ->> 'allow_changes')::boolean, false) THEN
     RAISE EXCEPTION 'support_access_scope_denied' USING ERRCODE = '42501';
   END IF;
-  UPDATE public.tenant_support_access_requests SET status = 'expired', updated_at = statement_timestamp()
+  UPDATE public.tenant_support_access_requests SET status = 'expired'
   WHERE requested_by = v_actor AND organization_id = v_org AND status IN ('pending', 'approved')
     AND created_at + make_interval(mins => minutes) <= statement_timestamp();
   INSERT INTO public.tenant_support_access_requests
@@ -187,7 +211,7 @@ BEGIN
   IF v_request.id IS NULL OR v_request.status <> 'pending'
      OR v_request.requested_by = v_actor OR v_request.created_at + make_interval(mins => v_request.minutes) <= statement_timestamp() THEN RAISE EXCEPTION 'support_access_request_not_pending' USING ERRCODE = '42501'; END IF;
   UPDATE public.tenant_support_access_requests
-  SET status = 'approved', approved_by = v_actor, approved_at = statement_timestamp(), updated_at = statement_timestamp()
+  SET status = 'approved', approved_by = v_actor, approved_at = statement_timestamp()
   WHERE id = p_request_id RETURNING * INTO v_request;
   PERFORM public.log_decision(v_request.organization_id, 'tenant_support_access', 'tenant_support_access_request', p_request_id,
     'approve', 'approved', 'support_access_approve_v1', public.current_correlation_id(),
@@ -208,7 +232,7 @@ BEGIN
   END IF;
   -- Take the request lock before the session lock, in the same order as start.
   UPDATE public.tenant_support_access_requests
-  SET status = 'revoked', revoked_at = statement_timestamp(), updated_at = statement_timestamp()
+  SET status = 'revoked', revoked_at = statement_timestamp()
   WHERE organization_id = p_organization_id AND (status IN ('pending', 'approved') OR
     (status = 'started' AND id IN (SELECT support_access_request_id FROM public.tenant_support_sessions
       WHERE organization_id = p_organization_id AND ended_at IS NULL AND expires_at > statement_timestamp())));
@@ -227,5 +251,43 @@ REVOKE ALL ON FUNCTION public.support_access_request_v1(jsonb), public.support_a
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.support_access_request_v1(jsonb), public.support_access_approve_v1(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.support_access_revoke_v1(uuid) TO authenticated;
+
+-- Start with the first data step of tenant_erase_batch_v1, after storage cleanup.
+-- Keep its persisted step numbers stable and retain the approval history.
+CREATE FUNCTION public.erase_support_requests_v1() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  UPDATE public.tenant_support_access_requests SET reason = 'Erased', ticket_reference = 'Erased'
+  WHERE organization_id = NEW.organization_id;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.erase_support_requests_v1() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.erase_support_requests_v1() TO postgres;
+CREATE TRIGGER erase_support_requests AFTER UPDATE OF erase_step ON public.organization_lifecycle
+  FOR EACH ROW WHEN (NEW.status = 'closed' AND OLD.erase_step = 0 AND NEW.erase_step > 0)
+  EXECUTE FUNCTION public.erase_support_requests_v1();
+
+-- The same ticket can also occur in nested decision inputs.
+CREATE OR REPLACE FUNCTION public.jsonb_without_personal_data_v1(p_value jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+BEGIN
+  RETURN CASE jsonb_typeof(p_value)
+    WHEN 'object' THEN (
+      SELECT COALESCE(jsonb_object_agg(e.key, public.jsonb_without_personal_data_v1(e.value)), '{}'::jsonb)
+      FROM jsonb_each(p_value) e
+      WHERE lower(e.key) !~ '(name|phone|mobile|email|address|district|line1|line2|raw_input|building|short_code|postal|direction|note|comment|summary|message|instruction|identity|national|signature|geostamp|coordinate|latitude|longitude|^lat$|^lng$|^lon$|location|contacts|^contact$|(^|_)recipients?$|^to$|^cc$|^body$|^text$|^subject$|^ip$|user_agent|reason|^ticket_reference$|title|description)')
+    WHEN 'array' THEN (
+      SELECT COALESCE(jsonb_agg(public.jsonb_without_personal_data_v1(e.value) ORDER BY e.position), '[]'::jsonb)
+      FROM jsonb_array_elements(p_value) WITH ORDINALITY e(value, position))
+    ELSE p_value END;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.jsonb_without_personal_data_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.jsonb_without_personal_data_v1(jsonb) TO postgres;
 
 COMMIT;

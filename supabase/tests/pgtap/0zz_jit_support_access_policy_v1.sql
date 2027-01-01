@@ -51,6 +51,10 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.support_access_start_v1(%L)', args), '42501', 'support_access_request_not_approved', 'direct start cannot bypass approval');
   RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args), '22023', 'support_access_ticket_required', 'ticket required');
   args := args || '{"ticket_reference":"T-17"}';
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('ticket_reference', E'\t')),
+    '22023', 'support_access_ticket_required', 'a tab is not a ticket');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('reason', E' \r\n\u00a0')),
+    '22023', 'support_access_request_invalid', 'a reason needs more than whitespace');
   FOREACH scope IN ARRAY ARRAY['[]'::jsonb, '["tenant.export"]', '["tenant.closure"]', '["cross_tenant"]', '["unknown"]', '["support.write"]', 'null'] LOOP
     RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('resource_scopes', scope)),
       '42501', 'support_access_scope_denied', 'scope denied: ' || scope::text);
@@ -93,6 +97,12 @@ BEGIN
   PERFORM api.support_access_end_v1((session ->> 'id')::uuid);
   RETURN NEXT throws_ok(format('SELECT api.support_access_start_v1(%L)', args), '42501', 'support_access_request_not_approved', 'ending a visit does not restore approval');
   RESET ROLE;
+  RETURN NEXT throws_ok(format('UPDATE public.tenant_support_access_requests SET status = ''bogus'' WHERE id = %L', request_id),
+    '23514', NULL, 'ledger enforces its status lookup');
+  RETURN NEXT throws_ok(format('UPDATE public.tenant_support_access_requests SET ticket_reference = %L WHERE id = %L', E'\t', request_id),
+    '23514', NULL, 'ledger rejects blank tickets');
+  RETURN NEXT throws_ok(format('UPDATE public.tenant_support_access_requests SET reason = %L WHERE id = %L', E'\n ', request_id),
+    '23514', NULL, 'ledger rejects blank reasons');
 END;
 $test$;
 SELECT * FROM pg_temp.test_support_access();

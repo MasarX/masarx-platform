@@ -4,7 +4,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(44);
+SELECT plan(47);
 
 CREATE TEMP TABLE tec(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO tec(key) SELECT k || '_' || o FROM unnest(ARRAY['org', 'user', 'client', 'shipment', 'recipient', 'provider', 'template', 'rule', 'trigger',
@@ -182,10 +182,23 @@ SELECT pg_temp.i('grant_' || o), pg_temp.i('org_' || o), 'tasks.write', 'tenant'
 INSERT INTO baskets(id, organization_id, state) SELECT pg_temp.i('basket_' || o), pg_temp.i('org_' || o), 'open' FROM unnest(ARRAY['a', 'b', 'c']) o;
 INSERT INTO basket_transitions(basket_id, new_state, changed_at, notes) SELECT pg_temp.i('basket_' || o), 'closed', now(), pg_temp.word(o) FROM unnest(ARRAY['a', 'b', 'c']) o;
 INSERT INTO task_bulk_transition_runs(organization_id, to_status, reason, failures) SELECT pg_temp.i('org_' || o), 'canceled', pg_temp.word(o), jsonb_build_array(jsonb_build_object('sqlstate', 'P0001', 'message', pg_temp.word(o))) FROM unnest(ARRAY['a', 'b', 'c']) o;
-INSERT INTO tenant_support_sessions(id, organization_id, staff_user_id, reason, expires_at) SELECT pg_temp.i('visit_' || o), pg_temp.i('org_' || o), pg_temp.i('user_' || o), pg_temp.word(o), '2026-12-01' FROM unnest(ARRAY['a', 'b', 'c']) o;
+SET LOCAL session_replication_role = origin;
+INSERT INTO tenant_support_access_requests
+  (organization_id, requested_by, approved_by, approved_at, status, reason, ticket_reference, requested_resource_scopes, minutes)
+SELECT pg_temp.i('org_' || o), pg_temp.i('user_' || o), pg_temp.i(CASE o WHEN 'a' THEN 'user_b' ELSE 'user_a' END),
+  statement_timestamp(), 'approved', pg_temp.word(o), pg_temp.phone(o), '["support.read"]', 15 FROM unnest(ARRAY['a', 'b', 'c']) o;
+INSERT INTO tenant_support_sessions(id, organization_id, staff_user_id, reason, expires_at)
+SELECT pg_temp.i('visit_' || o), pg_temp.i('org_' || o), pg_temp.i('user_' || o), pg_temp.word(o), statement_timestamp() + interval '15 minutes'
+FROM unnest(ARRAY['a', 'b', 'c']) o;
+UPDATE tenant_support_sessions SET expires_at = '2026-12-01' WHERE id IN (SELECT id FROM tec WHERE key LIKE 'visit_%');
+INSERT INTO tenant_support_access_requests (organization_id, requested_by, reason, ticket_reference, requested_resource_scopes, minutes)
+SELECT pg_temp.i('org_' || o), pg_temp.i('user_' || o), pg_temp.word(o), pg_temp.phone(o), '["support.read"]', 15
+FROM unnest(ARRAY['a', 'b', 'c']) o;
+SET LOCAL session_replication_role = replica;
 INSERT INTO token_rotation_requests(organization_id, webhook_source_id, status, reason, requested_by, review_note) SELECT pg_temp.i('org_' || o), pg_temp.i('source_' || o), 'completed', pg_temp.word(o), pg_temp.i('user_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b', 'c']) o;
-INSERT INTO decision_log(id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_reason)
-SELECT pg_temp.i('decision_' || o), pg_temp.i('org_' || o), 'manual_review', 'task', pg_temp.i('task_' || o), 'synthetic', 'approved', pg_temp.word(o) FROM unnest(ARRAY['a', 'b', 'c']) o;
+INSERT INTO decision_log(id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_reason, decision_inputs)
+SELECT pg_temp.i('decision_' || o), pg_temp.i('org_' || o), 'manual_review', 'task', pg_temp.i('task_' || o), 'synthetic', 'approved', pg_temp.word(o),
+  jsonb_build_object('ticket_reference', pg_temp.phone(o), 'entries', jsonb_build_array(jsonb_build_object('ticket_reference', pg_temp.word(o)))) FROM unnest(ARRAY['a', 'b', 'c']) o;
 INSERT INTO tenant_signup_requests(id, email, full_name, organization_name, status, approved_organization_id, review_reason, decision_metadata)
 SELECT pg_temp.i('signup_' || o), pg_temp.word(o) || '@example.test', pg_temp.word(o), 'Erasure', 'approved', pg_temp.i('org_' || o), pg_temp.word(o), jsonb_build_object('note', pg_temp.word(o), 'step', 1) FROM unnest(ARRAY['a', 'b', 'c']) o;
 UPDATE marketplace_participant_requests q SET review_reason = pg_temp.word(o) FROM unnest(ARRAY['a', 'b', 'c']) o WHERE q.id = pg_temp.i('application_' || o);
@@ -283,6 +296,14 @@ SELECT is((SELECT jsonb_build_object('status', status, 'reason', reason, 'notes'
   '{"status":"approved","reason":"Erased","notes":"Erased","actor":true,"time":true}'::jsonb, 'so does a request for a capability');
 SELECT is((SELECT jsonb_build_object('reason', reason, 'actor', staff_user_id = pg_temp.i('user_a'), 'time', expires_at = '2026-12-01') FROM tenant_support_sessions WHERE id = pg_temp.i('visit_a')),
   '{"reason":"Erased","actor":true,"time":true}'::jsonb, 'and a support visit');
+SELECT is((SELECT ARRAY[r.reason, r.ticket_reference, r.status] FROM tenant_support_sessions s
+  JOIN tenant_support_access_requests r ON r.id = s.support_access_request_id WHERE s.id = pg_temp.i('visit_a')),
+  ARRAY['Erased', 'Erased', 'started'], 'the linked approval keeps its status without free text');
+SELECT is((SELECT array_agg(ARRAY[r.reason, r.ticket_reference] ORDER BY o) FROM unnest(ARRAY['a', 'b', 'c']) o
+  JOIN tenant_support_access_requests r ON r.organization_id = pg_temp.i('org_' || o) AND r.status = 'pending'),
+  ARRAY[['Erased', 'Erased'], [pg_temp.word('b'), pg_temp.phone('b')], [pg_temp.word('c'), pg_temp.phone('c')]],
+  'only the erased tenant loses free text on requests without sessions');
+SELECT is((SELECT decision_inputs FROM decision_log WHERE id = pg_temp.i('decision_a')), '{"entries":[{}]}'::jsonb, 'ticket references disappear at every depth');
 SELECT is((SELECT decision_outcome || ' ' || decision_reason FROM decision_log WHERE id = pg_temp.i('decision_a')), 'approved Erased', 'and a decision');
 SELECT is((SELECT jsonb_build_array(source_payload, normalized_contract, inbound_config, mapping_config) FROM integration_plugin_versions WHERE id = pg_temp.i('version_a')),
   '[{}, {"route":{"method":"POST"},"webhook":{"name":"orders"}}, {"webhook":{"name":"orders"}}, {"fields":[{"target_field":"customer_phone","source_path":"customer.phone"}]}]'::jsonb,

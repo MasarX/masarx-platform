@@ -218,6 +218,64 @@ function SupportForm({
       void requests.refetch();
     }
   };
+  const requestForm = (
+    <ReasonForm
+      action="support_access"
+      submitLabel={t('platformTenants.form.request')}
+      explain={t('platformTenants.explain.support_access')}
+      extra={
+        <>
+          <div className="field">
+            <label className="field__label" htmlFor="support-ticket">
+              {t('platformTenants.form.ticket')}
+            </label>
+            <input
+              id="support-ticket"
+              required
+              pattern=".*\S.*"
+              value={ticket}
+              onChange={(event) => setTicket(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor="support-minutes">
+              {t('platformTenants.form.duration')}
+            </label>
+            <select
+              id="support-minutes"
+              value={minutes}
+              onChange={(event) => setMinutes(Number(event.target.value))}
+            >
+              {durations.map((value) => (
+                <option key={value} value={value}>
+                  {tCount('platformTenants.form.minutes', value)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label className="tenant-check">
+            <input
+              type="checkbox"
+              checked={allowChanges}
+              onChange={(event) => setAllowChanges(event.target.checked)}
+            />
+            {t('platformTenants.form.allowChanges')}
+          </label>
+        </>
+      }
+      onCancel={onClose}
+      onSubmit={async (reason) => {
+        await tenants.support_access_request_v1({
+          organization_id: tenant.id,
+          reason,
+          minutes,
+          allow_changes: allowChanges,
+          ticket_reference: ticket.trim(),
+        });
+        await requests.refetch();
+      }}
+    />
+  );
   return (
     <>
       {requests.data.map((request) => (
@@ -246,64 +304,7 @@ function SupportForm({
           )}
         </div>
       ))}
-      {!requests.data.some((request) => request.mine) && (
-        <ReasonForm
-          action="support_access"
-          submitLabel={t('platformTenants.form.request')}
-          explain={t('platformTenants.explain.support_access')}
-          extra={
-            <>
-              <div className="field">
-                <label className="field__label" htmlFor="support-ticket">
-                  {t('platformTenants.form.ticket')}
-                </label>
-                <input
-                  id="support-ticket"
-                  required
-                  pattern=".*\S.*"
-                  value={ticket}
-                  onChange={(event) => setTicket(event.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label className="field__label" htmlFor="support-minutes">
-                  {t('platformTenants.form.duration')}
-                </label>
-                <select
-                  id="support-minutes"
-                  value={minutes}
-                  onChange={(event) => setMinutes(Number(event.target.value))}
-                >
-                  {durations.map((value) => (
-                    <option key={value} value={value}>
-                      {tCount('platformTenants.form.minutes', value)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <label className="tenant-check">
-                <input
-                  type="checkbox"
-                  checked={allowChanges}
-                  onChange={(event) => setAllowChanges(event.target.checked)}
-                />
-                {t('platformTenants.form.allowChanges')}
-              </label>
-            </>
-          }
-          onCancel={onClose}
-          onSubmit={async (reason) => {
-            await tenants.support_access_request_v1({
-              organization_id: tenant.id,
-              reason,
-              minutes,
-              allow_changes: allowChanges,
-              ticket_reference: ticket.trim(),
-            });
-            await requests.refetch();
-          }}
-        />
-      )}
+      {!requests.data.some((request) => request.mine) && requestForm}
     </>
   );
 }
