@@ -6074,7 +6074,7 @@ export async function mark_all_notifications_read_v1(): Promise<{ ok: boolean; r
   return { ok: true, read_at: seedNotificationReadAllAt };
 }
 
-type LiveRpcError = { message?: string };
+type LiveRpcError = { message?: string; code?: string; details?: string };
 type LiveRpcResult<T> = { data: T | null; error: LiveRpcError | null };
 type LiveRpcTarget = {
   rpc: <T = unknown>(fn: string, args?: Record<string, unknown>) => Promise<LiveRpcResult<T>>;
@@ -6136,14 +6136,28 @@ export function isRouteStopCloseoutTransition(toStatus: string, payload: Record<
   return Boolean(payload.delivery_completion || payload.route_stop_completion);
 }
 
+export class RouteStopCloseoutPendingError extends Error {}
+
 export async function finalizeRouteStopCloseoutEvent(taskEventId: string): Promise<void> {
-  const result = await liveRpc('ui_finalize_route_stop_closeout_event_v1', {
-    p_task_event_id: taskEventId,
-  });
-  const row = firstRpcRow<Record<string, unknown>>(result?.data);
-  if (!row?.shipment_action_id) {
-    throw new Error('route-stop closeout shipment_action readback unavailable');
+  const target = liveRpcTarget();
+  if (!target) throw liveBackendUnavailableError('ui_finalize_route_stop_closeout_event_v1');
+  // The transition already committed. Retry only its readback for brief contention.
+  // For longer waits the durable domain event stays with the normal worker.
+  for (const waitMs of [0, 250, 750]) {
+    if (waitMs) await delay(waitMs);
+    const { data, error } = await target.rpc('ui_finalize_route_stop_closeout_event_v1', {
+      p_task_event_id: taskEventId,
+    });
+    if (error?.code === 'PT429' && error.details === 'route_stop_closeout_deferred') continue;
+    if (error) throw new Error(error.message ?? 'route-stop closeout failed');
+    const row = firstRpcRow<Record<string, unknown>>(data);
+    if (row?.task_event_id !== taskEventId || row.workflow_status !== 'completed' ||
+        !asNonEmptyString(row.workflow_run_id) || !asNonEmptyString(row.shipment_action_id)) {
+      throw new Error('route-stop closeout shipment_action readback unavailable');
+    }
+    return;
   }
+  throw new RouteStopCloseoutPendingError('route_stop_closeout_deferred');
 }
 
 export function normalizeLiveListResult<T = ResourceRow>(

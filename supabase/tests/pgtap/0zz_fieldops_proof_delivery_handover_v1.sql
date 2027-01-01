@@ -1,7 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(18);
+SELECT plan(26);
 
 SELECT is(
   (
@@ -52,6 +52,11 @@ DECLARE
   event_id UUID;
   event_payload JSONB;
   expected_proof JSONB;
+  proof_key UUID := gen_random_uuid();
+  proof_device UUID := gen_random_uuid();
+  proof_args JSONB;
+  queued_at TIMESTAMPTZ := statement_timestamp();
+  accepted JSONB;
 BEGIN
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug)
@@ -215,12 +220,65 @@ BEGIN
   RETURN NEXT ok(result->>'state' = 'done' AND event_id IS NOT NULL,
     'assigned driver completes a signature-required handover with saved signature evidence');
 
-  result := public.submit_fieldops_proof_v1(stop_ids[2], 'delivered',
-    jsonb_build_object('pod_methods', 'scan',
+  -- Spend the tenant's full rolling request allowance. Both the direct proof
+  -- and a tracked replay must roll back, leaving no permanent device refusal.
+  RESET ROLE;
+  UPDATE public.shipments SET cod_amount = 80, cod_currency = 'SAR' WHERE id = shipment_ids[2];
+  INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
+    VALUES (proof_device, org_id, driver_id, 'web', encode(extensions.digest(proof_device::text, 'sha256'), 'hex'));
+  INSERT INTO public.system_work_noisy_neighbor_policy (scope_type, scope_id, queue_key, max_per_minute)
+    VALUES ('tenant', org_id, 'requests', 100);
+  PERFORM public.system_work_charge_v1('requests', org_id, 100);
+  proof_args := jsonb_build_object('p_stop_id', stop_ids[2], 'p_outcome', 'delivered',
+    'p_idempotency_key', proof_key, 'p_evidence', jsonb_build_object('pod_methods', 'scan',
       'scan_codes', jsonb_build_array('POD-' || left(shipment_ids[2]::text, 8) || ':1'),
       'artifact_ids', jsonb_build_array(legacy_stop_photo_id),
-      'handover_mode', 'mailroom'), gen_random_uuid());
+      'payment_collection', jsonb_build_object('method', 'cash', 'collected_amount', 80),
+      'handover_mode', 'mailroom'));
+  PERFORM set_config('request.jwt.claims', jsonb_build_object(
+    'sub', driver_id, 'role', 'authenticated', 'session_id', gen_random_uuid())::text, true);
+  SET LOCAL ROLE authenticated;
+  error_state := NULL;
+  error_detail := NULL;
+  BEGIN
+    PERFORM api.submit_fieldops_proof_v1(stop_ids[2], 'delivered', proof_args->'p_evidence', proof_key);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS error_state = RETURNED_SQLSTATE, error_detail = PG_EXCEPTION_DETAIL;
+  END;
+  RETURN NEXT is(ARRAY[error_state, error_detail], ARRAY['PT429', 'route_stop_closeout_deferred'],
+    'the API preserves the exact deferred admission signal');
+  RETURN NEXT throws_ok(format(
+    'SELECT api.execute_fieldops_outbox_entry_v1(%L::uuid, %L, %L::timestamptz, %L, %L::jsonb)',
+    proof_device, proof_key, queued_at, 'submit_fieldops_proof_v1', proof_args),
+    'PT429', NULL, 'tracked proof replay propagates deferral instead of recording a rejection');
+  RESET ROLE;
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM public.fieldops_outbox_rejections WHERE device_id = proof_device)
+    AND NOT EXISTS (SELECT FROM public.decision_log WHERE correlation_id = proof_key)
+    AND NOT EXISTS (SELECT FROM public.task_events WHERE idempotency_key = 'fieldops_proof:' || proof_key)
+    AND NOT EXISTS (SELECT FROM public.shipment_actions WHERE shipment_id = shipment_ids[2]
+      AND payment_collection_outcome = 'collected'), 'no refusal, proof decision, transition or payment committed');
+  RETURN NEXT is((SELECT sum(units) FROM public.system_work_charges
+    WHERE organization_id = org_id AND queue_key = 'requests'), 100::bigint, 'deferral did not spend another unit');
+
+  UPDATE public.system_work_charges SET charged_at = clock_timestamp() - interval '61 seconds'
+    WHERE organization_id = org_id AND queue_key = 'requests';
+  SET LOCAL ROLE authenticated;
+  accepted := api.execute_fieldops_outbox_entry_v1(proof_device, proof_key::text, queued_at,
+    'submit_fieldops_proof_v1', proof_args);
+  RETURN NEXT is(accepted->>'state', 'accepted', 'tracked proof is accepted after capacity returns');
+  result := accepted->'result';
   RETURN NEXT is(result->>'state', 'done', 'delivery proof completes with a mode that needs no signature');
+  accepted := api.submit_fieldops_proof_v1(stop_ids[2], 'delivered', proof_args->'p_evidence', proof_key);
+  RETURN NEXT ok(accepted->>'state' = 'replayed' AND accepted->>'shipment_action_id' = result->>'shipment_action_id'
+    AND accepted->>'task_event_id' = result->>'task_event_id', 'lost response replay returns the original closeout');
+  RESET ROLE;
+  RETURN NEXT is((SELECT count(*) FROM public.task_events WHERE idempotency_key = 'fieldops_proof:' || proof_key),
+    1::bigint, 'one proof transition after recovery and replay');
+  RETURN NEXT is((SELECT array_agg(sa.payment_collected_amount) FROM public.shipment_actions sa
+    WHERE sa.shipment_id = shipment_ids[2] AND sa.payment_collection_outcome = 'collected'),
+    ARRAY[80::numeric], 'one COD collection for the original amount');
+  UPDATE public.system_work_noisy_neighbor_policy SET enabled = false WHERE scope_id = org_id AND queue_key = 'requests';
+  SET LOCAL ROLE authenticated;
 
   result := public.submit_fieldops_proof_v1(stop_ids[3], 'failed',
     jsonb_build_object('status_reason', 'no_answer', 'handover_mode', unknown_mode), gen_random_uuid());

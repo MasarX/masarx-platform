@@ -9,7 +9,7 @@ import { CAP } from '@/lib/capabilities';
 import { fill, type Translate, type useI18n } from '@/lib/i18n';
 import { humanizeToken } from '@/lib/display-text';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
-import { lookupRow } from '@/lib/api';
+import { lookupRow, RouteStopCloseoutPendingError } from '@/lib/api';
 import type { useTransitionTask } from '@/lib/queries';
 import {
   buildRouteStopCloseoutPayload,
@@ -755,7 +755,12 @@ export function openStopCloseoutModal({
                 'good',
               );
               modal.close();
-            } catch {
+            } catch (error) {
+              if (error instanceof RouteStopCloseoutPendingError) {
+                modal.close();
+                pushToast(t('dispatch.toast.closeoutPending'), 'warn');
+                return;
+              }
               pushToast(t('dispatch.toast.closeoutFailed'), 'danger');
             } finally {
               closeoutSubmitInFlight = false;

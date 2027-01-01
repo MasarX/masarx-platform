@@ -128,7 +128,8 @@ export async function transition_task_v1(
     if (error) throw new Error(error.message);
     requireLiveMutationResult(data, 'transition_task_v1', ['task_id', 'id', 'task_event_id']);
     const taskEventId = asNonEmptyString(firstRpcRow<Record<string, unknown>>(data)?.task_event_id);
-    if (taskEventId && isRouteStopCloseoutTransition(toStatus, payload)) {
+    if (isRouteStopCloseoutTransition(toStatus, payload)) {
+      if (!taskEventId) throw new Error('transition_task_v1 missing closeout task_event_id');
       await finalizeRouteStopCloseoutEvent(taskEventId);
     }
     await requireLiveTaskEventReadback('transition_task_v1', taskId, taskEventId);

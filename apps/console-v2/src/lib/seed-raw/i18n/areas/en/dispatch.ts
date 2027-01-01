@@ -213,6 +213,7 @@ const messages = {
       },
       invalidFailure: 'Select a valid failed attempt reason',
       closeoutSaved: 'Stop {seq} closed - {status}',
+      closeoutPending: 'Stop closeout queued. Refresh later to confirm. Do not resubmit.',
       closeoutFailed: 'The stop could not be closed. Try again.',
     },
     reconcile: {

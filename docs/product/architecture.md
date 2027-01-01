@@ -72,6 +72,8 @@ The live tables-only dataflows reflecting this pattern are kept in:
 
 These diagrams map triggers -> workflow engine -> decision_log using the exact table names, ensuring every subsystem demonstrably follows the engine-first, decision-first contract.
 
+When request capacity or an operator pause delays route-stop closeout, the finalizer raises `PT429` with detail `route_stop_closeout_deferred`. FieldOps rolls back and stores the original proof and idempotency key in its outbox. Deferred replays back off without spending the failure budget. Console has already committed the task event, so it retries only finalization and leaves the event queued if the delay persists. Only a completed workflow and matching shipment action confirm success.
+
 Implementation playbook:
 - See `docs/product/guides/subsystem-implementation.md` for a step-by-step guide to add new subsystems under the engine + decision ledger contract.
 

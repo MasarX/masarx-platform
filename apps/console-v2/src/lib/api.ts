@@ -353,6 +353,7 @@ export const streamEvidence = (cb: (entry: DecisionLogEntry) => void): (() => vo
   ds.streamEvidence(cb as (entry: Record<string, unknown>) => void);
 
 // ---------- Tasks SSOT ----------
+export { RouteStopCloseoutPendingError } from './data-source';
 export const listTasks = (filters?: { task_type?: string; assigned_to?: string; at_risk?: boolean }) =>
   ds.listTasks(filters);
 export const transition_task_v1 = (taskId: string, transition: { next_status?: string; [k: string]: unknown }) =>

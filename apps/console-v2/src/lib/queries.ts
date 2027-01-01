@@ -489,6 +489,12 @@ export function useTransitionTask() {
       taskId: string;
       transition: { next_status?: string; payload?: Record<string, unknown>; [k: string]: unknown };
     }) => api.transition_task_v1(args.taskId, args.transition),
+    onError: async (error) => {
+      // The task committed even though the shipment action is still queued.
+      if (error instanceof api.RouteStopCloseoutPendingError) {
+        await Promise.all([refreshTaskQueries(qc), refreshListQueries(qc, ['tasks', 'task_events'])]);
+      }
+    },
     onSuccess: async () => {
       const resources = [
         'tasks',

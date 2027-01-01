@@ -410,7 +410,7 @@ describe('DispatchModule lifecycle wiring', () => {
     }
   }, 15000);
 
-  it('does not mark stop closeout saved until canonical backend read-back succeeds', async () => {
+  async function verifyUnconfirmedCloseout(mode: 'missing' | 'deferred') {
     clearToasts();
     const user = userEvent.setup();
     const realList = ds.ui_list_resource_complete;
@@ -445,6 +445,7 @@ describe('DispatchModule lifecycle wiring', () => {
       return realGet<Record<string, unknown>>(resource, id);
     });
     const transitionSpy = vi.spyOn(ds, 'transition_task_v1');
+    if (mode === 'deferred') transitionSpy.mockRejectedValueOnce(new api.RouteStopCloseoutPendingError());
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
@@ -470,6 +471,16 @@ describe('DispatchModule lifecycle wiring', () => {
       fireEvent.click(modalCloseButton);
 
       await waitFor(() => expect(transitionSpy).toHaveBeenCalledTimes(1));
+      if (mode === 'deferred') {
+        await waitFor(() => expect(screen.queryByTestId('route-stop-closeout-modal')).toBeNull());
+        expect(getToasts().map((toast) => toast.message)).toContain(
+          'Stop closeout queued. Refresh later to confirm. Do not resubmit.',
+        );
+        expect(getToasts().some((toast) => /closed|try again/i.test(toast.message))).toBe(false);
+        expect(proofArtifactMocks.register).toHaveBeenCalledTimes(1);
+        clearToasts();
+        return;
+      }
       await waitFor(() => {
         expect(readbackSpy.mock.calls.some(([resource]) => resource === 'tasks')).toBe(true);
         expect(readbackSpy.mock.calls.some(([resource]) => resource === 'route_stops')).toBe(true);
@@ -486,6 +497,14 @@ describe('DispatchModule lifecycle wiring', () => {
       listSpy.mockRestore();
       readbackSpy.mockRestore();
     }
+  }
+
+  it('does not mark stop closeout saved until canonical backend read-back succeeds', async () => {
+    await verifyUnconfirmedCloseout('missing');
+  }, 15000);
+
+  it('closes a deferred submission with a pending notice without repeating proof', async () => {
+    await verifyUnconfirmedCloseout('deferred');
   }, 15000);
 
   it('opens shipment context in place from the Dispatch stop shipment reference', async () => {
