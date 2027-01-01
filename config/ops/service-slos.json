@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Service objectives and uptime probes for production. These are starting targets: review them against measured traffic after the first 30 days. No monitor reads this file yet.",
+  "description": "Service objectives and uptime probes for production. These are starting targets: review them against measured traffic after the first 30 days. The scheduled service-slo probe worker reads this file as its single source of truth.",
   "indicators": {
     "availability": "Share of requests answered without a 5xx or a timeout. Use probe results where request counts are unavailable.",
     "latency": "Server response time of successful requests. Probe latency is not a substitute, because Edge probes stop at the access check.",
@@ -306,6 +306,7 @@
         "expected_status": 200,
         "timeout_ms": 5000,
         "expected_json": {
+          "contract": "healthz.v1",
           "ok": true
         }
       },
@@ -343,6 +344,7 @@
         "expected_status": 200,
         "timeout_ms": 5000,
         "expected_json": {
+          "contract": "healthz.v1",
           "ok": true
         }
       },
@@ -406,5 +408,19 @@
       "uptime_check_interval_s": 30,
       "runbook_anchor": "docs/ops/incident-runbook.md#web-surfaces"
     }
-  ]
+  ],
+  "probe_worker": {
+    "entrypoint": "scripts/ops/service-slo-probe-worker.js",
+    "tick_interval_s": 30,
+    "origins": {
+      "ingress": "INGRESS_ORIGIN",
+      "database": "SUPABASE_URL",
+      "edge-functions": "SUPABASE_URL",
+      "console-v2": "CONSOLE_V2_ORIGIN",
+      "portal": "PORTAL_ORIGIN",
+      "console": "CONSOLE_BASE_URL",
+      "landing": "LANDING_BASE_URL"
+    },
+    "request_origins": { "tracking": "PUBLIC_TRACKING_CORS_ALLOW_ORIGINS" }
+  }
 }

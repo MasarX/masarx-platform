@@ -2,7 +2,7 @@
 
 Use this when a service misses an objective in [service-slos.json](../../config/ops/service-slos.json). Each service there names its section here in `runbook_anchor`.
 
-Production is paused and no uptime monitor reads that file yet. Until one does, incidents surface through deploy checks, Console alerts and user reports.
+Production is paused. In environments running the worker, use the append-only samples and alert events below. Elsewhere use deploy checks, Console alerts and user reports.
 
 | Alert or symptom                                                                                                | Section                                                             |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -22,11 +22,20 @@ Production is paused and no uptime monitor reads that file yet. Until one does, 
 
 **Approval:** a production deploy, rollback or restore needs the owner's explicit approval. Ask as soon as rollback looks likely. For production commands, use the [production release runbook](production-release.md).
 
-**Health scripts:** [dev-health.cjs](../../scripts/deploy/dev-health.cjs) and [stg-health.cjs](../../scripts/deploy/stg-health.cjs) run inside their deploy workflows and refuse other environments. In production, send the `health_probe` request from the SLO file by hand:
+**Health scripts:** [dev-health.cjs](../../scripts/deploy/dev-health.cjs) and [stg-health.cjs](../../scripts/deploy/stg-health.cjs) run inside their deploy workflows and refuse other environments. Confirm an ingress alert with the configured probe.
 
 ```bash
 curl --silent --show-error --max-time 5 --write-out '\n%{http_code} %{time_total}s\n' "$INGRESS_ORIGIN/healthz"
 ```
+
+## Probe worker and health contracts
+
+1. Apply the telemetry migration and run `npm run worker:service-slo` under a supervisor. The [worker](../../scripts/ops/service-slo-probe-worker.js) reads the SLO file at startup. Restart it after configuration changes. It schedules direct probes on UTC boundaries every 30 or 60 seconds according to each service.
+2. Supply the environment variables named in `probe_worker.origins` and `request_origins`, the public anon JWT in `SUPABASE_ANON_KEY`, and the session pooler connection in `DATABASE_URL`. Use a separate `SLO_DATABASE_URL` with service-role access for telemetry if possible. It defaults to the same connection string, so a database outage can also interrupt recording. Never put credentials in probe config.
+3. Check the supervisor for missing `slo_tick` logs or `slo_tick_failed`. Compare the latest `ops_probe_samples.sampled_at` for each service with its configured interval. Treat missing or stale data as unknown. Check connectivity, grants and the worker clock. Never backfill skipped observations.
+4. Inspect `ops_slo_alert_events` for `fire` and `recovery`. Both windows must have complete samples and meet the burn threshold to fire. Fast pages use five minutes and one hour. Slow tickets use six hours and three days. A complete pair with either rate below threshold recovers once. Gaps suspend transitions until the affected windows refill.
+
+Console and Portal expose `/healthz` and Edge exposes `/functions/v1/healthz`. Use GET for the `healthz.v1` response or HEAD for status alone. Add `?mode=liveness` to check process reachability. Readiness requires Auth, the database REST gateway and the expected Edge access check. Set `HEALTHZ_QUEUE_URL` and `HEALTHZ_CRON_URL` to trusted endpoints returning 2xx when healthy. Unset checks report `skipped`. A failed check returns HTTP 503 with a safe code such as `timeout` or `http_503`. Keep URLs, headers and response bodies out of incident reports.
 
 ## API ingress and Edge Functions
 

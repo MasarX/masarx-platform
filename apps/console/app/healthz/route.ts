@@ -2,10 +2,8 @@ import { buildWebHealthResponse } from "../../../shared/web-health";
 
 export const dynamic = "force-dynamic";
 
-export function GET() {
-  return buildWebHealthResponse("console", "GET");
+export function GET(request: Request) {
+  return buildWebHealthResponse("console", request);
 }
 
-export function HEAD() {
-  return buildWebHealthResponse("console", "HEAD");
-}
+export const HEAD = GET;

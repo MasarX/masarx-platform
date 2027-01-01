@@ -82,7 +82,7 @@ The job summary lists each surface's rollback outcome:
 - `owner-approval-required`: production rollback was withheld until explicit owner approval (`PROD_ROLLBACK_APPROVED=true`).
 - `restored-unhealthy`, `restored-unverified`, `unavailable` or `failed`: an operator must check that surface.
 
-Production objectives and uptime probes are in [service-slos.json](config/ops/service-slos.json); no monitor reads them yet. For outages, use the [incident runbook](docs/ops/incident-runbook.md).
+Production objectives and uptime probes are in [service-slos.json](config/ops/service-slos.json). Start the [scheduled worker](scripts/ops/service-slo-probe-worker.js) with `npm run worker:service-slo` in a supervised runtime after applying the telemetry migration. For outages, use the [incident runbook](docs/ops/incident-runbook.md).
 
 After a failed `dev-health` job, re-run all jobs. Re-running only the failed jobs reports `stale-publication`, because the other surfaces were already rolled back.
 
