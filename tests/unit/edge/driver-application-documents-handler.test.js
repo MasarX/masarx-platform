@@ -7,6 +7,8 @@ const ID = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const ATTEMPT = '33333333-3333-4333-8333-333333333333';
 const RETRY = '22222222-2222-4222-8222-222222222222';
 const ORIGIN = 'https://landing.example.test';
+const ORG = '00000000-0000-0000-0000-000000000000';
+const REQUEST_ID = '55555555-5555-4555-8555-555555555555';
 const compiled = new Map();
 function load(name, scenario = {}) {
   const calls = [];
@@ -17,8 +19,8 @@ function load(name, scenario = {}) {
     if (name === 'driver_application_rate_limit_v1') return { data: { ok: true }, error: null };
     if (scenario.rpc) { const result = await scenario.rpc(name, args); if (result !== undefined) return result; }
     if (name === 'driver_application_document_reserve_v1') {
-      manifest = args.p_documents.map((d, i) => ({ ...d, storage_bucket: 'fieldops-evidence', storage_key: 'driver-applications/request/' + ATTEMPT + '/' + i }));
-      return { data: { ok: true, new_attempt: true, attempt_id: ATTEMPT, manifest } };
+      manifest = args.p_documents.map((d, i) => ({ ...d, storage_bucket: 'fieldops-evidence', storage_key: scenario.storageKey?.(d, i) ?? `${ORG}/driver-applications/${REQUEST_ID}/${ATTEMPT}/${i + 1}-${d.sha256}` }));
+      return { data: { ok: true, new_attempt: true, attempt_id: ATTEMPT, organization_id: ORG, request_id: REQUEST_ID, manifest } };
     }
     if (name === 'driver_application_document_apply_v1') return { data: { ok: true, status: 'pending', attempt_id: ATTEMPT, application_state: 'documents_resubmitted' } };
     if (name === 'driver_application_document_abort_v1') return { data: { ok: true, state: 'aborted', cleanup_manifest: manifest, cleanup_state: args.p_cleanup_complete ? 'complete' : 'pending' } };
@@ -59,6 +61,24 @@ describe('driver requested-document return real Edge handlers', () => {
     expect(upload.options.upsert).toBe(false); expect(upload.key).not.toContain(RETRY); expect(upload.key).not.toContain(ID);
     expect(app.calls.find(c => c[0] === 'client')[1].db.schema).toBe('api');
     expect(app.calls.some(c => c[0] === 'remove')).toBe(false);
+  });
+  test.each([
+    ['foreign tenant', (key) => key.replace(ORG, RETRY)],
+    ['different request', (key) => key.replace(REQUEST_ID, RETRY)],
+    ['legacy namespace', (key) => key.slice(ORG.length + 1)],
+    ['wrong digest', (key) => key + 'a'],
+    ['encoded separator', (key) => key.replace('driver-applications', 'driver%2Fapplications')],
+  ])('rejects a %s in the last reservation before any upload', async (_, corrupt) => {
+    const app = load('driver-application-documents', { storageKey: (d, i) => {
+      const key = `${ORG}/driver-applications/${REQUEST_ID}/${ATTEMPT}/${i + 1}-${d.sha256}`;
+      return i === 0 ? key : corrupt(key);
+    } });
+    const data = payload();
+    data.documents.push({ ...data.documents[0], type: 'photo' });
+    expect((await app.send(data)).status).toBe(409);
+    expect(app.calls.map(c => c[0])).toContain('driver_application_document_abort_v1');
+    expect(app.calls.map(c => c[0])).not.toContain('upload');
+    expect(app.calls.map(c => c[0])).not.toContain('remove');
   });
   test.each([null, {}, { status: 'pending' }, { ok: true }])('status rejects malformed success %j', async result => {
     const app = load('driver-application-status', { rpc: async () => ({ data: result }) });
