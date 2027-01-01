@@ -195,6 +195,7 @@
     "not_replaceable": "This key does not work any more. Create a new one."
   },
   "keys": {
+    "sessionEnded": "We could not verify your account. Reload to check your access.",
     "about": "Your own system can create shipments and read their status with a key.",
     "create": "New key",
     "name": "Name",
