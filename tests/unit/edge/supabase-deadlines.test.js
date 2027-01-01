@@ -32,11 +32,13 @@ const client = () => createClient(origin, 'fixture-key', {
 
 test.each([200, 401])('RPC HTTP %i headers do not end or restart the body deadline', async status => {
   const text = jest.fn(() => new Promise(() => {}));
-  global.fetch.mockImplementation(() => new Promise(resolve => {
-    setTimeout(() => resolve({ status, ok: status === 200, text }), 75);
-  }));
+  const headers = Promise.withResolvers();
+  global.fetch.mockReturnValue(headers.promise);
   const pending = rpc();
-  await jest.advanceTimersByTimeAsync(99);
+  await jest.advanceTimersByTimeAsync(75);
+  expect(text).not.toHaveBeenCalled();
+  headers.resolve({ status, ok: status === 200, text });
+  await jest.advanceTimersByTimeAsync(24);
   expect(text).toHaveBeenCalledTimes(1);
   const signal = global.fetch.mock.calls[0][1].signal;
   expect(signal.aborted).toBe(false);
