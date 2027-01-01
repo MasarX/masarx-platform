@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(44);
+SELECT plan(49);
 
 -- Insert a sibling between the single-job lookup and the final job write.
 -- This also exercises the batch recheck just before workflow progression.
@@ -25,6 +25,13 @@ BEFORE INSERT ON public.label_artifacts
 FOR EACH ROW WHEN (NEW.renderer_metadata ? 'sibling_org')
 EXECUTE FUNCTION pg_temp.insert_renderer_sibling();
 
+CREATE FUNCTION pg_temp.print_state(shipments uuid[]) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_array(
+    (SELECT jsonb_agg(j ORDER BY j.id) FROM public.label_jobs j WHERE j.shipment_id = ANY(shipments)),
+    (SELECT jsonb_agg(l ORDER BY l.id) FROM public.labels l WHERE l.shipment_id = ANY(shipments)),
+    (SELECT jsonb_agg(v ORDER BY v.id) FROM public.label_versions v WHERE v.shipment_id = ANY(shipments)))
+$$;
+
 CREATE FUNCTION pg_temp.exercise_label_identity()
 RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
@@ -48,6 +55,7 @@ DECLARE
   steps_before jsonb;
   artifact_before jsonb;
   signature text;
+  completions text[] := ARRAY['complete_label_job', 'complete_label_job_shipment_v1', 'complete_label_job_shipment_base_v1'];
   client_a uuid := gen_random_uuid();
   client_b uuid := gen_random_uuid();
   client_c uuid := gen_random_uuid();
@@ -55,6 +63,8 @@ DECLARE
   foreign_shipment uuid := gen_random_uuid();
   shared_shipment uuid := gen_random_uuid();
   own_shipment uuid := gen_random_uuid();
+  other_shipment uuid := gen_random_uuid();
+  other_job uuid := gen_random_uuid();
   foreign_job uuid := gen_random_uuid();
   shared_job uuid := gen_random_uuid();
   own_job uuid := gen_random_uuid();
@@ -139,8 +149,7 @@ BEGIN
     '21000', NULL, 'Single composition rejects a terminal sibling inserted after leasing');
   RETURN NEXT throws_ok(format('SELECT * FROM api.compose_label_payloads(%L)', ARRAY[healthy, collision]),
     '21000', NULL, 'Batch composition cannot return either tenant for an ambiguous ID');
-  FOREACH signature IN ARRAY ARRAY['complete_label_job', 'complete_label_job_shipment_v1',
-                                    'complete_label_job_shipment_base_v1'] LOOP
+  FOREACH signature IN ARRAY completions LOOP
     RETURN NEXT throws_ok(format('SELECT public.%I(%L, %L, NULL, NULL, NULL, %L)',
       signature, collision, 'failed', 'synthetic_retry'), '21000', NULL, signature || ' rejects an ambiguous retry');
   END LOOP;
@@ -201,12 +210,13 @@ BEGIN
   VALUES (foreign_shipment, org_b, client_c, 'delivery', 'FOREIGN-' || left(client_c::text, 8), 'pending', 1),
          (shared_shipment, org_a, client_a, 'delivery', 'FIRST-' || left(client_a::text, 8), 'pending', 1),
          (shared_shipment, org_a, client_b, 'delivery', 'SECOND-' || left(client_b::text, 8), 'pending', 1),
+         (other_shipment, org_a, client_b, 'delivery', 'OTHER-' || left(client_b::text, 8), 'pending', 1),
          (own_shipment, org_a, client_a, 'delivery', 'OWN-' || left(client_a::text, 8), 'pending', 1);
   INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, label_type, template_id,
     template_version, template_snapshot, status, attempts, idempotency_key, requested_source, workflow_run_step_id)
   SELECT job, org_a, customer, shipment, 'shipping', org_a, 1, '{}', 'in_progress', 1, job::text, 'renderer_fixture', org_a
   FROM (VALUES (foreign_job, NULL::uuid, foreign_shipment), (shared_job, client_a, shared_shipment),
-               (own_job, client_a, own_shipment)) f(job, customer, shipment);
+               (own_job, client_a, own_shipment), (other_job, client_b, other_shipment)) f(job, customer, shipment);
 
   RETURN NEXT throws_ok(format('SELECT public.compose_label_payload(%L)', foreign_job),
     '42501', 'Label shipment identity mismatch', 'A null client cannot materialize another tenant''s boxes');
@@ -214,8 +224,7 @@ BEGIN
     '21000', NULL, 'Composition rejects the same shipment UUID owned by two clients of one tenant');
   RETURN NEXT throws_ok(format('SELECT * FROM public.ensure_shipment_boxes(%L)', shared_shipment),
     '21000', NULL, 'Box readiness independently rejects an ambiguous shipment');
-  FOREACH signature IN ARRAY ARRAY['complete_label_job', 'complete_label_job_shipment_v1',
-                                    'complete_label_job_shipment_base_v1'] LOOP
+  FOREACH signature IN ARRAY completions LOOP
     RETURN NEXT throws_ok(format('SELECT public.%I(%L, %L, %L, 12)', signature, foreign_job, 'succeeded', 'synthetic/foreign.pdf'),
       '42501', 'Label shipment identity mismatch', signature || ' refuses the foreign shipment before readiness');
     RETURN NEXT throws_ok(format('SELECT public.%I(%L, %L, %L, 12)', signature, shared_job, 'succeeded', 'synthetic/shared.pdf'),
@@ -263,15 +272,41 @@ BEGIN
       AND l.organization_id = org_a AND l.file_url = 'synthetic/own.pdf'),
     'Authorized direct completion preserves the unique client, shipment and canonical box');
 
-  INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, shipment_box_id, label_type, template_id,
-    template_version, template_snapshot, status, idempotency_key, requested_source, workflow_run_step_id)
-  VALUES (bad_box_job, org_a, client_a, own_shipment, own_box, 'shipping', org_a,
-    1, '{}', 'in_progress', bad_box_job::text, 'renderer_fixture', org_a);
-  UPDATE public.label_jobs SET target_box_id = gen_random_uuid() WHERE id = bad_box_job;
+  INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, shipment_box_id, target_box_id,
+    label_type, template_id, template_version, template_snapshot, status, idempotency_key, requested_source, workflow_run_step_id)
+  VALUES (bad_box_job, org_a, client_a, own_shipment, own_box, gen_random_uuid(),
+    'shipping', org_a, 1, '{}', 'in_progress', bad_box_job::text, 'renderer_fixture', org_a);
   RETURN NEXT throws_ok(format('SELECT public.compose_label_payload(%L)', bad_box_job),
     '42501', 'Label shipment box mismatch', 'A conflicting target box never selects a fallback payload');
   RETURN NEXT throws_ok(format('SELECT public.complete_label_job(%L, %L, %L, 12)', bad_box_job, 'succeeded', 'synthetic/wrong.pdf'),
     '42501', 'Label shipment box mismatch', 'Completion cannot repair a conflicting box by guessing');
+
+  -- Neither source version belongs to the corrected box job.
+  UPDATE public.label_jobs SET target_box_id = own_box,
+    label_id = (SELECT id FROM public.labels WHERE shipment_id = own_shipment) WHERE id = bad_box_job;
+  PERFORM public.complete_label_job(other_job, 'succeeded', 'synthetic/other.pdf', 14, '{"owner":"other"}');
+  UPDATE public.labels l SET active_version_id = v.id FROM public.label_versions v
+    WHERE l.shipment_id = own_shipment AND v.label_job_id = other_job AND v.client_id = client_b;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Missing second client version'; END IF;
+  FOREACH signature IN ARRAY ARRAY['pointer','fallback'] LOOP
+    IF signature = 'fallback' THEN
+      UPDATE public.label_jobs SET job_purpose = 'reprint' WHERE id = bad_box_job;
+      UPDATE public.labels SET active_version_id = NULL WHERE shipment_id = own_shipment;
+      UPDATE public.label_versions SET client_id = client_b WHERE label_job_id = own_job;
+    END IF;
+    jobs_before := pg_temp.print_state(ARRAY[own_shipment, other_shipment]);
+    RETURN NEXT throws_ok(format('SELECT public.complete_label_job(%L, %L, %L, 12)', bad_box_job, 'succeeded', 'synthetic/reprint.pdf'),
+      '42501', 'Shipment label owner mismatch', signature || ' rejects another client''s active version');
+    RETURN NEXT is(pg_temp.print_state(ARRAY[own_shipment, other_shipment]), jobs_before,
+      signature || ' preserves both jobs, labels, URLs, metadata and version lineage');
+  END LOOP;
+  UPDATE public.label_versions SET client_id = client_a WHERE label_job_id = own_job;
+  PERFORM public.complete_label_job(bad_box_job, 'succeeded', 'synthetic/reprint.pdf', 12);
+  RETURN NEXT ok(EXISTS (SELECT FROM public.label_versions old JOIN public.label_versions fresh
+    ON fresh.supersedes_version_id = old.id AND old.superseded_by_version_id = fresh.id
+    WHERE old.label_job_id = own_job AND old.version_status = 'superseded' AND fresh.label_job_id = bad_box_job
+      AND fresh.version_status = 'active' AND fresh.file_url = 'synthetic/reprint.pdf'),
+    'A valid fallback reprint supersedes the first print and retains its lineage');
 
   INSERT INTO public.label_jobs (
     id, organization_id, template_id, template_version, template_snapshot, label_type,

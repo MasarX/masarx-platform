@@ -1,14 +1,10 @@
--- A renderer can receive just a UUID. The queue key is (id, organization_id),
--- and a second organization can insert that UUID after a successful lease.
--- Keep the RPCs and ACLs in place. No queue, lease or persistent data changes.
+-- The queue key includes organization_id. A second tenant can reuse a UUID after leasing.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '10s';
 SELECT pg_advisory_xact_lock(hashtext('20270101041512_label_renderer_tenant_identity_v1'));
 
--- The old composer, box normalization and version/retry engines keep their
--- installed behavior, including renderer metrics. Only the owner can call
--- them, through the locked entry points below. No catalog SQL is executed.
+-- Keep the original composer, normalization and retry logic private behind locked entry points.
 ALTER FUNCTION public.compose_label_payload(uuid) RENAME TO compose_label_payload_body_v1;
 ALTER FUNCTION public.complete_label_job_shipment_v1(uuid,text,text,integer,jsonb,text)
   RENAME TO normalize_label_shipment_result_v1;
@@ -69,6 +65,7 @@ AS $function$
 DECLARE
   j public.label_jobs;
   v_box uuid;
+  v_pointers uuid[];
   v_sender uuid;
   v_sender_scoped boolean := false;
   v_role text := COALESCE(NULLIF(current_setting('role', true), 'none'), session_user);
@@ -111,16 +108,13 @@ BEGIN
     SELECT FROM public.clients c WHERE c.id = j.client_id AND c.organization_id = j.organization_id) THEN
     RAISE EXCEPTION 'Label client organization mismatch' USING ERRCODE = '42501';
   END IF;
-  IF j.shipment_id IS NULL THEN
-    RETURN j;
-  END IF;
+  IF j.shipment_id IS NULL THEN RETURN j; END IF;
   SELECT s.sender_id INTO v_sender FROM public.shipments s
     WHERE s.id = j.shipment_id AND s.organization_id = j.organization_id AND s.client_id = j.client_id
       AND s.client_id = (SELECT x.client_id FROM public.shipments x WHERE x.id = j.shipment_id)
     FOR UPDATE;
   IF NOT FOUND OR j.target_id IS DISTINCT FROM j.shipment_id OR j.target_type IS DISTINCT FROM 'shipment'
-     OR (v_sender_scoped
-       AND (v_sender = public.current_user_sender_id()) IS NOT TRUE) THEN
+     OR (v_sender_scoped AND (v_sender = public.current_user_sender_id()) IS NOT TRUE) THEN
     RAISE EXCEPTION 'Label shipment identity mismatch' USING ERRCODE = '42501';
   END IF;
   v_box := COALESCE(j.shipment_box_id, j.target_box_id);
@@ -132,12 +126,27 @@ BEGIN
        AND (b.organization_id, b.client_id) IS DISTINCT FROM (j.organization_id, j.client_id)) THEN
     RAISE EXCEPTION 'Label shipment box mismatch' USING ERRCODE = '42501';
   END IF;
-  IF p_write AND (EXISTS (SELECT FROM public.labels l WHERE l.shipment_id = j.shipment_id
-       AND (l.organization_id, l.client_id) IS DISTINCT FROM (j.organization_id, j.client_id))
-     OR EXISTS (SELECT FROM public.label_versions v WHERE v.label_job_id = j.id
-       AND (v.organization_id, v.client_id, v.shipment_id) IS DISTINCT FROM (j.organization_id, j.client_id, j.shipment_id))
-     OR EXISTS (SELECT FROM public.label_jobs q WHERE q.shipment_id = j.shipment_id AND q.label_id IS NOT NULL
-       AND (q.organization_id, q.client_id) IS DISTINCT FROM (j.organization_id, j.client_id))) THEN
+  IF NOT p_write THEN RETURN j; END IF;
+  -- Lock labels before their versions, as ensure_label_active_version_v1 does.
+  -- Legacy repair can also move history between labels of this shipment.
+  SELECT array_agg(locked.active_version_id) INTO v_pointers FROM (
+    SELECT l.active_version_id FROM public.labels l WHERE l.shipment_id = j.shipment_id ORDER BY l.id FOR UPDATE
+  ) locked;
+  PERFORM v.id FROM public.label_versions v
+    WHERE v.id = ANY(v_pointers) OR v.label_job_id = j.id OR v.shipment_id = j.shipment_id
+    ORDER BY v.id FOR UPDATE;
+  IF EXISTS (SELECT FROM public.labels l LEFT JOIN public.label_versions v ON v.id = l.active_version_id
+      WHERE l.shipment_id = j.shipment_id AND ((l.organization_id, l.client_id) IS DISTINCT FROM (j.organization_id, j.client_id)
+        OR (l.active_version_id IS NOT NULL AND (v.label_id, v.shipment_id, v.organization_id, v.client_id, v.version_status)
+          IS DISTINCT FROM (l.id, j.shipment_id, j.organization_id, j.client_id, 'active'::text))))
+    OR EXISTS (SELECT FROM public.label_versions v LEFT JOIN public.labels l
+        ON (l.id, l.shipment_id) = (v.label_id, v.shipment_id)
+      WHERE (v.label_job_id = j.id OR v.shipment_id = j.shipment_id)
+        AND (l.id IS NULL OR (v.organization_id, v.client_id, v.shipment_id)
+          IS DISTINCT FROM (j.organization_id, j.client_id, j.shipment_id)
+          OR (v.label_job_id = j.id AND j.label_id IS NOT NULL AND v.label_id IS DISTINCT FROM j.label_id)))
+    OR EXISTS (SELECT FROM public.label_jobs q WHERE q.shipment_id = j.shipment_id AND q.label_id IS NOT NULL
+       AND (q.organization_id, q.client_id) IS DISTINCT FROM (j.organization_id, j.client_id)) THEN
     RAISE EXCEPTION 'Shipment label owner mismatch' USING ERRCODE = '42501';
   END IF;
   RETURN j;
@@ -177,9 +186,7 @@ REVOKE ALL ON FUNCTION public.compose_label_payload(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.compose_label_payload(uuid)
   TO anon, authenticated, service_role, edge_label_renderer_role, label_renderer_role;
 
--- A newly committed sibling cannot disappear between a legacy write and the
--- final check: the write itself holds a row lock until commit. Refuse the
--- transaction if either the job or the shipment has become ambiguous.
+-- Legacy writes hold row locks until commit. Recheck for new siblings before releasing them.
 CREATE FUNCTION public.complete_label_job_shipment_base_v1(
   p_job_id uuid, p_status text, p_file_url text, p_file_size_bytes integer,
   p_renderer_metadata jsonb DEFAULT NULL, p_error_reason text DEFAULT NULL
@@ -215,8 +222,7 @@ REVOKE ALL ON FUNCTION public.complete_label_job_shipment_v1(uuid,text,text,inte
 GRANT EXECUTE ON FUNCTION public.complete_label_job_shipment_v1(uuid,text,text,integer,jsonb,text)
   TO edge_label_renderer_role, service_role;
 
--- Shipment normalization already handles box readiness, canonical barcodes,
--- reprints and retries. Keep just one path to those operations.
+-- Delegate all shipment normalization, versioning and retries to the guarded path.
 CREATE OR REPLACE FUNCTION public.complete_label_job(
   p_job_id uuid, p_status text, p_file_url text, p_file_size_bytes integer,
   p_renderer_metadata jsonb DEFAULT NULL, p_error_reason text DEFAULT NULL
@@ -290,25 +296,20 @@ BEGIN
 END;
 $function$;
 
--- Preserve the public order, deduplication and omission of missing IDs. Compare
--- the outer identity with what the volatile composer saw in its own snapshot.
 CREATE OR REPLACE FUNCTION public.compose_label_payloads(p_job_ids uuid[])
 RETURNS TABLE (job_id uuid, composed jsonb, compose_ms numeric)
-LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO public, pg_temp
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_job record;
 BEGIN
-  -- Lock in UUID order even when two clients request opposite output orders.
+  -- Always lock in UUID order before returning results in caller order.
   PERFORM q.id FROM public.label_jobs q WHERE q.id = ANY(p_job_ids)
     AND q.organization_id = (SELECT x.organization_id FROM public.label_jobs x WHERE x.id = q.id)
     ORDER BY q.id FOR UPDATE;
   FOR v_job IN
     SELECT j.id, j.organization_id, count(*) OVER (PARTITION BY j.id) AS matches
-    FROM public.label_jobs j
-    WHERE j.id = ANY(p_job_ids)
-    ORDER BY array_position(p_job_ids, j.id)
+    FROM public.label_jobs j WHERE j.id = ANY(p_job_ids) ORDER BY array_position(p_job_ids, j.id)
   LOOP
     IF v_job.matches <> 1 THEN
       RAISE EXCEPTION 'Ambiguous label job' USING ERRCODE = '21000';
@@ -324,9 +325,7 @@ BEGIN
 END;
 $function$;
 
--- Compare again in a fresh snapshot after all lock waits and after dispatch.
--- Start from the captured map so deletion, insertion of a sibling and loss of
--- either workflow link all invalidate the batch.
+-- Recheck from the captured map so deletions, siblings and moved steps invalidate the batch.
 CREATE FUNCTION public.assert_label_completion_links_v1(p_identity jsonb)
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp
 AS $function$
@@ -351,10 +350,7 @@ REVOKE ALL ON FUNCTION public.assert_label_completion_links_v1(jsonb)
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.complete_label_jobs(p_results jsonb)
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
   v_guarded boolean := jsonb_typeof(p_results) = 'object';
@@ -368,25 +364,15 @@ DECLARE
   v_step_ids uuid[];
   v_run_ids uuid[];
 BEGIN
-  -- Older implementations reject objects. Never put a required guard in an
-  -- optional array field that an older server would silently ignore.
-  IF v_guarded THEN
-    p_results := p_results -> 'leased_results_v1';
-  END IF;
+  IF v_guarded THEN p_results := p_results -> 'leased_results_v1'; END IF;
   IF p_results IS NULL OR jsonb_typeof(p_results) <> 'array' THEN
     RAISE EXCEPTION 'complete_label_jobs requires p_results as JSONB array';
   END IF;
-
   IF v_guarded AND jsonb_array_length(p_results) = 0 THEN
     RAISE EXCEPTION 'Missing leased label results';
   END IF;
-
-  SELECT array_agg(x.job_id)
-    INTO v_job_ids
-    FROM jsonb_to_recordset(p_results) AS x(job_id uuid);
-
-  -- Capture all owners and step links together, before taking any locks.
-  -- ANY keeps repeated results for the same job out of the ambiguity count.
+  SELECT array_agg(x.job_id) INTO v_job_ids FROM jsonb_to_recordset(p_results) AS x(job_id uuid);
+  -- Capture owners, steps and runs in one snapshot before any lock waits.
   SELECT count(*) <> count(DISTINCT lj.id),
          jsonb_object_agg(lj.id, jsonb_build_object(
            'organization_id', lj.organization_id, 'step_id', lj.workflow_run_step_id, 'run_id', wr.id)),
@@ -411,20 +397,12 @@ BEGIN
 
   -- Cleanup also takes step locks before it locks or deletes job rows.
   FOREACH v_step_id IN ARRAY v_step_ids LOOP
-    PERFORM pg_advisory_xact_lock(
-      hashtext('label_jobs_workflow_step_nudge'),
-      hashtext(v_step_id::text)
-    );
+    PERFORM pg_advisory_xact_lock(hashtext('label_jobs_workflow_step_nudge'), hashtext(v_step_id::text));
   END LOOP;
 
   -- Match the worker's run-first order before job writes can take a step's foreign-key lock.
-  PERFORM wr.id
-    FROM public.workflow_runs wr
-    WHERE wr.id = ANY(v_run_ids)
-    ORDER BY wr.id FOR UPDATE;
-  PERFORM st.id FROM public.workflow_run_steps st
-    WHERE st.id = ANY(v_step_ids)
-    ORDER BY st.id FOR UPDATE;
+  PERFORM wr.id FROM public.workflow_runs wr WHERE wr.id = ANY(v_run_ids) ORDER BY wr.id FOR UPDATE;
+  PERFORM st.id FROM public.workflow_run_steps st WHERE st.id = ANY(v_step_ids) ORDER BY st.id FOR UPDATE;
   PERFORM j.id FROM public.label_jobs j
     WHERE j.id = ANY(v_job_ids)
       AND j.organization_id = (v_identity -> j.id::text ->> 'organization_id')::uuid
@@ -432,18 +410,10 @@ BEGIN
   PERFORM public.assert_label_completion_links_v1(v_identity);
 
   FOR v_rec IN
-    SELECT x.*
-    FROM ROWS FROM (
-      jsonb_to_recordset(p_results) AS (
-        job_id uuid,
-        status text,
-        file_url text,
-        file_size_bytes integer,
-        renderer_metadata jsonb,
-        error_reason text,
-        expected_lease jsonb
-      )
-    ) WITH ORDINALITY AS x(job_id, status, file_url, file_size_bytes, renderer_metadata, error_reason, expected_lease, input_order)
+    SELECT x.* FROM ROWS FROM (jsonb_to_recordset(p_results) AS (
+      job_id uuid, status text, file_url text, file_size_bytes integer,
+      renderer_metadata jsonb, error_reason text, expected_lease jsonb
+    )) WITH ORDINALITY AS x(job_id, status, file_url, file_size_bytes, renderer_metadata, error_reason, expected_lease, input_order)
     ORDER BY x.job_id, x.input_order
   LOOP
     IF NOT COALESCE(v_identity ? v_rec.job_id::text, false) AND NOT v_guarded THEN
@@ -453,8 +423,7 @@ BEGIN
       SELECT lj.* INTO v_job FROM public.label_jobs lj
         WHERE lj.id = v_rec.job_id
           AND lj.organization_id = (v_identity -> v_rec.job_id::text ->> 'organization_id')::uuid;
-      -- Check wall time after any lock wait. A stale member aborts every
-      -- write in this transaction, including earlier successful renders.
+      -- A lease expiring during lock waits must abort the entire batch.
       IF NOT FOUND OR (
         v_job.status = 'in_progress'
         AND v_job.attempts = (v_rec.expected_lease ->> 'attempts')::integer
@@ -465,15 +434,8 @@ BEGIN
         RAISE EXCEPTION 'Label job lease is no longer current' USING ERRCODE = 'P0001';
       END IF;
     END IF;
-
-    PERFORM public.complete_label_job(
-      p_job_id := v_rec.job_id,
-      p_status := v_rec.status,
-      p_file_url := v_rec.file_url,
-      p_file_size_bytes := v_rec.file_size_bytes,
-      p_renderer_metadata := COALESCE(v_rec.renderer_metadata, '{}'::jsonb),
-      p_error_reason := v_rec.error_reason
-    );
+    PERFORM public.complete_label_job(v_rec.job_id, v_rec.status, v_rec.file_url, v_rec.file_size_bytes,
+      COALESCE(v_rec.renderer_metadata, '{}'::jsonb), v_rec.error_reason);
   END LOOP;
 
   PERFORM public.assert_label_completion_links_v1(v_identity);
