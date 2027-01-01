@@ -3,6 +3,7 @@ const { createHash, createHmac, randomBytes, randomUUID, webcrypto } = require('
 const { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { once } = require('node:events');
 const { parse } = require('yaml');
 
@@ -339,6 +340,83 @@ source config/ops/images/dev-runtime/smoke-migrate.sh
   if (failure !== 'network-conflict') {
     expect(calls).toContain('volume create --label io.masarx.smoke.migration=synthetic');
   }
+});
+
+test.each([
+  ['current contracts', [401, 403, 422], ''],
+  ['gateway message', [401], 'without bearer'],
+  ['gateway status', [401], 'without bearer'],
+  ['anonymous status', [401, 403], 'expected HTTP 403, received HTTP 400'],
+  ['anonymous code', [401, 403], 'HTTP 403 error envelope'],
+  ['legacy anonymous', [401, 403], 'HTTP 403 error envelope'],
+  ['signed status', [401, 403, 422], 'expected HTTP 422, received HTTP 400'],
+  ['signed code', [401, 403, 422], 'HTTP 422 error envelope'],
+  ['legacy signed', [401, 403, 422], 'HTTP 422 error envelope'],
+  ['unexpected message', [401, 403, 422], 'HTTP 422 error envelope'],
+  ['wrong request', [401, 403, 422], 'HTTP 422 error envelope'],
+  ['missing correlation', [401, 403, 422], 'HTTP 422 error envelope'],
+  ['wrong trace', [401, 403, 422], 'HTTP 422 error envelope'],
+  ['wrong header', [401, 403, 422], 'HTTP 422 response headers'],
+  ['wrong traceparent', [401, 403, 422], 'HTTP 422 response headers'],
+])('migration image Edge smoke checks %s', (scenario, probes, failure) => {
+  const cwd = directory();
+  mkdirSync(join(cwd, 'edge-bundle'));
+  writeFileSync(join(cwd, 'edge-bundle/functions.json'), inventoryBytes);
+  const shared = pathToFileURL(join(repo, 'supabase/functions/_shared/mod.mjs')).href;
+  // Run the exact stdin program sent to the image, using the real Edge error normalizer.
+  const [, smoke] = image('smoke-migrate.sh').match(/<<'NODE'\r?\n([\s\S]+?)\r?\nNODE\b/);
+  const result = spawnSync(process.execPath, ['-'], {
+    cwd, encoding: 'utf8', timeout: 5000,
+    env: { JWT_SECRET: randomBytes(32).toString('hex'), MASARX_RELEASE_SHA: commit, scenario },
+    input: `
+const scenario = process.env.scenario;
+const requestIds = new Set();
+globalThis.fetch = async (url, options) => {
+  const request = new Request(url, options);
+  const auth = request.headers.get('authorization');
+  if (url.endsWith('/release-info')) {
+    if (!auth) return Response.json({ error: 'Invalid JWT' }, { status: 401 });
+    return Response.json({ commit: process.env.MASARX_RELEASE_SHA, api_caller_egress_mode: 'dev_direct' },
+      { headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (!url.endsWith('/api-caller')) return new Response();
+  assert.equal(request.method, 'POST');
+  assert.equal(await request.clone().text(), '{}');
+  if (!auth) {
+    console.log(401);
+    return Response.json({ error: scenario === 'gateway message' ? 'private-detail' : 'Invalid JWT' },
+      { status: scenario === 'gateway status' ? 403 : 401 });
+  }
+  const role = JSON.parse(Buffer.from(auth.split('.')[1], 'base64url')).role;
+  const anonymous = role === 'anon';
+  const status = anonymous ? 403 : 422;
+  console.log(status);
+  const id = request.headers.get('x-request-id');
+  assert.ok(!requestIds.has(id));
+  requestIds.add(id);
+  const code = anonymous ? 'authorization_failed' : 'invalid_invocation';
+  const { withEdgeResponseContext } = await import(${JSON.stringify(shared)});
+  const response = await withEdgeResponseContext(() => Response.json({ error: { code } }, { status }))(request);
+  let body = await response.json();
+  const name = anonymous ? 'anonymous' : 'signed';
+  if (scenario === name + ' code') body.error.code = 'other_error';
+  if (scenario === 'legacy ' + name) body = { error: anonymous ? 'Unauthorized role' : 'Provide exactly one of job_id or batch' };
+  if (!anonymous) {
+    if (scenario === 'unexpected message') body.error.message = 'private-detail';
+    if (scenario === 'wrong request') body.request_id = crypto.randomUUID();
+    if (scenario === 'missing correlation') delete body.correlation_id;
+    if (scenario === 'wrong trace') body.trace_id = crypto.randomUUID().replaceAll('-', '');
+    if (scenario === 'wrong header') response.headers.set('x-request-id', crypto.randomUUID());
+    if (scenario === 'wrong traceparent') response.headers.set('traceparent', 'private-detail');
+  }
+  return Response.json(body, { headers: response.headers, status: scenario === name + ' status' ? 400 : status });
+};
+${smoke}`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.stdout.trim().split(/\s+/).map(Number)).toEqual(probes);
+  expect(result.status).toBe(failure ? 1 : 0);
+  expect(result.stderr.trim()).toBe(failure ? 'Edge smoke failed at api-caller ' + failure : '');
 });
 
 test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {
@@ -968,6 +1046,41 @@ test('real pending migrations from the baseline pass screening and route receipt
   );
   expect(image('migrate.mjs')).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
   expect(image('migrate.mjs')).toContain('dev-executor-plan-diagnostic.sql');
+});
+
+test('receipt preflight uses the migration login and steps down only inside the read-only transaction', async () => {
+  const { verifyExecutorReceipt } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const password = randomBytes(32).toString('hex');
+  const signal = new AbortController().signal;
+  const execute = jest.fn().mockResolvedValue('t\n');
+  await verifyExecutorReceipt(password, signal, execute);
+  expect(execute).toHaveBeenCalledTimes(1);
+  const [command, args, { env }, childSignal, input] = execute.mock.calls[0];
+  expect(command).toBe('psql');
+  expect(args).toEqual(['--no-psqlrc', '--no-password', '--quiet', '--no-align', '--tuples-only', '--set=ON_ERROR_STOP=1']);
+  expect(env).toEqual({ PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
+    PGUSER: 'supabase_admin', PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' });
+  expect(childSignal).toBe(signal);
+  expect(input.split('\n')).toEqual([
+    'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;',
+    'SET LOCAL ROLE postgres;',
+    '\\i dev-executor-plan-diagnostic.sql',
+    'ROLLBACK;',
+    '\\echo :executor_plan_ok',
+    '',
+  ]);
+});
+
+test('receipt preflight refuses failed role switches and missing, negative or ambiguous verdicts', async () => {
+  const { verifyExecutorReceipt } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const password = randomBytes(32).toString('hex');
+  const denied = new Error('permission denied to set role');
+  const execute = jest.fn().mockRejectedValueOnce(denied).mockResolvedValue('t\n');
+  await expect(verifyExecutorReceipt(password, undefined, execute)).rejects.toBe(denied);
+  expect(execute).toHaveBeenCalledTimes(1);
+  for (const output of ['', 'f\n', 't\nf\n', ':executor_plan_ok\n']) {
+    await expect(verifyExecutorReceipt(password, undefined, async () => output)).rejects.toThrow(/preflight refused/);
+  }
 });
 
 test('migration children report a bounded, redacted output tail on failure', async () => {

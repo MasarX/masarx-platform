@@ -12,6 +12,9 @@ const INBOX_ID = '22222222-2222-4222-8222-222222222222';
 const CANONICAL_ID = '33333333-3333-4333-8333-333333333333';
 const BODY_ID = '44444444-4444-4444-8444-444444444444';
 
+// Cache only transpiled source. Each handler still gets a fresh VM and module state.
+const compiledCache = new Map();
+
 // Run the complete production entrypoint and its actual local shared modules.
 // Only the environment, HTTP boundary and background lifetime are substituted.
 function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchStatus = 200, rpcError, backgroundGate, rejectDbJwtStatus, entrypointName = 'webhook-receiver', fetchImpl } = {}) {
@@ -73,10 +76,14 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
     if (cache.has(resolved)) return cache.get(resolved).exports;
     const module = { exports: {} };
     cache.set(resolved, module);
-    const compiled = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
-      fileName: resolved.replace(/\.mjs$/, '.ts'),
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText;
+    let compiled = compiledCache.get(resolved);
+    if (!compiled) {
+      compiled = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
+        fileName: resolved.replace(/\.mjs$/, '.ts'),
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      compiledCache.set(resolved, compiled);
+    }
     const execute = vm.runInContext('(function(require,module,exports){\n' + compiled + '\n})', sandbox, {
       filename: resolved, timeout: 1000,
     });
@@ -414,6 +421,44 @@ describe('webhook full entrypoint intake timeout', () => {
   });
 });
 describe('webhook full entrypoint canonical identity', () => {
+  test.each([
+    [202, { status: 'accepted_async', workflow_run_id: BODY_ID, followup_workflow_run_id: INBOX_ID }],
+    [200, { provider_receipt: 'stored', items: [1, 2] }],
+  ])('preserves the stored %i ACK across distinct deliveries and traces', async (status, body) => {
+    const receipts = [];
+    for (const [ack, id] of [['ack_sent', REQUEST_ID], ['ack_replayed', BODY_ID]]) {
+      const app = loadHandler({ result: { status, body, correlation_id: CANONICAL_ID, ack_outcome: ack } });
+      const response = await app.handler(request({ headers: { 'x-correlation-id': id } }));
+      expect(response.status).toBe(status);
+      expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+      expect(response.headers.get('x-request-id')).toBe(id);
+      expect(response.headers.get('traceparent').split('-')[1]).toBe(id.replaceAll('-', ''));
+      receipts.push(await response.text());
+    }
+    expect(receipts[1]).toBe(receipts[0]);
+    expect(JSON.parse(receipts[0])).toEqual({ ...body, correlation_id: CANONICAL_ID });
+  });
+
+  test('malformed JSON returns the fixed public error without parser input or an intake call', async () => {
+    const app = loadHandler();
+    const response = await app.handler(request({ body: 'synthetic-invalid-input' }));
+    expect(response.status).toBe(400);
+    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(await response.json()).toEqual({
+      status: 400, code: 'invalid_json_payload', error: 'Invalid JSON payload', message: 'Invalid JSON payload',
+      correlation_id: REQUEST_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replaceAll('-', ''),
+    });
+    expect(JSON.stringify(app.logs)).not.toContain('synthetic-invalid-input');
+    expect(app.calls).toEqual([]);
+  });
+
+  test('invalid persisted correlation cannot override a validated request ID', async () => {
+    const app = loadHandler({ result: { status: 200, body: { ok: true }, correlation_id: 'forged' } });
+    const response = await app.handler(request());
+    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(await response.json()).toEqual({ ok: true, correlation_id: REQUEST_ID });
+  });
+
   test.each([
     ['async default', 202, { status: 'accepted_async', correlation_id: BODY_ID }, 'ack_sent'],
     ['sync default', 200, { status: 'accepted' }, 'ack_sent'],

@@ -11,7 +11,7 @@ import cron from '../../../../scripts/ci-hosted/cron-pause.cjs';
 import diagnostics from '../../../../scripts/ci-hosted/diagnostics.cjs';
 import approvals from '../../../../config/deploy/destructive-migrations.json' with { type: 'json' };
 import baseline from './migration-baseline.json' with { type: 'json' };
-import { COMMIT, sha256 } from './profile.mjs';
+import { COMMIT, LOCK, seal, sha256 } from './profile.mjs';
 
 const proofRole = 'masarx_dev_proof';
 const serviceRoles = ['supabase_auth_admin', 'supabase_storage_admin', 'authenticator'];
@@ -19,9 +19,9 @@ const cfg = 'masarx_dev_slot';
 const bundleSource = 'edge-bundle';
 const edgeRoot = '/app/edge-releases';
 const migrationDir = 'supabase/migrations';
-const connection = 'postgresql://supabase_admin@db:5432/postgres?sslmode=disable';
+const migrationLogin = 'supabase_admin';
+const connection = `postgresql://${migrationLogin}@db:5432/postgres?sslmode=disable`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const LOCK = 1849679201;
 const firstReceiptRevision = '20261114121000';
 const childOutputChars = 64 * 1024;
 
@@ -31,9 +31,9 @@ function requireThat(condition, message) {
 
 export function target(env) {
   requireThat(env.PGHOST === 'db' && (env.PGPORT ?? '5432') === '5432' && env.PGDATABASE === 'postgres'
-    && env.PGUSER === 'supabase_admin' && /^[a-f0-9]{64}$/.test(env.PGPASSWORD ?? '')
+    && env.PGUSER === migrationLogin && /^[a-f0-9]{64}$/.test(env.PGPASSWORD ?? '')
     && env.MASARX_DEPLOY_TARGET === 'dev-runtime', 'Isolated DEV database target refused');
-  return { host: 'db', port: 5432, user: 'supabase_admin', database: 'postgres', password: env.PGPASSWORD,
+  return { host: 'db', port: 5432, user: migrationLogin, database: 'postgres', password: env.PGPASSWORD,
     application_name: 'masarx-migrate', connectionTimeoutMillis: 5000 };
 }
 
@@ -50,7 +50,6 @@ export function inventory(dir) {
   return rows;
 }
 
-const seal = rows => sha256(JSON.stringify(rows));
 const isPrefix = (expected, ledger) => expected.length <= ledger.length
   && expected.every((row, index) => row.version === ledger[index].version
     && row.file === ledger[index].file && row.digest === ledger[index].digest);
@@ -111,7 +110,7 @@ async function databaseIdentity(db) {
   const identity = await getOne(db, `SELECT current_database() AS db, current_user AS login,
     current_setting('server_version_num') AS version, system_identifier::text AS cluster
     FROM pg_control_system()`);
-  requireThat(identity.db === 'postgres' && identity.login === 'supabase_admin' && /^17\d{4}$/.test(identity.version),
+  requireThat(identity.db === 'postgres' && identity.login === migrationLogin && /^17\d{4}$/.test(identity.version),
     'Database server identity refused');
   return identity;
 }
@@ -331,19 +330,21 @@ export async function applyRelease({ db, slotId, commit, plan, signal, apply, re
   return withCronPaused(db, slotId, commit, work, wait, markerSql);
 }
 
-async function verifyExecutorReceipt(password, signal) {
+export async function verifyExecutorReceipt(password, signal, execute = run) {
   const input = [
     'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;',
+    // The pinned CLI steps down from supabase_admin with SET SESSION ROLE postgres on migration up.
+    'SET LOCAL ROLE postgres;',
     '\\i dev-executor-plan-diagnostic.sql',
     'ROLLBACK;',
     '\\echo :executor_plan_ok',
     '',
   ].join('\n');
-  const output = await run('psql', [
+  const output = await execute('psql', [
     '--no-psqlrc', '--no-password', '--quiet', '--no-align', '--tuples-only', '--set=ON_ERROR_STOP=1',
   ], {
     env: { PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
-      PGUSER: 'supabase_admin', PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' },
+      PGUSER: migrationLogin, PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' },
   }, signal, input);
   requireThat(output.trim() === 't', 'DEV executor receipt preflight refused this release');
 }
@@ -368,7 +369,7 @@ async function migrateUpstream(db, password, signal) {
   await run('psql', ['--no-psqlrc', '--no-password', '--quiet', '--single-transaction',
     '--set=ON_ERROR_STOP=1', '--file=realtime-bootstrap.sql'], {
     env: { PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
-      PGUSER: 'supabase_admin', PGPASSWORD: password },
+      PGUSER: migrationLogin, PGPASSWORD: password },
   }, signal);
 }
 

@@ -30,7 +30,7 @@ test('sweep provisioning has one canonical DEV main dispatch job and only upload
   expect(workflow.on.workflow_dispatch.inputs.owner_accounts).toMatchObject({ type: 'boolean', default: false });
   expect(job.steps.find(step => step.run).env.SWEEP_OWNER_ACCOUNTS).toBe('${{ inputs.owner_accounts }}');
   expect(job.environment).toBe('dev');
-  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-users' && github.repository == 'MasarX/masarx-platform'");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-users' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && github.repository == 'MasarX/masarx-platform'");
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const database = parse(read('.github/workflows/main.yml')).jobs.database;
@@ -83,7 +83,7 @@ test('sweep role configuration only grants reviewed read, create and review-requ
   });
   expect(roles.finance_viewer).toEqual({
     scope: 'tenant', required: ['console_metadata.read', 'finance.read', 'cod.read', 'settlements.read'],
-    optional: [],
+    optional: ['saas_billing.read'],
   });
   expect(roles.sender_user).toEqual({
     scope: 'sender', required: ['shipments.read', 'senders.read'],
@@ -332,7 +332,7 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         const user = [...users.values()].find(candidate => candidate.id === id);
         const account = protectedAccounts[user.app_metadata.dev_design_sweep];
         expect([scope, scopeId, useDefault]).toEqual([roles[key].scope, account.scopeId ?? orgId, false]);
-        const configured = key === 'dispatcher' ? tenantRoles.get(key) : roles[key].required;
+        const configured = key === 'dispatcher' ? tenantRoles.get(key) : [...roles[key].required, ...roles[key].optional];
         const capabilities = [...configured, ...(key === driftRole ? ['system.write'] : [])];
         return response([{ roles: [key], capabilities }]);
       }

@@ -74,7 +74,7 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
   expect(main.jobs['verify-dev-bundle'].needs).toEqual(['admit', 'build-bundle']);
   expect(main.jobs['verify-stg-bundle'].needs).toEqual(['admit', 'build-bundle', 'verify-dev-bundle', 'dev-health']);
-  expect(main.jobs.database.needs).toEqual(['admit', 'verify-dev-bundle']);
+  expect(main.jobs.database.needs).toEqual(['admit', 'verify-dev-bundle', 'select-dev-target']);
   expect(main.jobs['stg-admit'].needs).toEqual(['admit', 'verify-stg-bundle']);
 
   const dbMaterialize = database.steps.find(step => step.name === 'Materialize the verified immutable release surface');
@@ -266,7 +266,7 @@ test('DEV and staging consume the attested Landing build and publish the matchin
     HAS_MARKETING_TURNSTILE_SECRET_KEY: "${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}",
     HAS_MARKETING_IP_HASH_SALT: "${{ secrets.MARKETING_IP_HASH_SALT != '' }}",
   });
-  expect(guard.if).toBe("${{ !(env.DEPLOY_ENV == 'dev' && env.DEV_DEPLOY_TARGET == 'self-hosted') }}");
+  expect(guard.if).toBeUndefined();
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
   for (const name of ['landing', 'landing-stg']) {
     const job = workflow.jobs[name];
@@ -291,14 +291,12 @@ test.each([
   ['stg', 'self-hosted', 1],
   ['dev', undefined, 1],
   ['dev', 'managed', 1],
-  ['dev', 'self-hosted', 0],
-])('hosted Landing guard for %s with DEV_DEPLOY_TARGET=%j exits %i when configuration is missing', (deployEnv, devDeployTarget, status) => {
-  const guard = database.steps.find(step => step.id === 'turnstile-config');
-  expect(guard.if).toBe("${{ !(env.DEPLOY_ENV == 'dev' && env.DEV_DEPLOY_TARGET == 'self-hosted') }}");
-  const output = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', [
-    'if [[ "$DEPLOY_ENV" == dev && "$DEV_DEPLOY_TARGET" == self-hosted ]]; then exit 0; fi',
-    guard.run,
-  ].join('\n')], {
+  ['dev', 'self-hosted', 1],
+])('an admitted %s database job cannot bypass Landing checks with DEV_DEPLOY_TARGET=%j', (deployEnv, devDeployTarget, status) => {
+  const job = deployEnv === 'stg' ? workflow.jobs['stg-database'] : database;
+  const guard = job.steps.find(step => step.id === 'turnstile-config');
+  expect(guard.if).toBeUndefined();
+  const output = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
     env: {
       PATH: process.env.PATH,
       DEPLOY_ENV: deployEnv,
@@ -311,7 +309,7 @@ test.each([
   });
   expect(output.error).toBeUndefined();
   expect(output.status).toBe(status);
-  expect(output.stderr).toBe(status === 1 ? '::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.\n' : '');
+  expect(output.stderr).toBe('::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.\n');
 });
 
 test.each([
@@ -551,7 +549,7 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);
     expect(readFileSync(output, 'utf8').trim()).toBe(`url=${origin}`);
-    expect(landing.needs).toEqual(['admit', 'verify-dev-bundle', 'database']);
+    expect(landing.needs).toEqual(['admit', 'select-dev-target', 'verify-dev-bundle', 'database']);
     expect(landing.if).toContain("needs.admit.outputs.lane == 'train'");
     expect(stagingLanding.needs).toEqual(['admit', 'stg-admit', 'stg-database', 'stg-ingress']);
     expect(stagingLanding.if).toContain("needs.admit.outputs.lane == 'train'");

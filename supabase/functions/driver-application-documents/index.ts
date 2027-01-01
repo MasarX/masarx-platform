@@ -1,6 +1,6 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { canonicalStorageKey, markEdgeResponsePassThrough, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   asString,
   readClientIp,
@@ -285,7 +285,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const replyState = (state: JsonRecord | null) => {
     const result = state?.result as JsonRecord | undefined;
     if (state?.ok === true && state.state === "committed" && committedResult(result)) {
-      return json(200, result, cors.headers);
+      return markEdgeResponsePassThrough(json(200, result, cors.headers));
     }
     if (state?.ok === true && state.state === "not_found") return json(404, { ...failure("document_attempt_not_found"), state: "not_found" }, cors.headers);
     if (state?.ok === false && (state.error as JsonRecord)?.code === "request_not_found") return json(404, failure("request_not_found"), cors.headers);
@@ -391,7 +391,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const applied = await rpc("driver_application_document_apply_v1", {
       p_status_token: token, p_attempt_id: attemptId, p_uploaded_manifest: manifest,
     });
-    if (committedResult(applied)) return json(200, applied, cors.headers);
+    if (committedResult(applied)) return markEdgeResponsePassThrough(json(200, applied, cors.headers));
     if (!applied || applied.ok !== false) return replyState(await readback()); // Never compensate an unknown commit.
   }
   const aborted = await rpc("driver_application_document_abort_v1", { p_status_token: token, p_attempt_id: attemptId });

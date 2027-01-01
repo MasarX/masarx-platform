@@ -28,6 +28,7 @@ name: Scheduled security and health
           - load-performance
           - provider-certification
           - renderer-rehearsal
+          - migration-recovery
           - fieldops-ios-a11y
           - console-v2-auth-stack
           - console-v2-auth-qualification
@@ -94,6 +95,8 @@ jobs:
     permissions: {}
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
+      # Admission has no environment, so a visible target here could mask a missing DEV setting.
+      dev_target_fallback: ${{ format('{0}:{1}', toJSON(vars.DEV_DEPLOY_TARGET != ''), github.run_attempt) }}
     steps:
       - name: Classify the schedule or operation
         id: classify
@@ -114,13 +117,44 @@ jobs:
           case "$lane" in
             console-v2-auth-stack|console-v2-worker|renderer-rehearsal|load-performance|fieldops-ios-a11y)
               [[ "$GITHUB_REF_TYPE" == branch && "$GITHUB_REF" == refs/heads/?* ]] || refuse 'This check runs only on a branch.' ;;
-            security-health|warm-caches|provider-certification|console-v2-auth-qualification|\
+            security-health|warm-caches|provider-certification|migration-recovery|console-v2-auth-qualification|\
             dev-database-size|dev-edge-startup|dev-diagnostic|dev-outbound-probe|dev-sweep-users|dev-sweep-capture)
               [[ "$GITHUB_REF" == refs/heads/main ]] || refuse 'This operation runs only on main.' ;;
             *) refuse 'Unknown operation.' ;;
           esac
           printf 'lane=%s\n' "$lane" >> "$GITHUB_OUTPUT"
           printf 'Lane: %s\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+
+  migration-recovery:
+    name: Rehearse isolated DEV migration recovery
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'migration-recovery' && github.event_name == 'workflow_dispatch' && github.repository == 'MasarX/masarx-platform' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Build the candidate locally and rehearse on disposable copies
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          here=config/ops/images/dev-runtime
+          candidate="migration-recovery:$GITHUB_SHA"
+          docker buildx build --platform linux/amd64 --load --provenance=false --sbom=false \
+            --file "$here/migrate.Dockerfile" --build-arg "SOURCE_SHA=$GITHUB_SHA" \
+            --tag "$candidate" .
+          trap 'docker image rm "$candidate" >/dev/null' EXIT
+          image="$(docker image inspect --format '{{.Id}}' "$candidate")"
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          bash "$here/smoke-migrate.sh" "$image" "$GITHUB_SHA" --rehearse-recovery
 
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -577,10 +611,37 @@ jobs:
           node scripts/deploy/console-v2-dev.mjs build
           node scripts/deploy/console-v2-dev.mjs bundle
 
+  select-dev-target:
+    name: Select the DEV target
+    needs: [admit]
+    if: >-
+      needs.admit.outputs.lane == 'dev-database-size' || needs.admit.outputs.lane == 'dev-edge-startup' ||
+      needs.admit.outputs.lane == 'dev-diagnostic' || needs.admit.outputs.lane == 'dev-outbound-probe' ||
+      needs.admit.outputs.lane == 'dev-sweep-users' || needs.admit.outputs.lane == 'dev-sweep-capture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment:
+      name: dev
+      deployment: false
+    outputs:
+      route: ${{ steps.select.outputs.route }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/deploy
+      - id: select
+        env:
+          DEV_DEPLOY_TARGET: ${{ vars.DEV_DEPLOY_TARGET }}
+          DEV_TARGET_FALLBACK: ${{ needs.admit.outputs.dev_target_fallback }}
+          LANE: ${{ needs.admit.outputs.lane }}
+        run: bash scripts/deploy/select-dev-target.sh
+
   dev-database-size:
     name: DEV database size
-    needs: [admit]
-    if: needs.admit.outputs.lane == 'dev-database-size'
+    needs: [admit, select-dev-target]
+    if: needs.admit.outputs.lane == 'dev-database-size' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     environment:
@@ -637,8 +698,8 @@ jobs:
 
   dev-edge-startup:
     name: Verify DEV Edge startup
-    needs: [admit]
-    if: needs.admit.outputs.lane == 'dev-edge-startup' && github.repository == 'MasarX/masarx-platform'
+    needs: [admit, select-dev-target]
+    if: needs.admit.outputs.lane == 'dev-edge-startup' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && github.repository == 'MasarX/masarx-platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -683,7 +744,7 @@ jobs:
           read -r run attempt <<< "$deploy"
           job=$(gh api "$actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
             jq -er '.jobs[] | select(.name == "database" and .conclusion == "success")
-              | select(any(.steps[]; (.name == "Build Edge bundles for upload" or .name == "Verify Edge frozen lock") and .conclusion == "success"))
+              | select(any(.steps[]; .name == "Materialize the verified immutable Edge build" and .conclusion == "success"))
               | select(any(.steps[]; .name == "Apply migrations and deploy registered edge functions" and .conclusion == "success"))
               | .id') || { echo 'The deployment has no successful frozen build and upload.'; exit 1; }
           printf 'DEV frozen Edge deploy run=%s attempt=%s job=%s sha=%s\n' "$run" "$attempt" "$job" "$GITHUB_SHA"
@@ -694,9 +755,10 @@ jobs:
 
   recovery-scope:
     name: DEV recovery scope
-    needs: [admit]
+    needs: [admit, select-dev-target]
     if: >-
       needs.admit.outputs.lane == 'dev-diagnostic' &&
+      needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) &&
       inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1'
     permissions: {}
     runs-on: ubuntu-24.04
@@ -717,9 +779,10 @@ jobs:
 
   dev-diagnostic:
     name: DEV diagnostic
-    needs: [admit, recovery-scope]
+    needs: [admit, select-dev-target, recovery-scope]
     if: >-
       needs.admit.outputs.lane == 'dev-diagnostic' && !cancelled() &&
+      needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) &&
       ((inputs.diagnostic_mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||
       (inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1' &&
       needs.recovery-scope.result == 'success' &&
@@ -876,8 +939,8 @@ jobs:
 
   dev-outbound-probe:
     name: DEV outbound probe
-    needs: [admit]
-    if: needs.admit.outputs.lane == 'dev-outbound-probe'
+    needs: [admit, select-dev-target]
+    if: needs.admit.outputs.lane == 'dev-outbound-probe' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt)
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: dev
@@ -899,8 +962,8 @@ jobs:
 
   dev-sweep-users:
     name: DEV design sweep users
-    needs: [admit]
-    if: needs.admit.outputs.lane == 'dev-sweep-users' && github.repository == 'MasarX/masarx-platform'
+    needs: [admit, select-dev-target]
+    if: needs.admit.outputs.lane == 'dev-sweep-users' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && github.repository == 'MasarX/masarx-platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: dev
@@ -942,8 +1005,8 @@ jobs:
   dev-sweep-capture:
     name: DEV sweep capture
     # The sweep checks the served build markers again when it ends, so an app deploy mid-run fails it.
-    needs: [admit]
-    if: needs.admit.outputs.lane == 'dev-sweep-capture' && github.repository == 'MasarX/masarx-platform'
+    needs: [admit, select-dev-target]
+    if: needs.admit.outputs.lane == 'dev-sweep-capture' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && github.repository == 'MasarX/masarx-platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
