@@ -8,8 +8,7 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
 CREATE OR REPLACE FUNCTION public.client_delivery_redact_json_v1(p_value jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql IMMUTABLE
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE
 SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
 DECLARE
@@ -59,8 +58,7 @@ CREATE TABLE IF NOT EXISTS public.client_delivery_replay_jobs (
   skipped_count integer NOT NULL DEFAULT 0,
   failed_count integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
-  started_at timestamptz,
-  completed_at timestamptz,
+  started_at timestamptz, completed_at timestamptz,
   UNIQUE (organization_id, idempotency_key)
 );
 
@@ -71,8 +69,7 @@ CREATE TABLE IF NOT EXISTS public.client_delivery_replay_job_items (
   client_id uuid NOT NULL REFERENCES public.clients(id),
   direction text NOT NULL,
   delivery_id uuid NOT NULL,
-  outcome text,
-  outcome_code text,
+  outcome text, outcome_code text,
   created_at timestamptz NOT NULL DEFAULT now(),
   processed_at timestamptz,
   UNIQUE (job_id, direction, delivery_id)
@@ -193,8 +190,7 @@ COMMENT ON VIEW public.v_client_delivery_detail_v1 IS
   'Client-scoped redacted delivery inspector. Raw queue and inbox tables remain inaccessible.';
 
 CREATE OR REPLACE FUNCTION public.ui_get_client_delivery_detail_v1(p_args jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE
@@ -223,8 +219,7 @@ REVOKE ALL ON FUNCTION public.ui_get_client_delivery_detail_v1(jsonb) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.ui_get_client_delivery_detail_v1(jsonb) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.client_delivery_replay_enqueue_v1(p_args jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE
@@ -235,8 +230,7 @@ DECLARE
   v_key text := NULLIF(btrim(p_args->>'idempotency_key'), '');
   v_items jsonb := p_args->'items';
   v_job public.client_delivery_replay_jobs%ROWTYPE;
-  v_client uuid;
-  v_count integer;
+  v_client uuid; v_count integer;
 BEGIN
   IF v_user IS NULL OR public.user_has_capability_v1('webhooks.write') IS NOT TRUE THEN
     RAISE EXCEPTION 'Capability denied: webhooks.write' USING ERRCODE = '42501';
@@ -292,9 +286,26 @@ $function$;
 REVOKE ALL ON FUNCTION public.client_delivery_replay_enqueue_v1(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.client_delivery_replay_enqueue_v1(jsonb) TO authenticated, service_role;
 
+-- Check the canonical RPC's writes before committing them. Dispatch resolves policy at tenant scope.
+CREATE FUNCTION public.webhook_inbox_replay_claimable_v1(p_org uuid, p_inbox uuid, p_correlation uuid)
+RETURNS boolean LANGUAGE sql SECURITY INVOKER SET search_path TO public, pg_temp AS $$
+  SELECT EXISTS (
+    SELECT FROM public.domain_events e
+    JOIN public.webhook_inbox w ON w.id = e.resource_id AND w.organization_id = e.organization_id
+    CROSS JOIN LATERAL public.resolve_domain_event_policy(p_org, e.event_type) policy
+    JOIN public.workflow_templates t ON t.id = NULLIF(policy->>'workflow_template_id', '')::uuid
+    WHERE e.organization_id = p_org AND e.resource_type = 'webhook_inbox' AND e.resource_id = p_inbox
+      AND e.event_type = 'webhook_inbox.replay_requested' AND e.correlation_id = p_correlation
+      AND e.status = 'pending' AND w.processing_status = 'pending' AND t.status = 'active'
+      AND public.workflow_template_available_v1(t.id, p_org, NULL, NULL)
+    FOR SHARE OF t
+  );
+$$;
+REVOKE ALL ON FUNCTION public.webhook_inbox_replay_claimable_v1(uuid,uuid,uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.webhook_inbox_replay_claimable_v1(uuid,uuid,uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.client_delivery_replay_process_v1(p_job_id uuid, p_max_items integer DEFAULT 25)
-RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 -- Restore the caller's claims automatically on function exit, including errors.
 SET "request.jwt.claim.sub" = ''
@@ -305,9 +316,7 @@ DECLARE
   v_item record;
   v_job public.client_delivery_replay_jobs%ROWTYPE;
   v_processed integer := 0;
-  v_outcome text;
-  v_code text;
-  v_status text;
+  v_outcome text; v_code text; v_status text;
   v_result jsonb;
   v_allowed boolean;
 BEGIN
@@ -353,10 +362,15 @@ BEGIN
         v_result := CASE WHEN v_item.direction = 'outbound'
           THEN public.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id', v_item.delivery_id))
           ELSE public.webhook_inbox_replay_v1(jsonb_build_object('webhook_inbox_id', v_item.delivery_id)) END;
-        IF v_result->>'status' IN ('waiting','replay_queued') THEN
-          v_outcome := 'success'; v_code := 'requeued';
-        ELSE
+        IF v_result->>'status' = 'preserved_terminal_failure' OR
+           (v_item.direction = 'outbound' AND v_result->>'status' IS DISTINCT FROM 'waiting') THEN
           v_outcome := 'skipped'; v_code := COALESCE(v_result#>>'{error,code}', 'retry_blocked');
+        ELSIF v_item.direction = 'inbound' AND (v_result @> '{"ok":true,"status":"replay_queued","replay_queued":true}'
+          AND public.webhook_inbox_replay_claimable_v1(v_job.organization_id, v_item.delivery_id,
+            (v_result->>'correlation_id')::uuid)) IS NOT TRUE THEN
+          RAISE EXCEPTION 'Replay is not claimable' USING ERRCODE = '55000';
+        ELSE
+          v_outcome := 'success'; v_code := 'requeued';
         END IF;
       END IF;
     EXCEPTION WHEN OTHERS THEN
@@ -372,22 +386,17 @@ BEGIN
   UPDATE public.client_delivery_replay_jobs j
      SET started_at = COALESCE(started_at, now()),
          processed_items = x.processed,
-         success_count = x.successes,
-         conflict_count = x.conflicts,
-         skipped_count = x.skipped,
-         failed_count = x.failed,
+         success_count = x.successes, conflict_count = x.conflicts,
+         skipped_count = x.skipped, failed_count = x.failed,
          status = CASE WHEN x.processed >= j.total_items THEN 'completed' ELSE 'running' END,
          completed_at = CASE WHEN x.processed >= j.total_items THEN COALESCE(j.completed_at, now()) ELSE NULL END
     FROM (
-      SELECT job_id,
-        count(*) FILTER (WHERE outcome IS NOT NULL)::integer AS processed,
+      SELECT job_id, count(outcome)::integer AS processed,
         count(*) FILTER (WHERE outcome = 'success')::integer AS successes,
         count(*) FILTER (WHERE outcome = 'conflict')::integer AS conflicts,
         count(*) FILTER (WHERE outcome = 'skipped')::integer AS skipped,
         count(*) FILTER (WHERE outcome = 'failed')::integer AS failed
-      FROM public.client_delivery_replay_job_items
-      WHERE job_id = p_job_id
-      GROUP BY job_id
+      FROM public.client_delivery_replay_job_items WHERE job_id = p_job_id GROUP BY job_id
     ) x
    WHERE j.id = p_job_id;
   RETURN jsonb_build_object('ok', true, 'job_id', p_job_id, 'processed', v_processed);
@@ -403,8 +412,7 @@ SELECT cron.schedule('client_delivery_replay_tick', '* * * * *', $tick$
 $tick$);
 
 CREATE OR REPLACE FUNCTION public.ui_get_client_delivery_replay_job_v1(p_args jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE v_job_id uuid := NULLIF(p_args->>'job_id','')::uuid; v_job jsonb;

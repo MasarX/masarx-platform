@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(73);
+SELECT plan(81);
 
 SELECT has_table('public', 'client_delivery_replay_jobs', 'replay jobs table exists');
 SELECT has_table('public', 'client_delivery_replay_job_items', 'replay item table exists');
@@ -23,27 +23,18 @@ SELECT has_function('public', 'client_delivery_replay_enqueue_v1', ARRAY['jsonb'
 SELECT has_function('public', 'client_delivery_replay_process_v1', ARRAY['uuid', 'integer'], 'bounded worker RPC exists');
 SELECT has_function('public', 'ui_get_client_delivery_replay_job_v1', ARRAY['jsonb'], 'job read RPC exists');
 
-SELECT is(
-  public.client_delivery_redact_json_v1('{"Authorization":"Bearer secret","API_KEY":"api-secret","Access_Token":"access-secret","Password":"password-secret","safe":"ok"}'::jsonb),
-  '{"API_KEY":"[redacted]","Access_Token":"[redacted]","Authorization":"[redacted]","Password":"[redacted]","safe":"ok"}'::jsonb,
-  'redaction is case-insensitive for equivalent credential keys'
-);
-SELECT is(
-  public.client_delivery_redact_json_v1('{"nested":{"credential":"credential-secret","private-key":"private-secret"},"array":[{"pWd":"password-secret"}]}'::jsonb),
-  '{"array":[{"pWd":"[redacted]"}],"nested":{"credential":"[redacted]","private-key":"[redacted]"}}'::jsonb,
-  'redaction recursively closes nested credential bypasses'
-);
-SELECT is(
-  public.client_delivery_redact_json_v1('"Authorization: Bearer bearer-secret api_key=api-secret password=password-secret"'::jsonb),
-  '"Authorization: [redacted] api_key=[redacted] password=[redacted]"'::jsonb,
-  'redaction closes credential values embedded in strings'
-);
-SELECT ok(
-  pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) ~ 'redact_sensitive_url'
-    AND pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) ~* 'client_secret'
-    AND pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) ~* 'x-api-key',
-  'URL projection uses the canonical redactor for credential query keys'
-);
+SELECT is(public.client_delivery_redact_json_v1(input::jsonb), expected::jsonb, description) FROM (VALUES
+  ('{"Authorization":"Bearer secret","API_KEY":"api-secret","Access_Token":"access-secret","Password":"password-secret","safe":"ok"}',
+   '{"API_KEY":"[redacted]","Access_Token":"[redacted]","Authorization":"[redacted]","Password":"[redacted]","safe":"ok"}',
+   'redaction is case-insensitive for equivalent credential keys'),
+  ('{"nested":{"credential":"credential-secret","private-key":"private-secret"},"array":[{"pWd":"password-secret"}]}',
+   '{"array":[{"pWd":"[redacted]"}],"nested":{"credential":"[redacted]","private-key":"[redacted]"}}','nested credential keys'),
+  ('"Authorization: Bearer bearer-secret api_key=api-secret password=password-secret"',
+   '"Authorization: [redacted] api_key=[redacted] password=[redacted]"','embedded credential values'),
+  ('{"idempotency_key":"raw-replay-secret","safe":"ok"}','{"idempotency_key":"[redacted]","safe":"ok"}','idempotency keys')
+) cases(input,expected,description);
+SELECT ok(def ~ 'redact_sensitive_url' AND def ~* 'client_secret' AND def ~* 'x-api-key','URL projection uses canonical redaction')
+FROM pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) def;
 SELECT ok(NOT has_function_privilege('authenticated','public.client_delivery_replay_process_v1(uuid,integer)','execute')
   AND has_function_privilege('service_role','public.client_delivery_replay_process_v1(uuid,integer)','execute'), 'only trusted workers may process');
 SELECT ok(NOT has_function_privilege('anon','api.client_delivery_replay_enqueue_v1(jsonb)','execute'), 'anonymous enqueue denied');
@@ -51,29 +42,10 @@ SELECT throws_ok($$SELECT public.client_delivery_replay_process_v1(gen_random_uu
 SELECT throws_ok($$SELECT public.client_delivery_replay_process_v1(gen_random_uuid(),26)$$, '22023', NULL, 'worker maximum is 25');
 SELECT ok(NOT (pg_get_functiondef('public.client_delivery_replay_process_v1(uuid, integer)'::regprocedure) ~ 'raw_payload'), 'replay audit path never records the raw inbound payload');
 SELECT ok(NOT (pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) ~ 'auth_token|raw_payload[^)]*::text'), 'delivery projection has no raw token or payload bypass');
-SELECT ok(
-  EXISTS (
-    SELECT 1 FROM public.audit_redaction_rules
-    WHERE table_schema = 'public' AND table_name = 'client_delivery_replay_jobs'
-      AND mode = 'denylist' AND columns @> ARRAY['idempotency_key']::text[]
-  ),
-  'replay job audit snapshots denylist the idempotency key'
-);
-SELECT is(
-  public.audit_redact_row(
-    'public', 'client_delivery_replay_jobs',
-    '{"idempotency_key":"raw-replay-secret","status":"queued"}'::jsonb
-  ),
-  '{"idempotency_key":"[REDACTED]","status":"queued"}'::jsonb,
-  'audit-safe row projection redacts the replay idempotency key'
-);
-SELECT is(
-  public.client_delivery_redact_json_v1(
-    '{"idempotency_key":"raw-replay-secret","safe":"ok"}'::jsonb
-  ),
-  '{"idempotency_key":"[redacted]","safe":"ok"}'::jsonb,
-  'delivery redaction helper removes idempotency key values from nested audit payloads'
-);
+SELECT ok(EXISTS (SELECT FROM public.audit_redaction_rules WHERE table_schema='public' AND table_name='client_delivery_replay_jobs'
+  AND mode='denylist' AND columns @> ARRAY['idempotency_key']::text[]),'replay job audit snapshots denylist the idempotency key');
+SELECT is(public.audit_redact_row('public','client_delivery_replay_jobs','{"idempotency_key":"raw-replay-secret","status":"queued"}'::jsonb),
+  '{"idempotency_key":"[REDACTED]","status":"queued"}'::jsonb,'audit-safe projection redacts the replay idempotency key');
 
 -- Synthetic clients 2 and 3 share a tenant. Client 4 belongs to tenant 5.
 CREATE FUNCTION pg_temp.i(integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5('delivery-test-' || $1)::uuid $$;
@@ -95,10 +67,11 @@ FROM (VALUES (11,2,'permanently_failed'),(12,2,'pending'),(13,2,'completed'),(14
              (16,2,'pending'),(17,2,'pending')) t(n,client,status);
 
 CREATE FUNCTION pg_temp.actor(n integer) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE jwt_role text := CASE WHEN n IS NULL THEN 'service_role' ELSE 'authenticated' END;
 BEGIN
-  PERFORM set_config('request.jwt.claim.sub',pg_temp.i(n)::text,true),
-    set_config('request.jwt.claim.role','authenticated',true),
-    set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.i(n),'role','authenticated')::text,true);
+  PERFORM set_config('request.jwt.claim.sub',COALESCE(pg_temp.i(n)::text,''),true),
+    set_config('request.jwt.claim.role',jwt_role,true),
+    set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.i(n),'role',jwt_role)::text,true);
 END $$;
 CREATE FUNCTION pg_temp.args(VARIADIC ids integer[]) RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('idempotency_key','replay-secret','items',
@@ -178,27 +151,82 @@ SELECT is((SELECT jsonb_object_agg(i->>'delivery_id',i->>'outcome') FROM jsonb_a
 SELECT ok(pg_temp.read_job() @> '{"processed_items":4,"success_count":1,"conflict_count":1,"skipped_count":1,"failed_count":1}',
   'terminal counters agree with per-item outcomes');
 RESET ROLE;
-SELECT pg_temp.actor(25);
+SELECT pg_temp.actor(NULL);
+INSERT INTO public.workflow_templates(id,name,version,status,scope_type,scope_id)
+SELECT pg_temp.i(n),'Inspector route '||n,1,status,'tenant',pg_temp.i(org)
+FROM (VALUES (40,1,'active'),(41,1,'draft'),(42,5,'active')) t(n,org);
 INSERT INTO public.senders(id,client_id,name,status) VALUES (pg_temp.i(30),pg_temp.i(2),'Inspector sender','active');
 INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
 VALUES (pg_temp.i(31),'provider_response','inspector_'||pg_temp.i(31),'{"success_path":"$.ok","field_mappings":{}}',1);
 INSERT INTO public.webhook_sources(id,organization_id,source_identifier,name,provider_type,mapping_config_id,auth_token_hash,sender_id)
 VALUES (pg_temp.i(32),pg_temp.i(1),'inspector-'||pg_temp.i(32),'Inspector shop','shopify',pg_temp.i(31),md5(random()::text),pg_temp.i(30));
-INSERT INTO public.webhook_inbox(id,webhook_source_id,provider_type,event_type,raw_payload,processing_status,correlation_id,organization_id)
-VALUES (pg_temp.i(33),pg_temp.i(32),'shopify','order.created','{"secret":"sensitive"}','failed',gen_random_uuid(),pg_temp.i(1));
+INSERT INTO public.webhook_inbox(id,webhook_source_id,provider_type,event_type,raw_payload,processing_status,correlation_id,organization_id,error_message)
+SELECT pg_temp.i(n),pg_temp.i(32),'shopify',event,'{"secret":"sensitive"}','failed',gen_random_uuid(),pg_temp.i(1),reason
+FROM (VALUES (33,'order.created','timeout'),(34,'order.created','timeout'),(35,'shipment.create','missing required context')) t(n,event,reason);
+CREATE FUNCTION pg_temp.route(n integer) RETURNS uuid LANGUAGE sql AS $$
+  SELECT public.upsert_tenant_domain_event_policy(pg_temp.i(1), CASE WHEN n IS NULL THEN '{}'::jsonb ELSE
+    jsonb_build_object('webhook_inbox.replay_requested',jsonb_build_object('workflow_template_id',pg_temp.i(n))) END)
+$$;
+CREATE FUNCTION pg_temp.inbound(k text,VARIADIC ids integer[]) RETURNS uuid LANGUAGE sql AS $$
+  SELECT (api.client_delivery_replay_enqueue_v1(jsonb_build_object('idempotency_key',k,'items',
+    jsonb_agg(jsonb_build_object('direction','inbound','delivery_id',pg_temp.i(n)))))->>'job_id')::uuid FROM unnest(ids) n
+$$;
+CREATE FUNCTION pg_temp.rejected(k text, template integer) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE job uuid;
+BEGIN
+  PERFORM pg_temp.route(template);
+  job := pg_temp.inbound(k,33);
+  PERFORM pg_temp.actor(NULL);
+  SET LOCAL ROLE service_role;
+  PERFORM public.client_delivery_replay_process_v1(job);
+  RESET ROLE;
+  PERFORM pg_temp.actor(25);
+  RETURN EXISTS (SELECT FROM public.client_delivery_replay_job_items WHERE job_id=job AND outcome='failed' AND outcome_code='55000')
+    AND EXISTS (SELECT FROM public.webhook_inbox WHERE id=pg_temp.i(33) AND processing_status='failed' AND error_message='timeout')
+    AND NOT EXISTS (SELECT FROM public.domain_events WHERE resource_id=pg_temp.i(33))
+    AND NOT EXISTS (SELECT FROM public.webhook_inbox_replays WHERE webhook_inbox_id=pg_temp.i(33));
+END $$;
+SELECT pg_temp.actor(25);
+SELECT ok(pg_temp.rejected('unmapped',NULL),'missing policy rolls back replay');
+SELECT ok(pg_temp.rejected('disabled',41),'inactive template rolls back replay');
+SELECT ok(pg_temp.rejected('foreign',42),'foreign tenant template rolls back replay');
+SELECT pg_temp.route(40);
+-- Break just one event in a mixed batch to exercise the post-write correlation check.
+CREATE FUNCTION pg_temp.mismatch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN NEW.correlation_id := gen_random_uuid(); RETURN NEW; END $$;
+CREATE TRIGGER mismatch BEFORE INSERT ON public.domain_events FOR EACH ROW
+  WHEN (NEW.resource_id=pg_temp.i(34)) EXECUTE FUNCTION pg_temp.mismatch();
 SET LOCAL ROLE authenticated;
 SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('direction','inbound','delivery_id',pg_temp.i(33)))#>>'{delivery,request_body,secret}',
   '[redacted]','inspector redacts incoming payload');
-SELECT set_config('test.replay_job',api.client_delivery_replay_enqueue_v1(jsonb_build_object('idempotency_key','inbound',
-  'items',jsonb_build_array(jsonb_build_object('direction','inbound','delivery_id',pg_temp.i(33)))))->>'job_id',true);
-SELECT is(pg_temp.read_job()->>'status','queued','tenant can enqueue inbound item');
+SELECT set_config('test.replay_job',pg_temp.inbound('inbound',33,34,35)::text,true);
+SELECT is(pg_temp.read_job()->>'status','queued','tenant can enqueue inbound items');
 RESET ROLE;
 SELECT pg_temp.actor(24);
 DO $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active); END $$;
 SELECT is(auth.uid(),pg_temp.i(24),'worker restores caller claims');
 SELECT is((SELECT processing_status FROM public.webhook_inbox WHERE id=pg_temp.i(33)),'pending','scheduled worker requeues inbound item');
+SELECT is((SELECT count(*)::int FROM public.domain_events e JOIN public.webhook_inbox_replays r
+  ON r.webhook_inbox_id=e.resource_id AND r.correlation_id=e.correlation_id::text
+  WHERE e.organization_id=pg_temp.i(1) AND e.resource_id=pg_temp.i(33) AND r.changed_by=pg_temp.i(25)
+    AND e.event_type='webhook_inbox.replay_requested' AND e.status='pending'),1,'one pending replay matches the requester audit');
+SELECT is_empty($$SELECT id FROM public.domain_events WHERE resource_id IN (pg_temp.i(34),pg_temp.i(35))$$,'no mismatched or terminal event');
+SELECT is((SELECT count(*)::int FROM public.webhook_inbox WHERE id IN (pg_temp.i(34),pg_temp.i(35)) AND processing_status='failed'),2,
+  'mismatched and terminal inboxes stay failed');
+SELECT is((SELECT count(*)::int FROM public.decision_log WHERE decision_category='client_delivery_replay'
+  AND decision_inputs->>'job_id'=pg_temp.job()::text AND decision_outcome='failed'),1,'failed item audit survives rollback');
 SELECT pg_temp.actor(25);
 SET LOCAL ROLE authenticated;
-SELECT is(pg_temp.read_job()#>>'{items,0,outcome}','success','inbound outcome visible to tenant');
+SELECT is((SELECT jsonb_object_agg(i->>'delivery_id',i->>'outcome') FROM jsonb_array_elements(pg_temp.read_job()->'items') i),
+  jsonb_build_object(pg_temp.i(33),'success',pg_temp.i(34),'failed',pg_temp.i(35),'skipped'),'only a matching routed replay succeeds');
+RESET ROLE;
+SELECT pg_temp.actor(NULL);
+SELECT set_config('app.force_worker','domain_events_worker',true);
+SET LOCAL ROLE service_role;
+SELECT public.run_domain_events_worker();
+RESET ROLE;
+SELECT is((SELECT r.workflow_template_id FROM public.domain_events e JOIN public.workflow_runs r ON r.id=e.workflow_run_id
+  WHERE e.resource_id=pg_temp.i(33) AND e.status='processing' AND r.context->>'organization_id'=pg_temp.i(1)::text),
+  pg_temp.i(40),'service worker claims the event for the configured tenant workflow');
 SELECT * FROM finish();
 ROLLBACK;
