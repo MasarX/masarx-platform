@@ -25,6 +25,7 @@ let modules;
 beforeAll(async () => {
   modules = {
     './_shared/inline-outbound-wake.mjs': await import('../../../supabase/functions/_shared/inline-outbound-wake.mjs'),
+    './_shared/mod.mjs': await import('../../../supabase/functions/_shared/mod.mjs'),
     './egress.mjs': await import('../../../supabase/functions/api-caller/egress.mjs'),
     './invocation.mjs': await import('../../../supabase/functions/api-caller/invocation.mjs'),
     './proxy.mjs': await import('../../../supabase/functions/api-caller/proxy.mjs'),
@@ -39,7 +40,7 @@ beforeAll(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 function loadWorker({
-  env = {}, answers = { A: [publicIpv4], AAAA: [] }, spec = {}, policy = {}, reply, callMs = 0, rpcErrors = {},
+  env = {}, answers = { A: [publicIpv4], AAAA: [] }, spec = {}, policy = {}, reply, callMs = 0, rpcErrors = {}, withContext = false,
 } = {}) {
   let now = 0;
   const rpcNames = [];
@@ -63,7 +64,10 @@ function loadWorker({
   const deps = {
     ...modules,
     [supabaseImport]: { createClient: () => ({ rpc }) },
-    './_shared/mod.mjs': { readEnv: key => config[key]?.trim() ?? '', withEdgeResponseContext: handler => handler },
+    './_shared/mod.mjs': {
+      readEnv: key => config[key]?.trim() ?? '',
+      withEdgeResponseContext: withContext ? modules['./_shared/mod.mjs'].withEdgeResponseContext : handler => handler,
+    },
   };
   const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
     now += callMs;
@@ -334,6 +338,40 @@ describe('database round trips per single-job call', () => {
 });
 
 describe('what the database learns about a request without an answer', () => {
+  test('a bounded egress timeout keeps the same public reason in the 502 and job failure', async () => {
+    const worker = loadWorker({ env: dev, withContext: true });
+    const error = 'Egress deadline exceeded';
+    jest.useFakeTimers();
+    try {
+      worker.fetch.mockImplementationOnce(async (_url, { signal }) => {
+        jest.advanceTimersByTime(1000);
+        signal.throwIfAborted();
+      });
+      const result = await worker.invoke({ payload: { timeout_seconds: 1 } });
+      expect(result).toMatchObject({
+        status: 502, data: {
+          success: false, error: { code: 'http_502' }, result: { status: 0, completed: false, error },
+        },
+      });
+      expect(worker.rpcArgs.mark_claimed_edge_job_failure_v1).toMatchObject({ p_status_code: 0, p_error: error });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test.each([
+    'Egress deadline exceeded', 'Egress deadline exceeded: detail', 'Egress policy violation: detail',
+    'Guarded egress proxy request failed', 'Guarded egress proxy request failed: detail',
+  ])(
+    'a transport exception cannot supply the public failure reason (%s)', async message => {
+      const worker = loadWorker({ env: dev, withContext: true });
+      worker.fetch.mockRejectedValueOnce(new Error(message));
+      const result = await worker.invoke();
+      expect(result).toMatchObject({ status: 502, data: { result: { error: 'upstream_request_failed' } } });
+      expect(worker.rpcArgs.mark_claimed_edge_job_failure_v1.p_error).toBe('upstream_request_failed');
+    },
+  );
+
   // The texts are what the pinned Edge runtime (1.77.1) reports for each case.
   const before = cause => `error sending request for url (${target}): client error (Connect): ${cause}`;
   const after = cause => `error sending request from 127.0.0.1:1 for ${target} (127.0.0.1:2): client error (SendRequest): ${cause}`;
