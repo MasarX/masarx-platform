@@ -258,7 +258,9 @@ export function seedBillingCall(rpc: string, args: Record<string, unknown>): unk
   if (rpc === 'saas_billing_overview_v1') return overview;
   if (rpc === 'saas_admin_overview_v1') return admin;
   if (rpc === 'saas_admin_organization_v1') {
-    return args.p_organization_id === 'org-demo' ? { subscription, usage } : { subscription: null, usage };
+    return args.p_organization_id === 'org-demo'
+      ? { subscription, usage, agreed_limits: { version_id: 'demo-policy', rows: [] } }
+      : { subscription: null, usage };
   }
   if (rpc === 'saas_plan_change_quote_v1' || rpc === 'saas_change_plan_v1') return quote(args);
   return { ok: true };

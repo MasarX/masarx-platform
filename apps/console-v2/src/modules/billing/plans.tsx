@@ -233,51 +233,130 @@ function PlanEditor({
   );
 }
 
+const limitPeriods = [
+  { period: 'day', label: 'admin.daily' },
+  { period: 'month', label: 'monthly' },
+  { period: 'year', label: 'yearly' },
+] as const;
+
+function hasLimitSnapshot(
+  snapshot: billing.AgreedLimitsSnapshot | null | undefined,
+): snapshot is billing.AgreedLimitsSnapshot {
+  return (
+    !!snapshot &&
+    typeof snapshot.version_id === 'string' &&
+    !!snapshot.version_id &&
+    Array.isArray(snapshot.rows) &&
+    snapshot.rows.every(
+      (row) =>
+        typeof row?.metric_key === 'string' &&
+        limitPeriods.some(({ period }) => row.period === period) &&
+        Number.isFinite(row.max) &&
+        row.max >= 0,
+    )
+  );
+}
+
 function AgreedLimits({
   id,
   usage,
+  snapshot,
   onDone,
 }: {
   id: string;
   usage: PlanSummary['usage'];
+  snapshot: billing.AgreedLimitsSnapshot;
   onDone: () => void;
 }) {
   const { t, named } = useBillingText();
-  const counted = usage.filter((item) => item.kind !== 'feature');
-  const [values, setValues] = useState<Record<string, string>>(
-    Object.fromEntries(counted.map((item) => [item.key, item.agreed_limit ? textOf(item.limit) : ''])),
+  // A background refresh must never attach a newer version to an old draft.
+  const [draft, setDraft] = useState<{
+    original: billing.AgreedLimitsSnapshot;
+    values: Record<string, string>;
+  } | null>(null);
+  const original = draft?.original ?? snapshot;
+  const [reason, setReason] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const stale = conflict || original.version_id !== snapshot.version_id;
+  const caps = new Map<string, number | null>();
+  for (const row of original.rows) {
+    const key = `${row.metric_key}:${row.period}`;
+    caps.set(key, caps.has(key) ? null : row.max);
+  }
+  const groups = usage
+    .filter((item) => item.kind !== 'feature')
+    .map((item) => ({
+      item,
+      fields: limitPeriods.map(({ period, label }) => {
+        const key = `${item.key}:${period}`;
+        const cap = caps.get(key);
+        return { key, period, label, cap, value: draft?.values[key] ?? textOf(cap) };
+      }),
+    }));
+  const changes = groups.flatMap(({ item, fields }) =>
+    fields.flatMap(({ period, cap, value }) => {
+      const max = numberOrNull(value);
+      if (cap === null || (cap ?? null) === max) return [];
+      return [{ metric_key: item.key, period, max }];
+    }),
   );
-  const save = useBillingAction(
-    (reason: string) =>
-      billing.saas_save_agreed_limits_v1(
+  const save = useBillingAction(async () => {
+    try {
+      return await billing.saas_save_agreed_limits_v1(
         id,
-        Object.fromEntries(counted.map((item) => [item.key, numberOrNull(values[item.key] ?? '')])),
-        reason,
-      ),
-    onDone,
-  );
+        { version_id: original.version_id, changes },
+        reason.trim(),
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'saas_agreed_limits_stale') {
+        setConflict(true);
+        throw new Error(t('admin.limitsChanged'));
+      }
+      throw new Error(t('admin.limitsFailed'));
+    }
+  }, onDone);
+  const blocked =
+    stale ||
+    save.isPending ||
+    !reason.trim() ||
+    !changes.length ||
+    changes.some(({ max }) => max !== null && (!Number.isFinite(max) || max < 0));
   return (
-    <section>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!blocked) save.mutate(undefined);
+      }}
+    >
       <h3>{t('admin.agreedLimits')}</h3>
       <p className="field__hint">{t('admin.agreedHint')}</p>
-      <div className="saas-fields">
-        {counted.map((item) => (
-          <TextField
-            key={item.key}
-            label={named(item)}
-            type="number"
-            value={values[item.key] ?? ''}
-            onChange={(value) => setValues((old) => ({ ...old, [item.key]: value }))}
-          />
-        ))}
-      </div>
-      <OneLineForm
-        label={t('admin.reason')}
-        action={t('admin.saveLimits')}
-        busy={save.isPending}
-        onSubmit={(reason) => save.mutate(reason)}
-      />
-    </section>
+      {groups.map(({ item, fields }) => (
+        <fieldset key={item.key} className="saas-fields" disabled={stale || save.isPending}>
+          <legend className="field__label">{t(`admin.metricNames.${item.key}`, named(item))}</legend>
+          {fields.map(({ key, label, cap, value }) => (
+            <Field key={key} label={t(label)} hint={cap === null ? t('admin.conflictingLimits') : undefined}>
+              {(inputId) => (
+                <input
+                  id={inputId}
+                  type="number"
+                  min="0"
+                  step="any"
+                  disabled={cap === null}
+                  value={value}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setDraft((old) => ({ original, values: { ...old?.values, [key]: next } }));
+                  }}
+                />
+              )}
+            </Field>
+          ))}
+        </fieldset>
+      ))}
+      <TextField label={t('admin.reason')} value={reason} onChange={setReason} required />
+      {stale ? <p role="alert">{t('admin.limitsChanged')}</p> : null}
+      <Button type="submit" label={t('admin.saveLimits')} kind="primary" disabled={blocked} />
+    </form>
   );
 }
 
@@ -386,7 +465,17 @@ function SubscriptionPanel({
             />
           </form>
           {detail.data?.subscription ? (
-            <AgreedLimits id={row.id} usage={detail.data.usage} onDone={onDone} />
+            hasLimitSnapshot(detail.data.agreed_limits) ? (
+              <AgreedLimits
+                key={row.id}
+                id={row.id}
+                usage={detail.data.usage}
+                snapshot={detail.data.agreed_limits}
+                onDone={onDone}
+              />
+            ) : (
+              <p role="alert">{t('admin.limitsUnavailable')}</p>
+            )
           ) : null}
           {row.status !== 'none' && row.status !== 'canceled' ? (
             <section>

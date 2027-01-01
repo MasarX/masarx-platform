@@ -205,8 +205,21 @@ export const saas_report_payment_v1 = (invoiceId: string, reference: string) =>
   call<Done>('saas_report_payment_v1', { p_invoice_id: invoiceId, p_reference: reference });
 
 export const saas_admin_overview_v1 = () => call<BillingAdminOverview>('saas_admin_overview_v1');
+export interface AgreedLimit {
+  metric_key: string;
+  period: 'day' | 'month' | 'year';
+  max: number;
+}
+
+export interface AgreedLimitsSnapshot {
+  version_id: string;
+  rows: AgreedLimit[];
+}
+
 export const saas_admin_organization_v1 = (organizationId: string) =>
-  call<PlanSummary>('saas_admin_organization_v1', { p_organization_id: organizationId });
+  call<PlanSummary & { agreed_limits?: AgreedLimitsSnapshot | null }>('saas_admin_organization_v1', {
+    p_organization_id: organizationId,
+  });
 export const saas_save_plan_v1 = (plan: Record<string, unknown>) =>
   call<Done>('saas_save_plan_v1', { p_plan: plan });
 export const saas_set_plan_state_v1 = (planId: string, action: 'publish' | 'archive' | 'restore') =>
@@ -223,7 +236,10 @@ export const saas_end_subscription_v1 = (organizationId: string, reason: string)
   call<Done>('saas_end_subscription_v1', { p_organization_id: organizationId, p_reason: reason });
 export const saas_save_agreed_limits_v1 = (
   organizationId: string,
-  limits: Record<string, number | null>,
+  limits: {
+    version_id: string;
+    changes: Array<Omit<AgreedLimit, 'max'> & { max: number | null }>;
+  },
   reason: string,
 ) =>
   call<Done>('saas_save_agreed_limits_v1', {
