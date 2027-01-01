@@ -221,9 +221,11 @@ const resendHostedInviteEmail = async (
       data: metadata,
     },
   );
-  if (error) throw new Error("invite_user_resend_failed");
+  if (error || asString(data?.user?.id) !== params.existingUserId) {
+    throw new Error("invite_user_resend_failed");
+  }
 
-  return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
+  return { authUserId: params.existingUserId, inviteEmailSent: true };
 };
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
@@ -260,6 +262,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     }
     return json(400, { ok: false, error: { code: "invalid_json" } });
   }
+
+  // Dropping an unsupported role scope from the RPC would request an unscoped grant.
+  if (payload.scope_node_id != null) return unavailable(json);
 
   const email = asString(payload.email).toLowerCase();
   const fullName = asString(payload.full_name);
@@ -387,9 +392,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
   }
 
+  const isResend = Boolean(existingUserId) && sendInviteEmail && resendExistingInvite;
   let authUser;
   if (existingUserId) {
-    if (sendInviteEmail && resendExistingInvite) {
+    if (isResend) {
       const { error: resendAssertError } = await serviceClient.rpc(
         "tenant_user_invite_resend_assert_v1",
         {
@@ -443,6 +449,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         invite_redirect_to: effectiveInviteRedirectTo || null,
         auth_user_id: authUser.authUserId,
         invite_email_sent: authUser.inviteEmailSent,
+        // Apply must recheck the original target and grant after delivery.
+        ...(isResend ? { action: "resend", target_user_id: existingUserId } : {}),
       },
     },
   );
