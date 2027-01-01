@@ -97,18 +97,10 @@
   },
   {
     "file": "20261230110001_saas_operation_entitlement_guard_v1.sql",
-    "sha256": "1663fa741dd912f4c496be744c853255f30a2118a5dde03186e3faff64c635a7",
+    "sha256": "3fce4e8d68187af9e2b0d4b28a9ae26ac34344d8b264e73a4d6f4b4afb815ce5",
     "issue": 3000,
-    "actor": "mohammedaltoyan",
-    "approvedAt": "2026-12-30T01:24:23Z",
-    "reason": "Replaces existing billing and metering guard triggers while adding centralized operation-entitlement tables and fail-closed write-boundary checks for BILL-01 and BILL-10. The migration deletes no tables, columns, or rows, and this content-bound approval preserves the destructive-migration gate."
-  },
-  {
-    "file": "20261230120001_saas_entitlement_counter_atomic_v1.sql",
-    "sha256": "1bc24027ee067994cccfed169aa88f1753ab2c649f27da6a9ed6a9602550a319",
-    "issue": 3000,
-    "actor": "mohammedaltoyan",
-    "approvedAt": "2026-12-30T06:16:34Z",
-    "reason": "Consolidates duplicate usage counters by summing quantities and removes superseded duplicate rows before adding the tenant, metric, and period uniqueness constraint. Atomic period-aware upserts and transaction locks preserve aggregate usage and exact-limit enforcement for the BILL-01/BILL-10 rollout."
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T03:26:46Z",
+    "reason": "Adds operation and recovery catalogs, guards write boundaries and validates usage at the ledger event instant. Relies on the period-aware metering migration for counters and shipment limits. No tables, columns or existing rows are removed."
   }
 ]

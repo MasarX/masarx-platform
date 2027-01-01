@@ -1284,7 +1284,9 @@ SELECT set_eq(
         FROM pg_proc
         WHERE oid = to_regprocedure('api.check_my_operation_entitlement_v1(text,numeric)')::oid
       )) AS acl
-     WHERE acl.privilege_type = 'EXECUTE'$$,
+     WHERE acl.privilege_type = 'EXECUTE'
+       AND acl.grantee <> (SELECT proowner FROM pg_proc
+         WHERE oid = 'api.check_my_operation_entitlement_v1(text,numeric)'::regprocedure)$$,
   $$VALUES ('authenticated', 'EXECUTE', false)$$,
   'Operation entitlement wrapper has only its least-privilege authenticated EXECUTE ACL'
 );

@@ -1,8 +1,17 @@
 -- BILL-01/BILL-10: centralized standing, operation entitlement, and write-boundary metering.
 -- Operation keys and billing recovery access are data rows so new operations do not require code branches.
 BEGIN;
-SET LOCAL search_path TO public, extensions, pg_temp;
+SET LOCAL search_path TO public, pg_temp;
 SET LOCAL lock_timeout = '30s';
+
+-- Requires the period-aware meter and shipment postcheck in #3012.
+-- Refuse a partial install before enabling any operational triggers.
+DO $prerequisite$
+BEGIN
+  PERFORM 'public.check_plan_entitlement_v1(uuid,text,numeric,timestamptz)'::regprocedure;
+  PERFORM 'public.saas_entitlement_window_v1(uuid,text,jsonb,numeric,timestamptz)'::regprocedure;
+END;
+$prerequisite$;
 
 CREATE TABLE public.saas_operation_entitlements (
   operation_key TEXT PRIMARY KEY CHECK (operation_key ~ '^[a-z][a-z0-9_.]*$'),
@@ -12,6 +21,7 @@ CREATE TABLE public.saas_operation_entitlements (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE INDEX saas_operation_entitlements_key_idx ON public.saas_operation_entitlements(entitlement_key);
 COMMENT ON TABLE public.saas_operation_entitlements IS
   'Central operation-to-entitlement map. Every metered write boundary must have an active row.';
 
@@ -60,12 +70,7 @@ VALUES
   ('billing.payment_method.update', NULL, 'write'),
   ('billing.profile.update', NULL, 'write'),
   ('saas_billing.read', NULL, 'read'),
-  ('saas_billing.write', NULL, 'write')
-ON CONFLICT (operation_key) DO UPDATE
-SET entitlement_key = EXCLUDED.entitlement_key,
-    operation_kind = EXCLUDED.operation_kind,
-    is_active = TRUE,
-    updated_at = now();
+  ('saas_billing.write', NULL, 'write');
 
 INSERT INTO public.saas_billing_recovery_allowlist (operation_key)
 VALUES
@@ -75,8 +80,7 @@ VALUES
   ('billing.payment_method.update'),
   ('billing.profile.update'),
   ('saas_billing.read'),
-  ('saas_billing.write')
-ON CONFLICT (operation_key) DO UPDATE SET is_active = TRUE, updated_at = now();
+  ('saas_billing.write');
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES
@@ -88,84 +92,96 @@ SET created_at_required = EXCLUDED.created_at_required,
     audit_enabled = EXCLUDED.audit_enabled,
     notes = EXCLUDED.notes,
     updated_at = now();
-SELECT public.apply_table_contracts('public');
+SELECT * FROM public.apply_table_contracts('public');
+SELECT * FROM public.ensure_audit_triggers();
 
 CREATE OR REPLACE FUNCTION public.saas_operation_entitlement_v1(
   p_organization_id UUID,
   p_operation_key TEXT,
-  p_quantity NUMERIC DEFAULT 1
+  p_quantity NUMERIC,
+  p_validation_phase TEXT,
+  p_at TIMESTAMPTZ
 )
 RETURNS JSONB
-LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_operation TEXT := lower(NULLIF(btrim(COALESCE(p_operation_key, '')), ''));
+  v_phase TEXT := lower(NULLIF(btrim(COALESCE(p_validation_phase, '')), ''));
   v_row public.saas_operation_entitlements%ROWTYPE;
-  v_sub RECORD;
   v_check JSONB;
   v_status TEXT := 'none';
-  v_recovery BOOLEAN := FALSE;
 BEGIN
-  IF p_organization_id IS NULL OR v_operation IS NULL OR p_quantity IS NULL OR p_quantity <= 0 THEN
-    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'invalid_request', 'code', 'billing_entitlement_invalid_request');
+  IF v_phase IS NULL OR v_phase NOT IN ('pre_write', 'standing')
+    OR p_organization_id IS NULL OR v_operation IS NULL OR p_quantity IS NULL
+    OR p_quantity <= 0 OR p_quantity >= 'Infinity'::numeric OR p_at IS NULL OR NOT isfinite(p_at) THEN
+    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'invalid_request',
+      'code', 'billing_entitlement_invalid_request', 'validation_phase', v_phase);
   END IF;
 
   SELECT * INTO v_row
   FROM public.saas_operation_entitlements
   WHERE operation_key = v_operation AND is_active;
   IF NOT FOUND THEN
-    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'unknown_operation', 'code', 'billing_entitlement_unknown_operation',
-      'operation_key', v_operation);
+    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'unknown_operation',
+      'code', 'billing_entitlement_unknown_operation', 'operation_key', v_operation,
+      'validation_phase', v_phase);
   END IF;
 
-  SELECT s.status, s.plan_version_id
-    INTO v_sub
+  SELECT s.status INTO v_status
   FROM public.saas_subscriptions s
   WHERE s.organization_id = p_organization_id;
-  IF FOUND THEN v_status := v_sub.status; END IF;
-
-  SELECT EXISTS (
-    SELECT 1 FROM public.saas_billing_recovery_allowlist a
-    WHERE a.operation_key = v_operation AND a.is_active AND v_status = ANY(a.allowed_standings)
-  ) INTO v_recovery;
+  IF NOT FOUND THEN v_status := 'none'; END IF;
 
   IF v_status IN ('past_due', 'suspended') THEN
-    IF v_recovery THEN
-      RETURN jsonb_build_object('allowed', TRUE, 'reason', 'billing_recovery_allowlisted', 'code', 'billing_recovery_allowed',
-        'operation_key', v_operation, 'standing', v_status, 'recovery', TRUE);
+    IF EXISTS (
+      SELECT 1 FROM public.saas_billing_recovery_allowlist a
+      WHERE a.operation_key = v_operation AND a.is_active
+        AND v_status = ANY(a.allowed_standings)
+    ) THEN
+      RETURN jsonb_build_object('allowed', TRUE, 'reason', 'billing_recovery_allowlisted',
+        'code', 'billing_recovery_allowed', 'operation_key', v_operation,
+        'standing', v_status, 'recovery', TRUE, 'validation_phase', v_phase);
     END IF;
-    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'billing_recovery_required', 'code', 'billing_entitlement_standing_denied',
-      'operation_key', v_operation, 'standing', v_status, 'recovery', FALSE);
+    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'billing_recovery_required',
+      'code', 'billing_entitlement_standing_denied', 'operation_key', v_operation,
+      'standing', v_status, 'recovery', FALSE, 'validation_phase', v_phase);
   END IF;
 
-  IF v_status IN ('canceled', 'unknown') THEN
-    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'subscription_inactive', 'code', 'billing_entitlement_standing_denied',
-      'operation_key', v_operation, 'standing', v_status);
+  IF v_status NOT IN ('active', 'trialing', 'none') THEN
+    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'subscription_inactive',
+      'code', 'billing_entitlement_standing_denied', 'operation_key', v_operation,
+      'standing', v_status, 'validation_phase', v_phase);
   END IF;
 
-  IF v_row.entitlement_key IS NULL THEN
-    RETURN jsonb_build_object('allowed', TRUE, 'reason', CASE WHEN v_status = 'none' THEN 'no_subscription' ELSE 'billing_operation' END,
-      'code', 'billing_entitlement_allowed', 'operation_key', v_operation, 'standing', v_status);
+  IF v_phase = 'standing' OR v_row.entitlement_key IS NULL THEN
+    RETURN jsonb_build_object('allowed', TRUE,
+      'reason', CASE WHEN v_status = 'none' THEN 'no_subscription' WHEN v_phase = 'standing' THEN 'good_standing' ELSE 'billing_operation' END,
+      'code', 'billing_entitlement_allowed', 'operation_key', v_operation,
+      'standing', v_status, 'validation_phase', v_phase);
   END IF;
 
-  v_check := public.check_plan_entitlement_v1(p_organization_id, v_row.entitlement_key, p_quantity);
-  RETURN v_check || jsonb_build_object('operation_key', v_operation, 'standing', v_status,
-    'code', CASE WHEN (v_check->>'allowed')::boolean THEN 'billing_entitlement_allowed' ELSE 'billing_entitlement_limit_denied' END);
+  v_check := public.check_plan_entitlement_v1(
+    p_organization_id, v_row.entitlement_key, p_quantity, p_at);
+  RETURN v_check || jsonb_build_object('operation_key', v_operation,
+    'standing', v_status,
+    'code', CASE WHEN (v_check->>'allowed')::boolean
+      THEN 'billing_entitlement_allowed' ELSE 'billing_entitlement_limit_denied' END,
+    'validation_phase', v_phase);
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.assert_saas_operation_entitlement_v1(
-  p_organization_id UUID,
-  p_operation_key TEXT,
-  p_quantity NUMERIC DEFAULT 1
-)
-RETURNS VOID
-LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
-DECLARE
-  v_check JSONB := public.saas_operation_entitlement_v1(p_organization_id, p_operation_key, p_quantity);
+CREATE FUNCTION public.saas_operation_entitlement_v1(
+  p_organization_id UUID, p_operation_key TEXT, p_quantity NUMERIC DEFAULT 1
+) RETURNS JSONB LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  SELECT public.saas_operation_entitlement_v1($1, $2, $3, 'pre_write', now());
+$function$;
+
+CREATE FUNCTION public.saas_require_operation_v1(v_check JSONB)
+RETURNS VOID LANGUAGE plpgsql SET search_path TO public, pg_temp AS $function$
 BEGIN
   IF v_check->>'reason' = 'unknown_operation' THEN
     RAISE EXCEPTION 'billing_entitlement_unknown_operation'
@@ -178,13 +194,26 @@ BEGIN
 END;
 $function$;
 
+CREATE FUNCTION public.assert_saas_operation_entitlement_v1(
+  p_organization_id UUID, p_operation_key TEXT, p_quantity NUMERIC, p_at TIMESTAMPTZ
+) RETURNS VOID LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  SELECT public.saas_require_operation_v1(
+    public.saas_operation_entitlement_v1($1, $2, $3, 'pre_write', $4));
+$function$;
+
+CREATE FUNCTION public.assert_saas_operation_entitlement_v1(
+  p_organization_id UUID, p_operation_key TEXT, p_quantity NUMERIC DEFAULT 1
+) RETURNS VOID LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  SELECT public.assert_saas_operation_entitlement_v1($1, $2, $3, now());
+$function$;
+
 CREATE OR REPLACE FUNCTION api.check_my_operation_entitlement_v1(
   p_operation_key TEXT,
   p_quantity NUMERIC DEFAULT 1
 )
 RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
+SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_org UUID := public.current_user_org_id();
@@ -204,7 +233,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.record_usage_event_v1(p_event JSONB)
 RETURNS TABLE (usage_event_id UUID, created BOOLEAN)
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
+SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_event JSONB := COALESCE(p_event, '{}'::jsonb);
@@ -213,34 +242,29 @@ DECLARE
   v_client_id UUID;
   v_sender_id UUID;
   v_metric_key TEXT;
-  v_quantity NUMERIC := 1;
+  v_quantity NUMERIC;
   v_unit TEXT;
   v_subject_type TEXT;
   v_subject_id UUID;
   v_actor_user_id UUID;
   v_idempotency_key TEXT;
-  v_metadata JSONB := '{}'::jsonb;
+  v_metadata JSONB;
   v_occurred_at TIMESTAMPTZ;
-  v_partition_base TEXT;
-  v_hash_parent RECORD;
-  v_remainder INT;
-  v_expected_partition TEXT;
-  v_missing BOOLEAN := FALSE;
 BEGIN
   IF jsonb_typeof(v_event) <> 'object' THEN
     RAISE EXCEPTION 'billing_meter_invalid_event' USING ERRCODE = '23514';
   END IF;
-  BEGIN v_org_id := NULLIF(v_event->>'organization_id', '')::uuid; EXCEPTION WHEN others THEN v_org_id := NULL; END;
-  BEGIN v_client_id := NULLIF(v_event->>'client_id', '')::uuid; EXCEPTION WHEN others THEN v_client_id := NULL; END;
-  BEGIN v_sender_id := NULLIF(v_event->>'sender_id', '')::uuid; EXCEPTION WHEN others THEN v_sender_id := NULL; END;
-  BEGIN v_actor_user_id := NULLIF(v_event->>'actor_user_id', '')::uuid; EXCEPTION WHEN others THEN v_actor_user_id := NULL; END;
-  BEGIN v_subject_id := NULLIF(v_event->>'subject_id', '')::uuid; EXCEPTION WHEN others THEN v_subject_id := NULL; END;
+  v_org_id := NULLIF(v_event->>'organization_id', '')::uuid;
+  v_client_id := NULLIF(v_event->>'client_id', '')::uuid;
+  v_sender_id := NULLIF(v_event->>'sender_id', '')::uuid;
+  v_actor_user_id := NULLIF(v_event->>'actor_user_id', '')::uuid;
+  v_subject_id := NULLIF(v_event->>'subject_id', '')::uuid;
   v_metric_key := lower(NULLIF(btrim(COALESCE(v_event->>'metric_key', '')), ''));
   v_unit := lower(NULLIF(btrim(COALESCE(v_event->>'unit', '')), ''));
   v_subject_type := lower(NULLIF(btrim(COALESCE(v_event->>'subject_type', '')), ''));
   v_idempotency_key := NULLIF(btrim(COALESCE(v_event->>'idempotency_key', '')), '');
-  BEGIN v_quantity := NULLIF(v_event->>'quantity', '')::numeric; EXCEPTION WHEN others THEN v_quantity := 1; END;
-  BEGIN v_occurred_at := NULLIF(v_event->>'occurred_at', '')::timestamptz; EXCEPTION WHEN others THEN v_occurred_at := NULL; END;
+  v_quantity := NULLIF(v_event->>'quantity', '')::numeric;
+  v_occurred_at := NULLIF(v_event->>'occurred_at', '')::timestamptz;
   IF v_org_id IS NULL OR v_metric_key IS NULL OR v_quantity IS NULL OR v_quantity <= 0 OR v_idempotency_key IS NULL THEN
     RAISE EXCEPTION 'billing_meter_invalid_event' USING ERRCODE = '23514';
   END IF;
@@ -261,19 +285,11 @@ BEGIN
     RETURN;
   END IF;
 
-  PERFORM public.assert_saas_operation_entitlement_v1(v_org_id, v_metric_key, v_quantity);
+  PERFORM public.assert_saas_operation_entitlement_v1(
+    v_org_id, v_metric_key, v_quantity, v_occurred_at);
 
-  v_partition_base := public.generate_partition_name_range_monthly('usage_events', v_occurred_at);
-  FOR v_hash_parent IN
-    SELECT c.relname FROM pg_class c JOIN pg_inherits i ON i.inhrelid = c.oid
-    JOIN pg_class p ON p.oid = i.inhparent WHERE p.relname = 'usage_events' AND c.relkind = 'r' ORDER BY c.relname
-  LOOP
-    SELECT COALESCE(NULLIF(regexp_replace(v_hash_parent.relname, '.*_p([0-9]+)$', '\\1'),''), '0')::int INTO v_remainder;
-    v_expected_partition := format('%s_p%s', v_partition_base, v_remainder);
-    IF to_regclass('public.' || v_expected_partition) IS NULL THEN v_missing := TRUE; EXIT; END IF;
-  END LOOP;
-  IF v_missing THEN PERFORM public.create_next_partitions(); END IF;
-
+  -- Partitions are maintained ahead of time. Any ledger failure must roll
+  -- back the dedupe claim, the counter and the operation together.
   INSERT INTO public.usage_events(
     id, organization_id, client_id, sender_id, metric_key, quantity, unit, subject_type, subject_id,
     actor_user_id, idempotency_key, metadata, occurred_at, received_at, created_at
@@ -285,168 +301,128 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.saas_meter_operation_row_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
+-- The shipment statement meter owns the grouped quota check. Checking only
+-- standing here keeps its sorted lock order and its plan_limit error contract.
+CREATE FUNCTION public.saas_guard_operation_row_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
-  v_operation TEXT := TG_ARGV[0];
-  v_subject UUID := COALESCE(NEW.id, gen_random_uuid());
-  v_time TIMESTAMPTZ := COALESCE(NEW.created_at, now());
-  v_idempotency TEXT := format('billing:%s:%s', v_operation, v_subject);
+  v_org UUID := CASE WHEN TG_OP = 'DELETE' THEN OLD.organization_id ELSE NEW.organization_id END;
 BEGIN
-  PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, v_operation, 1);
-  PERFORM public.record_usage_event_v1(jsonb_build_object(
-    'organization_id', NEW.organization_id,
-    'metric_key', v_operation,
-    'quantity', 1,
-    'unit', 'count',
-    'subject_type', TG_TABLE_NAME,
-    'subject_id', v_subject,
-    'actor_user_id', NULL,
-    'idempotency_key', v_idempotency,
-    'occurred_at', v_time,
-    'metadata', jsonb_build_object('source_table', TG_TABLE_NAME, 'source_trigger', TG_NAME)
-  ));
-  RETURN NEW;
-END;
-$function$;
-
-CREATE OR REPLACE FUNCTION public.saas_guard_operation_row_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
-DECLARE
-  v_organization_id UUID;
-BEGIN
-  v_organization_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.organization_id ELSE NEW.organization_id END;
-  PERFORM public.assert_saas_operation_entitlement_v1(v_organization_id, TG_ARGV[0], 1);
+  PERFORM public.saas_require_operation_v1(
+    public.saas_operation_entitlement_v1(v_org, TG_ARGV[0], 1, 'standing', now()));
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END;
 $function$;
 
+CREATE TRIGGER saas_guard_shipments_created_before_v1
+  BEFORE INSERT ON public.shipments FOR EACH ROW
+  EXECUTE FUNCTION public.saas_guard_operation_row_v1('shipments.created');
+
 -- Tenant billing writes remain available during recovery, while unrelated operational
 -- writes are denied by the same standing guard used by metered boundaries.
-DROP TRIGGER IF EXISTS saas_guard_billing_profile_v1 ON public.saas_billing_profiles;
 CREATE TRIGGER saas_guard_billing_profile_v1
   BEFORE INSERT OR UPDATE ON public.saas_billing_profiles FOR EACH ROW
   EXECUTE FUNCTION public.saas_guard_operation_row_v1('billing.profile.update');
-DROP TRIGGER IF EXISTS saas_guard_payment_method_v1 ON public.saas_payment_methods;
 CREATE TRIGGER saas_guard_payment_method_v1
   BEFORE INSERT OR UPDATE OR DELETE ON public.saas_payment_methods FOR EACH ROW
   EXECUTE FUNCTION public.saas_guard_operation_row_v1('billing.payment_method.update');
-DROP TRIGGER IF EXISTS saas_guard_payment_report_v1 ON public.saas_payments;
 CREATE TRIGGER saas_guard_payment_report_v1
   BEFORE INSERT OR UPDATE ON public.saas_payments FOR EACH ROW
   EXECUTE FUNCTION public.saas_guard_operation_row_v1('billing.invoice.report_payment');
 
--- A single row trigger function handles the common meter/guard contract. The task trigger uses a
--- dedicated function because PostgreSQL WHEN clauses cannot inspect OLD on INSERT and UPDATE alike.
-DROP TRIGGER IF EXISTS saas_guard_scan_events_ingested_v1 ON public.scan_events;
+-- Both trigger phases use the same event timestamp. now() is transaction
+-- stable when a source has no completion time. Only an accepted row is billed,
+-- including when an INSERT ... ON CONFLICT skips a candidate row.
+CREATE FUNCTION public.saas_meter_operation_row_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+DECLARE
+  v_operation TEXT := TG_ARGV[0];
+  v_time TIMESTAMPTZ;
+  v_actor UUID;
+BEGIN
+  IF v_operation = 'routes.optimized' THEN
+    IF NEW.status IS DISTINCT FROM 'solved' OR (TG_OP = 'UPDATE' AND OLD.status = 'solved') THEN
+      RETURN NEW;
+    END IF;
+    v_time := COALESCE(NEW.solved_at, now());
+    v_actor := NEW.requested_by_user_id;
+  ELSIF v_operation = 'tasks.completed' THEN
+    IF NEW.status IS DISTINCT FROM 'completed' OR (TG_OP = 'UPDATE' AND OLD.status = 'completed') THEN
+      RETURN NEW;
+    END IF;
+    v_time := COALESCE(NEW.completed_at, now());
+    v_actor := NEW.assigned_to;
+  ELSE
+    v_time := COALESCE(NEW.created_at, now());
+  END IF;
+
+  IF TG_WHEN = 'BEFORE' THEN
+    PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, v_operation, 1, v_time);
+  ELSE
+    PERFORM public.record_usage_event_v1(jsonb_build_object(
+      'organization_id', NEW.organization_id, 'metric_key', v_operation, 'quantity', 1, 'unit', 'count',
+      'subject_type', TG_TABLE_NAME, 'subject_id', NEW.id, 'actor_user_id', v_actor,
+      'idempotency_key', format('billing:%s:%s', v_operation, NEW.id), 'occurred_at', v_time,
+      'metadata', jsonb_build_object('source_table', TG_TABLE_NAME, 'source_trigger', TG_NAME)
+    ));
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+
 CREATE TRIGGER saas_guard_scan_events_ingested_v1
   BEFORE INSERT ON public.scan_events FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('scan_events.ingested');
-DROP TRIGGER IF EXISTS saas_guard_location_pings_ingested_v1 ON public.location_pings;
+CREATE TRIGGER saas_meter_scan_events_ingested_v1
+  AFTER INSERT ON public.scan_events FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('scan_events.ingested');
+
 CREATE TRIGGER saas_guard_location_pings_ingested_v1
   BEFORE INSERT ON public.location_pings FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('location_pings.ingested');
-DROP TRIGGER IF EXISTS saas_guard_artifact_stored_v1 ON public.artifacts;
+CREATE TRIGGER saas_meter_location_pings_ingested_v1
+  AFTER INSERT ON public.location_pings FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('location_pings.ingested');
+
 CREATE TRIGGER saas_guard_artifact_stored_v1
   BEFORE INSERT ON public.artifacts FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('pod.artifacts.stored');
-DROP TRIGGER IF EXISTS saas_guard_api_request_v1 ON public.api_gateway_requests;
+CREATE TRIGGER saas_meter_artifact_stored_v1
+  AFTER INSERT ON public.artifacts FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('pod.artifacts.stored');
+
 CREATE TRIGGER saas_guard_api_request_v1
   BEFORE INSERT ON public.api_gateway_requests FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('api.requests');
+CREATE TRIGGER saas_meter_api_request_v1
+  AFTER INSERT ON public.api_gateway_requests FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('api.requests');
 
--- Task completion and route optimization are state transitions, so meter after the transition while
--- retaining a fail-closed BEFORE guard.
-CREATE OR REPLACE FUNCTION public.saas_guard_task_completed_before_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-BEGIN
-  IF NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed' THEN
-    PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, 'tasks.completed', 1);
-  END IF;
-  RETURN NEW;
-END;
-$function$;
-CREATE OR REPLACE FUNCTION public.saas_meter_task_completed_after_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-BEGIN
-  IF NEW.status = 'completed' AND OLD.status IS DISTINCT FROM 'completed' THEN
-    PERFORM public.record_usage_event_v1(jsonb_build_object(
-      'organization_id', NEW.organization_id, 'metric_key', 'tasks.completed', 'quantity', 1, 'unit', 'count',
-      'subject_type', 'tasks', 'subject_id', NEW.id, 'actor_user_id', NEW.assigned_to,
-      'idempotency_key', format('billing:tasks.completed:%s', NEW.id), 'occurred_at', COALESCE(NEW.completed_at, now()),
-      'metadata', jsonb_build_object('source_table', 'tasks', 'source_trigger', TG_NAME)
-    ));
-  END IF;
-  RETURN NEW;
-END;
-$function$;
-DROP TRIGGER IF EXISTS saas_guard_task_completed_before_v1 ON public.tasks;
-CREATE TRIGGER saas_guard_task_completed_before_v1
-  BEFORE UPDATE OF status ON public.tasks FOR EACH ROW EXECUTE FUNCTION public.saas_guard_task_completed_before_v1();
-DROP TRIGGER IF EXISTS saas_meter_task_completed_after_v1 ON public.tasks;
-CREATE TRIGGER saas_meter_task_completed_after_v1
-  AFTER UPDATE OF status ON public.tasks FOR EACH ROW EXECUTE FUNCTION public.saas_meter_task_completed_after_v1();
+CREATE TRIGGER saas_guard_task_completed_v1
+  BEFORE INSERT OR UPDATE OF status ON public.tasks FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('tasks.completed');
+CREATE TRIGGER saas_meter_task_completed_v1
+  AFTER INSERT OR UPDATE OF status ON public.tasks FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('tasks.completed');
 
-CREATE OR REPLACE FUNCTION public.saas_guard_route_optimized_before_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-BEGIN
-  IF NEW.status = 'solved' AND OLD.status IS DISTINCT FROM 'solved' THEN
-    PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, 'routes.optimized', 1);
-  END IF;
-  RETURN NEW;
-END;
-$function$;
-CREATE OR REPLACE FUNCTION public.saas_guard_route_optimized_insert_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-BEGIN
-  IF NEW.status = 'solved' THEN
-    PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, 'routes.optimized', 1);
-  END IF;
-  RETURN NEW;
-END;
-$function$;
-CREATE OR REPLACE FUNCTION public.saas_meter_route_optimized_after_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-BEGIN
-  IF NEW.status = 'solved' AND OLD.status IS DISTINCT FROM 'solved' THEN
-    PERFORM public.record_usage_event_v1(jsonb_build_object(
-      'organization_id', NEW.organization_id, 'metric_key', 'routes.optimized', 'quantity', 1, 'unit', 'count',
-      'subject_type', 'route_plans', 'subject_id', NEW.id, 'actor_user_id', NEW.requested_by_user_id,
-      'idempotency_key', format('billing:routes.optimized:%s', NEW.id), 'occurred_at', COALESCE(NEW.solved_at, now()),
-      'metadata', jsonb_build_object('source_table', 'route_plans', 'source_trigger', TG_NAME)
-    ));
-  END IF;
-  RETURN NEW;
-END;
-$function$;
-DROP TRIGGER IF EXISTS saas_guard_route_optimized_before_v1 ON public.route_plans;
-CREATE TRIGGER saas_guard_route_optimized_before_v1
-  BEFORE UPDATE OF status ON public.route_plans FOR EACH ROW EXECUTE FUNCTION public.saas_guard_route_optimized_before_v1();
-DROP TRIGGER IF EXISTS saas_guard_route_optimized_insert_v1 ON public.route_plans;
-CREATE TRIGGER saas_guard_route_optimized_insert_v1
-  BEFORE INSERT ON public.route_plans FOR EACH ROW EXECUTE FUNCTION public.saas_guard_route_optimized_insert_v1();
-DROP TRIGGER IF EXISTS saas_meter_route_optimized_after_v1 ON public.route_plans;
-CREATE TRIGGER saas_meter_route_optimized_after_v1
-  AFTER UPDATE OF status ON public.route_plans FOR EACH ROW EXECUTE FUNCTION public.saas_meter_route_optimized_after_v1();
-DROP TRIGGER IF EXISTS saas_meter_route_optimized_insert_v1 ON public.route_plans;
-CREATE TRIGGER saas_meter_route_optimized_insert_v1
-  AFTER INSERT ON public.route_plans FOR EACH ROW WHEN (NEW.status = 'solved')
+CREATE TRIGGER saas_guard_route_optimized_v1
+  BEFORE INSERT OR UPDATE OF status ON public.route_plans FOR EACH ROW
+  EXECUTE FUNCTION public.saas_meter_operation_row_v1('routes.optimized');
+CREATE TRIGGER saas_meter_route_optimized_v1
+  AFTER INSERT OR UPDATE OF status ON public.route_plans FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('routes.optimized');
 
+REVOKE ALL ON FUNCTION public.saas_operation_entitlement_v1(UUID, TEXT, NUMERIC, TEXT, TIMESTAMPTZ)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.saas_require_operation_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.assert_saas_operation_entitlement_v1(UUID, TEXT, NUMERIC, TIMESTAMPTZ)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.record_usage_event_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_operation_entitlement_v1(UUID, TEXT, NUMERIC) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.assert_saas_operation_entitlement_v1(UUID, TEXT, NUMERIC) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_meter_operation_row_v1() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_guard_operation_row_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.saas_guard_task_completed_before_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.saas_meter_task_completed_after_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.saas_guard_route_optimized_before_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.saas_guard_route_optimized_insert_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.saas_meter_route_optimized_after_v1() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION api.check_my_operation_entitlement_v1(TEXT, NUMERIC) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.saas_operation_entitlement_v1(UUID, TEXT, NUMERIC) TO service_role;
 GRANT EXECUTE ON FUNCTION public.assert_saas_operation_entitlement_v1(UUID, TEXT, NUMERIC) TO service_role;
