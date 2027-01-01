@@ -16,8 +16,7 @@ CREATE TABLE public.system_work_charges (
   charged_at timestamptz NOT NULL,
   PRIMARY KEY (organization_id, queue_key, position)
 );
--- Updating a unique head also fences an older REPEATABLE READ snapshot:
--- a stale claimant must abort instead of appending beside a newer head.
+-- Each queue and tenant has a single cumulative head.
 CREATE UNIQUE INDEX system_work_charges_head_idx
   ON public.system_work_charges (organization_id, queue_key) WHERE latest;
 CREATE INDEX system_work_charges_time_idx
@@ -28,13 +27,17 @@ GRANT ALL ON public.system_work_charges TO postgres;
 CREATE POLICY system_work_charges_private ON public.system_work_charges
   FOR ALL TO service_role USING (false) WITH CHECK (false);
 
--- Callers take this lock before reading fresh lease counts in a separate
--- statement. Never wait for another tenant's first uncommitted debit.
+-- Count leases and resolve policy in new statements after taking this lock.
+-- A transaction snapshot can miss a policy activated before lock acquisition,
+-- and prepaid handoffs have no debit to detect the conflict. PostgreSQL gives
+-- READ UNCOMMITTED the same statement snapshots as READ COMMITTED.
 CREATE FUNCTION public.system_work_try_lock_v1(p_queue_key text, p_organization_id uuid)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER
 SET search_path TO pg_catalog, pg_temp AS $function$
-  SELECT p_organization_id IS NOT NULL AND COALESCE(btrim(p_queue_key), '') <> ''
-     AND pg_try_advisory_xact_lock(hashtextextended('system_work:' || p_queue_key || ':' || p_organization_id, 0));
+  SELECT CASE WHEN current_setting('transaction_isolation') IN ('read committed', 'read uncommitted')
+                   AND p_organization_id IS NOT NULL AND COALESCE(btrim(p_queue_key), '') <> ''
+    THEN pg_try_advisory_xact_lock(hashtextextended('system_work:' || p_queue_key || ':' || p_organization_id, 0))
+    ELSE false END;
 $function$;
 
 -- NULL means no SYS policy. Zero means exhausted, invalid or contended.
