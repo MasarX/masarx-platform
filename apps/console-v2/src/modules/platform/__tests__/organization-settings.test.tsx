@@ -37,7 +37,7 @@ beforeEach(() => {
   READ.mockReset();
   APPLY.mockReset().mockResolvedValue({ ok: true } as never);
   RESET.mockReset().mockResolvedValue(undefined);
-  LIST.mockReset();
+  LIST.mockReset().mockResolvedValue({ rows: [], total: 0 });
 });
 
 describe('OrganizationSettingsModule', () => {
@@ -97,15 +97,15 @@ describe('OrganizationSettingsModule', () => {
     open('sign_in');
     expect(await screen.findByText('Verified domains')).toBeInTheDocument();
     expect(screen.getByText('Enterprise SSO connections')).toBeInTheDocument();
-    expect(screen.getByText('No verified domains yet.')).toBeInTheDocument();
-    expect(screen.getByText('No Enterprise SSO connections yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No verified domains yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No Enterprise SSO connections yet.')).toBeInTheDocument();
     expect(LIST).toHaveBeenCalledWith(
       'verified_domains',
-      expect.objectContaining({ filter: expect.any(Object) }),
+      expect.objectContaining({ filter: { organization_id: expect.any(String) } }),
     );
     expect(LIST).toHaveBeenCalledWith(
       'enterprise_identity_connections',
-      expect.objectContaining({ filter: expect.any(Object) }),
+      expect.objectContaining({ filter: { organization_id: expect.any(String) } }),
     );
   });
 
@@ -143,5 +143,33 @@ describe('OrganizationSettingsModule', () => {
     open('sign_in', { locale: 'ar' });
     const text = await screen.findByText(ar.platformOrganizationSettings.anyDomain);
     expect(findUntranslated(text.closest('.page')!, [])).toEqual([]);
+  });
+
+  it('renders DNS, HTTPS and both provider protocols in Arabic sign-in settings', async () => {
+    READ.mockResolvedValue([]);
+    LIST.mockImplementation(async (key) => {
+      const rows =
+        key === 'verified_domains'
+          ? [
+              { domain: 'one.example', verification_method: 'dns_txt', status: 'verified' },
+              { domain: 'two.example', verification_method: 'http_well_known', status: 'pending' },
+            ]
+          : [
+              { display_name: 'One', protocol: 'saml_2_0', status: 'active', enabled: true },
+              { display_name: 'Two', protocol: 'oidc', status: 'draft', enabled: false },
+            ];
+      return { rows, total: rows.length };
+    });
+    open('sign_in', { locale: 'ar' });
+    const { methods, protocols, statuses } = ar.platformOrganizationSettings.identity;
+    for (const label of [
+      ...Object.values(methods),
+      ...Object.values(protocols),
+      statuses.verified,
+      statuses.draft,
+    ]) {
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    }
+    expect(document.documentElement.dir).toBe('rtl');
   });
 });
