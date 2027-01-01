@@ -2,6 +2,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { createEdgeDbJwt } = require('../../../scripts/ops/workspace/edge-db-jwt');
 
 const base = 'https://isolated.example.test';
+const artifactLimit = 8 * 1024 * 1024;
 const caller = (role = 'edge_api_caller_role', ttlSec = 600) =>
   createEdgeDbJwt({ secret: randomBytes(32), role, nowSec: 2_000_000_000, ttlSec });
 const jwt = caller();
@@ -155,7 +156,9 @@ test.each([
     code: '22023', message: 'export_cursor_ambiguous',
   }, { status: 400 })],
   ['inactive policy', () => new Response('private detail', { status: 400 })],
-  ['oversized response', () => new Response('', { headers: { 'content-length': 9 * 1024 * 1024 } })],
+  ['oversized declared wire length', () => Response.json({
+    page: JSON.stringify({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [] }), next: null,
+  }, { headers: { 'content-length': 2 * artifactLimit + 2048 } })],
   ['missing v2 reader', () => new Response('', { status: 404 })],
   ['legacy UUID envelope', () => Response.json({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [], next: null })],
   ['internal page metadata', () => readPage({
@@ -411,5 +414,56 @@ test('a client cursor must identify the last redacted row, even when the UUID ma
     }),
   });
   expect((await handler(request(jwt))).status).toBe(502);
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('fail')]);
+});
+
+test.each([0, 1])('counts the artifact framing and escaped pages at 8 MiB plus %i bytes', async extra => {
+  const tenant_id = job.tenant_ids[0];
+  const first = JSON.stringify({ dataset: 'clients', tenant_id, rows: [] });
+  const prefix = '{"pages":[' + first + ',';
+  const suffix = ']}';
+  const makePage = value => JSON.stringify({
+    dataset: 'users', tenant_id, rows: [{ id: tenant_id, organization_id: tenant_id, value }],
+  });
+  const available = artifactLimit + extra - Buffer.byteLength(prefix + makePage('') + suffix);
+  // Each quote occupies two bytes in the artifact and four in the envelope.
+  const page = makePage('"'.repeat(Math.floor(available / 2)) + 'x'.repeat(available % 2));
+  const wire = JSON.stringify({ page, next: null });
+  expect(Buffer.byteLength(wire)).toBeGreaterThan(artifactLimit);
+  expect(Buffer.byteLength(prefix + page + suffix)).toBe(artifactLimit + extra);
+  const { handler, paths, calls } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: ['clients', 'users'] } }),
+    [rpc('read_page')]: ({ body }) => JSON.parse(body).p_dataset === 'clients'
+      ? Response.json({ page: first, next: null }) : new Response(wire),
+  });
+  const response = await handler(request(jwt));
+  const reads = [rpc('dispatch'), rpc('read_page'), rpc('read_page')];
+  if (extra) {
+    expect(response.status).toBe(502);
+    expect(paths).toEqual([...reads, rpc('fail')]);
+  } else {
+    expect(response.status).toBe(204);
+    const upload = bucket + '/' + key(job.id);
+    expect(paths).toEqual([...reads, rpc('reserve'), upload, rpc('publish')]);
+    const bytes = Buffer.from(await calls(upload)[0].body.arrayBuffer());
+    expect(bytes.equals(Buffer.from(prefix + page + suffix))).toBe(true);
+  }
+});
+
+test('cancels excessive wire bytes without Content-Length before parsing a valid small page', async () => {
+  const cancel = jest.fn();
+  const page = JSON.stringify({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [] });
+  const chunks = [Buffer.from(JSON.stringify({ page, next: null })), Buffer.alloc(2 * artifactLimit + 2048, 32)];
+  const reply = new Response(new ReadableStream({
+    pull(controller) {
+      if (chunks.length) controller.enqueue(chunks.shift());
+      else controller.close();
+    },
+    cancel,
+  }, { highWaterMark: 0 }));
+  expect(reply.headers.has('content-length')).toBe(false);
+  const { handler, paths } = setup({ [rpc('read_page')]: () => reply });
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(cancel).toHaveBeenCalledTimes(1);
   expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('fail')]);
 });

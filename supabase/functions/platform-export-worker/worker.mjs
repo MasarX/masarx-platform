@@ -6,6 +6,10 @@ import {
 
 const BUCKET = "platform-exports";
 const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_CURSOR_BYTES = 512;
+// PostgreSQL JSON text already escapes control characters. Wrapping a page or
+// cursor as a JSON string can at most double it, plus the envelope's keys and punctuation.
+const MAX_ENVELOPE_OVERHEAD = 2 * MAX_CURSOR_BYTES + 32;
 const MAX_PAGES = 1000;
 const PAGE_SIZE = 200;
 const encoder = new TextEncoder();
@@ -106,7 +110,7 @@ function keyParts(row, tenant, dataset) {
 }
 
 function cursorParts(text, tenant, dataset) {
-  if (typeof text !== "string" || text.length > 512) throw new Error("export_cursor_invalid");
+  if (typeof text !== "string" || encoder.encode(text).length > MAX_CURSOR_BYTES) throw new Error("export_cursor_invalid");
   const key = uuid(text) ? { id: text } : JSON.parse(text);
   const parts = keyParts(key, tenant, dataset);
   if (Object.keys(key).length !== parts.length || (parts.length === 1 && key.id !== text)) {
@@ -164,7 +168,7 @@ async function collect(job, api, signal) {
         }
         const text = await api.rpc("read_page", {
           p_job_id: job.id, p_organization_id: tenant, p_dataset: dataset, p_after: after, p_limit: PAGE_SIZE,
-        }, signal, Math.min(MAX_BYTES, remaining * 2 + 1024));
+        }, signal, remaining * 2 + MAX_ENVELOPE_OVERHEAD);
         const envelope = JSON.parse(text);
         count += validatePage(envelope, tenant, dataset, after);
         const bytes = encoder.encode(envelope.page);
