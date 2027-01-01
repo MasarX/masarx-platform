@@ -137,6 +137,26 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.retention_record_key_v1(REGCLASS, JSONB) FROM PUBLIC, anon, authenticated;
 
+-- Skipping a locked or held audit row would leave a gap in the chain.
+-- Reserve the rule and the audit relation family even if policy metadata changes.
+CREATE OR REPLACE FUNCTION public.assert_retention_batch_target_v1(
+  p_rule_key TEXT, p_relation_name TEXT, p_config JSONB
+)
+RETURNS VOID LANGUAGE plpgsql
+SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF p_rule_key = 'audit_metadata' OR p_relation_name = 'public.audit_table_changes'
+     OR starts_with(p_relation_name, 'public.audit_table_changes_') THEN
+    RAISE EXCEPTION 'Audit retention requires prefix-only purge' USING ERRCODE = '22023';
+  END IF;
+  IF p_config @> '{"catalog_only":true}' THEN
+    RAISE EXCEPTION 'Catalog-only rule lacks an erasure contract: %', p_rule_key USING ERRCODE = '22023';
+  END IF;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.assert_retention_batch_target_v1(TEXT, TEXT, JSONB) FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.validate_retention_policy_rule_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -152,13 +172,11 @@ BEGIN
      OR NEW.state_column IS NOT NULL AND NEW.state_column !~ '^[a-z][a-z0-9_]{0,62}$' THEN
     RAISE EXCEPTION 'retention rule identifiers are invalid' USING ERRCODE = '22023';
   END IF;
-  IF NEW.enabled AND NEW.config @> '{"catalog_only":true}' THEN
-    RAISE EXCEPTION 'Catalog-only rule lacks an erasure contract: %', NEW.rule_key USING ERRCODE = '22023';
-  END IF;
   IF NEW.relation_name = 'public.bank_accounts' AND NOT NEW.config @> '{"preserve_reconciled":true}' THEN
     RAISE EXCEPTION 'Bank retention must preserve reconciliation records' USING ERRCODE = '22023';
   END IF;
   IF NEW.enabled THEN
+    PERFORM public.assert_retention_batch_target_v1(NEW.rule_key, NEW.relation_name, NEW.config);
     v_rel := to_regclass(NEW.relation_name);
     IF NOT EXISTS (
       SELECT 1 FROM pg_class c
@@ -295,6 +313,7 @@ BEGIN
   IF v_table IS NULL THEN
     RAISE EXCEPTION 'enabled retention relation disappeared: %', r.relation_name USING ERRCODE = 'XX001';
   END IF;
+  PERFORM public.assert_retention_batch_target_v1(r.rule_key, format('public.%I', v_table), r.config);
 
   -- Serialize with new holds and releases. Other batches can still skip locked rows.
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
@@ -399,7 +418,6 @@ FROM (VALUES
   ('support_feedback','support_feedback','public.feedback_events','submitted_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
   ('marketplace_disputes','marketplace','public.marketplace_disputes','resolved_at',365,'status',ARRAY['resolved','rejected'],'{}'::jsonb),
   ('message_templates','communications','public.message_templates','archived_at',365,'archived',ARRAY['true'],'{}'::jsonb),
-  ('audit_metadata','audit_metadata','public.audit_table_changes','created_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
   ('settings_metadata','audit_metadata','public.settings_resolution_log','resolved_at',90,NULL::text,ARRAY[]::text[],'{}'::jsonb),
   ('communications','communications','public.comms_attempts','timestamp',90,'status',ARRAY['delivered','failed','cancelled'],'{}'::jsonb)
 ) AS x(rule_key,category,relation_name,timestamp_column,retention_days,state_column,state_values,config)
@@ -414,6 +432,7 @@ VALUES
   ('shipment_records','shipments','public.shipments','created_at',365,FALSE,'{"catalog_only":true,"reason":"requires terminal shipment lifecycle and artifact ownership"}'),
   ('driver_emergency_contacts','driver_contacts','public.driver_profiles','updated_at',7,FALSE,'{"catalog_only":true,"reason":"requires metadata projection redaction"}'),
   ('driver_operations','driver_operations','public.driver_compliance_events','created_at',365,FALSE,'{"catalog_only":true,"reason":"uses partition policy and operational closure"}'),
+  ('audit_metadata','audit_metadata','public.audit_table_changes','created_at',90,FALSE,'{"catalog_only":true,"reason":"requires prefix-only audit purge"}'),
   ('sign_in_audit','sign_in_audit','public.audit_events','created_at',90,FALSE,'{"catalog_only":true,"reason":"provider and FK-protected audit path"}'),
   ('automation_qa','automation_qa','public.qa_runs','created_at',90,FALSE,'{"catalog_only":true,"reason":"external evidence custody must be resolved"}')
 ON CONFLICT (rule_key) DO UPDATE SET category = EXCLUDED.category,

@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL timezone TO 'UTC';
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(51);
+SELECT plan(58);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
@@ -32,12 +32,12 @@ SELECT ok((SELECT count(*) = 3 AND bool_and(p.prosecdef
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
     AND p.proname IN ('run_retention_enforcement_v1','retention_delete_batch_v1','cleanup_expired_address_code_registry_v1')),
   'all three definers are service-only');
-SELECT ok((SELECT count(*) = 5 AND bool_and(
+SELECT ok((SELECT count(*) = 6 AND bool_and(
   NOT has_function_privilege('anon', p.oid, 'EXECUTE')
   AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
     AND p.proname IN ('retention_is_shared_v1','retention_is_held_v1','retention_record_key_v1',
-                      'validate_retention_policy_rule_v1','guard_retention_closure_v1')),
+                      'validate_retention_policy_rule_v1','guard_retention_closure_v1','assert_retention_batch_target_v1')),
   'client roles cannot execute helper or trigger functions');
 SELECT ok(
   (SELECT count(*) FROM public.retention_policy_rules WHERE rule_key IN (
@@ -72,6 +72,38 @@ SELECT throws_ok(
 SELECT throws_ok(
   $$UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'shipment_records'$$,
   '22023', 'Catalog-only rule lacks an erasure contract: shipment_records', 'a toggle cannot enable unowned erasure');
+
+SELECT ok((SELECT NOT enabled AND config @> '{"catalog_only":true}' FROM public.retention_policy_rules
+  WHERE rule_key = 'audit_metadata' AND relation_name = 'public.audit_table_changes'),
+  'audit retention is catalog-only');
+SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, now()), 0,
+  'the generic worker skips the catalogued audit policy');
+SELECT throws_ok(
+  $$UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'audit_metadata'$$,
+  '22023', 'Audit retention requires prefix-only purge', 'the audit policy cannot be enabled');
+SELECT throws_ok(
+  $$UPDATE public.retention_policy_rules SET enabled = TRUE, config = '{}',
+    relation_name = 'public.marketing_demo_requests' WHERE rule_key = 'audit_metadata'$$,
+  '22023', 'Audit retention requires prefix-only purge', 'the audit rule key cannot be repurposed');
+SELECT throws_ok(
+  $$INSERT INTO public.retention_policy_rules(rule_key, category, relation_name, timestamp_column, retention_days, enabled)
+    VALUES ('alias_rule', 'synthetic', 'public.audit_table_changes', 'created_at', 90, TRUE)$$,
+  '22023', 'Audit retention requires prefix-only purge', 'a different rule and category cannot target the audit table');
+SELECT throws_ok(
+  $$UPDATE public.retention_policy_rules SET enabled = TRUE, relation_name = 'public.audit_table_changes_p0',
+    timestamp_column = 'created_at' WHERE rule_key = 'demo_requests'$$,
+  '22023', 'Audit retention requires prefix-only purge', 'a policy cannot target an audit partition');
+
+-- Simulate a stale policy restored without write-time validation. The worker
+-- checks the resolved table even if the stored name uses quoted identifiers.
+ALTER TABLE public.retention_policy_rules DISABLE TRIGGER retention_policy_rules_validate;
+INSERT INTO public.retention_policy_rules(rule_key, category, relation_name, timestamp_column, retention_days, enabled)
+  VALUES ('stale_alias', 'synthetic', 'public."audit_table_changes"', 'created_at', 90, TRUE);
+ALTER TABLE public.retention_policy_rules ENABLE TRIGGER retention_policy_rules_validate;
+SELECT throws_ok($$SELECT public.retention_delete_batch_v1('stale_alias', 10, '-infinity')$$,
+  '22023', 'Audit retention requires prefix-only purge', 'execution independently rejects a restored audit alias');
+DELETE FROM public.retention_policy_rules WHERE rule_key = 'stale_alias';
+
 CREATE TEMP TABLE retention_shared_parent (id UUID PRIMARY KEY);
 CREATE TEMP TABLE retention_shared_child (id UUID PRIMARY KEY, parent_id UUID REFERENCES retention_shared_parent(id));
 INSERT INTO retention_shared_parent VALUES (gen_random_uuid());
@@ -137,9 +169,15 @@ SELECT is(public.retention_delete_batch_v1('demo_requests', 5, '2000-12-17T12:01
 SELECT is(public.retention_delete_batch_v1('demo_requests', 5, '2000-12-17T12:01:00Z'), 0,
   'no new events on an empty retry');
 
--- Real composite keys, same UUID, tenant and leaf. Recreate an erased row
+-- Mirror the audit key and partition layout with synthetic rows. Recreate an erased row
 -- and erase it again alongside a second due timestamp in the same batch.
-CREATE TABLE public.audit_table_changes_retention_jan PARTITION OF public.audit_table_changes_p0
+CREATE TABLE public.retention_fixture (
+  id UUID, organization_id UUID, created_at TIMESTAMPTZ,
+  PRIMARY KEY (id, organization_id, created_at)
+) PARTITION BY HASH (organization_id);
+CREATE TABLE public.retention_fixture_p0 PARTITION OF public.retention_fixture
+  FOR VALUES WITH (MODULUS 1, REMAINDER 0) PARTITION BY RANGE (created_at);
+CREATE TABLE public.retention_fixture_jan PARTITION OF public.retention_fixture_p0
   FOR VALUES FROM ('2001-01-01') TO ('2001-02-01');
 CREATE TABLE public.settings_resolution_log_retention_jan PARTITION OF public.settings_resolution_log_p0
   FOR VALUES FROM ('2001-01-01') TO ('2001-02-01');
@@ -152,37 +190,39 @@ GRANT SELECT ON tenant_pair TO authenticated;
 INSERT INTO public.organizations(id, name, slug)
   SELECT held, 'Hold fixture', 'hold-' || held FROM tenant_pair
   UNION ALL SELECT due, 'Due fixture', 'due-' || due FROM tenant_pair;
-INSERT INTO public.audit_table_changes(id, organization_id, schema_name, table_name, op, created_at)
-  SELECT p.id, p.due, 'public', 'test', 'UPDATE', d.at_time
+INSERT INTO public.retention_fixture(id, organization_id, created_at)
+  SELECT p.id, p.due, d.at_time
   FROM tenant_pair p CROSS JOIN (VALUES ('2001-01-01Z'::timestamptz), ('2001-01-31Z'::timestamptz)) d(at_time)
-  UNION ALL SELECT id, held, 'public', 'test', 'UPDATE', '2001-01-01Z' FROM tenant_pair;
+  UNION ALL SELECT id, held, '2001-01-01Z' FROM tenant_pair;
 INSERT INTO public.retention_legal_holds(relation_name, record_id, organization_id, reason, starts_at)
-  SELECT 'public.audit_table_changes', id, held, 'tenant root hold', '2001-02-01Z' FROM tenant_pair
-  UNION ALL SELECT 'public.audit_table_changes_retention_jan', id, due, 'leaf hold', '2001-02-01Z' FROM tenant_pair;
-UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key IN ('audit_metadata','settings_metadata');
-SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, '2001-04-15Z'), 0,
+  SELECT 'public.retention_fixture', id, held, 'tenant root hold', '2001-02-01Z' FROM tenant_pair
+  UNION ALL SELECT 'public.retention_fixture_jan', id, due, 'leaf hold', '2001-02-01Z' FROM tenant_pair;
+INSERT INTO public.retention_policy_rules(rule_key, category, relation_name, timestamp_column, retention_days, enabled)
+  VALUES ('fixture_rows', 'synthetic', 'public.retention_fixture', 'created_at', 90, TRUE);
+UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'settings_metadata';
+SELECT is(public.retention_delete_batch_v1('fixture_rows', 10, '2001-04-15Z'), 0,
   'both root and physical partition holds protect the matching tenant');
-UPDATE public.retention_legal_holds SET released_at = '2001-04-14Z' WHERE relation_name = 'public.audit_table_changes_retention_jan';
+UPDATE public.retention_legal_holds SET released_at = '2001-04-14Z' WHERE relation_name = 'public.retention_fixture_jan';
 SET LOCAL timezone TO 'Asia/Riyadh';
-SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, '2001-04-15Z'), 1,
+SELECT is(public.retention_delete_batch_v1('fixture_rows', 10, '2001-04-15Z'), 1,
   'only one timestamp in the released tenant is due');
 SET LOCAL timezone TO 'UTC';
 SELECT ok(EXISTS (SELECT FROM public.retention_erasure_replay e JOIN tenant_pair p ON p.id = e.record_id
-  WHERE e.organization_id = p.due AND e.relation_name = 'public.audit_table_changes_retention_jan'
-    AND e.root_relation_name = 'public.audit_table_changes' AND e.record_key =
+  WHERE e.organization_id = p.due AND e.relation_name = 'public.retention_fixture_jan'
+    AND e.root_relation_name = 'public.retention_fixture' AND e.record_key =
       jsonb_build_object('id', p.id, 'organization_id', p.due, 'created_at', '2001-01-01Z'::timestamptz)),
-  'audit event stores the exact UTC key, tenant and physical partition');
-SELECT is((SELECT count(*) FROM public.audit_table_changes_retention_jan t
-  JOIN public.retention_erasure_replay e ON e.record_key = public.retention_record_key_v1('public.audit_table_changes', to_jsonb(t))),
+  'erasure event stores the exact UTC key, tenant and physical partition');
+SELECT is((SELECT count(*) FROM public.retention_fixture_jan t
+  JOIN public.retention_erasure_replay e ON e.record_key = public.retention_record_key_v1('public.retention_fixture', to_jsonb(t))),
   0::bigint, 'no erased key matches the fresh timestamp or held tenant');
-INSERT INTO public.audit_table_changes(id, organization_id, schema_name, table_name, op, created_at)
-  SELECT id, due, 'public', 'test', 'UPDATE', '2001-01-01Z' FROM tenant_pair;
-SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, '2001-05-15Z'), 2,
+INSERT INTO public.retention_fixture(id, organization_id, created_at)
+  SELECT id, due, '2001-01-01Z' FROM tenant_pair;
+SELECT is(public.retention_delete_batch_v1('fixture_rows', 10, '2001-05-15Z'), 2,
   'two due timestamps in one leaf do not conflict');
 SELECT ok((SELECT count(DISTINCT e.id) = 3 AND count(DISTINCT e.record_key) = 2
   FROM public.retention_erasure_replay e JOIN tenant_pair p ON p.id = e.record_id AND p.due = e.organization_id),
   'a later erasure of the identical key gets a new event ID');
-SELECT is((SELECT organization_id FROM public.audit_table_changes_retention_jan), (SELECT held FROM tenant_pair),
+SELECT is((SELECT organization_id FROM public.retention_fixture_jan), (SELECT held FROM tenant_pair),
   'the other organization remains held');
 
 INSERT INTO public.settings_resolution_log(id, organization_id, category, winning_scope_type, resolved_at)
