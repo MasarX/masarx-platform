@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
 type Json = Record<string, unknown>;
@@ -105,7 +106,7 @@ async function handleUser(request: Request, authn: { organizationId: string; tok
     const user = found.data;
     if (!user) return error(409, "SCIM user must be pre-provisioned before mapping", "uniqueness");
     return mutate(authn, key, digest, "user.create", null, {
-      user_id: user.id, email: user.email, full_name: text(body.displayName) || user.full_name || user.email,
+      user_id: user.id, full_name: text(body.displayName) || user.full_name || user.email,
       external_id: externalId, active: body.active !== false, reason: "user_provisioned",
     });
   }
@@ -117,23 +118,23 @@ async function handleUser(request: Request, authn: { organizationId: string; tok
   if (request.method !== "PUT" && request.method !== "PATCH") return error(405, "Only PUT, PATCH or DELETE is supported for a user");
   const patchActive = request.method === "PATCH" && Array.isArray(body.Operations)
     ? (body.Operations as Json[]).find((op) => text(op.path).toLowerCase() === "active")?.value : undefined;
-  const active = request.method === "PATCH" ? patchActive !== false : body.active !== false;
-  return mutate(authn, key, digest, "user.update", id, { active, display_name: text(body.displayName), reason: active ? "user_reactivated" : "user_deprovisioned" });
+  const active = request.method === "PATCH" ? patchActive : body.active;
+  if (active !== undefined && typeof active !== "boolean") return error(400, "active must be a boolean");
+  return mutate(authn, key, digest, "user.update", id, { active, display_name: text(body.displayName), reason: active === undefined ? "user_updated" : active ? "user_reactivated" : "user_deprovisioned" });
 }
 
 async function handleGroup(request: Request, authn: { organizationId: string; tokenId: string }, id: string | null) {
   const org = authn.organizationId;
   if (request.method === "GET") {
     const url = new URL(request.url); const start = parseStart(url); const count = parseCount(url);
-    let query = client.from("enterprise_scim_groups").select("id,external_id,display_name,active,created_at,updated_at,role:rbac_roles!inner(key)", { count: "exact" }).eq("organization_id", org).order("created_at", { ascending: true }).range(start - 1, start + count - 2);
-    if (id) query = query.eq("id", id); const { data, error: dbError } = await query; if (dbError) return error(500, "SCIM group lookup failed");
-    const resources: Json[] = [];
-    for (const row of (data ?? []) as Json[]) {
-      const members = await client.from("enterprise_scim_group_members").select("user:users!inner(id,email)").eq("organization_id", org).eq("group_id", row.id);
-      if (members.error) return error(500, "SCIM group member lookup failed");
-      resources.push(scimGroup({ ...row, role_key: (row.role as Json)?.key }, (members.data ?? []).map((m: Json) => m.user as Json)));
-    }
-    return id ? (resources[0] ? json(200, resources[0]) : error(404, "Group not found", "invalidPath")) : json(200, listResponse(resources, start, count ?? resources.length));
+    let query = client.from("enterprise_scim_groups").select("id,external_id,display_name,active,created_at,updated_at,role:rbac_roles!inner(key),members:enterprise_scim_group_members(user:users!inner(id,email))", { count: "exact" }).eq("organization_id", org).order("created_at", { ascending: true }).range(start - 1, start + count - 2);
+    if (id) query = query.eq("id", id);
+    const { data, error: dbError, count: totalCount } = await query;
+    if (dbError) return error(500, "SCIM group lookup failed");
+    const resources = (data ?? []).map((row: Json) => scimGroup(
+      { ...row, role_key: (row.role as Json)?.key }, (row.members as Json[]).map(member => member.user as Json),
+    ));
+    return id ? (resources[0] ? json(200, resources[0]) : error(404, "Group not found", "invalidPath")) : json(200, listResponse(resources, start, totalCount ?? resources.length));
   }
   const key = idempotency(request); if (!key) return error(400, "Idempotency-Key is required for SCIM mutations");
   const body = request.method === "DELETE" ? {} : await parseJson(request); if (!body) return error(400, "Request body must be a JSON object");
@@ -163,12 +164,10 @@ export async function handleRequest(request: Request): Promise<Response> {
     const raw = newBearerToken(); const digest = await sha256Hex(raw); const prefix = raw.slice(0, 13); const current = await sha256Hex(authn.raw);
     const rotated = await client.rpc("enterprise_scim_rotate_token_v1", { p_current_digest: current, p_next_digest: digest, p_next_prefix: prefix });
     if (rotated.error || !Array.isArray(rotated.data) || !rotated.data[0]) return error(401, "Token rotation failed", "invalidToken");
-    const audited = await client.from("enterprise_scim_audit").insert({ organization_id: authn.organizationId, token_id: authn.tokenId || null, operation: "token.rotate", resource_type: "Token", resource_id: text(rotated.data[0].token_id), request_digest: digest, metadata: { source: "scim", reason: "token_rotated" } });
-    if (audited.error) return error(500, "Token rotation audit failed");
     return json(201, { schemas: ["urn:masarx:scim:Token"], token: raw, tokenPrefix: prefix, expiresAt: null });
   }
   const match = /^(Users|Groups)(?:\/([^/]+))?$/.exec(path); if (!match) return error(404, "SCIM resource not found", "invalidPath");
   return match[1] === "Users" ? handleUser(request, authn, match[2] ?? null) : handleGroup(request, authn, match[2] ?? null);
 }
 
-Deno.serve(handleRequest);
+Deno.serve(withEdgeResponseContext(handleRequest));

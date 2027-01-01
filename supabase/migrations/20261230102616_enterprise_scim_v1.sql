@@ -16,22 +16,23 @@ CREATE TABLE public.enterprise_scim_tokens (
   last_used_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   revoked_at TIMESTAMPTZ,
-  UNIQUE (organization_id, token_digest),
+  UNIQUE (token_digest),
   UNIQUE (organization_id, token_prefix)
 );
-CREATE INDEX enterprise_scim_tokens_lookup_idx ON public.enterprise_scim_tokens (token_digest) WHERE active;
 CREATE UNIQUE INDEX IF NOT EXISTS rbac_roles_organization_id_id_key ON public.rbac_roles (organization_id, id);
 
+CREATE UNIQUE INDEX IF NOT EXISTS users_organization_id_id_key ON public.users (organization_id, id);
 CREATE TABLE public.enterprise_scim_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL,
   external_id TEXT NOT NULL CHECK (btrim(external_id) <> '' AND length(external_id) <= 255),
   active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (organization_id, external_id),
-  UNIQUE (organization_id, user_id)
+  UNIQUE (organization_id, user_id),
+  FOREIGN KEY (organization_id, user_id) REFERENCES public.users (organization_id, id) ON DELETE CASCADE
 );
 CREATE INDEX enterprise_scim_users_org_idx ON public.enterprise_scim_users (organization_id, updated_at DESC);
 
@@ -50,8 +51,6 @@ CREATE TABLE public.enterprise_scim_groups (
     REFERENCES public.rbac_roles (organization_id, id) ON DELETE RESTRICT
 );
 CREATE INDEX enterprise_scim_groups_org_idx ON public.enterprise_scim_groups (organization_id, updated_at DESC);
-
-CREATE UNIQUE INDEX IF NOT EXISTS users_organization_id_id_key ON public.users (organization_id, id);
 
 CREATE TABLE public.enterprise_scim_group_members (
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
@@ -103,12 +102,12 @@ CREATE POLICY enterprise_scim_group_members_service ON public.enterprise_scim_gr
 CREATE POLICY enterprise_scim_idempotency_service ON public.enterprise_scim_idempotency FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY enterprise_scim_audit_service ON public.enterprise_scim_audit FOR ALL TO service_role USING (true) WITH CHECK (true);
 
+-- Only projections are read directly. All writes (including rotation audit) use the definer RPCs.
 REVOKE ALL ON TABLE public.enterprise_scim_tokens, public.enterprise_scim_users, public.enterprise_scim_groups,
   public.enterprise_scim_group_members, public.enterprise_scim_idempotency, public.enterprise_scim_audit
-  FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.enterprise_scim_tokens, public.enterprise_scim_users,
-  public.enterprise_scim_groups, public.enterprise_scim_group_members, public.enterprise_scim_idempotency TO service_role;
-GRANT SELECT, INSERT ON TABLE public.enterprise_scim_audit TO service_role;
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.enterprise_scim_users, public.enterprise_scim_groups,
+  public.enterprise_scim_group_members TO service_role;
 
 CREATE OR REPLACE FUNCTION public.enterprise_scim_authenticate_token_v1(p_token_digest TEXT)
 RETURNS TABLE (organization_id UUID, token_id UUID)
@@ -165,6 +164,8 @@ BEGIN
   INSERT INTO public.enterprise_scim_tokens (organization_id, token_digest, token_prefix, label)
     VALUES (v_org, p_next_digest, p_next_prefix, 'Rotated SCIM token')
     RETURNING id INTO token_id;
+  INSERT INTO public.enterprise_scim_audit (organization_id, token_id, operation, resource_type, resource_id, request_digest, metadata)
+    VALUES (v_org, v_old, 'token.rotate', 'Token', token_id, p_next_digest, '{"source":"scim","reason":"token_rotated"}');
   organization_id := v_org;
   RETURN NEXT;
 END;

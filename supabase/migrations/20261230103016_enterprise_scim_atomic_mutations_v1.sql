@@ -27,7 +27,6 @@ DECLARE
   v_member_id UUID;
   v_assignment_id UUID;
   v_org_id UUID := p_organization_id;
-  v_email TEXT;
   v_full_name TEXT;
   v_external_id TEXT;
   v_display_name TEXT;
@@ -70,60 +69,29 @@ BEGIN
 
   v_reason := NULLIF(btrim(COALESCE(p_payload->>'reason', '')), '');
 
-  IF p_operation = 'user.create' THEN
-    v_user_id := NULLIF(p_payload->>'user_id', '')::uuid;
-    v_external_id := NULLIF(btrim(p_payload->>'external_id'), '');
-    v_active := COALESCE((p_payload->>'active')::boolean, TRUE);
-    IF v_user_id IS NULL THEN RAISE EXCEPTION 'SCIM user id is required' USING ERRCODE = '22023'; END IF;
-    SELECT u.email, u.full_name, u.organization_id INTO v_email, v_full_name, v_org_id
-      FROM public.users u WHERE u.id = v_user_id FOR UPDATE;
-    IF NOT FOUND THEN
-      v_email := lower(NULLIF(btrim(p_payload->>'email'), ''));
-      v_full_name := COALESCE(NULLIF(btrim(p_payload->>'full_name'), ''), v_email);
-      INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
-      VALUES (v_user_id, p_organization_id, v_email, v_full_name, 'scim_user', CASE WHEN v_active THEN 'active' ELSE 'suspended' END);
-      v_org_id := p_organization_id;
+  IF p_operation IN ('user.create', 'user.update', 'user.delete') THEN
+    IF p_operation = 'user.create' THEN
+      -- Mapping must never create an identity or attach a user from a different tenant.
+      v_user_id := NULLIF(p_payload->>'user_id', '')::uuid;
+      PERFORM 1 FROM public.users WHERE id = v_user_id AND organization_id = p_organization_id FOR UPDATE;
+      IF NOT FOUND THEN RAISE EXCEPTION 'SCIM user is outside the tenant' USING ERRCODE = '42501'; END IF;
+      v_active := COALESCE((p_payload->>'active')::boolean, TRUE);
+      v_full_name := NULLIF(btrim(p_payload->>'full_name'), '');
+      INSERT INTO public.enterprise_scim_users (organization_id, user_id, external_id, active)
+      VALUES (p_organization_id, v_user_id, btrim(p_payload->>'external_id'), v_active)
+      RETURNING id INTO v_scim_user_id;
+    ELSE
+      v_scim_user_id := p_resource_id;
+      UPDATE public.enterprise_scim_users
+         SET active = p_operation <> 'user.delete' AND COALESCE((p_payload->>'active')::boolean, active),
+             updated_at = now()
+       WHERE organization_id = p_organization_id AND id = v_scim_user_id
+       RETURNING user_id, active INTO v_user_id, v_active;
+      IF NOT FOUND THEN RAISE EXCEPTION 'SCIM user not found' USING ERRCODE = '22023'; END IF;
+      v_full_name := NULLIF(btrim(p_payload->>'display_name'), '');
     END IF;
-    IF v_org_id <> p_organization_id THEN
-      RAISE EXCEPTION 'SCIM user is outside the tenant' USING ERRCODE = '42501';
-    END IF;
-    INSERT INTO public.enterprise_scim_users (organization_id, user_id, external_id, active)
-    VALUES (p_organization_id, v_user_id, v_external_id, v_active);
-    SELECT id INTO v_scim_user_id FROM public.enterprise_scim_users
-     WHERE organization_id = p_organization_id AND user_id = v_user_id;
     UPDATE public.users SET status = CASE WHEN v_active THEN 'active' ELSE 'suspended' END,
-      full_name = COALESCE(NULLIF(btrim(p_payload->>'full_name'), ''), full_name)
-      WHERE id = v_user_id AND organization_id = p_organization_id;
-    IF NOT v_active THEN
-      UPDATE public.rbac_user_role_assignments
-         SET revoked_at = now(),
-             metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
-               'source', 'scim', 'reason', COALESCE(v_reason, 'user_deprovisioned'),
-               'idempotency_key', p_idempotency_key)
-       WHERE organization_id = p_organization_id AND user_id = v_user_id AND revoked_at IS NULL;
-    END IF;
-    SELECT jsonb_build_object(
-      'schemas', jsonb_build_array('urn:ietf:params:scim:schemas:core:2.0:User'),
-      'id', su.id, 'externalId', su.external_id, 'userName', u.email,
-      'displayName', u.full_name, 'active', su.active,
-      'emails', jsonb_build_array(jsonb_build_object('value', u.email, 'type', 'work', 'primary', true)),
-      'meta', jsonb_build_object('resourceType', 'User', 'created', su.created_at, 'lastModified', su.updated_at)
-    ) INTO v_body
-      FROM public.enterprise_scim_users su JOIN public.users u ON u.id = su.user_id
-     WHERE su.organization_id = p_organization_id AND su.user_id = v_user_id;
-    v_status := 201;
-
-  ELSIF p_operation IN ('user.update', 'user.delete') THEN
-    SELECT su.user_id, su.active INTO v_user_id, v_old_active
-      FROM public.enterprise_scim_users su
-     WHERE su.organization_id = p_organization_id AND su.id = p_resource_id
-     FOR UPDATE;
-    IF v_user_id IS NULL THEN RAISE EXCEPTION 'SCIM user not found' USING ERRCODE = '22023'; END IF;
-    v_active := CASE WHEN p_operation = 'user.delete' THEN FALSE ELSE COALESCE((p_payload->>'active')::boolean, v_old_active) END;
-    UPDATE public.enterprise_scim_users SET active = v_active, updated_at = now()
-     WHERE organization_id = p_organization_id AND id = p_resource_id;
-    UPDATE public.users SET status = CASE WHEN v_active THEN 'active' ELSE 'suspended' END,
-      full_name = COALESCE(NULLIF(btrim(p_payload->>'display_name'), ''), full_name)
+      full_name = COALESCE(v_full_name, full_name)
      WHERE organization_id = p_organization_id AND id = v_user_id;
     IF NOT v_active THEN
       UPDATE public.rbac_user_role_assignments
@@ -144,8 +112,8 @@ BEGIN
         'meta', jsonb_build_object('resourceType', 'User', 'created', su.created_at, 'lastModified', su.updated_at)
       ) INTO v_body
         FROM public.enterprise_scim_users su JOIN public.users u ON u.id = su.user_id
-       WHERE su.organization_id = p_organization_id AND su.id = p_resource_id;
-      v_status := 200;
+       WHERE su.organization_id = p_organization_id AND su.id = v_scim_user_id;
+      v_status := CASE WHEN p_operation = 'user.create' THEN 201 ELSE 200 END;
     END IF;
 
   ELSIF p_operation = 'group.create' THEN
@@ -229,7 +197,8 @@ BEGIN
         ) THEN
           UPDATE public.rbac_user_role_assignments SET revoked_at = now(),
             metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('source', 'scim', 'reason', 'group_deleted', 'idempotency_key', p_idempotency_key)
-           WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id AND revoked_at IS NULL;
+           WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id
+             AND revoked_at IS NULL AND metadata->>'source' = 'scim';
         END IF;
       END LOOP;
       v_status := 204; v_body := '{}'::jsonb;
@@ -250,7 +219,8 @@ BEGIN
                  WHERE id = v_member_id AND organization_id = p_organization_id
                  FOR UPDATE;
                 IF NOT EXISTS (SELECT 1 FROM public.enterprise_scim_group_members gm JOIN public.enterprise_scim_groups g ON g.organization_id = gm.organization_id AND g.id = gm.group_id WHERE gm.organization_id = p_organization_id AND gm.user_id = v_member_id AND g.active AND g.role_id = v_role_id AND g.id <> p_resource_id) THEN
-                  UPDATE public.rbac_user_role_assignments SET revoked_at = now(), metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('source', 'scim', 'reason', 'group_deactivated', 'idempotency_key', p_idempotency_key) WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id AND revoked_at IS NULL;
+                  UPDATE public.rbac_user_role_assignments SET revoked_at = now(), metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('source', 'scim', 'reason', 'group_deactivated', 'idempotency_key', p_idempotency_key) WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id
+                    AND revoked_at IS NULL AND metadata->>'source' = 'scim';
                 END IF;
               END LOOP;
             END IF;
@@ -279,8 +249,9 @@ BEGIN
               END IF;
             ELSIF v_op = 'remove' THEN
               DELETE FROM public.enterprise_scim_group_members WHERE organization_id = p_organization_id AND group_id = p_resource_id AND user_id = v_member_id;
-              IF NOT EXISTS (SELECT 1 FROM public.enterprise_scim_group_members gm JOIN public.enterprise_scim_groups g ON g.organization_id = gm.organization_id AND g.id = gm.group_id WHERE gm.organization_id = p_organization_id AND gm.user_id = v_member_id AND g.active AND g.role_id = v_role_id) THEN
-                UPDATE public.rbac_user_role_assignments SET revoked_at = now(), metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('source', 'scim', 'reason', 'group_member_removed', 'idempotency_key', p_idempotency_key) WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id AND revoked_at IS NULL;
+              IF FOUND AND NOT EXISTS (SELECT 1 FROM public.enterprise_scim_group_members gm JOIN public.enterprise_scim_groups g ON g.organization_id = gm.organization_id AND g.id = gm.group_id WHERE gm.organization_id = p_organization_id AND gm.user_id = v_member_id AND g.active AND g.role_id = v_role_id) THEN
+                UPDATE public.rbac_user_role_assignments SET revoked_at = now(), metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('source', 'scim', 'reason', 'group_member_removed', 'idempotency_key', p_idempotency_key) WHERE organization_id = p_organization_id AND user_id = v_member_id AND role_id = v_role_id
+                  AND revoked_at IS NULL AND metadata->>'source' = 'scim';
               END IF;
             END IF;
           END LOOP;
