@@ -138,17 +138,15 @@ END;
 $$;
 GRANT EXECUTE ON FUNCTION pg_temp.act_as(uuid) TO authenticated;
 
--- Both support contracts must exercise a real visit. Once the approval ledger
--- exists, a missing approval or revoke RPC must fail the test.
+-- Requires #3021. Keep the exact request and visit IDs local to each scenario.
 CREATE FUNCTION pg_temp.check_support(p_state text, p_staff_exit boolean)
 RETURNS SETOF text LANGUAGE plpgsql AS $$
 DECLARE
   f fixture%ROWTYPE;
   args jsonb;
   visit jsonb;
-  request_id uuid;
-  session_id uuid;
-  with_approval boolean := to_regclass('public.tenant_support_access_requests') IS NOT NULL;
+  v_request_id uuid;
+  v_session_id uuid;
   label text := p_state || CASE WHEN p_staff_exit THEN ' staff exit: ' ELSE ' tenant termination: ' END;
   operation text := 'INSERT INTO public.route_runs (organization_id) SELECT org FROM fixture';
 BEGIN
@@ -156,16 +154,13 @@ BEGIN
   PERFORM pg_temp.act_as(f.staff);
   args := jsonb_build_object('organization_id', f.org, 'minutes', 15, 'reason', 'Test visit',
     'allow_changes', true, 'ticket_reference', 'TEST-1', 'resource_scopes', jsonb_build_array('support.read', 'support.write'));
-  IF with_approval THEN
-    request_id := (api.support_access_request_v1(args)->>'request_id')::uuid;
-    PERFORM pg_temp.act_as(f.reviewer);
-    PERFORM api.support_access_approve_v1(request_id);
-    PERFORM pg_temp.act_as(f.staff);
-    visit := api.support_access_start_approved_v1(request_id);
-  ELSE
-    visit := api.support_access_start_v1(args);
-  END IF;
-  session_id := (visit #>> '{session,id}')::uuid;
+  v_request_id := (api.support_access_request_v1(args)->>'request_id')::uuid;
+  PERFORM pg_temp.act_as(f.reviewer);
+  RETURN NEXT is(api.support_access_approve_v1(v_request_id)->>'status', 'approved', label || 'independent approval');
+  PERFORM pg_temp.act_as(f.staff);
+  visit := api.support_access_start_approved_v1(v_request_id);
+  v_session_id := (visit #>> '{session,id}')::uuid;
+  RETURN NEXT is(visit->>'request_id', v_request_id::text, label || 'visit uses the approved request');
   RETURN NEXT is(visit #>> '{session,status}', 'active', label || 'session started');
   RETURN NEXT is(public.is_platform_user(), false, label || 'no platform bypass');
   RETURN NEXT is(api.ui_entitlement_summary_v1()->>'organization_id', f.org::text, label || 'default follows support');
@@ -187,27 +182,43 @@ BEGIN
   END IF;
 
   PERFORM pg_temp.act_as(f.driver_id);
-  RETURN NEXT throws_ok(format('SELECT api.support_access_end_v1(%L)', session_id),
+  RETURN NEXT throws_ok(format('SELECT api.support_access_end_v1(%L)', v_session_id),
     '42501', 'support_session_not_found', label || 'driver cannot end session');
   PERFORM pg_temp.act_as(f.outsider);
-  RETURN NEXT throws_ok(format('SELECT api.support_access_end_v1(%L)', session_id),
+  RETURN NEXT throws_ok(format('SELECT api.support_access_end_v1(%L)', v_session_id),
     '42501', 'support_session_not_found', label || 'unrelated admin cannot end session');
-  IF with_approval AND NOT p_staff_exit THEN
+  IF p_staff_exit THEN
+    PERFORM pg_temp.act_as(f.staff);
+    RETURN NEXT is(api.support_access_end_v1(v_session_id) #>> '{session,status}', 'ended', label || 'visit ended');
+  ELSE
     RETURN NEXT throws_ok(format('SELECT api.support_access_revoke_v1(%L)', f.org),
       '42501', 'support_access_revoke_denied', label || 'unrelated admin cannot revoke');
     PERFORM pg_temp.act_as(f.admin_id);
+    RETURN NEXT is(api.ui_tenant_support_alert_v1()->>'session_id', v_session_id::text, label || 'tenant sees this visit');
     PERFORM set_config('request.path', '/rpc/support_access_revoke_v1', true);
     RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', label || 'request guard permits revoke');
     RETURN NEXT is(api.support_access_revoke_v1(f.org)->>'sessions_ended', '1', label || 'admin revokes access');
     RETURN NEXT is(api.ui_tenant_support_alert_v1()->>'active', 'false', label || 'support alert cleared');
-  ELSE
-    PERFORM pg_temp.act_as(CASE WHEN p_staff_exit THEN f.staff ELSE f.admin_id END);
-    RETURN NEXT is(api.support_access_end_v1(session_id) #>> '{session,status}', 'ended', label || 'visit ended');
   END IF;
+  -- Only the test owner can read the private approval ledger.
+  RESET ROLE;
+  RETURN NEXT ok(EXISTS (
+    SELECT 1 FROM public.tenant_support_access_requests r
+    JOIN public.tenant_support_sessions s ON s.support_access_request_id = r.id AND s.organization_id = r.organization_id
+    WHERE r.id = v_request_id AND r.organization_id = f.org AND r.requested_by = f.staff
+      AND r.approved_by = f.reviewer AND r.approved_at IS NOT NULL
+      AND s.id = v_session_id AND s.staff_user_id = f.staff AND s.ended_at IS NOT NULL
+      AND CASE WHEN p_staff_exit THEN r.status = 'started' AND r.revoked_at IS NULL AND s.ended_by = f.staff
+               ELSE r.status = 'revoked' AND r.revoked_at IS NOT NULL AND s.ended_by = f.admin_id END
+  ), label || 'linked approval and session record the correct termination and actor');
   PERFORM pg_temp.act_as(f.staff);
   RETURN NEXT is(api.ui_entitlement_summary_v1()->>'organization_id', f.home::text, label || 'home restored');
   RETURN NEXT is(public.is_platform_user(), true, label || 'platform scope restored');
   PERFORM pg_temp.act_as(f.admin_id);
+  IF p_state IN ('past_due', 'hard_limit') THEN
+    RETURN NEXT throws_ok($sql$SELECT api.create_manual_task_v1('general_task','Test','after exit')$sql$,
+      '42501', 'tenant_entitlement_read_only', label || 'tenant admin still cannot create a task');
+  END IF;
 END;
 $$;
 GRANT EXECUTE ON FUNCTION pg_temp.check_support(text, boolean) TO authenticated;
