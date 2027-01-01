@@ -90,6 +90,28 @@ node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE"
 - `no fresh completed backup`: stop all production applies, check the provider's backup page and open a support case. `HTTP 401` or `403` is a token fault, not a missing backup.
 - Restoring overwrites live data and needs the owner's approval. Record the data-loss window first. [stg-backup-restore.sh](../../scripts/deploy/stg-backup-restore.sh) rehearses a restore in an isolated container for a staging release candidate; it cannot restore production.
 
+### Tenant erasure waiting on shared exports
+
+Inspect the associated export jobs through the database owner. Keep object keys, signed links, tenant lists and payloads out of logs. The export worker alone removes mixed files through Storage. A hold on any participating tenant blocks that deletion. Verify the hold was released by the responsible authority and let the next sweep retry. Never delete Storage metadata, remove a job or reassign its key to force progress.
+
+Keep the worker disabled. There is no production verifier for complete export removal. A CI image pin or a successful migration does not identify the serving backend. Before activation, verify the serving version and backend and demonstrate rollback on a backend error, safe retry and independent physical verification of all related bytes.
+
+`storage_deleted_at` records only the payload operation. HTTP 202 from the cleanup worker leaves erasure pending. The file backend may retain a version's `.json` companion and S3 may retain `.info` or older versions. Keep the job and all tenant associations. Escalate missing or conflicting evidence to the Storage operator. Never synthesize evidence from HTTP status, absent metadata, a signed link expiring or a manual override.
+
+Only the disposable CI fixture records paired direct observations in the restricted job journal. It checks the same backend instance, bucket, canonical key, object ID and physical version before and after cleanup, including companion absence. No service credential can supply these observations. A missing version or an unsupported backend blocks erasure.
+
+The guard accepts only [single-object DELETE](https://github.com/supabase/storage/blob/v1.70.3/src/http/routes/object/deleteObject.ts) with `storage.operation = storage.object.delete`. [Storage v1.70.3](https://github.com/supabase/storage/blob/v1.70.3/src/storage/object.ts#L140-L164) awaits the versioned backend delete inside the metadata transaction. A backend exception rolls back the receipt. Never substitute a bulk request. [S3 DeleteObjects](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html#API_DeleteObjects_Example_2) can report individual failures in an HTTP 200 response.
+
+When `upload_reserved_at` is set and `upload_object_id` is empty, leave erasure blocked. An HTTP timeout or a missing metadata row cannot prove that Storage stopped writing. Collect the following evidence in a restricted incident record before requesting reconciliation.
+
+1. Match the job ID, reservation time and worker invocation to the Storage request. Confirm the worker stopped, the job is terminal and every matching request finished or was aborted, including any retries.
+2. Have the Storage operator confirm the canonical private object is absent from both the API and backing store, including pending multipart uploads, uncommitted versions and queued writes. If bytes remain, preserve them until the full scope and all legal holds are verified.
+3. Record the operator, UTC timestamps and evidence references. If any evidence is missing, escalate and leave the reservation intact. There is no automatic timeout.
+4. Once the Storage operator has confirmed the upload never committed, the database owner can reconcile that single reservation in a reviewed transaction. Lock the job with `FOR UPDATE` and match both the job ID and original reservation timestamp. Require a failed or cancelled job, intact tenant scope, clearance from `tenant_storage_clear_v1` for every participant, a private bucket, no canonical object, and no object ID, version, artifact, backend observation, download authorization or deletion receipt. Roll back on any mismatch.
+5. In that transaction append an `upload_reconciled` job event with the original reservation timestamp and restricted incident reference. Clear only `upload_reserved_at` on the locked row. Require exactly one affected row, keep the terminal status and verify `platform_export_storage_pending_v1` is false before committing. Let the normal scheduler recheck erasure. Never fabricate a deletion receipt or retry the same key.
+
+If the bucket becomes public, treat it as an exposure incident and restore privacy immediately. Guarded terminal cleanup can continue during containment. Publishing, signing and finalizing affected erasures require a private bucket. After normal deletion, erasure also waits for the original signing deadline of each authorized download.
+
 ## Outbound relay and egress proxy
 
 The ingress Worker's cron calls `outbound-wake` every minute, which starts `api-caller`. In production, partner calls leave only through the guarded egress proxy.
