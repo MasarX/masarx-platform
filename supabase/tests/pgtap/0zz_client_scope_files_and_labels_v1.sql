@@ -9,7 +9,8 @@ CREATE FUNCTION pg_temp.act_as(p_user UUID) RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', p_user::text, TRUE);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', p_user)::text, TRUE);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', p_user,
+      'session_id', gen_random_uuid(), 'exp', floor(extract(epoch FROM now())) + 3600)::text, TRUE);
 END;
 $$;
 
@@ -218,6 +219,12 @@ BEGIN
     v_command := format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''fieldops-evidence'', %L, %L)', v_org || '/' || v_case.id || '/photo.jpg', v_case.id);
     IF v_case.evidence THEN
       RETURN NEXT lives_ok(v_command, v_case.label || ' uploads evidence');
+      RESET ROLE;
+      INSERT INTO request_guard.revoked_sessions (session_id, expires_at)
+        VALUES (current_setting('request.jwt.claims')::jsonb->>'session_id', now() + interval '1 day');
+      SET LOCAL ROLE authenticated;
+      RETURN NEXT throws_ok(replace(v_command, 'photo.jpg', 'second.jpg'), '42501', NULL,
+        v_case.label || ' cannot upload evidence with the same token after revocation');
     ELSE
       RETURN NEXT throws_ok(v_command, '42501', NULL, v_case.label || ' cannot upload evidence');
     END IF;

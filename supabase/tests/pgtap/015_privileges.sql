@@ -74,6 +74,12 @@ SELECT throws_ok(
 RESET ROLE;
 
 -- storage.objects restricted buckets
+DO $$
+BEGIN
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', gen_random_uuid(),
+    'session_id', gen_random_uuid(), 'exp', floor(extract(epoch FROM now())) + 3600)::text, true);
+END;
+$$;
 SET LOCAL ROLE authenticated;
 SELECT ok(
   NOT EXISTS (

@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(27);
+SELECT plan(28);
 
 SELECT has_function('public', 'revoke_all_sessions_v1', ARRAY['jsonb'], 'explicit revoke-all RPC exists');
 SELECT has_function('api', 'revoke_all_sessions_v1', ARRAY['jsonb'], 'api revoke-all wrapper exists');
@@ -43,6 +43,12 @@ SELECT ok(
   AND NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'api.ui_list_user_sessions_v1(uuid,integer,text)'::regprocedure),
   'cursor session-list checks privileges in the public definer through an invoker API wrapper'
 );
+
+SELECT is(has_function_privilege('ui_rpc_executor', 'request_guard.session_access_allowed_v1()', 'EXECUTE'),
+  EXISTS (SELECT FROM public.ui_rpc_executor_privilege_plan_v1()
+    WHERE object_kind = 'function' AND privilege = 'EXECUTE'
+      AND object_id = 'request_guard.session_access_allowed_v1()'::regprocedure),
+  'executor predicate access exactly matches the dependency plan');
 
 SELECT ok(EXISTS (
   SELECT FROM pg_policies p
