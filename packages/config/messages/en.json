@@ -440,7 +440,20 @@
       "unexpectedError": "Invitation options are temporarily unavailable. Try again later or contact your administrator.",
       "noOptions": "No invitation choices are available. Ask your tenant administrator to configure user types and roles, then return to users.",
       "noScopeOptions": "No clients or senders are available for this user type. Choose another user type or ask your tenant administrator to configure the required client or sender.",
-      "requestId": "Request: {id}"
+      "requestId": "Request: {id}",
+      "bulkInvite": "Check bulk invitations",
+      "backToInvite": "Back to individual invitation",
+      "bulkHint": "Choose a CSV file with up to {limit, number} rows ({size, number} MiB). This check does not send invitations or grant access.",
+      "bulkFile": "CSV file",
+      "bulkColumns": "CSV column names",
+      "bulkRequired": "Required for everyone",
+      "bulkScope": "Also required for clients and senders",
+      "bulkValidate": "Check file",
+      "bulkValidated": "{count, plural, one {# row passed validation} other {# rows passed validation}}. No invitations were sent.",
+      "bulkInvalid": "Check the file size, CSV columns and row limit, then choose the corrected file.",
+      "bulkInvalidRow": "Check data row {row, number} for invalid fields or a duplicate email, then choose the corrected file.",
+      "bulkDenied": "You need permission to invite users and assign every role in its selected scope. Check the roles and scopes or contact your administrator.",
+      "bulkFailed": "The check could not be completed. Try again or contact your administrator."
     },
     "organizationProfile": {
       "title": "Organization profile and branding",
