@@ -10,17 +10,19 @@ UPDATE public.partitioning_config
    SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{retention_policy}', '"retain"', true)
  WHERE table_name = 'audit_table_changes';
 
--- A partition can have a disabled clone even when both parent triggers are enabled.
+-- Row triggers clone onto partitions, but each partition needs its own BEFORE TRUNCATE guard.
 CREATE FUNCTION public.audit_raw_require_custody_v1() RETURNS VOID
 LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   IF current_setting('session_replication_role') = 'replica'
     OR EXISTS (SELECT FROM pg_partition_tree('public.audit_table_changes') p
     WHERE (SELECT count(*) FROM pg_trigger WHERE tgrelid = p.relid
-      AND tgenabled IN ('O', 'A') AND (tgname, tgfoid) IN (
-        ('audit_raw_hold_guard', 'public.audit_raw_hold_guard_v1()'::regprocedure),
-        ('audit_raw_replay', 'public.audit_raw_replay_v1()'::regprocedure))) <> 2) THEN
-    RAISE EXCEPTION 'Raw audit hold and replay triggers must be enabled' USING ERRCODE = '55000';
+      -- pg_trigger.h flags: ROW=1, BEFORE=2, DELETE=8, TRUNCATE=32.
+      AND tgenabled IN ('O', 'A') AND tgqual IS NULL AND (tgname, tgfoid, tgtype) IN (
+        ('audit_raw_hold_guard', 'public.audit_raw_hold_guard_v1()'::regprocedure, 11),
+        ('audit_raw_replay', 'public.audit_raw_replay_v1()'::regprocedure, 9),
+        ('audit_table_changes_guard_truncate', 'public.audit_raw_block_truncate_v1()'::regprocedure, 34))) <> 3) THEN
+    RAISE EXCEPTION 'Raw audit hold, replay and truncate triggers must be enabled' USING ERRCODE = '55000';
   END IF;
 END $$;
 REVOKE ALL ON FUNCTION public.audit_raw_require_custody_v1() FROM PUBLIC, anon, authenticated, service_role;
@@ -162,10 +164,8 @@ $$;
 REVOKE ALL ON FUNCTION public.purge_log_retention_v1(JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.purge_log_retention_v1(JSONB, INTEGER) TO service_role;
 
--- Bootstrap rewrites retained rows under an exclusive lock. Keep it out of the deploy
--- transaction. Require Vault and working custody triggers before lifting the deletion pause.
--- Only the owner can activate. Install the chain after a00_ingress_persistence_redaction
--- alphabetically, so even the one-time UPDATE hashes the actual sanitized NEW record.
+-- Bootstrap outside deploy under an exclusive lock. Sort the chain trigger after
+-- a00_ingress_persistence_redaction so even bootstrap hashes the sanitized NEW record.
 CREATE FUNCTION public.activate_audit_table_changes_v1() RETURNS VOID
 LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp SET lock_timeout TO '30s' AS $$
 DECLARE r RECORD;

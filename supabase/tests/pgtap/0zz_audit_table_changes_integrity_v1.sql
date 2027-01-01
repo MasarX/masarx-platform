@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
-SELECT plan(100);
+SELECT plan(101);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'signed manifests exist');
 SELECT is((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -22,7 +22,6 @@ SELECT ok(NOT has_function_privilege('service_role', 'public.audit_seal_key_v1()
 -- A dedicated historical range avoids any dependence on the rolling partition window.
 CREATE TABLE public.audit_table_changes_integrity_old PARTITION OF public.audit_table_changes_p0
   FOR VALUES FROM ('1900-01-01') TO ('1900-02-01');
-SELECT public.enforce_service_only_rls_v1('public.audit_table_changes_integrity_old');
 CREATE TEMP TABLE fx AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS other,
   gen_random_uuid() AS admin, gen_random_uuid() AS staff, gen_random_uuid() AS client,
   gen_random_uuid() AS sender, gen_random_uuid() AS client_user, gen_random_uuid() AS sender_user,
@@ -72,6 +71,9 @@ INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name
 SET LOCAL session_replication_role = origin;
 CREATE TEMP TABLE signing AS SELECT encode(gen_random_bytes(32), 'hex') AS material;
 SELECT vault.create_secret(material, 'audit_seal_signing_key', 'Rollback-only audit test') FROM signing;
+SELECT throws_ok('SELECT public.activate_audit_table_changes_v1()', '55000',
+  'Raw audit hold, replay and truncate triggers must be enabled', 'activation rejects a manual leaf without its truncate guard');
+SELECT public.enforce_service_only_rls_v1('public.audit_table_changes_integrity_old');
 SAVEPOINT missing_replay;
 ALTER TABLE public.audit_table_changes DISABLE TRIGGER audit_raw_replay;
 SELECT throws_ok('SELECT public.activate_audit_table_changes_v1()', '55000', NULL,
