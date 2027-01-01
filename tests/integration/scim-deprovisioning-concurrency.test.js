@@ -1,4 +1,6 @@
 const { randomUUID, createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { Pool } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
 const { assertDatabaseUrl, cleanupAutoOnboardingArtifacts, createOrganization, createUser,
@@ -36,6 +38,43 @@ afterEach(async () => {
 });
 afterAll(() => pool.end());
 
+test('SCIM migration accepts scoped RBAC and rejects the JIT-only schema even without its scope ban', async () => {
+  const migration = name => readFileSync(join(__dirname, '../../supabase/migrations', name), 'utf8');
+  const scim = migration('20270101034516_enterprise_scim_assignment_eligibility_v1.sql');
+  const jit = migration('20261230101924_acc04_jit_access_windows_v1.sql');
+  const [guard] = scim.match(/DO \$prerequisites\$[\s\S]*?\$prerequisites\$;/);
+  // Recreate the JIT table protections and view on connection-local relations.
+  // Other prerequisites stay installed. No shared DDL or test ordering is needed.
+  const localize = sql => sql.replace(/\bpublic\.(rbac_user_role_assignments|rbac_effective_assignments_v1)\b/g, 'pg_temp.$1');
+  const [writer] = jit.match(/CREATE TRIGGER trg_rbac_user_role_assignments_set_effective_from_v1[^;]+;/);
+  const [view] = jit.match(/CREATE VIEW public\.rbac_effective_assignments_v1[^;]+;/);
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query(guard);
+    await db.query(`
+      CREATE TEMP TABLE rbac_user_role_assignments (LIKE public.rbac_user_role_assignments,
+        CONSTRAINT rbac_user_role_assignments_unscoped_ck CHECK (scope_node_id IS NULL));
+      ${localize(writer)}
+      ${localize(view)}
+      SAVEPOINT jit_only;
+    `);
+    await expect(db.query(localize(guard))).rejects.toMatchObject({
+      code: 'P0001', message: 'SCIM role integration requires removal of the temporary unscoped constraint',
+    });
+    await db.query(`
+      ROLLBACK TO SAVEPOINT jit_only;
+      ALTER TABLE pg_temp.rbac_user_role_assignments DROP CONSTRAINT rbac_user_role_assignments_unscoped_ck;
+    `);
+    await expect(db.query(localize(guard))).rejects.toMatchObject({
+      code: 'P0001', message: 'SCIM role integration requires JIT access windows followed by scoped effective assignments',
+    });
+  } finally {
+    await db.query('ROLLBACK');
+    db.release();
+  }
+});
+
 async function mutate({ key, operation, id = null, payload }, db = pool) {
   const digest = createHash('sha256').update(JSON.stringify([operation, id, payload])).digest('hex');
   const { rows } = await db.query(
@@ -56,7 +95,7 @@ async function overlap(first, second) {
   try {
     waiter = await pool.connect();
     await holder.query('BEGIN');
-    const result = await mutate(first, holder);
+    const result = typeof first === 'function' ? await first(holder) : await mutate(first, holder);
     pending = Promise.allSettled([mutate(second, waiter)]);
     const deadline = performance.now() + 5000;
     let blocked = false;
@@ -127,4 +166,46 @@ test('overlapping removal of the last two same-role memberships revokes the live
   const members = await pool.query('SELECT 1 FROM public.enterprise_scim_group_members WHERE organization_id = $1 AND user_id = $2',
     [org, user]);
   expect(members.rows).toHaveLength(0);
+});
+
+// Change only the assignment. Waiting on this writer proves SCIM locks the
+// occupied tuple itself, independently of its group and user locks.
+async function postponeGrant(db) {
+  const result = await db.query(
+    `UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 day'
+      WHERE organization_id = $1 AND user_id = $2 AND role_id = $3 AND revoked_at IS NULL`,
+    [org, user, role]);
+  expect(result.rowCount).toBe(1);
+}
+
+test.each(['group.create', 'group.update'])('%s rechecks eligibility after a concurrent edit', async operation => {
+  await mutate(group('scim-original'));
+  const request = group('scim-conflict');
+  if (operation === 'group.update') {
+    const empty = group('scim-empty');
+    empty.payload.members = [];
+    request.id = (await mutate(empty)).body.id;
+    request.operation = operation;
+    request.payload = { operations: [{ op: 'add', path: 'members', value: [{ value: user }] }] };
+  }
+  await expect(overlap(postponeGrant, request)).rejects.toMatchObject({ code: '23505' });
+  expect(await effects(operation, [request.key])).toEqual({ active: 1, revoked: 0, audits: 0, claims: 0 });
+  const { rows } = await pool.query(
+    `SELECT g.external_id FROM public.enterprise_scim_groups g
+       JOIN public.enterprise_scim_group_members gm ON gm.organization_id = g.organization_id AND gm.group_id = g.id
+      WHERE g.organization_id = $1 AND gm.user_id = $2`, [org, user]);
+  expect(rows).toEqual([{ external_id: 'scim-original' }]);
+});
+
+test('last group deletion cannot revoke a concurrently postponed grant', async () => {
+  const { body } = await mutate(group('scim-original'));
+  const request = { key: 'scim-remove', operation: 'group.delete', id: body.id, payload: {} };
+  const [, result] = await overlap(postponeGrant, request);
+  expect(result).toEqual({ status: 204, body: {} });
+  expect(await effects(request.operation, [request.key])).toEqual({ active: 1, revoked: 0, audits: 1, claims: 1 });
+  const { rows } = await pool.query(
+    `SELECT effective_from > now() AS future, metadata->>'idempotency_key' AS key
+       FROM public.rbac_user_role_assignments WHERE organization_id = $1 AND user_id = $2 AND role_id = $3`,
+    [org, user, role]);
+  expect(rows).toEqual([{ future: true, key: 'scim-original' }]);
 });
