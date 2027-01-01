@@ -53,6 +53,7 @@ import {
   useResourceList,
   useCreateFeatureFlag,
   useUpdateFeatureFlag,
+  useSetFeatureFlagOverride,
   useEngageKillSwitch,
   useReleaseKillSwitch,
   useToggleFeatureFlag,
@@ -71,7 +72,7 @@ import { ToolTabPanel, ToolTabs } from './tool-tabs';
 type SettingsResolutionStep = SettingsResolution['ladder_path'][number];
 
 /** The list each kind of group is picked from. A kind without a list here cannot be chosen by name. */
-const GROUP_RESOURCES: Record<string, string> = { tenant: 'organizations', client: 'clients', sender: 'senders' };
+const GROUP_RESOURCES: Record<string, string> = { tenant: 'organizations', client: 'clients', sender: 'senders', user: 'users' };
 
 /** Pages a flag can keep off. The dashboard and the releases page are always there. */
 const FLAG_SCREENS = Object.keys(ROUTE_TITLES).filter((path) => path !== '/' && path !== '/platform/releases');
@@ -112,11 +113,14 @@ interface FeatureFlagScopeOverride {
   scope_id: string;
   enabled: boolean;
   rollout_pct: number;
+  expires_at?: string | null;
+  reason?: string;
 }
 
 interface FeatureFlagTargeting {
   summary: string;
   scopes: FeatureFlagScopeOverride[];
+  overrides?: FeatureFlagScopeOverride[];
   /** Console pages that show only where the flag is on. */
   screens?: string[];
 }
@@ -181,7 +185,7 @@ function reachText(flag: FeatureFlag, t: Translate, fmtNumber: (n: number, opts?
   if (view === 'stopped') return t('platformFeatureFlags.reach.nobody');
   if (view === 'off') return t('platformFeatureFlags.reach.nobody');
   const chosen = new Map<string, FeatureFlagScopeOverride[]>();
-  for (const scope of flag.targeting?.scopes ?? []) {
+  for (const scope of [...(flag.targeting?.scopes ?? []), ...(flag.targeting?.overrides ?? [])]) {
     if (!scope.enabled || scope.rollout_pct <= 0 || scope.scope_type === 'global') continue;
     chosen.set(scope.scope_type, [...(chosen.get(scope.scope_type) ?? []), scope]);
   }
@@ -246,7 +250,10 @@ function buildLadderResolution(
   const isOn = flagView(flag) === 'on' || flagView(flag) === 'rollout';
   const scopes: FeatureFlagScopeOverride[] = [
     { scope_type: 'global', scope_id: 'global', enabled: isOn && flag.rollout_percentage > 0, rollout_pct: flag.rollout_percentage },
-    ...(flag.targeting?.scopes ?? []).filter((scope) => scope.scope_type !== 'global'),
+    ...[
+      ...(flag.targeting?.scopes ?? []),
+      ...(flag.targeting?.overrides ?? []),
+    ].filter((scope) => scope.scope_type !== 'global'),
   ];
   // W34c — order derives from canonical `scope_type_registry.ladder_rank`
   // (passed in via `scopeRankByType`). No inline `['global','tenant',...]`
@@ -431,6 +438,7 @@ function ChosenGroups({
       ) : null}
       {chosen.map((scope) => {
         const name = nameOf(scope.scope_id);
+        const isUser = scopeType === 'user';
         return (
           <div key={scope.scope_id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
             <bdi style={{ flex: '1 1 140px', minWidth: 0, overflowWrap: 'anywhere' }}>{name}</bdi>
@@ -461,6 +469,32 @@ function ChosenGroups({
             <bdi className="mono" style={{ fontSize: 11, minWidth: 36, textAlign: 'end' }}>
               {fmtNumber(scope.rollout_pct / 100, { style: 'percent' })}
             </bdi>
+            {isUser ? (
+              <>
+                <label className="field" style={{ margin: 0, minWidth: 150 }}>
+                  <span className="sr-only">{t('platformFeatureFlags.targets.reason')}</span>
+                  <input
+                    type="text"
+                    required
+                    value={scope.reason ?? ''}
+                    disabled={!canWrite}
+                    aria-label={t('platformFeatureFlags.targets.reason')}
+                    placeholder={t('platformFeatureFlags.targets.reason')}
+                    onChange={(e) => patch(scope.scope_id, { reason: e.target.value })}
+                  />
+                </label>
+                <label className="field" style={{ margin: 0 }}>
+                  <span className="sr-only">{t('platformFeatureFlags.targets.expiresAt')}</span>
+                  <input
+                    type="datetime-local"
+                    value={scope.expires_at ? scope.expires_at.slice(0, 16) : ''}
+                    disabled={!canWrite}
+                    aria-label={t('platformFeatureFlags.targets.expiresAt')}
+                    onChange={(e) => patch(scope.scope_id, { expires_at: e.target.value || null })}
+                  />
+                </label>
+              </>
+            ) : null}
             <Button
               iconName="x"
               kind="ghost"
@@ -486,7 +520,7 @@ function ChosenGroups({
           onClose={() => setPicking(false)}
           onPick={(id) => {
             setPicking(false);
-            if (typeof id === 'string') onChange([...scopes, { scope_type: scopeType, scope_id: id, enabled: true, rollout_pct: 100 }]);
+            if (typeof id === 'string') onChange([...scopes, { scope_type: scopeType, scope_id: id, enabled: true, rollout_pct: 100, ...(scopeType === 'user' ? { reason: '' } : {}) }]);
           }}
         />
       ) : null}
@@ -593,12 +627,16 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
   }, [scopeRegistryQuery.data]);
   // Chosen groups. Everyone else follows the rollout share.
   const initialScopes: FeatureFlagScopeOverride[] = useMemo(
-    () => (flag.targeting?.scopes ?? []).filter((scope) => scope.scope_type !== 'global'),
-    [flag.targeting?.scopes],
+    () => [
+      ...(flag.targeting?.scopes ?? []),
+      ...(flag.targeting?.overrides ?? []),
+    ].filter((scope) => scope.scope_type !== 'global'),
+    [flag.targeting?.scopes, flag.targeting?.overrides],
   );
   const [scopes, setScopes] = useState<FeatureFlagScopeOverride[]>(initialScopes);
   const [screens, setScreens] = useState<string[]>(flag.targeting?.screens ?? []);
   const [rollout, setRollout] = useState<number>(flag.rollout_percentage ?? 0);
+  const setOverrideMutation = useSetFeatureFlagOverride();
 
   // The server answers with the state it saved: switching on brings back the share from before a stop.
   const applySaved = (result: Record<string, unknown> | undefined, enabled: boolean) => {
@@ -683,9 +721,29 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
     };
     const onError = (err: Error) => pushToast(err.message, 'danger');
     if (label === 'update_targeting') {
+      const userOverrides = scopes.filter((scope) => scope.scope_type === 'user');
+      const removedUserOverrides = initialScopes
+        .filter((scope) => scope.scope_type === 'user' && !userOverrides.some((next) => next.scope_id === scope.scope_id))
+        .map((scope) => ({ ...scope, remove: true, reason: scope.reason?.trim() || 'Removed in Console' }));
+      if (userOverrides.some((scope) => !scope.reason?.trim())) {
+        pushToast(t('platformFeatureFlags.targets.reasonRequired'), 'warn');
+        return;
+      }
       updateMutation.mutate(
-        { feature_flag_id: flag.id, targeting: { scopes, screens } },
-        { onSuccess, onError },
+        { feature_flag_id: flag.id, targeting: { scopes: scopes.filter((scope) => scope.scope_type !== 'user'), screens } },
+        {
+          onSuccess: (result) => {
+            if (userOverrides.length === 0 && removedUserOverrides.length === 0) {
+              onSuccess(result);
+              return;
+            }
+            setOverrideMutation.mutate(
+              { feature_flag_id: flag.id, overrides: [...userOverrides, ...removedUserOverrides] },
+              { onSuccess, onError },
+            );
+          },
+          onError,
+        },
       );
     } else {
       setRolloutMutation.mutate(

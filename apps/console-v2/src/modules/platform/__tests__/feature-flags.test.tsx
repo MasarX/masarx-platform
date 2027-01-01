@@ -393,6 +393,65 @@ describe('FeatureFlagsModule', () => {
     spy.mockRestore();
   });
 
+  it('edits a user override with a required reason and expiry', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, 'set_feature_flag_override_v1').mockResolvedValue({
+      ok: true,
+      feature_flag_id: 'ff_unified_dispatch_v2',
+      correlation_id: 'cor_override',
+    });
+    vi.spyOn(api, 'update_feature_flag_v1').mockResolvedValue({ ok: true, feature_flag_id: 'ff_unified_dispatch_v2' });
+    renderWithProviders(<FeatureFlagsModule />, { capabilities: ['feature_flags.read', 'feature_flags.write'] });
+    await user.click(await screen.findByText('unified_dispatch_v2'));
+    await user.click(await screen.findByTestId('ff-tab-targeting'));
+    await user.click(await screen.findByTestId('ff-targeting-add-user'));
+    await user.click((await screen.findAllByRole('option'))[0]!);
+    await user.type(screen.getByLabelText('Override reason'), 'Pilot cohort');
+    await user.click(screen.getByRole('button', { name: /Save who gets it/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(expect.objectContaining({
+      feature_flag_id: expect.any(String),
+      overrides: [expect.objectContaining({ scope_type: 'user', reason: 'Pilot cohort' })],
+    })));
+  });
+
+  it('does not render redacted cross-tenant override target metadata', async () => {
+    const originalList = api.ui_list_resource_v1;
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (resource: string, opts?: unknown) => {
+      if (resource === 'feature_flag_summary') {
+        return {
+          rows: [featureFlagSummaryRow({
+            id: 'ff_redacted_override',
+            key: 'tenant_redacted_override',
+            label: 'Tenant redacted override',
+            targeting: {
+              summary: '1 durable override',
+              scopes: [],
+              overrides: [{
+                id: null,
+                scope_type: 'user',
+                scope_id: null,
+                enabled: true,
+                rollout_pct: 100,
+                reason: null,
+              }],
+            },
+          })],
+          total: 1,
+          page: 0,
+          page_size: 1,
+        };
+      }
+      return originalList(resource, opts as never);
+    }) as typeof api.ui_list_resource_v1);
+
+    renderWithProviders(<FeatureFlagsModule />, {
+      capabilities: ['feature_flags.read', 'feature_flags.write'],
+    });
+    expect(await screen.findByText('tenant_redacted_override')).toBeInTheDocument();
+    expect(screen.queryByText('foreign-user-id')).not.toBeInTheDocument();
+    expect(screen.queryByText('cross-tenant secret reason')).not.toBeInTheDocument();
+  });
+
   it('turns a flag on for a chosen tenant, and ties a page to it', async () => {
     const user = userEvent.setup();
     const spy = vi.spyOn(api, 'update_feature_flag_v1').mockResolvedValue({ ok: true, feature_flag_id: 'ff_route_solver_optaplanner' });

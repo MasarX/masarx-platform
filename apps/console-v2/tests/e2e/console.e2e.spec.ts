@@ -34,6 +34,8 @@
 import { readFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import { test, expect, type Page } from '@playwright/test';
+import enFlags from '../../src/lib/seed-raw/i18n/areas/en/platform-feature-flags.ts';
+import arFlags from '../../src/lib/seed-raw/i18n/areas/ar/platform-feature-flags.ts';
 import readinessReport from '../../../../scripts/ci-hosted/console-v2-readiness-report.cjs';
 import {
   expectToastWithRpc,
@@ -615,6 +617,27 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
 
   await expectToastWithRpc(page, 'Rollout saved');
 });
+
+for (const [locale, labels] of [['en', enFlags.platformFeatureFlags.targets], ['ar', arFlags.platformFeatureFlags.targets]] as const) {
+  test(`Story 06b · Feature flag — user override editor exposes expiry and reason (${locale})`, async ({ page }) => {
+    await page.addInitScript((value) => window.localStorage.setItem('console-v2.locale', value), locale);
+    if (locale === 'en') {
+      await gotoSurfaceBySidebar(page, /Feature flags/i, '/platform/feature-flags');
+    } else {
+      await gotoSurface(page, '/platform/feature-flags');
+    }
+    await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
+    await page.getByRole('cell', { name: /unified_dispatch_v2/ }).click();
+    const editor = page.getByRole('dialog', { name: 'Unified dispatch v2', exact: true });
+    await editor.getByTestId('ff-tab-targeting').click();
+    const users = editor.getByTestId('ff-targeting-scope-user');
+    await expect(users).toBeVisible();
+    await users.getByTestId('ff-targeting-add-user').click();
+    await page.getByRole('option').first().click();
+    await expect(users.getByLabel(labels.reason)).toBeVisible();
+    await expect(users.getByLabel(labels.expiresAt)).toBeVisible();
+  });
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // Story 07 — Approve tenant signup → organization appears
