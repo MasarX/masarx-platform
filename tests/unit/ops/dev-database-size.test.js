@@ -511,7 +511,7 @@ test('the workflow only targets DEV from main and defaults to read-only', () => 
   expect(driver.indexOf('stop purge-run-or-preview-token')).toBeGreaterThan(0);
   expect(driver.indexOf('stop purge-run-or-preview-token')).toBeLessThan(driver.indexOf('-v apply=true'));
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-database-size'");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-database-size' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt)");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   const { run, env } = job.steps[1];
   expect(env.TARGET).toBe('dev');

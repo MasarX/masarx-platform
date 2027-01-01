@@ -15,9 +15,10 @@ test('runs the DEV-only diagnostic in a bounded read-only transaction and valida
   const mode = workflow.on.workflow_dispatch.inputs.diagnostic_mode;
   expect(mode.options).toContain('outbound-wake-readback');
   expect(mode.default).toBe('executor-plan');
-  expect(job.needs).toEqual(['admit', 'recovery-scope']);
+  expect(job.needs).toEqual(['admit', 'select-dev-target', 'recovery-scope']);
   expect(job.if).toBe([
     "needs.admit.outputs.lane == 'dev-diagnostic' && !cancelled() &&",
+    "needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) &&",
     "((inputs.diagnostic_mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||",
     "(inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1' &&",
     "needs.recovery-scope.result == 'success' &&",
