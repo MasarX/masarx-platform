@@ -164,7 +164,7 @@ import { MOBILE_TEST_IDS } from "./src/mobile-test-ids";
 import { useRowDirection, useTextStart } from "./src/mobile-shell-rtl";
 import { LocationScreen as LocationCaptureControls } from "./src/screens/LocationScreen";
 import { newMobileV2TraceContext } from "./src/mobile-v2-trace-context";
-import { bindMobileTelemetryScope, bufferMobileTelemetryEvent, clearMobileTelemetryEvents, flushFieldOpsMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
+import { bindMobileTelemetryScope, bufferMobileTelemetryEvent, flushFieldOpsMobileTelemetryEvents, flushMobileTelemetryEvents } from "./src/mobile-telemetry";
 import { sanitizeMobileUiEventsForEnqueue } from "./src/mobile-ui-event-log";
 import {
   type MobileAddressPolicy,
@@ -1609,13 +1609,12 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     },
   } : null, [offlineScopeKey, offlineUserId, offlineOrganizationId, client]);
 
-  // Both the signed-in V2 shell and its transport use this authenticated scope.
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!offlineScopeBound || !offlineStoreScope) return;
-    void bindMobileTelemetryScope({
+    bindMobileTelemetryScope({
       ...offlineStoreScope, device_cohort: Platform.OS, app_version: Constants.expoConfig?.version,
     });
-    return () => { void bindMobileTelemetryScope(null); };
+    return () => bindMobileTelemetryScope(null);
   }, [offlineScopeBound, offlineStoreScope]);
 
   React.useEffect(() => {
@@ -6675,11 +6674,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   clearQueryCache: () => queryClient.clear(),
                 });
                 setMobileCrashReportingUser(null);
-                try {
-                  await clearMobileTelemetryEvents();
-                } catch (error) {
-                  logDebugFailure("failed to clear telemetry during diagnostics clear", error);
-                }
                 await clearStoredDeviceState(storage);
                 queryClient.clear();
               }}

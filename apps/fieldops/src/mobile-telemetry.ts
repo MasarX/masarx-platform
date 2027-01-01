@@ -1,5 +1,7 @@
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
 import { newMobileV2Uuid } from "./mobile-v2-trace-context";
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
+export { bindMobileTelemetryScope, mobileTelemetryScope } from "./mobile-telemetry-scope";
 
 export type MobileTelemetryEvent = {
   event_type: string;
@@ -18,7 +20,6 @@ export type MobileTelemetryEvent = {
   traceparent?: string;
 };
 
-const TELEMETRY_KEY = "fieldops_telemetry_events_v1";
 const MAX_EVENTS = 50;
 const MAX_STRING_CHARS = 4000;
 
@@ -28,25 +29,7 @@ type SecureStoreModule = {
   deleteItemAsync: (key: string) => Promise<void>;
 };
 
-const inMemoryTelemetry = {
-  events: [] as MobileTelemetryEvent[],
-};
-
-// Switch storage only between serialized operations. An in-flight flush must
-// never clear the next account's queue or upload unowned pre-login diagnostics.
-let storageKey = TELEMETRY_KEY;
-let queueOwner: { organization_id: string; user_id: string } | null = null;
-let scopeDimensions: Pick<MobileTelemetryEvent, "device_cohort" | "app_version"> = {};
-
-export function bindMobileTelemetryScope(scope: {
-  userId: string; organizationId: string; device_cohort: string; app_version?: string;
-} | null) {
-  return serializeTelemetry(async () => {
-    storageKey = scope ? `${TELEMETRY_KEY}.${scope.organizationId}.${scope.userId}` : TELEMETRY_KEY;
-    queueOwner = scope ? { organization_id: scope.organizationId, user_id: scope.userId } : null;
-    scopeDimensions = scope ? { device_cohort: scope.device_cohort, app_version: scope.app_version } : {};
-  });
-}
+let inMemoryTelemetry: { key: string; event: MobileTelemetryEvent }[] = [];
 
 let secureStorePromise: Promise<SecureStoreModule | null> | null = null;
 
@@ -114,7 +97,6 @@ function normalizeEvent(
     ...(options.preSanitizedKeys ? { skipRedactionKeys: options.preSanitizedKeys } : {}),
   });
   const output: MobileTelemetryEvent = {
-    ...scopeDimensions,
     event_type: eventType,
     captured_at: capturedAt,
     metadata: safeMetadata,
@@ -146,7 +128,7 @@ function normalizeEvents(value: unknown): MobileTelemetryEvent[] {
   return out;
 }
 
-async function readStoredEvents(): Promise<MobileTelemetryEvent[]> {
+async function readStoredEvents(storageKey: string): Promise<MobileTelemetryEvent[]> {
   try {
     const webStorage = getWebStorage();
     if (webStorage) {
@@ -156,7 +138,7 @@ async function readStoredEvents(): Promise<MobileTelemetryEvent[]> {
     }
 
     if (isTestRuntime()) {
-      return inMemoryTelemetry.events.slice();
+      return inMemoryTelemetry.filter(row => row.key === storageKey).map(row => row.event);
     }
 
     const secureStore = await loadSecureStore();
@@ -169,7 +151,7 @@ async function readStoredEvents(): Promise<MobileTelemetryEvent[]> {
   }
 }
 
-async function writeStoredEvents(events: MobileTelemetryEvent[]) {
+async function writeStoredEvents(events: MobileTelemetryEvent[], storageKey: string) {
   const payload = JSON.stringify(events.slice(-MAX_EVENTS));
   const webStorage = getWebStorage();
   if (webStorage) {
@@ -182,7 +164,8 @@ async function writeStoredEvents(events: MobileTelemetryEvent[]) {
   }
 
   if (isTestRuntime()) {
-    inMemoryTelemetry.events = normalizeEvents(events).slice(-MAX_EVENTS);
+    inMemoryTelemetry = inMemoryTelemetry.filter(row => row.key !== storageKey)
+      .concat(events.map(event => ({ key: storageKey, event }))).slice(-MAX_EVENTS);
     return;
   }
 
@@ -195,7 +178,7 @@ async function writeStoredEvents(events: MobileTelemetryEvent[]) {
   }
 }
 
-async function clearStoredEvents() {
+async function clearStoredEvents(storageKey: string) {
   const webStorage = getWebStorage();
   if (webStorage) {
     try {
@@ -207,7 +190,7 @@ async function clearStoredEvents() {
   }
 
   if (isTestRuntime()) {
-    inMemoryTelemetry.events = [];
+    inMemoryTelemetry = inMemoryTelemetry.filter(row => row.key !== storageKey);
     return;
   }
 
@@ -230,55 +213,52 @@ function serializeTelemetry<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-export function clearMobileTelemetryEvents(): Promise<void> {
-  return serializeTelemetry(clearStoredEvents);
+export function clearMobileTelemetryEvents(scope = mobileTelemetryScope()): Promise<void> {
+  if (scope !== mobileTelemetryScope() && scope.key === mobileTelemetryScope().key) return Promise.resolve();
+  return serializeTelemetry(() => clearStoredEvents(scope.key));
 }
 
 export function bufferMobileTelemetryEvent(
   event: MobileTelemetryEvent,
   options: { preSanitizedKeys?: ReadonlyArray<string> } = {},
 ): Promise<void> {
+  const { key, dimensions } = mobileTelemetryScope();
+  const normalized = normalizeEvent(event, options);
+  if (!normalized) return Promise.resolve();
   return serializeTelemetry(async () => {
-    const normalized = normalizeEvent(event, options);
-    if (!normalized) return;
-    const existing = await readStoredEvents();
-    existing.push(normalized);
-    await writeStoredEvents(existing);
+    const existing = await readStoredEvents(key);
+    existing.push({ ...dimensions, ...normalized });
+    await writeStoredEvents(existing, key);
   });
 }
 
 export function flushMobileTelemetryEvents(params: {
   enqueue: (events: MobileTelemetryEvent[]) => Promise<void>;
 }): Promise<number> {
+  const scope = mobileTelemetryScope();
   return serializeTelemetry(async () => {
-    const existing = await readStoredEvents();
-    if (existing.length === 0) return 0;
+    const existing = await readStoredEvents(scope.key);
+    if (!existing.length || scope !== mobileTelemetryScope()) return 0;
     await params.enqueue(existing);
-    await clearStoredEvents();
+    await clearStoredEvents(scope.key);
     return existing.length;
   });
 }
 
-export type FieldOpsTelemetryRpcClient = {
-  rpc: (name: string, params: Record<string, unknown>) => PromiseLike<{
-    data: unknown;
-    error: { message?: string } | null;
-  }>;
-};
-
 /** Flushes the durable local queue through the authenticated, idempotent RPC. */
 export function flushFieldOpsMobileTelemetryEvents(params: {
-  supabase: FieldOpsTelemetryRpcClient;
+  supabase: { rpc(name: string, params: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }> };
   assertCurrent: () => Promise<void>;
 }): Promise<number> {
+  const scope = mobileTelemetryScope();
   return flushMobileTelemetryEvents({
     enqueue: async events => {
-      if (!queueOwner) throw new Error("Mobile telemetry requires a signed-in owner");
       await params.assertCurrent();
+      if (!scope.identity || scope !== mobileTelemetryScope()) throw new Error("Mobile telemetry owner changed");
       const { data, error } = await params.supabase.rpc("ingest_fieldops_mobile_telemetry_v1", {
         // Diagnostic messages, URLs and stacks stay on the device.
         p_events: events.map(({ metadata, ...event }) => ({
-          ...event, ...queueOwner, metadata: { source: metadata.source, status: metadata.status },
+          ...event, ...scope.identity, metadata: { source: metadata.source, status: metadata.status },
         })),
       });
       if (error) throw new Error("FieldOps mobile telemetry ingestion failed");

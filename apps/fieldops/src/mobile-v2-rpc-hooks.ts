@@ -31,6 +31,7 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { OutboxStore, RpcExecutor } from "@masarx/mobile-core";
 import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 import { createFieldOpsSyncScheduler } from "./mobile-fieldops-sync";
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
 import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
 import {
   mobileV2BatchScopeFromPolicyContext,
@@ -867,6 +868,7 @@ export async function callRpcOrEnqueue(
     );
   }
   const outbox = ctx.outbox;
+  const scope = mobileTelemetryScope();
   try {
     return await callRpc({
       supabase: ctx.supabase,
@@ -889,7 +891,7 @@ export async function callRpcOrEnqueue(
       // logged but never masks the original RPC error.
       try {
         await outbox.enqueue({ rpc: rpcName, args: params });
-        void bufferMobileTelemetryEvent({
+        if (scope === mobileTelemetryScope()) void bufferMobileTelemetryEvent({
           event_type: "mobile.outbox",
           captured_at: new Date().toISOString(),
           metadata: { source: "rpc", status: "queued" },
@@ -1002,6 +1004,7 @@ export async function drainMobileV2Outbox(params: {
     // the client is connected.
     return { attempted: 0, succeeded: 0, failed: 0, dead: 0 };
   }
+  const scope = mobileTelemetryScope();
   const trigger: MobileSyncTrigger = params.trigger ?? (force === true ? "manual" : "auto");
   let resolvedPolicy: MobileSyncPolicy | undefined = syncPolicy;
   if (resolvedPolicy === undefined && readSyncPolicy !== undefined) {
@@ -1044,11 +1047,12 @@ export async function drainMobileV2Outbox(params: {
   };
   function recordDrain(state: "success" | "failure") {
     const sync_duration_ms = Math.max(0, Date.now() - startedAt);
-    void outbox.countPending().then(outbox_depth => bufferMobileTelemetryEvent({
+    if (scope !== mobileTelemetryScope()) return;
+    void outbox.countPending().then(outbox_depth => scope === mobileTelemetryScope() ? bufferMobileTelemetryEvent({
       event_type: "mobile.outbox", captured_at: new Date().toISOString(),
       metadata: { source: "drain", status: state }, sync_state: state, sync_duration_ms,
       outbox_state: state, outbox_depth, retry_count: retries,
-    })).catch(() => { /* An unavailable store cannot change the sync result. */ });
+    }) : undefined).catch(() => { /* An unavailable store cannot change the sync result. */ });
   }
   emitMobileV2TraceEvent("rpc.outbox.drain.start", {
     limit: limit ?? policyOptions?.limit ?? null,

@@ -7,6 +7,7 @@ export type MobileStorageAdapter = {
 };
 
 export type MobileTraceContext = {
+  isCurrent?: () => boolean;
   correlationId: string;
   traceparent: string;
 };
@@ -143,7 +144,7 @@ function createMobileFetch(
   supabaseOrigin: string | null = null
 ) {
   return async (input: Request | URL | string, init: RequestInit = {}) => {
-    const traceContext = getTraceContext();
+    const { isCurrent, ...traceContext } = getTraceContext();
     const headers = safeHeaders(init?.headers);
     headers.set("x-correlation-id", traceContext.correlationId);
     headers.set("traceparent", traceContext.traceparent);
@@ -157,6 +158,7 @@ function createMobileFetch(
       // Do not create new telemetry merely by delivering buffered telemetry.
       if (requestUrl.replace(/^https?:\/\/[^/]+/, "") === "/rest/v1/rpc/ui_log_events_v1") return;
       try {
+        if (isCurrent?.() === false) return;
         onRequestTrace?.({
           ...traceContext, phase, method: coerceRequestMethod(input, init),
           url: (() => {
@@ -179,7 +181,7 @@ function createMobileFetch(
       });
     } catch (error) {
       emit("error");
-      if (onRequestFailure) {
+      if (onRequestFailure && isCurrent?.() !== false) {
         onRequestFailure({
           method: coerceRequestMethod(input, init),
           url: requestUrl,
@@ -192,7 +194,7 @@ function createMobileFetch(
     }
 
     emit(response.ok ? "end" : "error", response.status);
-    if (!response.ok && onRequestFailure) {
+    if (!response.ok && onRequestFailure && isCurrent?.() !== false) {
       onRequestFailure({
         method: coerceRequestMethod(input, init),
         url: requestUrl,

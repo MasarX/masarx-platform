@@ -7,6 +7,7 @@ import { MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY } from "./mobile-attestation-enve
 import { stopBackgroundLocationTracking } from "./mobile-background-location";
 import { setMobileCrashReportingUser } from "./mobile-crash-reporting";
 import { logDebugFailure } from "./mobile-debug";
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
 import { clearMobileTelemetryEvents } from "./mobile-telemetry";
 import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "./mobile-v2-driver-shift";
 
@@ -289,6 +290,7 @@ export interface FieldOpsLocalSignOutSteps {
  * Resolves true only when the local session ended; rejects when local data could not be cleared.
  */
 export async function runFieldOpsLocalSignOut(steps: FieldOpsLocalSignOutSteps): Promise<boolean> {
+  const telemetryScope = mobileTelemetryScope();
   let signedOut = false;
   try {
     await steps.clearLocalData();
@@ -318,7 +320,7 @@ export async function runFieldOpsLocalSignOut(steps: FieldOpsLocalSignOutSteps):
   }
   setMobileCrashReportingUser(null);
   try {
-    await clearMobileTelemetryEvents();
+    await clearMobileTelemetryEvents(telemetryScope);
   } catch (error) {
     logDebugFailure("failed to clear telemetry during sign out", error);
   }
@@ -401,6 +403,7 @@ export interface FieldOpsRevokedSessionCleanupSteps {
 export async function runFieldOpsRevokedSessionCleanup(
   steps: FieldOpsRevokedSessionCleanupSteps
 ): Promise<{ preservedUnsyncedWork: boolean }> {
+  const telemetryScope = mobileTelemetryScope();
   let preservedUnsyncedWork = false;
   if (steps.hasOfflineScope) {
     try {
@@ -433,7 +436,7 @@ export async function runFieldOpsRevokedSessionCleanup(
   }
   setMobileCrashReportingUser(null);
   await queuePendingPushTokenClear(steps.storage, { requirePushToken: true }).catch(() => undefined);
-  await Promise.allSettled([clearMobileTelemetryEvents(), clearStoredDeviceState(steps.storage)]);
+  await Promise.allSettled([clearMobileTelemetryEvents(telemetryScope), clearStoredDeviceState(steps.storage)]);
   steps.clearQueryCache();
   return { preservedUnsyncedWork };
 }

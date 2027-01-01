@@ -1,3 +1,4 @@
+import { bindMobileTelemetryScope } from "../../../apps/fieldops/src/mobile-telemetry";
 import { createMemoryKeyValueStore, createMemoryOutboxStore } from "../../../apps/fieldops/src/mobile-memory-store";
 import {
   coalesceFieldOpsOutboxBatch,
@@ -183,13 +184,23 @@ test("rejects a stored cursor from a different tenant scope", async () => {
 test("reports bounded sync success and failure telemetry without changing sync outcomes", async () => {
   type SyncTelemetry = Parameters<NonNullable<FieldOpsDeltaSyncOptions<unknown>["telemetry"]>>[0];
   const events: SyncTelemetry[] = [];
+  const owner = { ...scope, device_cohort: "android" };
+  const common = { scope, store: createMemoryKeyValueStore(), apply: async () => undefined,
+    telemetry: (event: SyncTelemetry) => events.push(event) };
+  await bindMobileTelemetryScope(owner);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const stale = syncFieldOpsDelta({ ...common, stream: "stale",
+    read: async () => { await gate; return { watermark: "old", changes: [] }; },
+  });
+  await bindMobileTelemetryScope(null);
+  await bindMobileTelemetryScope(owner);
+  release();
+  await stale;
+  expect(events).toEqual([]);
   const result = await syncFieldOpsDelta({
-    scope,
-    stream: "telemetry",
-    store: createMemoryKeyValueStore(),
+    ...common, stream: "telemetry",
     read: async () => ({ watermark: "w-telemetry", changes: [], hasMore: false as const }),
-    apply: async () => undefined,
-    telemetry: event => events.push(event),
     telemetryDimensions: { networkState: "online", deviceCohort: "android", appVersion: "2.4.1" },
   });
   expect(result.watermark).toBe("w-telemetry");
@@ -197,13 +208,8 @@ test("reports bounded sync success and failure telemetry without changing sync o
   expect(events[0].sync_duration_ms).toEqual(expect.any(Number));
 
   await expect(syncFieldOpsDelta({
-    scope,
-    stream: "telemetry-failure",
-    store: createMemoryKeyValueStore(),
+    ...common, stream: "telemetry-failure", maxAttempts: 1,
     read: async () => { throw new Error("offline"); },
-    apply: async () => undefined,
-    maxAttempts: 1,
-    telemetry: event => events.push(event),
     telemetryDimensions: { networkState: "offline" },
   })).rejects.toThrow("offline");
   expect(events[1]).toMatchObject({ event_type: "mobile.sync", sync_state: "failure", offline: true });

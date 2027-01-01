@@ -186,19 +186,12 @@ Check that the older version works with the current database schema and API. Aft
 
 ## FieldOps mobile
 
-Compare the `fieldops_mobile` targets in the service objectives file with authenticated tenant rollups. Exclude idle drains. For each cohort and version, divide total successes by total completed attempts, weight mean duration by sample count, and take the largest outbox depth. Treat no samples as unknown. These metrics are independent of uptime probes.
+Compare the `fieldops_mobile` targets with `api.read_fieldops_mobile_telemetry_rollups_v1` for the affected tenant, window, cohort and app version. Exclude idle drains. Divide total successes by completed attempts, weight mean duration by sample count, and take the largest outbox depth. Treat missing samples as unknown.
 
-**Triage**
-
-1. Read the tenant-scoped `api.read_fieldops_mobile_telemetry_rollups_v1` result for the affected window, device cohort, and app version. The response contains sync success rate, average sync duration, retry counts, offline counts, outbox success rate, and maximum outbox depth.
-2. A rising offline count with healthy probes indicates device reachability or an access-point issue. A rising retry count with a healthy network indicates a transient API or session problem. A growing outbox depth means reconnect drains are failing or a deterministic write refusal is being surfaced.
-3. Keep event payloads redacted. Use the event idempotency key and W3C `traceparent` to correlate a single retry without copying customer data into logs.
-
-**Mitigate**
-
-- Ask the driver to reconnect, then use **Sync now**. The local queue is durable and replay is idempotent.
-- If only one app version or device cohort is affected, stop rollout for that cohort and ship the smallest forward fix behind the existing rollout configuration.
-- Never clear a live driver's outbox to make the SLO look healthy. Clear only a server-rejected dead row after its refusal is understood and recorded.
+1. Rising offline counts with healthy probes suggest a device or access-point issue. If retries rise on a healthy network, check API and session errors. For growing queues, check reconnect failures and refused writes.
+2. Correlate attempts by idempotency key and W3C `traceparent`. Keep customer data out of logs.
+3. Ask the driver to reconnect and use **Sync now**. Replay is idempotent. Never clear a live outbox to improve metrics. Clear a rejected dead row only after recording and understanding the refusal.
+4. If one version or device cohort is affected, stop its rollout and ship a targeted fix behind the existing rollout configuration.
 
 ## Close the incident
 

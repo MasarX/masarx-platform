@@ -334,16 +334,10 @@ describe("mobile telemetry storage", () => {
     const { localStorage } = installWebLocalStorage();
     const telemetry = loadTelemetryModule();
     await telemetry.bufferMobileTelemetryEvent({
-      event_type: "mobile.sync",
-      captured_at: "2026-03-04T00:00:00.000Z",
+      event_type: "mobile.sync", captured_at: "2026-03-04T00:00:00.000Z",
       metadata: { authorization: "Bearer secret", reason: "reconnect" },
-      device_cohort: "android-low-memory",
-      app_version: "2.4.1",
-      network_state: "offline",
-      offline: true,
-      retry_count: 2,
-      sync_state: "failure",
-      outbox_depth: 3,
+      device_cohort: "android-low-memory", app_version: "2.4.1", network_state: "offline",
+      offline: true, retry_count: 2, sync_state: "failure", outbox_depth: 3,
       traceparent: "00-11111111111111111111111111111111-1111111111111111-01",
     });
     const persisted = JSON.parse(String(localStorage.getItem("fieldops_telemetry_events_v1"))) as any[];
@@ -358,6 +352,7 @@ describe("mobile telemetry storage", () => {
     const telemetry = loadTelemetryModule();
     const owner = { userId: "driver", organizationId: "tenant", device_cohort: "web", app_version: "1.0" };
     await telemetry.bindMobileTelemetryScope(owner);
+    const initial = telemetry.mobileTelemetryScope();
     await telemetry.bufferMobileTelemetryEvent({
       event_type: "mobile.outbox", captured_at: "2026-03-04T00:00:00.000Z", metadata: { message: "private" },
     });
@@ -368,9 +363,11 @@ describe("mobile telemetry storage", () => {
     const assertCurrent = jest.fn(async () => undefined);
     const flush = () => telemetry.flushFieldOpsMobileTelemetryEvents({ supabase: { rpc }, assertCurrent });
     await expect(flush()).rejects.toThrow("ingestion failed");
-    await telemetry.bindMobileTelemetryScope({ ...owner, organizationId: "other" });
+    assertCurrent.mockImplementationOnce(async () => { telemetry.bindMobileTelemetryScope({ ...owner, organizationId: "other" }); });
+    await expect(flush()).rejects.toThrow("owner changed");
     expect(await flush()).toBe(0);
     await telemetry.bindMobileTelemetryScope(owner);
+    await telemetry.clearMobileTelemetryEvents(initial);
     await expect(flush()).rejects.toThrow("Incomplete");
     expect(await flush()).toBe(1);
     expect(await flush()).toBe(0);

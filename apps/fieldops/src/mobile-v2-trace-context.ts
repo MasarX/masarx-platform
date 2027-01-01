@@ -1,5 +1,18 @@
+// Mobile V2 trace-context helper — RN-compatible parallel of
+// `scripts/utils/trace-context.js` (which is Node CommonJS and not bundleable
+// into the FE). Produces a W3C-format `traceparent` plus a UUID
+// `correlation_id` per RPC call so mobile decisions can be linked back to
+// `decision_log` rows server-side and to other surfaces in the trace stream.
+//
+// Closes the engineering audit's MINOR follow-up:
+//   "callRpc still calls client.rpc(name, params) directly with no
+//    x-correlation-id / traceparent headers. AGENTS.md trace-context
+//    end-to-end propagation applies to scripts; mobile-FE propagation is a
+//    follow-up."
+//
 // FieldOps supplies this context to createMobileClient's fetch wrapper.
 // Emit the exact transport IDs, including for concurrent calls to the same RPC.
+import { mobileTelemetryScope } from "./mobile-telemetry-scope";
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
 
 /** RFC 4122 UUID v4 string. */
@@ -9,6 +22,7 @@ export type MobileV2Uuid = string;
 export type MobileV2Traceparent = string;
 
 export interface MobileV2TraceContext {
+  readonly isCurrent: () => boolean;
   readonly correlationId: MobileV2Uuid;
   readonly traceId: string;
   readonly parentId: string;
@@ -59,11 +73,13 @@ export function newSpanId(): string {
 
 /** Build a complete trace context for one RPC invocation. */
 export function newMobileV2TraceContext(): MobileV2TraceContext {
+  const scope = mobileTelemetryScope();
   const correlationId = newMobileV2Uuid();
   const traceId = uuidToTraceId(correlationId);
   const parentId = newSpanId();
   const flags = "01"; // sampled
   return Object.freeze({
+    isCurrent: () => scope === mobileTelemetryScope(),
     correlationId,
     traceId,
     parentId,

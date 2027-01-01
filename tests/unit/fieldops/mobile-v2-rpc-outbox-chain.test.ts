@@ -1,4 +1,4 @@
-import { clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "../../../apps/fieldops/src/mobile-telemetry";
+import { bindMobileTelemetryScope, clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "../../../apps/fieldops/src/mobile-telemetry";
 // Mobile V2 sheet-submit -> RPC -> offline-outbox integration coverage.
 //
 // Closes the open audit follow-up: the existing mobile-v2-rpc-outbox suite
@@ -504,9 +504,19 @@ describe("isMissingRpcError — classifies a genuinely-absent resolver", () => {
 });
 
 test("V2 measures pending depth after a limited drain and excludes empty ticks", async () => {
+  const owner = { organizationId: "one", userId: "driver", device_cohort: "web" };
+  await bindMobileTelemetryScope(owner);
   await clearMobileTelemetryEvents();
   const outbox = createDrainBundle();
   const supabase = okSupabase();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const write = callRpcOrEnqueue(ctxWith(offlineSupabase(), { enqueue: () => gate }), "write", {});
+  await outbox.enqueue({ rpc: "stale", args: {} });
+  await drainMobileV2Outbox({ supabase, outbox: { ...outbox, countPending: () => gate.then(() => 9) } });
+  await bindMobileTelemetryScope({ ...owner, userId: "other" });
+  release();
+  await expect(write).rejects.toThrow("Network request failed");
   await drainMobileV2Outbox({ supabase, outbox });
   await outbox.enqueue({ rpc: "first", args: {} });
   await outbox.enqueue({ rpc: "second", args: {} });

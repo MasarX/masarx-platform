@@ -78,56 +78,34 @@ ON CONFLICT (table_schema, table_name) DO NOTHING;
 -- this boundary. Unknown keys and every arbitrary value are dropped before the
 -- event ledger is written, so a caller cannot smuggle PII under an allowed key.
 CREATE OR REPLACE FUNCTION public.redact_fieldops_mobile_telemetry_metadata_v1(p_metadata JSONB)
-RETURNS JSONB
-LANGUAGE SQL
-IMMUTABLE
+RETURNS JSONB LANGUAGE SQL IMMUTABLE
 SET search_path TO public, extensions, pg_temp
 AS $function$
   SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb)
     FROM jsonb_each(CASE WHEN jsonb_typeof(p_metadata) = 'object' THEN p_metadata ELSE '{}'::jsonb END)
    WHERE (key, value) IN (
-     ('source', '"rpc"'::jsonb),
-     ('source', '"drain"'::jsonb),
-     ('status', '"queued"'::jsonb),
-     ('status', '"complete"'::jsonb),
-     ('status', '"error"'::jsonb),
-     ('status', '"success"'::jsonb),
-     ('status', '"failure"'::jsonb),
-     ('status', '"pending"'::jsonb),
-     ('transport', '"rpc"'::jsonb),
-     ('transport', '"rest"'::jsonb)
+     ('source', '"rpc"'::jsonb), ('source', '"drain"'::jsonb),
+     ('status', '"queued"'::jsonb), ('status', '"complete"'::jsonb),
+     ('status', '"error"'::jsonb), ('status', '"success"'::jsonb),
+     ('status', '"failure"'::jsonb), ('status', '"pending"'::jsonb),
+     ('transport', '"rpc"'::jsonb), ('transport', '"rest"'::jsonb)
    );
 $function$;
 REVOKE ALL ON FUNCTION public.redact_fieldops_mobile_telemetry_metadata_v1(JSONB) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.redact_fieldops_mobile_telemetry_metadata_v1(JSONB) TO postgres;
 
 CREATE OR REPLACE FUNCTION api.ingest_fieldops_mobile_telemetry_v1(p_events JSONB)
-RETURNS JSONB
-LANGUAGE plpgsql
-SECURITY DEFINER
-VOLATILE
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER VOLATILE
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
   v_user UUID := auth.uid();
   v_org UUID := public.current_user_org_id();
   v_role TEXT := COALESCE(auth.jwt()->>'role', current_setting('request.jwt.claim.role', TRUE), '');
-  v_event JSONB;
-  v_idempotency TEXT;
-  v_event_type TEXT;
-  v_captured_at TIMESTAMPTZ;
-  v_device_cohort TEXT;
-  v_app_version TEXT;
-  v_network_state TEXT;
-  v_offline BOOLEAN;
-  v_retry_count INTEGER;
-  v_sync_state TEXT;
-  v_outbox_state TEXT;
-  v_sync_duration INTEGER;
-  v_outbox_depth INTEGER;
-  v_traceparent TEXT;
-  v_metadata JSONB;
-  v_event_id UUID;
+  v_event JSONB; v_idempotency TEXT; v_event_type TEXT; v_captured_at TIMESTAMPTZ;
+  v_device_cohort TEXT; v_app_version TEXT; v_network_state TEXT; v_offline BOOLEAN;
+  v_retry_count INTEGER; v_sync_state TEXT; v_outbox_state TEXT; v_sync_duration INTEGER;
+  v_outbox_depth INTEGER; v_traceparent TEXT; v_metadata JSONB; v_event_id UUID;
   v_bucket TIMESTAMPTZ;
   v_accepted INTEGER := 0;
   v_deduped INTEGER := 0;
@@ -148,8 +126,7 @@ BEGIN
     RAISE EXCEPTION 'p_events must contain between 1 and 200 events' USING ERRCODE = '22023';
   END IF;
 
-  FOR v_event IN SELECT value FROM jsonb_array_elements(p_events)
-  LOOP
+  FOR v_event IN SELECT value FROM jsonb_array_elements(p_events) LOOP
     IF jsonb_typeof(v_event) IS DISTINCT FROM 'object' THEN
       RAISE EXCEPTION 'FieldOps telemetry event must be an object' USING ERRCODE = '22023';
     END IF;
@@ -244,10 +221,7 @@ END;
 $function$;
 
 CREATE OR REPLACE FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(p_args JSONB DEFAULT '{}'::jsonb)
-RETURNS JSONB
-LANGUAGE plpgsql
-SECURITY DEFINER
-STABLE
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER STABLE
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
