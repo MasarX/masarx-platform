@@ -28,7 +28,7 @@ describe('DEV sweep capture workflow', () => {
     // No schedule maps to this lane.
     expect(workflow.on.workflow_dispatch.inputs.operation.options).toContain('dev-sweep-capture');
     expect(workflow.jobs.admit.steps[0].run).not.toMatch(/schedule:.*lane=dev-sweep-capture/);
-    expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-capture' && github.repository == 'MasarX/masarx-platform'");
+    expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-capture' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && github.repository == 'MasarX/masarx-platform'");
     expect(job['runs-on']).toBe('ubuntu-24.04');
     expect(job.environment).toEqual({ name: 'dev', deployment: false });
     expect(job['continue-on-error']).toBeUndefined();

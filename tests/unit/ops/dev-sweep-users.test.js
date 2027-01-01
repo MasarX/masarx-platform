@@ -30,7 +30,7 @@ test('sweep provisioning has one canonical DEV main dispatch job and only upload
   expect(workflow.on.workflow_dispatch.inputs.owner_accounts).toMatchObject({ type: 'boolean', default: false });
   expect(job.steps.find(step => step.run).env.SWEEP_OWNER_ACCOUNTS).toBe('${{ inputs.owner_accounts }}');
   expect(job.environment).toBe('dev');
-  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-users' && github.repository == 'MasarX/masarx-platform'");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-users' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && github.repository == 'MasarX/masarx-platform'");
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const database = parse(read('.github/workflows/main.yml')).jobs.database;
