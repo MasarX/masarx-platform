@@ -99,10 +99,8 @@ type ResourceViewEntry = UiTableView & {
   summary_row?: boolean | null;
 };
 
-const t = createUiTranslator("ui.resourcePage");
 // The command registry is a settings category, so editing it is a settings change (#2260).
 const MANAGE_COMMANDS_CAPABILITY = "settings.write";
-const actionsMenuT = createUiTranslator("ui.resourceActions");
 
 /** The resource's configured, available and blocked action counts: one source for the summary row and the More actions menu. */
 function ResourceActionCounts({
@@ -112,6 +110,7 @@ function ResourceActionCounts({
   stats: ResourceActionStats;
   testIdBase?: string;
 }) {
+  const t = createUiTranslator("ui.resourcePage");
   const testId = (suffix: string) => (testIdBase ? `${testIdBase}-${suffix}` : undefined);
   const countClassName = "inline-flex items-center rounded-md px-2 py-1 text-ui-ink";
   if (stats.total === 0) {
@@ -137,7 +136,6 @@ function ResourceActionCounts({
     </>
   );
 }
-const errorT = createUiTranslator("ui.feedback.error");
 
 type ResourcePageProps = {
   appKey: "console" | "portal";
@@ -417,6 +415,9 @@ export async function ResourcePage({
 
   const toPromise = <T,>(runner: () => Promise<T>) => Promise.resolve().then(runner);
   const locale = getPublicConfig().locale;
+  const t = createUiTranslator("ui.resourcePage", { locale });
+  const actionsMenuT = createUiTranslator("ui.resourceActions", { locale });
+  const errorT = createUiTranslator("ui.feedback.error", { locale });
 
   let registry: UiReadRegistry | null = null;
   let me: UiMe | null = null;

@@ -8,6 +8,7 @@ import {
 import { normalizeUiScopeType } from "./scope-normalize";
 import {
   buildListResourceArgs,
+  resourceReadRequest,
   type UiListResourceOptions,
 } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
@@ -480,19 +481,23 @@ export function createUiClientFromSupabase(
       options?: UiListResourceOptions | null
     ) =>
       rpc<UiResourceList>(
-        "ui_list_resource_v1",
-        buildListResourceArgs(resource, filters, limit, offset, sort, options)
+        ...resourceReadRequest(
+          "ui_list_resource_v1",
+          buildListResourceArgs(resource, filters, limit, offset, sort, options)
+        )
       ),
     resourceMetrics: (
       resource: string,
       filters?: Record<string, unknown>,
       columns?: string[] | null
     ) =>
-      rpc<UiResourceMetrics>("ui_resource_metrics_v1", {
-        p_resource: resource,
-        p_filters: filters ?? {},
-        p_columns: columns ?? null,
-      }),
+      rpc<UiResourceMetrics>(
+        ...resourceReadRequest("ui_resource_metrics_v1", {
+          p_resource: resource,
+          p_filters: filters ?? {},
+          p_columns: columns ?? null,
+        })
+      ),
     updateResource: (params: {
       resource: string;
       id: string;
@@ -1017,7 +1022,9 @@ export function createUiClientFromSupabase(
         p_config: params.config ?? {},
       }),
     getResource: (resource: string, id: string) =>
-      rpc<UiResourceDetail>("ui_get_resource_v1", { p_resource: resource, p_id: id }),
+      rpc<UiResourceDetail>(
+        ...resourceReadRequest("ui_get_resource_v1", { p_resource: resource, p_id: id })
+      ),
     getWorkflowRunOutputStatus: (
       workflowRunId: string,
       outputUrlPaths?: string[] | null

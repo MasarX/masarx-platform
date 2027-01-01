@@ -95,7 +95,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/security/audit-logs` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`audit_table_changes`. |
+| `/security/audit-logs` | `ResourcePage` (local wrapper) | `ui_list_audit_changes_v1`, `ui_audit_change_metrics_v1`, `ui_get_audit_change_v1` | Y | Y | Y | Y | Raw changes for the signed-in organization with `audit_log.read`, outside support sessions. |
 | `/security/token-rotation` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`token_rotation_requests`. |
 
 ### Settings
