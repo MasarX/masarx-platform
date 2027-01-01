@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(16);
+SELECT plan(25);
 
 SELECT has_table('public', 'feature_flag_overrides', 'durable feature-flag override rows exist');
 SELECT has_table('public', 'feature_flag_override_audit', 'override audit rows exist');
@@ -88,6 +88,58 @@ SELECT ok(NOT EXISTS (
 SELECT is(public.feature_flag_override_target_owned_v1(
   'user', current_setting('test.sys04.user')::uuid), FALSE,
   'target ownership helper denies an unauthenticated or cross-tenant target');
+
+-- Both rejected values are active in their catalogs. Membership alone is insufficient.
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, sort_order, status)
+SELECT id, 'restored', 'Restored', 40, 'active'
+FROM public.lookup_definitions WHERE category = 'feature_flag_override_action';
+SELECT is(count(*), 2::bigint, 'source and restored are active lookup values')
+FROM public.lookup_values v JOIN public.lookup_definitions d ON d.id = v.lookup_definition_id
+WHERE (d.category, v.value) IN (('scope_type', 'source'), ('feature_flag_override_action', 'restored'))
+  AND v.status = 'active' AND v.retired_at IS NULL;
+
+SELECT throws_ok($$
+  INSERT INTO public.feature_flag_overrides (feature_flag_id, scope_type, scope_id, enabled, reason)
+  VALUES (current_setting('test.sys04.flag')::uuid, 'source', gen_random_uuid(), true, 'unsupported tier')
+$$, '23514', 'Invalid lookup value for public.feature_flag_overrides.scope_type: "source" is not an allowed value for category "scope_type"',
+  'inserts reject unsupported scope tiers even with a scope ID');
+SELECT throws_ok($$
+  UPDATE public.feature_flag_overrides SET scope_type = 'source'
+  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND scope_type = 'user'
+$$, '23514', 'Invalid lookup value for public.feature_flag_overrides.scope_type: "source" is not an allowed value for category "scope_type"',
+  'updates enforce the same scope subset');
+
+SELECT throws_ok($$
+  UPDATE public.feature_flag_overrides SET scope_id = gen_random_uuid()
+  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND scope_type = 'global'
+$$, '23514', NULL, 'global scope cannot carry a target');
+SELECT throws_ok($$
+  UPDATE public.feature_flag_overrides SET scope_id = NULL
+  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND scope_type = 'user'
+$$, '23514', NULL, 'non-global scope requires a target');
+WITH changed AS (
+  UPDATE public.feature_flag_overrides SET scope_type = 'user', scope_id = gen_random_uuid()
+  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND scope_type = 'global'
+  RETURNING scope_type
+)
+SELECT is((SELECT scope_type FROM changed), 'user', 'a valid scope and target change succeeds');
+
+SELECT throws_ok($$
+  INSERT INTO public.feature_flag_override_audit (feature_flag_id, action, reason)
+  VALUES (current_setting('test.sys04.flag')::uuid, 'restored', 'unsupported action')
+$$, '23514', 'Invalid lookup value for public.feature_flag_override_audit.action: "restored" is not an allowed value for category "feature_flag_override_action"',
+  'adding an active action cannot expand the audit contract');
+INSERT INTO public.feature_flag_override_audit (feature_flag_id, action, reason)
+SELECT current_setting('test.sys04.flag')::uuid, action, 'audit contract'
+FROM (VALUES ('created'), ('updated'), ('removed')) AS a(action);
+SELECT throws_ok($$
+  UPDATE public.feature_flag_override_audit SET action = 'restored'
+  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND action = 'created'
+$$, '42501', 'feature_flag_override_audit is append-only', 'the statement guard rejects updates before row validation');
+SELECT is(ARRAY(
+  SELECT action FROM public.feature_flag_override_audit
+  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid ORDER BY action
+), ARRAY['created', 'removed', 'updated'], 'all three valid audit actions persist unchanged');
 
 SELECT * FROM finish();
 ROLLBACK;

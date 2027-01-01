@@ -5,7 +5,7 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 CREATE TABLE public.feature_flag_overrides (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   feature_flag_id UUID NOT NULL REFERENCES public.feature_flags(id) ON DELETE CASCADE,
-  scope_type TEXT NOT NULL CHECK (scope_type IN ('global', 'tenant', 'client', 'sender', 'user')),
+  scope_type TEXT NOT NULL,
   scope_id UUID,
   enabled BOOLEAN NOT NULL,
   rollout_percentage INTEGER NOT NULL DEFAULT 100 CHECK (rollout_percentage BETWEEN 0 AND 100),
@@ -28,7 +28,7 @@ CREATE TABLE public.feature_flag_override_audit (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   feature_flag_id UUID NOT NULL,
   override_id UUID,
-  action TEXT NOT NULL CHECK (action IN ('created', 'updated', 'removed')),
+  action TEXT NOT NULL,
   old_row JSONB,
   new_row JSONB,
   reason TEXT NOT NULL CHECK (octet_length(btrim(reason)) BETWEEN 1 AND 1000),
@@ -37,6 +37,35 @@ CREATE TABLE public.feature_flag_override_audit (
 );
 CREATE INDEX feature_flag_override_audit_flag_idx ON public.feature_flag_override_audit
   (feature_flag_id, created_at DESC, id DESC);
+
+-- The shared scope_type catalog includes user, unlike the base flag's feature_flag_scope.
+-- Pin both subsets so catalog additions cannot introduce new tiers or audit actions.
+INSERT INTO public.lookup_definitions (category, description, owner_role, approval_policy, is_mutable)
+VALUES ('feature_flag_override_action', 'Feature flag override audit action', 'engineering', 'tier_1', false);
+
+WITH seeded_actions AS (
+  INSERT INTO public.lookup_values (lookup_definition_id, value, label, sort_order, status)
+  SELECT d.id, a.value, a.label, a.sort_order, 'active'
+  FROM public.lookup_definitions d
+  CROSS JOIN (VALUES ('created', 'Created', 10), ('updated', 'Updated', 20),
+                     ('removed', 'Removed', 30)) AS a(value, label, sort_order)
+  WHERE d.category = 'feature_flag_override_action'
+  RETURNING value
+)
+INSERT INTO public.lookup_column_contracts (table_schema, table_name, column_name, lookup_category, allowed_values)
+SELECT 'public', 'feature_flag_override_audit', 'action', 'feature_flag_override_action',
+       ARRAY(SELECT value FROM seeded_actions ORDER BY value)
+UNION ALL
+SELECT 'public', 'feature_flag_overrides', 'scope_type', 'scope_type',
+       ARRAY['global', 'tenant', 'client', 'sender', 'user'];
+
+-- Match apply_lookup_column_contracts' trigger names without refreshing unrelated tables.
+CREATE TRIGGER trg_lookup_contract_e1fdc4195059
+  BEFORE INSERT OR UPDATE OF scope_type ON public.feature_flag_overrides
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+CREATE TRIGGER trg_lookup_contract_17f7371a95fb
+  BEFORE INSERT OR UPDATE OF action ON public.feature_flag_override_audit
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
 
 ALTER TABLE public.feature_flag_overrides ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.feature_flag_override_audit ENABLE ROW LEVEL SECURITY;
