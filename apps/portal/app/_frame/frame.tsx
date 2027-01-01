@@ -21,11 +21,10 @@ import { useReadRegistry } from "../../../../packages/ui/src/read-registry-clien
 import { useHydrated } from "../../../../packages/ui/src/hooks/use-hydrated";
 import { Icon, isIconName } from "../_kit";
 import { AccountMenu, useScopeName, type Account } from "./account-menu";
-import { BrandMark } from "./brand";
+import { ShellBrand, type ShellBranding } from "../../../../packages/ui/src/shell-brand";
 import { activeItemId, hasGroups, splitMenu, type MenuSection } from "./menu";
 import { barButton, ThemeMenu } from "./theme-menu";
 import { NotificationCenter, type Notification } from "../../../../packages/ui/src/notification-center";
-import { DEFAULT_TENANT_BRANDING, type TenantBrandingConfig } from "@masarx/config/tenant-branding";
 
 const loadSearch = () => import("./search").then((mod) => ({ default: mod.Search }));
 const Search = React.lazy(loadSearch);
@@ -34,6 +33,7 @@ const { navigation: defaults, layout } = getUiDefaults();
 
 export type FrameProps = {
   appName: string;
+  branding?: ShellBranding;
   locale: string;
   basePath: string;
   sections: UiNavigationSection[];
@@ -43,7 +43,6 @@ export type FrameProps = {
   /** The skip link, rendered on the server so it is there before scripts load. */
   skipLink: React.ReactNode;
   children: React.ReactNode;
-  branding?: TenantBrandingConfig;
 };
 
 /** The Portal's own frame: one dark bar, the menu at the side (a drawer below lg) and the page. */
@@ -65,7 +64,7 @@ export function Frame(props: FrameProps) {
   );
 }
 
-function FrameBody({ appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children, branding = DEFAULT_TENANT_BRANDING }: FrameProps) {
+function FrameBody({ appName, branding, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
   const t = useTranslations("portal.frame");
   const pathname = usePathname() ?? "/";
   const router = useRouter();
@@ -147,7 +146,10 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
   }, [pathname]);
 
   const where = scopeName(account.scopeType, account.scopeName) || account.organization;
-  const place = account.scopeName ?? account.organization ?? where;
+  // Tenant scope already names the organization. Keep a distinct sender or client visible.
+  const place = branding
+    ? account.scopeType === "tenant" ? null : account.scopeName
+    : account.scopeName ?? account.organization ?? where;
   const menuProps = {
     menu,
     active,
@@ -158,16 +160,14 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-ui-paper text-ui-ink lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible" style={{ "--action": branding.primaryColor, "--action-ink": branding.primaryInk, "--accent": branding.accentColor, "--accent-ink": branding.accentInk } as React.CSSProperties} data-tenant-branding={branding.organizationId ?? "default"}>
+    <div className="flex min-h-dvh flex-col bg-ui-paper text-ui-ink lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
       {skipLink}
       <header className="ui-chrome-surface print:hidden sticky top-0 z-40 flex h-14 shrink-0 items-center gap-1 border-b border-ui-border px-1 lg:static lg:h-[52px] lg:gap-2 lg:px-4" data-testid="portal-app-shell-toolbar">
         <button type="button" className={cn(barButton, "lg:hidden")} aria-label={t("menu.open")} disabled={!hydrated} aria-busy={!hydrated || undefined} onClick={() => setMenuOpen(true)} data-testid="portal-app-shell-mobile-open">
           <Icon name="menu" size={20} />
         </button>
         <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-1 text-[15px] font-semibold text-ui-ink no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent">
-          <BrandMark branding={branding} />
-          <bdi className={cn("truncate", place && "max-lg:hidden")}>{appName}</bdi>
-          {branding.orgName && branding.orgName !== "MasarX" ? <bdi className="sr-only">{branding.orgName}</bdi> : null}
+          <ShellBrand appName={appName} branding={branding} compact={Boolean(place)} />
           {place ? (
             // One element for every width: a hidden copy of the name could not be checked and masked in screenshots.
             <bdi className="truncate lg:ms-1 lg:min-w-0 lg:border-s lg:border-ui-border lg:ps-3 lg:text-[13px] lg:font-normal lg:text-ui-muted" title={where ?? undefined} data-evidence-mask="context-identity">

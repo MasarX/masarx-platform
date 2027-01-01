@@ -34,7 +34,8 @@ import { appFontClassName } from "./fonts";
 import { resolveSafeAppBasePath } from "../../packages/ui/src/url-guard";
 import { resolveAppBasePath } from "./app-base-path";
 import { pointAppHomeNavigationAt, resolveAppLandingHref } from "../../packages/ui/src/app-landing";
-import { DEFAULT_TENANT_BRANDING, resolveTenantBranding, type TenantBrandingConfig } from "@masarx/config/tenant-branding";
+import { resolveTenantBranding } from "@masarx/config/tenant-branding";
+import type { ShellBranding } from "../../packages/ui/src/shell-brand";
 
 export type AppKey = "console" | "portal";
 export type AppAuthMode = "required" | "optional";
@@ -97,7 +98,7 @@ export type AppViewContextWithConfig = AppContextWithConfig & {
   signOutRequestId: string | null;
   uiDefaults: ReturnType<typeof getUiDefaults>;
   landingHref: string | null;
-  tenantBranding: TenantBrandingConfig;
+  tenantBranding: ShellBranding | undefined;
 };
 
 export type AppGate = React.ComponentType<React.ComponentProps<typeof AuthGate>>;
@@ -285,7 +286,6 @@ export async function createAppViewContext({
   let accessToken: string | null = null;
   let sessionUserId: string | null = null;
   let landingHref: string | null = null;
-  let tenantBranding = resolveTenantBranding(null, { ...DEFAULT_TENANT_BRANDING, orgName: baseContext.appName, locale: baseContext.locale });
 
   try {
     const { user, accessToken: verifiedAccessToken, error } =
@@ -318,14 +318,6 @@ export async function createAppViewContext({
         : await ui.context(appKey);
       me = context.me;
       navigation = localizeNavigation(normalizeNavigation(context.navigation), baseContext.locale);
-      const organizationId = me?.org?.id ?? null;
-      if (organizationId) {
-        const organization = await ui.getResource("organizations", organizationId).catch(() => null);
-        const record = organization && typeof organization === "object" && !Array.isArray(organization) ? organization as Record<string, unknown> : {};
-        const defaults = record.default_settings;
-        const branding = defaults && typeof defaults === "object" && !Array.isArray(defaults) ? (defaults as Record<string, unknown>).branding : undefined;
-        tenantBranding = resolveTenantBranding({ ...record, ...(branding && typeof branding === "object" && !Array.isArray(branding) ? branding : {}), organizationId, orgName: record.name ?? me?.org?.name }, { organizationId, orgName: me?.org?.name ?? baseContext.appName, locale: baseContext.locale });
-      }
       if (appKey === "portal" && me?.user?.user_type) {
         const dashboardConfig = await ui.dashboardConfig().catch(() => null);
         landingHref = resolveAppLandingHref(dashboardConfig, {
@@ -348,6 +340,32 @@ export async function createAppViewContext({
 
   const capabilities = Array.isArray(me?.capabilities) ? me.capabilities : [];
   const capabilitySet = resolveCapabilitySet(capabilities);
+  const organizationId = me?.org?.id?.trim();
+  let tenantBranding: ShellBranding | undefined;
+  if (organizationId) {
+    const fallback = { organizationId, orgName: me?.org?.name || baseContext.appName, locale: baseContext.locale };
+    // Branding is optional. A refused or missing row must never block the page.
+    const row = hasCapability(capabilitySet, "organizations.read")
+      ? await ui.getResource("organizations", organizationId).catch(() => null)
+      : null;
+    if (row?.id === organizationId) {
+      const settings = row.default_settings;
+      const brand = settings && typeof settings === "object" && "branding" in settings ? settings.branding : null;
+      tenantBranding = resolveTenantBranding({
+        ...(brand && typeof brand === "object" && !Array.isArray(brand) ? brand : {}),
+        organizationId,
+        orgName: row.name ?? fallback.orgName,
+      }, fallback);
+      // The default registry projection omits default_settings. The profile
+      // endpoint supplies saved colors and logo metadata to editors only.
+      const scope = me?.access_scope?.scope_type;
+      if (me?.user?.id && (scope === "tenant" || scope === "platform") && hasCapability(capabilitySet, "organizations.write")) {
+        tenantBranding.profileUserId = me.user.id;
+      }
+    } else {
+      tenantBranding = resolveTenantBranding(null, fallback);
+    }
+  }
   const canRequestScope = hasCapability(capabilitySet, "access_policy.request");
   const isSuperAdmin = me?.user?.user_type === "super_admin";
   const safeBasePath = resolveSafeAppBasePath(appBasePath);

@@ -1,12 +1,10 @@
-import type { CSSProperties } from "react";
 import type { AppFrame } from "../../../shared/app-layout";
 import { SkipLink } from "@masarx/ui";
 import { resolvePortalAppName } from "./app-name";
 import { Frame } from "./frame";
-import { BrandMark } from "./brand";
+import { BrandMark } from "../../../../packages/ui/src/brand-mark";
 import { LanguageSwitch } from "./language-switch";
 import { ThemeMenu } from "./theme-menu";
-import { DEFAULT_TENANT_BRANDING } from "@masarx/config/tenant-branding";
 
 const signedLink = (href: string | null, requestId: string | null) => (href ? { href, requestId } : null);
 
@@ -18,15 +16,14 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
     localizedTitle: t("app.title"),
   });
   const skipLink = <SkipLink locale={locale} messages={messages} />;
-  const branding = context.tenantBranding ?? DEFAULT_TENANT_BRANDING;
 
   if (!context.hasSession) {
     return (
-      <div className="flex min-h-dvh flex-col bg-ui-paper text-ui-ink" style={{ "--action": branding.primaryColor, "--action-ink": branding.primaryInk, "--accent": branding.accentColor, "--accent-ink": branding.accentInk } as CSSProperties} data-testid="portal-signed-out-frame">
+      <div className="flex min-h-dvh flex-col bg-ui-paper text-ui-ink" data-testid="portal-signed-out-frame">
         {skipLink}
         <header className="ui-chrome-surface flex h-14 shrink-0 items-center justify-between gap-3 border-b border-ui-border px-4 lg:h-[52px]">
           <span className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
-            <BrandMark branding={branding} />
+            <BrandMark />
             <bdi className="truncate">{appName}</bdi>
           </span>
           <span className="flex shrink-0 items-center gap-1">
@@ -73,7 +70,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
         details,
       }}
       skipLink={skipLink}
-      branding={branding}
+      branding={context.tenantBranding}
     >
       {children}
     </Frame>

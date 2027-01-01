@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { AppShell } from "../../packages/ui/src/app-shell";
 import { focusRingClasses } from "../../packages/ui/src/form-classes";
 import { UiNavigationProvider } from "../../packages/ui/src/ui-navigation-context";
-import { resolveTenantBranding } from "@masarx/config/tenant-branding";
 
 const FOCUS_RING_TOKENS = focusRingClasses.split(/\s+/);
 
@@ -68,15 +67,6 @@ test("app shell applies full-width layout when requested", () => {
   );
   const root = container.firstChild as HTMLElement;
   expect(root.style.getPropertyValue("--ui-layout-max-width")).toBe("100%");
-});
-
-test.each(["en", "ar"] as const)("legacy shell applies scoped branding tokens and logo in %s", (locale) => {
-  const branding = resolveTenantBranding({ organizationId: locale === "en" ? "org-a" : "org-b", name: locale === "en" ? "A Logistics" : "شركة باء", logoUrl: `https://cdn.example.test/${locale}.svg`, primaryColor: "#123456", accentColor: "#0f766e", locale });
-  const { container } = render(<div dir={locale === "ar" ? "rtl" : "ltr"}><AppShell appName="Console" branding={branding}><div>Content</div></AppShell></div>);
-  const root = (container.firstChild as HTMLElement).firstChild as HTMLElement;
-  expect(root.style.getPropertyValue("--action")).toBe("#123456");
-  expect(root.querySelector(`img[src="${branding.logoUrl}"]`)).toBeInTheDocument();
-  expect(root.querySelector("svg")).toBeNull();
 });
 
 test("app shell shows breadcrumbs when navigation resolves", () => {

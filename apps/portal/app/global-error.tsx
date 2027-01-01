@@ -8,7 +8,7 @@ import enApp from "../messages/en.json";
 import ar from "../messages/areas/ar/frame.json";
 import en from "../messages/areas/en/frame.json";
 import { resolvePortalAppName } from "./_frame/app-name";
-import { BrandMark } from "./_frame/brand";
+import { BrandMark } from "../../../packages/ui/src/brand-mark";
 import { asLocale, LOCALE_COOKIE } from "./_frame/locale";
 import { PageError } from "./_frame/page-error";
 import "./globals.css";
