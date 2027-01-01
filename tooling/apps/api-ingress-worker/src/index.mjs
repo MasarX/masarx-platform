@@ -653,18 +653,60 @@ export const resolveIngress = (request, env) => {
   };
 };
 
+async function wakeOutbound(origin) {
+  const response = await fetch(new URL('/functions/v1/outbound-wake', origin), {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  await response.body?.cancel();
+  if (response.status !== 202) throw new Error('Outbound wake signal was rejected.');
+}
+
+// Reject a misbound service JWT before sending anything. The gateway
+// verifies the project signature. No request data supplies these bindings.
+function isAnonJwt(value) {
+  if (typeof value !== 'string' || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return false;
+  try {
+    const payload = value.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload))?.role === 'anon';
+  } catch {
+    return false;
+  }
+}
+
+async function dispatchTenantErasure(origin, env) {
+  if (env.TENANT_STORAGE_ERASURE_ENABLED !== 'true') return;
+  const token = env.TENANT_STORAGE_ERASURE_TOKEN;
+  const jwt = env.SUPABASE_ANON_KEY;
+  if (!isAnonJwt(jwt) || typeof token !== 'string' || !/^[\w-]{32,128}$/.test(token) ||
+      /^sb_(secret|publishable)_/.test(token) || origin.username || origin.password) {
+    throw new Error('Tenant erasure dispatcher is unconfigured.');
+  }
+  const response = await fetch(new URL('/functions/v1/tenant-storage-erasure', origin), {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(35_000),
+    headers: {
+      authorization: `Bearer ${jwt}`,
+      'content-type': 'application/json',
+      'x-tenant-storage-erasure-token': token,
+    },
+    body: '{}',
+  });
+  await response.body?.cancel();
+  if (response.status !== 200) throw new Error('Tenant erasure dispatch failed.');
+}
+
 export default {
   async scheduled(_controller, env) {
     const origin = new URL(env.UPSTREAM_ORIGIN);
     if (origin.protocol !== 'https:') throw new Error('Outbound wake requires an HTTPS upstream.');
-    const url = new URL('/functions/v1/outbound-wake', origin);
-    const response = await fetch(url, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-    });
-    await response.body?.cancel();
-    if (response.status !== 202) throw new Error('Outbound wake signal was rejected.');
+    // Neither failure may cancel the other scheduled handoff.
+    const results = await Promise.allSettled([wakeOutbound(origin), dispatchTenantErasure(origin, env)]);
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+    }
   },
 
   async fetch(request, env) {

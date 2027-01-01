@@ -82,16 +82,21 @@ SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('org_a')), 
 SELECT ok(NOT has_function_privilege(r, 'public.tenant_erase_logs_v1(uuid,integer)', 'EXECUTE'), r || ' cannot erase logs directly') FROM unnest(ARRAY['authenticated', 'service_role']) r;
 INSERT INTO organization_lifecycle(organization_id, status) VALUES (pg_temp.i('org_a'), 'closed') ON CONFLICT (organization_id) DO UPDATE SET status = 'closed';
 SELECT set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.i('staff'), 'role', 'authenticated')::text, true), set_config('request.jwt.claim.sub', pg_temp.i('staff')::text, true), set_config('request.jwt.claim.role', 'authenticated', true);
+\ir ../helpers/tenant_erasure_fixture.psql
 CREATE FUNCTION pg_temp.erase() RETURNS text LANGUAGE plpgsql AS $$
-DECLARE r jsonb;
+DECLARE state text;
 BEGIN
+  PERFORM api.tenant_storage_claim_deletions_v1(1);
+  PERFORM api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', pg_temp.i('org_a'),
+    'action', 'request_erase', 'reason', 'Requested', 'confirm_name', 'Logs org_a'));
   FOR n IN 1..40 LOOP
-    r := api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', pg_temp.i('org_a'), 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Logs org_a'));
-    EXIT WHEN (r->>'done')::boolean;
+    PERFORM public.tenant_erasure_tick_v1();
+    SELECT status INTO state FROM public.organization_lifecycle WHERE organization_id = pg_temp.i('org_a');
+    EXIT WHEN state = 'erased';
   END LOOP;
-  RETURN r->>'lifecycle_status';
+  RETURN state;
 END $$;
-SELECT is(pg_temp.erase(), 'erased', 'staff erase the organization');
+SELECT is(pg_temp.erase(), 'erased', 'the server finishes the staff request including log cleanup');
 CREATE TEMP TABLE lpr_place(name text, a int, b int);
 INSERT INTO lpr_place VALUES ('archive.decision_log_lpr_old', 0, 1), ('archive.api_call_log_lpr_archived', 0, 3), ('archive.audit_table_changes_lpr_old', 1, 1), ('archive.finance_events_lpr', 1, 1);
 SELECT is(ARRAY[pg_temp.left(name, 'org_a'), pg_temp.left(name, 'org_b')], ARRAY[a, b], name || CASE a WHEN 0 THEN ': its rows are gone, those of the other one stay' ELSE ' stays as it was' END) FROM lpr_place;

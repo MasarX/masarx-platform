@@ -12,13 +12,19 @@ async function refreshTenants(client: QueryClient): Promise<void> {
 }
 
 export function usePlatformTenants(enabled: boolean) {
-  return useQuery({ queryKey: [KEY, 'list'], queryFn: tenants.ui_platform_tenants_v1, enabled });
+  return useQuery({
+    queryKey: [KEY, 'list'],
+    queryFn: tenants.ui_platform_tenants_v1,
+    enabled,
+    refetchInterval: (query) => (query.state.data?.tenants.some((row) => row.erase_pending) ? 60_000 : false),
+  });
 }
 
 export function usePlatformTenantDetail(organizationId: string) {
   return useQuery({
     queryKey: [KEY, 'detail', organizationId],
     queryFn: () => tenants.ui_platform_tenant_detail_v1(organizationId),
+    refetchInterval: (query) => (query.state.data?.tenant.erase_pending ? 60_000 : false),
   });
 }
 
@@ -44,16 +50,7 @@ export function useTenantAccount(organizationId: string, enabled: boolean) {
 export function useTenantLifecycleChange() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (args: tenants.TenantLifecycleArgs) => {
-      // The server erases a few seconds at a time, so that no single request runs out of time.
-      let result = await tenants.tenant_lifecycle_change_v1(args);
-      while (!result.done) {
-        // Files come first. They can only be deleted through the Storage API, so that happens here.
-        if (result.files?.length) await tenants.deleteTenantFiles(result.files);
-        result = await tenants.tenant_lifecycle_change_v1(args);
-      }
-      return result;
-    },
+    mutationFn: tenants.tenant_lifecycle_change_v1,
     onSuccess: () => refreshTenants(client),
   });
 }

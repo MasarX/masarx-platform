@@ -1,0 +1,29 @@
+-- Transaction-local dependency fixtures for stacked branches. Prefer real
+-- OPS-01 and relational helpers as soon as their migrations are present.
+DO $fixture$
+BEGIN
+  IF to_regclass('public.retention_legal_holds') IS NULL THEN
+    CREATE TABLE public.retention_legal_holds (
+      relation_name text, record_id uuid, organization_id uuid, reason text,
+      starts_at timestamptz DEFAULT now(), ends_at timestamptz, released_at timestamptz
+    );
+    CREATE FUNCTION public.retention_is_held_v1(text,uuid,uuid,timestamptz)
+    RETURNS boolean LANGUAGE sql AS $fn$
+      SELECT EXISTS (SELECT FROM public.retention_legal_holds WHERE relation_name = $1 AND record_id = $2
+        AND (organization_id IS NULL OR organization_id = $3) AND (released_at IS NULL OR released_at > $4));
+    $fn$;
+  END IF;
+  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN
+    CREATE FUNCTION public.tenant_assert_erasure_unheld_v1(uuid)
+    RETURNS void LANGUAGE plpgsql AS $fn$
+    BEGIN
+      IF public.tenant_storage_clear_v1($1) IS NOT TRUE THEN
+        RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
+      END IF;
+    END;
+    $fn$;
+  END IF;
+  PERFORM cron.alter_job(jobid, active := true, database := current_database())
+    FROM cron.job WHERE jobname = 'tenant_erasure_tick';
+END;
+$fixture$;

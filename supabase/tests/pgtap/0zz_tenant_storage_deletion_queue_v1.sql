@@ -16,30 +16,16 @@ SELECT ok(NOT EXISTS (
 SELECT is((SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace
            AND p.proname LIKE 'tenant_storage_%' AND has_function_privilege('service_role',p.oid,'EXECUTE')),
           3::bigint,'only three service worker entry points in api');
+SELECT is((SELECT active FROM cron.job WHERE jobname = 'tenant_erasure_tick'),false,'erasure scheduler ships disabled');
+SELECT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1())
+  AND NOT EXISTS (SELECT FROM public.tenant_erasure_worker_v1), 'disabled worker cannot claim or report ready');
+SELECT ok(NOT public.tenant_storage_clear_v1(gen_random_uuid()), 'missing retention evidence blocks erasure')
+  WHERE to_regclass('public.retention_legal_holds') IS NULL;
+\ir ../helpers/tenant_erasure_fixture.psql
 SELECT throws_ok('SELECT api.tenant_storage_claim_deletions_v1(501)',
   '22023','invalid_storage_limit','oversize claim rejected');
 SELECT throws_ok('SELECT public.tenant_storage_orphan_scan_v1(gen_random_uuid(),NULL)',
   '22023','invalid_storage_scan','unbounded scan rejected');
-
--- The stack can replay before OPS-01 lands. Emulate the dependency only
--- inside this rollback, and use its actual implementation whenever present.
-DO $fixture$
-BEGIN
-  IF to_regclass('public.retention_legal_holds') IS NULL THEN
-    IF public.tenant_storage_clear_v1(gen_random_uuid()) IS DISTINCT FROM FALSE THEN
-      RAISE EXCEPTION 'erasure allowed without retention evidence';
-    END IF;
-    CREATE TABLE public.retention_legal_holds (
-      relation_name TEXT, record_id UUID, organization_id UUID, reason TEXT, released_at TIMESTAMPTZ
-    );
-    CREATE FUNCTION public.retention_is_held_v1(TEXT,UUID,UUID,TIMESTAMPTZ)
-    RETURNS BOOLEAN LANGUAGE sql AS $fn$
-      SELECT EXISTS (SELECT FROM public.retention_legal_holds WHERE relation_name = $1 AND record_id = $2
-        AND (organization_id IS NULL OR organization_id = $3) AND released_at IS NULL);
-    $fn$;
-  END IF;
-END;
-$fixture$;
 
 CREATE FUNCTION pg_temp.queue_test() RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
 DECLARE
@@ -79,6 +65,11 @@ BEGIN
   RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'missing ledger entries block readiness');
 
   SELECT * INTO STRICT old_lease FROM api.tenant_storage_claim_deletions_v1(1);
+  RETURN NEXT throws_ok(format('SELECT api.tenant_storage_authorize_deletion_v1(%L,%L)',
+    old_lease.id,old_lease.lease_token),'42501','tenant_erasure_not_authorized',
+    'a pre-upgrade enqueue without staff authorization cannot be deleted');
+  UPDATE tenant_storage_requests_v1 SET requested_by = gen_random_uuid(), request_reason = 'Synthetic consent',
+    next_run_at = clock_timestamp() WHERE organization_id = a;
   RETURN NEXT is(old_lease.object_name,first_key,'claims the requested tenant and page only');
   RETURN NEXT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),'active lease cannot be reclaimed');
   RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(old_lease.id,old_lease.lease_token,FALSE),
