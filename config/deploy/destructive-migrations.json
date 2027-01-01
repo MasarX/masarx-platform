@@ -72,6 +72,14 @@
     "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
   },
   {
+    "file": "20270101040503_client_api_key_scope_bindings_v1.sql",
+    "sha256": "9fdf440da2544713c383286405c534ec925aed67aa00903482cc20433f81e511",
+    "issue": 3002,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T04:44:16Z",
+    "reason": "Replace the two-name rights check and global route uniqueness with array validation, immutable approved bindings and one grant per key per operation in one transaction. No keys, rows, columns or tables are removed."
+  },
+  {
     "file": "20261230101313_webhook_destination_catalog_v1.sql",
     "sha256": "e38f8bb3eda704e82da6245d989e2e1c143a126a3eadfdc6b63e422683c326ae",
     "issue": 3002,

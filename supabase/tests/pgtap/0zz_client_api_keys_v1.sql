@@ -283,6 +283,9 @@ BEGIN
   PERFORM public.block_api_gateway_source_v1(jsonb_build_object('source_id', (SELECT source_id FROM public.client_api_keys WHERE key_prefix = left(v_third, 12) AND client_id = v_client), 'reason', 'Test'));
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_third, 'GET', '/api/v1/shipments/KEY-1')), '401 invalid_token', 'the block on the API gateway page stops a key too');
 
+  RETURN QUERY SELECT * FROM pg_temp.client_api_binding_checks(v_peer,v_peer_client,v_peer_sender,
+    v_peer_key,v_staff,v_client,v_far_staff,v_reader);
+
   -- Number of keys.
   PERFORM pg_temp.act_as(v_admin);
   FOR i IN 1..4 LOOP PERFORM public.client_api_keys_create_v1(jsonb_build_object('name', 'Extra ' || i, 'rights', v_all)); END LOOP;
@@ -309,6 +312,159 @@ BEGIN
     FROM public.users u WHERE u.id = %L$$, v_org, v_client, v_staff), 'an operator without the new right can still invite a client administrator');
 END;
 $test$;
+
+-- Exercise independently revocable scope aliases on a sender-bound key. Reuse
+-- the same synthetic tenants, Edge entry point and order fixture as above.
+CREATE FUNCTION pg_temp.client_api_binding_checks(
+  p_admin UUID, p_client UUID, p_sender UUID, p_standard TEXT,
+  p_staff UUID, p_other_client UUID, p_far_staff UUID, p_reader UUID)
+RETURNS SETOF TEXT LANGUAGE plpgsql AS $checks$
+DECLARE
+  v_rights JSONB := '["dispatch.create","dispatch.read"]';
+  v_labels JSONB := '[{"key":"dispatch.create","label_en":"Dispatch orders","label_ar":"إرسال الطلبات"},
+                      {"key":"dispatch.read","label_en":"Dispatch status","label_ar":"حالة الإرسال"}]';
+  v_args JSONB := jsonb_build_object('name','Dispatch','sender_id',p_sender,'rights',v_rights);
+  v_headers JSONB := '{"idempotency-key":"dispatch-retry"}';
+  v_body JSONB := pg_temp.order_body('DISPATCH-1');
+  v_path TEXT := '/api/v1/shipments';
+  v_case RECORD; v_result JSONB; v_first JSONB; v_policy JSONB; v_rotation JSONB;
+  v_secret TEXT; v_old TEXT; v_id UUID;
+BEGIN
+  RETURN QUERY SELECT ok(NOT has_function_privilege(r, f, 'EXECUTE'), r || ' cannot execute ' || f)
+    FROM unnest(ARRAY['anon','authenticated','service_role','edge_api_gateway_role']) r,
+         unnest(ARRAY['public.client_api_keys_operations_v1()', 'public.client_api_keys_bindings_v1()',
+           'public.client_api_keys_guard_binding_v1()', 'public.client_api_keys_route_v1(text,text,text[])',
+           'public.client_api_keys_authorize_v1(public.client_api_keys,text,text)',
+           'public.client_api_gateway_idempotent_v1(text,text,text,jsonb,jsonb)']) f;
+  RETURN QUERY SELECT ok(NOT has_table_privilege(r,'public.client_api_key_scopes','SELECT,INSERT,UPDATE,DELETE'),
+    r || ' cannot alter or inspect scope assignments directly')
+    FROM unnest(ARRAY['anon','authenticated','service_role','edge_api_gateway_role']) r;
+
+  FOR v_case IN SELECT * FROM (VALUES
+    ('POST','^/api/v1/shipments$','shipments.read','a weaker capability'),
+    ('GET','^/api/v1/shipments$','shipments.create','a different method'),
+    ('GET','^/api/.*$','shipments.read','an overbroad path'),
+    ('GET','[','shipments.read','an invalid regex'),
+    ('POST','^/api/v1/shipments$','client_api_keys.manage','an unrelated capability'),
+    ('GET','^/api/v1/other$','other.read','an unsupported operation')
+  ) c(method,pattern,capability,label) LOOP
+    RETURN NEXT throws_ok(format($$INSERT INTO public.client_api_key_scopes
+      (scope_key,label_en,label_ar,http_method,path_pattern,required_capability)
+      VALUES ('dispatch.bad','Test','اختبار',%L,%L,%L)$$,v_case.method,v_case.pattern,v_case.capability),
+      '23514','client_api_keys:unsupported_binding','the registry refuses ' || v_case.label);
+  END LOOP;
+  INSERT INTO public.client_api_key_scopes(scope_key,label_en,label_ar,http_method,path_pattern,required_capability)
+    SELECT l->>'key', l->>'label_en', l->>'label_ar', s.http_method, s.path_pattern, s.required_capability
+      FROM jsonb_array_elements(v_labels) l
+      JOIN public.client_api_key_scopes s ON s.scope_key = replace(l->>'key','dispatch.','shipments.');
+  RETURN NEXT throws_ok($$UPDATE public.client_api_key_scopes SET http_method='POST',path_pattern='^/api/v1/shipments$',
+    required_capability='shipments.create' WHERE scope_key='dispatch.read'$$,
+    '23514','client_api_keys:immutable_binding','an existing read grant cannot be rebound to creation');
+  RETURN NEXT throws_ok($$DELETE FROM public.client_api_key_scopes WHERE scope_key='dispatch.read'$$,
+    '23514','client_api_keys:immutable_binding','a grant cannot be recycled by delete and reinsert');
+  RETURN NEXT is(public.client_api_keys_scope_v1('GET',v_path || '/DISPATCH-1'),NULL::text,
+    'without key context an ambiguous route never selects an arbitrary grant');
+  RETURN NEXT is_empty($$SELECT * FROM public.client_api_keys_route_v1('POST','/api/v1/shipments',
+    ARRAY['dispatch.create','shipments.create'])$$,'multiple grants for one operation fail closed at dispatch');
+
+  PERFORM pg_temp.act_as(p_admin);
+  v_result := api.client_api_keys_list_v1();
+  RETURN NEXT ok(v_result->'scopes' @> v_labels AND v_result->'rights' @> v_rights,
+    'client choices include eligible aliases and both translations');
+  RETURN NEXT throws_ok($$SELECT api.client_api_keys_create_v1(
+    '{"name":"Ambiguous","rights":["shipments.create","dispatch.create"]}')$$,
+    '22023','client_api_keys:rights_invalid','one key cannot have two grants for the same operation');
+  SET LOCAL ROLE authenticated;
+  v_result := api.client_api_keys_create_v1(v_args);
+  v_old := v_result->>'secret';
+  v_result := api.client_api_keys_replace_v1(jsonb_build_object('key_id',v_result#>>'{key,id}','overlap_hours',0));
+  RESET ROLE;
+  v_secret := v_result->>'secret';
+  v_id := (v_result#>>'{key,id}')::uuid;
+  v_rotation := jsonb_build_object('key_id',v_id,'overlap_hours',0);
+  RETURN NEXT is(v_result#>'{key,rights}',v_rights,'rotation preserves the assigned names');
+  RETURN NEXT throws_ok(format($$UPDATE public.client_api_keys SET rights=ARRAY['dispatch.create',NULL]
+    WHERE source_id=%L$$,v_id),'22023','client_api_keys:rights_invalid','a null grant cannot poison membership tests');
+  RETURN NEXT throws_ok(format($$UPDATE public.client_api_keys SET rights=ARRAY['dispatch.unknown']
+    WHERE source_id=%L$$,v_id),'22023','client_api_keys:rights_invalid','the storage boundary rejects unknown names');
+  RETURN NEXT is(v_result#>>'{key,sender_id}',p_sender::text,'rotation preserves sender scope');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_old,'POST',v_path,v_body,v_headers)),
+    '401 invalid_token','zero-overlap rotation stops the previous key');
+
+  v_first := pg_temp.call(v_secret,'POST',v_path,v_body,v_headers);
+  RETURN NEXT is(pg_temp.answer(v_first),'201 DISPATCH-1','an alias reaches the existing create handler');
+  RETURN NEXT is(pg_temp.call(v_secret,'POST',v_path,v_body,v_headers),v_first,'replay returns the exact original payload');
+  RETURN NEXT is(pg_temp.call(v_secret,'POST',v_path,pg_temp.order_body('CHANGED'),v_headers)#>>'{body,code}',
+    'idempotency_key_mismatch','reusing the key with a different fingerprint conflicts');
+  RETURN NEXT is((SELECT sum(request_count)::int FROM public.api_gateway_rate_limits WHERE source_id=v_id),
+    1,'neither replay nor conflict spends another source operation');
+  RETURN NEXT is((SELECT sum(request_count)::int FROM public.client_api_key_usage_aggregates
+    WHERE key_id=v_id AND scope_key='dispatch.create'),3,'key quota and usage are attributed to the actual grant');
+  UPDATE public.client_api_key_scopes SET enabled=FALSE WHERE scope_key='shipments.create';
+  RETURN NEXT is(pg_temp.call(v_secret,'POST',v_path,v_body,v_headers),v_first,
+    'an enabled alias replays independently of the canonical scope switch');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(p_standard,'POST',v_path,v_body,v_headers)),
+    '403 right_not_held','a disabled canonical grant cannot borrow an enabled alias');
+  UPDATE public.client_api_key_scopes SET enabled=TRUE WHERE scope_key='shipments.create';
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'GET',v_path || '/DISPATCH-1')),
+    '200 DISPATCH-1','a second alias reaches the existing read handler');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(p_standard,'POST',v_path,pg_temp.order_body('UNBOUND-1'))),
+    '201 UNBOUND-1','canonical grants keep working in the presence of aliases');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'GET',v_path || '/UNBOUND-1')),
+    '404 shipment_not_found','the alias cannot read outside the bound sender');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'GET',v_path || '/KEY-1')),
+    '404 shipment_not_found','the alias cannot read another client');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'POST',v_path || '/DISPATCH-1',v_body)),
+    '404 route_not_found','an alias never authorizes a different method and path');
+
+  SELECT cached_value INTO v_policy FROM public.settings WHERE category='access_control_policy' AND scope_type='global';
+  PERFORM public.upsert_settings_value_v1('access_control_policy','client',p_client,
+    (v_policy - 'denies') || '{"denies":[{"capability_key":"shipments.create"}]}'::jsonb,'test',1,'fixture');
+  RETURN NEXT is(api.client_api_keys_list_v1()->'rights','["dispatch.read","shipments.read"]'::jsonb,
+    'the client loses all choices bound to a revoked capability');
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_create_v1(%L)',v_args || '{"name":"More"}'),
+    '42501','client_api_keys:right_not_held','a revoked capability blocks alias creation');
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_replace_v1(%L)',v_rotation),
+    '42501','client_api_keys:right_not_held','a revoked capability blocks rotation');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'POST',v_path,v_body,v_headers)),
+    '403 right_not_held','a revoked capability blocks exact replay');
+  PERFORM public.upsert_settings_value_v1('access_control_policy','client',p_client,v_policy,'test',1,'fixture');
+
+  UPDATE public.client_api_key_scopes SET enabled=FALSE WHERE scope_key='dispatch.create';
+  RETURN NEXT is(api.client_api_keys_list_v1()->'rights','["dispatch.read","shipments.create","shipments.read"]'::jsonb,
+    'a disabled alias disappears without hiding its canonical operation');
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_create_v1(%L)',v_args || '{"name":"More"}'),
+    '22023','client_api_keys:rights_invalid','a disabled grant cannot be issued');
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_replace_v1(%L)',v_rotation),
+    '42501','client_api_keys:right_not_held','a disabled grant cannot be rotated');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'POST',v_path,v_body,v_headers)),
+    '403 right_not_held','disabled assignment cannot replay via another enabled alias');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'POST',v_path,pg_temp.order_body('BLOCKED'))),
+    '403 right_not_held','disabled assignment cannot create without a ledger key either');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'GET',v_path || '/DISPATCH-1')),
+    '200 DISPATCH-1','disabling one operation leaves a distinct assignment usable');
+
+  PERFORM pg_temp.act_as(p_staff);
+  SET LOCAL ROLE authenticated;
+  v_result := api.client_api_keys_list_v1(jsonb_build_object('client_id',p_client));
+  RESET ROLE;
+  RETURN NEXT ok(v_result->'scopes' @> v_labels AND NOT v_result ? 'rights',
+    'authorized staff receive assigned labels including disabled scopes, without issuance choices');
+  RETURN NEXT ok(NOT (jsonb_path_query_array(api.client_api_keys_list_v1(
+    jsonb_build_object('client_id',p_other_client)), '$.scopes[*].key') ?| ARRAY['dispatch.read','dispatch.create']),
+    'client filters exclude labels assigned only to another client');
+  PERFORM pg_temp.act_as(p_far_staff);
+  RETURN NEXT ok(NOT (jsonb_path_query_array(api.client_api_keys_list_v1(), '$.scopes[*].key')
+    ?| ARRAY['dispatch.read','dispatch.create']), 'another tenant cannot see the assignments');
+  PERFORM pg_temp.act_as(p_reader);
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_list_v1(%L)',jsonb_build_object('client_id',p_client)),
+    '42501','client_api_keys:not_allowed','staff without read access cannot list labels');
+  UPDATE public.client_api_key_scopes SET enabled=FALSE WHERE scope_key='dispatch.read';
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_secret,'GET',v_path || '/DISPATCH-1')),
+    '403 right_not_held','even a previously successful read cannot fall back to the original grant');
+END;
+$checks$;
+
 SELECT * FROM pg_temp.client_api_keys_checks();
 SELECT * FROM finish();
 ROLLBACK;
