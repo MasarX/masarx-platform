@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
-const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
-const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures');
+const { assertDisposableCiDatabaseTarget } = require('../../scripts/ci-hosted/db-ephemeral.cjs');
+const { createOrganization } = require('./helpers/tenant-utils');
 
 const ingest = 'SELECT * FROM public.record_bank_statement_event_v1($1::jsonb)';
 
@@ -35,21 +35,22 @@ async function evidence(db, input) {
 }
 
 async function withStatementRace(run) {
-  const { DATABASE_URL } = process.env;
-  if (!DATABASE_URL) throw new Error('DATABASE_URL is required for statement concurrency tests');
-  assertLoopbackOnly({ DATABASE_URL }, 'bank statement fixture');
+  const { DATABASE_URL, TEST_FIXTURE_MUTATION_MODE } = process.env;
+  if (!DATABASE_URL || TEST_FIXTURE_MUTATION_MODE !== 'local') {
+    throw new Error('Statement races require the disposable integration database');
+  }
   const holder = new Client({ connectionString: DATABASE_URL });
+  assertDisposableCiDatabaseTarget(DATABASE_URL, holder.port);
   const writer = new Client({ connectionString: DATABASE_URL });
   const account = randomUUID();
   const key = `statement-${account}`;
-  const { slug } = getIntegrationFixtureProfile().organizations.alpha;
   let pending;
-  let org;
   await holder.connect();
   try {
     await writer.connect();
-    const { rows: [tenant] } = await holder.query('SELECT id FROM public.organizations WHERE slug = $1', [slug]);
-    org = tenant.id;
+    // Committed receipts are immutable. Give each race its own tenant and let
+    // the hosted shard discard it with the database, including on failure.
+    const { id: org } = await createOrganization(holder, 'Synthetic statement race', { slug: key });
     const input = {
       organization_id: org, bank_account_id: account, idempotency_key: key,
       direction: 'in', amount: 17, currency: 'SAR',
@@ -77,12 +78,6 @@ async function withStatementRace(run) {
       await holder.query('ROLLBACK');
       await pending;
       await writer.query('ROLLBACK');
-      if (org) {
-        await holder.query('DELETE FROM public.finance_event_dedupe WHERE organization_id = $1 AND idempotency_key = $2', [org, key]);
-        await holder.query('DELETE FROM public.finance_events WHERE organization_id = $1 AND idempotency_key = $2', [org, key]);
-        await holder.query("DELETE FROM public.decision_log WHERE organization_id = $1 AND resource_id = $2 AND decision_point = 'bank_statement_ingest'", [org, account]);
-        await holder.query('DELETE FROM public.bank_accounts WHERE organization_id = $1 AND id = $2', [org, account]);
-      }
     } finally {
       await Promise.all([writer.end(), holder.end()]);
     }
