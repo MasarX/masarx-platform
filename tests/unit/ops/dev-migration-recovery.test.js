@@ -100,10 +100,67 @@ interrupt_apply
   },
 );
 
+test.each([
+  ['directory', 'directory (outside disposable volume)'],
+  ['sqlstate', 'inventory (SQLSTATE 22000)'],
+  ['malformed', 'inventory (invalid data)'],
+  ['unsafe', 'inventory (unsafe vault.secrets)'],
+  ['transport', 'inventory (exit 1)'],
+])('replay preflight reports only a safe stage and classification for %s', (scenario, reason) => {
+  const result = runShell(`
+db=owned psql_args=(psql)
+node() {
+  {
+    cat <<'STUB'
+require('node:child_process').execFileSync = (_, args) => {
+  const mode = process.env.scenario;
+  if (args.at(-1) === 'SHOW data_directory') {
+    return mode === 'directory' ? '/private-output' : '/var/lib/postgresql/data';
+  }
+  if (mode === 'malformed') return 'private-output';
+  if (mode === 'unsafe') return '{"auth.users":false,"storage.objects":false,"vault.secrets":true,"private-output":true}';
+  const stderr = mode === 'sqlstate' ? 'ERROR:  22000\\n' : 'ERROR:  private-output';
+  throw Object.assign(new Error('private-output'), { status: 1, stderr, stdout: 'private-output' });
+};
+STUB
+    cat
+  } | command node "$@"
+}
+replay_preflight
+`, scenario);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe('Replay preflight refused at ' + reason + '\n');
+});
+
+test.each(['ok', 'foreign-config', 'replaced-config'])('retain only owned PG17 Vault configuration across both restores (%s)', scenario => {
+  const result = runShell(`
+source_data=clean-db source_bundles=clean-edge data=clean-db db_config=clean-config
+database_image=pinned cluster_check=check relative_data=/data MASARX_PG_SYSTEM_IDENTIFIER=42
+new_volume() { printf -v "$1" 'new-%s' "$1"; }
+owns_volume() {
+  [[ "$1" != clean-config || ( "$scenario" != foreign-config && "$scenario" != replaced ) ]]
+}
+docker() { :; }
+start_database() { printf '%s\\n' "$*"; identifier=42; }
+replay_preflight() { printf /data; }
+start_rehearsal_database initialize
+if [[ "$scenario" == replaced-config ]]; then scenario=replaced; fi
+restore_pair
+restore_pair
+`, scenario);
+  expect(result.status).toBe(scenario === 'ok' ? 0 : 1);
+  const config = '--mount type=volume,source=clean-config,target=/etc/postgresql-custom';
+  const mount = name => '--mount type=volume,source=' + name + ',target=/var/lib/postgresql/data,volume-nocopy ';
+  const restore = mount('new-data') + config + ',volume-nocopy,readonly\n';
+  const initial = scenario === 'foreign-config' ? '' : mount('clean-db') + config + '\n';
+  expect(result.stdout).toBe(initial + (scenario === 'ok' ? restore + restore : ''));
+});
+
 test.each(['ok', 'foreign', 'copy-failed', 'wrong-cluster', 'wrong-directory'])(
   'only restore an owned clean source pair into new volumes (%s)', scenario => {
     const result = runShell(`
-source_data=clean-db source_bundles=clean-edge database_image=pinned cluster_check=check relative_data=/data
+source_data=clean-db source_bundles=clean-edge db_config=clean-config database_image=pinned cluster_check=check relative_data=/data
 MASARX_PG_SYSTEM_IDENTIFIER=42
 new_volume() { printf -v "$1" 'new-%s' "$1"; }
 owns_volume() { [[ "$scenario" != foreign || "$1" != clean-edge ]]; }
