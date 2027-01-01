@@ -48,6 +48,7 @@ const messages: CatalogShape<typeof English> = {
       'tenant_support_sessions.written': 'تحديث وصول الدعم',
       'tenant_support_sessions.ended': 'انتهاء وصول الدعم',
       'tenant_support_sessions.expired': 'انتهاء صلاحية وصول الدعم',
+      'tenant_support_access_requests.denied': 'رفض طلب وصول الدعم',
       'tenant_support_sessions.denied': 'رفض وصول الدعم',
       'organization_lifecycle.read': 'عرض دورة حياة المستأجر',
       'organization_lifecycle.written': 'تحديث دورة حياة المستأجر',

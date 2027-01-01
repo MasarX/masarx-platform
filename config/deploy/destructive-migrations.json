@@ -96,11 +96,11 @@
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
   },
   {
-    "file": "20261230112304_audit_support_attribution_v1.sql",
-    "sha256": "88b912b43136c6a96abc761196f27ef6ab1d67707c210262734c370c63af3525",
+    "file": "20270101034004_audit_support_attribution_v1.sql",
+    "sha256": "6b531bee32eeb11dc283c2aa993e7e1809f4beff00efb7a7ae98f4ba8c910218",
     "issue": 3003,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2026-12-30T02:37:37Z",
-    "reason": "Replaces the audit authorization check and support/lifecycle capture triggers in one transaction. The DROP statements only remove the prior constraint and generated triggers before recreating the governed definitions."
+    "approvedAt": "2027-01-01T03:44:53Z",
+    "reason": "Rename existing functions to private implementations and restore their original signatures through audited wrappers in one transaction. The lifecycle and erasure logic remains intact. No data is removed."
   }
 ]

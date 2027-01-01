@@ -46,6 +46,7 @@ const messages = {
       'tenant_support_sessions.written': 'Support access updated',
       'tenant_support_sessions.ended': 'Support access ended',
       'tenant_support_sessions.expired': 'Support access expired',
+      'tenant_support_access_requests.denied': 'Support request refused',
       'tenant_support_sessions.denied': 'Support access refused',
       'organization_lifecycle.read': 'Tenant lifecycle viewed',
       'organization_lifecycle.written': 'Tenant lifecycle updated',

@@ -11,8 +11,6 @@ ALTER TABLE public.audit_events
   ADD COLUMN IF NOT EXISTS allow_changes boolean NOT NULL DEFAULT false;
 
 ALTER TABLE public.audit_events
-  DROP CONSTRAINT IF EXISTS audit_events_authorization_mode_check;
-ALTER TABLE public.audit_events
   ADD CONSTRAINT audit_events_authorization_mode_check
   CHECK (authorization_mode IN ('direct', 'support_session', 'service', 'system'));
 
@@ -52,8 +50,7 @@ COMMENT ON COLUMN public.tenant_support_sessions.on_behalf_of_user_id IS 'Tenant
 CREATE OR REPLACE FUNCTION public.audit_append_attributed_v1(
   p_organization_id uuid, p_action text, p_outcome text, p_resource_type text, p_resource_id text,
   p_resource_label text, p_changes jsonb, p_metadata jsonb, p_reason text, p_service_actor uuid,
-  p_on_behalf_of_user_id uuid DEFAULT NULL, p_support_session_id uuid DEFAULT NULL,
-  p_authorization_mode text DEFAULT NULL, p_allow_changes boolean DEFAULT NULL
+  p_support_session_id uuid DEFAULT NULL
 )
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
@@ -64,10 +61,6 @@ DECLARE
   v_actor_type text;
   v_app text;
   v_session public.tenant_support_sessions;
-  v_session_id uuid := p_support_session_id;
-  v_on_behalf uuid := p_on_behalf_of_user_id;
-  v_mode text := p_authorization_mode;
-  v_allow boolean := COALESCE(p_allow_changes, false);
 BEGIN
   IF v_user IS NULL AND (v_service IS NOT NULL OR public.request_role_is_service_v1()) THEN
     v_user := p_service_actor;
@@ -79,22 +72,13 @@ BEGIN
     v_actor_type := COALESCE(v_actor_type, 'user');
   END IF;
 
-  IF v_session_id IS NULL AND v_user IS NOT NULL THEN
+  IF p_support_session_id IS NOT NULL THEN
+    SELECT * INTO STRICT v_session FROM public.tenant_support_sessions
+    WHERE id = p_support_session_id AND organization_id = p_organization_id;
+  ELSIF v_user IS NOT NULL THEN
     SELECT s.* INTO v_session FROM public.support_session_for_user_v1(v_user) s
     WHERE s.organization_id = p_organization_id;
-    v_session_id := v_session.id;
-  ELSIF v_session_id IS NOT NULL THEN
-    SELECT s.* INTO v_session FROM public.tenant_support_sessions s WHERE s.id = v_session_id AND s.organization_id = p_organization_id;
   END IF;
-  IF v_session_id IS NOT NULL AND v_session.id IS NULL THEN
-    RAISE EXCEPTION 'support_session_not_found' USING ERRCODE = '42501';
-  END IF;
-  IF v_session.id IS NOT NULL THEN
-    v_on_behalf := COALESCE(v_on_behalf, v_session.on_behalf_of_user_id);
-    v_mode := COALESCE(v_mode, 'support_session');
-    v_allow := COALESCE(p_allow_changes, v_session.allow_changes);
-  END IF;
-  v_mode := COALESCE(v_mode, CASE v_actor_type WHEN 'service' THEN 'service' WHEN 'system' THEN 'system' ELSE 'direct' END);
 
   BEGIN
     v_app := lower(left(NULLIF(btrim(current_setting('request.headers', true)::jsonb->>'x-client-info'), ''), 60));
@@ -108,7 +92,9 @@ BEGIN
     resource_label, reason, changes, metadata, correlation_id)
   VALUES (
     COALESCE(p_organization_id, '00000000-0000-0000-0000-000000000000'), split_part(p_action, '.', 1), p_action,
-    p_outcome, COALESCE(v_actor_type, 'system'), v_user, v_on_behalf, v_session_id, v_mode, v_allow,
+    p_outcome, COALESCE(v_actor_type, 'system'), v_user, v_session.on_behalf_of_user_id, v_session.id,
+    CASE WHEN v_session.id IS NOT NULL THEN 'support_session' WHEN v_actor_type IS NULL THEN 'system'
+      WHEN v_actor_type = 'service' THEN 'service' ELSE 'direct' END, COALESCE(v_session.allow_changes, false),
     v_app, p_resource_type, p_resource_id, left(p_resource_label, 200), left(p_reason, 1000),
     public.audit_scrub_v1(p_changes), COALESCE(public.audit_scrub_v1(p_metadata), '{}'::jsonb)
       || jsonb_strip_nulls(jsonb_build_object('service', v_service)),
@@ -117,7 +103,7 @@ BEGIN
   RETURN v_id;
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.audit_append_attributed_v1(uuid, text, text, text, text, text, jsonb, jsonb, text, uuid, uuid, uuid, text, boolean)
+REVOKE ALL ON FUNCTION public.audit_append_attributed_v1(uuid, text, text, text, text, text, jsonb, jsonb, text, uuid, uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.audit_append_v1(
@@ -137,59 +123,38 @@ CREATE OR REPLACE FUNCTION public.audit_support_resource_capture_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_org uuid := NEW.organization_id;
-  v_id uuid := v_org;
-  v_action text;
-  v_reason text := COALESCE(NEW.reason, OLD.reason);
-  v_changes jsonb := NULL;
+  v_action text := 'written';
+  v_changes jsonb;
   v_session_id uuid;
-  v_on_behalf uuid;
-  v_allow boolean;
 BEGIN
   IF TG_TABLE_NAME = 'tenant_support_sessions' THEN
-    v_id := NEW.id;
     v_session_id := NEW.id;
-    v_on_behalf := COALESCE(NEW.on_behalf_of_user_id, OLD.on_behalf_of_user_id);
-    v_allow := COALESCE(NEW.allow_changes, OLD.allow_changes, false);
     IF TG_OP = 'INSERT' THEN
-      v_action := 'tenant_support_sessions.started';
-    ELSIF NEW.ended_at IS DISTINCT FROM OLD.ended_at AND NEW.ended_at IS NOT NULL THEN
-      v_action := CASE WHEN NEW.ended_at = NEW.expires_at AND NEW.ended_by IS NULL
-        THEN 'tenant_support_sessions.expired' ELSE 'tenant_support_sessions.ended' END;
+      v_action := 'started';
     ELSE
-      v_action := 'tenant_support_sessions.written';
-    END IF;
-    IF TG_OP <> 'INSERT' THEN
+      IF NEW.ended_at IS DISTINCT FROM OLD.ended_at AND NEW.ended_at IS NOT NULL THEN
+        v_action := CASE WHEN NEW.ended_at = NEW.expires_at AND NEW.ended_by IS NULL THEN 'expired' ELSE 'ended' END;
+      END IF;
       v_changes := jsonb_build_object('allow_changes', jsonb_build_object('from', OLD.allow_changes, 'to', NEW.allow_changes),
         'expires_at', jsonb_build_object('from', OLD.expires_at, 'to', NEW.expires_at));
     END IF;
-  ELSE
-    IF TG_OP = 'INSERT' THEN
-      v_action := 'organization_lifecycle.written';
-    ELSIF NEW.status IN ('closed', 'erased') AND OLD.status IS DISTINCT FROM NEW.status THEN
-      v_action := 'organization_lifecycle.ended';
-    ELSIF NEW.closure_scheduled_for IS NOT NULL AND NEW.closure_scheduled_for <= statement_timestamp()
-      AND OLD.closure_scheduled_for IS DISTINCT FROM NEW.closure_scheduled_for THEN
-      v_action := 'organization_lifecycle.expired';
-    ELSE
-      v_action := 'organization_lifecycle.written';
+  ELSIF TG_OP = 'UPDATE' THEN
+    IF NEW.status IN ('closed', 'erased') AND OLD.status IS DISTINCT FROM NEW.status THEN
+      v_action := 'ended';
+    ELSIF NEW.closure_scheduled_for <= statement_timestamp() AND OLD.closure_scheduled_for IS DISTINCT FROM NEW.closure_scheduled_for THEN
+      v_action := 'expired';
     END IF;
-    IF TG_OP <> 'INSERT' THEN
-      v_changes := jsonb_build_object('status', jsonb_build_object('from', OLD.status, 'to', NEW.status),
-        'closure_scheduled_for', jsonb_build_object('from', OLD.closure_scheduled_for, 'to', NEW.closure_scheduled_for));
-    END IF;
+    v_changes := jsonb_build_object('status', jsonb_build_object('from', OLD.status, 'to', NEW.status),
+      'closure_scheduled_for', jsonb_build_object('from', OLD.closure_scheduled_for, 'to', NEW.closure_scheduled_for));
   END IF;
-  PERFORM public.audit_append_attributed_v1(v_org, v_action, 'success', TG_TABLE_NAME, v_id::text, NULL,
-    CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE v_changes END, '{}'::jsonb, v_reason, NULL,
-    v_on_behalf, v_session_id, CASE WHEN TG_TABLE_NAME = 'tenant_support_sessions' THEN 'support_session' END, v_allow);
+  PERFORM public.audit_append_attributed_v1(NEW.organization_id, TG_TABLE_NAME || '.' || v_action, 'success', TG_TABLE_NAME,
+    COALESCE(v_session_id, NEW.organization_id)::text, NULL, v_changes, '{}'::jsonb, NULL, NULL, v_session_id);
   RETURN NULL;
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.audit_support_resource_capture_v1() FROM PUBLIC, anon, authenticated, service_role;
-DROP TRIGGER IF EXISTS audit_support_resource_capture ON public.tenant_support_sessions;
 CREATE TRIGGER audit_support_resource_capture AFTER INSERT OR UPDATE ON public.tenant_support_sessions
   FOR EACH ROW EXECUTE FUNCTION public.audit_support_resource_capture_v1();
-DROP TRIGGER IF EXISTS audit_lifecycle_resource_capture ON public.organization_lifecycle;
 CREATE TRIGGER audit_lifecycle_resource_capture AFTER INSERT OR UPDATE ON public.organization_lifecycle
   FOR EACH ROW EXECUTE FUNCTION public.audit_support_resource_capture_v1();
 
@@ -204,7 +169,7 @@ BEGIN
     'actor_user_id', public.signed_in_person_v1(), 'correlation_id', public.current_correlation_id());
   IF current_setting('request.method', true) IS DISTINCT FROM 'POST'
     OR COALESCE(current_setting('request.path', true), '') NOT IN ('/rpc/support_access_start_v1',
-      '/rpc/support_access_start_approved_v1', '/rpc/support_access_end_v1', '/rpc/tenant_lifecycle_change_v1') THEN
+      '/rpc/support_access_request_v1', '/rpc/support_access_approve_v1', '/rpc/support_access_start_approved_v1', '/rpc/support_access_end_v1', '/rpc/tenant_lifecycle_change_v1') THEN
     RAISE EXCEPTION USING ERRCODE = p_code, MESSAGE = p_reason;
   END IF;
   PERFORM public.audit_append_v1(p_org, p_resource || '.denied', 'denied', p_resource, p_id::text,
@@ -311,6 +276,169 @@ $function$;
 REVOKE ALL ON FUNCTION public.ui_audit_event_options_v1(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ui_audit_event_options_v1(uuid) TO authenticated, service_role;
 
+ALTER TABLE public.tenant_support_access_requests ADD COLUMN on_behalf_of_user_id uuid;
+
+-- Check membership at request, approval and atomic consumption. Revocation and erasure
+-- must still work after the member has left. A rejected insert rolls back consumption.
+CREATE FUNCTION public.check_support_identity_v1() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.on_behalf_of_user_id IS DISTINCT FROM OLD.on_behalf_of_user_id THEN
+    RAISE EXCEPTION 'support_identity_mismatch' USING ERRCODE = '42501';
+  END IF;
+  IF TG_TABLE_NAME = 'tenant_support_sessions' THEN
+    IF NOT EXISTS (SELECT FROM public.tenant_support_access_requests r
+      WHERE r.id = NEW.support_access_request_id AND r.organization_id = NEW.organization_id
+        AND r.requested_by = NEW.staff_user_id AND r.status = 'started'
+        AND r.on_behalf_of_user_id IS NOT DISTINCT FROM NEW.on_behalf_of_user_id) THEN
+      RAISE EXCEPTION 'support_identity_mismatch' USING ERRCODE = '42501';
+    END IF;
+  ELSIF NEW.on_behalf_of_user_id IS NOT NULL AND NEW.status IN ('pending', 'approved', 'started') THEN
+    PERFORM FROM public.users WHERE id = NEW.on_behalf_of_user_id AND organization_id = NEW.organization_id
+      AND access_scope_type = 'tenant' AND lower(status) = 'active' FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'on_behalf_of_user_not_in_tenant' USING ERRCODE = '42501'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.check_support_identity_v1() FROM PUBLIC, anon, authenticated, service_role;
+CREATE TRIGGER check_support_identity BEFORE INSERT OR UPDATE OF on_behalf_of_user_id, status, organization_id
+  ON public.tenant_support_access_requests FOR EACH ROW EXECUTE FUNCTION public.check_support_identity_v1();
+-- Runs after bind_support_approval in PostgreSQL's alphabetical BEFORE trigger order.
+CREATE TRIGGER check_support_identity BEFORE INSERT OR UPDATE OF on_behalf_of_user_id, support_access_request_id, organization_id, staff_user_id
+  ON public.tenant_support_sessions FOR EACH ROW EXECUTE FUNCTION public.check_support_identity_v1();
+
+-- reconcile-function: 20261230112202_jit_support_access_policy_v1.sql
+CREATE OR REPLACE FUNCTION public.support_access_request_v1(p_args jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+DECLARE
+  v_actor uuid := public.assert_platform_staff_v1('organizations.write');
+  v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
+  v_reason text := public.support_access_text_v1(p_args ->> 'reason');
+  v_ticket text := public.support_access_text_v1(p_args ->> 'ticket_reference');
+  v_case uuid := NULLIF(p_args ->> 'support_case_id', '')::uuid;
+  v_minutes integer := COALESCE((p_args ->> 'minutes')::integer, 60);
+  v_scopes jsonb := public.support_access_requested_scopes_v1(p_args -> 'resource_scopes');
+  v_id uuid;
+  v_member uuid;
+BEGIN
+  IF v_org IS NULL OR v_reason IS NULL OR jsonb_typeof(p_args -> 'reason') <> 'string'
+     OR (p_args ? 'allow_changes' AND jsonb_typeof(p_args -> 'allow_changes') <> 'boolean') THEN
+    RAISE EXCEPTION 'support_access_request_invalid' USING ERRCODE = '22023';
+  END IF;
+  IF v_ticket IS NULL OR jsonb_typeof(p_args -> 'ticket_reference') <> 'string' THEN
+    RAISE EXCEPTION 'support_access_ticket_required' USING ERRCODE = '22023';
+  END IF;
+  PERFORM public.lock_support_tenant_v1(v_org);
+  IF v_case IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.support_cases c WHERE c.id = v_case AND c.organization_id = v_org) THEN
+    RAISE EXCEPTION 'support_access_case_not_found' USING ERRCODE = '42501';
+  END IF;
+  IF v_minutes < 1 OR v_minutes > COALESCE((public.tenant_support_access_policy_v1('max_minutes') #>> '{}')::integer, 0)
+     OR v_minutes > public.tenant_lifecycle_policy_v1('support_session_max_minutes') THEN
+    RAISE EXCEPTION 'support_access_length_not_allowed' USING ERRCODE = '22023';
+  END IF;
+  IF NOT (v_scopes ? 'support.read') OR (v_scopes ? 'support.write') IS DISTINCT FROM COALESCE((p_args ->> 'allow_changes')::boolean, false) THEN
+    RAISE EXCEPTION 'support_access_scope_denied' USING ERRCODE = '42501';
+  END IF;
+  BEGIN
+    v_member := (p_args ->> 'on_behalf_of_user_id')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RETURN public.audit_support_denied_v1(v_org, 'tenant_support_access_requests', NULL, 'support_identity_mismatch', '42501');
+  END;
+  UPDATE public.tenant_support_access_requests SET status = 'expired'
+  WHERE requested_by = v_actor AND organization_id = v_org AND status IN ('pending', 'approved')
+    AND created_at + make_interval(mins => minutes) <= statement_timestamp();
+  INSERT INTO public.tenant_support_access_requests
+    (organization_id, requested_by, reason, ticket_reference, support_case_id, requested_resource_scopes, allow_changes, minutes, on_behalf_of_user_id)
+  VALUES (v_org, v_actor, v_reason, v_ticket, v_case, v_scopes, COALESCE((p_args ->> 'allow_changes')::boolean, false), v_minutes, v_member)
+  RETURNING id INTO v_id;
+  PERFORM public.log_decision(v_org, 'tenant_support_access', 'tenant_support_access_request', v_id,
+    'request', 'pending', 'support_access_request_v1', public.current_correlation_id(),
+    jsonb_build_object('actor_user_id', v_actor, 'resource_scopes', v_scopes, 'on_behalf_of_user_id', v_member));
+  RETURN jsonb_build_object('ok', true, 'request_id', v_id, 'status', 'pending');
+EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM <> 'on_behalf_of_user_not_in_tenant' THEN RAISE; END IF;
+  RETURN public.audit_support_denied_v1(v_org, 'tenant_support_access_requests', NULL, SQLERRM, SQLSTATE);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.support_access_approve_v1(p_request_id uuid, p_on_behalf_of_user_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+DECLARE
+  v_actor uuid := public.assert_platform_staff_v1('organizations.write');
+  v_request public.tenant_support_access_requests;
+BEGIN
+  PERFORM public.lock_support_tenant_v1(organization_id) FROM public.tenant_support_access_requests WHERE id = p_request_id;
+  SELECT * INTO v_request FROM public.tenant_support_access_requests WHERE id = p_request_id FOR UPDATE;
+  IF v_request.id IS NULL OR v_request.status <> 'pending'
+     OR v_request.requested_by = v_actor OR v_request.created_at + make_interval(mins => v_request.minutes) <= statement_timestamp() THEN RAISE EXCEPTION 'support_access_request_not_pending' USING ERRCODE = '42501'; END IF;
+  IF v_request.on_behalf_of_user_id IS DISTINCT FROM p_on_behalf_of_user_id THEN
+    RAISE EXCEPTION 'support_identity_mismatch' USING ERRCODE = '42501';
+  END IF;
+  UPDATE public.tenant_support_access_requests
+  SET status = 'approved', approved_by = v_actor, approved_at = statement_timestamp()
+  WHERE id = p_request_id RETURNING * INTO v_request;
+  PERFORM public.log_decision(v_request.organization_id, 'tenant_support_access', 'tenant_support_access_request', p_request_id,
+    'approve', 'approved', 'support_access_approve_v1', public.current_correlation_id(),
+    jsonb_build_object('actor_user_id', v_actor, 'on_behalf_of_user_id', p_on_behalf_of_user_id));
+  RETURN jsonb_build_object('ok', true, 'request_id', p_request_id, 'status', v_request.status);
+EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM NOT IN ('support_identity_mismatch', 'on_behalf_of_user_not_in_tenant') THEN RAISE; END IF;
+  RETURN public.audit_support_denied_v1(v_request.organization_id, 'tenant_support_access_requests', p_request_id, SQLERRM, SQLSTATE);
+END;
+$function$;
+
+-- An older client that cannot show the represented user can only approve an unrepresented visit.
+-- reconcile-function: 20261230112202_jit_support_access_policy_v1.sql
+CREATE OR REPLACE FUNCTION public.support_access_approve_v1(p_request_id uuid) RETURNS jsonb
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$ SELECT public.support_access_approve_v1(p_request_id, NULL) $$;
+CREATE FUNCTION api.support_access_approve_v1(p_request_id uuid, p_on_behalf_of_user_id uuid) RETURNS jsonb
+LANGUAGE sql SET search_path TO pg_catalog, pg_temp AS $$ SELECT public.support_access_approve_v1(p_request_id, p_on_behalf_of_user_id) $$;
+REVOKE ALL ON FUNCTION public.support_access_approve_v1(uuid, uuid), api.support_access_approve_v1(uuid, uuid) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.support_access_approve_v1(uuid, uuid), api.support_access_approve_v1(uuid, uuid) TO authenticated;
+
+-- reconcile-function: 20261230112212_jit_support_access_runtime_v1.sql
+CREATE OR REPLACE FUNCTION public.ui_support_requests_v1(p_organization_id uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+DECLARE
+  actor uuid := public.assert_platform_staff_v1('organizations.write');
+BEGIN
+  RETURN COALESCE((SELECT jsonb_agg(row_to_json(q)) FROM (
+    SELECT r.id, r.requested_by = actor AS mine, u.full_name AS staff_name, r.reason,
+      r.on_behalf_of_user_id, r.ticket_reference, r.minutes, r.allow_changes, r.status
+    FROM public.tenant_support_access_requests r JOIN public.users u ON u.id = r.requested_by
+    WHERE r.organization_id = p_organization_id AND r.status IN ('pending','approved')
+      AND (r.requested_by = actor OR r.status = 'pending')
+      AND r.created_at + make_interval(mins => r.minutes) > statement_timestamp()
+    ORDER BY (r.requested_by = actor) DESC, r.created_at LIMIT 50
+  ) q), '[]'::jsonb);
+END;
+$function$;
+
+-- reconcile-function: 20261230112212_jit_support_access_runtime_v1.sql
+CREATE OR REPLACE FUNCTION public.support_access_start_approved_v1(p_request_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+DECLARE
+  v_actor uuid := public.assert_platform_staff_v1('organizations.write');
+  v_request public.tenant_support_access_requests;
+BEGIN
+  PERFORM public.lock_support_tenant_v1(organization_id) FROM public.tenant_support_access_requests
+  WHERE id = p_request_id AND requested_by = v_actor AND status = 'approved';
+  SELECT * INTO v_request FROM public.tenant_support_access_requests
+  WHERE id = p_request_id AND requested_by = v_actor AND status = 'approved' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'support_access_request_not_approved' USING ERRCODE = '42501';
+  END IF;
+  RETURN public.support_access_start_v1(jsonb_build_object(
+    'organization_id', v_request.organization_id, 'reason', v_request.reason,
+    'on_behalf_of_user_id', v_request.on_behalf_of_user_id, 'minutes', v_request.minutes, 'allow_changes', v_request.allow_changes))
+    || jsonb_build_object('request_id', p_request_id);
+END;
+$function$;
 
 CREATE OR REPLACE FUNCTION public.support_access_start_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
@@ -321,7 +449,7 @@ DECLARE
   v_reason text := NULLIF(btrim(p_args ->> 'reason'), '');
   v_minutes integer := (p_args ->> 'minutes')::integer;
   v_changes boolean := COALESCE((p_args ->> 'allow_changes')::boolean, FALSE);
-  v_on_behalf uuid := NULLIF(p_args ->> 'on_behalf_of_user_id', '')::uuid;
+  v_on_behalf uuid;
   v_session public.tenant_support_sessions;
 BEGIN
   v_actor := public.assert_platform_staff_v1('organizations.write');
@@ -334,17 +462,15 @@ BEGIN
   IF v_org = public.current_user_org_id() THEN
     RAISE EXCEPTION 'own_organization' USING ERRCODE = '22023';
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM public.organizations o LEFT JOIN public.organization_lifecycle l ON l.organization_id = o.id
-    WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' AND COALESCE(l.status, 'active') NOT IN ('closed', 'erased')
-  ) THEN
+  PERFORM public.lock_support_tenant_v1(v_org);
+  IF v_org = '00000000-0000-0000-0000-000000000000' THEN
     RAISE EXCEPTION 'tenant_not_available' USING ERRCODE = 'P0002';
   END IF;
-  IF v_on_behalf IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_on_behalf AND u.organization_id = v_org
-    AND u.access_scope_type = 'tenant' AND lower(u.status) = 'active') THEN
-    RAISE EXCEPTION 'on_behalf_of_user_not_in_tenant' USING ERRCODE = '42501';
-  END IF;
-
+  BEGIN
+    v_on_behalf := (p_args ->> 'on_behalf_of_user_id')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RETURN public.audit_support_denied_v1(v_org, 'tenant_support_sessions', NULL, 'support_identity_mismatch', '42501');
+  END;
   -- bind_support_approval consumes exactly one matching approval and binds its scopes.
   -- An expired session still holds the one open slot.
   UPDATE public.tenant_support_sessions SET ended_at = expires_at
@@ -352,17 +478,13 @@ BEGIN
   INSERT INTO public.tenant_support_sessions (organization_id, staff_user_id, on_behalf_of_user_id, reason, allow_changes, expires_at)
   VALUES (v_org, v_actor, v_on_behalf, v_reason, v_changes, statement_timestamp() + make_interval(mins => v_minutes))
   RETURNING * INTO v_session;
-  IF v_session.support_access_request_id IS NULL THEN
-    RAISE EXCEPTION 'support_access_request_not_approved' USING ERRCODE = '42501';
-  END IF;
-
   PERFORM public.log_decision(v_org, 'tenant_support_access', 'tenant_support_session', v_session.id,
     'start', 'started', 'support_access_start_v1', public.current_correlation_id(),
     jsonb_build_object('actor_user_id', v_actor, 'expires_at', v_session.expires_at, 'allow_changes', v_changes,
       'request_id', v_session.support_access_request_id, 'on_behalf_of_user_id', v_on_behalf), v_reason);
   RETURN jsonb_build_object('ok', TRUE, 'session', public.support_session_json_v1(v_session, TRUE));
 EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value OR no_data_found THEN
-  IF SQLERRM NOT IN ('reason_required', 'support_session_length_not_allowed', 'own_organization',
+  IF SQLERRM NOT IN ('support_identity_mismatch', 'reason_required', 'support_session_length_not_allowed', 'own_organization',
     'tenant_not_available', 'on_behalf_of_user_not_in_tenant', 'support_access_request_not_approved',
     'support_access_scope_denied', 'platform_staff_required: organizations.write') THEN RAISE; END IF;
   RETURN public.audit_support_denied_v1(CASE WHEN v_actor IS NULL THEN public.current_user_org_id() ELSE v_org END,
@@ -370,37 +492,20 @@ EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value OR no_data_foun
 END;
 $function$;
 
+ALTER FUNCTION public.support_access_end_v1(uuid) RENAME TO support_access_end_core_v1;
+REVOKE ALL ON FUNCTION public.support_access_end_core_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION public.support_access_end_v1(p_session_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
-DECLARE
-  v_actor uuid := auth.uid();
-  v_session public.tenant_support_sessions;
 BEGIN
-  SELECT * INTO v_session FROM public.tenant_support_sessions WHERE id = p_session_id FOR UPDATE;
-  IF v_actor IS NULL OR v_session.id IS NULL OR NOT COALESCE(
-    v_session.staff_user_id = v_actor
-      OR ((public.support_session_for_user_v1(v_actor)).id IS NULL
-        AND (public.is_platform_user() OR (public.current_user_scope_type() = 'tenant'
-          AND public.current_user_org_id() = v_session.organization_id))
-        AND public.user_has_capability_v1('organizations.write')), FALSE) THEN
-    RAISE EXCEPTION 'support_session_not_found' USING ERRCODE = '42501';
-  END IF;
-
-  IF v_session.ended_at IS NULL THEN
-    UPDATE public.tenant_support_sessions
-    SET ended_at = LEAST(statement_timestamp(), expires_at),
-        ended_by = CASE WHEN expires_at > statement_timestamp() THEN v_actor END
-    WHERE id = p_session_id RETURNING * INTO v_session;
-    PERFORM public.log_decision(v_session.organization_id, 'tenant_support_access', 'tenant_support_session', v_session.id,
-      'end', 'ended', 'support_access_end_v1', public.current_correlation_id(), jsonb_build_object('actor_user_id', v_actor));
-  END IF;
-  RETURN jsonb_build_object('ok', TRUE, 'session', public.support_session_json_v1(v_session, FALSE));
+  RETURN public.support_access_end_core_v1(p_session_id);
 EXCEPTION WHEN insufficient_privilege THEN
   IF SQLERRM <> 'support_session_not_found' THEN RAISE; END IF;
   RETURN public.audit_support_denied_v1(public.current_user_org_id(), 'tenant_support_sessions', NULL, SQLERRM, SQLSTATE);
 END;
 $function$;
+REVOKE ALL ON FUNCTION public.support_access_end_v1(uuid) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.support_access_end_v1(uuid) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.ui_support_access_sessions_v1(p_organization_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp
@@ -413,77 +518,30 @@ BEGIN
 END;
 $function$;
 
-
--- reconcile-function: 20261230112212_jit_support_access_runtime_v1.sql
-CREATE OR REPLACE FUNCTION public.support_session_json_v1(p_session public.tenant_support_sessions, p_can_end boolean)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
-AS $function$
-  SELECT jsonb_build_object(
-    'id', (p_session).id,
-    'organization_id', (p_session).organization_id,
-    'organization_name', (SELECT o.name FROM public.organizations o WHERE o.id = (p_session).organization_id),
-    'staff_user_id', (p_session).staff_user_id,
-    'staff_name', (SELECT u.full_name FROM public.users u WHERE u.id = (p_session).staff_user_id),
-    'on_behalf_of_user_id', (p_session).on_behalf_of_user_id,
+ALTER FUNCTION public.support_session_json_v1(public.tenant_support_sessions, boolean) RENAME TO support_session_json_core_v1;
+CREATE FUNCTION public.support_session_json_v1(p_session public.tenant_support_sessions, p_can_end boolean)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT public.support_session_json_core_v1(p_session, p_can_end) || jsonb_build_object(
+    'staff_user_id', (p_session).staff_user_id, 'on_behalf_of_user_id', (p_session).on_behalf_of_user_id,
     'on_behalf_of_name', (SELECT u.full_name FROM public.users u
-      WHERE u.id = (p_session).on_behalf_of_user_id AND u.organization_id = (p_session).organization_id),
-    'reason', (p_session).reason,
-    'allow_changes', (p_session).allow_changes,
-    'requested_resource_scopes', (p_session).requested_resource_scopes,
-    'started_at', (p_session).created_at,
-    'expires_at', (p_session).expires_at,
-    'ended_at', (p_session).ended_at,
-    'ended_by_name', (SELECT u.full_name FROM public.users u WHERE u.id = (p_session).ended_by),
-    'status', s.status,
-    'can_end', p_can_end AND s.status = 'active')
-  FROM (SELECT CASE WHEN (p_session).ended_at IS NOT NULL THEN 'ended'
-    WHEN (p_session).expires_at <= statement_timestamp() THEN 'expired' ELSE 'active' END AS status) s;
-$function$;
+      WHERE u.id = (p_session).on_behalf_of_user_id AND u.organization_id = (p_session).organization_id))
+$$;
+REVOKE ALL ON FUNCTION public.support_session_json_v1(public.tenant_support_sessions, boolean) FROM PUBLIC, anon, authenticated, service_role;
 
+ALTER FUNCTION public.ui_platform_tenant_detail_v1(uuid) RENAME TO ui_platform_tenant_detail_core_v1;
+REVOKE ALL ON FUNCTION public.ui_platform_tenant_detail_core_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION public.ui_platform_tenant_detail_v1(p_organization_id uuid)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
-DECLARE
-  v_tenant jsonb;
-  v_can_write boolean;
+DECLARE result jsonb;
 BEGIN
-  PERFORM public.assert_platform_staff_v1('organizations.read');
+  result := public.ui_platform_tenant_detail_core_v1(p_organization_id);
   PERFORM public.audit_support_read_v1(p_organization_id, 'organization_lifecycle', p_organization_id);
-  v_can_write := public.user_has_capability_v1('organizations.write');
-  SELECT t INTO v_tenant FROM public.platform_tenant_rows_v1(p_organization_id, public.current_user_org_id()) AS t
-  WHERE p_organization_id IS NOT NULL;
-  IF v_tenant IS NULL THEN
-    RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
-  END IF;
-
-  RETURN jsonb_build_object(
-    'tenant', v_tenant,
-    -- Staff cannot lock themselves out of their own organization.
-    'allowed_actions', CASE WHEN v_can_write AND NOT (v_tenant ->> 'is_own_organization')::boolean
-      THEN to_jsonb(public.tenant_allowed_actions_v1(v_tenant ->> 'lifecycle_status', (v_tenant ->> 'closure_scheduled_for')::timestamptz))
-      ELSE '[]'::jsonb END,
-    'history', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object('id', h.id, 'at', h.at, 'action', h.action, 'reason', h.reason,
-        'actor_name', (SELECT u.full_name FROM public.users u WHERE u.id = h.actor)) ORDER BY h.at DESC)
-      FROM (
-        SELECT d.id, d.timestamp AS at, d.decision_point AS action, d.decision_reason AS reason,
-          (d.decision_inputs ->> 'actor_user_id')::uuid AS actor
-        FROM public.decision_log d
-        WHERE d.organization_id = p_organization_id AND d.decision_category = 'tenant_lifecycle'
-        ORDER BY d.timestamp DESC LIMIT 100
-      ) h), '[]'::jsonb),
-    'sessions', public.support_sessions_json_v1(p_organization_id, v_can_write),
-    'support_session_max_minutes', public.tenant_lifecycle_policy_v1('support_session_max_minutes'),
-    'admins', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object('name', a.full_name, 'email', a.email) ORDER BY a.full_name)
-      FROM (
-        SELECT u.full_name, u.email FROM public.users u
-        WHERE u.organization_id = p_organization_id AND u.user_type = 'ops_admin' AND lower(u.status) = 'active'
-          AND u.access_scope_type = 'tenant'
-        ORDER BY u.created_at LIMIT 10
-      ) a), '[]'::jsonb));
+  RETURN result;
 END;
 $function$;
+REVOKE ALL ON FUNCTION public.ui_platform_tenant_detail_v1(uuid) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.ui_platform_tenant_detail_v1(uuid) TO authenticated;
 
 -- reconcile-function: 20261230112212_jit_support_access_runtime_v1.sql
 CREATE OR REPLACE FUNCTION request_guard.support_session_allows_v1(p_method text, p_path text)
@@ -515,49 +573,20 @@ AS $function$
   END FROM visit), TRUE)
 $function$;
 
+ALTER FUNCTION public.ui_tenant_account_v1() RENAME TO ui_tenant_account_core_v1;
+REVOKE ALL ON FUNCTION public.ui_tenant_account_core_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION public.ui_tenant_account_v1()
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
-DECLARE
-  v_org uuid := public.current_user_org_id();
-  v_can_manage boolean;
+DECLARE result jsonb;
 BEGIN
-  IF auth.uid() IS NULL OR v_org IS NULL OR public.current_user_scope_type() IS DISTINCT FROM 'tenant'
-     OR NOT COALESCE(public.user_has_capability_v1('organizations.read'), FALSE) THEN
-    RAISE EXCEPTION 'tenant_user_required: organizations.read' USING ERRCODE = '42501';
-  END IF;
-  PERFORM public.audit_support_read_v1(v_org, 'organization_lifecycle', v_org);
-  v_can_manage := COALESCE(public.user_has_capability_v1('organizations.write'), FALSE)
-    AND (public.support_session_for_user_v1(auth.uid())).id IS NULL;
-
-  RETURN (
-    SELECT jsonb_build_object(
-      'tenant', jsonb_build_object('id', o.id, 'name', o.name, 'lifecycle_status', COALESCE(l.status, 'active'),
-        'created_at', o.created_at, 'closure_scheduled_for', l.closure_scheduled_for),
-      'closure_notice_days', public.tenant_lifecycle_policy_v1('closure_notice_days'),
-      'can_manage', v_can_manage,
-      'datasets', jsonb_build_array(
-        jsonb_build_object('key', 'organization', 'rows', 1),
-        jsonb_build_object('key', 'users', 'rows', (SELECT count(*) FROM public.users t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'clients', 'rows', (SELECT count(*) FROM public.clients t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'senders', 'rows', (SELECT count(*) FROM public.senders t
-          JOIN public.clients c ON c.id = t.client_id WHERE c.organization_id = v_org)),
-        jsonb_build_object('key', 'recipients', 'rows', (SELECT count(*) FROM public.recipients t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'addresses', 'rows', (SELECT count(*) FROM public.addresses t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'shipments', 'rows', (SELECT count(*) FROM public.shipments t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'scan_events', 'rows', (SELECT count(*) FROM public.scan_events t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'tasks', 'rows', (SELECT count(*) FROM public.tasks t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'route_runs', 'rows', (SELECT count(*) FROM public.route_runs t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'support_cases', 'rows', (SELECT count(*) FROM public.support_cases t WHERE t.organization_id = v_org)),
-        jsonb_build_object('key', 'billing_invoices', 'rows', (SELECT count(*) FROM public.billing_invoices t WHERE t.organization_id = v_org))),
-      'sessions', public.support_sessions_json_v1(v_org, v_can_manage),
-      'last_export_at', (SELECT max(d.timestamp) FROM public.decision_log d
-        WHERE d.organization_id = v_org AND d.decision_category = 'tenant_export'))
-    FROM public.organizations o
-    LEFT JOIN public.organization_lifecycle l ON l.organization_id = o.id
-    WHERE o.id = v_org);
+  result := public.ui_tenant_account_core_v1();
+  PERFORM public.audit_support_read_v1(public.current_user_org_id(), 'organization_lifecycle', public.current_user_org_id());
+  RETURN result;
 END;
 $function$;
+REVOKE ALL ON FUNCTION public.ui_tenant_account_v1() FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.ui_tenant_account_v1() TO authenticated;
 
 -- The API wrappers are marked VOLATILE as their governed read is itself audited.
 CREATE OR REPLACE FUNCTION api.ui_platform_tenant_detail_v1(p_organization_id uuid) RETURNS jsonb
@@ -567,93 +596,16 @@ LANGUAGE sql VOLATILE SET search_path TO public, pg_temp AS $$ SELECT public.ui_
 CREATE OR REPLACE FUNCTION api.ui_tenant_account_v1() RETURNS jsonb
 LANGUAGE sql VOLATILE SET search_path TO public, pg_temp AS $$ SELECT public.ui_tenant_account_v1(); $$;
 
+ALTER FUNCTION public.tenant_lifecycle_change_v1(jsonb) RENAME TO tenant_lifecycle_change_core_v1;
+REVOKE ALL ON FUNCTION public.tenant_lifecycle_change_core_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION public.tenant_lifecycle_change_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
 DECLARE
-  v_actor uuid := auth.uid();
-  v_action text := p_args ->> 'action';
   v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
-  v_reason text := NULLIF(btrim(p_args ->> 'reason'), '');
   v_staff boolean := COALESCE(public.is_platform_user(), FALSE);
-  v_name text;
-  v_before public.organization_lifecycle;
-  v_status text;
-  v_scheduled timestamptz;
-  v_done boolean := TRUE;
 BEGIN
-  IF v_staff THEN
-    PERFORM public.assert_platform_staff_v1('organizations.write');
-    IF v_org IS NOT DISTINCT FROM public.current_user_org_id() THEN
-      RAISE EXCEPTION 'own_organization' USING ERRCODE = '22023';
-    END IF;
-  ELSE
-    -- A customer may only plan or withdraw the closure of its own organization.
-    IF public.assert_own_tenant_v1('organizations.write') IS DISTINCT FROM v_org
-       OR COALESCE(v_action, '') NOT IN ('schedule_closure', 'cancel_closure') THEN
-      RAISE EXCEPTION 'platform_staff_required: organizations.write' USING ERRCODE = '42501';
-    END IF;
-  END IF;
-
-  -- The organization row serializes changes, also before a lifecycle row exists.
-  SELECT o.name INTO v_name FROM public.organizations o
-  WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' FOR UPDATE;
-  IF v_name IS NULL THEN
-    RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
-  END IF;
-  SELECT * INTO v_before FROM public.organization_lifecycle WHERE organization_id = v_org;
-  v_status := COALESCE(v_before.status, 'active');
-  v_scheduled := v_before.closure_scheduled_for;
-
-  IF v_action IS NULL OR v_action = 'support_access'
-     OR NOT (v_action = ANY (public.tenant_allowed_actions_v1(v_status, v_scheduled))) THEN
-    RAISE EXCEPTION 'tenant_action_not_allowed' USING ERRCODE = '22023',
-      DETAIL = format('%s is not possible while the tenant is %s', COALESCE(v_action, 'This action'), v_status);
-  END IF;
-  IF v_reason IS NULL THEN
-    RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023';
-  END IF;
-  IF (v_action IN ('close', 'erase') OR (v_action = 'schedule_closure' AND NOT v_staff))
-     AND btrim(COALESCE(p_args ->> 'confirm_name', '')) IS DISTINCT FROM btrim(v_name) THEN
-    RAISE EXCEPTION 'confirm_name_mismatch' USING ERRCODE = '22023';
-  END IF;
-
-  CASE v_action
-    WHEN 'suspend' THEN v_status := 'suspended';
-    WHEN 'reactivate' THEN v_status := CASE WHEN v_scheduled IS NULL THEN 'active' ELSE 'closing' END;
-    WHEN 'schedule_closure' THEN
-      v_scheduled := statement_timestamp() + make_interval(days => public.tenant_lifecycle_policy_v1('closure_notice_days'));
-      v_status := CASE WHEN v_status = 'suspended' THEN v_status ELSE 'closing' END;
-    WHEN 'cancel_closure' THEN
-      v_scheduled := NULL;
-      v_status := CASE WHEN v_status = 'suspended' THEN v_status ELSE 'active' END;
-    WHEN 'close' THEN v_status := 'closed';
-    WHEN 'erase' THEN
-      v_done := public.tenant_erase_batch_v1(v_org);
-      IF v_done THEN v_done := public.tenant_erase_logs_v1(v_org); END IF;
-      IF v_done THEN v_status := 'erased'; END IF;
-  END CASE;
-
-  IF v_done THEN
-    INSERT INTO public.organization_lifecycle (organization_id, status, reason, closure_scheduled_for, changed_by)
-    VALUES (v_org, v_status, v_reason, v_scheduled, v_actor)
-    ON CONFLICT (organization_id) DO UPDATE
-    SET status = EXCLUDED.status, reason = EXCLUDED.reason, closure_scheduled_for = EXCLUDED.closure_scheduled_for,
-        changed_by = EXCLUDED.changed_by, changed_at = statement_timestamp();
-    IF v_status IN ('closed', 'erased') THEN
-      UPDATE public.tenant_support_sessions SET ended_at = LEAST(statement_timestamp(), expires_at), ended_by = v_actor
-      WHERE organization_id = v_org AND ended_at IS NULL;
-    END IF;
-    PERFORM public.log_decision(v_org, 'tenant_lifecycle', 'organization', v_org, v_action, v_status,
-      'tenant_lifecycle_change_v1', public.current_correlation_id(),
-      jsonb_build_object('actor_user_id', v_actor, 'from', COALESCE(v_before.status, 'active'), 'closure_scheduled_for', v_scheduled),
-      v_reason);
-  END IF;
-
-  RETURN jsonb_build_object('ok', TRUE, 'organization_id', v_org, 'action', v_action,
-    'lifecycle_status', v_status, 'closure_scheduled_for', v_scheduled, 'done', v_done,
-    -- While an erasure is not done: the files to delete before the next call.
-    'files', CASE WHEN v_done THEN NULL ELSE (SELECT l.erase_files FROM public.organization_lifecycle l WHERE l.organization_id = v_org) END);
+  RETURN public.tenant_lifecycle_change_core_v1(p_args);
 EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value OR no_data_found THEN
   IF SQLERRM NOT IN ('platform_staff_required: organizations.write', 'tenant_user_required: organizations.write',
     'own_organization', 'tenant_not_found', 'tenant_action_not_allowed', 'reason_required', 'confirm_name_mismatch') THEN RAISE; END IF;
@@ -661,5 +613,7 @@ EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value OR no_data_foun
   RETURN public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, SQLERRM, SQLSTATE);
 END;
 $function$;
+REVOKE ALL ON FUNCTION public.tenant_lifecycle_change_v1(jsonb) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.tenant_lifecycle_change_v1(jsonb) TO authenticated;
 
 COMMIT;
