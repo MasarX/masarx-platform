@@ -37,7 +37,7 @@ function functions(name, names, bindings) {
     '\nmodule.exports = { ' + names.join(', ') + ' };', bindings);
 }
 
-function handler(name, rpc, from) {
+function handler(name, rpc, from, serviceRpc = async () => ({ data: true })) {
   let serve;
   const mockEnv = {
     EDGE_SUPABASE_URL: 'https://storage.example.test',
@@ -51,7 +51,7 @@ function handler(name, rpc, from) {
       if (specifier === 'npm:@supabase/supabase-js@2.119.0') {
         return { createClient: (_url, key, options) => {
           if (name !== 'ui-resource-download') return { rpc, storage: { from } };
-          if (key === mockEnv.EDGE_SUPABASE_SERVICE_ROLE_KEY) return { storage: { from } };
+          if (key === mockEnv.EDGE_SUPABASE_SERVICE_ROLE_KEY) return { rpc: serviceRpc, storage: { from } };
           expect(options.global.headers.Authorization).toBe('Bearer fixture');
           return { rpc };
         } };
@@ -268,7 +268,8 @@ describe('platform export downloads', () => {
   const createSignedUrls = jest.fn();
   const from = jest.fn(() => ({ createSignedUrls }));
   let serve;
-  beforeAll(() => { serve = handler('ui-resource-download', rpc, from); });
+  const audit = jest.fn(async () => ({ data: true }));
+  beforeAll(() => { serve = handler('ui-resource-download', rpc, from, audit); });
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(Date, 'now').mockReturnValue(now);
@@ -305,6 +306,8 @@ describe('platform export downloads', () => {
     expect(rpc).toHaveBeenCalledWith('platform_export_download_v1', { p_job_id: id });
     expect(from).toHaveBeenCalledWith(bucket);
     expect(createSignedUrls).toHaveBeenCalledWith([key], ttl);
+    expect(audit).toHaveBeenCalledWith('platform_export_audit_download_v1', { p_job_id: id });
+    expect(audit.mock.invocationCallOrder[0]).toBeGreaterThan(createSignedUrls.mock.invocationCallOrder[0]);
   });
 
   test.each([
@@ -330,9 +333,17 @@ describe('platform export downloads', () => {
     expect(from).not.toHaveBeenCalled();
   });
 
+  test.each([{ error: 'unavailable' }, { data: false }, { data: null }])('withholds links on audit failure %p', async failure => {
+    audit.mockResolvedValueOnce(failure);
+    const { response, signedUrl } = await download(record);
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain(signedUrl);
+  });
+
   test.each([17, 0, null])('withholds a late, expired or malformed Storage token (%s)', async seconds => {
     const { response, signedUrl } = await download(record, seconds);
     expect(response.status).toBe(502);
+    expect(audit).not.toHaveBeenCalled();
     expect(await response.text()).not.toContain(signedUrl);
   });
 });

@@ -25,9 +25,10 @@ $$;
 CREATE FUNCTION public.platform_export_staff_v1()
 RETURNS uuid LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
-  v_actor uuid := public.assert_platform_staff_v1('organizations.read');
+  v_actor uuid := public.assert_platform_staff_v1('platform_exports.create');
 BEGIN
-  IF request_guard.privileged_session_allowed_v1() IS NOT TRUE THEN
+  IF auth.jwt()->>'aal' IS DISTINCT FROM 'aal2' OR request_guard.privileged_session_allowed_v1() IS NOT TRUE
+     OR (public.support_session_for_user_v1(v_actor)).id IS NOT NULL THEN
     RAISE EXCEPTION 'privileged_session_required' USING ERRCODE = '42501';
   END IF;
   RETURN v_actor;
@@ -36,6 +37,16 @@ $$;
 
 REVOKE ALL ON FUNCTION public.platform_export_text_v1(jsonb), public.platform_export_staff_v1()
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+
+-- Publish the capability without adding it to directory readers. Existing
+-- global access policy assignments and explicit denies decide who holds it.
+SELECT public.upsert_settings_value_v1('access_control_policy', s.scope_type, s.scope_id,
+  jsonb_set(v.value, '{capabilities}', (v.value->'capabilities') ||
+    '[{"key":"platform_exports.create","label":"Create cross-tenant exports"}]'::jsonb),
+  'migration:20261230112802_platform_cross_tenant_export_jobs_v1.sql', v.schema_version, 'Register the platform export capability')
+FROM public.settings s JOIN public.settings_versions v ON v.id = s.settings_version_id AND v.scope_hash = s.scope_hash
+WHERE s.category = 'access_control_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL
+  AND NOT (v.value->'capabilities' @> '[{"key":"platform_exports.create"}]'::jsonb);
 
 CREATE TABLE public.platform_export_redaction_policies (
   policy_key text PRIMARY KEY,
@@ -111,10 +122,9 @@ VALUES
   ('platform_export_job_datasets', false, false, false, 'Immutable dataset scope of an audited export request.'),
   ('platform_export_job_events', true, false, false, 'Export audit history.');
 
-CREATE INDEX platform_export_jobs_requester_idx ON public.platform_export_jobs (requested_by);
+CREATE INDEX platform_export_jobs_requester_idx ON public.platform_export_jobs (requested_by, created_at DESC);
 CREATE INDEX platform_export_jobs_policy_idx ON public.platform_export_jobs (redaction_policy);
 CREATE INDEX platform_export_job_events_actor_idx ON public.platform_export_job_events (actor_user_id);
-CREATE INDEX platform_export_jobs_created_idx ON public.platform_export_jobs (created_at DESC);
 CREATE INDEX platform_export_jobs_status_idx ON public.platform_export_jobs (status, created_at DESC);
 CREATE INDEX platform_export_job_tenants_org_idx ON public.platform_export_job_tenants (organization_id, job_id);
 CREATE INDEX platform_export_job_events_job_idx ON public.platform_export_job_events (job_id, created_at DESC);
@@ -123,16 +133,16 @@ ALTER TABLE public.platform_export_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_export_job_tenants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_export_job_datasets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_export_job_events ENABLE ROW LEVEL SECURITY;
-CREATE POLICY platform_export_policies_platform_read ON public.platform_export_redaction_policies
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_jobs_platform_read ON public.platform_export_jobs
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_job_tenants_platform_read ON public.platform_export_job_tenants
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_job_datasets_platform_read ON public.platform_export_job_datasets
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
-CREATE POLICY platform_export_job_events_platform_read ON public.platform_export_job_events
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_platform_user() AND public.user_has_capability_v1('organizations.read'));
+CREATE POLICY platform_export_policies_rpc_only ON public.platform_export_redaction_policies
+  AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (false) WITH CHECK (false);
+CREATE POLICY platform_export_jobs_rpc_only ON public.platform_export_jobs
+  AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (false) WITH CHECK (false);
+CREATE POLICY platform_export_job_tenants_rpc_only ON public.platform_export_job_tenants
+  AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (false) WITH CHECK (false);
+CREATE POLICY platform_export_job_datasets_rpc_only ON public.platform_export_job_datasets
+  AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (false) WITH CHECK (false);
+CREATE POLICY platform_export_job_events_rpc_only ON public.platform_export_job_events
+  AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (false) WITH CHECK (false);
 
 -- Scope is checked again on each privileged operation in case access changed
 -- between enqueue, a worker page, completion and a download.
@@ -141,7 +151,12 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.platform_export_jobs j
     JOIN public.platform_export_redaction_policies p ON p.policy_key = j.redaction_policy AND p.active
-    WHERE j.id = p_job_id
+    JOIN public.users u ON u.id = j.requested_by
+    CROSS JOIN LATERAL public.access_eval_capability_v1(public.access_decision_policy_v1('global', NULL),
+      'platform_exports.create', 'global', NULL, u.id, u.user_type) rights
+    WHERE j.id = p_job_id AND u.access_scope_type = 'platform' AND u.status = 'active' AND rights.allowed
+      AND public.organization_access_open_v1(u.organization_id)
+      AND (public.support_session_for_user_v1(u.id)).id IS NULL
   ) AND COALESCE((
     SELECT bool_and(public.organization_access_open_v1(t.organization_id))
     FROM public.platform_export_job_tenants t WHERE t.job_id = p_job_id
@@ -204,7 +219,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg
   ) FROM public.platform_export_jobs j WHERE j.id = p_job_id;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_enqueue_v1(p_args jsonb)
+CREATE FUNCTION api.platform_export_enqueue_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
   v_actor uuid := public.platform_export_staff_v1();
@@ -254,18 +269,17 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.ui_platform_export_jobs_v1()
+CREATE FUNCTION api.ui_platform_export_jobs_v1()
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
-DECLARE v_jobs jsonb;
+DECLARE v_jobs jsonb; v_actor uuid := public.platform_export_staff_v1();
 BEGIN
-  PERFORM public.platform_export_staff_v1();
   SELECT COALESCE(jsonb_agg(public.platform_export_job_json_v1(j.id) ORDER BY j.created_at DESC), '[]'::jsonb)
-    INTO v_jobs FROM (SELECT id, created_at FROM public.platform_export_jobs ORDER BY created_at DESC LIMIT 100) j;
+    INTO v_jobs FROM (SELECT id, created_at FROM public.platform_export_jobs WHERE requested_by = v_actor ORDER BY created_at DESC LIMIT 100) j;
   RETURN jsonb_build_object('jobs', v_jobs);
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_cancel_v1(p_args jsonb)
+CREATE FUNCTION api.platform_export_cancel_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
   v_job uuid := NULLIF(p_args ->> 'job_id', '')::uuid;
@@ -275,7 +289,7 @@ BEGIN
   PERFORM public.platform_export_staff_v1();
   IF p_args ? 'reason' AND v_reason IS NULL THEN RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023'; END IF;
   v_reason := COALESCE(v_reason, 'Cancelled by platform staff');
-  SELECT status INTO v_status FROM public.platform_export_jobs WHERE id = v_job FOR UPDATE;
+  SELECT status INTO v_status FROM public.platform_export_jobs WHERE id = v_job AND requested_by = auth.uid() FOR UPDATE;
   IF v_status IS NULL THEN RAISE EXCEPTION 'export_job_not_found' USING ERRCODE = 'P0002'; END IF;
   IF v_status NOT IN ('queued','processing') THEN RAISE EXCEPTION 'export_job_not_cancellable' USING ERRCODE = '22023'; END IF;
   UPDATE public.platform_export_jobs SET status = 'cancelled', cancelled_at = statement_timestamp(), updated_at = statement_timestamp(), error_code = v_reason WHERE id = v_job;
@@ -284,12 +298,12 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_download_v1(p_job_id uuid)
+CREATE FUNCTION api.platform_export_download_v1(p_job_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_job public.platform_export_jobs;
 BEGIN
   PERFORM public.platform_export_staff_v1();
-  SELECT * INTO v_job FROM public.platform_export_jobs WHERE id = p_job_id FOR SHARE;
+  SELECT * INTO v_job FROM public.platform_export_jobs WHERE id = p_job_id AND requested_by = auth.uid() FOR SHARE;
   IF v_job.id IS NULL THEN RAISE EXCEPTION 'export_job_not_found' USING ERRCODE = 'P0002'; END IF;
   IF v_job.status <> 'ready' OR v_job.artifact_expires_at IS NULL OR v_job.artifact_expires_at <= clock_timestamp()
      OR NOT public.platform_export_scope_open_v1(p_job_id)
@@ -302,26 +316,6 @@ BEGIN
 END;
 $function$;
 
-CREATE FUNCTION api.ui_platform_export_jobs_v1()
-RETURNS jsonb LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $$
-  SELECT public.ui_platform_export_jobs_v1();
-$$;
-
-CREATE FUNCTION api.platform_export_enqueue_v1(p_args jsonb)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_enqueue_v1(p_args);
-$$;
-
-CREATE FUNCTION api.platform_export_cancel_v1(p_args jsonb)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_cancel_v1(p_args);
-$$;
-
-CREATE FUNCTION api.platform_export_download_v1(p_job_id uuid)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_download_v1(p_job_id);
-$$;
-
 REVOKE ALL ON SEQUENCE public.platform_export_job_events_id_seq FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON TABLE
   public.platform_export_redaction_policies,
@@ -332,20 +326,12 @@ REVOKE ALL ON TABLE
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON FUNCTION
   public.platform_export_job_json_v1(uuid),
-  public.platform_export_enqueue_v1(jsonb),
-  public.ui_platform_export_jobs_v1(),
-  public.platform_export_cancel_v1(jsonb),
-  public.platform_export_download_v1(uuid),
   api.ui_platform_export_jobs_v1(),
   api.platform_export_enqueue_v1(jsonb),
   api.platform_export_cancel_v1(jsonb),
   api.platform_export_download_v1(uuid)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION
-  public.platform_export_enqueue_v1(jsonb),
-  public.ui_platform_export_jobs_v1(),
-  public.platform_export_cancel_v1(jsonb),
-  public.platform_export_download_v1(uuid),
   api.ui_platform_export_jobs_v1(),
   api.platform_export_enqueue_v1(jsonb),
   api.platform_export_cancel_v1(jsonb),

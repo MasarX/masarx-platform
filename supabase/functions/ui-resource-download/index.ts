@@ -256,6 +256,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (link.origin !== new URL(SUPABASE_URL).origin ||
         link.pathname !== `/storage/v1/object/sign/${bucket}/${key}` ||
         !Number.isSafeInteger(exp) || exp * 1000 <= Date.now() || exp * 1000 > deadline) return failed();
+    const audit = await serviceClient.rpc("platform_export_audit_download_v1", { p_job_id: jobId });
+    if (audit.error || audit.data !== true || exp * 1000 <= Date.now()) {
+      return withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
+    }
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
       expires_at: new Date(exp * 1000).toISOString(),

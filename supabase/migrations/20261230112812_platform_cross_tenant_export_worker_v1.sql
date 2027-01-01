@@ -28,7 +28,7 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path TO pg_catalog
   END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_claim_v1(p_job_id uuid)
+CREATE FUNCTION api.platform_export_claim_v1(p_job_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_job public.platform_export_jobs;
 BEGIN
@@ -53,7 +53,7 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_read_page_v1(p_job_id uuid, p_organization_id uuid, p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
+CREATE FUNCTION api.platform_export_read_page_v1(p_job_id uuid, p_organization_id uuid, p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_job public.platform_export_jobs;
@@ -82,7 +82,7 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_complete_v1(p_args jsonb)
+CREATE FUNCTION api.platform_export_complete_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
   v_job public.platform_export_jobs;
@@ -119,7 +119,7 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.platform_export_fail_v1(p_args jsonb)
+CREATE FUNCTION api.platform_export_fail_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_job public.platform_export_jobs; v_error text := COALESCE(NULLIF(btrim(p_args ->> 'error_code'), ''), 'worker_failed');
 BEGIN
@@ -132,42 +132,37 @@ BEGIN
 END;
 $function$;
 
-CREATE FUNCTION api.platform_export_claim_v1(p_job_id uuid)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_claim_v1(p_job_id);
+-- Run only after Storage signs. One transaction writes the canonical audit
+-- for each tenant. No ticket, link or list of other tenants enters the ledger.
+CREATE FUNCTION api.platform_export_audit_download_v1(p_job_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE v_actor uuid; v_tenant uuid;
+BEGIN
+  PERFORM public.platform_export_assert_worker_v1();
+  SELECT requested_by INTO v_actor FROM public.platform_export_jobs
+    WHERE id = p_job_id AND status = 'ready' AND artifact_expires_at > clock_timestamp() FOR SHARE;
+  IF NOT FOUND OR NOT public.platform_export_scope_open_v1(p_job_id) THEN RETURN false; END IF;
+  FOR v_tenant IN SELECT organization_id FROM public.platform_export_job_tenants WHERE job_id = p_job_id LOOP
+    IF public.audit_sensitive_access_v1('security.sensitive_downloaded', 'platform_export', p_job_id::text,
+        jsonb_build_object('actor_user_id', v_actor), v_tenant) IS NULL THEN
+      RAISE EXCEPTION 'export_audit_failed';
+    END IF;
+  END LOOP;
+  RETURN true;
+END;
 $$;
 
-CREATE FUNCTION api.platform_export_read_page_v1(p_job_id uuid, p_organization_id uuid, p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_read_page_v1(p_job_id, p_organization_id, p_dataset, p_after, p_limit);
-$$;
-
-CREATE FUNCTION api.platform_export_complete_v1(p_args jsonb)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_complete_v1(p_args);
-$$;
-
-CREATE FUNCTION api.platform_export_fail_v1(p_args jsonb)
-RETURNS jsonb LANGUAGE sql SET search_path TO public, pg_temp AS $$
-  SELECT public.platform_export_fail_v1(p_args);
-$$;
 REVOKE ALL ON FUNCTION
   public.platform_export_assert_worker_v1(),
   public.platform_export_redact_json_v1(jsonb, text[]),
-  public.platform_export_claim_v1(uuid),
-  public.platform_export_read_page_v1(uuid, uuid, text, uuid, integer),
-  public.platform_export_complete_v1(jsonb),
-  public.platform_export_fail_v1(jsonb),
+  api.platform_export_audit_download_v1(uuid),
   api.platform_export_claim_v1(uuid),
   api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer),
   api.platform_export_complete_v1(jsonb),
   api.platform_export_fail_v1(jsonb)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION
-  public.platform_export_claim_v1(uuid),
-  public.platform_export_read_page_v1(uuid, uuid, text, uuid, integer),
-  public.platform_export_complete_v1(jsonb),
-  public.platform_export_fail_v1(jsonb),
+  api.platform_export_audit_download_v1(uuid),
   api.platform_export_claim_v1(uuid),
   api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer),
   api.platform_export_complete_v1(jsonb),
@@ -180,7 +175,7 @@ DECLARE v_row record;
     "id":"platform-exports", "key":"platform-exports", "icon":"download",
     "label":"Cross-tenant exports", "label_ar":"تصدير متعدد المستأجرين",
     "href":"/platform/exports", "route":"/platform/exports",
-    "capability":"organizations.read", "required_scope_type":"platform"
+    "capability":"platform_exports.create", "required_scope_type":"platform"
   }';
 BEGIN
   FOR v_row IN

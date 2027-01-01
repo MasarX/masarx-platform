@@ -11,12 +11,12 @@ SELECT ok(NOT has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE'), r || ' h
 FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'ui_rpc_executor']) r,
      unnest(ARRAY['public.platform_export_redaction_policies', 'public.platform_export_jobs', 'public.platform_export_job_tenants', 'public.platform_export_job_datasets', 'public.platform_export_job_events']) t;
 SELECT ok(
-  (SELECT count(*) = 5 AND bool_and(polroles @> ARRAY['authenticated'::regrole::oid, 'ui_rpc_executor'::regrole::oid])
+  (SELECT count(*) = 5 AND bool_and(NOT polpermissive AND polroles @> ARRAY['authenticated'::regrole::oid, 'ui_rpc_executor'::regrole::oid])
    FROM pg_policy WHERE polname IN (
-     'platform_export_policies_platform_read', 'platform_export_jobs_platform_read',
-     'platform_export_job_tenants_platform_read', 'platform_export_job_datasets_platform_read', 'platform_export_job_events_platform_read'
+     'platform_export_policies_rpc_only', 'platform_export_jobs_rpc_only',
+     'platform_export_job_tenants_rpc_only', 'platform_export_job_datasets_rpc_only', 'platform_export_job_events_rpc_only'
    )),
-  'export read policies include both authenticated and ui_rpc_executor'
+  'restrictive policies cover both authenticated and ui_rpc_executor'
 );
 SELECT ok(EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE),
   'the platform-exports bucket is private');
@@ -34,11 +34,12 @@ SELECT ok(NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
   AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
   AND NOT has_function_privilege('ui_rpc_executor', p.oid, 'EXECUTE')
   AND has_function_privilege('service_role', p.oid, 'EXECUTE'), p.oid::regprocedure || ' is worker API only')
-FROM pg_proc p WHERE p.pronamespace IN ('api'::regnamespace, 'public'::regnamespace) AND p.proname IN ('platform_export_claim_v1', 'platform_export_read_page_v1', 'platform_export_complete_v1', 'platform_export_fail_v1');
+FROM pg_proc p WHERE p.pronamespace IN ('api'::regnamespace, 'public'::regnamespace) AND p.proname IN ('platform_export_audit_download_v1','platform_export_claim_v1', 'platform_export_read_page_v1', 'platform_export_complete_v1', 'platform_export_fail_v1');
 CREATE FUNCTION pg_temp.test_cross_tenant_export() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
   home uuid := gen_random_uuid(); target uuid := gen_random_uuid(); outsider uuid := gen_random_uuid();
   staff uuid := gen_random_uuid(); admin uuid := gen_random_uuid(); target_client uuid := gen_random_uuid(); address uuid := gen_random_uuid();
+  peer uuid := gen_random_uuid(); reader uuid := gen_random_uuid();
   job uuid; redaction_job uuid; result jsonb; redacted jsonb;
   args jsonb; artifact jsonb; export_key text; expiry timestamptz;
   enqueue constant text := 'SELECT api.platform_export_enqueue_v1(%L::jsonb)';
@@ -61,9 +62,11 @@ BEGIN
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug) VALUES (home, 'Export Home', 'export-' || home), (target, 'Export Target', 'export-' || target), (outsider, 'Export Outsider', 'export-' || outsider);
   PERFORM set_config('app.organization_onboarding_source', '', true);
-  INSERT INTO auth.users (id, email) VALUES (staff, staff || '@example.test'), (admin, admin || '@example.test');
+  INSERT INTO auth.users (id, email) SELECT id, id || '@example.test' FROM unnest(ARRAY[staff, admin, peer, reader]) id;
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
-    VALUES (staff, home, staff || '@example.test', 'Export Staff', 'ops_admin', 'active', 'platform'),
+    VALUES (staff, home, staff || '@example.test', 'Export Staff', 'super_admin', 'active', 'platform'),
+           (peer, home, peer || '@example.test', 'Export Peer', 'super_admin', 'active', 'platform'),
+           (reader, home, reader || '@example.test', 'Directory Reader', 'ops_admin', 'active', 'platform'),
            (admin, target, admin || '@example.test', 'Export Admin', 'ops_admin', 'active', 'tenant')
     ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
   INSERT INTO public.clients (id, organization_id, name, slug, status)
@@ -78,11 +81,17 @@ BEGIN
     'Synthetic directions', 'valid', ST_SetSRID(ST_MakePoint(46.6753, 24.7136), 4326)::geography
   );
   SET LOCAL ROLE authenticated;
-  PERFORM pg_temp.act_as(admin);
-  RETURN NEXT throws_like(format('SELECT api.platform_export_enqueue_v1(%L::jsonb)', jsonb_build_object('tenant_ids', jsonb_build_array(target), 'datasets', jsonb_build_array('users'), 'redaction_policy', 'standard', 'ticket_reference', 'T-1', 'reason', 'support')), 'platform_staff_required%', 'tenant users cannot enqueue a cross-tenant export');
-  PERFORM pg_temp.act_as(staff);
   args := jsonb_build_object('tenant_ids', jsonb_build_array(target, outsider), 'datasets', jsonb_build_array('users', 'shipments'),
     'redaction_policy', 'strict', 'ticket_reference', 'T-42', 'reason', 'Incident review');
+  PERFORM pg_temp.act_as(admin);
+  RETURN NEXT throws_like(format(enqueue, args), 'platform_staff_required%', 'tenant users cannot export');
+  PERFORM pg_temp.act_as(reader);
+  RETURN NEXT ok(public.user_has_capability_v1('organizations.read'), 'the directory reader can list organizations');
+  RETURN NEXT throws_like(format(enqueue, args), 'platform_staff_required%', 'directory access cannot authorize export');
+  PERFORM pg_temp.act_as(staff);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', staff, 'role', 'authenticated', 'aal', 'aal1')::text, true);
+  RETURN NEXT throws_like(format(enqueue, args), 'privileged_session_required%', 'a low assurance session cannot export');
+  PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format(enqueue, args || jsonb_build_object('ticket_reference', E' \n\r\t')),
     'ticket_reference_required%', 'blank ticket is refused');
   RETURN NEXT throws_like(format(enqueue, args || jsonb_build_object('reason', U&'\00A0\2003')),
@@ -98,11 +107,23 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_datasets WHERE job_id = job), 2, 'only selected datasets are attached');
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_events WHERE job_id = job AND event_type = 'requested'), 1, 'the request is audited once');
   SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(peer);
+  RETURN NEXT is(api.ui_platform_export_jobs_v1() -> 'jobs', '[]'::jsonb, 'another exporter sees no requests');
+  RETURN NEXT throws_like(format('SELECT api.platform_export_cancel_v1(%L::jsonb)', jsonb_build_object('job_id', job)),
+    'export_job_not_found%', 'a peer cannot cancel someone else''s request');
+  PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(jsonb_array_length(api.ui_platform_export_jobs_v1() -> 'jobs'), 1, 'staff can list their export jobs');
-  result := api.platform_export_enqueue_v1(jsonb_build_object('tenant_ids', jsonb_build_array(target), 'datasets', jsonb_build_array('addresses'), 'redaction_policy', 'standard', 'ticket_reference', 'T-43', 'reason', 'Redaction regression'));
+  result := api.platform_export_enqueue_v1(jsonb_build_object('tenant_ids', jsonb_build_array(target, home), 'datasets', jsonb_build_array('addresses'), 'redaction_policy', 'standard', 'ticket_reference', 'T-43', 'reason', 'Redaction regression'));
   redaction_job := (result ->> 'id')::uuid;
-  SET LOCAL ROLE service_role;
+  RESET ROLE;
   PERFORM pg_temp.act_as(NULL, 'service_role');
+  UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
+  SET LOCAL ROLE service_role;
+  RETURN NEXT throws_ok(format('SELECT api.platform_export_claim_v1(%L)', redaction_job),
+    '42501', 'export_scope_unavailable', 'loss of export capability stops a queued job');
+  RESET ROLE;
+  UPDATE public.users SET user_type = 'super_admin' WHERE id = staff;
+  SET LOCAL ROLE service_role;
   RETURN NEXT is(api.platform_export_claim_v1(redaction_job) ->> 'status', 'processing', 'first claim starts the job');
   RETURN NEXT throws_ok(format('SELECT api.platform_export_claim_v1(%L)', redaction_job),
     '22023', 'export_job_not_claimable', 'a duplicate delivery cannot also claim in-progress work');
@@ -160,12 +181,24 @@ BEGIN
     'a policy disabled after upload blocks publication');
   RESET ROLE;
   UPDATE public.platform_export_redaction_policies SET active = true WHERE policy_key = 'standard';
+  UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
+  SET LOCAL ROLE service_role;
+  RETURN NEXT throws_ok(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, target, 'addresses'),
+    '42501', 'export_scope_unavailable', 'loss of capability stops worker reads');
+  RETURN NEXT throws_ok(format(complete_job, artifact), '42501', 'export_scope_unavailable', 'revocation blocks completion');
+  RESET ROLE;
+  UPDATE public.users SET user_type = 'super_admin' WHERE id = staff;
   SET LOCAL ROLE service_role;
   RETURN NEXT is(api.platform_export_complete_v1(artifact) ->> 'status', 'ready', 'a scoped artifact can be published');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT throws_like(format(download_job, redaction_job), 'platform_staff_required%', 'tenant users cannot download');
+  PERFORM pg_temp.act_as(peer);
+  RETURN NEXT throws_like(format(download_job, redaction_job), 'export_job_not_found%', 'a peer cannot download');
   PERFORM pg_temp.act_as(staff);
+  result := api.support_access_start_v1(jsonb_build_object('organization_id', target, 'reason', 'Support', 'minutes', 5));
+  RETURN NEXT throws_like(format(download_job, redaction_job), 'platform_staff_required%', 'support sessions cannot export');
+  PERFORM api.support_access_end_v1((result #>> '{session,id}')::uuid);
   RETURN NEXT is((SELECT count(*) FROM storage.objects WHERE bucket_id = 'platform-exports' AND name = export_key),
     0::bigint, 'even the staff owner cannot directly read or sign the object');
   RETURN NEXT throws_ok(format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (%L, %L, %L)',
@@ -176,6 +209,26 @@ BEGIN
   RESET ROLE;
   RETURN NEXT is((SELECT count(*) FROM public.platform_export_job_events WHERE job_id = redaction_job
     AND event_type = 'download_authorized' AND actor_user_id = staff), 1::bigint, 'only successful authorization is recorded');
+  PERFORM pg_temp.act_as(NULL, 'service_role');
+  UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
+  SET LOCAL ROLE service_role;
+  RETURN NEXT is(api.platform_export_audit_download_v1(redaction_job), false, 'revocation while signing blocks release');
+  RESET ROLE;
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_like(format(download_job, redaction_job), 'platform_staff_required%', 'a revoked requester loses downloads');
+  RESET ROLE;
+  UPDATE public.users SET user_type = 'super_admin' WHERE id = staff;
+  SET LOCAL ROLE service_role;
+  PERFORM pg_temp.act_as(NULL, 'service_role');
+  RETURN NEXT ok(api.platform_export_audit_download_v1(redaction_job), 'the signer records a successful download');
+  RESET ROLE;
+  RETURN NEXT ok((SELECT count(*) = 2 AND count(DISTINCT organization_id) = 2
+    AND bool_and(actor_user_id = staff AND organization_id IN (home, target) AND metadata::text NOT LIKE '%' || target || '%'
+      AND metadata::text NOT LIKE '%' || home || '%' AND metadata::text NOT LIKE '%T-43%')
+    FROM public.audit_events WHERE resource_id = redaction_job::text AND action = 'security.sensitive_downloaded'),
+    'each tenant gets an audit without ticket or tenant lists');
+  PERFORM pg_temp.act_as(staff);
   UPDATE public.platform_export_jobs SET created_at = now() - interval '2 days',
     artifact_expires_at = now() - interval '1 day' WHERE id = redaction_job;
   SET LOCAL ROLE authenticated;
