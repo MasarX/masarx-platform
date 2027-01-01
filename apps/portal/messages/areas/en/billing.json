@@ -1,0 +1,19 @@
+{
+  "healthy": "Your plan is active.",
+  "trial": "Your organization is on a trial.",
+  "soft_limit": "Usage exceeds a plan limit. Work can continue.",
+  "hard_limit": "A plan limit has been reached. Work is paused.",
+  "past_due": "A payment is overdue. Work is paused.",
+  "suspended": "The subscription is suspended. Work is paused.",
+  "unknown": "We could not confirm your plan. Work is paused.",
+  "failed": "We could not load your plan. Please try again.",
+  "denied": "You do not have access to billing details.",
+  "contact": "Ask your organization administrator to review billing.",
+  "manage": "Manage subscription in Console",
+  "unconfigured": "The subscription link is unavailable.",
+  "retry": "Check again",
+  "noPlan": "No subscription",
+  "usage": "Usage and limits",
+  "empty": "No usage to show.",
+  "unavailable": "Unavailable"
+}

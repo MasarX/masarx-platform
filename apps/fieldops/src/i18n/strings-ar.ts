@@ -2,6 +2,19 @@ import { isolateFieldOpsValue as isolate } from "./bidi";
 import { selectFieldOpsPluralText } from "./plural";
 import type { FieldOpsStrings } from "./strings-en";
 export const AR_STRINGS: FieldOpsStrings = {
+  billing: {
+    trial: "مؤسستك في الفترة التجريبية.",
+    soft_limit: "تجاوز الاستخدام أحد حدود الباقة. يمكنك متابعة العمل.",
+    hard_limit: "بلغت مؤسستك أحد حدود الباقة. توقّف العمل مؤقتًا.",
+    past_due: "تأخر سداد دفعة مستحقة. توقّف العمل مؤقتًا.",
+    suspended: "الاشتراك معلّق. توقّف العمل مؤقتًا.",
+    unknown: "تعذّر التحقق من الباقة. توقّف العمل مؤقتًا.",
+    failed: "تعذّر التحقق من الباقة. تأكد من الاتصال وحاول مرة أخرى.",
+    contact: "اطلب من مسؤول مؤسستك مراجعة الفوترة.",
+    open: "فتح الفوترة في البوابة",
+    openFailed: "تعذّر فتح الفوترة. تواصل مع مسؤول مؤسستك.",
+    retry: "إعادة التحقق",
+  },
   supervisorQueue: {
     title: "الموافقات",
     pending: "{count} بانتظارك",

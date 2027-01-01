@@ -1,3 +1,4 @@
+import type { BillingAccess } from "../billing/access";
 import type { AppFrame } from "../../../shared/app-layout";
 import { SkipLink } from "@masarx/ui";
 import { resolvePortalAppName } from "./app-name";
@@ -8,7 +9,7 @@ import { ThemeMenu } from "./theme-menu";
 
 const signedLink = (href: string | null, requestId: string | null) => (href ? { href, requestId } : null);
 
-export const PortalFrame: AppFrame = ({ context, children }) => {
+export const PortalFrame = ({ context, children, billing }: React.ComponentProps<AppFrame> & { billing?: BillingAccess }) => {
   const { me, config, locale, messages, t } = context;
   const appName = resolvePortalAppName({
     locale,
@@ -51,6 +52,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
 
   return (
     <Frame
+      billing={billing}
       appName={appName}
       locale={locale}
       basePath={context.safeBasePath ?? ""}

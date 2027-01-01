@@ -7,6 +7,7 @@ export type ExpoExtra = Record<string, unknown>;
 
 type PublicConfigEnvKey =
   | "EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS"
+  | "EXPO_PUBLIC_PORTAL_BILLING_URL"
   | "NEXT_PUBLIC_APP_NAME"
   | "NEXT_PUBLIC_SUPABASE_URL"
   | "NEXT_PUBLIC_SUPABASE_ANON_KEY"
@@ -18,6 +19,7 @@ type PublicConfigEnvKey =
 
 const PUBLIC_CONFIG_ENV_KEYS: readonly PublicConfigEnvKey[] = [
   "EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS",
+  "EXPO_PUBLIC_PORTAL_BILLING_URL",
   "NEXT_PUBLIC_APP_NAME",
   "NEXT_PUBLIC_SUPABASE_URL",
   "NEXT_PUBLIC_SUPABASE_ANON_KEY",
@@ -46,6 +48,7 @@ function readPublicEnvFallback(): ExpoExtra {
   // configuration even when Constants.expoConfig.extra is unavailable.
   const source: Record<PublicConfigEnvKey, unknown> = {
     EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS: process.env.EXPO_PUBLIC_FIELDOPS_DEVICE_POLICY_TIMEOUT_MS,
+    EXPO_PUBLIC_PORTAL_BILLING_URL: process.env.EXPO_PUBLIC_PORTAL_BILLING_URL,
     NEXT_PUBLIC_APP_NAME:
       process.env.EXPO_PUBLIC_APP_NAME ?? process.env.NEXT_PUBLIC_APP_NAME,
     NEXT_PUBLIC_SUPABASE_URL:
@@ -108,6 +111,7 @@ export function getPublicConfigFromExpo(extra: ExpoExtra = {}) {
       NEXT_PUBLIC_AUTH_METHODS: readExtraString(resolvedExtra, "NEXT_PUBLIC_AUTH_METHODS"),
       NEXT_PUBLIC_LOCALE: readExtraString(resolvedExtra, "NEXT_PUBLIC_LOCALE"),
     }),
+    portalBillingUrl: readExtraString(resolvedExtra, "EXPO_PUBLIC_PORTAL_BILLING_URL"),
     driverSignupUrl: resolveDriverSignupUrl(readExtraString(resolvedExtra, "NEXT_PUBLIC_DRIVER_SIGNUP_URL")),
     devicePolicyTimeoutMs: Number.isSafeInteger(devicePolicyTimeoutMs) && devicePolicyTimeoutMs > 0 && devicePolicyTimeoutMs <= 10_000
       ? devicePolicyTimeoutMs

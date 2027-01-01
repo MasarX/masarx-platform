@@ -254,6 +254,9 @@ import {
   type MobileConnectivityStatus,
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
+import { signOutMobileV2 } from "./src/mobile-v2-sign-out";
+import { FieldOpsRecovery } from "./src/mobile-billing-recovery";
+import { MOBILE_V2_THEMES } from "./src/mobile-v2-themes";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
 import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
 import { formatFieldOpsRoleSwitchFailure, normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
@@ -1945,6 +1948,29 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           </View>
           )}
         >
+        <FieldOpsRecovery
+          key={offlineScopeKey}
+          me={ctxQuery.data.me}
+          readSummary={uiClient.entitlementSummary}
+          onSignOut={async () => {
+            const confirmed = await confirmMobileAction({
+              title: strings.confirm.signOutTitle,
+              message: strings.confirm.signOutMessage,
+              confirmLabel: strings.confirm.signOutButton,
+              cancelLabel: strings.confirm.cancelButton,
+              danger: true,
+            });
+            if (!confirmed) return;
+            await signOutMobileV2({
+              auth: client.auth, storage, shellQueryClient: queryClient,
+              stores: { outboxStore, cacheStore, appQueryClient: queryClient },
+              rpc: (fn, args) => client.rpc(fn, args),
+            });
+          }}
+          configuredUrl={publicConfig.portalBillingUrl}
+          theme={MOBILE_V2_THEMES[appliedTheme === "sunlight" ? "hivis" : appliedTheme]}
+          strings={strings}
+        >
         {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
         <MobileV2NativeShell
           key={offlineScopeKey}
@@ -1964,6 +1990,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           lookupCache={cacheStore}
           displayPolicy={displayPolicy}
         />
+        </FieldOpsRecovery>
         </FieldOpsV2Gate>
       );
       }}

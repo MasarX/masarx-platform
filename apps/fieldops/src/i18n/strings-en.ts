@@ -1,6 +1,19 @@
 import { selectFieldOpsPluralText } from "./plural";
 
 export const EN_STRINGS = {
+  billing: {
+    trial: "Your organization is on a trial.",
+    soft_limit: "Usage exceeds a plan limit. Work can continue.",
+    hard_limit: "A plan limit has been reached. Work is paused.",
+    past_due: "A payment is overdue. Work is paused.",
+    suspended: "The subscription is suspended. Work is paused.",
+    unknown: "We could not confirm the plan. Work is paused.",
+    failed: "We could not check the plan. Check your connection and try again.",
+    contact: "Ask your organization administrator to review billing.",
+    open: "Open billing in Portal",
+    openFailed: "Billing could not open. Contact your organization administrator.",
+    retry: "Check again",
+  },
   supervisorQueue: {
     title: "Approvals",
     pending: "{count} waiting",

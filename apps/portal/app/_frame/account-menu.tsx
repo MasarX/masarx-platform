@@ -42,8 +42,9 @@ export function useScopeName() {
   );
 }
 
-export function AccountMenu({ account, capabilities, scopes, onShortcuts }: { account: Account; capabilities: string[]; scopes: UiScopeOption[]; onShortcuts: () => void }) {
+export function AccountMenu({ showBilling, account, capabilities, scopes, onShortcuts }: { showBilling?: boolean; account: Account; capabilities: string[]; scopes: UiScopeOption[]; onShortcuts: () => void }) {
   const t = useTranslations("portal.frame.account");
+  const title = useTranslations("portal.frame.titles");
   const scopeName = useScopeName();
   const can = (capability: string) => hasCapability(new Set(capabilities), capability);
   const [open, setOpen] = React.useState(false);
@@ -134,6 +135,12 @@ export function AccountMenu({ account, capabilities, scopes, onShortcuts }: { ac
             <Icon name="user" />
             {t("mine")}
           </Link>
+          {showBilling && (
+            <Link href="/billing" className={row} onClick={() => setOpen(false)}>
+              <Icon name="wallet" />
+              {title("billing")}
+            </Link>
+          )}
           {can("client_team.manage") ? (
             <Link href="/account/team" className={row} onClick={() => setOpen(false)}>
               <Icon name="users" />

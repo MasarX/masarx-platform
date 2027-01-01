@@ -1,6 +1,7 @@
 /** The Portal's English text. One file per language, so the browser loads only the one in use. */
 import * as app from "../messages/en.json";
 import * as kitArea from "../messages/areas/en/kit.json";
+import * as billingArea from "../messages/areas/en/billing.json";
 import * as frameArea from "../messages/areas/en/frame.json";
 import * as homeArea from "../messages/areas/en/home.json";
 import * as shipmentsArea from "../messages/areas/en/shipments.json";
@@ -35,6 +36,7 @@ import { portalMessages } from "./compose";
 
 export const messages = portalMessages("en", app, {
   kit: kitArea,
+  billing: billingArea,
   frame: frameArea,
   home: homeArea,
   shipments: shipmentsArea,

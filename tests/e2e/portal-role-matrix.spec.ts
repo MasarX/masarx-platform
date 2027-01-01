@@ -1,4 +1,6 @@
-import { test } from "@playwright/test";
+import enBilling from "../../apps/portal/messages/areas/en/billing.json";
+import arBilling from "../../apps/portal/messages/areas/ar/billing.json";
+import { expect, test } from "@playwright/test";
 import { loadDemoContext } from "./utils/demo-accounts";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getPortalBasePath } from "./utils/base-paths";
@@ -28,6 +30,24 @@ test.describe("portal role matrix navigation", () => {
   );
 
   test.beforeAll(() => enforceDemoContext("portal", portalUsers));
+
+  test("a direct billing visit keeps plan and payment details private from client roles", async ({ page }) => {
+    const user = portalUsers[0];
+    if (!user) throw new Error("A client or sender fixture is required.");
+    const base = getPortalBasePath();
+    await page.goto(base || "/");
+    if (await page.getByTestId("portal-auth-required").isVisible()) {
+      await signInWithPassword(page, user.email, demoContext.password || "");
+    }
+    await expectSignedIn(page, user.email, user.scope_type);
+    await page.goto(`${base}/billing`);
+    const main = page.getByTestId("portal-app-shell-content");
+    const copy = await page.locator("html").getAttribute("dir") === "rtl" ? arBilling : enBilling;
+    await expect(main).toContainText(copy.denied);
+    await expect(main).toContainText(copy.contact);
+    await expect(main.getByRole("link", { name: copy.manage })).toHaveCount(0);
+    await expect(main.getByText(copy.usage)).toHaveCount(0);
+  });
 
   for (const user of portalUsers) {
     test(`portal navigation matches policy for ${user.email}`, async ({ page }) => {

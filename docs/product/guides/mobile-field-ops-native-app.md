@@ -129,6 +129,10 @@ Native tool routes (mobile `href`)
 - Sign-out wipes the signed-in driver's own SQLite outbox and cache rows, and secure storage. Another driver's unsent work on the same phone stays until that driver signs in again. The older screens and the V2 driver shell run the same lifecycle (`src/mobile-sign-out.ts`): clear queued work, cached data and pending evidence, end the local session, stop background location, then clear telemetry, device keys and the query cache. If clearing or the local sign-out fails, V2 tells the driver they are still signed in and offers Try again.
 - Route-stop incident reporting keeps every actor/scope-bound queue receipt in one versioned KV list before outbox enqueue. Foreground and background sync retain only matched incident task/event IDs; the selected task shows each verified incident type, statement, review task, evidence count, route stop, and current source-task status only after a fresh online `api.ui_get_route_stop_incident_readback_v1` read. Offline, loading, or failed reads show pending feedback and a manual refresh path; a queued or synced action alone is not incident proof.
 
+## Subscription recovery
+
+After sign-in and V2 authorization, FieldOps checks the organization from the authenticated mobile context. A trial or soft limit keeps work available. A hard limit, overdue payment, suspension or unverified plan pauses the work screen. Check again reloads the same organization’s status. Billing managers can open the configured absolute HTTPS Portal route (`EXPO_PUBLIC_PORTAL_BILLING_URL`, ending in `/billing`, without credentials, query or fragment). If the link is missing or cannot open, FieldOps shows an administrator contact instruction. Other roles see no billing data or management action.
+
 ## Device setup (required for ingest)
 - On first run (when online), register the device via `register_user_device_v1` and persist `device_id` in secure storage.
 - Scan/location RPCs attach `device_id` and may be blocked by policy when missing (`mobile_ingest_policy.require_device`).
