@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(21);
+SELECT plan(29);
 
 SELECT has_table('public', 'upgrade_notice_remediations', 'per-operator upgrade remediation state exists');
 SELECT has_function('public', 'read_upgrade_notice_dashboard_v1', ARRAY['integer'], 'shared upgrade notice read model exists');
@@ -18,17 +18,18 @@ FROM (VALUES ('anon'), ('authenticated'), ('service_role'), ('ui_rpc_executor'))
 
 SELECT ok(
   NOT has_function_privilege('anon', signature, 'EXECUTE')
+  AND NOT has_function_privilege('ui_rpc_executor', signature, 'EXECUTE')
   AND has_function_privilege('authenticated', signature, 'EXECUTE')
   AND has_function_privilege('service_role', signature, 'EXECUTE')
-  AND (SELECT prosecdef FROM pg_proc WHERE oid = signature::regprocedure),
-  signature || ' retains definer execution for authorized callers and excludes anon'
+  AND (SELECT prosecdef = expected_definer FROM pg_proc WHERE oid = signature::regprocedure),
+  signature || ' enforces the expected security mode and caller grants'
 )
 FROM (VALUES
-  ('public.read_upgrade_notice_dashboard_v1(integer)'),
-  ('public.acknowledge_upgrade_notice_v1(jsonb)'),
-  ('api.read_upgrade_notice_dashboard_v1(jsonb)'),
-  ('api.acknowledge_upgrade_notice_v1(jsonb)')
-) AS rpcs(signature);
+  ('public.read_upgrade_notice_dashboard_v1(integer)', true),
+  ('public.acknowledge_upgrade_notice_v1(jsonb)', true),
+  ('api.read_upgrade_notice_dashboard_v1(jsonb)', false),
+  ('api.acknowledge_upgrade_notice_v1(jsonb)', false)
+) AS rpcs(signature, expected_definer);
 
 SELECT ok(
   (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.upgrade_notice_remediations'::regclass),
@@ -78,26 +79,69 @@ SELECT is(
 ALTER TABLE public.upgrade_notice_remediations
   ALTER COLUMN updated_at SET DEFAULT (now() - interval '1 second');
 
-CREATE FUNCTION pg_temp.test_upgrade_notice_audit()
+CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true),
+         set_config('request.jwt.claim.role', CASE WHEN p_user IS NULL THEN '' ELSE 'authenticated' END, true),
+         set_config('request.jwt.claims', CASE WHEN p_user IS NULL THEN '{}'
+           ELSE jsonb_build_object('sub', p_user, 'role', 'authenticated')::text END, true);
+$$;
+
+CREATE FUNCTION pg_temp.test_upgrade_notices()
 RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
   v_org uuid := gen_random_uuid();
   v_user uuid := gen_random_uuid();
+  v_peer uuid := gen_random_uuid();
+  v_driver uuid := gen_random_uuid();
+  v_client uuid := gen_random_uuid();
+  v_admin uuid := gen_random_uuid();
+  v_workflow uuid := gen_random_uuid();
+  v_run uuid := gen_random_uuid();
   v_template uuid := gen_random_uuid();
   v_notice jsonb := jsonb_build_object('notice_type', 'label_templates', 'record_id', v_template);
   v_pk jsonb := v_notice || jsonb_build_object('organization_id', v_org, 'user_id', v_user);
+  v_dashboard jsonb;
+  v_initial jsonb;
+  v_denial text;
 BEGIN
+  PERFORM pg_temp.act_as(NULL);
+  SET LOCAL ROLE authenticated;
+  v_dashboard := api.read_upgrade_notice_dashboard_v1();
+  RESET ROLE;
+  RETURN NEXT is(v_dashboard, '{"total":0,"records":[]}'::jsonb, 'no operator identity returns an empty dashboard');
+
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Upgrade audit', 'upgrade-audit-' || v_org);
   PERFORM set_config('app.organization_onboarding_source', '', true);
-  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
-  VALUES (v_user, v_org, v_user || '@example.test', 'Upgrade operator', 'ops_admin', 'active', 'tenant');
+  INSERT INTO public.clients (id, organization_id, name, slug, status)
+  VALUES (v_client, v_org, 'Upgrade client', 'upgrade-' || v_client, 'active');
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+  VALUES (v_user, v_org, v_user || '@example.test', 'Upgrade operator', 'ops_admin', 'active', 'tenant', NULL),
+         (v_peer, v_org, v_peer || '@example.test', 'Other operator', 'ops_admin', 'active', 'tenant', NULL),
+         (v_driver, v_org, v_driver || '@example.test', 'Driver', 'driver', 'active', 'tenant', NULL),
+         (v_admin, v_org, v_admin || '@example.test', 'Client admin', 'client_admin', 'active', 'client', v_client);
   PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['ops_admin'], v_user);
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
-  SELECT v_org, v_user, id, v_user FROM public.rbac_roles WHERE organization_id = v_org AND key = 'ops_admin'
+  SELECT v_org, actor, r.id, v_user FROM public.rbac_roles r
+  CROSS JOIN unnest(ARRAY[v_user, v_peer]) AS actors(actor)
+  WHERE r.organization_id = v_org AND r.key = 'ops_admin'
   ON CONFLICT DO NOTHING;
 
+  INSERT INTO public.workflow_templates (id, name, version, status, scope_type)
+  VALUES (v_workflow, 'upgrade-' || v_workflow, 1, 'active', 'global');
+  PERFORM set_config('app.workflow_run_id', v_run::text, true);
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run, v_workflow, 1, 'manual', 'in_progress',
+          jsonb_build_object('organization_id', v_org, 'trigger_source', 'manual'));
+  PERFORM pg_temp.act_as(v_user);
+  SET LOCAL ROLE authenticated;
+  v_dashboard := api.read_upgrade_notice_dashboard_v1();
+  RESET ROLE;
+  RETURN NEXT is(v_dashboard, '{"total":0,"records":[]}'::jsonb, 'a healthy workflow produces an empty dashboard');
+
+  PERFORM pg_temp.act_as(NULL);
+  UPDATE public.workflow_templates SET version = version + 1 WHERE id = v_workflow;
   -- The out-of-bounds barcode produces an active notice via normal label validation.
   INSERT INTO public.label_template_specs (
     id, organization_id, template_key, template_scope_type, template_scope_id, renderer_config
@@ -106,13 +150,25 @@ BEGIN
     '{"page":{"width_inch":4,"height_inch":6},"blocks":[{"type":"barcode","x":500,"y":500,"width":20,"height":20}]}'
   );
 
-  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
-  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+  PERFORM pg_temp.act_as(v_user);
   SET LOCAL ROLE authenticated;
+  v_initial := api.read_upgrade_notice_dashboard_v1();
   PERFORM api.acknowledge_upgrade_notice_v1(v_notice);
   PERFORM api.acknowledge_upgrade_notice_v1(v_notice || '{"remediation_status":"resolved"}'::jsonb);
+  v_dashboard := api.read_upgrade_notice_dashboard_v1();
   RESET ROLE;
+
+  RETURN NEXT is(v_initial, jsonb_build_object('total', 2, 'records', jsonb_build_array(
+    jsonb_build_object('notice_type', 'workflow_runs', 'record_id', v_run, 'reason', 'workflow_template_changed',
+      'affected_record', jsonb_build_object('id', v_run, 'template_id', v_workflow, 'reason', 'workflow_template_changed'),
+      'remediation_status', 'open', 'acknowledged', false, 'acknowledged_at', NULL),
+    v_notice || jsonb_build_object('reason', 'label_template_validation_required',
+      'affected_record', jsonb_build_object('id', v_template, 'reason', 'label_template_validation_required'),
+      'remediation_status', 'open', 'acknowledged', false, 'acknowledged_at', NULL)
+  )), 'workflow and label records retain source order, details and open defaults');
+  RETURN NEXT is(v_dashboard, jsonb_set(v_initial, '{records,1}', (v_initial #> '{records,1}') ||
+    jsonb_build_object('remediation_status', 'resolved', 'acknowledged', true, 'acknowledged_at', now())),
+    'the operator sees remediation only on the acknowledged label');
 
   RETURN NEXT is(
     (SELECT array_agg(op ORDER BY op) FROM public.audit_table_changes
@@ -135,9 +191,34 @@ BEGIN
     ),
     'the audit update captures the final remediation status and stored updated_at'
   );
+
+  PERFORM pg_temp.act_as(v_peer);
+  SET LOCAL ROLE authenticated;
+  v_dashboard := api.read_upgrade_notice_dashboard_v1();
+  RESET ROLE;
+  RETURN NEXT is(v_dashboard, v_initial, 'a second operator sees the same notices without private remediation state');
+
+  PERFORM pg_temp.act_as(v_admin);
+  SET LOCAL ROLE authenticated;
+  v_dashboard := api.read_upgrade_notice_dashboard_v1();
+  RESET ROLE;
+  RETURN NEXT is(v_dashboard, jsonb_build_object('total', 1, 'records', jsonb_build_array(v_initial #> '{records,1}')),
+    'a client sees the inherited tenant label but no tenant-only workflow or operator acknowledgement');
+
+  PERFORM pg_temp.act_as(v_driver);
+  SET LOCAL ROLE authenticated;
+  v_dashboard := api.read_upgrade_notice_dashboard_v1();
+  BEGIN
+    PERFORM api.acknowledge_upgrade_notice_v1(v_notice);
+  EXCEPTION WHEN raise_exception THEN
+    v_denial := SQLERRM;
+  END;
+  RESET ROLE;
+  RETURN NEXT is(v_dashboard, '{"total":0,"records":[]}'::jsonb, 'a driver without either read capability sees no notices');
+  RETURN NEXT is(v_denial, 'upgrade notice read capability required', 'the same driver cannot acknowledge a notice');
 END;
 $test$;
 
-SELECT * FROM pg_temp.test_upgrade_notice_audit();
+SELECT * FROM pg_temp.test_upgrade_notices();
 SELECT * FROM finish();
 ROLLBACK;

@@ -49,36 +49,50 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_source jsonb := public.list_upgrade_notices_v1(p_limit);
   v_user uuid := auth.uid();
   v_org uuid := public.current_user_org_id();
-  v_records jsonb := '[]'::jsonb;
-  v_item jsonb;
-  v_type text;
-  v_id uuid;
-  v_state record;
+  v_workflows boolean;
+  v_labels boolean;
+  v_source jsonb;
+  v_records jsonb;
 BEGIN
   IF v_user IS NULL OR v_org IS NULL THEN
     RETURN jsonb_build_object('total', 0, 'records', '[]'::jsonb);
   END IF;
-  FOR v_type IN SELECT unnest(ARRAY['workflow_runs', 'label_templates']) LOOP
-    FOR v_item IN SELECT value FROM jsonb_array_elements(COALESCE(v_source -> v_type -> 'records', '[]'::jsonb)) LOOP
-      IF NOT pg_input_is_valid(v_item ->> 'id', 'uuid') THEN CONTINUE; END IF;
-      v_id := (v_item ->> 'id')::uuid;
-      SELECT remediation_status, acknowledged_at INTO v_state
-        FROM public.upgrade_notice_remediations
-       WHERE organization_id = v_org AND user_id = v_user AND notice_type = v_type AND record_id = v_id;
-      v_records := v_records || jsonb_build_array(jsonb_build_object(
-        'notice_type', v_type,
-        'record_id', v_id,
-        'reason', v_item ->> 'reason',
-        'affected_record', v_item,
-        'remediation_status', COALESCE(v_state.remediation_status, 'open'),
-        'acknowledged_at', v_state.acknowledged_at,
-        'acknowledged', v_state.acknowledged_at IS NOT NULL
-      ));
-    END LOOP;
-  END LOOP;
+  v_workflows := COALESCE(public.user_has_capability_v1('workflow_runs.read'), FALSE)
+    OR COALESCE(public.user_has_resource_capability_v1('workflow_runs', 'read'), FALSE);
+  v_labels := COALESCE(public.user_has_resource_capability_v1('label_template_validation', 'read'), FALSE);
+  IF NOT (v_workflows OR v_labels) THEN
+    RETURN jsonb_build_object('total', 0, 'records', '[]'::jsonb);
+  END IF;
+
+  -- The source owns record visibility. Join only permitted types in source order.
+  v_source := public.list_upgrade_notices_v1(p_limit);
+  WITH notices AS (
+    SELECT kind.priority, kind.notice_type, item.position, item.record,
+           CASE WHEN pg_input_is_valid(item.record ->> 'id', 'uuid')
+                THEN (item.record ->> 'id')::uuid END AS record_id
+    FROM (VALUES (1, 'workflow_runs', v_workflows), (2, 'label_templates', v_labels))
+      AS kind(priority, notice_type, allowed)
+    CROSS JOIN LATERAL jsonb_array_elements(v_source -> kind.notice_type -> 'records')
+      WITH ORDINALITY AS item(record, position)
+    WHERE kind.allowed
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'notice_type', n.notice_type,
+    'record_id', n.record_id,
+    'reason', n.record ->> 'reason',
+    'affected_record', n.record,
+    'remediation_status', COALESCE(r.remediation_status, 'open'),
+    'acknowledged_at', r.acknowledged_at,
+    'acknowledged', r.acknowledged_at IS NOT NULL
+  ) ORDER BY n.priority, n.position), '[]'::jsonb)
+  INTO v_records
+  FROM notices n
+  LEFT JOIN public.upgrade_notice_remediations r
+    ON r.organization_id = v_org AND r.user_id = v_user
+   AND r.notice_type = n.notice_type AND r.record_id = n.record_id
+  WHERE n.record_id IS NOT NULL;
   RETURN jsonb_build_object('total', jsonb_array_length(v_records), 'records', v_records);
 END;
 $function$;
@@ -123,16 +137,16 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.read_upgrade_notice_dashboard_v1(integer), public.acknowledge_upgrade_notice_v1(jsonb) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.read_upgrade_notice_dashboard_v1(integer), public.acknowledge_upgrade_notice_v1(jsonb) FROM PUBLIC, anon, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.read_upgrade_notice_dashboard_v1(integer), public.acknowledge_upgrade_notice_v1(jsonb) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION api.read_upgrade_notice_dashboard_v1(p_args jsonb DEFAULT '{}'::jsonb)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, extensions, pg_temp
 AS $wrapper$ SELECT public.read_upgrade_notice_dashboard_v1(LEAST(GREATEST(COALESCE((p_args ->> 'limit')::integer, 50), 1), 100)); $wrapper$;
 CREATE OR REPLACE FUNCTION api.acknowledge_upgrade_notice_v1(p_args jsonb)
-RETURNS jsonb LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO public, extensions, pg_temp
 AS $wrapper$ SELECT public.acknowledge_upgrade_notice_v1(p_args); $wrapper$;
-REVOKE ALL ON FUNCTION api.read_upgrade_notice_dashboard_v1(jsonb), api.acknowledge_upgrade_notice_v1(jsonb) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION api.read_upgrade_notice_dashboard_v1(jsonb), api.acknowledge_upgrade_notice_v1(jsonb) FROM PUBLIC, anon, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION api.read_upgrade_notice_dashboard_v1(jsonb), api.acknowledge_upgrade_notice_v1(jsonb) TO authenticated, service_role;
 COMMENT ON FUNCTION api.read_upgrade_notice_dashboard_v1(jsonb) IS 'Scoped shared upgrade-notice read model with affected-record drill-down and per-operator remediation state.';
 COMMENT ON FUNCTION api.acknowledge_upgrade_notice_v1(jsonb) IS 'Capability-gated, idempotent upgrade-notice acknowledgement and remediation status update.';
