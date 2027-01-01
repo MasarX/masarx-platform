@@ -96,7 +96,10 @@ describe('shell/TenantPicker — interaction', () => {
       billing_status: 'active',
     });
     const completeListSpy = vi.spyOn(api, 'ui_list_resource_complete').mockResolvedValue({
-      rows: orgs,
+      rows: orgs.map(({ id, name, billing_status }) => ({
+        id, organization_id: id, node_type: 'org', node_key: id,
+        label_en: name, label_ar: name, is_active: billing_status === 'active',
+      })),
       total: orgs.length,
     });
 
@@ -121,8 +124,8 @@ describe('shell/TenantPicker — interaction', () => {
     });
     expect(screen.queryByRole('option', { name: /bulk tenant 00/i })).not.toBeInTheDocument();
     expect(completeListSpy).toHaveBeenCalledWith(
-      'organizations',
-      expect.objectContaining({ sort: { key: 'name', dir: 'asc' } }),
+      'hierarchy_nodes',
+      expect.objectContaining({ sort: { key: 'label_en', dir: 'asc' } }),
     );
     expect(completeListSpy.mock.calls[0]?.[1]).not.toHaveProperty('page_size');
   });
@@ -168,6 +171,22 @@ describe('shell/TenantPicker — interaction', () => {
       'aria-selected',
       'false',
     );
+  });
+
+  it('marks only the active branch in an organization and hides inactive nodes', async () => {
+    const rows = ['East', 'West', 'Closed'].map((id) => ({
+      id, organization_id: 'org_a', node_type: 'branch', node_key: id,
+      label_en: id, label_ar: id, is_active: id !== 'Closed',
+    }));
+    vi.spyOn(api, 'ui_list_resource_complete').mockResolvedValue({ rows, total: rows.length });
+    renderWithProviders(<TenantPicker />, { identity: {
+      user: { access_scope_type: 'platform', access_scope_id: null }, capabilities: ['all'],
+      scope: { tenant: { id: 'org_a', label: 'East', rank: 2, scopeKey: 'hierarchy:East' } },
+    } });
+    await userEvent.setup().click(screen.getByRole('button', { name: /active tenant/i }));
+    expect(await screen.findByRole('option', { name: /east/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: /west/i })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.queryByRole('option', { name: /closed/i })).toBeNull();
   });
 
   it('Escape closes the popover', async () => {

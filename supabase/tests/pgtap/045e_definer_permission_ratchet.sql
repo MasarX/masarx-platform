@@ -79,6 +79,10 @@ CREATE TEMP TABLE definer_permission_no_check (
 );
 
 INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('public.organization_switch_v1(uuid,uuid)',
+   'Checks active membership of auth.uid() in the requested organization or platform access before lookup.'),
+  ('public.hierarchy_scope_nodes_v1()',
+   'Delegates to hierarchy_scope_rows_v1, which checks membership and authorizes each node for auth.uid().'),
   ('public.organization_membership_can_manage_v1(uuid)',
    'Returns only whether the caller is platform staff or has an active administrative membership in the supplied organization.'),
   ('public.is_in_scope_v1(uuid,uuid)',

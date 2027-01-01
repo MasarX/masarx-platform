@@ -22,6 +22,8 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import * as ds from './data-source';
+import { pushToast } from '@/components/toastStore';
+import { readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import {
   getConsoleAuthClient,
   hydrateConsoleIdentity,
@@ -63,8 +65,10 @@ interface IdentityCtx extends CurrentUserContext {
   isPortalUser: () => boolean;
   currentScopeType: () => AccessScopeType;
   currentScopeId: () => Id | null;
-  /** The user's home org id (`users.organization_id`). */
+  /** The selected organization, falling back to the user's home organization. */
   currentTenantId: () => Id;
+  /** Deterministic cache owner for the active organization or hierarchy node. */
+  currentScopeKey: () => string;
 }
 
 export type { AccessScopeType };
@@ -113,7 +117,10 @@ function storage(): Storage | null {
   }
 }
 
-function readPersistedActiveTenantScope(user: User): Scope | null {
+async function readPersistedActiveTenantScope(
+  user: User, client: NonNullable<ReturnType<typeof getConsoleAuthClient>>,
+  session: string | null, timeout: number, current: () => boolean,
+): Promise<Scope | null> {
   if (user.access_scope_type !== 'platform' || !user.id) return null;
   const store = storage();
   if (!store) return null;
@@ -121,25 +128,22 @@ function readPersistedActiveTenantScope(user: User): Scope | null {
   try {
     const raw = store.getItem(activeTenantScopeStorageKey(user.id));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<Scope> | null;
+    const parsed = JSON.parse(raw);
     const tenant = parsed?.tenant;
-    if (!tenant || typeof tenant.id !== 'string' || tenant.id.trim().length === 0) return null;
-    return {
-      tenant: {
-        id: tenant.id,
-        label:
-          typeof tenant.label === 'string' && tenant.label.trim().length > 0
-            ? tenant.label
-            : tenant.id,
-        rank: typeof tenant.rank === 'number' ? tenant.rank : 2,
-      },
-    };
+    const accepted = parsed?.loginId === session && typeof tenant?.scopeKey === 'string'
+      && typeof tenant.nodeId === 'string' && tenant.nodeId
+      ? await authorizeTenant(client, tenant, timeout) : null;
+    if (!current() || store.getItem(activeTenantScopeStorageKey(user.id)) !== raw) return null;
+    if (accepted) return { tenant: accepted };
   } catch {
-    return null;
+    // Expired or malformed selections must not survive the next refresh.
   }
+  persistActiveTenantScope(user, {}, session);
+  switchFailed();
+  return null;
 }
 
-function persistActiveTenantScope(user: User, scope: Scope): void {
+function persistActiveTenantScope(user: User, scope: Scope, loginId: string | null): void {
   if (user.access_scope_type !== 'platform' || !user.id) return;
   const store = storage();
   if (!store) return;
@@ -153,13 +157,71 @@ function persistActiveTenantScope(user: User, scope: Scope): void {
   store.setItem(
     key,
     JSON.stringify({
+      loginId,
       tenant: {
         id: tenant.id,
+        nodeId: tenant.nodeId,
+        scopeKey: tenant.scopeKey,
         label: tenant.label ?? tenant.id,
         rank: tenant.rank ?? 2,
       },
     }),
   );
+}
+
+// Compare logins locally only. The server still authorizes every selected node.
+function loginId(token?: string): string | null {
+  try {
+    const payload = token?.split('.')[1];
+    if (!payload) return null;
+    const { session_id } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof session_id === 'string' ? session_id : null;
+  } catch {
+    return null;
+  }
+}
+
+type Tenant = NonNullable<Scope['tenant']>;
+
+async function authorizeTenant(
+  client: NonNullable<ReturnType<typeof getConsoleAuthClient>>,
+  tenant?: Tenant,
+  timeoutMs = IDENTITY_REFRESH_TIMEOUT_MS,
+): Promise<Tenant | null> {
+  if (!tenant || typeof tenant.id !== 'string' || !tenant.id.trim()) return null;
+  const key = tenant.scopeKey ?? `organization:${tenant.id}`;
+  const nodeId = tenant.nodeId ?? null;
+  if (key !== `organization:${tenant.id}` && (!nodeId || key !== `hierarchy:${nodeId}`)) return null;
+  try {
+    const { data, error } = await withTimeout(
+      Promise.resolve(client.rpc('organization_switch_v1', {
+        p_organization_id: tenant.id,
+        p_node_id: nodeId,
+      })),
+      timeoutMs,
+      'Scope authorization timed out',
+    );
+    if (
+      error || data?.organization_id !== tenant.id || data.scope_key !== key ||
+      typeof data.node_id !== 'string' || !data.node_id || (nodeId !== null && data.node_id !== nodeId)
+    ) return null;
+    const label = readConsoleLocale() === 'ar' ? data.label_ar : data.label_en;
+    if (typeof label !== 'string' || !label.trim()) return null;
+    return { id: data.organization_id, nodeId: data.node_id, scopeKey: data.scope_key, label, rank: 2 };
+  } catch {
+    return null;
+  }
+}
+
+function switchFailed() {
+  pushToast(translateAdapterMessage('shell.tenantPicker.switchFailed'), 'danger');
+}
+
+function resolveScopeKey(scope: Scope, organizationId?: Id | null): string {
+  const key = scope.tenant?.scopeKey?.trim();
+  if (key) return key;
+  const tenantId = scope.tenant?.id ?? organizationId;
+  return tenantId ? `organization:${tenantId}` : 'platform';
 }
 
 function clearPersistedActiveTenantScopes(): void {
@@ -226,7 +288,9 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
   const cacheOwner = useRef<string | null>(null);
   const [cacheEpoch, setCacheEpoch] = useState(0);
   const sessionUserId = useRef<string | null>(null);
+  const sessionId = useRef<string | null>(null);
   const authGeneration = useRef(0);
+  const switchRequest = useRef(0);
 
   /**
    * Call before showing an identity. Another person, organization, support visit, or rights set
@@ -237,6 +301,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       owner: {
         userId: Id;
         organizationId: Id;
+        scopeKey?: string | null;
         supportSessionId?: string | null;
         accessScopeType?: AccessScopeType;
         accessScopeId?: Id | null;
@@ -256,6 +321,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         JSON.stringify([
           owner.userId,
           owner.organizationId,
+          owner.scopeKey ?? null,
           owner.supportSessionId ?? null,
           owner.accessScopeType ?? null,
           owner.accessScopeId ?? null,
@@ -263,6 +329,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         ]);
       const previous = cacheOwner.current;
       if (previous === next) return;
+      switchRequest.current += 1;
       cacheOwner.current = next;
       if (previous === null) return;
       void queryClient.cancelQueries();
@@ -323,10 +390,12 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         if (generation !== authGeneration.current) return;
         if (error) throw error;
         const nextSessionUserId = data.session?.user?.id ?? null;
+        const previousLogin = sessionId.current;
+        sessionId.current = loginId(data.session?.access_token);
         if (
           sessionUserId.current &&
           nextSessionUserId &&
-          nextSessionUserId !== sessionUserId.current
+          (previousLogin !== sessionId.current || nextSessionUserId !== sessionUserId.current)
         ) {
           sessionUserId.current = nextSessionUserId;
           clearAllExternalIntakeSourceTokens();
@@ -348,9 +417,11 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           'Timed out hydrating Console session',
         );
         if (generation !== authGeneration.current) return;
-        const scopeOverride = snapshot.supportSession
+        const current = () => generation === authGeneration.current && sessionUserId.current === nextSessionUserId;
+        const scopeOverride = snapshot.supportSession || nextSessionUserId !== snapshot.user.id
           ? null
-          : readPersistedActiveTenantScope(snapshot.user);
+          : await readPersistedActiveTenantScope(snapshot.user, client, sessionId.current, remainingMs(), current);
+        if (!current()) return;
         const organizationId =
           snapshot.supportSession?.organization_id ||
           scopeOverride?.tenant?.id ||
@@ -358,6 +429,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         claimCaches({
           userId: snapshot.user.id,
           organizationId,
+          scopeKey: resolveScopeKey(scopeOverride ?? snapshot.scope, organizationId),
           supportSessionId: snapshot.supportSession?.id ?? null,
           accessScopeType: snapshot.user.access_scope_type,
           accessScopeId: snapshot.user.access_scope_id,
@@ -448,10 +520,13 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         currentScopeType: () => user.access_scope_type,
         currentScopeId: () => user.access_scope_id,
         currentTenantId: () => scope.tenant?.id ?? user.organization_id,
+        currentScopeKey: () => resolveScopeKey(scope, user.organization_id),
       };
     }
 
-    if (getConsoleAuthClient()) {
+    const authClient = getConsoleAuthClient();
+    if (authClient) {
+      const generation = authGeneration.current;
       const snapshot = liveIdentity.snapshot;
       const user = snapshot?.user ?? ANONYMOUS_USER;
       const baseScope = snapshot?.scope ?? EMPTY_SCOPE;
@@ -475,18 +550,30 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           return capSet.has(cap);
         },
         setRole: () => {},
-        switchScope: (next) => {
-          const merged = { ...(liveScopeOverride ?? baseScope), ...next };
-          persistActiveTenantScope(user, merged);
+        switchScope: async ({ tenant }) => {
+          const currentSession = () => generation === authGeneration.current && sessionUserId.current === user.id;
+          if (!currentSession() || !snapshot || snapshot.supportSession || user.access_scope_type !== 'platform') return;
+          const request = ++switchRequest.current;
+          const accepted = await authorizeTenant(authClient, tenant);
+          // A concurrent refresh must finish checking rights and any saved scope first.
+          if (refreshSessionInFlight.current) await refreshSessionInFlight.current;
+          if (!currentSession() || request !== switchRequest.current) return;
+          if (!accepted) return switchFailed();
+          const override = { tenant: accepted };
+          try {
+            persistActiveTenantScope(user, override, sessionId.current);
+          } catch {
+            return switchFailed();
+          }
           claimCaches({
             userId: user.id,
-            organizationId: merged.tenant?.id ?? user.organization_id,
-            supportSessionId: snapshot?.supportSession?.id ?? null,
+            organizationId: accepted.id,
+            scopeKey: accepted.scopeKey,
             accessScopeType: user.access_scope_type,
             accessScopeId: user.access_scope_id,
             capabilities,
           });
-          setLiveScopeOverride(merged);
+          setLiveScopeOverride(override);
         },
         isPlatformUser: () => user.access_scope_type === 'platform',
         isTenantUser: () => user.access_scope_type === 'tenant',
@@ -495,6 +582,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         currentScopeType: () => user.access_scope_type,
         currentScopeId: () => user.access_scope_id,
         currentTenantId: () => scope.tenant?.id ?? user.organization_id,
+        currentScopeKey: () => resolveScopeKey(scope, user.organization_id),
       };
     }
 
@@ -529,6 +617,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       currentScopeType: () => user.access_scope_type ?? 'tenant',
       currentScopeId: () => user.access_scope_id ?? null,
       currentTenantId: () => scope.tenant?.id ?? user.organization_id ?? '',
+      currentScopeKey: () => resolveScopeKey(scope, user.organization_id),
     };
   }, [tick, bump, mockValue, liveIdentity, liveScopeOverride, refreshSession, claimCaches]);
 
@@ -537,23 +626,38 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     const client = getConsoleAuthClient();
     if (!client) return undefined;
 
-    void refreshSession();
+    // Subscribe before bootstrapping so a sign-out or a discarded mount can cancel the initial read.
+    const generation = authGeneration.current;
+    queueMicrotask(() => {
+      if (generation === authGeneration.current) void refreshSession();
+    });
     const { data } = client.auth.onAuthStateChange((_event, session) => {
       if (_event === 'SIGNED_OUT' || !session) {
         clearPersistedActiveTenantScopes();
         sessionUserId.current = null;
+        sessionId.current = null;
         dropIdentity('unauthenticated');
         return;
       }
       const nextUserId = session.user?.id ?? null;
       const previousUserId = sessionUserId.current;
       sessionUserId.current = nextUserId;
-      // Another tab signed someone else in: requests already carry the new token.
-      if (previousUserId && nextUserId !== previousUserId) dropIdentity('loading');
+      const nextLogin = loginId(session.access_token);
+      if (previousUserId && (nextUserId !== previousUserId || nextLogin !== sessionId.current)) {
+        dropIdentity('loading');
+      } else if (_event !== 'INITIAL_SESSION' && (refreshSessionInFlight.current || _event === 'USER_UPDATED')) {
+        // A newer event supersedes the old rights snapshot even for the same login.
+        authGeneration.current += 1;
+        refreshSessionInFlight.current = null;
+      }
+      sessionId.current = nextLogin;
       void refreshSession();
     });
 
     return () => {
+      authGeneration.current += 1;
+      refreshSessionInFlight.current = null;
+      switchRequest.current += 1;
       data.subscription.unsubscribe();
     };
   }, [mockValue, refreshSession, dropIdentity]);

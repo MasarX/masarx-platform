@@ -106,6 +106,13 @@ export type AppFrame = React.ComponentType<{
   children: React.ReactNode;
 }>;
 
+function resolveQueryScopeKey(me: UiMe | null): string | null {
+  if (!me) return null;
+  const scopeType = me.access_scope?.scope_type ?? "tenant";
+  const scopeId = me.access_scope?.scope_id ?? me.org?.id ?? null;
+  return scopeId ? `${scopeType}:${scopeId}` : scopeType;
+}
+
 function isThenable<T = unknown>(value: unknown): value is Promise<T> {
   if (!value) return false;
   const type = typeof value;
@@ -470,6 +477,7 @@ export function createRootLayout({
               <QueryProvider
                 userId={viewContext.me?.user?.id ?? viewContext.sessionUserId}
                 organizationId={viewContext.me?.org?.id ?? null}
+                scopeKey={resolveQueryScopeKey(viewContext.me)}
               >
                 <ToastHost>
                   <UiTelemetryReporter appBasePath={viewContext.safeBasePath ?? ""} />

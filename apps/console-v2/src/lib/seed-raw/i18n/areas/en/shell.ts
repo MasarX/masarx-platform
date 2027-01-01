@@ -104,6 +104,8 @@ const messages = {
       searchPlaceholder: 'Name or organization ID',
       loading: 'Loading organizations…',
       none: 'No organizations available.',
+      switchFailed: 'Couldn’t switch scope. Choose an available scope and try again.',
+      hierarchyError: 'Hierarchy scopes could not be loaded.',
       noMatch: 'No tenants match this search.',
     },
     userMenu: {

@@ -6,7 +6,7 @@ export type IsoDate = string;
 
 export interface Scope {
   global?: { id?: Id; label?: string; rank: 1 };
-  tenant?: { id: Id; label?: string; rank: 2 };
+  tenant?: { id: Id; label?: string; rank: 2; scopeKey?: string; nodeId?: Id };
   client?: { id: Id; label?: string; rank: 3 };
   sender?: { id: Id; label?: string; rank: 4 };
   source?: { id: Id; label?: string; rank: 5 };

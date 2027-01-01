@@ -24,8 +24,8 @@ function Rows() {
   );
 }
 
-const page = (userId: string | null, organizationId: string | null) => (
-  <QueryProvider userId={userId} organizationId={organizationId}>
+const page = (userId: string | null, organizationId: string | null, scopeKey?: string | null) => (
+  <QueryProvider userId={userId} organizationId={organizationId} scopeKey={scopeKey}>
     <Rows />
   </QueryProvider>
 );
@@ -71,4 +71,15 @@ test("a failed read does not hide a later organization change", async () => {
   rerender(page("user-a", "org-b"));
   await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("B rows"));
   expect(frames.at(-1)).toBe("B rows");
+});
+
+test.each(["org-a:", "hierarchy:"])("isolates same-organization scope keys with prefix %s", async (prefix) => {
+  readRows.mockResolvedValue("Branch A rows");
+  const view = render(page("user-a", "org-a", `${prefix}branch-a`));
+  await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("Branch A rows"));
+  readRows.mockResolvedValue("Branch B rows");
+  frames = [];
+  view.rerender(page("user-a", "org-a", `${prefix}branch-b`));
+  await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("Branch B rows"));
+  expect(frames).not.toContain("Branch A rows");
 });

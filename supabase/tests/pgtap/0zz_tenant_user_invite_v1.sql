@@ -265,6 +265,24 @@ BEGIN
   v_args := jsonb_build_object('action', 'invite', 'email', v_email, 'full_name', 'Synthetic invited reader',
     'user_type', 'account_manager', 'role_id', v_role, 'access_scope_type', 'tenant');
   PERFORM pg_temp.invite_actor(v_actor); EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_bulk_prepare_v1(%L,%L::jsonb)', gen_random_uuid(),
+    jsonb_build_array(v_args, v_args || '{"email":"invalid"}')), '22023', 'tenant_user_invite_bulk:invalid_row_2', 'bulk rejects invalid email');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_bulk_prepare_v1(%L,%L::jsonb)', gen_random_uuid(),
+    jsonb_build_array(v_args || jsonb_build_object('full_name', repeat('x', 201)))), '22023', 'tenant_user_invite_bulk:invalid_row_1', 'bulk enforces name limit');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_bulk_prepare_v1(%L,%L::jsonb)', gen_random_uuid(),
+    jsonb_build_array(v_args, v_args || jsonb_build_object('role_id', v_other_role))), '42501', 'tenant_user_invite:role_outside_tenant', 'bulk checks every role');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_bulk_prepare_v1(%L,%L::jsonb)', gen_random_uuid(),
+    jsonb_build_array(v_args || jsonb_build_object('user_type', 'client_admin', 'access_scope_type', 'client', 'access_scope_id', v_foreign_client))),
+    '42501', 'tenant_user_invite:scope_outside_tenant', 'bulk rejects another tenant’s client');
+  v_result := api.tenant_user_invite_bulk_prepare_v1(v_request, jsonb_build_array(v_args));
+  RETURN NEXT is(v_result, jsonb_build_object('batch_id', v_request, 'count', 1), 'bulk validation returns only a count and batch id');
+  RETURN NEXT is(api.tenant_user_invite_bulk_prepare_v1(v_request, jsonb_build_array(v_args)), v_result, 'identical batch replay is safe');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_bulk_prepare_v1(%L,%L::jsonb)', v_request,
+    jsonb_build_array(v_args || '{"full_name":"Changed"}')), '42501', 'tenant_user_invite_bulk:batch_conflict', 'changed intent cannot reuse a batch');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.tenant_user_invite_requests WHERE email = v_email),
+    'bulk validation and replay leave no pending provider request before single preparation');
+  EXECUTE 'SET LOCAL ROLE authenticated';
   v_result := api.tenant_user_invite_prepare_v1(v_request, v_args);
   RETURN NEXT is(v_result->>'provider_state', 'ready', 'actual tenant actor prepares a neutral invitation');
   v_generic := v_result - ARRAY['id', 'request_id'];
@@ -511,6 +529,8 @@ BEGIN
   RETURN NEXT is((SELECT organization_id::text FROM public.users WHERE id=v_foreign),v_other_org::text,'foreign organization is unchanged');
 
   PERFORM pg_temp.invite_actor(v_without_cap); EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_bulk_prepare_v1(%L,%L::jsonb)', v_request, jsonb_build_array(v_args)),
+    '42501', 'Capability denied: users.manage', 'batch replay requires current manager authority');
   RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_prepare_v1(%L,%L::jsonb)', gen_random_uuid(), v_args),
     '42501', 'Capability denied: users.manage', 'read role cannot invite');
   EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(v_platform); EXECUTE 'SET LOCAL ROLE authenticated';

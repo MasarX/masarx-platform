@@ -2946,6 +2946,13 @@ export const ui_read_registry = {
       { key: 'created_at', label: 'Created', format: 'datetime', sortable: true },
     ],
   },
+  hierarchy_nodes: {
+    relation: 'hierarchy_nodes',
+    id_column: 'id',
+    capability_read: 'organizations.read',
+    default_sort: { column: 'label_en', direction: 'asc' },
+    select: ['id', 'organization_id', 'node_type', 'node_key', 'label_en', 'label_ar', 'is_active'],
+  },
   tenant_signup_requests: {
     relation: 'tenant_signup_requests',
     id_column: 'id',
