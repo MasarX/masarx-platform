@@ -184,7 +184,7 @@ export function reportError(error: Error, context?: Record<string, unknown>) {
   });
 }
 
-function handleVital(metric: Metric) {
+function reportVital(route: string, metric: Metric) {
   reportEvent({
     kind: `web_vital.${metric.name.toLowerCase()}`,
     payload: {
@@ -194,13 +194,16 @@ function handleVital(metric: Metric) {
       navigation_type: metric.navigationType,
       id: metric.id,
       surface: 'console-v2',
-      route: typeof window === 'undefined' ? '/' : sanitizeRumRoute(window.location.pathname),
+      route,
       release: resolveRumRelease(import.meta.env.VITE_RELEASE ?? import.meta.env.VITE_COMMIT_SHA),
     },
   });
 }
 
 export function startTelemetry() {
+  // Web Vitals describe the initial document, even when reported after client-side navigation.
+  const route = sanitizeRumRoute(window.location.pathname, import.meta.env.VITE_RUM_ROUTES ?? '');
+  const handleVital = (metric: Metric) => reportVital(route, metric);
   // Core Web Vitals — always on. The observers read buffered entries, so loading them after
   // the first screen's code misses nothing that happened before.
   import('web-vitals').then(

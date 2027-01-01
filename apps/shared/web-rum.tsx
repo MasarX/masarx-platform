@@ -1,16 +1,22 @@
 "use client";
 
 import { useEffect } from "react";
+import type { Metric } from "web-vitals";
+import { stripBasePath } from "../../packages/ui/src/navigation-paths";
 import { reportUiEvent } from "@masarx/ui/client";
 import { resolveRumRelease, sanitizeRumRoute } from "@masarx/ui/web-rum";
 
-export function WebRumReporter({ surface }: { surface: string }) {
+export function WebRumReporter({ surface, appBasePath }: { surface: string; appBasePath: string }) {
   useEffect(() => {
     let cancelled = false;
+    const route = sanitizeRumRoute(
+      stripBasePath(window.location.pathname, appBasePath),
+      process.env.NEXT_PUBLIC_RUM_ROUTES ?? ""
+    );
     void import("web-vitals").then(({ onCLS, onINP, onLCP }) => {
       if (cancelled) return;
-      const handleMetric = (metric: { name: string; value: number; rating: string; delta: number; navigationType: string; id: string }) => {
-        const route = sanitizeRumRoute(window.location.pathname);
+      const handleMetric = (metric: Metric) => {
+        if (cancelled) return;
         reportUiEvent({
           type: `web_vital.${metric.name.toLowerCase()}`,
           timestamp: new Date().toISOString(),
@@ -36,7 +42,7 @@ export function WebRumReporter({ surface }: { surface: string }) {
     return () => {
       cancelled = true;
     };
-  }, [surface]);
+  }, [surface, appBasePath]);
 
   return null;
 }

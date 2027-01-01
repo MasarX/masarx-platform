@@ -1,18 +1,21 @@
-const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const OPAQUE_SEGMENT = /^[A-Za-z0-9_-]{20,}$/;
-const PHONE_SEGMENT = /^\+?[0-9\u0660-\u0669\u06f0-\u06f9 ()-]{8,}$/;
+/** Return a build-time route template, never any user-supplied path text. */
+export function sanitizeRumRoute(pathname: string, routes: string): string {
+  const [pathnameOnly = ''] = pathname.split(/[?#]/, 1);
+  const parts = pathnameOnly.split('/').filter(Boolean);
+  const templates = routes.split('\n');
+  const path = '/' + parts.join('/');
+  if (templates.includes(path)) return path;
 
-/** Keep route dimensions useful for performance analysis without persisting IDs. */
-export function sanitizeRumRoute(pathname: string): string {
-  const path = String(pathname || '/').split(/[?#]/, 1)[0] || '/';
-  return `/${path
-    .split('/')
-    .filter(Boolean)
-    .map((segment) => (/^\d+$/.test(segment) || UUID_SEGMENT.test(segment) || OPAQUE_SEGMENT.test(segment) || PHONE_SEGMENT.test(segment) || segment.includes('@') || segment.length > 64 ? '[id]' : segment))
-    .join('/')}`;
+  return templates.find((template) => {
+    const segments = template.split('/').filter(Boolean);
+    return template.includes('[id]') && segments.length === parts.length &&
+      segments.every((segment, index) => segment === '[id]' || segment === parts[index]);
+  }) ?? '/[unknown]';
 }
 
 export function resolveRumRelease(value?: string | null): string {
   const release = String(value ?? '').trim();
-  return release && release.length <= 128 && !/[\s]/.test(release) ? release : 'unknown';
+  // A full commit SHA looks like an opaque token to the telemetry redactor.
+  if (/^[0-9a-f]{40}$/i.test(release)) return release.slice(0, 12);
+  return /^[a-z0-9][a-z0-9.+_-]{0,127}$/i.test(release) ? release : 'unknown';
 }

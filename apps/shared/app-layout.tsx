@@ -474,7 +474,7 @@ export function createRootLayout({
               >
                 <ToastHost>
                   <UiTelemetryReporter appBasePath={viewContext.safeBasePath ?? ""} />
-                  <WebRumReporter surface={appKey} />
+                  <WebRumReporter surface={appKey} appBasePath={viewContext.safeBasePath ?? ""} />
                   <UiNavigationProvider
                     sections={viewContext.navigation.sections}
                     basePath={navBasePath}

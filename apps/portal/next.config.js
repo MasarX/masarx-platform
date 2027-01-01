@@ -18,6 +18,7 @@ const monorepoRoot = path.resolve(__dirname, "../..");
 const signInWords = require(`./messages/areas/${/^ar/i.test(process.env.NEXT_PUBLIC_LOCALE ?? "") ? "ar" : "en"}/signin.json`);
 
 const publicEnv = {
+  ...require("../shared/rum-build.cjs").nextRumEnv(__dirname),
   NEXT_PUBLIC_UI_AUTH_METHOD_LABELS: process.env.NEXT_PUBLIC_UI_AUTH_METHOD_LABELS || JSON.stringify(signInWords.methods),
   NEXT_PUBLIC_APP_NAME: process.env.NEXT_PUBLIC_APP_NAME,
   NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
