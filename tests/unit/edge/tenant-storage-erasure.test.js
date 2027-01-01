@@ -12,6 +12,7 @@ const jwt = role => ["header", Buffer.from(JSON.stringify({ role })).toString("b
 const secret = Buffer.from("synthetic dedicated worker credential").toString("base64url");
 const serviceKey = jwt("service_role");
 const tokenHeader = "x-tenant-storage-erasure-token";
+const leaseHeader = "x-tenant-storage-lease";
 const requestId = "cdef0000-0000-4000-8000-000000000011";
 const org = "abcd0000-0000-4000-8000-000000000012";
 const lease = n => ({
@@ -76,6 +77,7 @@ function load(overrides = {}, env = {}) {
       headers: { authorization: "Bearer " + jwt("anon"), [tokenHeader]: secret, "x-request-id": requestId, ...headers },
     }));
     expect(response.headers.get("x-correlation-id")).toBe(requestId);
+    expect(response.headers.has(leaseHeader)).toBe(false);
     const json = await response.json();
     expect(json).toMatchObject({ correlation_id: requestId, request_id: requestId });
     for (const value of [org, row.lease_token, secret, serviceKey, "sensitive detail"]) {
@@ -123,7 +125,8 @@ test.each([
 test("real SDK uses only api and the configured service identity, with one exact Storage DELETE between fences", async () => {
   const app = load({}, { EDGE_SUPABASE_URL: url, SUPABASE_URL: "", EDGE_SUPABASE_SERVICE_ROLE_KEY: serviceKey,
     SUPABASE_SERVICE_ROLE_KEY: "", EDGE_ENVIRONMENT: "prod" });
-  expect(await app.send({ body: "{}" })).toMatchObject({ status: 200, ok: true, claimed: 1, deleted: 1, failed: 0 });
+  expect(await app.send({ body: "{}", headers: { [leaseHeader]: lease(2).lease_token } }))
+    .toMatchObject({ status: 200, ok: true, claimed: 1, deleted: 1, failed: 0 });
   expect(app.calls.map(({ path, method, body }) => [path, method, body])).toEqual([
     [claim, "POST", { p_limit: 4 }],
     [authorize, "POST", fence],
@@ -137,6 +140,7 @@ test("real SDK uses only api and the configured service identity, with one exact
     expect(call.headers.get("apikey")).toBe(serviceKey);
     expect(call.headers.get("authorization")).toBe("Bearer " + serviceKey);
     expect(call.headers.has(tokenHeader)).toBe(false);
+    expect(call.headers.get(leaseHeader)).toBe(call.path === remove ? row.lease_token : null);
     if (call.path !== remove) expect(call.headers.get("content-profile")).toBe("api");
   }
 });
@@ -145,6 +149,26 @@ test("empty or dead ledger work causes no removal", async () => {
   const app = load({ [claim]: [] });
   expect(await app.send()).toMatchObject({ ok: true, claimed: 0, deleted: 0 });
   expect(app.calls.map(call => call.path)).toEqual([claim]);
+});
+
+test("a caller-supplied lease cannot override a revoked legacy application authorization", async () => {
+  const app = load({
+    [claim]: [{ ...row, bucket_id: "fieldops-evidence", object_name: "driver-applications/" + requestId.toUpperCase() + "/photo.jpg" }],
+    [authorize]: false,
+  });
+  expect(await app.send({ headers: { [leaseHeader]: lease(2).lease_token } }))
+    .toMatchObject({ status: 200, skipped: 1, deleted: 0 });
+  expect(app.calls.map(call => [call.path, call.headers.get(leaseHeader)])).toEqual([[claim, null], [authorize, null]]);
+  expect(app.calls[1].body).toEqual(fence);
+});
+
+test("a Storage lease rejection records only a safe failure and does not retry the DELETE", async () => {
+  const app = load({ [remove]: () => Response.json({ message: row.lease_token }, { status: 403 }) });
+  expect(await app.send()).toMatchObject({ status: 502, failed: 1, deleted: 0 });
+  expect(app.calls.map(call => [call.path, call.headers.get(leaseHeader)])).toEqual([
+    [claim, null], [authorize, null], [remove, row.lease_token], [record, null],
+  ]);
+  expect(app.calls[3].body).toEqual({ ...fence, p_success: false, p_error: "forbidden" });
 });
 
 test.each([
@@ -277,6 +301,8 @@ test("revoked, failed, and healthy leases are isolated in the same batch", async
   });
   expect(await app.send()).toMatchObject({ status: 502, claimed: 3, deleted: 1, skipped: 1, failed: 1, unconfirmed: 0 });
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, authorize, remove, record, authorize, remove, record]);
+  expect(app.calls.filter(call => call.path === remove).map(call => call.headers.get(leaseHeader)))
+    .toEqual([lease(2).lease_token, lease(3).lease_token]);
   expect(app.calls.filter(call => call.path === record).map(call => call.body)).toEqual([
     { p_id: lease(2).id, p_lease_token: lease(2).lease_token, p_success: false, p_error: "storage_delete_failed" },
     { p_id: lease(3).id, p_lease_token: lease(3).lease_token, p_success: true, p_error: null },
@@ -318,11 +344,15 @@ test("a stalled request body times out before claim", async () => {
 });
 
 test("a full slow batch stays within the total budget and isolates independent leases", async () => {
-  const slow = value => () => new Promise(resolve => setTimeout(() => resolve(Response.json(value)), 1900));
+  const slow = value => () => {
+    jest.advanceTimersByTime(1900);
+    return Response.json(value);
+  };
   const app = load({ [claim]: slow([1, 2, 3, 4].map(lease)), [authorize]: slow(true), [remove]: hang, [record]: slow(true) });
   const pending = app.send();
-  await jest.advanceTimersByTimeAsync(30000);
+  await jest.runAllTimersAsync();
   expect(await pending).toMatchObject({ status: 502, claimed: 4, failed: 4, deleted: 0, unconfirmed: 0 });
+  expect(performance.now()).toBe(9 * 1900 + 4 * 2000);
   expect(app.calls.filter(call => call.path === record).map(call => call.body.p_lease_token))
     .toEqual([1, 2, 3, 4].map(n => lease(n).lease_token));
   expect(jest.getTimerCount()).toBe(0);

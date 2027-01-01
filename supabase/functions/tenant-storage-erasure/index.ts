@@ -89,6 +89,7 @@ async function removeObject(row: Lease, url: string, key: string, signal: AbortS
     method: "DELETE", signal, redirect: "error",
     headers: {
       apikey: key, "content-type": "application/json",
+      "x-tenant-storage-lease": row.lease_token,
       ...(!key.startsWith("sb_secret_") && { authorization: `Bearer ${key}` }),
     },
     body: JSON.stringify({ prefixes: [row.object_name] }),
