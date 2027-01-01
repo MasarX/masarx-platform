@@ -17,6 +17,13 @@ export interface TenantRow extends Record<string, unknown> {
   lifecycle_changed_at: string | null;
   closure_scheduled_for: string | null;
   billing_status: string | null;
+  /** Omitted without plan access or on older servers. Null means no subscription. */
+  plan_summary?: {
+    plan_name_en: string | null;
+    plan_name_ar: string | null;
+    status: string;
+    entitlement_mode: 'hard_fail' | 'log_only' | 'disabled' | null;
+  } | null;
   created_at: string;
   is_own_organization: boolean;
   active_users: number;
@@ -144,6 +151,15 @@ function buildSeed(): SeedState {
       lifecycle_changed_at: null,
       closure_scheduled_for: null,
       billing_status: billing,
+      plan_summary:
+        index === 1
+          ? {
+              plan_name_en: 'Launch',
+              plan_name_ar: 'الانطلاق',
+              status: 'trialing',
+              entitlement_mode: 'log_only',
+            }
+          : null,
       created_at: typeof row.created_at === 'string' ? row.created_at : ago(200 * DAY),
       is_own_organization: index === 0,
       active_users: 24 - index * 9,
@@ -399,7 +415,13 @@ export function ui_tenant_account_v1(): Promise<TenantAccount> {
     const tenant = demo().tenants[0];
     if (!tenant) throw new Error('organization not found');
     return {
-      tenant,
+      tenant: {
+        id: tenant.id,
+        name: tenant.name,
+        lifecycle_status: tenant.lifecycle_status,
+        created_at: tenant.created_at,
+        closure_scheduled_for: tenant.closure_scheduled_for,
+      },
       closure_notice_days: NOTICE_DAYS,
       can_manage: true,
       datasets: SEED_DATASETS.map(([key]) => ({ key, rows: seedDataset(key).length })),

@@ -11,6 +11,11 @@ const messages = {
     empty: 'No tenants yet',
     noMatch: 'No tenants in this group',
     noSessions: 'No support access yet',
+    entitlementMode: {
+      hard_fail: 'Limits enforced',
+      log_only: 'Limits monitored',
+      disabled: 'Limits disabled',
+    },
     tabs: { tenants: 'Tenants', support: 'Support access' },
     kpi: {
       group: 'Filter tenants',
