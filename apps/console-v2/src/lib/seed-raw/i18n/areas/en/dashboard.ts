@@ -217,6 +217,15 @@ const messages = {
       resolutionPending: 'Resolution pending',
       resolution: 'Resolution #{id}',
     },
+    upgradeNotices: {
+      title: 'Upgrade notices', subtitle: 'Only affected records are shown. Fixed records clear automatically.',
+      loading: 'Loading upgrade notices', error: 'Upgrade notices could not be loaded', empty: 'Everything is up to date',
+      saved: 'Remediation status saved', failed: 'Could not save remediation status',
+      types: { workflow_runs: 'Workflow run', label_templates: 'Label template' },
+      reasons: { workflow_template_changed: 'This record uses an older workflow definition.', label_template_validation_required: 'This template needs validation against the current rules.' },
+      status: { open: 'Open', in_progress: 'In progress', resolved: 'Resolved' },
+      actions: { acknowledge: 'Acknowledge', resolve: 'Mark resolved', reopen: 'Reopen' },
+    },
     scope: {
       default: 'Default scope',
       global: 'Global default',

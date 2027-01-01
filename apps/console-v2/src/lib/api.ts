@@ -1447,6 +1447,13 @@ export const delete_alert_rule_v1 = (args: Record<string, unknown>) => ds.delete
 export const test_alert_rule_v1 = (args: Record<string, unknown>) => ds.test_alert_rule_v1(args);
 export const acknowledge_ops_alert_v1 = (args: Record<string, unknown>) => ds.acknowledge_ops_alert_v1(args);
 export const resolve_ops_alert_v1 = (args: Record<string, unknown>) => ds.resolve_ops_alert_v1(args);
+export type { UpgradeNoticeDashboard, UpgradeNoticeRecord } from './upgrade-notice-contract';
+export const read_upgrade_notice_dashboard_v1 = (limit?: number) => ds.read_upgrade_notice_dashboard_v1(limit);
+export const acknowledge_upgrade_notice_v1 = (args: {
+  notice_type: 'workflow_runs' | 'label_templates';
+  record_id: string;
+  remediation_status: 'open' | 'in_progress' | 'resolved';
+}) => ds.acknowledge_upgrade_notice_v1(args);
 
 // PLATFORM — feature flags
 export const toggle_feature_flag_v1 = (args: Record<string, unknown>) => ds.toggle_feature_flag_v1(args);

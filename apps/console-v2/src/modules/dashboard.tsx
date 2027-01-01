@@ -53,6 +53,7 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { widgetSpans, type WidgetSize } from './dashboard-layout';
 import { ActivationChecklist } from './activation-checklist';
 import { PeriodFigureCards } from './period-figures';
+import { UpgradeNoticesPanel } from './upgrade-notices';
 import './dashboard.css';
 
 type WidgetKind =
@@ -348,6 +349,7 @@ export function DashboardModule() {
 
       <ActivationChecklist />
       <div className="dash-work"><WorkCountsStrip /></div>
+      <UpgradeNoticesPanel />
 
       {/* Toolbar */}
       <div className="dash-toolbar">

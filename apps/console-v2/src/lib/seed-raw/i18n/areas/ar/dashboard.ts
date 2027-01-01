@@ -217,6 +217,15 @@ const messages: CatalogShape<typeof English> = {
       resolutionPending: 'الحسم قيد الانتظار',
       resolution: 'الحسم #{id}',
     },
+    upgradeNotices: {
+      title: 'إشعارات الترقية', subtitle: 'تظهر السجلات المتأثرة فقط، وتختفي السجلات المُصلحة تلقائيًا.',
+      loading: 'جارٍ تحميل إشعارات الترقية', error: 'تعذر تحميل إشعارات الترقية', empty: 'كل شيء محدث',
+      saved: 'حُفظت حالة المعالجة', failed: 'تعذر حفظ حالة المعالجة',
+      types: { workflow_runs: 'تشغيل سير عمل', label_templates: 'قالب ملصق' },
+      reasons: { workflow_template_changed: 'يستخدم هذا السجل تعريف سير عمل أقدم.', label_template_validation_required: 'يحتاج هذا القالب إلى التحقق وفق القواعد الحالية.' },
+      status: { open: 'مفتوح', in_progress: 'قيد المعالجة', resolved: 'مُصلح' },
+      actions: { acknowledge: 'إقرار', resolve: 'وضع علامة كمُصلح', reopen: 'إعادة الفتح' },
+    },
     scope: {
       default: 'النطاق الافتراضي',
       global: 'الافتراضي العام',

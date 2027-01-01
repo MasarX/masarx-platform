@@ -85,7 +85,20 @@ export const qk = {
     ['user_security_actions', userId ?? null, limit ?? 10] as const,
   userSessions: (userId?: string | null, limit?: number) =>
     ['user_sessions', userId ?? null, limit ?? 50] as const,
+  upgradeNotices: (limit?: number) => ['upgrade_notices', limit ?? 50] as const,
 } as const;
+
+export function useUpgradeNoticeDashboard(limit = 50) {
+  return useQuery({ queryKey: qk.upgradeNotices(limit), queryFn: () => api.read_upgrade_notice_dashboard_v1(limit) });
+}
+
+export function useAcknowledgeUpgradeNotice() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: api.acknowledge_upgrade_notice_v1,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['upgrade_notices'] }),
+  });
+}
 
 // ---------- Generic resource hooks ----------
 export function useResourceList<T = Record<string, unknown>>(
