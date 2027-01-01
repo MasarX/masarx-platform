@@ -7,6 +7,10 @@ const ID = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const ATTEMPT = '33333333-3333-4333-8333-333333333333';
 const RETRY = '22222222-2222-4222-8222-222222222222';
 const ORIGIN = 'https://landing.example.test';
+const RECEIPT = {
+  ok: true, status: 'pending', attempt_id: ATTEMPT, application_state: 'documents_resubmitted',
+  submitted_document_count: 1, missing_document_count: 0,
+};
 const compiled = new Map();
 function load(name, scenario = {}) {
   const calls = [];
@@ -20,7 +24,7 @@ function load(name, scenario = {}) {
       manifest = args.p_documents.map((d, i) => ({ ...d, storage_bucket: 'fieldops-evidence', storage_key: 'driver-applications/request/' + ATTEMPT + '/' + i }));
       return { data: { ok: true, new_attempt: true, attempt_id: ATTEMPT, manifest } };
     }
-    if (name === 'driver_application_document_apply_v1') return { data: { ok: true, status: 'pending', attempt_id: ATTEMPT, application_state: 'documents_resubmitted' } };
+    if (name === 'driver_application_document_apply_v1') return { data: RECEIPT };
     if (name === 'driver_application_document_abort_v1') return { data: { ok: true, state: 'aborted', cleanup_manifest: manifest, cleanup_state: args.p_cleanup_complete ? 'complete' : 'pending' } };
     if (name === 'driver_application_document_readback_v1') return { data: { ok: true, state: 'aborted', cleanup_state: 'pending' } };
     if (name === 'marketplace_application_status_by_token_v1') return { data: { ok: true, status: 'pending', application_state: 'additional_documents_requested', requested_documents: ['license'], missing_document_count: 1 } };
@@ -60,6 +64,33 @@ describe('driver requested-document return real Edge handlers', () => {
     expect(app.calls.find(c => c[0] === 'client')[1].db.schema).toBe('api');
     expect(app.calls.some(c => c[0] === 'remove')).toBe(false);
   });
+  test('submit, duplicate and readback preserve the exact receipt with per-request transport IDs', async () => {
+    let reserved = false;
+    const app = load('driver-application-documents', { rpc: async name => {
+      if (name.endsWith('reserve_v1') && !reserved) {
+        reserved = true;
+        return undefined;
+      }
+      if (name.endsWith('reserve_v1') || name.endsWith('readback_v1')) {
+        return { data: { ok: true, new_attempt: false, state: 'committed', result: RECEIPT } };
+      }
+    } });
+    const ids = new Set();
+    const bodies = [];
+    for (const request of [payload(), payload(), { token: ID, retry_key: RETRY, mode: 'readback' }]) {
+      const response = await app.send(request);
+      expect(response.status).toBe(200);
+      const id = response.headers.get('x-correlation-id');
+      expect(id).toEqual(expect.any(String));
+      expect(response.headers.get('x-request-id')).toBe(id);
+      expect(response.headers.get('traceparent').split('-')[1]).toBe(id.replaceAll('-', ''));
+      ids.add(id);
+      bodies.push(await response.json());
+    }
+    expect(ids.size).toBe(3);
+    expect(bodies).toEqual([RECEIPT, RECEIPT, RECEIPT]);
+    expect(app.calls.filter(([name]) => name === 'upload')).toHaveLength(1);
+  });
   test.each([null, {}, { status: 'pending' }, { ok: true }])('status rejects malformed success %j', async result => {
     const app = load('driver-application-status', { rpc: async () => ({ data: result }) });
     expect((await app.send({ status_token: ID })).status).not.toBe(200);
@@ -80,13 +111,22 @@ describe('driver requested-document return real Edge handlers', () => {
   });
   test('same-key reserved replay grants no second uploader or abort authority', async () => {
     const app = load('driver-application-documents', { rpc: async name => name.endsWith('reserve_v1') ? { data: { ok: true, state: 'reserved', new_attempt: false, attempt_id: ATTEMPT } } : undefined });
-    expect((await app.send(payload())).status).toBe(202); expect(app.calls.map(c => c[0])).not.toContain('upload');
+    const response = await app.send(payload());
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({
+      ok: false, state: 'pending', retry_key: RETRY, error: { code: 'document_outcome_pending' },
+      request_id: response.headers.get('x-request-id'),
+    });
+    expect(app.calls.map(c => c[0])).not.toContain('upload');
     expect(app.calls.map(c => c[0])).not.toContain('driver_application_document_abort_v1');
   });
   test('lost apply response reads committed receipt and never compensates', async () => {
     const app = load('driver-application-documents', { rpc: async name => name.endsWith('apply_v1') ? { error: { message: 'network' } } :
-      name.endsWith('readback_v1') ? { data: { ok: true, state: 'committed', result: { ok: true, status: 'pending', attempt_id: ATTEMPT, application_state: 'documents_resubmitted' } } } : undefined });
-    expect((await app.send(payload())).status).toBe(200); expect(app.calls.map(c => c[0])).not.toContain('remove');
+      name.endsWith('readback_v1') ? { data: { ok: true, state: 'committed', result: RECEIPT } } : undefined });
+    const response = await app.send(payload());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(RECEIPT);
+    expect(app.calls.map(c => c[0])).not.toContain('remove');
     expect(app.calls.map(c => c[0])).not.toContain('driver_application_document_abort_v1');
   });
   test('unknown upload retains abort-fenced manifest without deletion', async () => {
@@ -103,8 +143,11 @@ describe('driver requested-document return real Edge handlers', () => {
   });
   test('abort observing a concurrent committed result never removes objects', async () => {
     const app = load('driver-application-documents', { upload: async () => ({ error: { statusCode: 409 } }),
-      rpc: async name => name.endsWith('abort_v1') ? { data: { ok: true, state: 'committed', result: { ok: true, status: 'pending', attempt_id: ATTEMPT, application_state: 'documents_resubmitted' } } } : undefined });
-    expect((await app.send(payload())).status).toBe(200); expect(app.calls.map(c => c[0])).not.toContain('remove');
+      rpc: async name => name.endsWith('abort_v1') ? { data: { ok: true, state: 'committed', result: RECEIPT } } : undefined });
+    const response = await app.send(payload());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(RECEIPT);
+    expect(app.calls.map(c => c[0])).not.toContain('remove');
   });
   test('definite reservation absence permits client same-payload retry, not endless pending', async () => {
     const app = load('driver-application-documents', { rpc: async () => ({ data: { ok: true, state: 'not_found' } }) });
@@ -127,7 +170,9 @@ describe('driver requested-document return real Edge handlers', () => {
       { error: { code: '23514', message: 'document_attempt_payload_changed' } } : undefined });
     const response = await app.send(payload());
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ error: { code: 'document_attempt_payload_changed' } });
+    expect(await response.json()).toMatchObject({
+      ok: false, error: { code: 'document_attempt_payload_changed' }, request_id: response.headers.get('x-request-id'),
+    });
     expect(app.calls.map(c => c[0])).not.toContain('driver_application_document_readback_v1');
     expect(app.calls.map(c => c[0])).not.toContain('upload');
   });

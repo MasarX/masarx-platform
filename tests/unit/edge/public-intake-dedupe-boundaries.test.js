@@ -1,4 +1,4 @@
-const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
+const { expectEdgeEnvelope, expectEdgeError, UUID } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -160,6 +160,14 @@ function makeRequest(name, body = {}) {
       ...body,
     }),
   });
+}
+
+function expectLeadReceipt(response, body, id) {
+  const requestId = response.headers.get('x-request-id');
+  expect(requestId).toMatch(UUID);
+  expect(response.headers.get('x-correlation-id')).toBe(requestId);
+  expect(response.headers.get('traceparent').split('-')[1]).toBe(requestId.replaceAll('-', ''));
+  expect(body).toEqual({ ok: true, id });
 }
 
 describe('public intake deduplication boundaries', () => {
@@ -461,8 +469,8 @@ describe('public intake deduplication boundaries', () => {
     const freshBody = await freshRes.json();
     const dedupedBody = await dedupedRes.json();
 
-    expectEdgeEnvelope(freshBody, { ok: true, id: ATTEMPT_ID });
-    expectEdgeEnvelope(dedupedBody, { ok: true, id: ATTEMPT_ID });
+    expectLeadReceipt(freshRes, freshBody, ATTEMPT_ID);
+    expectLeadReceipt(dedupedRes, dedupedBody, ATTEMPT_ID);
     expect(dedupedBody.id).not.toBe(EXISTING_ID);
     expect(dedupedBody).not.toHaveProperty('deduped');
     expect(dedupedBody).not.toHaveProperty('task_id');
@@ -484,8 +492,7 @@ describe('public intake deduplication boundaries', () => {
     const res = await dedupedApp.handler(makeRequest('marketing-lead-intake'));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expectEdgeEnvelope(body, { ok: true });
-    expect(Object.keys(body).sort()).toEqual(['correlation_id', 'id', 'ok', 'request_id', 'trace_id']);
+    expectLeadReceipt(res, body, expect.stringMatching(UUID));
     expect(body.ok).toBe(true);
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/i);
     expect(body.id).not.toBe(EXISTING_ID);
