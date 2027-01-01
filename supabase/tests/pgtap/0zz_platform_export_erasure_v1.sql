@@ -139,20 +139,27 @@ BEGIN
     'public drift leaves queued work unclaimed without aborting cleanup');
   INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name FROM storage.objects
     WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1((sweep->'cleanup'->>0)::uuid);
-  -- Storage awaits the backend after the row trigger, before commit. Prove
-  -- that a failure in this window rolls back both the row and its receipt.
+  -- Simulate a backend exception between the guard and Storage's commit.
+  -- Use a distinct SQLSTATE so an actual DELETE error cannot pass this test.
   BEGIN
     DELETE FROM pg_temp.deletion_probe WHERE name = platform_export_key_v1(eligible);
     IF NOT FOUND OR NOT EXISTS (SELECT FROM platform_export_jobs WHERE id = eligible AND storage_deleted_at IS NOT NULL)
       THEN RAISE EXCEPTION 'guard did not stage a receipt'; END IF;
-    RAISE EXCEPTION 'synthetic backend failure' USING ERRCODE = '58030';
-  EXCEPTION WHEN SQLSTATE '58030' THEN
-    RETURN NEXT ok(EXISTS (SELECT FROM pg_temp.deletion_probe WHERE name = platform_export_key_v1(eligible))
-      AND (SELECT storage_deleted_at IS NULL FROM platform_export_jobs WHERE id = eligible)
-      AND public.platform_export_cleanup_allowed_v1(eligible),'backend failure leaves deletion pending and retryable');
+    RAISE EXCEPTION 'synthetic backend failure' USING ERRCODE = 'P3101';
+  EXCEPTION WHEN SQLSTATE 'P3101' THEN
+    RETURN NEXT ok(EXISTS (SELECT FROM pg_temp.deletion_probe p JOIN platform_export_jobs j ON j.upload_object_id = p.id
+      WHERE j.id = eligible AND p.name = platform_export_key_v1(eligible) AND j.storage_deleted_at IS NULL),
+      'rollback restores the same probe object and clears the staged receipt');
+    -- Test the job predicate directly. Public drift and other pending jobs
+    -- would independently block a tenant-wide readiness check here.
+    RETURN NEXT ok((SELECT public.platform_export_storage_pending_v1(j) FROM platform_export_jobs j WHERE j.id = eligible),
+      'the rolled-back deletion still blocks erasure for this job');
+    RETURN NEXT ok(public.platform_export_cleanup_allowed_v1(eligible),'the same object remains eligible for retry');
   END;
   RETURN NEXT lives_ok(format(remove_object || ' WHERE name = %L',platform_export_key_v1(eligible)),
-    'the selected terminal object can pass the DELETE guard while public');
+    'the selected terminal object can retry the guarded DELETE while public');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM pg_temp.deletion_probe WHERE name = platform_export_key_v1(eligible)),
+    'a successful retry removes the selected probe');
   RETURN NEXT is((SELECT array_agg(id) FROM platform_export_jobs
     WHERE id IN (failed,expired,eligible) AND storage_deleted_at IS NOT NULL),ARRAY[eligible],
     'only the selected unheld job received a receipt');
