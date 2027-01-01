@@ -96,11 +96,11 @@
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
   },
   {
-    "file": "20261230130013_webhook_destination_delivery_v1.sql",
-    "sha256": "57259134c620522961cc5441ae09b2b5bc2e8f7ab20d7b98adc51f008c50a297",
+    "file": "20270101031113_webhook_destination_delivery_v1.sql",
+    "sha256": "ef35f2bac9960782b1a0cd990308ced5e9b74b273f5336081b6ff83bdfc88704",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:02:35Z",
-    "reason": "Dynamic SQL patches existing shipment and outbound worker functions at uniquely checked anchors and reseals the executor receipt. Only the two named webhook trigger functions can gain EXECUTE when required by the live plan. Direct circuit writes are restricted. No table, column or tenant data is removed."
+    "approvedAt": "2027-01-01T03:36:02Z",
+    "reason": "Patch shipment, worker, retry and read functions only at unique anchors, preserving the installed scheduler and role checks. Reseal the executor receipt only for the two named webhook triggers if required by the live plan. Restrict direct circuit writes. No table, column or tenant data is removed."
   }
 ]

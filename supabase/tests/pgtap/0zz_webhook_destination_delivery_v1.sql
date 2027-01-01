@@ -8,7 +8,14 @@ SELECT ok(NOT has_function_privilege(role_name, signature, 'EXECUTE'), role_name
     unnest(ARRAY['public.claim_webhook_destination_probe_v1(uuid)',
       'public.record_webhook_delivery_result_v1(uuid,boolean,text,text)',
       'public.queue_due_webhook_probes_v1(integer)',
+      'public.webhook_retry_block_v1(uuid)',
       'public.enqueue_webhook_delivery_v1(public.webhook_destinations,jsonb,uuid)']) signature;
+
+SELECT is(cardinality(string_to_array(pg_get_functiondef('public.claim_pending_jobs(integer)'::regprocedure),
+  'public.queue_due_webhook_probes_v1(')),2,'one probe sweep in the installed SQL scheduler');
+SELECT unalike(pg_get_functiondef('public.claim_edge_job_by_id_v1(uuid)'::regprocedure) ||
+  pg_get_functiondef('public.claim_pending_edge_job_ids_v1(integer)'::regprocedure),
+  '%queue_due_webhook_probes_v1%', 'Edge never sweeps for more probes');
 
 SELECT ok(NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'api'
   AND table_name = 'webhook_destinations' AND column_name = 'probe_event_id'),
@@ -49,6 +56,32 @@ BEGIN
 END;
 $$;
 
+-- Use the real entry points when the delivery inspector and system work are installed.
+CREATE FUNCTION pg_temp.replay(v_path text, v_job uuid, v_org uuid, v_client uuid) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+  result jsonb;
+  batch uuid;
+BEGIN
+  CASE v_path
+    WHEN 'inspector' THEN
+      batch := (public.client_delivery_replay_enqueue_v1(jsonb_build_object('idempotency_key',gen_random_uuid(),
+        'items',jsonb_build_array(jsonb_build_object('delivery_id',v_job,'direction','outbound'))))->>'job_id')::uuid;
+      PERFORM public.client_delivery_replay_process_v1(batch,1);
+      RETURN (SELECT outcome_code FROM public.client_delivery_replay_job_items WHERE job_id = batch AND delivery_id = v_job);
+    WHEN 'system' THEN
+      result := public.system_work_apply_source_action_v1('outbound_call',v_job,v_org,'retry','Synthetic replay');
+    WHEN 'portal' THEN
+      BEGIN
+        result := public.client_updates_retry_v1(jsonb_build_object('client_id',v_client,'delivery_id',v_job));
+      EXCEPTION WHEN check_violation THEN RETURN split_part(SQLERRM,':',2);
+      END;
+    ELSE result := public.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id',v_job));
+  END CASE;
+  RETURN CASE WHEN result @> '{"ok":true,"status":"waiting"}' THEN 'requeued'
+    ELSE COALESCE(result#>>'{error,code}',result->>'status') END;
+END;
+$$;
+
 CREATE FUNCTION pg_temp.delivery_checks() RETURNS SETOF text LANGUAGE plpgsql AS $$
 DECLARE
   org uuid := gen_random_uuid(); other_org uuid := gen_random_uuid();
@@ -58,6 +91,9 @@ DECLARE
   job uuid; late uuid; probe uuid; stale uuid; token uuid; spec jsonb; dest public.webhook_destinations;
   provider uuid := gen_random_uuid(); credential uuid := gen_random_uuid();
   synthetic text := encode(gen_random_bytes(20),'hex');
+  claimed uuid[]; failed_probe uuid; debit record; prior_units bigint;
+  fair boolean := to_regprocedure('public.lease_outbound_edge_turn_v1(uuid,uuid,timestamptz,boolean)') IS NOT NULL;
+  actor uuid := gen_random_uuid(); replay_path text; original public.outbound_calls; queued uuid; details jsonb;
 BEGIN
   PERFORM set_config('app.organization_onboarding_source','provision_demo_accounts_v1',true);
   INSERT INTO public.organizations(id,name,slug) SELECT id,'Fixture','org-'||id FROM unnest(ARRAY[org,other_org]) id;
@@ -116,23 +152,61 @@ BEGIN
   PERFORM pg_temp.deliver(job,400);
   RETURN NEXT is((SELECT circuit_state FROM public.webhook_destinations WHERE id = a),'disabled','threshold disables only failed destination');
   RETURN NEXT is(public.claim_webhook_destination_probe_v1(a),NULL::jsonb,'cooldown enforced');
+  UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day' WHERE status = 'pending' AND scheduled_at <= now();
+  UPDATE public.cron_config SET enabled = true WHERE worker_name = 'outbound_worker';
   UPDATE public.webhook_destinations SET next_probe_at = now() WHERE id = a;
-  PERFORM public.claim_pending_jobs(10);
+  IF fair THEN
+    SELECT COALESCE(sum(units),0) INTO prior_units FROM public.system_work_charges
+      WHERE queue_key = 'messages_and_calls' AND organization_id = org;
+  END IF;
+  SELECT array_agg(job_id) INTO claimed FROM public.claim_pending_jobs(10);
   SELECT oc.id INTO STRICT probe FROM public.outbound_calls oc
     JOIN public.webhook_destinations d ON d.probe_event_id::text = oc.context->>'event_id'
     WHERE d.id = a AND oc.context->>'webhook_destination_id' = a::text;
-  RETURN NEXT ok(probe IS NOT NULL AND public.claim_webhook_destination_probe_v1(a) IS NULL,'worker claims one due probe');
+  RETURN NEXT ok(probe = ANY(claimed) AND (SELECT lease_expires_at > now() FROM public.outbound_calls WHERE id = probe),
+    'scheduler returns a leased probe on its first pass');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM public.claim_pending_jobs(10) WHERE job_id = probe)
+    AND public.claim_webhook_destination_probe_v1(a) IS NULL,'the lease prevents duplicate claims');
+  RETURN NEXT is((SELECT count(*)::int FROM public.outbound_calls WHERE context->>'webhook_destination_id' = a::text
+    AND context->>'event_key' = 'recovery_probe'),1,'only one probe was enqueued');
+  IF fair THEN
+    RETURN NEXT is((SELECT sum(units) FROM public.system_work_charges
+      WHERE queue_key = 'messages_and_calls' AND organization_id = org),prior_units+1,'one charge for both claim passes');
+  END IF;
   RETURN NEXT is(pg_temp.deliver(late,200),NULL::jsonb,'ordinary queued send blocked during probe');
   UPDATE public.shipments SET status = 'in_transit' WHERE id = shipment;
   RETURN NEXT is((SELECT count(*)::int FROM public.outbound_calls WHERE shipment_id = shipment AND context->>'webhook_destination_id' = a::text),
     3,'no new ordinary sends while half open');
+  IF fair THEN
+    SELECT sum(units) INTO STRICT prior_units FROM public.system_work_charges
+      WHERE queue_key = 'messages_and_calls' AND organization_id = org;
+    SELECT s.tokens_used,s.virtual_finish INTO STRICT debit FROM public.async_queue_fairness_state s
+      JOIN public.outbound_calls oc ON oc.organization_id = s.organization_id AND oc.queue_budget_window_started_at = s.window_started_at
+      WHERE s.organization_id = org AND s.queue_name = 'outbound_calls' AND oc.id = probe AND oc.queue_lease_token IS NOT NULL;
+    RETURN NEXT ok(debit.tokens_used > 0,'probe holds a paid SQL reservation for its tenant');
+  END IF;
+  failed_probe := probe;
   spec := pg_temp.deliver(probe,503);
+  IF fair THEN
+    RETURN NEXT ok((SELECT queue_lease_token IS NULL AND queue_budget_window_started_at IS NULL
+      FROM public.outbound_calls WHERE id = probe),'Edge consumes the SQL reservation');
+    RETURN NEXT ok((SELECT tokens_used = debit.tokens_used AND virtual_finish = debit.virtual_finish
+      FROM public.async_queue_fairness_state WHERE organization_id = org AND queue_name = 'outbound_calls'),
+      'Edge transfer spends no second token or scheduling weight');
+    RETURN NEXT is((SELECT sum(units) FROM public.system_work_charges
+      WHERE queue_key = 'messages_and_calls' AND organization_id = org),prior_units,'no second system debit at handoff');
+  END IF;
   RETURN NEXT is(spec#>>'{body,event_key}','recovery_probe','the worker receives a probe without shipment data');
   SELECT * INTO dest FROM public.webhook_destinations WHERE id = a;
   RETURN NEXT ok(dest.circuit_state = 'disabled' AND dest.next_probe_at > now(),'failed probe returns to cooldown');
   UPDATE public.webhook_destinations SET next_probe_at = now() WHERE id = a;
-  SELECT (public.claim_webhook_destination_probe_v1(a)->>'outbound_call_id')::uuid INTO stale;
-  PERFORM public.handoff_outbound_call_to_edge_v1(id,method,headers,NULL) FROM public.outbound_calls WHERE id = stale;
+  UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day' WHERE target_id = client AND status = 'pending';
+  PERFORM set_config('app.force_worker','outbound_worker',true);
+  PERFORM public.run_outbound_worker();
+  SELECT oc.id INTO STRICT stale FROM public.outbound_calls oc JOIN public.webhook_destinations d
+    ON d.probe_event_id::text = oc.context->>'event_id' WHERE d.id = a;
+  RETURN NEXT is((SELECT status FROM public.outbound_calls WHERE id = stale),'pending_edge',
+    'worker hands off a probe created in its own claim statement');
   SELECT lease_token INTO token FROM public.claim_edge_job_by_id_v1(stale);
   RETURN NEXT ok(public.get_claimed_edge_job_call_spec_v1(stale,token) IS NOT NULL,'next probe receives a lease');
   UPDATE public.webhook_destinations SET probe_in_flight_at = now() - make_interval(secs => recovery_probe_after_seconds + 1) WHERE id = a;
@@ -156,10 +230,49 @@ BEGIN
   RETURN NEXT is((SELECT status FROM public.outbound_calls WHERE id = job),'skipped','inactive job finishes without a send');
   UPDATE public.webhook_destinations SET circuit_state = 'disabled', next_probe_at = now() WHERE id = a;
   RETURN NEXT is(public.claim_webhook_destination_probe_v1(a),NULL::jsonb,'no probes after the last subscription is cancelled');
-  SELECT id INTO STRICT job FROM public.outbound_calls WHERE shipment_id = shipment
+  SELECT id INTO STRICT queued FROM public.outbound_calls WHERE shipment_id = shipment
     AND context->>'webhook_destination_id' = b::text AND body#>>'{shipment,status}' = 'delivered';
+  INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type)
+    VALUES (actor,org,actor||'@example.test','Operator','super_admin','active','tenant');
+  PERFORM set_config('request.jwt.claim.sub',actor::text,true), set_config('request.jwt.claim.role','authenticated',true),
+    set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated')::text,true);
+  FOREACH replay_path IN ARRAY ARRAY['staff','portal','inspector','system'] LOOP
+    CONTINUE WHEN replay_path = 'inspector' AND to_regprocedure('public.client_delivery_replay_enqueue_v1(jsonb)') IS NULL;
+    CONTINUE WHEN replay_path = 'system' AND to_regprocedure('public.system_work_apply_source_action_v1(text,uuid,uuid,text,text)') IS NULL;
+    RETURN NEXT is(pg_temp.replay(replay_path,failed_probe,org,client),'webhook_probe_not_retryable',
+      replay_path || ' cannot manually replay a recovery probe');
+    UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day' WHERE target_id = client AND status = 'pending';
+    UPDATE public.shipments SET status = CASE WHEN status = 'in_transit' THEN 'out_for_delivery' ELSE 'in_transit' END
+      WHERE id = shipment;
+    SELECT id INTO STRICT job FROM public.outbound_calls WHERE shipment_id = shipment AND status = 'pending'
+      AND context->>'webhook_destination_id' = b::text AND scheduled_at <= now();
+    PERFORM pg_temp.deliver(job,400);
+    SELECT * INTO STRICT original FROM public.outbound_calls WHERE id = job;
+    UPDATE public.webhook_destinations SET endpoint_url = 'https://hooks.example.test/replaced' WHERE id = b;
+    SELECT x INTO STRICT details FROM jsonb_array_elements(public.ui_list_webhook_deliveries_v1('{"direction":"sent"}')->'rows') x
+      WHERE x->>'id' = job::text;
+    RETURN NEXT ok(details @> '{"can_retry":false,"retry_block_reason":"webhook_delivery_changed"}',
+      replay_path || ' shows a changed receiver as ineligible');
+    RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'webhook_delivery_changed',replay_path || ' refuses retargeting');
+    UPDATE public.webhook_destinations SET endpoint_url = original.url, auth_config_id = NULL WHERE id = b;
+    RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'webhook_delivery_changed',replay_path || ' refuses a changed auth reference');
+    UPDATE public.webhook_destinations SET auth_config_id = credential, enabled = false WHERE id = b;
+    RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'webhook_destination_inactive',replay_path || ' respects disabled destinations');
+    UPDATE public.webhook_destinations SET enabled = true WHERE id = b;
+    SELECT x INTO STRICT details FROM jsonb_array_elements(public.client_updates_deliveries_v1(
+      jsonb_build_object('client_id',client))->'items') x WHERE x->>'id' = job::text;
+    RETURN NEXT ok(details @> '{"can_retry":true,"retry_block_reason":null}',replay_path || ' exposes an eligible retry');
+    RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'requeued',replay_path || ' requeues the original job');
+    RETURN NEXT is(pg_temp.replay('staff',job,org,client),'already_waiting',replay_path || ' repeat is idempotent');
+    RETURN NEXT ok((SELECT status = 'pending' AND context->>'manual_retry_count' = '1' AND context->'auth' = original.context->'auth'
+      AND url = original.url AND headers = original.headers AND body = original.body FROM public.outbound_calls WHERE id = job),
+      replay_path || ' keeps the receiver, auth reference, idempotency and payload');
+    spec := pg_temp.deliver(job,200);
+    RETURN NEXT ok(spec#>>'{headers,x-api-key}' = synthetic AND spec#>>'{headers,idempotency-key}' = original.headers->>'idempotency-key'
+      AND (SELECT failure_count = 0 FROM public.webhook_destinations WHERE id = b),replay_path || ' success resets the circuit');
+  END LOOP;
   UPDATE public.webhook_destinations SET endpoint_url = 'https://hooks.example.test/changed' WHERE id = b;
-  RETURN NEXT is(pg_temp.deliver(job,200),NULL::jsonb,'endpoint changes invalidate a queued credential-bearing send');
+  RETURN NEXT is(pg_temp.deliver(queued,200),NULL::jsonb,'endpoint changes invalidate a queued credential-bearing send');
 END;
 $$;
 SELECT * FROM pg_temp.delivery_checks();

@@ -94,24 +94,29 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION public.webhook_auth_reference_v1(public.webhook_destinations) FROM PUBLIC, anon, authenticated, service_role;
 
+CREATE FUNCTION public.webhook_delivery_headers_v1(p_headers jsonb, p_key text)
+RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT '{"content-type":"application/json"}'::jsonb || COALESCE(jsonb_object_agg(lower(h.key),h.value),'{}'::jsonb)
+    || jsonb_build_object('idempotency-key',p_key)
+    FROM jsonb_each(public.webhook_destination_safe_headers_v1(p_headers)) h
+   WHERE lower(h.key) NOT IN ('idempotency-key','x-idempotency-key');
+$$;
+REVOKE ALL ON FUNCTION public.webhook_delivery_headers_v1(jsonb,text) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.enqueue_webhook_delivery_v1(d public.webhook_destinations, payload jsonb, shipment uuid)
 RETURNS uuid LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
   v_auth jsonb := public.webhook_auth_reference_v1(d);
   v_key text := d.id::text || ':' || (payload->>'event_id');
-  v_headers jsonb;
   v_id uuid;
 BEGIN
   IF d.auth_config_id IS NOT NULL AND v_auth IS NULL THEN
     RAISE EXCEPTION 'webhook_destination_auth_scope_invalid' USING ERRCODE = '42501';
   END IF;
-  SELECT COALESCE(jsonb_object_agg(lower(h.key),h.value),'{}'::jsonb) INTO v_headers
-    FROM jsonb_each(public.webhook_destination_safe_headers_v1(d.headers)) h
-   WHERE lower(h.key) NOT IN ('idempotency-key','x-idempotency-key');
   v_id := public.enqueue_detached_outbound_call_v1(jsonb_build_object(
     'call_type','client_webhook','target_type','client','target_id',d.client_id,
     'url',d.endpoint_url,'method',d.method,'shipment_id',shipment,
-    'headers','{"content-type":"application/json"}'::jsonb || v_headers || jsonb_build_object('idempotency-key',v_key),
+    'headers',public.webhook_delivery_headers_v1(d.headers,v_key),
     'body',payload,'context',jsonb_strip_nulls(jsonb_build_object(
       'source','webhook_catalog','organization_id',d.organization_id,'client_id',d.client_id,
       'webhook_destination_id',d.id,'event_key',payload->>'event_key','event_id',payload->>'event_id',
@@ -277,7 +282,8 @@ BEGIN
   END IF;
   PERFORM public.record_webhook_delivery_result_v1(d.id,v_success,
     CASE WHEN v_success THEN 'delivery_succeeded' ELSE 'delivery_failed' END,
-    CASE WHEN v_probe THEN 'probe_result:' || d.probe_event_id ELSE 'delivery:' || NEW.id END);
+    CASE WHEN v_probe THEN 'probe_result:' || d.probe_event_id ELSE 'delivery:' || NEW.id
+      || COALESCE(':retry:' || (NEW.context->>'manual_retry_count'),'') END);
   RETURN NULL;
 END;
 $$;
@@ -301,7 +307,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       AND d.client_id::text = j.context->>'client_id' AND public.organization_access_open_v1(d.organization_id)
       AND j.target_type = 'client' AND d.endpoint_url = j.url AND d.method = j.method
       AND d.auth_config_id::text IS NOT DISTINCT FROM j.context#>>'{auth,auth_config_id}'
-      AND (d.auth_config_id IS NULL OR public.webhook_auth_reference_v1(d) = j.context->'auth')
+      AND public.webhook_auth_reference_v1(d) IS NOT DISTINCT FROM j.context->'auth'
       AND CASE WHEN j.context->>'test_event' = 'true' THEN
         d.circuit_state = 'closed' AND EXISTS (SELECT FROM public.webhook_test_events t
           JOIN public.webhook_subscriptions s ON s.destination_id = t.destination_id AND s.event_key = t.event_key
@@ -310,7 +316,8 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       WHEN j.context->>'source' IS DISTINCT FROM 'webhook_catalog'
         OR j.context->>'event_id' IS NULL OR j.body->>'event_id' IS DISTINCT FROM j.context->>'event_id'
         OR j.body->>'event_key' IS DISTINCT FROM j.context->>'event_key'
-        OR j.headers->>'idempotency-key' IS DISTINCT FROM d.id::text || ':' || (j.context->>'event_id') THEN false
+        OR j.headers IS DISTINCT FROM public.webhook_delivery_headers_v1(d.headers,d.id::text || ':' || (j.context->>'event_id'))
+        THEN false
       WHEN j.context->>'event_key' = 'recovery_probe' THEN
         d.circuit_state = 'half_open' AND d.probe_event_id::text = j.context->>'event_id' AND j.shipment_id IS NULL
           AND public.webhook_probe_subscribed_v1(d)
@@ -327,6 +334,38 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
           (j.shipment_id,d.organization_id,d.client_id)) END);
 $$;
 REVOKE ALL ON FUNCTION public.webhook_delivery_current_v1(public.outbound_calls) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Both the inspector and system-work replay the original job through the staff
+-- RPC. Never rebuild a catalog delivery from a possibly unrelated legacy URL.
+CREATE FUNCTION public.webhook_retry_block_v1(p_id uuid)
+RETURNS text LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  j public.outbound_calls;
+BEGIN
+  SELECT * INTO STRICT j FROM public.outbound_calls WHERE id = p_id;
+  IF NOT (COALESCE(j.context,'{}') ? 'webhook_destination_id')
+      AND j.context->>'source' IS DISTINCT FROM 'webhook_catalog' THEN RETURN NULL; END IF;
+  IF public.user_has_capability_v1('webhooks.write') IS NOT TRUE THEN RETURN 'webhook_write_required'; END IF;
+  IF COALESCE((j.context->>'manual_retry_count')::integer,0) >= 3 THEN RETURN 'retry_limit_reached'; END IF;
+  IF j.context->>'test_event' = 'true' THEN RETURN 'webhook_test_not_retryable'; END IF;
+  IF j.context->>'event_key' = 'recovery_probe' THEN RETURN 'webhook_probe_not_retryable'; END IF;
+  IF j.context->>'event_key' IS DISTINCT FROM 'shipment.status_changed'
+      OR j.execution_url_vault_id IS NOT NULL OR j.context ? 'operation_template_id'
+      OR j.context->>'idempotency_key' IS DISTINCT FROM j.headers->>'idempotency-key'
+      OR j.body IS DISTINCT FROM jsonb_build_object('event_id',j.context->>'event_id',
+        'event_key',j.context->>'event_key','occurred_at',j.body->>'occurred_at',
+        'shipment',jsonb_build_object('id',j.shipment_id,'status',j.context->>'canonical_status'))
+      OR j.body->>'occurred_at' IS NULL THEN RETURN 'delivery_details_erased'; END IF;
+  IF NOT EXISTS (SELECT FROM public.webhook_destinations d WHERE d.id = public.mapping_studio_try_uuid_v1(
+        j.context->>'webhook_destination_id') AND d.client_id = j.target_id
+        AND d.organization_id::text = j.context->>'organization_id' AND d.enabled AND d.circuit_state = 'closed') THEN
+    RETURN 'webhook_destination_inactive';
+  END IF;
+  IF NOT public.webhook_delivery_current_v1(j) THEN RETURN 'webhook_delivery_changed'; END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.webhook_retry_block_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Keep the landed handlers and their privilege/lease checks intact. Assert each
 -- insertion point exactly once rather than copying thousands of unrelated lines.
@@ -360,9 +399,25 @@ BEGIN
         RAISE EXCEPTION 'webhook_destination_circuit_open' USING ERRCODE = '55000';
       END IF;
       $add$),
-    ('public.claim_pending_jobs(integer)', '-- Retire unrendered channel rows',
-      $add$IF NOT v_scope_to_caller THEN
-        PERFORM public.queue_due_webhook_probes_v1(v_limit);
+    -- Enqueue only. The installed SQL claimant still owns admission, accounting
+    -- and lease creation. Edge transfers its reservation without a second sweep.
+    ('public.claim_pending_jobs(integer)',
+      CASE WHEN to_regprocedure('public.claim_fair_tenant_queue_v1(text,integer,text)') IS NULL
+        THEN 'PERFORM public.resolve_edge_dispatch_enabled_v1();'
+        ELSE 'FOR v_row IN SELECT * FROM public.claim_fair_tenant_queue_v1(' END,
+      $add$IF p_batch_size > 0 AND (current_setting('role',true) IN ('postgres','service_role')
+          OR (current_setting('role',true) = 'none' AND session_user = current_user AND auth.uid() IS NULL)) THEN
+        PERFORM public.queue_due_webhook_probes_v1(LEAST(p_batch_size,c.batch_size))
+          FROM public.cron_config c WHERE c.worker_name = 'outbound_worker' AND c.enabled AND c.batch_size > 0;
+      END IF;
+      $add$),
+    -- The outer SELECT snapshot predates a probe inserted by the claimant.
+    -- Keep the lease and read the auto-attached step in a fresh statement.
+    ('public.run_outbound_worker()', 'JOIN public.outbound_calls oc ON oc.id = cpj.job_id', 'LEFT '),
+    ('public.run_outbound_worker()', 'IF v_job.workflow_run_step_id IS NOT NULL THEN',
+      $add$IF v_job.workflow_run_step_id IS NULL THEN
+        SELECT oc.workflow_run_step_id INTO STRICT v_job.workflow_run_step_id
+          FROM public.outbound_calls oc WHERE oc.id = v_job.job_id;
       END IF;
       $add$),
     ('public.get_claimed_edge_job_call_spec_v1(uuid,uuid)', 'v_signing := public.client_updates_signing_secrets_v1(p_job_id);',
@@ -384,15 +439,39 @@ BEGIN
       END IF;
       $add$),
     ('public.client_updates_retry_v1(jsonb)', 'IF v_call.id IS NULL THEN',
-      $add$IF v_call.context ? 'webhook_destination_id' THEN
-        RAISE EXCEPTION 'client_updates:delivery_not_found' USING ERRCODE = '42501';
+      $add$IF v_call.context ? 'webhook_destination_id' OR v_call.context->>'source' = 'webhook_catalog' THEN
+        IF public.user_has_capability_v1('webhooks.write') IS NOT TRUE THEN
+          RAISE EXCEPTION 'client_updates:webhook_write_required' USING ERRCODE = '42501';
+        END IF;
+        DECLARE v_result jsonb := public.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id',v_call.id));
+        BEGIN
+          IF v_result->>'ok' IS DISTINCT FROM 'true' THEN
+            RAISE EXCEPTION 'client_updates:%',v_result#>>'{error,code}' USING ERRCODE = '23514';
+          END IF;
+          RETURN v_result;
+        END;
       END IF;
       $add$),
-    ('public.ui_retry_webhook_delivery_v1(jsonb)', 'v_count := COALESCE((v_call.context',
-      $add$IF v_call.context ? 'webhook_destination_id' THEN
-        RETURN jsonb_build_object('ok',false,'error',jsonb_build_object('code','client_updates_off'));
+    ('public.ui_retry_webhook_delivery_v1(jsonb)', 'IF v_is_update THEN',
+      $add$IF v_call.context ? 'webhook_destination_id' OR v_call.context->>'source' = 'webhook_catalog' THEN
+        DECLARE v_block text := public.webhook_retry_block_v1(v_id);
+        BEGIN
+          IF v_block IS NOT NULL THEN RETURN jsonb_build_object('ok',false,'error',jsonb_build_object('code',v_block)); END IF;
+          v_is_update := false;
+        END;
       END IF;
-      $add$)
+      $add$),
+    ('public.ui_list_webhook_deliveries_v1(jsonb)', $anchor$'can_retry', state = 'failed'$anchor$,
+      $add$'retry_block_reason', CASE WHEN state = 'failed' THEN public.webhook_retry_block_v1(id) END,
+      $add$),
+    ('public.ui_list_webhook_deliveries_v1(jsonb)', 'AND manual_retries < 3',
+      'AND public.webhook_retry_block_v1(id) IS NULL '),
+    ('public.client_updates_deliveries_v1(jsonb)', $anchor$'retry_of', p.context->>'retry_of'$anchor$,
+      $add$'can_retry', p.state = 'failed' AND public.webhook_retry_block_v1(p.id) IS NULL
+          AND NOT public.outbound_call_delivered_elsewhere_v1(p.id)
+          AND (p.execution_url_vault_id IS NOT NULL OR p.url !~* 'redacted'),
+        'retry_block_reason', CASE WHEN p.state = 'failed' THEN public.webhook_retry_block_v1(p.id) END,
+        $add$)
   ) AS changes(signature,anchor,addition)
   LOOP
     v_def := pg_get_functiondef(r.signature::regprocedure);
