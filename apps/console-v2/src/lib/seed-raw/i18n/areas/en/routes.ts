@@ -81,6 +81,7 @@ const messages = {
       '/insights/telemetry': 'Telemetry',
       '/insights/domain-events': 'Domain events',
       '/insights/api-gateway': 'API request intake',
+      '/insights/metric-health': 'Metric health',
       '/platform/config': 'Configuration',
       '/platform/access': 'Access control',
       '/platform/organizations': 'Organizations',

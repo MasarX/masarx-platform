@@ -121,6 +121,7 @@ export const ROUTE_ICONS = {
   '/insights/telemetry': 'gauge',
   '/insights/domain-events': 'list',
   '/insights/api-gateway': 'gauge',
+  '/insights/metric-health': 'gauge',
   '/platform/config': 'settings',
   '/platform/access': 'shield',
   '/platform/organizations': 'building',
