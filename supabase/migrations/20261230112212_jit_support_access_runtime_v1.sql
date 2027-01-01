@@ -30,6 +30,7 @@ AS $function$
 DECLARE
   approval public.tenant_support_access_requests;
 BEGIN
+  PERFORM public.lock_support_tenant_v1(NEW.organization_id);
   UPDATE public.tenant_support_access_requests r SET status = 'started'
   WHERE r.organization_id = NEW.organization_id AND r.requested_by = NEW.staff_user_id
     AND r.status = 'approved' AND r.approved_by <> NEW.staff_user_id
@@ -58,6 +59,8 @@ DECLARE
   v_actor uuid := public.assert_platform_staff_v1('organizations.write');
   v_request public.tenant_support_access_requests;
 BEGIN
+  PERFORM public.lock_support_tenant_v1(organization_id) FROM public.tenant_support_access_requests
+  WHERE id = p_request_id AND requested_by = v_actor AND status = 'approved';
   SELECT * INTO v_request FROM public.tenant_support_access_requests
   WHERE id = p_request_id AND requested_by = v_actor AND status = 'approved' FOR UPDATE;
   IF NOT FOUND THEN

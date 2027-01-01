@@ -4,6 +4,17 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SELECT no_plan();
 
+SELECT ok(to_regclass('public.tenant_support_access_requests') IS NOT NULL, 'JIT request ledger exists');
+SELECT ok(to_regclass('public.tenant_support_sessions') IS NOT NULL, 'support sessions remain available');
+SELECT has_function('public', 'support_access_request_v1', ARRAY['jsonb'], 'request RPC exists');
+SELECT has_function('public', 'support_access_approve_v1', ARRAY['uuid'], 'approval RPC exists');
+SELECT has_function('public', 'support_access_start_approved_v1', ARRAY['uuid'], 'approved start RPC exists');
+SELECT has_function('public', 'support_access_revoke_v1', ARRAY['uuid'], 'tenant revoke RPC exists');
+SELECT has_function('public', 'ui_tenant_support_alert_v1', ARRAY[]::text[], 'tenant alert read exists');
+SELECT has_function('request_guard', 'support_session_allows_v1', ARRAY['text','text'], 'support request guard exists');
+SELECT col_type_is('public', 'tenant_support_sessions', 'requested_resource_scopes', 'jsonb', 'session scopes are JSONB');
+SELECT ok(has_table_privilege('authenticated', 'public.tenant_support_access_requests', 'SELECT') IS FALSE, 'request ledger is not directly readable');
+
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true), set_config('request.jwt.claim.role', 'authenticated', true),
     set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated', 'aal', 'aal2')::text, true);
@@ -54,6 +65,10 @@ DECLARE
   acme_run_step uuid := gen_random_uuid();
   old_run uuid := gen_random_uuid();
   old_run_step uuid := gen_random_uuid();
+  args jsonb := jsonb_build_object('organization_id', acme, 'reason', 'Case 17', 'minutes', 15);
+  request_id uuid;
+  session jsonb;
+  scope jsonb;
   session_id uuid;
   result jsonb;
   mapping uuid := gen_random_uuid();
@@ -253,6 +268,65 @@ BEGIN
   DELETE FROM public.tenant_support_sessions WHERE staff_user_id = staff;
   SET LOCAL ROLE authenticated;
 
+  -- The two support entry points share the same approval and tenant fixtures.
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_ok(format('SELECT api.support_access_start_v1(%L)', args), '42501', 'support_access_request_not_approved', 'direct start cannot bypass approval');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args), '22023', 'support_access_ticket_required', 'ticket required');
+  args := args || '{"ticket_reference":"T-17"}';
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('ticket_reference', E'\t')),
+    '22023', 'support_access_ticket_required', 'a tab is not a ticket');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('reason', E' \r\n\u00a0')),
+    '22023', 'support_access_request_invalid', 'a reason needs more than whitespace');
+  FOREACH scope IN ARRAY ARRAY['[]'::jsonb, '["tenant.export"]', '["tenant.closure"]', '["cross_tenant"]', '["unknown"]', '["support.write"]', 'null'] LOOP
+    RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('resource_scopes', scope)),
+      '42501', 'support_access_scope_denied', 'scope denied: ' || scope::text);
+  END LOOP;
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || '{"allow_changes":true}'::jsonb),
+    '42501', 'support_access_scope_denied', 'read scope does not authorize changes');
+  request_id := (api.support_access_request_v1(args) ->> 'request_id')::uuid;
+  RETURN NEXT throws_ok(format('SELECT api.support_access_approve_v1(%L)', request_id), '42501', 'support_access_request_not_pending', 'no self-approval');
+  PERFORM pg_temp.act_as(staff2);
+  RETURN NEXT is(api.ui_support_requests_v1(acme) #>> '{0,ticket_reference}', 'T-17', 'reviewer sees the linked ticket');
+  PERFORM api.support_access_approve_v1(request_id);
+  RETURN NEXT throws_ok(format('SELECT api.support_access_start_approved_v1(%L)', request_id), '42501', 'support_access_request_not_approved', 'approval is bound to requester');
+  PERFORM pg_temp.act_as(staff);
+  session := api.support_access_start_approved_v1(request_id) -> 'session';
+  RETURN NEXT is(session -> 'requested_resource_scopes', '["support.read"]'::jsonb, 'returned session carries its actual scopes');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('GET', '/rpc/tenant_export_page_v1'), 'GET cannot export');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('PATCH', '/shipments'), 'read scope cannot write');
+  RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'visiting staff cannot impersonate tenant');
+  PERFORM pg_temp.act_as(other_admin);
+  RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'no alert in a different tenant');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_revoke_v1(%L)', acme), '42501', 'support_access_revoke_denied', 'other tenant cannot revoke');
+  PERFORM pg_temp.act_as(admin);
+  RETURN NEXT is(api.ui_tenant_support_alert_v1() ->> 'staff_name', 'Staff One', 'own tenant sees the operator');
+  RETURN NEXT is(api.support_access_revoke_v1(acme) ->> 'sessions_ended', '1', 'revoked immediately');
+  RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'alert disappears');
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT is(public.current_user_org_id(), home, 'tenant access ends immediately');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_start_approved_v1(%L)', request_id), '42501', 'support_access_request_not_approved', 'cannot replay revoked approval');
+  args := args || '{"allow_changes":true,"resource_scopes":["support.read","support.write"]}'::jsonb;
+  request_id := (api.support_access_request_v1(args) ->> 'request_id')::uuid;
+  PERFORM pg_temp.act_as(staff2);
+  PERFORM api.support_access_approve_v1(request_id);
+  PERFORM pg_temp.act_as(staff);
+  session := api.support_access_start_v1(args) -> 'session';
+  RETURN NEXT is(session -> 'requested_resource_scopes', args -> 'resource_scopes', 'legacy entry point consumes only a matching approval');
+  RETURN NEXT ok(request_guard.support_session_allows_v1('PATCH', '/shipments'), 'approved writes work');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/tenant_lifecycle_change_v1'), 'write scope cannot close tenants');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('GET', '/rpc/tenant_export_page_v1'), 'write scope cannot export');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/cross_tenant'), 'write scope cannot cross tenants');
+  PERFORM api.support_access_end_v1((session ->> 'id')::uuid);
+  RETURN NEXT throws_ok(format('SELECT api.support_access_start_v1(%L)', args), '42501', 'support_access_request_not_approved', 'ending a visit does not restore approval');
+  RESET ROLE;
+  RETURN NEXT throws_ok(format('UPDATE public.tenant_support_access_requests SET status = ''bogus'' WHERE id = %L', request_id),
+    '23514', NULL, 'ledger enforces its status lookup');
+  RETURN NEXT throws_ok(format('UPDATE public.tenant_support_access_requests SET ticket_reference = %L WHERE id = %L', E'\t', request_id),
+    '23514', NULL, 'ledger rejects blank tickets');
+  RETURN NEXT throws_ok(format('UPDATE public.tenant_support_access_requests SET reason = %L WHERE id = %L', E'\n ', request_id),
+    '23514', NULL, 'ledger rejects blank reasons');
+  SET LOCAL ROLE authenticated;
+
   -- Export stays inside the tenant.
   PERFORM pg_temp.act_as(driver);
   RETURN NEXT throws_like($$SELECT api.tenant_export_page_v1('recipients')$$, 'tenant_user_required%', 'a driver cannot export');
@@ -289,11 +363,13 @@ BEGIN
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.approved_visit(jsonb_build_object('organization_id', acme, 'reason', 'Case 15', 'minutes', 5), staff2);
   PERFORM pg_temp.act_as(staff2);
+  request_id := (api.support_access_request_v1(args) ->> 'request_id')::uuid;
   RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'close', 'reason', 'x', 'confirm_name', 'acme')),
     '22023', 'confirm_name_mismatch', 'closing needs the exact name');
   RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'close', 'reason', 'Notice over', 'confirm_name', 'Lifecycle Acme')) ->> 'lifecycle_status', 'closed', 'staff close it after the date');
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(public.current_user_org_id(), home, 'closing ends support access');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_approve_v1(%L)', request_id), 'P0002', 'tenant_not_available', 'no approval after closure');
   RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', jsonb_build_object('organization_id', acme, 'reason', 'Case', 'ticket_reference', 'T-42')),
     'P0002', 'tenant_not_available', 'closed tenants cannot acquire new support text');
   PERFORM pg_temp.act_as(admin);
@@ -361,6 +437,29 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM auth.users WHERE id IN (staff, staff2, other_admin)), 3, 'and its sign-ins');
   RETURN NEXT throws_like(format('DELETE FROM public.address_versions WHERE organization_id = %L', other), '%append-only%', 'address history stays append-only elsewhere')
     WHERE EXISTS (SELECT 1 FROM public.address_versions WHERE organization_id = other);
+
+  -- Simulate an upgrade after the decision step, with only log cleanup left.
+  INSERT INTO public.tenant_support_access_requests (organization_id, requested_by, reason, ticket_reference, requested_resource_scopes, minutes)
+  VALUES (other, staff, 'Private', 'T-99', '["support.read"]', 15) RETURNING id INTO request_id;
+  PERFORM public.log_decision(other, 'tenant_support_access', 'tenant_support_access_request', request_id,
+    'request', 'pending', 'fixture', NULL, '{"ticket_reference":"T-99"}', 'Private');
+  INSERT INTO public.organization_lifecycle (organization_id, status, erase_step) VALUES (other, 'closed', 9999)
+  ON CONFLICT (organization_id) DO UPDATE SET status = 'closed', erase_step = 9999;
+  IF to_regclass('public.retention_legal_holds') IS NOT NULL THEN
+    INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason, released_at)
+    VALUES ('public.tenant_support_access_requests', request_id, other, 'Synthetic', statement_timestamp() + interval '1 day');
+    RETURN NEXT throws_ok(format('UPDATE public.organization_lifecycle SET erase_after = erase_after WHERE organization_id = %L', other),
+      '55000', 'tenant_erasure_legal_hold', 'the support trigger independently checks the hold');
+    RETURN NEXT throws_ok(format('SELECT public.tenant_erase_batch_v1(%L)', other), '55000', 'tenant_erasure_legal_hold', 'future release still blocks');
+    RETURN NEXT is((SELECT ticket_reference FROM public.tenant_support_access_requests WHERE id = request_id), 'T-99', 'held ticket unchanged');
+    UPDATE public.retention_legal_holds SET released_at = now()
+    WHERE relation_name = 'public.tenant_support_access_requests' AND record_id = request_id AND organization_id = other;
+  END IF;
+  RETURN NEXT ok(public.tenant_erase_batch_v1(other), 'a late batch completes after release');
+  RETURN NEXT is((SELECT ARRAY[reason, ticket_reference] FROM public.tenant_support_access_requests WHERE id = request_id),
+    ARRAY['Erased', 'Erased'], 'a resumed batch erases support text');
+  RETURN NEXT is((SELECT decision_reason || decision_inputs::text FROM public.decision_log WHERE resource_id = request_id AND organization_id = other),
+    'Erased{}', 'a late resume also removes the old ticket copy');
 END;
 $test$;
 
