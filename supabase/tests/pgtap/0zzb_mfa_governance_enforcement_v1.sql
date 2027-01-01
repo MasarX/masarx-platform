@@ -39,7 +39,7 @@ DECLARE
   admin_id uuid := gen_random_uuid();
   first_id uuid := gen_random_uuid();
   second_id uuid := gen_random_uuid();
-  request_id uuid;
+  check_mfa_request uuid;
   privileged_request uuid;
   secret text;
   role_id uuid;
@@ -72,8 +72,8 @@ BEGIN
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'tenant AAL2 is accepted');
   SELECT code INTO STRICT secret FROM api.mfa_issue_recovery_codes_v1(member, 1);
   PERFORM pg_temp.sign_in(admin_id, 'aal2');
-  request_id := api.mfa_request_break_glass_v1(member, 'Synthetic recovery');
-  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', request_id),
+  check_mfa_request := api.mfa_request_break_glass_v1(member, 'Synthetic recovery');
+  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', check_mfa_request),
     '42501', 'Independent break-glass approver required', 'a requester cannot approve their own request');
   PERFORM pg_temp.sign_in(first_id, 'aal2');
   privileged_request := api.mfa_request_break_glass_v1(admin_id, 'Recovery for an approver');
@@ -84,7 +84,7 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.mfa_request_break_glass_v1(%L, %L)', member, 'Synthetic recovery'),
     '42501', 'Break-glass disabled', 'target role denies requests from an otherwise authorized admin');
   PERFORM pg_temp.sign_in(first_id, 'aal2');
-  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', request_id),
+  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', check_mfa_request),
     '42501', 'Break-glass disabled', 'changed target policy blocks a pending approval');
   PERFORM pg_temp.sign_in(member, 'aal2');
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
@@ -104,18 +104,22 @@ BEGIN
   RETURN NEXT ok(api.mfa_consume_recovery_code_v1(secret), 're-enabled code still works');
   RETURN NEXT ok(NOT api.mfa_consume_recovery_code_v1(secret), 'used code cannot be replayed');
   PERFORM pg_temp.sign_in(first_id, 'aal2');
-  RETURN NEXT is(api.mfa_approve_break_glass_v1(request_id), 1, 'first approval recorded');
-  RETURN NEXT is(api.mfa_approve_break_glass_v1(request_id), 1, 'one approver cannot vote twice');
+  RETURN NEXT is(api.mfa_approve_break_glass_v1(check_mfa_request), 1, 'first approval recorded');
+  RETURN NEXT is(api.mfa_approve_break_glass_v1(check_mfa_request), 1, 'one approver cannot vote twice');
+  RETURN NEXT is((SELECT count(*) FROM api.mfa_break_glass_approvals a WHERE a.request_id = check_mfa_request),
+    1::bigint, 'an approver can read their own approval');
   PERFORM pg_temp.sign_in(second_id, 'aal2');
-  RETURN NEXT is(api.mfa_approve_break_glass_v1(request_id), 2, 'independent approval recorded');
+  RETURN NEXT is((SELECT count(*) FROM api.mfa_break_glass_approvals a WHERE a.request_id = check_mfa_request),
+    0::bigint, 'an unrelated colleague cannot read the approval');
+  RETURN NEXT is(api.mfa_approve_break_glass_v1(check_mfa_request), 2, 'independent approval recorded');
   PERFORM api.mfa_upsert_requirement_policy_v1('tenant', NULL, 2::smallint, false, false, false);
-  RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(request_id), 'tenant disablement blocks completion');
+  RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(check_mfa_request), 'tenant disablement blocks completion');
   PERFORM pg_temp.sign_in(member, 'aal2', 'mfa/recovery_code');
   RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'disabled native recovery cannot satisfy AAL2');
   PERFORM pg_temp.sign_in(second_id, 'aal2');
   PERFORM api.mfa_upsert_requirement_policy_v1('tenant');
-  RETURN NEXT ok(api.mfa_complete_break_glass_v1(request_id), 'enabled dual-approved request completes once');
-  RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(request_id), 'completed request cannot be replayed');
+  RETURN NEXT ok(api.mfa_complete_break_glass_v1(check_mfa_request), 'enabled dual-approved request completes once');
+  RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(check_mfa_request), 'completed request cannot be replayed');
   PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 3::smallint);
   PERFORM pg_temp.sign_in(member, 'aal2', 'mfa/webauthn');
   RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'a role may require higher assurance than the tenant');

@@ -371,13 +371,31 @@ ALTER TABLE public.mfa_recovery_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mfa_backup_factors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mfa_break_glass_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.mfa_break_glass_approvals ENABLE ROW LEVEL SECURITY;
+CREATE TRIGGER trg_mfa_requirement_policies_set_updated_at BEFORE UPDATE ON public.mfa_requirement_policies
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes) VALUES
+  ('public', 'mfa_requirement_policies', TRUE, TRUE, FALSE, 'Policy changes emit scoped audit events.'),
+  ('public', 'mfa_recovery_codes', FALSE, FALSE, FALSE, 'Issuance and use are audited without code hashes.'),
+  ('public', 'mfa_backup_factors', FALSE, FALSE, FALSE, 'Enrollment and revocation emit scoped audit events.'),
+  ('public', 'mfa_break_glass_requests', TRUE, FALSE, FALSE, 'Recovery lifecycle events omit private reasons.'),
+  ('public', 'mfa_break_glass_approvals', FALSE, FALSE, FALSE, 'Each independent approval is audited.');
 REVOKE ALL ON public.mfa_requirement_policies, public.mfa_recovery_codes, public.mfa_backup_factors, public.mfa_break_glass_requests, public.mfa_break_glass_approvals FROM PUBLIC, anon, authenticated, ui_rpc_executor;
 GRANT SELECT ON public.mfa_requirement_policies, public.mfa_backup_factors, public.mfa_break_glass_requests, public.mfa_break_glass_approvals TO authenticated;
 GRANT ALL ON public.mfa_requirement_policies, public.mfa_recovery_codes, public.mfa_backup_factors, public.mfa_break_glass_requests, public.mfa_break_glass_approvals TO service_role;
 CREATE POLICY mfa_requirement_policies_tenant_read ON public.mfa_requirement_policies FOR SELECT TO authenticated, ui_rpc_executor USING (organization_id = public.current_user_org_id());
+CREATE POLICY mfa_recovery_codes_service ON public.mfa_recovery_codes FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY mfa_backup_factors_self_read ON public.mfa_backup_factors FOR SELECT TO authenticated, ui_rpc_executor USING (organization_id = public.current_user_org_id() AND user_id = auth.uid());
 CREATE POLICY mfa_break_glass_requests_tenant_read ON public.mfa_break_glass_requests FOR SELECT TO authenticated, ui_rpc_executor USING (organization_id = public.current_user_org_id() AND (requested_by = auth.uid() OR target_user_id = auth.uid()));
-CREATE POLICY mfa_break_glass_approvals_tenant_read ON public.mfa_break_glass_approvals FOR SELECT TO authenticated, ui_rpc_executor USING (organization_id = public.current_user_org_id());
+CREATE POLICY mfa_break_glass_approvals_tenant_read ON public.mfa_break_glass_approvals FOR SELECT TO authenticated, ui_rpc_executor
+  USING (organization_id = public.current_user_org_id() AND (approver_user_id = auth.uid() OR EXISTS (
+    SELECT 1 FROM public.mfa_break_glass_requests r WHERE r.id = request_id)));
+
+CREATE VIEW api.mfa_requirement_policies WITH (security_invoker=true) AS SELECT * FROM public.mfa_requirement_policies;
+CREATE VIEW api.mfa_backup_factors WITH (security_invoker=true) AS SELECT * FROM public.mfa_backup_factors;
+CREATE VIEW api.mfa_break_glass_requests WITH (security_invoker=true) AS SELECT * FROM public.mfa_break_glass_requests;
+CREATE VIEW api.mfa_break_glass_approvals WITH (security_invoker=true) AS SELECT * FROM public.mfa_break_glass_approvals;
+REVOKE ALL ON api.mfa_requirement_policies, api.mfa_backup_factors, api.mfa_break_glass_requests, api.mfa_break_glass_approvals FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT SELECT ON api.mfa_requirement_policies, api.mfa_backup_factors, api.mfa_break_glass_requests, api.mfa_break_glass_approvals TO authenticated;
 
 REVOKE ALL ON FUNCTION public.mfa_policy_for_user_v1(UUID), public.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), public.mfa_webauthn_readiness_v1(), public.mfa_issue_recovery_codes_v1(UUID, INTEGER), public.mfa_consume_recovery_code_v1(TEXT, UUID), public.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), public.mfa_revoke_backup_factor_v1(TEXT), public.mfa_request_break_glass_v1(UUID, TEXT), public.mfa_approve_break_glass_v1(UUID), public.mfa_complete_break_glass_v1(UUID) FROM PUBLIC, anon, authenticated, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.mfa_policy_for_user_v1(UUID), public.mfa_upsert_requirement_policy_v1(TEXT, UUID, SMALLINT, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN), public.mfa_webauthn_readiness_v1(), public.mfa_issue_recovery_codes_v1(UUID, INTEGER), public.mfa_consume_recovery_code_v1(TEXT, UUID), public.mfa_register_backup_factor_v1(TEXT, TEXT, TEXT), public.mfa_revoke_backup_factor_v1(TEXT), public.mfa_request_break_glass_v1(UUID, TEXT), public.mfa_approve_break_glass_v1(UUID), public.mfa_complete_break_glass_v1(UUID) TO service_role;
