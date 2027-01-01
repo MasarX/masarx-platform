@@ -7,7 +7,10 @@ FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_
 CROSS JOIN pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
   'platform_export_scope_intact_v1','platform_export_key_v1','platform_export_cleanup_allowed_v1',
   'platform_export_erasure_ready_v1','platform_export_guard_object_v1','platform_export_capture_deadline_v1',
-  'platform_export_storage_pending_v1','platform_export_retain_scope_v1');
+  'platform_export_storage_pending_v1','platform_export_retain_scope_v1','platform_export_absence_verified_v1');
+SELECT ok(NOT has_table_privilege(r,'public.platform_export_job_events','INSERT,UPDATE,DELETE'),
+  r || ' cannot supply or change backend observations')
+FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_api_caller_role']) r;
 SELECT is(has_function_privilege(r,'api.platform_export_begin_upload_v1(uuid)','EXECUTE'), r = 'service_role',
   r || ' has the expected upload privilege')
 FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_api_caller_role']) r;
@@ -75,7 +78,8 @@ BEGIN
     '42501',refusal,'an actual upload cannot commit cacheable bytes');
   EXECUTE format(write_object,platform_export_key_v1(failed));
   EXECUTE format(write_object,platform_export_key_v1(expired));
-  INSERT INTO storage.objects(bucket_id,name) VALUES ('platform-exports',platform_export_key_v1(eligible));
+  INSERT INTO storage.objects(bucket_id,name,version,metadata)
+    VALUES ('platform-exports',platform_export_key_v1(eligible),gen_random_uuid()::text,'{"cacheControl":"no-store"}');
   RETURN NEXT throws_ok(format('UPDATE storage.objects SET name = %L WHERE bucket_id = %L AND name = %L',
     platform_export_key_v1(late),'platform-exports',platform_export_key_v1(expired)),'42501',refusal,
     'a committed key cannot be renamed or moved');
@@ -137,8 +141,13 @@ BEGIN
     'held objects cannot starve terminal cleanup during public drift even at batch size one');
   RETURN NEXT ok(sweep @> '{"bucket_blocked":true}' AND sweep->>'job' IS NULL AND (SELECT status = 'queued' FROM platform_export_jobs WHERE id = queued),
     'public drift leaves queued work unclaimed without aborting cleanup');
-  INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name FROM storage.objects
+  INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name,version FROM storage.objects
     WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1((sweep->'cleanup'->>0)::uuid);
+  UPDATE pg_temp.deletion_probe SET version = gen_random_uuid()::text WHERE name = platform_export_key_v1(eligible);
+  RETURN NEXT throws_ok(format(remove_object || ' WHERE name = %L',platform_export_key_v1(eligible)),
+    '42501',refusal,'the same object ID cannot authorize another physical version');
+  UPDATE pg_temp.deletion_probe SET version = (SELECT upload_object_version FROM platform_export_jobs WHERE id = eligible)
+    WHERE name = platform_export_key_v1(eligible);
   -- Simulate a backend exception between the guard and Storage's commit.
   -- Use a distinct SQLSTATE so an actual DELETE error cannot pass this test.
   BEGIN
@@ -191,6 +200,17 @@ BEGIN
   RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(late)),'42501',refusal,
     'a late upload cannot commit after closure even with privacy restored');
   RETURN NEXT ok(platform_export_erasure_ready_v1(other),'restoring privacy unblocks the independent tenant');
+  -- Model a payload receipt without metadata, outstanding uploads or signed
+  -- links. No positive verifier evidence is manufactured in SQL.
+  UPDATE platform_export_jobs SET upload_reserved_at = now(),upload_object_id = gen_random_uuid(),
+    upload_object_version = gen_random_uuid()::text,storage_deleted_at = clock_timestamp() WHERE id = unreserved;
+  RETURN NEXT ok(NOT platform_export_erasure_ready_v1(other),'a payload-only receipt cannot prove companion absence');
+  RETURN NEXT throws_ok(format('DELETE FROM platform_export_jobs WHERE id=%L',unreserved),
+    '55000','platform_export_storage_pending','missing companion proof preserves the job');
+  RETURN NEXT throws_ok(format('DELETE FROM platform_export_job_tenants WHERE job_id=%L',unreserved),
+    '55000','platform_export_storage_pending','missing companion proof preserves the tenant association');
+  RETURN NEXT throws_ok(format('UPDATE platform_export_job_tenants SET organization_id=%L WHERE job_id=%L',b,unreserved),
+    '55000','platform_export_storage_pending','reassignment cannot evade pending verification');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(a),'restoring privacy cannot bypass outstanding writes');
   RETURN NEXT ok(platform_export_cleanup_allowed_v1(expired),'private recovery still permits authorized expiry cleanup');
   INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)

@@ -6,7 +6,12 @@ SET LOCAL lock_timeout = '10s';
 ALTER TABLE public.platform_export_jobs
   ADD COLUMN upload_reserved_at timestamptz,
   ADD COLUMN upload_object_id uuid,
+  ADD COLUMN upload_object_version text,
+  -- Payload only. Storage does not confirm removal of resumable metadata.
   ADD COLUMN storage_deleted_at timestamptz;
+
+REVOKE INSERT, UPDATE, DELETE ON public.platform_export_job_events
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor, edge_api_caller_role;
 
 CREATE FUNCTION public.platform_export_key_v1(p_job_id uuid)
 RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog, pg_temp AS $$
@@ -17,7 +22,7 @@ $$;
 -- exact canonical object. Never infer a completed delete from missing data.
 UPDATE public.platform_export_jobs j SET
   upload_reserved_at = coalesce(j.started_at, j.created_at),
-  upload_object_id = (SELECT id FROM storage.objects WHERE bucket_id = 'platform-exports'
+  (upload_object_id, upload_object_version) = (SELECT id, version FROM storage.objects WHERE bucket_id = 'platform-exports'
     AND name = public.platform_export_key_v1(j.id))
 WHERE j.started_at IS NOT NULL OR j.artifact_key IS NOT NULL;
 
@@ -60,6 +65,7 @@ BEGIN
      OR NOT EXISTS (
        SELECT FROM public.platform_export_jobs j
        JOIN storage.objects o ON o.id = j.upload_object_id AND o.name = public.platform_export_key_v1(j.id)
+         AND o.version IS NOT DISTINCT FROM j.upload_object_version
        JOIN storage.buckets b ON b.id = o.bucket_id AND b.id = 'platform-exports'
        WHERE j.id = p_job_id AND j.upload_reserved_at IS NOT NULL
          AND j.upload_object_id IS NOT NULL AND j.storage_deleted_at IS NULL
@@ -105,7 +111,7 @@ BEGIN
      AND public.platform_export_scope_intact_v1(v_job.id)
      AND public.platform_export_scope_open_v1(v_job.id)
      AND EXISTS (SELECT FROM storage.buckets WHERE id = NEW.bucket_id AND public IS FALSE) THEN
-    UPDATE public.platform_export_jobs SET upload_object_id = NEW.id WHERE id = v_job.id;
+    UPDATE public.platform_export_jobs SET upload_object_id = NEW.id, upload_object_version = NEW.version WHERE id = v_job.id;
     RETURN NEW;
   END IF;
 
@@ -113,7 +119,8 @@ BEGIN
   -- A bulk response can hide per-key errors, so it cannot authorize a receipt.
   IF TG_OP = 'DELETE' AND current_setting('request.method',true) = 'DELETE'
      AND current_setting('storage.operation',true) = 'storage.object.delete'
-     AND OLD.id = v_job.upload_object_id AND public.platform_export_cleanup_allowed_v1(v_job.id) THEN
+     AND OLD.id = v_job.upload_object_id AND OLD.version IS NOT DISTINCT FROM v_job.upload_object_version
+     AND public.platform_export_cleanup_allowed_v1(v_job.id) THEN
     UPDATE public.platform_export_jobs SET storage_deleted_at = clock_timestamp() WHERE id = v_job.id;
     RETURN OLD;
   END IF;
@@ -149,12 +156,39 @@ CREATE TRIGGER platform_export_capture_deadline BEFORE INSERT ON public.platform
   FOR EACH ROW WHEN (NEW.event_type = 'download_authorized')
   EXECUTE FUNCTION public.platform_export_capture_deadline_v1();
 
+-- No production verifier is installed. Only the database owner can record
+-- independent backend observations in the existing restricted job journal.
+-- Neither Storage HTTP responses nor worker arguments populate these events.
+-- The disposable file verifier checks the payload and its .json companion.
+-- No S3 verifier exists, including for delete markers and .info companions.
+CREATE FUNCTION public.platform_export_absence_verified_v1(j public.platform_export_jobs)
+RETURNS boolean LANGUAGE sql VOLATILE SET search_path TO pg_catalog, pg_temp AS $$
+  WITH observations AS (
+    SELECT id, event_type, metadata, created_at FROM public.platform_export_job_events
+    WHERE job_id = $1.id AND event_type IN ('storage_version_observed','storage_absence_verified')
+  )
+  SELECT (SELECT count(*) FROM observations) = 2 AND EXISTS (
+    SELECT FROM observations seen CROSS JOIN observations gone
+    WHERE seen.event_type = 'storage_version_observed' AND gone.event_type = 'storage_absence_verified'
+      AND seen.id < gone.id AND seen.created_at >= $1.upload_reserved_at AND seen.created_at < $1.storage_deleted_at
+      AND gone.created_at >= $1.storage_deleted_at AND gone.created_at <= clock_timestamp()
+      AND $1.upload_object_id IS NOT NULL
+      AND $1.upload_object_version COLLATE "C" ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      AND (seen.metadata->>'backend_id') COLLATE "C" ~ '^[a-f0-9]{64}$'
+      AND seen.metadata = gone.metadata AND seen.metadata = jsonb_build_object(
+        'backend','file','backend_id',seen.metadata->>'backend_id','bucket','platform-exports',
+        'key',public.platform_export_key_v1($1.id),'object_id',$1.upload_object_id,
+        'version',$1.upload_object_version,'companion',$1.upload_object_version || '.json')
+  );
+$$;
+
 -- Do not orphan the scope while a stream, object, ambiguous cleanup or
 -- signed URL can still exist. The same predicate gates tenant finalization.
 CREATE FUNCTION public.platform_export_storage_pending_v1(j public.platform_export_jobs)
 RETURNS boolean LANGUAGE sql VOLATILE SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT (($1.upload_reserved_at IS NOT NULL OR $1.upload_object_id IS NOT NULL)
-          AND ($1.upload_object_id IS NULL OR $1.storage_deleted_at IS NULL))
+  SELECT (($1.upload_reserved_at IS NOT NULL OR $1.upload_object_id IS NOT NULL
+           OR $1.upload_object_version IS NOT NULL OR $1.storage_deleted_at IS NOT NULL)
+          AND public.platform_export_absence_verified_v1($1) IS NOT TRUE)
     OR ($1.artifact_key IS NOT NULL AND ($1.artifact_key <> public.platform_export_key_v1($1.id)
       OR $1.storage_deleted_at IS NULL))
     OR EXISTS (SELECT FROM storage.objects o WHERE o.bucket_id = 'platform-exports'
@@ -166,14 +200,26 @@ $$;
 
 CREATE FUNCTION public.platform_export_retain_scope_v1()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE j public.platform_export_jobs;
 BEGIN
-  IF public.platform_export_storage_pending_v1(OLD) THEN
+  IF TG_TABLE_NAME = 'platform_export_job_tenants' THEN
+    SELECT * INTO j FROM public.platform_export_jobs WHERE id = OLD.job_id FOR UPDATE;
+    IF NOT FOUND THEN RETURN OLD; END IF; -- cascade after guarded job removal
+  ELSE
+    j := OLD;
+  END IF;
+  IF public.platform_export_storage_pending_v1(j) OR (j.upload_object_id IS NOT NULL AND NOT EXISTS (
+    SELECT FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE FOR SHARE
+  )) THEN
     RAISE EXCEPTION 'platform_export_storage_pending' USING ERRCODE = '55000';
   END IF;
+  IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
   RETURN OLD;
 END;
 $$;
 CREATE TRIGGER platform_export_retain_scope BEFORE DELETE ON public.platform_export_jobs
+  FOR EACH ROW EXECUTE FUNCTION public.platform_export_retain_scope_v1();
+CREATE TRIGGER platform_export_retain_tenant BEFORE DELETE OR UPDATE ON public.platform_export_job_tenants
   FOR EACH ROW EXECUTE FUNCTION public.platform_export_retain_scope_v1();
 
 CREATE FUNCTION public.platform_export_erasure_ready_v1(p_organization_id uuid)
@@ -204,6 +250,7 @@ $$;
 REVOKE ALL ON FUNCTION public.platform_export_key_v1(uuid), public.platform_export_scope_intact_v1(uuid),
   public.platform_export_cleanup_allowed_v1(uuid), public.platform_export_guard_object_v1(),
   public.platform_export_capture_deadline_v1(), public.platform_export_erasure_ready_v1(uuid),
+  public.platform_export_absence_verified_v1(public.platform_export_jobs),
   public.platform_export_storage_pending_v1(public.platform_export_jobs), public.platform_export_retain_scope_v1(),
   api.platform_export_begin_upload_v1(uuid)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor, edge_api_caller_role;

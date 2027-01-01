@@ -1,54 +1,13 @@
-const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { promisify } = require('node:util');
 const { Client } = require('pg');
 const { createClient } = require('@supabase/supabase-js');
-const { assertDisposableCiDatabaseTarget, DISPOSABLE_VOLUME_PATTERN } = require('../../../scripts/ci-hosted/db-ephemeral.cjs');
+const { assertHostedStorage, storageFile, observeExportUpload, verifyExportAbsence } = require('../helpers/platform-export-storage');
 const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
 const { createAuthenticatedAal2FixtureToken } = require('../helpers/authenticated-aal2-fixture');
 const { getIntegrationFixtureProfile } = require('../helpers/integration-fixtures');
 
 const bucket = 'platform-exports';
 const keyFor = id => bucket + '/' + id + '/export.json';
-const run = promisify(execFile);
-
-// In the disposable CLI stack only, give the actual file adapter ENOTDIR
-// when it removes this version. Keep the original bytes and xattrs intact.
-function storageFile(project, job, version) {
-  const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-  if (!uuid.test(job) || !uuid.test(version)) throw new Error('Expected an isolated hosted Storage version');
-  return action => run('docker', ['exec', 'supabase_storage_' + project, 'node', '-e', `
-    const fs = require('node:fs');
-    const assert = require('node:assert/strict');
-    const [action, job, version] = process.argv.slice(1);
-    const env = process.env;
-    assert.equal(env.STORAGE_BACKEND, 'file');
-    assert.equal(env.GLOBAL_S3_BUCKET, 'stub');
-    assert.equal(env.TENANT_ID, 'stub');
-    const root = env.STORAGE_FILE_BACKEND_PATH || env.FILE_STORAGE_BACKEND_PATH;
-    assert.ok(root === '/mnt' || root === '/var/lib/storage');
-    const dir = root + '/stub/stub/platform-exports/platform-exports/' + job + '/export.json';
-    const saved = dir + '.saved';
-    if (action === 'block') {
-      assert.equal(fs.realpathSync(dir), dir);
-      assert.deepEqual(fs.readdirSync(dir), [version]);
-      assert.ok(fs.lstatSync(dir + '/' + version).isFile() && !fs.existsSync(saved));
-      fs.renameSync(dir, saved);
-      try { fs.writeFileSync(dir, version, { flag: 'wx' }); }
-      catch (error) { fs.renameSync(saved, dir); throw error; }
-    } else if (action === 'restore') {
-      assert.equal(fs.readFileSync(dir, 'utf8'), version);
-      assert.equal(fs.realpathSync(saved), saved);
-      fs.unlinkSync(dir);
-      fs.renameSync(saved, dir);
-    } else {
-      assert.equal(action, 'absent');
-      assert.throws(() => fs.statSync(dir + '/' + version), { code: 'ENOENT' });
-      assert.equal(fs.existsSync(saved), false);
-    }
-  `, action, job, version], { timeout: 5000 });
-}
-
 // Storage v1.70.3 takes this transaction lock after streaming bytes and
 // before committing metadata. Hold it to force that exact race, without sleeps.
 function objectLock(key) {
@@ -63,10 +22,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     throw new Error('An isolated database, Edge worker, signer and Storage are required');
   }
   assertLoopbackOnly({ DATABASE_URL, SUPABASE_URL }, 'mixed export fixture');
-  assertDisposableCiDatabaseTarget(DATABASE_URL, Number(new URL(DATABASE_URL).port));
-  const { WORKSPACE_NAME: project, TEST_FIXTURE_MUTATION_MODE: mode, DOCKER_HOST } = process.env;
-  if (mode !== 'local' || !project?.startsWith('hosted-') || !DISPOSABLE_VOLUME_PATTERN.test('supabase_db_' + project)
-    || (DOCKER_HOST && !DOCKER_HOST.startsWith('unix://'))) throw new Error('Disposable hosted Storage required');
+  assertHostedStorage();
   const db = new Client({ connectionString: DATABASE_URL });
   const staff = randomUUID();
   const token = createAuthenticatedAal2FixtureToken({ userId: staff });
@@ -122,6 +78,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
   const present = async key => (await db.query('SELECT FROM storage.objects WHERE bucket_id=$1 AND name=$2', [bucket, key])).rowCount;
   let previous;
   let runningUpload;
+  let companion;
   await db.connect();
   try {
     // Serialize the disposable worker configuration with its dispatch fixture.
@@ -150,6 +107,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     await db.query('COMMIT');
     await sweep();
     expect(await present(key)).toBe(1);
+    await observeExportUpload(db, job);
 
     const sign = () => edge('ui-resource-download', token, { resource: 'platform_export', id: job });
     const signed = await sign();
@@ -195,7 +153,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     [job, bucket, key])).rows;
     const before = await evidence();
     expect(before).toEqual([{ id: expect.any(String), version: expect.any(String), storage_deleted_at: null, eligible: true }]);
-    const file = storageFile(project, job, before[0].version);
+    const file = storageFile(job, before[0].version);
     await file('block');
     try {
       await sweep(502);
@@ -205,8 +163,12 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
       await file('restore');
     }
     expect((await files.download(key)).data).toBeTruthy();
-    await sweep();
-    await file('absent');
+    // A synthetic resumable sidecar survives a successful payload DELETE.
+    await file('seed');
+    companion = file;
+    await sweep(202);
+    await file('retained');
+    await expect(verifyExportAbsence(db, job)).rejects.toThrow();
     expect(await present(key)).toBe(0);
     expect((await db.query('SELECT storage_deleted_at IS NOT NULL AS deleted FROM public.platform_export_jobs WHERE id=$1',
       [job])).rows).toEqual([{ deleted: true }]);
@@ -232,9 +194,35 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
       JOIN public.tenant_storage_requests_v1 q USING (organization_id) WHERE l.organization_id=$1`, [closing])).rows[0];
     await db.query('SELECT public.tenant_erasure_tick_v1()');
     expect(await status()).toEqual({ status: 'closed', erase_step: 0, last_failure: null });
-    // Model the passage of the signing horizon in this disposable transaction.
-    await db.query(`UPDATE public.platform_export_job_events SET metadata=jsonb_build_object('expires_at',now()-interval '1 hour')
+    // Isolate the two independent barriers in this disposable transaction.
+    const expireLinks = () => db.query(`UPDATE public.platform_export_job_events SET metadata=jsonb_build_object('expires_at',now()-interval '1 hour')
       WHERE job_id=$1 AND event_type='download_authorized'`, [job]);
+    await db.query('SAVEPOINT horizon');
+    await expireLinks();
+    expect(await ready(closing)).toBe(false);
+    await db.query('SELECT public.tenant_erasure_tick_v1()');
+    expect((await status()).status).toBe('closed');
+    await expect(db.query('DELETE FROM public.platform_export_jobs WHERE id=$1', [job]))
+      .rejects.toMatchObject({ code: '55000', message: 'platform_export_storage_pending' });
+    await db.query('ROLLBACK TO horizon');
+    await file('clear');
+    companion = null;
+    await verifyExportAbsence(db, job);
+    expect(await ready(closing)).toBe(false);
+    await expireLinks();
+    expect(await ready(closing)).toBe(true);
+    await db.query('SAVEPOINT valid_proof');
+    for (const field of ['backend', 'backend_id', 'object_id', 'version', 'companion']) {
+      await db.query(`UPDATE public.platform_export_job_events SET metadata=metadata - $2::text
+        WHERE job_id=$1 AND event_type='storage_absence_verified'`, [job, field]);
+      expect(await ready(closing)).toBe(false);
+      await db.query('ROLLBACK TO valid_proof');
+    }
+    await db.query(`INSERT INTO public.platform_export_job_events(job_id,event_type,metadata,created_at)
+      SELECT job_id,event_type,metadata,created_at FROM public.platform_export_job_events
+      WHERE job_id=$1 AND event_type='storage_absence_verified'`, [job]);
+    expect(await ready(closing)).toBe(false);
+    await db.query('ROLLBACK TO valid_proof');
     expect(await ready(closing)).toBe(true);
     expect(await present(key)).toBe(0);
     for (let batch = 0; batch < 20; batch++) {
@@ -287,14 +275,18 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
         expect(restored.rows).toEqual([{ enabled: previous.enabled, last_run_at: previous.last_run_at }]);
       }
       if (runningUpload) await runningUpload;
+      if (companion) await companion('clear');
       await db.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);
       const { rows } = await db.query(`UPDATE public.platform_export_jobs SET status='cancelled'
-        WHERE requested_by=$1 RETURNING id`, [staff]);
-      for (const { id } of rows) {
+        WHERE requested_by=$1 RETURNING id,upload_object_id`, [staff]);
+      for (const { id, upload_object_id: object } of rows) {
         const key = keyFor(id);
-        if (!await present(key)) continue;
-        expect(await removeOne(key)).toEqual({ status: 200, message: 'Successfully deleted' });
-        expect(await present(key)).toBe(0);
+        if (await present(key)) {
+          await observeExportUpload(db, id);
+          expect(await removeOne(key)).toEqual({ status: 200, message: 'Successfully deleted' });
+          expect(await present(key)).toBe(0);
+        }
+        if (object) await verifyExportAbsence(db, id);
       }
       // Only the synthetic, failed request and the fixture's signing horizon
       // are outstanding. Tear down after joining the HTTP request and DELETE.

@@ -316,7 +316,7 @@
     },
     {
       "file": "supabase/migrations/20270101050002_platform_export_erasure_v1.sql",
-      "sha256": "69e0ae32e3dce0244daabf9d4002c03f00c7dd8a26ad0ca896ded9f1c4893eda",
+      "sha256": "4f048d83eb0a9fe281e8685ac5c96767bedd7884ee4e86ba8bddbda5e0b8d622",
       "reason": "Three scoped triggers on storage.objects fence private platform exports and enforce tenant holds inside the Storage delete transaction. No managed grants, ownership changes or direct metadata deletes."
     },
     {
