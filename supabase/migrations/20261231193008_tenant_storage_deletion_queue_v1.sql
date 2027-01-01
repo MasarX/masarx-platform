@@ -228,17 +228,15 @@ BEGIN
 END;
 $$;
 
--- Absent OPS-01 evidence must never mean "no holds". The latest source in
--- the ownership registry can mask older references to the same file. Pause
--- the whole tenant on any active tenant hold, including unscoped holds.
+-- The latest registered source can mask earlier references. Check tenant
+-- and unscoped holds, and require both preflight dependencies.
 CREATE FUNCTION public.tenant_storage_clear_v1(p_org UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL OR
      to_regclass('public.retention_legal_holds') IS NULL OR
      to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NULL THEN RETURN FALSE; END IF;
-  -- Checks after a lock wait need a current snapshot, including holds
-  -- committed while this worker waited for the lease.
+  -- Include holds committed while this worker waited for its lease.
   IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN RETURN FALSE; END IF;
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
   -- Relational ownership, archived copies and outstanding reconciliation
@@ -382,11 +380,8 @@ BEGIN
 END;
 $$;
 
--- Multi-delete in Storage v1.70.3 deletes metadata in its transaction
--- before calling the backing store. Recheck the original permit here and
--- retain lifecycle, ledger and legal-hold locks until Storage commits.
--- A denied or rolled-back delete leaves the lease available for a failure
--- outcome or bounded expiry recovery. Never log request headers or tokens.
+-- Storage v1.70.3 awaits the single-object backend delete under these
+-- locks. A bulk delete can acknowledge names despite per-key failures.
 CREATE FUNCTION public.tenant_storage_guard_delete_v1()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
@@ -408,6 +403,7 @@ BEGIN
     IF NOT EXISTS (SELECT FROM public.tenant_storage_requests_v1 WHERE organization_id = ANY(v_orgs)) THEN RETURN OLD; END IF;
   ELSIF v_id IS NOT NULL AND current_setting('request.jwt.claim.role',TRUE) = 'service_role'
       AND current_setting('request.method',TRUE) = 'DELETE'
+      AND current_setting('storage.operation',TRUE) = 'storage.object.delete'
       AND v_token ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN
     d := public.tenant_storage_lease_v1(v_id,v_token::uuid);
     IF d.delete_authorized_at IS NOT NULL AND d.object_id = OLD.id
