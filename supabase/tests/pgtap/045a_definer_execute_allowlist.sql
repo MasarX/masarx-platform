@@ -923,6 +923,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_assert_cod_closeout_scope_v1(text,jsonb,boolean)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_background_work_v1()', '{authenticated}', 'reviewed: observability.read; tenant scope counts its own queues, platform scope also gets scheduled jobs', 'postgres'),
   ('public.ui_audit_event_options_v1(uuid)', '{authenticated}', 'audit trail reader; audit_reader_org_v1 checks audit_log.read and the organization', 'postgres'),
+  ('public.ui_audit_delivery_health_v1(uuid)', '{authenticated}', 'audit delivery monitor; audit_reader_org_v1 and user_has_capability_v1 check audit_log.read and tenant scope', 'postgres'),
   ('public.ui_bind_provider_account_credential_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_build_delivery_wave_route_plan_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_bulk_billing_invoice_send_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
