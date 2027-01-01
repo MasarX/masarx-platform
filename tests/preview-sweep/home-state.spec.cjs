@@ -97,7 +97,7 @@ for (const app of ['portal', 'console-v2']) {
   const title = portal ? portalBell.title : shell.notifications;
   const markAll = portal ? portalBell.markAllRead : shell.notifs.markAllRead;
 
-  test.describe(app + ' ' + locale, () => {
+  test.describe(() => {
     test.use({ baseURL, locale, reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
 
     async function journey(context, run) {
@@ -165,7 +165,7 @@ for (const app of ['portal', 'console-v2']) {
       }
     }
 
-    test('notification deep link and durable single and bulk reads stay scoped', async ({ context }) => {
+    test([app, locale, 'notification deep link and durable single and bulk reads stay scoped'].join(' '), async ({ context }) => {
       await journey(context, async ({ signIn, openHome, alice, bob, first, second, release }) => {
         const releaseTitle = arabic ? release.title_ar : release.title;
         expect(markAll).toEqual(expect.any(String));
@@ -219,7 +219,7 @@ for (const app of ['portal', 'console-v2']) {
       });
     });
 
-    test('only incomplete steps link out and dismissal follows user, organization and version', async ({ context }) => {
+    test([app, locale, 'only incomplete steps link out and dismissal follows user, organization and version'].join(' '), async ({ context }) => {
       await journey(context, async ({ signIn, openHome, alice, bob, first, second }) => {
         const checklist = page => page.getByTestId(portal ? 'portal-activation-checklist' : 'activation-checklist');
         const current = activationChecklistDismissalKey(alice.session.user.id, first.id);
