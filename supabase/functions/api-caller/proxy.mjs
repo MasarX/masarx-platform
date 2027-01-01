@@ -1,4 +1,4 @@
-import { failedBeforeSending, isPublicIpAddress } from "./egress.mjs";
+import { EgressPolicyError, failedBeforeSending, isPublicIpAddress } from "./egress.mjs";
 
 export class GuardedProxyConfigurationError extends Error {
   constructor(message) {
@@ -104,7 +104,7 @@ export const createGuardedProxyFetch = ({
       return await fetchImpl(targetUrl, { ...init, client });
     } catch (error) {
       // The target URL is already policy-validated. Keep proxy configuration and credentials redacted.
-      throw Object.assign(new Error("Guarded egress proxy request failed"), { failedBeforeSending: failedBeforeSending(error) });
+      throw Object.assign(new EgressPolicyError("Guarded egress proxy request failed"), { failedBeforeSending: failedBeforeSending(error) });
     }
   };
 };
