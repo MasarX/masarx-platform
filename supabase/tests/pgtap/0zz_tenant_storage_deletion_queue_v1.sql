@@ -15,6 +15,8 @@ SELECT ok(NOT EXISTS (
 ), 'no client can invoke an internal helper or worker API');
 SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_dispatchable_v1(public.tenant_storage_requests_v1)',
   'EXECUTE'),'dispatch eligibility is private to the queue');
+SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_guard_write_v1()','EXECUTE'),
+  'the write guard remains trigger-only');
 SELECT is((SELECT array_agg(p.oid::regprocedure::text ORDER BY p.proname) FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace
            AND p.proname LIKE 'tenant_storage_%' AND has_function_privilege('service_role',p.oid,'EXECUTE')),
           ARRAY['api.tenant_storage_authorize_deletion_v1(uuid,uuid)','api.tenant_storage_claim_deletions_v1(integer)',
@@ -42,6 +44,8 @@ DECLARE
   driver UUID := gen_random_uuid();
   first_key TEXT := a || '/driver-applications/' || driver || '/first'; second_key TEXT := a || '/second';
   legacy TEXT := 'logos/' || gen_random_uuid() || '.png';
+  vacant TEXT := legacy || '-vacant';
+  legacy_id UUID := gen_random_uuid(); incoming_id UUID := gen_random_uuid();
   oversized TEXT := c || '/' || repeat('a',3207);
   obj UUID := gen_random_uuid(); src UUID := gen_random_uuid();
   other UUID := gen_random_uuid(); doc UUID := gen_random_uuid(); ticket UUID := gen_random_uuid();
@@ -137,7 +141,23 @@ BEGIN
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a stripped header fails closed');
   UPDATE deletion_probe SET name = second_key;
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','unqueued tenant paths require a permit too');
-  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id) VALUES (bucket,legacy,a);
+  -- Neither legacy endpoint has a tenant prefix, owner or ledger entry.
+  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id)
+    VALUES (bucket,legacy,c),(bucket,vacant,c);
+  INSERT INTO storage.objects(id,bucket_id,name) VALUES
+    (legacy_id,bucket,legacy),(incoming_id,'fieldops-evidence',vacant);
+  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id)
+    VALUES (bucket,legacy,a),(bucket,vacant,a);
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE id=%L',legacy || '-escaped',legacy_id),
+    '42501','storage_path_reserved_for_erasure','one pending tenant prevents leaving a shared quarantine');
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET bucket_id=%L WHERE id=%L',bucket,incoming_id),
+    '42501','storage_path_reserved_for_erasure','a bucket-only move cannot enter a quarantined destination');
+  RETURN NEXT ok(EXISTS (SELECT FROM storage.objects WHERE id=legacy_id AND bucket_id=bucket AND name=legacy)
+    AND EXISTS (SELECT FROM storage.objects WHERE id=incoming_id AND bucket_id='fieldops-evidence' AND name=vacant),
+    'both rejected moves preserve the original object identities and locations');
+  UPDATE storage.objects SET name=legacy WHERE id=incoming_id;
+  RETURN NEXT ok(EXISTS (SELECT FROM storage.objects WHERE id=incoming_id AND bucket_id='fieldops-evidence' AND name=legacy),
+    'the same names in an unrelated bucket remain movable');
   UPDATE deletion_probe SET name = legacy;
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','quarantine alone protects a legacy name');
   UPDATE deletion_probe SET id = gen_random_uuid(), name = b || '/ordinary';
