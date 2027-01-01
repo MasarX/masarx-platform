@@ -391,19 +391,21 @@ CREATE FUNCTION public.tenant_storage_guard_delete_v1()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
   v_token TEXT := NULLIF(current_setting('request.headers',TRUE),'')::jsonb->>'x-tenant-storage-lease';
-  v_id UUID;
+  v_id UUID; v_orgs UUID[];
   d public.tenant_storage_deletion_ledger_v1;
 BEGIN
   SELECT id INTO v_id FROM public.tenant_storage_deletion_ledger_v1
     WHERE (bucket_id,object_name) = (OLD.bucket_id,OLD.name);
   IF v_id IS NULL AND v_token IS NULL THEN
-    -- Ordinary Storage traffic outside requested erasures is unchanged.
-    IF NOT EXISTS (SELECT FROM public.tenant_storage_requests_v1 r
-        WHERE r.organization_id = public.storage_path_tenant_v1(OLD.bucket_id,OLD.name)
-          OR r.organization_id = (SELECT o.organization_id FROM public.storage_object_ownership_v1 o
-              WHERE (o.bucket_id,o.object_name) = (OLD.bucket_id,OLD.name))) THEN
-      RETURN OLD;
-    END IF;
+    -- Wait for a racing first enqueue before checking the request table.
+    v_orgs := ARRAY(SELECT public.storage_path_tenant_v1(OLD.bucket_id,OLD.name)
+      UNION ALL SELECT organization_id FROM public.storage_object_ownership_v1
+        WHERE (bucket_id,object_name) = (OLD.bucket_id,OLD.name)
+      UNION ALL SELECT organization_id FROM public.storage_object_ambiguity_v1
+        WHERE bucket_hash = extensions.digest(OLD.bucket_id,'sha256') AND name_hash = extensions.digest(OLD.name,'sha256')
+          AND (bucket_id,object_name) = (OLD.bucket_id,OLD.name));
+    PERFORM FROM public.organization_lifecycle WHERE organization_id = ANY(v_orgs) ORDER BY organization_id FOR SHARE;
+    IF NOT EXISTS (SELECT FROM public.tenant_storage_requests_v1 WHERE organization_id = ANY(v_orgs)) THEN RETURN OLD; END IF;
   ELSIF v_id IS NOT NULL AND current_setting('request.jwt.claim.role',TRUE) = 'service_role'
       AND current_setting('request.method',TRUE) = 'DELETE'
       AND v_token ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN
