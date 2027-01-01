@@ -39,6 +39,7 @@ describe('tenant admin lifecycle edge functions', () => {
   const ORG = '11111111-1111-4111-8111-111111111111';
   const ACTOR = '22222222-2222-4222-8222-222222222222';
   const INVITEE = '33333333-3333-4333-8333-333333333333';
+  const CREATED_VERSION = '2026-12-01T00:00:00.123456Z';
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   function loadFunction(entry, { rpc = {}, auth = {}, env = {} } = {}) {
     const functionsRoot = path.join(__dirname, '../../../supabase/functions');
@@ -50,13 +51,13 @@ describe('tenant admin lifecycle edge functions', () => {
     const admin = Object.fromEntries(['inviteUserByEmail', 'createUser', 'updateUserById', 'listUsers', 'deleteUser'].map(name => [name,
       jest.fn(async (...args) => {
         calls.push(name);
-        return auth[name] ? auth[name](...args) : { data: { user: { id: INVITEE } }, error: null };
+        return auth[name] ? auth[name](...args) : { data: { user: { id: INVITEE, updated_at: CREATED_VERSION } }, error: null };
       })]));
     const answers = {
       tenant_user_invite_assert_operator_v1: { data: { organization_id: ORG, organization_name: 'Tenant', actor_user_id: ACTOR } },
       tenant_user_invite_reserve_v1: { data: { ok: true, status: 'reserved', reservation_id: 'seat' } },
       tenant_user_invite_seat_finalize_v1: { data: { ok: true, status: 'finalized' } },
-      tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
+      tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', cleanup_complete: true } },
       tenant_user_invite_resend_assert_v1: { data: { ok: true } },
       tenant_user_invite_apply_v1: args => args.p_args.preflight_only
         ? { data: { ok: true, existing_user_id: null } }
@@ -70,7 +71,7 @@ describe('tenant admin lifecycle edge functions', () => {
         calls.push(name);
         rpcs.push({ name, args, as: key === environment.EDGE_SUPABASE_SECRET_KEY ? 'service' : 'user' });
         const answer = answers[name];
-        return { data: null, error: null, ...(typeof answer === 'function' ? answer(args) : answer) };
+        return { data: null, error: null, ...(typeof answer === 'function' ? await answer(args) : answer) };
       },
     });
     let handler;
@@ -174,11 +175,51 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(fn.rpcs.at(-1)).toMatchObject({ name: 'tenant_user_invite_rollback_v1', as: 'service',
       args: { p_args: { actor_user_id: ACTOR, organization_id: ORG, auth_user_id: INVITEE,
         reservation_id: 'seat', release_code: 'apply_failure' } } });
-    expect(fn.admin.deleteUser).toHaveBeenCalledTimes(remove ? 1 : 0);
-    if (remove) {
-      expect(fn.admin.deleteUser).toHaveBeenCalledWith(INVITEE);
-      expect(fn.calls.indexOf('tenant_user_invite_rollback_v1')).toBeLessThan(fn.calls.indexOf('deleteUser'));
-    }
+    expect(fn.admin.deleteUser).not.toHaveBeenCalled();
+    expect(fn.rpcs.at(-1).args.p_args.created_auth_version).toBe(remove ? CREATED_VERSION : null);
+    if (remove) expect(fn.admin.createUser).toHaveBeenCalledWith(expect.objectContaining({
+      app_metadata: { invite_reservation_id: 'seat' },
+    }));
+  });
+
+  test('a lost Auth creation response releases only the seat', async () => {
+    const fn = loadFunction('tenant-user-invite', {
+      auth: { createUser: () => { throw new Error('response lost'); } },
+    });
+    expect((await fn.send({ ...invitation, send_invite_email: false })).status).toBe(400);
+    expect(fn.rpcs.at(-1)).toMatchObject({ name: 'tenant_user_invite_rollback_v1', args: { p_args: {
+      release_code: 'auth_failure', auth_user_id: null, created_auth_version: null,
+    } } });
+    expect(fn.admin.deleteUser).not.toHaveBeenCalled();
+  });
+
+  test('a retry finalized while the rollback reply was delayed keeps its login', async () => {
+    let released = false;
+    let login = INVITEE;
+    const request = { ...invitation, send_invite_email: false, idempotency_key: 'retry' };
+    const fn = loadFunction('tenant-user-invite', {
+      rpc: {
+        tenant_user_invite_reserve_v1: () => ({ data: { ok: true, reservation_id: released ? 'retry-seat' : 'seat' } }),
+        tenant_user_invite_apply_v1: ({ p_args: args }) => args.preflight_only || released
+          ? { data: { ok: true, user_id: args.auth_user_id } } : { error: { code: '23505' } },
+        tenant_user_invite_rollback_v1: async () => {
+          released = true;
+          const retried = await fn.send(request);
+          expect(retried.body.result.user_id).toBe(INVITEE);
+          return { data: { ok: true, status: 'released', cleanup_complete: true, ownership_attested: true } };
+        },
+      },
+      auth: {
+        createUser: () => released ? { error: { message: 'already registered' } }
+          : { data: { user: { id: INVITEE, updated_at: CREATED_VERSION } } },
+        listUsers: () => ({ data: { users: [{ id: login, email: invitation.email }] } }),
+        deleteUser: () => { login = null; return { error: null }; },
+      },
+    });
+    expect((await fn.send(request)).status).toBe(400);
+    expect(fn.calls).toContain('tenant_user_invite_seat_finalize_v1');
+    expect(login).toBe(INVITEE);
+    expect(fn.admin.deleteUser).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -218,6 +259,8 @@ describe('tenant admin lifecycle edge functions', () => {
     for (const rollback of [
       { error: { code: '57014', message: 'synthetic rollback outage' } },
       { data: { ok: true, status: 'released' } },
+      { data: { ok: true, status: 'released', ownership_attested: true } },
+      () => { throw new Error('rollback reply lost'); },
       { data: { ok: false, status: 'finalized' } },
       { data: { ok: false, code: 'rollback_ownership_conflict', ownership_attested: false } },
     ]) {

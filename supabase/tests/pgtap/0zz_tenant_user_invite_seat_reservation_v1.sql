@@ -10,6 +10,8 @@ $$;
 INSERT INTO public.organizations(id, name, slug) VALUES (pg_temp.uid(1),'Invite Seat Org','invite-seat-org');
 INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type)
 VALUES (pg_temp.uid(2),pg_temp.uid(1),'invite-seat-actor@example.test','Invite Seat Actor','ops_admin','active','tenant');
+INSERT INTO auth.users(id,email) VALUES (pg_temp.uid(5),'first@example.test'),
+  (pg_temp.uid(7),'rollback@example.test'),(pg_temp.uid(8),'after-rollback@example.test');
 INSERT INTO public.rbac_roles(organization_id,key,name) VALUES (pg_temp.uid(1),'seat-reader','Seat reader');
 SELECT public.upsert_settings_value_v1('access_control_policy','tenant',pg_temp.uid(1),
   jsonb_set(jsonb_set(policy,'{denies}','[]'),'{roles}',(SELECT jsonb_agg(CASE
@@ -125,6 +127,7 @@ SELECT is((SELECT count(*) FROM public.users WHERE id = pg_temp.uid(7)),0::bigin
 SELECT is((SELECT count(*) FROM public.rbac_user_role_assignments WHERE id = (answer->>'rbac_user_role_assignment_id')::uuid),
   0::bigint,'owned assignment removed') FROM applied;
 SELECT is(api.tenant_user_invite_rollback_v1(args)->>'idempotent','true','rollback retry is safe') FROM rollback_args;
+SELECT ok(EXISTS (SELECT FROM auth.users WHERE id = pg_temp.uid(7)),'emailed Auth survives compensation');
 SELECT is(pg_temp.reserve('after-rollback')->>'ok','true','released seat is available again');
 SELECT is(pg_temp.reserve('first')->>'status','finalized','another membership survives compensation');
 SELECT is(api.tenant_user_invite_reserve_v1(pg_temp.args('driver') || '{"user_type":"driver","entitlement_key":"users.active"}')->>'ok',
@@ -137,6 +140,38 @@ UPDATE public.tenant_user_invite_seat_reservations SET expires_at = now() - inte
   WHERE organization_id = pg_temp.uid(1) AND idempotency_key = 'after-rollback';
 SELECT is(pg_temp.reserve('after-rollback')#>>'{result,result,user_id}',pg_temp.uid(8)::text,
   'a lost worker after apply recovers the committed response without a new hold');
+
+-- Expired owner loses deletion rights even when another key reuses the same Auth identity.
+SELECT pg_temp.cap(5);
+INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type)
+VALUES (pg_temp.uid(9),pg_temp.uid(1),'seat-platform@example.test','Platform','super_admin','active','platform');
+CREATE TEMP TABLE owner_args AS SELECT pg_temp.args('reuse') || jsonb_build_object('idempotency_key','old',
+  'actor_user_id',pg_temp.uid(9),'send_invite_email',false) AS args;
+SELECT is(api.tenant_user_invite_reserve_v1(args)->>'status','reserved','platform holds a no-email seat') FROM owner_args;
+UPDATE owner_args SET args = args || pg_temp.seat('old') || jsonb_build_object(
+  'auth_user_id',pg_temp.uid(10),'created_auth_version',now(),'release_code','apply_failure');
+INSERT INTO auth.users(id,email,updated_at,raw_app_meta_data)
+VALUES (pg_temp.uid(10),'reuse@example.test',now(),'{}');
+SELECT is(api.tenant_user_invite_rollback_v1(args)->>'code','rollback_ownership_conflict',
+  'matching email and ID do not confer ownership of an existing login') FROM owner_args;
+UPDATE auth.users SET raw_app_meta_data = jsonb_build_object('invite_reservation_id',pg_temp.seat('old')->>'reservation_id'),
+  updated_at = now() + interval '1 second' WHERE id = pg_temp.uid(10);
+SELECT is(api.tenant_user_invite_rollback_v1(args)->>'code','rollback_ownership_conflict',
+  'a changed login is preserved') FROM owner_args;
+UPDATE auth.users SET updated_at = now() WHERE id = pg_temp.uid(10);
+SELECT is(pg_temp.reserve('reuse')->>'ok','false','a different key cannot take over a live hold');
+UPDATE public.tenant_user_invite_seat_reservations SET expires_at = now() - interval '1 second'
+  WHERE id = (pg_temp.seat('old')->>'reservation_id')::uuid;
+SELECT is(pg_temp.reserve('reuse')->>'idempotent','false','another key can take the expired seat');
+SELECT is(api.tenant_user_invite_rollback_v1(args)->>'code','rollback_ownership_conflict',
+  'late cleanup cannot delete the login during reuse') FROM owner_args;
+CREATE TEMP TABLE reused AS SELECT pg_temp.apply_member('reuse',10) AS answer;
+SELECT is(api.tenant_user_invite_seat_finalize_v1(pg_temp.seat('reuse') || jsonb_build_object('auth_user_id',pg_temp.uid(10),
+  'result',jsonb_build_object('ok',true,'invite_email_sent',true,'result',answer)))->>'status','finalized',
+  'the competing request finalizes') FROM reused;
+SELECT is(api.tenant_user_invite_rollback_v1(args)->>'ok','false','late rollback replay remains denied') FROM owner_args;
+SELECT ok(EXISTS (SELECT FROM auth.users a JOIN public.users u USING(id) WHERE a.id = pg_temp.uid(10)),
+  'finalized membership still has its login');
 
 SELECT ok(NOT has_table_privilege(role_name,'public.tenant_user_invite_seat_reservations','SELECT,INSERT,UPDATE,DELETE'),
   role_name || ' cannot touch private seats') FROM unnest(ARRAY['anon','authenticated','service_role']) role_name;

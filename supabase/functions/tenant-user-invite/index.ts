@@ -85,7 +85,7 @@ const findAuthUserIdByEmail = async (
 type AuthUserResult = {
   authUserId: string;
   inviteEmailSent: boolean;
-  ownedByRequest: boolean;
+  createdAuthVersion?: string;
 };
 
 const createUserClient = (token: string) => {
@@ -155,6 +155,7 @@ const ensureAuthUser = async (
     roleKey: string;
     inviteRedirectTo: string | null;
     sendInviteEmail: boolean;
+    reservationId: string;
   },
 ): Promise<AuthUserResult> => {
   const metadata = {
@@ -174,7 +175,7 @@ const ensureAuthUser = async (
       },
     );
     if (!error && data?.user?.id) {
-      return { authUserId: asString(data.user.id), inviteEmailSent: true, ownedByRequest: false };
+      return { authUserId: asString(data.user.id), inviteEmailSent: true };
     }
     throw new Error("invite_user_failed");
   }
@@ -182,18 +183,19 @@ const ensureAuthUser = async (
   const { data: created, error: createError } = await serviceClient.auth.admin.createUser({
     email: params.email,
     email_confirm: true,
+    ...(params.reservationId ? { app_metadata: { invite_reservation_id: params.reservationId } } : {}),
     user_metadata: metadata,
   });
 
   if (!createError && created?.user?.id) {
-    return { authUserId: asString(created.user.id), inviteEmailSent: false, ownedByRequest: true };
+    return { authUserId: asString(created.user.id), inviteEmailSent: false, createdAuthVersion: asString(created.user.updated_at) };
   }
 
   if (createError && isUserAlreadyRegisteredError(createError.message || "")) {
     const existing = await findAuthUserIdByEmail(serviceClient, params.email);
     if (existing) {
       await replaceUnprovenPassword(serviceClient, existing);
-      return { authUserId: existing, inviteEmailSent: false, ownedByRequest: false };
+      return { authUserId: existing, inviteEmailSent: false };
     }
   }
 
@@ -229,24 +231,7 @@ const resendHostedInviteEmail = async (
   );
   if (error) throw new Error("invite_user_resend_failed");
 
-  return {
-    authUserId: asString(data?.user?.id) || params.existingUserId,
-    inviteEmailSent: true,
-    ownedByRequest: false,
-  };
-};
-
-const deleteOwnedAuthUser = async (
-  serviceClient: ReturnType<typeof createClient>,
-  authUser: AuthUserResult | undefined,
-): Promise<boolean> => {
-  if (!authUser?.ownedByRequest || authUser.inviteEmailSent || !authUser.authUserId) return true;
-  try {
-    const { error } = await serviceClient.auth.admin.deleteUser(authUser.authUserId);
-    return !error;
-  } catch {
-    return false;
-  }
+  return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
 };
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
@@ -418,14 +403,15 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
           p_args: {
             reservation_id: reservationId, organization_id: resolvedOrgId, actor_user_id: actorUserId,
             email, auth_user_id: authUser?.authUserId || null, release_code: reason,
+            created_auth_version: authUser?.createdAuthVersion ?? null,
           },
         });
-        released = !error && data?.ok === true && data.status === "released" && data.ownership_attested === true;
+        released = !error && data?.ok === true && data.status === "released" && data.cleanup_complete === true;
       } catch {
         released = false;
       }
-      // A lost reply may mean the database committed. Preserve Auth unless rollback is proven.
-      if (!released || !await deleteOwnedAuthUser(serviceClient, authUser)) {
+      // The database compensates atomically. A delayed reply must never trigger another deletion.
+      if (!released) {
         return json(500, { ok: false, error: { code: "tenant_user_invite_rollback_failed" } });
       }
     }
@@ -490,7 +476,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         return await refuse("auth_failure");
       }
     } else {
-      authUser = { authUserId: existingUserId, inviteEmailSent: false, ownedByRequest: false };
+      authUser = { authUserId: existingUserId, inviteEmailSent: false };
     }
   } else {
     try {
@@ -501,6 +487,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         roleKey,
         inviteRedirectTo: effectiveInviteRedirectTo || null,
         sendInviteEmail,
+        reservationId,
       });
     } catch {
       return await refuse("auth_failure");

@@ -27,6 +27,7 @@ CREATE TABLE public.tenant_user_invite_seat_reservations (
 CREATE INDEX tenant_user_invite_seats_active_idx
   ON public.tenant_user_invite_seat_reservations (organization_id, entitlement_key, expires_at)
   WHERE result IS NULL AND release_code IS NULL;
+CREATE INDEX tenant_user_invite_seats_email_idx ON public.tenant_user_invite_seat_reservations(email);
 CREATE INDEX tenant_user_invite_seats_actor_idx ON public.tenant_user_invite_seat_reservations(actor_user_id);
 CREATE INDEX tenant_user_invite_seats_key_idx ON public.tenant_user_invite_seat_reservations(entitlement_key);
 ALTER TABLE public.tenant_user_invite_seat_reservations ENABLE ROW LEVEL SECURITY;
@@ -85,13 +86,16 @@ DECLARE
   v_type text := lower(NULLIF(btrim(p_args->>'user_type'), ''));
   v_entitlement text;
   v_operation text;
+  v_busy_org uuid;
   v_check jsonb;
   v_row public.tenant_user_invite_seat_reservations%ROWTYPE;
   v_guard jsonb;
   v_id uuid;
 BEGIN
   IF NOT public.request_role_is_service_v1() THEN RAISE insufficient_privilege; END IF;
-  IF v_key IS NULL THEN RETURN public.tenant_user_invite_send_guard_v1(p_args); END IF;
+  -- Auth is shared across organizations and keys. Serialize retries with apply and rollback,
+  -- including retries arriving after the seat expires but before the transaction commits.
+  PERFORM pg_advisory_xact_lock(hashtextextended('tenant_user_invite_apply:' || v_email, 0));
   PERFORM pg_advisory_xact_lock(hashtextextended('tenant_user_invite_reserve:' || v_org, 0));
   -- A worker may stop after the apply commit. Once its lease ends, recover the
   -- database receipt without sending a second invitation or blocking this address forever.
@@ -116,12 +120,13 @@ BEGIN
   END IF;
   v_guard := public.tenant_user_invite_send_guard_v1(p_args);
   IF v_guard->>'ok' IS DISTINCT FROM 'true' THEN RETURN v_guard; END IF;
-  IF EXISTS (SELECT FROM public.tenant_user_invite_seat_reservations
-      WHERE organization_id = v_org AND email = v_email AND result IS NULL AND release_code IS NULL
-        AND (expires_at > clock_timestamp() OR auth_user_id IS NOT NULL)) THEN
-    RETURN jsonb_build_object('ok',false,'code','invite_in_progress');
+  SELECT organization_id INTO v_busy_org FROM public.tenant_user_invite_seat_reservations
+    WHERE email = v_email AND result IS NULL AND release_code IS NULL
+      AND (expires_at > clock_timestamp() OR auth_user_id IS NOT NULL) LIMIT 1;
+  IF FOUND THEN
+    RETURN jsonb_build_object('ok',false,'code',CASE WHEN v_busy_org = v_org THEN 'invite_in_progress' ELSE 'invite_unavailable' END);
   END IF;
-  IF COALESCE(p_args->>'access_scope_type','tenant') <> 'tenant' OR EXISTS (
+  IF v_key IS NULL OR COALESCE(p_args->>'access_scope_type','tenant') <> 'tenant' OR EXISTS (
     SELECT FROM public.users WHERE organization_id = v_org AND lower(email) = v_email
   ) THEN RETURN v_guard; END IF;
 
@@ -165,6 +170,18 @@ DECLARE
   v_result jsonb;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('tenant_user_invite_apply:' || lower(btrim(p_args->>'email')), 0));
+  -- A worker can have read a login before another transaction compensated it.
+  -- Revalidate the actual identity under lock, including legacy callers for a reserved address.
+  IF v_user IS NOT NULL AND NOT COALESCE((p_args->>'preflight_only')::boolean,false)
+     AND (p_args->>'reservation_id' IS NOT NULL OR EXISTS (SELECT FROM public.tenant_user_invite_seat_reservations
+       WHERE email = lower(btrim(p_args->>'email')))) THEN
+    PERFORM FROM auth.users WHERE id = v_user AND lower(email) = lower(btrim(p_args->>'email')) FOR UPDATE;
+    IF NOT FOUND OR EXISTS (SELECT FROM public.tenant_user_invite_seat_reservations
+        WHERE email = lower(btrim(p_args->>'email')) AND auth_user_id = v_user
+          AND result IS NULL AND release_code IS NULL) THEN
+      RAISE EXCEPTION 'tenant_user_invite:identity_unavailable' USING ERRCODE = '42501';
+    END IF;
+  END IF;
   IF p_args->>'reservation_id' IS NULL THEN RETURN public.tenant_user_invite_apply_base_v1(p_args); END IF;
   SELECT * INTO r FROM public.tenant_user_invite_seat_reservations WHERE id = (p_args->>'reservation_id')::uuid FOR UPDATE;
   IF NOT FOUND OR NOT public.request_role_is_service_v1() OR r.result IS NOT NULL OR r.release_code IS NOT NULL
@@ -215,6 +232,8 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_te
 DECLARE
   r public.tenant_user_invite_seat_reservations%ROWTYPE;
   v_user uuid := NULLIF(p_args->>'auth_user_id','')::uuid;
+  v_auth record;
+  v_cleanup boolean := p_args->>'created_auth_version' IS NOT NULL;
   v_code text := COALESCE(NULLIF(p_args->>'release_code',''),'invite_failed');
 BEGIN
   IF NOT public.request_role_is_service_v1() THEN RAISE insufficient_privilege; END IF;
@@ -227,8 +246,16 @@ BEGIN
   END IF;
   IF r.result IS NOT NULL THEN RETURN jsonb_build_object('ok',false,'status','finalized'); END IF;
   IF r.release_code IS NULL THEN
-    IF EXISTS (SELECT FROM auth.users WHERE id = v_user AND
-        (lower(email) IS DISTINCT FROM r.email OR last_sign_in_at IS NOT NULL)) THEN
+    SELECT id,email,last_sign_in_at,raw_app_meta_data,updated_at,invited_at,recovery_sent_at
+      INTO v_auth FROM auth.users WHERE id = v_user FOR UPDATE;
+    IF (FOUND AND (lower(v_auth.email) IS DISTINCT FROM r.email OR v_auth.last_sign_in_at IS NOT NULL))
+       OR (v_cleanup AND (v_auth.id IS NULL OR r.expires_at <= clock_timestamp()
+         OR r.intent->'send_invite_email' IS DISTINCT FROM 'false'::jsonb
+         OR (r.applied_result IS NOT NULL AND r.applied_result->'invite_email_sent' IS DISTINCT FROM 'false'::jsonb)
+         OR v_auth.raw_app_meta_data->>'invite_reservation_id' IS DISTINCT FROM r.id::text
+         OR v_auth.updated_at IS NULL OR v_auth.updated_at IS DISTINCT FROM NULLIF(p_args->>'created_auth_version','')::timestamptz
+         OR v_auth.invited_at IS NOT NULL OR v_auth.recovery_sent_at IS NOT NULL
+         OR (r.auth_user_id IS NULL AND EXISTS (SELECT FROM public.users WHERE id = v_user)))) THEN
       RETURN jsonb_build_object('ok',false,'code','rollback_ownership_conflict');
     END IF;
     IF r.auth_user_id IS NOT NULL THEN
@@ -243,10 +270,17 @@ BEGIN
       DELETE FROM public.users WHERE id = v_user;
       IF NOT FOUND THEN RAISE EXCEPTION 'tenant_user_invite:user_changed'; END IF;
     END IF;
-    UPDATE public.tenant_user_invite_seat_reservations SET release_code = v_code, applied_result = NULL WHERE id = r.id;
+    -- Only a fresh no-email creation carries the service-written marker and matching version.
+    -- Any delete failure rolls back the whole transaction. Replays never authorize an external delete.
+    IF v_cleanup THEN
+      DELETE FROM auth.users WHERE id = v_user;
+      IF NOT FOUND THEN RAISE EXCEPTION 'tenant_user_invite:identity_changed'; END IF;
+    END IF;
+    UPDATE public.tenant_user_invite_seat_reservations SET release_code = v_code, applied_result = NULL,
+      auth_user_id = COALESCE(r.auth_user_id,v_user) WHERE id = r.id;
   END IF;
   RETURN jsonb_build_object('ok',true,'status','released','release_code',COALESCE(r.release_code,v_code),
-    'idempotent',r.release_code IS NOT NULL,'ownership_attested',NOT EXISTS (SELECT FROM public.users WHERE id = v_user));
+    'idempotent',r.release_code IS NOT NULL,'cleanup_complete',true);
 END $$;
 
 CREATE FUNCTION public.tenant_user_invite_seat_release_v1(p_args jsonb)
@@ -258,7 +292,7 @@ BEGIN
   IF NOT FOUND THEN RETURN jsonb_build_object('ok',false,'code','reservation_not_found'); END IF;
   IF r.result IS NOT NULL THEN RETURN jsonb_build_object('ok',false,'status','finalized'); END IF;
   IF r.auth_user_id IS NOT NULL THEN RETURN jsonb_build_object('ok',false,'code','rollback_required'); END IF;
-  RETURN public.tenant_user_invite_rollback_v1((p_args - 'auth_user_id') || jsonb_build_object(
+  RETURN public.tenant_user_invite_rollback_v1((p_args - 'auth_user_id' - 'created_auth_version') || jsonb_build_object(
     'actor_user_id',r.actor_user_id,'organization_id',r.organization_id,'email',r.email));
 END $$;
 
