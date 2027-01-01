@@ -14,6 +14,8 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('effective_settings_can_read_v1',
+   'Checks the caller role, active organization and hierarchy scope of an active settings target (20261230111616_acc03_effective_settings_resolver_v1.sql).'),
   ('assert_feature_flags_write_v1',
    'Raises unless the caller is platform staff with feature_flags.write (20261225114700_feature_flag_rollout_v1.sql).'),
   ('assert_capability_v1',

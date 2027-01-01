@@ -162,6 +162,24 @@ AS $function$
     JOIN public.hierarchy_nodes n ON n.id = s.node_id;
 $function$;
 
+-- Scope alone can include the platform root or a second membership. Only
+-- resolve a tenant's ancestors after checking the target in the active tenant.
+CREATE OR REPLACE FUNCTION public.effective_settings_can_read_v1(p_target_node_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path TO public, pg_temp
+AS $function$
+  SELECT auth.role() IN ('authenticated', 'service_role')
+     AND auth.uid() IS NOT NULL
+     AND public.current_user_org_id() IS NOT NULL
+     AND public.is_in_scope_v1(p_target_node_id)
+     AND EXISTS (
+       SELECT 1 FROM public.hierarchy_nodes n
+        WHERE n.id = p_target_node_id AND n.is_active
+          AND (n.organization_id = public.current_user_org_id() OR public.is_platform_user())
+     );
+$function$;
+
 CREATE OR REPLACE FUNCTION public.resolve_effective_settings_v1(
   p_category TEXT,
   p_target_node_id UUID
@@ -189,15 +207,14 @@ AS $function$
 DECLARE
   v_lineage JSONB;
   v_lock_depth INTEGER;
-  v_target_node_id UUID := p_target_node_id;
   v_winner RECORD;
-  v_is_service BOOLEAN := COALESCE(auth.role(), '') = 'service_role';
+  v_is_service BOOLEAN := COALESCE(auth.role(), '') = 'service_role' AND auth.uid() IS NULL;
 BEGIN
   IF NULLIF(btrim(p_category), '') IS NULL OR p_target_node_id IS NULL THEN
     RAISE EXCEPTION 'resolve_effective_settings_v1 requires category and target node'
       USING ERRCODE = '22023';
   END IF;
-  IF NOT v_is_service AND NOT public.is_in_scope_v1(p_target_node_id) THEN
+  IF NOT v_is_service AND public.effective_settings_can_read_v1(p_target_node_id) IS NOT TRUE THEN
     RAISE EXCEPTION 'effective settings target is outside the caller scope' USING ERRCODE = '42501';
   END IF;
 
@@ -302,9 +319,9 @@ SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_node public.hierarchy_nodes;
   v_org_id UUID;
   v_version INTEGER;
+  v_effective_from TIMESTAMPTZ;
   v_version_id UUID := gen_random_uuid();
   v_settings_id UUID;
   v_auth_role TEXT := COALESCE(auth.role(), '');
@@ -316,29 +333,37 @@ BEGIN
   IF NULLIF(btrim(p_category), '') IS NULL OR p_target_node_id IS NULL OR p_value IS NULL THEN
     RAISE EXCEPTION 'upsert_effective_setting_v1 requires category, target node and value' USING ERRCODE = '22023';
   END IF;
-  IF p_schema_version < 1 THEN
+  IF p_schema_version IS NULL OR p_schema_version < 1 THEN
     RAISE EXCEPTION 'schema version must be positive' USING ERRCODE = '22023';
   END IF;
-  SELECT * INTO STRICT v_node FROM public.hierarchy_nodes
-   WHERE id = p_target_node_id AND is_active;
-  v_org_id := v_node.organization_id;
-  IF v_auth_role = 'service_role' AND v_actor IS NULL THEN
-    NULL;
-  ELSIF v_org_id IS NULL OR NOT public.organization_membership_can_manage_v1(v_org_id) THEN
+  SELECT organization_id INTO v_org_id FROM public.hierarchy_nodes
+   WHERE id = p_target_node_id AND is_active FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'effective settings require an active hierarchy node %', p_target_node_id
+      USING ERRCODE = '23514';
+  END IF;
+  IF v_actor IS NOT NULL AND (
+       v_org_id IS NULL
+       OR v_org_id IS DISTINCT FROM public.current_user_org_id()
+       OR public.organization_membership_can_manage_v1(v_org_id) IS NOT TRUE
+     ) THEN
     RAISE EXCEPTION 'effective settings write is outside the caller organization' USING ERRCODE = '42501';
   END IF;
 
   PERFORM pg_advisory_xact_lock(hashtextextended(p_category || ':' || p_target_node_id::text, 0));
-  SELECT COALESCE(max(version), 0) + 1 INTO v_version
-    FROM public.effective_settings_versions
+  SELECT COALESCE(max(history.version), 0) + 1 INTO v_version
+    FROM public.effective_settings_versions history
    WHERE category = p_category AND hierarchy_node_id = p_target_node_id;
-  UPDATE public.effective_settings_versions
-     SET effective_until = clock_timestamp()
-   WHERE category = p_category AND hierarchy_node_id = p_target_node_id AND effective_until IS NULL;
+  -- now() is fixed for the transaction. Use one boundary for consecutive writes.
+  UPDATE public.effective_settings_versions history
+     SET effective_until = GREATEST(clock_timestamp(), history.effective_from + interval '1 microsecond')
+   WHERE category = p_category AND hierarchy_node_id = p_target_node_id AND effective_until IS NULL
+   RETURNING history.effective_until INTO v_effective_from;
   INSERT INTO public.effective_settings_versions
-    (id, category, hierarchy_node_id, version, value, schema_version, is_locked, created_by_user_id)
+    (id, category, hierarchy_node_id, version, value, schema_version, is_locked, created_by_user_id, effective_from)
   VALUES
-    (v_version_id, p_category, p_target_node_id, v_version, p_value, p_schema_version, p_is_locked, v_actor);
+    (v_version_id, p_category, p_target_node_id, v_version, p_value, p_schema_version, p_is_locked, v_actor,
+     COALESCE(v_effective_from, clock_timestamp()));
 
   INSERT INTO public.effective_settings
     (category, hierarchy_node_id, settings_version_id, cached_value, version, schema_version, is_locked)
@@ -361,21 +386,24 @@ $function$;
 
 ALTER TABLE public.effective_settings_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.effective_settings ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.effective_settings_versions, public.effective_settings FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON TABLE public.effective_settings_versions, public.effective_settings TO authenticated, ui_rpc_executor;
+-- Policy roles follow the UI contract. Neither table is a registered executor resource.
+REVOKE ALL ON TABLE public.effective_settings_versions, public.effective_settings FROM PUBLIC, anon, authenticated, ui_rpc_executor;
+GRANT SELECT ON TABLE public.effective_settings_versions, public.effective_settings TO authenticated;
 GRANT ALL ON TABLE public.effective_settings_versions, public.effective_settings TO service_role;
 CREATE POLICY effective_settings_versions_service ON public.effective_settings_versions
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY effective_settings_versions_read ON public.effective_settings_versions
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_in_scope_v1(hierarchy_node_id));
+  FOR SELECT TO authenticated, ui_rpc_executor USING (public.effective_settings_can_read_v1(hierarchy_node_id));
 CREATE POLICY effective_settings_service ON public.effective_settings
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY effective_settings_read ON public.effective_settings
-  FOR SELECT TO authenticated, ui_rpc_executor USING (public.is_in_scope_v1(hierarchy_node_id));
+  FOR SELECT TO authenticated, ui_rpc_executor USING (public.effective_settings_can_read_v1(hierarchy_node_id));
 
-REVOKE ALL ON FUNCTION public.effective_settings_validate_v1(), public.effective_settings_projection_validate_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.resolve_effective_settings_lineage_v1(UUID), public.upsert_effective_setting_v1(TEXT, UUID, JSONB, INTEGER, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.resolve_effective_settings_v1(TEXT, UUID), public.resolve_effective_setting_v1(TEXT, UUID) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.effective_settings_validate_v1(), public.effective_settings_projection_validate_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.resolve_effective_settings_lineage_v1(UUID), public.upsert_effective_setting_v1(TEXT, UUID, JSONB, INTEGER, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.effective_settings_can_read_v1(UUID) FROM PUBLIC, anon, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.effective_settings_can_read_v1(UUID) TO authenticated;
+REVOKE ALL ON FUNCTION public.resolve_effective_settings_v1(TEXT, UUID), public.resolve_effective_setting_v1(TEXT, UUID) FROM PUBLIC, anon, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.resolve_effective_settings_v1(TEXT, UUID), public.resolve_effective_setting_v1(TEXT, UUID) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.resolve_effective_settings_lineage_v1(UUID), public.upsert_effective_setting_v1(TEXT, UUID, JSONB, INTEGER, BOOLEAN, TEXT) TO service_role;
 
@@ -392,5 +420,6 @@ SET created_at_required = EXCLUDED.created_at_required,
 
 SELECT * FROM public.apply_table_contracts('public');
 SELECT * FROM public.ensure_audit_triggers();
+SELECT public.refresh_api_contract_views_v1();
 
 COMMIT;
