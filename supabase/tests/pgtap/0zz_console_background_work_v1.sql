@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(157);
+SELECT plan(161);
 
 CREATE TEMP TABLE bw_id (key text PRIMARY KEY, id uuid NOT NULL DEFAULT gen_random_uuid()) ON COMMIT DROP;
 INSERT INTO bw_id (key) SELECT unnest(ARRAY['org', 'other_org', 'platform_org', 'client', 'other_client', 'far_client',
@@ -389,13 +389,30 @@ SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(pg_temp.i('org'), 6
   1, 'the renderer can claim the exhausted label');
 SELECT public.upsert_tenant_domain_event_policy(pg_temp.i('org'), jsonb_build_object('webhook_inbox.replay_requested',
   jsonb_build_object('workflow_template_id', current_setting('x.template'))));
-INSERT INTO bw_id(key) VALUES ('retryable_inbox');
+INSERT INTO bw_id(key) VALUES ('retryable_inbox'), ('ended_inbox');
 INSERT INTO public.webhook_inbox (id, webhook_source_id, provider_type, event_type, raw_payload, processing_status, correlation_id, organization_id)
-VALUES (pg_temp.i('retryable_inbox'), pg_temp.i('source'), 'shopify', 'order.created', '{}', 'failed', gen_random_uuid(), pg_temp.i('org'));
+SELECT id, pg_temp.i('source'), 'shopify', 'order.created', '{}', 'failed', gen_random_uuid(), pg_temp.i('org')
+FROM bw_id WHERE key IN ('retryable_inbox','ended_inbox');
+INSERT INTO bw_id(key,id) SELECT 'prior_run', public.start_workflow_run(current_setting('x.template')::uuid,
+  jsonb_build_object('organization_id', pg_temp.i('org'), 'resource_type','webhook_inbox','resource_id',pg_temp.i('ended_inbox')));
+UPDATE public.workflow_runs SET workflow_status = 'failed', failure_reason = 'x' WHERE id = pg_temp.i('prior_run');
+SELECT public.enqueue_ops_quarantine(pg_temp.i('org'), 'webhook_inbox', pg_temp.i('ended_inbox'), 'test');
+SELECT is(pg_temp.work_retry('webhook_inbox','ended_inbox'), 'request_work_ended', 'a new event cannot restart the same resource');
+SELECT is((SELECT w.processing_status || '/' || q.status FROM public.webhook_inbox w JOIN public.ops_quarantine q
+  ON q.resource_id = w.id WHERE w.id = pg_temp.i('ended_inbox')), 'failed/open', 'refusal preserves inbox and quarantine');
+SELECT ok(NOT EXISTS (SELECT FROM public.domain_events WHERE resource_id = pg_temp.i('ended_inbox'))
+  AND NOT EXISTS (SELECT FROM public.webhook_inbox_replays WHERE webhook_inbox_id = pg_temp.i('ended_inbox'))
+  AND NOT EXISTS (SELECT FROM public.system_work_action_log WHERE idempotency_key = digest('ended_inbox','sha256')),
+  'no request, replay audit or successful intent survives');
 SELECT is(pg_temp.work_retry('webhook_inbox', 'retryable_inbox'), 'retry_applied', 'mapped inbox uses replay');
 SELECT is((SELECT count(*)::int FROM public.domain_events WHERE resource_id = pg_temp.i('retryable_inbox')
   AND organization_id = pg_temp.i('org') AND status = 'pending' AND event_type = 'webhook_inbox.replay_requested'),
   1, 'replay creates exactly one claimable request');
+SET LOCAL app.force_worker = 'domain_events_worker';
+SELECT public.run_domain_events_worker();
+SELECT ok(EXISTS (SELECT FROM public.domain_events e JOIN public.workflow_runs r ON r.id = e.workflow_run_id
+  WHERE e.resource_id = pg_temp.i('retryable_inbox') AND e.status = 'processing' AND r.id <> pg_temp.i('prior_run')
+    AND r.context->>'domain_event_id' = e.id::text AND r.workflow_status = 'pending'), 'worker starts a fresh run for this replay');
 DELETE FROM public.domain_events WHERE id IN (pg_temp.i('evt_run'), pg_temp.i('evt_same'));
 
 SELECT ok(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND has_function_privilege('authenticated', p.oid, 'EXECUTE'),

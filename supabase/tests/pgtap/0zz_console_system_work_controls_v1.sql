@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(95);
+SELECT plan(98);
 SELECT has_table('public', 'system_work_queue_items', 'queue projection exists');
 SELECT has_table('public', 'system_work_action_log', 'append-only action ledger exists');
 SELECT has_function('public', 'ui_system_work_v1', ARRAY['jsonb'], 'redacted projection function exists');
@@ -147,6 +147,19 @@ UPDATE public.label_jobs SET status = 'pending', max_attempts = 4
 WHERE id = auth.uid() AND organization_id = (SELECT organization_a FROM system_work_collision_ids);
 SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 0,
   'a failed sibling in another organization blocks even a scoped batch claim') FROM system_work_collision_ids;
+UPDATE public.label_jobs SET status = 'pending', max_attempts = 4, scheduled_at = '-infinity' WHERE id = auth.uid();
+SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 0,
+  'two eligible siblings block scoped leasing') FROM system_work_collision_ids;
+INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, label_type, template_id, template_version,
+  template_snapshot, job_purpose, idempotency_key, scheduled_at)
+SELECT template, org, client, shipment, 'shipping', template, 1, '{}', 'primary', 'peer', 'epoch'
+FROM label_fixtures WHERE org = (SELECT organization_a FROM system_work_collision_ids);
+SELECT is((SELECT id FROM public.lease_label_jobs(NULL,60,1)), template, 'global batch skips collisions before LIMIT')
+FROM label_fixtures WHERE org = (SELECT organization_a FROM system_work_collision_ids);
+SELECT is((SELECT count(*)::int FROM public.label_jobs WHERE id = auth.uid() AND status = 'pending' AND attempts = 3),
+  2, 'neither eligible sibling was leased');
+UPDATE public.label_jobs SET status = 'failed', max_attempts = 3, scheduled_at = now()
+WHERE id = auth.uid() AND organization_id = (SELECT organization_b FROM system_work_collision_ids);
 UPDATE public.label_jobs SET id = gen_random_uuid()
 WHERE id = auth.uid() AND organization_id = (SELECT organization_a FROM system_work_collision_ids);
 SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 1,

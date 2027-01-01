@@ -4,15 +4,13 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE public.system_work_queue_items
-  ADD COLUMN source_kind TEXT NOT NULL CHECK (
-    source_kind IN ('domain_event', 'webhook_inbox', 'outbound_call', 'label_job', 'workflow_trigger_fire')
-  ),
+  ADD COLUMN source_kind TEXT NOT NULL CHECK (source_kind IN
+    ('domain_event', 'webhook_inbox', 'outbound_call', 'label_job', 'workflow_trigger_fire')),
   ADD COLUMN source_id UUID NOT NULL;
 CREATE UNIQUE INDEX system_work_queue_items_source_uidx
   ON public.system_work_queue_items (organization_id, source_kind, source_id);
 
--- The handle is a stable identifier, never an authorization token. Neither reads nor
--- completions need to maintain a second copy of queue state.
+-- A handle identifies live work. It never authorizes access or caches queue state.
 CREATE FUNCTION public.system_work_live_queue_v1(p_org uuid, p_kind text DEFAULT NULL, p_id uuid DEFAULT NULL)
 RETURNS TABLE (id uuid, organization_id uuid, queue_key text, worker_name text, status text,
   reason_code text, attempts integer, created_at timestamptz, updated_at timestamptz, source_kind text, source_id uuid)
@@ -71,15 +69,10 @@ LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $function$
 $function$;
 REVOKE ALL ON FUNCTION public.system_work_live_queue_v1(uuid,text,uuid) FROM PUBLIC, anon, authenticated, service_role;
 
--- Composition consumes IDs alone. Even a terminal or locked sibling outside the
--- requested tenant makes an ID ambiguous, so exclude it before filling the batch.
+-- Composition uses IDs alone, so even locked or terminal siblings disqualify a job before LIMIT.
 CREATE OR REPLACE FUNCTION public.lease_label_jobs(
-  p_organization_id UUID DEFAULT NULL,
-  p_lease_seconds INTEGER DEFAULT 300,
-  p_max_jobs INTEGER DEFAULT 10
-)
-RETURNS SETOF public.label_jobs LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO public, pg_temp AS $$
+  p_organization_id UUID DEFAULT NULL, p_lease_seconds INTEGER DEFAULT 300, p_max_jobs INTEGER DEFAULT 10
+) RETURNS SETOF public.label_jobs LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $$
 DECLARE
   v_lease_interval INTERVAL := make_interval(secs => GREATEST(COALESCE(p_lease_seconds, 300), 60));
   v_max_jobs INTEGER := LEAST(GREATEST(COALESCE(p_max_jobs, 10), 1), 100);
@@ -108,31 +101,24 @@ BEGIN
     FOR UPDATE OF lj SKIP LOCKED
   )
   UPDATE label_jobs lj
-  SET status = 'in_progress',
-      attempts = lj.attempts + 1,
-      last_attempt_at = now(),
-      lease_expires_at = now() + v_lease_interval
+  SET status = 'in_progress', attempts = lj.attempts + 1,
+      last_attempt_at = now(), lease_expires_at = now() + v_lease_interval
   FROM candidate
   WHERE lj.id = candidate.id AND lj.organization_id = candidate.organization_id
   RETURNING lj.*;
 END;
 $$;
 
--- Keep all delivery-family locks, current settings, authorization and manual retry
--- budgets in the existing per-type RPCs. Unsupported sources never fall back to a status edit.
+-- Canonical RPCs own delivery locks, authorization, settings and manual retry budgets.
 CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
-  p_source_kind TEXT,
-  p_source_id UUID,
-  p_organization_id UUID,
-  p_action TEXT,
-  p_reason TEXT
-)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+  p_source_kind TEXT, p_source_id UUID, p_organization_id UUID, p_action TEXT, p_reason TEXT
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_status text;
   v_call_type text;
   v_result jsonb;
   v_quarantine_id uuid;
+  v_ended_run uuid;
   v_target uuid := p_source_id;
 BEGIN
   IF p_organization_id IS NULL OR p_source_id IS NULL OR p_source_kind IS NULL THEN
@@ -161,8 +147,7 @@ BEGIN
   ELSIF p_source_kind = 'webhook_inbox' THEN
     PERFORM 1 FROM public.webhook_inbox w JOIN public.webhook_sources s ON s.id = w.webhook_source_id
       WHERE w.id = p_source_id AND s.organization_id = p_organization_id FOR UPDATE OF w, s;
-  ELSE
-    RETURN '{"ok":false,"error":{"code":"unsupported_source"}}';
+  ELSE RETURN '{"ok":false,"error":{"code":"unsupported_source"}}';
   END IF;
   BEGIN
     SELECT status INTO STRICT v_status FROM public.system_work_live_queue_v1(p_organization_id, p_source_kind, p_source_id);
@@ -185,16 +170,13 @@ BEGIN
     END IF;
     RETURN '{"ok":true}';
   ELSIF p_action = 'retry' THEN
-    IF v_status NOT IN ('failed','dlq','quarantined') THEN
-      RETURN '{"ok":false,"error":{"code":"item_not_retryable"}}';
-    END IF;
+    IF v_status NOT IN ('failed','dlq','quarantined') THEN RETURN '{"ok":false,"error":{"code":"item_not_retryable"}}'; END IF;
     CASE
       WHEN p_source_kind = 'domain_event' THEN
         v_result := public.ui_retry_request_v1(jsonb_build_object('request_id', p_source_id));
       WHEN p_source_kind = 'label_job' THEN
         v_result := public.ui_requeue_label_job_v1(jsonb_build_object('label_job_id', p_source_id));
       WHEN p_source_kind = 'webhook_inbox' THEN
-        -- An inbox reset alone cannot be claimed. Only replay into a configured workflow.
         IF public.webhook_inbox_is_terminal_shipment_create_failure_v1(p_source_id) THEN
           RETURN '{"ok":false,"error":{"code":"terminal_failure"}}';
         END IF;
@@ -205,11 +187,12 @@ BEGIN
           RETURN '{"ok":false,"error":{"code":"unsupported_source"}}';
         END IF;
         v_result := public.webhook_inbox_replay_v1(jsonb_build_object('webhook_inbox_id', p_source_id));
-        IF v_result->>'replay_queued' IS DISTINCT FROM 'true' OR NOT EXISTS (
-          SELECT FROM public.domain_events WHERE organization_id = p_organization_id AND resource_id = p_source_id
-            AND event_type = 'webhook_inbox.replay_requested' AND status = 'pending'
-            AND correlation_id = (v_result->>'correlation_id')::uuid
-        ) THEN RAISE EXCEPTION 'Replay was not queued' USING ERRCODE = '22023'; END IF;
+        -- Dispatch deduplicates on the resource even when replay creates a fresh event.
+        SELECT public.domain_event_ended_run_v1(e) INTO STRICT v_ended_run FROM public.domain_events e
+        WHERE e.organization_id = p_organization_id AND e.resource_type = 'webhook_inbox' AND e.resource_id = p_source_id
+          AND e.event_type = 'webhook_inbox.replay_requested' AND e.status = 'pending'
+          AND e.correlation_id = (v_result->>'correlation_id')::uuid AND v_result->>'replay_queued' = 'true';
+        IF v_ended_run IS NOT NULL THEN RAISE SQLSTATE 'SW002' USING MESSAGE = 'request_work_ended'; END IF;
       WHEN v_call_type = 'client_webhook' THEN
         v_result := public.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id', p_source_id));
       WHEN v_call_type IN ('comms_sms','comms_whatsapp','comms_email','comms_voice') THEN
@@ -229,8 +212,7 @@ BEGIN
       END IF;
       RETURN v_result;
     END IF;
-  ELSE
-    RETURN '{"ok":false,"error":{"code":"item_not_actionable"}}';
+  ELSE RETURN '{"ok":false,"error":{"code":"item_not_actionable"}}';
   END IF;
   IF v_result->>'ok' = 'false' THEN RETURN v_result; END IF;
   RAISE EXCEPTION 'Canonical transition was not applied' USING ERRCODE = '22023';
@@ -238,18 +220,12 @@ END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
-  p_source_kind TEXT,
-  p_source_id UUID,
-  p_action TEXT,
-  p_reason TEXT
-)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE
-  v_organization_id UUID;
+  p_source_kind TEXT, p_source_id UUID, p_action TEXT, p_reason TEXT
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE v_organization_id UUID;
 BEGIN
   BEGIN
-    SELECT organization_id INTO STRICT v_organization_id
-    FROM public.system_work_live_queue_v1(NULL, p_source_kind, p_source_id);
+    SELECT organization_id INTO STRICT v_organization_id FROM public.system_work_live_queue_v1(NULL, p_source_kind, p_source_id);
   EXCEPTION
     WHEN no_data_found THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501';
     WHEN too_many_rows THEN RAISE EXCEPTION 'Canonical work item is ambiguous' USING ERRCODE = '42501';
@@ -301,9 +277,7 @@ BEGIN
   END IF;
 
   IF v_action IN ('pause_worker','resume_worker') THEN
-    IF NOT v_platform OR v_worker IS NULL THEN
-      RAISE EXCEPTION 'Only platform operators may control workers' USING ERRCODE = '42501';
-    END IF;
+    IF NOT v_platform OR v_worker IS NULL THEN RAISE EXCEPTION 'Only platform operators may control workers' USING ERRCODE = '42501'; END IF;
     IF NOT EXISTS (SELECT 1 FROM public.system_work_worker_state WHERE worker_name = v_worker)
        OR NOT EXISTS (SELECT 1 FROM public.cron_config WHERE worker_name = v_worker)
        OR NOT EXISTS (SELECT 1 FROM public.worker_registry WHERE worker_name = v_worker) THEN
@@ -390,6 +364,7 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'status', v_action || '_applied', 'action_id', v_action_id);
 EXCEPTION WHEN SQLSTATE 'SW001' THEN
   RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', v_result #>> '{error,code}'));
+WHEN SQLSTATE 'SW002' THEN RETURN '{"ok":false,"error":{"code":"request_work_ended"}}';
 END;
 $function$;
 

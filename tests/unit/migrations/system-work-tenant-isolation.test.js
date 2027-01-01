@@ -6,17 +6,13 @@ const migration = fs.readFileSync(
   'utf8',
 );
 
-function functionBody(name, signature = '') {
-  const start = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(${signature}`);
-  expect(start).toBeGreaterThanOrEqual(0);
-  const end = migration.indexOf('\n$function$;', start);
-  expect(end).toBeGreaterThan(start);
-  return migration.slice(start, end);
-}
+const sourceActions = migration.split('CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(');
+const scoped = sourceActions[1].split('$function$;')[0];
+const wrapper = sourceActions[2].split('$function$;')[0];
 
 describe('SystemWork tenant isolation', () => {
   test('binding locks retain the organization predicate', () => {
-    const action = functionBody('ui_system_work_action_v1', 'p_args jsonb');
+    const action = migration.split('FUNCTION public.ui_system_work_action_v1(p_args jsonb)')[1].split('$function$;')[0];
     expect(action).toMatch(
       /WHERE organization_id = v_org\s+AND\s+source_kind = v_source_kind\s+AND\s+source_id = v_source_id AND id = v_item_id FOR UPDATE;/,
     );
@@ -25,9 +21,13 @@ describe('SystemWork tenant isolation', () => {
   test('projection upserts and source bindings are organization-scoped', () => {
     expect(migration).toContain('ON CONFLICT (organization_id, source_kind, source_id) DO NOTHING');
     expect(migration).toContain('ON public.system_work_queue_items (organization_id, source_kind, source_id)');
-    expect(migration).toContain(
-      'CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(\n  p_source_kind TEXT,\n  p_source_id UUID,\n  p_organization_id UUID,',
-    );
+    expect(scoped).toContain('p_source_kind TEXT, p_source_id UUID, p_organization_id UUID,');
+  });
+
+  test('correlated replay checks the workflow key before resolving quarantine', () => {
+    const replay = scoped.split('v_result := public.webhook_inbox_replay_v1(')[1].split('WHEN v_call_type')[0];
+    expect(replay).toContain('public.domain_event_ended_run_v1(e)');
+    expect(replay).toContain("e.correlation_id = (v_result->>'correlation_id')::uuid");
   });
 
   test('renderer claims keep both parts of the job key', () => {
@@ -40,10 +40,7 @@ describe('SystemWork tenant isolation', () => {
   });
 
   test('source-only actions reject collisions instead of choosing a tenant', () => {
-    const wrapper = functionBody(
-      'system_work_apply_source_action_v1',
-      '\n  p_source_kind TEXT,\n  p_source_id UUID,\n  p_action TEXT,\n  p_reason TEXT',
-    );
+    expect(wrapper).toContain('p_source_kind TEXT, p_source_id UUID, p_action TEXT, p_reason TEXT');
     expect(wrapper).toContain('SELECT organization_id INTO STRICT');
     expect(wrapper).toContain('WHEN too_many_rows THEN');
     expect(wrapper).toMatch(/Canonical work item is ambiguous/);
