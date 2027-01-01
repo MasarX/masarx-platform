@@ -33,6 +33,8 @@ function backend(
     settings_resolution_id: decision,
     correlation_id: correlation,
     action: revoke ? 'revoked' : 'granted',
+    idempotent_no_op: false,
+    effective_from: '2000-01-01T00:00:00Z',
     ...mismatch.result,
   };
   const rows: Record<string, unknown> = {
@@ -50,6 +52,7 @@ function backend(
       id: assignment,
       role_key: 'finance',
       scope_node_id: scope,
+      effective_from: result.effective_from,
       revoked_at: revoke ? '2026-12-01T12:00:00Z' : null,
       ...mismatch.row,
     },
@@ -57,7 +60,6 @@ function backend(
     rbac_role_summary: { id: role, key: 'finance', is_active: true },
   };
   rpc.mockImplementation(async (method: string, args) => {
-    if (method === 'rbac_role_write_scope_v1') return { data: { organization_id: org, scope_node_id: node } };
     if (method === name) return { data: result };
     if (method === 'ui_get_resource_v1') return { data: rows[args.p_resource] };
     if (method === 'ui_list_user_security_actions_v1') {
@@ -71,6 +73,8 @@ function backend(
         decision_inputs: {
           ...byKey,
           role_id: role,
+          effective_from: result.effective_from,
+          idempotent_no_op: result.idempotent_no_op,
           scope_node_id: scope,
           reason: 'rotation',
           ...mismatch.audit,
@@ -99,7 +103,7 @@ describe('exact role writes through the live API adapter', () => {
       backend(name, scope);
       const result = await api[name](args as never);
       expect(result.rbac_user_role_assignment_id).toBe(assignment);
-      expect(rpc).toHaveBeenCalledWith(name, { p_args: args });
+      expect(rpc).toHaveBeenCalledWith(name, { p_args: args, ...(scope && { p_scope_node_id: scope }) });
       const byKey = name.includes('user_role');
       expect(rpc).toHaveBeenCalledWith('ui_get_resource_v1', {
         p_resource: byKey ? 'user_directory' : 'rbac_user_role_assignments',
@@ -113,34 +117,28 @@ describe('exact role writes through the live API adapter', () => {
     const result = { action: 'noop', idempotent_no_op: true };
     backend('rbac_revoke_role_v1', node, { result });
     await expect(api.rbac_revoke_role_v1(args)).resolves.toMatchObject(result);
-    expect(rpc).toHaveBeenCalledWith('rbac_revoke_role_v1', { p_args: args });
+    expect(rpc).toHaveBeenCalledWith('rbac_revoke_role_v1', { p_args: args, p_scope_node_id: node });
     backend('rbac_revoke_role_v1', node, { result: { ...result, rbac_user_role_assignment_id: null } });
     await expect(api.rbac_revoke_role_v1(args)).rejects.toThrow();
   });
 
-  it('does not send a scoped write to an old server or a stale selection', async () => {
-    for (const data of [null, { organization_id: org, scope_node_id: sibling }]) {
-      rpc.mockResolvedValueOnce({ data });
-      await expect(api.rbac_grant_role_v1({ ...byId, scope_node_id: node })).rejects.toThrow();
-    }
-    expect(rpc.mock.calls.map(([method]) => method)).toEqual(Array(2).fill('rbac_role_write_scope_v1'));
-  });
-
-  it('never retries without the requested node on a sibling conflict', async () => {
-    backend('grant_user_role_v1', node);
-    rpc
-      .mockResolvedValueOnce({ data: { organization_id: org, scope_node_id: node } })
-      .mockResolvedValueOnce({ error: { message: 'sibling conflict' } });
-    await expect(api.grant_user_role_v1({ ...byKey, scope_node_id: node })).rejects.toThrow(
-      'sibling conflict',
-    );
-    expect(rpc).toHaveBeenCalledTimes(2);
-  });
+  it.each(['PGRST202', 'sibling conflict'])(
+    'never falls back to an unscoped write on %s',
+    async (message) => {
+      const args = { ...byKey, scope_node_id: node };
+      rpc.mockResolvedValueOnce({ error: { message } });
+      await expect(api.grant_user_role_v1(args)).rejects.toThrow(message);
+      expect(rpc.mock.calls).toEqual([['grant_user_role_v1', { p_args: args, p_scope_node_id: node }]]);
+    },
+  );
 
   it.each([
     { result: { scope_node_id: null } },
     { result: { assignment_id: sibling } },
     { result: { settings_resolution_id: null } },
+    { result: { idempotent_no_op: true } },
+    { result: { effective_from: '2099-01-01T00:00:00Z' } },
+    { audit: { idempotent_no_op: true } },
     { row: { scope_node_id: sibling } },
     { row: { id: sibling } },
     { result: { target_user_id: sibling } },
@@ -161,7 +159,7 @@ describe('exact role writes through the live API adapter', () => {
     ).rejects.toThrow();
     expect(rpc).not.toHaveBeenCalled();
     await api.rbac_grant_role_v1(args);
-    expect(rpc).toHaveBeenCalledWith('rbac_grant_role_v1', { p_args: args });
+    expect(rpc).toHaveBeenCalledWith('rbac_grant_role_v1', { p_args: args, p_scope_node_id: node });
   });
 
   it.each(['', ' ', 'invalid', 7, {}, undefined])(

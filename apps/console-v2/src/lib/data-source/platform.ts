@@ -140,22 +140,7 @@ export async function rbac_delete_role_v1(
 type RoleWrite = DataSourceGrantUserRoleArgs | DataSourceRevokeUserRoleArgs | RbacGrantArgs | RbacRevokeArgs;
 type RoleRpc = 'grant_user_role_v1' | 'revoke_user_role_v1' | 'rbac_grant_role_v1' | 'rbac_revoke_role_v1';
 
-// A legacy jsonb RPC can ignore unknown keys and mutate the whole organization.
-// Demand a positive reply from the scoped-write migration before dispatch.
-async function requireScopedRoleSupport(args: RoleWrite) {
-  const check = await liveRpc<Record<string, unknown>>('rbac_role_write_scope_v1', {
-    p_organization_id: args.organization_id,
-    p_scope_node_id: args.scope_node_id,
-  });
-  if (!check?.data || check.data.organization_id !== args.organization_id ||
-    check.data.scope_node_id !== args.scope_node_id) {
-    throw new Error('Scoped role writes are unavailable');
-  }
-}
-
-async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
-  // Snapshot before the asynchronous deployment check and preserve the selected scope through readback.
-  const args = { ...input };
+async function writeRole(rpcName: RoleRpc, args: RoleWrite) {
   const byKey = !rpcName.startsWith('rbac_');
   const revoke = rpcName.includes('revoke');
   const fields = new Set([
@@ -184,14 +169,16 @@ async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(args.effective_to) || !(Date.parse(args.effective_to) > Date.now()))) {
     throw new Error(rpcName + ' invalid grant expiry');
   }
-  if (scope !== null) await requireScopedRoleSupport(args);
   const ids = ['rbac_user_role_assignment_id', 'user_role_assignment_id', 'assignment_id', 'id'];
   const wire: Record<string, unknown> = { ...args };
   if (!byKey && args.target_user_id !== undefined) {
     wire.user_id = userId;
     delete wire.target_user_id;
   }
-  const live = await livePArgsMutationResult(rpcName, wire, ids);
+  // PostgREST must select the two-argument overload for a node. A legacy
+  // jsonb function could silently ignore a selector supplied only inside p_args.
+  const response = await liveRpc(rpcName, { p_args: wire, ...(scope && { p_scope_node_id: scope }) });
+  const live = response && requireLiveMutationResult(response.data, rpcName, ids);
   if (!live) {
     if (scope) throw liveBackendUnavailableError(rpcName);
     await sleep(60);
@@ -214,12 +201,14 @@ async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
   })) {
     if (expected && key in live) assertReadbackValue(live[key], expected, key, rpcName);
   }
-  if (scope && !revoke && live.effective_to != null && !(Date.parse(String(live.effective_to)) > Date.now())) {
-    throw new Error(rpcName + ' expired grant');
+  if (scope && !revoke && (!(Date.parse(String(live.effective_from)) <= Date.now()) ||
+      (live.effective_to != null && !(Date.parse(String(live.effective_to)) > Date.now())))) {
+    throw new Error(rpcName + ' invalid grant window');
   }
   if (scope && (live.ok !== true || !isRoleUuid(live.role_id) || live.rbac_user_role_assignment_id !== assignmentId ||
       !isRoleUuid(byKey ? live.target_user_id : live.user_id) || (byKey && live.role_key !== roleKey) ||
       ![revoke ? 'revoked' : 'granted', 'noop'].includes(String(live.action)) ||
+      live.idempotent_no_op !== (live.action === 'noop') ||
       !isRoleUuid(assignmentId) || !isRoleUuid(live.correlation_id) || !isRoleUuid(live.settings_resolution_id))) {
     throw new Error(rpcName + ' missing scoped role audit evidence');
   }
@@ -1195,6 +1184,7 @@ export async function requireLiveUserSecurityActionReadback(
       if (expected?.scopeNodeId !== undefined) {
         if ((inputs.scope_node_id ?? null) !== expected.scopeNodeId ||
           (expected.scopeNodeId && ((inputs.effective_to ?? null) !== (result.effective_to ?? null) ||
+            inputs.effective_from !== result.effective_from || inputs.idempotent_no_op !== result.idempotent_no_op ||
             row.decision_outcome !== result.action || inputs.role_id !== result.role_id ||
             inputs.target_user_id !== targetUserId || inputs.role_key !== expectedRoleKey)) ||
           ('scope_node_id' in row && row.scope_node_id !== expected.scopeNodeId) ||
