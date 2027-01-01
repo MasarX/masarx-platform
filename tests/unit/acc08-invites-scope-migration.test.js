@@ -18,9 +18,10 @@ test("ACC-08 migration records the 6B dependency and keeps authorization in SQL"
   expect(sql).toContain(
     "CREATE FUNCTION public.tenant_user_invite_bulk_prepare_v1",
   );
-  expect(sql).toContain("jsonb_array_length(p_rows) > 500");
-  expect(sql).toContain("public.tenant_user_invite_prepare_v1");
-  expect(sql).toMatch(/assert_capability_v1\('users.manage', 'tenant', v_org\);[^;]*b.organization_id = v_org AND b.actor_user_id = auth.uid\(\);/);
+  expect(sql).toContain("v_count NOT BETWEEN 1 AND 500");
+  expect(sql).not.toMatch(/tenant_user_invite_(prepare_v1|dispatch_v1|requests)/);
+  expect(sql).toContain("public.tenant_user_invite_assert_v1");
+  expect(sql).toMatch(/assert_capability_v1\('users.manage', 'tenant', v_org\);[\s\S]*tenant_user_invite_assert_v1\([\s\S]*b.organization_id = v_org AND b.actor_user_id = auth.uid\(\) AND b.input_digest = v_digest/);
   expect(sql).toContain("REVOKE ALL ON FUNCTION public.organization_switch_v1");
   expect(sql).toContain("GRANT EXECUTE ON FUNCTION api.organization_switch_v1");
 });
