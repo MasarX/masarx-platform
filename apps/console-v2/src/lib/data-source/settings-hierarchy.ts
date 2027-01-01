@@ -1,6 +1,7 @@
 import { liveRpc } from '../data-source';
 
 export interface EffectiveSettingHierarchy {
+  category: string;
   target_node_id: string;
   settings_version_id: string;
   value: unknown;
@@ -25,8 +26,9 @@ export interface EffectiveSettingHierarchy {
 }
 
 export async function readOrganizationSettingsHierarchy(categories: string[]) {
-  type Row = EffectiveSettingHierarchy & { category: string };
-  const live = await liveRpc<Row[]>('organization_settings_hierarchy_read_v1', { p_categories: categories });
+  const live = await liveRpc<EffectiveSettingHierarchy[]>('organization_settings_hierarchy_read_v1', {
+    p_categories: categories,
+  });
   const result: Record<string, EffectiveSettingHierarchy> = {};
   if (!live) return result; // Seed mode only has the organization settings store.
   if (!Array.isArray(live.data)) throw new Error('Missing settings hierarchy');
@@ -60,13 +62,13 @@ type Change =
   | { action: 'override'; p_value: unknown; p_change_reason?: string }
   | { action: 'reset' };
 
-export async function changeEffectiveSetting(
-  category: string,
-  hierarchy: EffectiveSettingHierarchy,
-  { action, ...args }: Change,
-) {
+export async function changeEffectiveSetting({
+  hierarchy,
+  action,
+  ...args
+}: Change & { hierarchy: EffectiveSettingHierarchy }) {
   const live = await liveRpc(`effective_setting_${action}_v1`, {
-    p_category: category,
+    p_category: hierarchy.category,
     p_target_node_id: hierarchy.target_node_id,
     p_expected_version_id: hierarchy.settings_version_id,
     ...(action === 'override' && { p_schema_version: hierarchy.schema_version }),

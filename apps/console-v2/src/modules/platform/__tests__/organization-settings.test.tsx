@@ -129,13 +129,8 @@ describe('OrganizationSettingsModule', () => {
     expect(findUntranslated(text.closest('.page')!, [])).toEqual([]);
   });
 
-  const local = {
-    node_id: 'org-1',
-    layer: 'org',
-    has_value: true,
-    is_locked: false,
-    is_pinned: false,
-  };
+  const local = { node_id: 'org-1', layer: 'org', has_value: true, is_locked: false, is_pinned: false };
+  const target = { p_target_node_id: local.node_id, p_expected_version_id: 'v1' };
   const own = {
     category: 'tenant_currency',
     target_node_id: local.node_id,
@@ -207,8 +202,7 @@ describe('OrganizationSettingsModule', () => {
     await waitFor(() =>
       expect(RPC).toHaveBeenCalledWith('effective_setting_governance_v1', {
         p_category: 'tenant_currency',
-        p_target_node_id: 'org-1',
-        p_expected_version_id: 'v1',
+        ...target,
         p_is_locked: isLocked,
         p_is_pinned: false,
       }),
@@ -223,6 +217,38 @@ describe('OrganizationSettingsModule', () => {
     expect(screen.queryByText(/SAR|AED/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Pin value' })).toBeNull();
     expect(screen.getByRole('button', { name: /^Change/ })).toBeDisabled();
+  });
+
+  it.each(['reset', 'override'])('keeps the original version on %s after a refresh', async (action) => {
+    const reset = action === 'reset';
+    const category = reset ? own.category : 'alert_dispatch_policy';
+    const initial = reset ? own : { ...own, category, value: { limit: 1 } };
+    const value = reset ? { iso_code: 'SAR' } : { limit: 2 };
+    const target_node_id = reset ? local.node_id : 'org-2';
+    const refreshed = { data: [{ ...initial, target_node_id, settings_version_id: 'v2', value }] };
+    READ.mockResolvedValue([row(category)]);
+    RPC.mockResolvedValueOnce({ data: [initial] })
+      .mockResolvedValueOnce(refreshed)
+      .mockRejectedValueOnce(new Error('organization_setting:version_changed'))
+      .mockResolvedValue(refreshed);
+    const { queryClient } = open(reset ? 'regional' : 'notifications');
+    fireEvent.click(await screen.findByRole('button', { name: reset ? 'Remove override' : /^Change/ }));
+    const dialog = within(await screen.findByRole('dialog'));
+    if (!reset) fireEvent.change(dialog.getByRole('spinbutton'), { target: { value: '3' } });
+    await queryClient.invalidateQueries({ queryKey: ['organization_settings'] });
+    await screen.findByText(reset ? /\(SAR\)/ : '2', { selector: 'bdi' });
+    fireEvent.click(dialog.getByRole('button', { name: reset ? 'Remove override' : 'Apply active' }));
+    await waitFor(() => expect(RPC).toHaveBeenCalledTimes(4));
+    expect(RPC.mock.calls[2]).toEqual([
+      `effective_setting_${action}_v1`,
+      {
+        p_category: category,
+        ...target,
+        ...(!reset && { p_value: { limit: 3 }, p_schema_version: 1, p_change_reason: '' }),
+      },
+    ]);
+    expect(APPLY).not.toHaveBeenCalled();
+    expect(RESET).not.toHaveBeenCalled();
   });
 
   it('edits, saves and resets the displayed version, reading back each change', async () => {
@@ -243,8 +269,7 @@ describe('OrganizationSettingsModule', () => {
     expect(await screen.findByText('saved.test', { selector: 'bdi' })).toBeInTheDocument();
     expect(RPC).toHaveBeenCalledWith('effective_setting_override_v1', {
       p_category: category,
-      p_target_node_id: 'org-1',
-      p_expected_version_id: 'v1',
+      ...target,
       p_value: value('saved.test'),
       p_schema_version: 1,
     });

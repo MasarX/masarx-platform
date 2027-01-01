@@ -78,6 +78,18 @@ function CurrentValue({ row }: { row: OrganizationSettingRow }) {
   );
 }
 
+function useSettingChanges(hierarchy?: EffectiveSettingHierarchy) {
+  const legacy = useApplySettingsValue();
+  const change = useEffectiveSettingChange();
+  if (!hierarchy) return { apply: legacy, change };
+  const apply = {
+    isPending: change.isPending,
+    mutateAsync: ({ value, justification }: Parameters<typeof legacy.mutateAsync>[0]) =>
+      change.mutateAsync({ hierarchy, action: 'override', p_value: value, p_change_reason: justification }),
+  };
+  return { apply, change };
+}
+
 function EditForm({
   editor,
   row,
@@ -93,9 +105,7 @@ function EditForm({
 }) {
   const { t: translate } = useI18n();
   const t = scopeT(translate, 'platformOrganizationSettings');
-  const apply = useApplySettingsValue();
-  const change = useEffectiveSettingChange(row.category, hierarchy);
-  const pending = apply.isPending || change.isPending;
+  const { apply } = useSettingChanges(hierarchy);
   const [draft, setDraft] = useState<Draft>(() => editor.toDraft(row.value));
   const [problem, setProblem] = useState('');
   const value = editor.toValue(draft);
@@ -103,12 +113,10 @@ function EditForm({
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (value === null || unchanged || pending) return;
+    if (value === null || unchanged || apply.isPending) return;
     setProblem('');
     try {
-      if (hierarchy) await change.mutateAsync({ action: 'override', p_value: value });
-      else
-        await apply.mutateAsync({ category: row.category, scope: { tenant: { id: organizationId } }, value });
+      await apply.mutateAsync({ category: row.category, scope: { tenant: { id: organizationId } }, value });
       pushToast(t('saved'), 'good');
       onDone();
     } catch (error) {
@@ -118,7 +126,7 @@ function EditForm({
 
   return (
     <form onSubmit={(event) => void save(event)} noValidate style={{ maxInlineSize: 480 }}>
-      <fieldset disabled={pending} style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}>
+      <fieldset disabled={apply.isPending} style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}>
         <editor.Fields draft={draft} onChange={setDraft} />
       </fieldset>
       {problem ? (
@@ -131,8 +139,8 @@ function EditForm({
           type="submit"
           kind="primary"
           iconName="check"
-          label={t(pending ? 'saving' : 'save')}
-          disabled={value === null || unchanged || pending}
+          label={t(apply.isPending ? 'saving' : 'save')}
+          disabled={value === null || unchanged || apply.isPending}
         />
         <Button kind="ghost" label={translate('common.cancel')} onClick={onDone} />
       </div>
@@ -201,12 +209,11 @@ export function OrganizationSettingCard({
   const t = scopeT(translate, 'platformOrganizationSettings');
   const modal = useModal();
   const propose = useProposeSettingsChange();
-  const apply = useApplySettingsValue();
+  const { apply, change } = useSettingChanges(hierarchy);
   const reset = useResetOrganizationSetting();
   const row = hierarchy
     ? { ...legacy, value: hierarchy.value, value_redacted: hierarchy.value_redacted }
     : legacy;
-  const change = useEffectiveSettingChange(row.category, hierarchy);
   const editor = ORGANIZATION_SETTING_EDITORS[row.category];
   const name = settingName(row.category, translate);
   const own = hierarchy ? !hierarchy.inherited : row.in_force === 'tenant';
@@ -223,7 +230,7 @@ export function OrganizationSettingCard({
     const isLocked = kind === 'lock' ? !local.is_locked : local.is_locked;
     const isPinned = kind === 'pin' ? !local.is_pinned : local.is_pinned;
     change.mutate(
-      { action: 'governance', p_is_locked: isLocked, p_is_pinned: isPinned },
+      { hierarchy, action: 'governance', p_is_locked: isLocked, p_is_pinned: isPinned },
       {
         onSuccess: () => pushToast(t('governanceSaved'), 'good'),
         onError: () => pushToast(t('saveFailed'), 'danger'),
@@ -264,18 +271,12 @@ export function OrganizationSettingCard({
           }}
           onApply={async ({ value, justification }) => {
             try {
-              const result = hierarchy
-                ? await change.mutateAsync({
-                    action: 'override',
-                    p_value: JSON.parse(value),
-                    p_change_reason: justification,
-                  })
-                : await apply.mutateAsync({
-                    category: row.category,
-                    scope,
-                    value: JSON.parse(value),
-                    justification,
-                  });
+              const result = await apply.mutateAsync({
+                category: row.category,
+                scope,
+                value: JSON.parse(value),
+                justification,
+              });
               pushToast(t('saved'), 'good');
               modal.close();
               return result;
@@ -305,7 +306,7 @@ export function OrganizationSettingCard({
                 onSuccess: () => pushToast(t(`${resetKey}Done`), 'good'),
                 onError: (error: Error) => pushToast(t(problemKey(error)), 'danger'),
               };
-              if (hierarchy) change.mutate({ action: 'reset' }, callbacks);
+              if (hierarchy) change.mutate({ hierarchy, action: 'reset' }, callbacks);
               else reset.mutate({ category: row.category }, callbacks);
             }}
           />
