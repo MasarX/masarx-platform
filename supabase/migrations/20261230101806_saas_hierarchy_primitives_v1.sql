@@ -30,6 +30,8 @@ CREATE INDEX organization_memberships_user_active_idx
   ON public.organization_memberships (user_id, is_active, valid_to);
 CREATE INDEX organization_memberships_org_active_idx
   ON public.organization_memberships (organization_id, is_active, valid_to);
+CREATE INDEX organization_memberships_creator_idx ON public.organization_memberships (created_by_user_id);
+CREATE INDEX organization_memberships_updater_idx ON public.organization_memberships (updated_by_user_id);
 
 CREATE OR REPLACE FUNCTION public.organization_memberships_set_audit_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
@@ -78,6 +80,8 @@ CREATE UNIQUE INDEX hierarchy_nodes_platform_idx
   ON public.hierarchy_nodes (node_type)
   WHERE node_type = 'platform';
 CREATE INDEX hierarchy_nodes_org_type_idx ON public.hierarchy_nodes (organization_id, node_type, is_active);
+CREATE INDEX hierarchy_nodes_creator_idx ON public.hierarchy_nodes (created_by_user_id);
+CREATE INDEX hierarchy_nodes_updater_idx ON public.hierarchy_nodes (updated_by_user_id);
 
 CREATE TABLE public.hierarchy_edges (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -95,6 +99,8 @@ CREATE TABLE public.hierarchy_edges (
 );
 CREATE INDEX hierarchy_edges_parent_idx ON public.hierarchy_edges (parent_node_id, is_active);
 CREATE INDEX hierarchy_edges_child_idx ON public.hierarchy_edges (child_node_id, is_active);
+CREATE INDEX hierarchy_edges_creator_idx ON public.hierarchy_edges (created_by_user_id);
+CREATE INDEX hierarchy_edges_updater_idx ON public.hierarchy_edges (updated_by_user_id);
 
 CREATE TABLE public.hierarchy_closure (
   ancestor_node_id UUID NOT NULL REFERENCES public.hierarchy_nodes(id) ON DELETE CASCADE,
@@ -135,6 +141,11 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, ext
 AS $function$
 DECLARE v_source_org UUID;
 BEGIN
+  -- Existing edges were validated against these values when they were created.
+  IF TG_OP = 'UPDATE' AND (NEW.organization_id IS DISTINCT FROM OLD.organization_id OR NEW.node_type <> OLD.node_type)
+     AND EXISTS (SELECT 1 FROM public.hierarchy_edges WHERE parent_node_id = OLD.id OR child_node_id = OLD.id) THEN
+    RAISE EXCEPTION 'detach hierarchy node before changing organization or type' USING ERRCODE = '23514';
+  END IF;
   IF NEW.node_type = 'platform' THEN
     IF NEW.organization_id IS NOT NULL OR NEW.source_id IS NOT NULL THEN
       RAISE EXCEPTION 'platform hierarchy node cannot be tenant or source scoped' USING ERRCODE = '23514';
@@ -237,16 +248,10 @@ CREATE OR REPLACE FUNCTION public.hierarchy_edges_rebuild_closure_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
 BEGIN
-  IF current_setting('app.hierarchy_rebuild_deferred', TRUE) = '1' THEN RETURN COALESCE(NEW, OLD); END IF;
   PERFORM public.hierarchy_rebuild_closure_v1();
-  RETURN COALESCE(NEW, OLD);
+  RETURN NULL;
 END;
 $function$;
-CREATE TRIGGER hierarchy_edges_rebuild_closure AFTER INSERT OR UPDATE OR DELETE ON public.hierarchy_edges
-  FOR EACH ROW EXECUTE FUNCTION public.hierarchy_edges_rebuild_closure_v1();
-CREATE TRIGGER hierarchy_nodes_rebuild_closure AFTER INSERT ON public.hierarchy_nodes
-  FOR EACH ROW EXECUTE FUNCTION public.hierarchy_edges_rebuild_closure_v1();
-
 CREATE OR REPLACE FUNCTION public.is_in_scope_v1(p_scope_node_id UUID, p_subject_user_id UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
@@ -259,7 +264,8 @@ BEGIN
     SELECT 1 FROM public.hierarchy_closure c
     JOIN public.hierarchy_nodes u ON u.id = c.descendant_node_id
      AND u.node_type = 'user' AND u.source_table = 'users' AND u.source_id = v_subject
-    WHERE c.ancestor_node_id = p_scope_node_id
+    WHERE c.ancestor_node_id = p_scope_node_id AND u.is_active
+      AND public.organization_membership_is_active_v1(v_subject, u.organization_id)
   );
 END;
 $function$;
@@ -269,7 +275,6 @@ AS $function$ SELECT public.is_in_scope_v1(p_scope_node_id, auth.uid()); $functi
 
 -- Safe, idempotent compatibility backfill. Branch memberships take precedence for
 -- a user's parent, while users without one remain directly under their organization.
-SET LOCAL app.hierarchy_rebuild_deferred = '1';
 INSERT INTO public.hierarchy_nodes (node_type, node_key, label_en, label_ar, metadata)
 SELECT 'platform', 'platform', 'Platform', 'المنصة', jsonb_build_object('backfill', 'ACC-01')
 WHERE NOT EXISTS (SELECT 1 FROM public.hierarchy_nodes WHERE node_type = 'platform');
@@ -328,42 +333,45 @@ SELECT onode.id, unode.id, jsonb_build_object('backfill', 'users.organization_id
  WHERE onode.node_type = 'org' AND unode.node_type = 'user'
    AND NOT EXISTS (SELECT 1 FROM public.hierarchy_edges e WHERE e.child_node_id = unode.id AND e.is_active)
  ON CONFLICT DO NOTHING;
-SET LOCAL app.hierarchy_rebuild_deferred = '0';
+-- Rebuild once after the bulk load, then once per statement. A caller cannot defer revocation.
 SELECT public.hierarchy_rebuild_closure_v1();
+CREATE TRIGGER hierarchy_edges_rebuild_closure AFTER INSERT OR UPDATE OR DELETE ON public.hierarchy_edges
+  FOR EACH STATEMENT EXECUTE FUNCTION public.hierarchy_edges_rebuild_closure_v1();
+CREATE TRIGGER hierarchy_nodes_rebuild_closure AFTER INSERT ON public.hierarchy_nodes
+  FOR EACH STATEMENT EXECUTE FUNCTION public.hierarchy_edges_rebuild_closure_v1();
 
 ALTER TABLE public.organization_memberships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hierarchy_nodes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hierarchy_edges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hierarchy_closure ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges, public.hierarchy_closure FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges TO authenticated, ui_rpc_executor;
-GRANT SELECT ON TABLE public.hierarchy_closure TO authenticated, ui_rpc_executor;
+REVOKE ALL ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges, public.hierarchy_closure FROM PUBLIC, anon, authenticated, ui_rpc_executor;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges TO authenticated;
+GRANT SELECT ON TABLE public.hierarchy_closure TO authenticated;
 GRANT ALL ON TABLE public.organization_memberships, public.hierarchy_nodes, public.hierarchy_edges, public.hierarchy_closure TO service_role;
 
+-- Policies follow the executor role contract. Only registered UI resources receive executor grants.
 CREATE POLICY organization_memberships_service ON public.organization_memberships FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY organization_memberships_read ON public.organization_memberships FOR SELECT TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR public.is_platform_user() OR user_id = auth.uid() OR public.organization_membership_can_manage_v1(organization_id));
+  USING (user_id = (SELECT auth.uid()) OR public.organization_membership_can_manage_v1(organization_id));
 CREATE POLICY organization_memberships_write ON public.organization_memberships FOR ALL TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR public.organization_membership_can_manage_v1(organization_id))
-  WITH CHECK (public.ui_rpc_request_is_service_v1() OR public.organization_membership_can_manage_v1(organization_id));
+  USING (public.organization_membership_can_manage_v1(organization_id))
+  WITH CHECK (public.organization_membership_can_manage_v1(organization_id));
 CREATE POLICY hierarchy_nodes_service ON public.hierarchy_nodes FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY hierarchy_nodes_read ON public.hierarchy_nodes FOR SELECT TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR node_type = 'platform' OR public.is_in_scope_v1(id));
+  USING (node_type = 'platform' OR public.is_in_scope_v1(id));
 CREATE POLICY hierarchy_nodes_write ON public.hierarchy_nodes FOR ALL TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id)))
-  WITH CHECK (public.ui_rpc_request_is_service_v1() OR (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id)));
+  USING (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id))
+  WITH CHECK (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id));
 CREATE POLICY hierarchy_edges_service ON public.hierarchy_edges FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY hierarchy_edges_read ON public.hierarchy_edges FOR SELECT TO authenticated, ui_rpc_executor
   -- A common ancestor (including the platform root) grants no sibling access.
-  USING (public.ui_rpc_request_is_service_v1() OR
-         (public.is_in_scope_v1(parent_node_id) AND public.is_in_scope_v1(child_node_id)));
+  USING (public.is_in_scope_v1(parent_node_id) AND public.is_in_scope_v1(child_node_id));
 CREATE POLICY hierarchy_edges_write ON public.hierarchy_edges FOR ALL TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)))
-  WITH CHECK (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)));
+  USING (EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)));
 CREATE POLICY hierarchy_closure_service ON public.hierarchy_closure FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY hierarchy_closure_read ON public.hierarchy_closure FOR SELECT TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR
-         (public.is_in_scope_v1(ancestor_node_id) AND public.is_in_scope_v1(descendant_node_id)));
+  USING (public.is_in_scope_v1(ancestor_node_id) AND public.is_in_scope_v1(descendant_node_id));
 
 -- Legacy fixtures used both spellings. Simple views preserve those read/insert
 -- contracts while the canonical storage remains organization_memberships.
@@ -372,8 +380,8 @@ CREATE VIEW public.user_org_membership WITH (security_invoker = true) AS
          created_by_user_id, updated_by_user_id, created_at, updated_at
     FROM public.organization_memberships;
 CREATE VIEW public.organization_members WITH (security_invoker = true) AS SELECT * FROM public.user_org_membership;
-REVOKE ALL ON public.user_org_membership, public.organization_members FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_org_membership, public.organization_members TO authenticated, ui_rpc_executor;
+REVOKE ALL ON public.user_org_membership, public.organization_members FROM PUBLIC, anon, authenticated, ui_rpc_executor;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_org_membership, public.organization_members TO authenticated;
 GRANT ALL ON public.user_org_membership, public.organization_members TO service_role;
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
@@ -388,9 +396,11 @@ ON CONFLICT (table_schema, table_name) DO NOTHING;
 
 REVOKE ALL ON FUNCTION public.organization_memberships_set_audit_v1(), public.hierarchy_node_validate_v1(), public.hierarchy_rebuild_closure_v1(), public.hierarchy_edge_validate_v1(), public.hierarchy_edges_rebuild_closure_v1(),
   public.organization_membership_is_active_v1(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) FROM PUBLIC, anon, service_role;
-GRANT EXECUTE ON FUNCTION public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) TO authenticated, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) FROM PUBLIC, anon, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) TO authenticated;
 
+SELECT * FROM public.apply_table_contracts('public');
+SELECT * FROM public.ensure_audit_triggers();
 SELECT public.refresh_api_contract_views_v1();
 SELECT pg_advisory_unlock(hashtext('20261230101806_saas_hierarchy_primitives_v1'));
 COMMIT;

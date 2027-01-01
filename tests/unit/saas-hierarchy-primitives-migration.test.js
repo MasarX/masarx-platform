@@ -22,3 +22,18 @@ test('ACC-01 hierarchy migration keeps the multi-tenant contract', () => {
   expect(migration).toContain('metadata JSONB NOT NULL');
   expect(migration).toContain('REVOKE ALL ON FUNCTION public.organization_memberships_set_audit_v1()');
 });
+
+test.each([
+  ['hierarchy_edges', 'parent_node_id', 'child_node_id'],
+  ['hierarchy_closure', 'ancestor_node_id', 'descendant_node_id'],
+])('%s reads require both endpoints in scope', (table, start, end) => {
+  const policy = migration.match(new RegExp(`CREATE POLICY ${table}_read [^;]+;`))?.[0];
+  expect(policy?.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ')).toContain(
+    `USING (public.is_in_scope_v1(${start}) AND public.is_in_scope_v1(${end}));`,
+  );
+});
+
+test('hierarchy scope requires current membership and uses the existing API contract refresh', () => {
+  expect(migration).toContain('public.organization_membership_is_active_v1(v_subject, u.organization_id)');
+  expect(migration).toContain('SELECT public.refresh_api_contract_views_v1();');
+});

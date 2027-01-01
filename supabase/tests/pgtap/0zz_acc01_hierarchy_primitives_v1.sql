@@ -1,7 +1,7 @@
 -- ACC-01 part 1: multi-organization membership and hierarchy security contract.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(31);
+SELECT plan(41);
 
 SELECT ok(to_regclass('public.organization_memberships') IS NOT NULL, 'organization memberships table exists');
 SELECT ok(to_regclass('public.hierarchy_nodes') IS NOT NULL, 'hierarchy nodes table exists');
@@ -15,6 +15,10 @@ SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.hierarchy_clo
 SELECT ok(NOT has_table_privilege('anon', 'public.organization_memberships', 'SELECT')
           AND NOT has_table_privilege('anon', 'public.hierarchy_nodes', 'INSERT'),
           'anonymous users have no hierarchy privileges');
+SELECT ok(NOT has_table_privilege('ui_rpc_executor', 'public.hierarchy_edges', 'SELECT,INSERT,UPDATE,DELETE')
+          AND NOT has_function_privilege('ui_rpc_executor', 'public.is_in_scope_v1(uuid,uuid)', 'EXECUTE')
+          AND NOT has_table_privilege('authenticated', 'public.hierarchy_closure', 'INSERT,UPDATE,DELETE'),
+          'unregistered executor access and direct closure writes are denied');
 
 DO $fixture$
 DECLARE
@@ -77,6 +81,15 @@ SELECT is((SELECT count(*) FROM public.hierarchy_closure
            WHERE ancestor_node_id = (SELECT id FROM public.hierarchy_nodes WHERE node_type = 'platform')
              AND descendant_node_id IN ('8a7b1c0d-3011-4311-8311-300000000011', '8a7b1c0d-3006-4306-8306-300000000006')),
           2::bigint, 'both direct and transitive platform paths into B exist');
+SELECT is((SELECT count(*) FROM public.hierarchy_edges
+           WHERE parent_node_id = '8a7b1c0d-3011-4311-8311-300000000011'
+             AND child_node_id = '8a7b1c0d-3002-4302-8302-300000000002'),
+          1::bigint, 'the sibling region edge in B exists');
+SELECT throws_ok(
+  $$UPDATE public.hierarchy_nodes SET organization_id = '8a7b1c0d-1111-4111-8111-111111111111'
+    WHERE id = '8a7b1c0d-3002-4302-8302-300000000002'$$,
+  '23514', 'detach hierarchy node before changing organization or type',
+  'a connected region cannot move across tenants behind the edge validator');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', jsonb_build_object('sub', '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'role', 'authenticated')::text, true);
@@ -94,6 +107,16 @@ SELECT is((SELECT count(*) FROM public.hierarchy_closure
 SELECT is((SELECT count(*) FROM public.hierarchy_closure
            WHERE descendant_node_id IN ('8a7b1c0d-3011-4311-8311-300000000011', '8a7b1c0d-3006-4306-8306-300000000006')),
           0::bigint, 'A cannot see direct or transitive paths into B');
+SELECT results_eq(
+  $$SELECT child_node_id FROM api.hierarchy_edges
+    WHERE child_node_id IN ('8a7b1c0d-3010-4310-8310-300000000010', '8a7b1c0d-3011-4311-8311-300000000011')$$,
+  $$VALUES ('8a7b1c0d-3010-4310-8310-300000000010'::uuid)$$,
+  'the API exposes only the platform edge into A');
+SELECT results_eq(
+  $$SELECT descendant_node_id FROM api.hierarchy_closure
+    WHERE depth = 4 AND descendant_node_id IN ('8a7b1c0d-3005-4305-8305-300000000005', '8a7b1c0d-3006-4306-8306-300000000006')$$,
+  $$VALUES ('8a7b1c0d-3005-4305-8305-300000000005'::uuid)$$,
+  'the API exposes only the transitive platform path into A');
 SELECT ok(NOT public.is_in_scope_v1('8a7b1c0d-3011-4311-8311-300000000011', '8a7b1c0d-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
           'A cannot substitute B as the scope subject');
 
@@ -107,6 +130,10 @@ VALUES ('8a7b1c0d-3007-4307-8307-300000000007', '8a7b1c0d-2222-4222-8222-2222222
 INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)
 VALUES ('8a7b1c0d-3011-4311-8311-300000000011', '8a7b1c0d-3007-4307-8307-300000000007');
 SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*) FROM public.hierarchy_edges WHERE child_node_id = '8a7b1c0d-3011-4311-8311-300000000011'),
+          1::bigint, 'A now sees platform to B after joining B');
+SELECT is((SELECT count(*) FROM public.hierarchy_closure WHERE depth = 2 AND descendant_node_id = '8a7b1c0d-3007-4307-8307-300000000007'),
+          1::bigint, 'A sees the transitive platform path to its second membership');
 SELECT is((SELECT count(*) FROM public.hierarchy_edges WHERE parent_node_id = '8a7b1c0d-3011-4311-8311-300000000011'
            AND child_node_id = '8a7b1c0d-3007-4307-8307-300000000007'), 1::bigint, 'A sees its direct edge in B');
 SELECT is((SELECT count(*) FROM public.hierarchy_edges WHERE child_node_id = '8a7b1c0d-3002-4302-8302-300000000002'),
@@ -132,6 +159,19 @@ SELECT throws_ok(
   $$INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)
     VALUES ('8a7b1c0d-3003-4303-8303-300000000003', '8a7b1c0d-3006-4306-8306-300000000006')$$,
   '42501', NULL, 'cross-tenant parent edge is rejected');
+
+-- Revoking a membership must immediately close its path even while the graph remains.
+RESET ROLE;
+UPDATE public.organization_memberships SET is_active = FALSE
+WHERE organization_id = '8a7b1c0d-2222-4222-8222-222222222222' AND user_id = '8a7b1c0d-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*) FROM public.hierarchy_edges
+           WHERE child_node_id IN ('8a7b1c0d-3011-4311-8311-300000000011', '8a7b1c0d-3007-4307-8307-300000000007')),
+          0::bigint, 'A loses the platform and direct edges in B after revocation');
+SELECT is((SELECT count(*) FROM public.hierarchy_closure WHERE descendant_node_id = '8a7b1c0d-3007-4307-8307-300000000007'),
+          0::bigint, 'A loses all paths to its revoked membership');
+SELECT is((SELECT count(*) FROM public.hierarchy_closure WHERE depth = 4 AND descendant_node_id = '8a7b1c0d-3005-4305-8305-300000000005'),
+          1::bigint, 'A retains the platform path to its active membership');
 
 RESET ROLE;
 SELECT * FROM finish();
