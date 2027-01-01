@@ -464,11 +464,6 @@ export interface AuditEvent extends Record<string, unknown> {
   actor_type: 'user' | 'platform' | 'service' | 'system';
   actor_user_id: string | null;
   actor_name: string | null;
-  on_behalf_of_user_id: string | null;
-  on_behalf_of_name: string | null;
-  support_session_id: string | null;
-  authorization_mode: 'direct' | 'support_session' | 'service' | 'system';
-  allow_changes: boolean;
   source_app: string | null;
   resource_type: string;
   resource_id: string | null;
@@ -491,9 +486,6 @@ export interface AuditEventFilters {
   resource_type?: string;
   resource_id?: string;
   q?: string;
-  authorization_mode?: string;
-  support_session_id?: string;
-  on_behalf_of_user_id?: string;
 }
 export interface AuditCursor {
   created_at: string;
@@ -506,9 +498,7 @@ export interface AuditEventPage {
 export interface AuditEventOptions {
   categories: string[];
   actions: string[];
-  authorization_modes: string[];
   actors: Array<{ id: string; name: string | null }>;
-  represented_users: Array<{ id: string; name: string | null }>;
 }
 export interface AuditTrailCheck {
   intact: boolean;
@@ -526,7 +516,7 @@ function seededAuditEvents(filters: AuditEventFilters): AuditEvent[] {
     (row) =>
       (!filters.from || row.created_at >= filters.from) &&
       (!filters.to || row.created_at < filters.to) &&
-      (['category', 'action', 'actor_user_id', 'outcome', 'resource_type', 'resource_id', 'authorization_mode', 'support_session_id', 'on_behalf_of_user_id'] as const).every(
+      (['category', 'action', 'actor_user_id', 'outcome', 'resource_type', 'resource_id'] as const).every(
         (key) => !filters[key] || row[key] === filters[key],
       ) &&
       (!q ||
@@ -568,20 +558,10 @@ export async function auditEventOptions(organizationId?: string | null): Promise
   return {
     categories: [...new Set(rows.map((row) => row.category))],
     actions: [...new Set(rows.map((row) => row.action))],
-    authorization_modes: [...new Set(rows.map((row) => row.authorization_mode))],
     actors: [
       ...new Map(
         rows.flatMap((row) =>
           row.actor_user_id ? [[row.actor_user_id, { id: row.actor_user_id, name: row.actor_name }] as const] : [],
-        ),
-      ).values(),
-    ],
-    represented_users: [
-      ...new Map(
-        rows.flatMap((row) =>
-          row.on_behalf_of_user_id
-            ? [[row.on_behalf_of_user_id, { id: row.on_behalf_of_user_id, name: row.on_behalf_of_name }] as const]
-            : [],
         ),
       ).values(),
     ],

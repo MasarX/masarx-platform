@@ -97,10 +97,10 @@
   },
   {
     "file": "20270101034004_audit_support_attribution_v1.sql",
-    "sha256": "6b531bee32eeb11dc283c2aa993e7e1809f4beff00efb7a7ae98f4ba8c910218",
+    "sha256": "0feea23daf0f9e76c5dedfbeee97373c2f8fe4300feb812c58255e3f149bb67d",
     "issue": 3003,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:44:53Z",
+    "approvedAt": "2027-01-01T04:05:57Z",
     "reason": "Rename existing functions to private implementations and restore their original signatures through audited wrappers in one transaction. The lifecycle and erasure logic remains intact. No data is removed."
   }
 ]

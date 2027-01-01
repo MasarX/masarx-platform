@@ -20,11 +20,6 @@ const event = (more: Partial<AuditEvent>): AuditEvent => ({
   actor_type: 'user',
   actor_user_id: 'usr_1',
   actor_name: 'Example Person',
-  on_behalf_of_user_id: null,
-  on_behalf_of_name: null,
-  support_session_id: null,
-  authorization_mode: 'direct',
-  allow_changes: false,
   source_app: 'portal',
   resource_type: 'client',
   resource_id: 'cli_1',
@@ -55,7 +50,7 @@ describe('audit entries', () => {
     const csv = auditCsv([event({ resource_label: '=HYPERLINK("x")', reason: 'one, two' })]);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(csv).toContain('"one, two"');
-    expect(csv.split('\r\n')[1]).toContain('"7","ab12","","","","direct","false"');
+    expect(csv.split('\r\n')[1]).toMatch(/"7","ab12"$/);
   });
 });
 
@@ -81,29 +76,6 @@ describe('AuditActivity', () => {
     expect(within(row).getByText('Refused')).toBeInTheDocument();
     // MasarX staff appear to an organization without a name.
     expect(screen.getByText('MasarX support')).toBeInTheDocument();
-  });
-
-  it('keeps the support agent and represented tenant identity visible', async () => {
-    const user = userEvent.setup();
-    open();
-    await user.click(await screen.findByText('Support visit'));
-    const entry = await screen.findByTestId('audit-entry');
-    expect(within(entry).getByText('Maha Al-Qahtani')).toBeInTheDocument();
-    expect(within(entry).getByText('Rashed Al-Otaibi')).toBeInTheDocument();
-    expect(within(entry).getByText('Support session', { selector: 'bdi' })).toBeInTheDocument();
-    expect(within(entry).getByText('Changes allowed')).toBeInTheDocument();
-  });
-
-  it('filters support activity by authorization mode on the server', async () => {
-    const list = vi.spyOn(insights, 'listAuditEvents');
-    const user = userEvent.setup();
-    const router = open();
-    await user.click(await screen.findByRole('button', { name: 'Filters' }));
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Authorization' }), 'support_session');
-    await waitFor(() =>
-      expect(list.mock.lastCall?.[0]).toMatchObject({ authorization_mode: 'support_session' }),
-    );
-    expect(router.state.location.search).toEqual({ authorization: 'support_session' });
   });
 
   it('filters and searches on the server', async () => {

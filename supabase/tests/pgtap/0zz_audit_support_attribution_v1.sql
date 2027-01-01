@@ -1,7 +1,7 @@
 -- AUD-02: exercise the request hook, approval trigger and actual tenant projections together.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(48);
+SELECT plan(50);
 
 SELECT has_column('public', 'audit_events', 'on_behalf_of_user_id', 'audit events retain the represented tenant identity');
 SELECT has_column('public', 'audit_events', 'support_session_id', 'audit events retain the support visit');
@@ -16,7 +16,7 @@ SELECT is((SELECT count(*) FROM pg_proc WHERE oid IN ('public.ui_tenant_account_
   'api.ui_tenant_account_v1()'::regprocedure) AND provolatile = 'v'), 2::bigint, 'both account RPCs can record reads');
 
 SELECT ok(bool_and(NOT has_function_privilege('authenticated', fn, 'EXECUTE')), 'private implementations cannot bypass audit')
-FROM unnest(ARRAY['public.support_access_end_core_v1(uuid)', 'public.tenant_lifecycle_change_core_v1(jsonb)',
+FROM unnest(ARRAY['public.support_access_revoke_core_v1(uuid)', 'public.support_access_end_core_v1(uuid)', 'public.tenant_lifecycle_change_core_v1(jsonb)',
   'public.ui_tenant_account_core_v1()', 'public.ui_platform_tenant_detail_core_v1(uuid)']) fn;
 
 CREATE TEMP TABLE support_fx AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS home, gen_random_uuid() AS staff,
@@ -161,14 +161,41 @@ SELECT ok(api.ui_list_audit_events_v1('{"action":"organization_lifecycle.read"}'
 RESET ROLE;
 UPDATE public.tenant_support_sessions SET expires_at = statement_timestamp() - interval '1 minute' WHERE id = (SELECT session FROM support_fx);
 UPDATE public.tenant_support_sessions SET ended_at = expires_at WHERE id = (SELECT session FROM support_fx);
-SELECT ok(EXISTS (SELECT 1 FROM public.audit_events e JOIN support_fx f ON e.support_session_id = f.session
-  WHERE e.action = 'tenant_support_sessions.expired' AND e.on_behalf_of_user_id = f.represented),
-  'expiry retains the represented identity');
+SELECT ok(EXISTS (SELECT 1 FROM public.audit_events e JOIN support_fx f ON e.resource_id = f.session::text
+  WHERE e.action = 'tenant_support_sessions.expired' AND e.support_session_id IS NULL AND e.on_behalf_of_user_id IS NULL
+    AND e.actor_user_id = f.represented AND e.authorization_mode = 'direct' AND NOT e.allow_changes),
+  'expiry links the affected visit without borrowing its authorization');
 SELECT pg_temp.act_as(staff) FROM support_fx;
 SELECT public.audit_support_read_v1(org, 'tenant_support_sessions', org) FROM support_fx;
 SELECT ok(EXISTS (SELECT 1 FROM public.audit_events e JOIN support_fx f ON e.organization_id = f.org
   WHERE e.action = 'tenant_support_sessions.read' AND e.support_session_id IS NULL AND e.on_behalf_of_user_id IS NULL),
   'later reads do not inherit expired authorization');
+
+-- Closing the tenant ends a different operator's represented, write-enabled visit.
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.post_guard('support_access_request_v1');
+UPDATE support_fx SET request_id = (api.support_access_request_v1(jsonb_build_object('organization_id', org,
+  'reason', 'Case 29', 'ticket_reference', 'T-29', 'on_behalf_of_user_id', represented, 'allow_changes', true,
+  'resource_scopes', '["support.read","support.write"]'::jsonb))->>'request_id')::uuid;
+SELECT pg_temp.act_as(approver) FROM support_fx;
+SELECT pg_temp.post_guard('support_access_approve_v1');
+SELECT api.support_access_approve_v1(request_id, represented) FROM support_fx;
+SELECT pg_temp.act_as(staff) FROM support_fx;
+SELECT pg_temp.post_guard('support_access_start_approved_v1');
+UPDATE support_fx SET session = (api.support_access_start_approved_v1(request_id) #>> '{session,id}')::uuid;
+SELECT pg_temp.act_as(approver) FROM support_fx;
+SELECT pg_temp.post_guard('tenant_lifecycle_change_v1');
+SELECT api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', org, 'action', 'schedule_closure', 'reason', 'Test')) FROM support_fx;
+RESET ROLE;
+UPDATE public.organization_lifecycle SET closure_scheduled_for = statement_timestamp() WHERE organization_id = (SELECT org FROM support_fx);
+SET LOCAL ROLE authenticated;
+SELECT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', org, 'action', 'close',
+  'confirm_name', 'Support audit fixture', 'reason', 'Test'))->>'lifecycle_status', 'closed', 'closure completes') FROM support_fx;
+RESET ROLE;
+SELECT ok(EXISTS (SELECT FROM public.audit_events e JOIN support_fx f ON e.resource_id = f.session::text
+  WHERE e.organization_id = f.org AND e.action = 'tenant_support_sessions.ended' AND e.actor_user_id = f.approver
+    AND e.authorization_mode = 'direct' AND e.support_session_id IS NULL AND e.on_behalf_of_user_id IS NULL AND NOT e.allow_changes),
+  'closure records the actual platform operator without the affected visit authority');
 
 -- An old direct event has precisely the pre-upgrade seal. Attribution changes that seal.
 WITH legacy AS (

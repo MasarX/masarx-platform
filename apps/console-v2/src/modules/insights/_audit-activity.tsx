@@ -35,7 +35,7 @@ const FIELD_STYLE = { flex: '1 1 160px', minWidth: 0, maxWidth: 260 } as const;
 type ActivityRow = AuditEvent & { what: string; who: string; record: string; app: string };
 
 interface Choice {
-  key: 'category' | 'action' | 'who' | 'outcome' | 'authorization' | 'represented';
+  key: 'category' | 'action' | 'who' | 'outcome';
   label: string;
   options: Array<{ value: string; label: string }>;
 }
@@ -131,12 +131,6 @@ export function AuditActivity() {
         hidden: true,
         render: (raw) => <CodeValue value={raw} />,
       },
-      {
-        key: 'on_behalf_of_name',
-        label: t('insightsAudit.entry.onBehalfOf'),
-        hidden: true,
-        render: (raw) => <CodeValue value={raw} />,
-      },
     ],
     [t, words],
   );
@@ -192,20 +186,6 @@ export function AuditActivity() {
       key: 'outcome',
       label: label('outcome'),
       options: OUTCOMES.map((value) => ({ value, label: t(`insightsAudit.outcome.${value}`) })),
-    },
-    {
-      key: 'authorization',
-      label: label('authorization'),
-      options: (options.data?.authorization_modes ?? [])
-        .map((value) => ({ value, label: t(`insightsAudit.authorization.${value}`) }))
-        .sort(byLabel),
-    },
-    {
-      key: 'represented',
-      label: label('represented'),
-      options: (options.data?.represented_users ?? [])
-        .map(({ id, name }) => ({ value: id, label: name ?? personName(id) ?? id }))
-        .sort(byLabel),
     },
   ];
 

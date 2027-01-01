@@ -301,11 +301,6 @@ const auditEvent = (seq, minutes, action, resource, more = {}) => ({
   resource_id: resource[1],
   resource_label: resource[2] ?? null,
   reason: null,
-  on_behalf_of_user_id: null,
-  on_behalf_of_name: null,
-  support_session_id: null,
-  authorization_mode: 'direct',
-  allow_changes: false,
   changes: null,
   metadata: {},
   correlation_id: `cor_audit_${seq}`,
@@ -315,12 +310,6 @@ const auditEvent = (seq, minutes, action, resource, more = {}) => ({
 });
 const automatic = { actor_type: 'system', actor_user_id: null, actor_name: null, source_app: null };
 export const audit_events = [
-  auditEvent(1013, 3, 'tenant_support_sessions.started', ['tenant_support_session', 'ses_support_1', 'Support visit'], {
-    actor_type: 'platform', actor_user_id: 'usr_support_1', actor_name: 'Maha Al-Qahtani',
-    on_behalf_of_user_id: 'usr_admin_rashed', on_behalf_of_name: 'Rashed Al-Otaibi',
-    support_session_id: 'ses_support_1', authorization_mode: 'support_session', allow_changes: true,
-    reason: 'Investigate delivery exception',
-  }),
   auditEvent(1012, 6, 'settings.setting_updated', ['setting', 'set_dispatch', 'dispatch_policy'], { changes: { version: { from: 3, to: 4 } }, reason: 'Longer evening shift' }),
   auditEvent(1011, 21, 'access.user_role_created', ['user_role', 'urr_301', 'Dispatcher'], { changes: { user_id: { from: null, to: 'usr_disp_2' }, role_id: { from: null, to: 'role_dispatcher' } } }),
   auditEvent(1010, 34, 'audit.log_exported', ['audit_log', null], { metadata: { rows: 214 } }),
