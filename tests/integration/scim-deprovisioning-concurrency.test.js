@@ -37,6 +37,7 @@ afterEach(async () => {
 afterAll(() => pool.end());
 
 async function mutate({ key, operation, id = null, payload }, db = pool) {
+  if (typeof operation === 'function') return operation(db);
   const digest = createHash('sha256').update(JSON.stringify([operation, id, payload])).digest('hex');
   const { rows } = await db.query(
     'SELECT public.enterprise_scim_mutate_v1($1, NULL, $2, $3, $4, $5, $6) AS result',
@@ -99,6 +100,64 @@ test('same-key concurrent retries commit one group, assignment, audit and claim'
     [org, request.payload.external_id]);
   expect(groups.rows).toEqual([{ id: first.body.id }]);
   expect(await effects(request.operation, [request.key])).toEqual({ active: 1, revoked: 0, audits: 1, claims: 1 });
+});
+
+async function issueToken() {
+  const digest = createHash('sha256').update(randomUUID()).digest('hex');
+  const { rows: [row] } = await pool.query(
+    "SELECT public.enterprise_scim_create_token_v1($1, $2, 'scim_Concurrent', 'Test') AS token", [org, digest]);
+  return { token: row.token, digest };
+}
+
+async function apiGroup(key) {
+  const { token } = await issueToken();
+  const payload = { ...group(key).payload, members: [{ value: mapping }] };
+  const requestDigest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  const operation = async db => {
+    const { rows } = await db.query(
+      "SELECT api.enterprise_scim_mutate_v1($1, $2, $3, $4, 'group.create', NULL, $5) AS result",
+      [org, token, key, requestDigest, payload]);
+    return rows[0].result;
+  };
+  return { operation };
+}
+
+test('concurrent API retries share the committed mapping receipt and one grant', async () => {
+  const key = 'scim-api-retry';
+  const create = await apiGroup(key);
+  const [first, second] = await overlap(create, create);
+  expect(first.status).toBe(201);
+  expect(first.body.members).toEqual([{ value: mapping, display: expect.any(String) }]);
+  expect(second).toEqual(first);
+  expect(await effects('group.create', [key])).toEqual({ active: 1, revoked: 0, audits: 1, claims: 1 });
+});
+
+test('API rechecks a mapped member promoted to platform while waiting for its user lock', async () => {
+  const key = 'scim-api-scope';
+  const create = await apiGroup(key);
+  const promote = db => db.query(
+    "UPDATE public.users SET access_scope_type = 'platform' WHERE organization_id = $1 AND id = $2", [org, user]);
+  await expect(overlap({ operation: promote }, create)).rejects.toMatchObject({ code: '22023' });
+  expect(await effects('group.create', [key])).toEqual({ active: 0, revoked: 0, audits: 0, claims: 0 });
+  const { rows } = await pool.query('SELECT id FROM public.enterprise_scim_groups WHERE organization_id = $1', [org]);
+  expect(rows).toEqual([]);
+});
+
+test('rotation waiting behind revocation cannot mint a token or write a rotation audit', async () => {
+  const { token, digest } = await issueToken();
+  const next = createHash('sha256').update(randomUUID()).digest('hex');
+  const revoke = db => db.query(
+    'UPDATE public.enterprise_scim_tokens SET revoked_at = now() WHERE organization_id = $1 AND id = $2', [org, token]);
+  const rotate = db => db.query(
+    "SELECT * FROM api.enterprise_scim_rotate_token_v1($1, $2, 'scim_Replacement')", [digest, next]);
+  const [revocation, rotation] = await overlap({ operation: revoke }, { operation: rotate });
+  expect(revocation.rowCount).toBe(1);
+  expect(rotation.rows).toEqual([]);
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*)::int FROM public.enterprise_scim_tokens WHERE organization_id = $1) AS tokens,
+            (SELECT count(*)::int FROM public.enterprise_scim_audit
+              WHERE organization_id = $1 AND operation = 'token.rotate') AS audits`, [org]);
+  expect(rows).toEqual([{ tokens: 1, audits: 0 }]);
 });
 
 test('replayed user.delete returns 204 and deprovisions once', async () => {

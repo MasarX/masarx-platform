@@ -5,6 +5,52 @@ SET LOCAL search_path TO pg_catalog, pg_temp;
 SET LOCAL lock_timeout = '30s';
 SELECT pg_advisory_xact_lock(hashtext('20270101053316_enterprise_scim_service_api_v1'));
 
+-- Check expiry after acquiring the lock, including when a concurrent
+-- revocation or another rotation made this request wait.
+CREATE FUNCTION public.enterprise_scim_valid_token_v1(t public.enterprise_scim_tokens)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT (t).active AND (t).revoked_at IS NULL AND ((t).expires_at IS NULL OR (t).expires_at > clock_timestamp())
+$$;
+
+CREATE OR REPLACE FUNCTION public.enterprise_scim_authenticate_token_v1(p_token_digest text)
+RETURNS TABLE (organization_id uuid, token_id uuid)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  v_token public.enterprise_scim_tokens%ROWTYPE;
+BEGIN
+  SELECT * INTO v_token FROM public.enterprise_scim_tokens t WHERE t.token_digest = p_token_digest FOR UPDATE;
+  IF NOT FOUND OR public.enterprise_scim_valid_token_v1(v_token) IS NOT TRUE THEN RETURN; END IF;
+  UPDATE public.enterprise_scim_tokens SET last_used_at = clock_timestamp() WHERE id = v_token.id;
+  RETURN QUERY SELECT v_token.organization_id, v_token.id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enterprise_scim_rotate_token_v1(
+  p_current_digest text, p_next_digest text, p_next_prefix text
+) RETURNS TABLE (organization_id uuid, token_id uuid)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  v_token public.enterprise_scim_tokens%ROWTYPE;
+BEGIN
+  IF (p_next_digest ~ '^[0-9a-f]{64}$' AND p_next_prefix ~ '^scim_[A-Za-z0-9]{6,16}$') IS NOT TRUE THEN
+    RETURN;
+  END IF;
+  SELECT * INTO v_token FROM public.enterprise_scim_tokens t WHERE t.token_digest = p_current_digest FOR UPDATE;
+  IF NOT FOUND OR public.enterprise_scim_valid_token_v1(v_token) IS NOT TRUE THEN RETURN; END IF;
+  UPDATE public.enterprise_scim_tokens SET active = false, revoked_at = clock_timestamp() WHERE id = v_token.id;
+  organization_id := v_token.organization_id;
+  token_id := public.enterprise_scim_create_token_v1(organization_id, p_next_digest, p_next_prefix, 'Rotated SCIM token');
+  INSERT INTO public.enterprise_scim_audit
+    (organization_id, token_id, operation, resource_type, resource_id, request_digest, metadata)
+  VALUES (organization_id, v_token.id, 'token.rotate', 'Token', token_id, p_next_digest,
+          '{"source":"scim","reason":"token_rotated"}');
+  RETURN NEXT;
+END;
+$$;
+
 CREATE FUNCTION api.enterprise_scim_authenticate_token_v1(p_token_digest text)
 RETURNS TABLE (organization_id uuid, token_id uuid)
 LANGUAGE sql SECURITY INVOKER
@@ -27,19 +73,31 @@ CREATE FUNCTION public.enterprise_scim_require_token_v1(
 ) RETURNS void
 LANGUAGE plpgsql SECURITY INVOKER
 SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  v_token public.enterprise_scim_tokens%ROWTYPE;
 BEGIN
-  PERFORM 1 FROM public.enterprise_scim_tokens t
-   WHERE t.organization_id = p_organization_id AND t.id = p_token_id
-     AND t.active AND t.revoked_at IS NULL
-     AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
-   FOR SHARE;
-  IF NOT FOUND THEN
+  SELECT * INTO v_token FROM public.enterprise_scim_tokens t
+   WHERE t.organization_id = p_organization_id AND t.id = p_token_id FOR SHARE;
+  IF NOT FOUND OR public.enterprise_scim_valid_token_v1(v_token) IS NOT TRUE THEN
     RAISE EXCEPTION 'invalid SCIM token' USING ERRCODE = '42501';
   END IF;
   IF p_start_index IS NULL OR p_start_index < 1 OR p_count IS NULL OR p_count NOT BETWEEN 0 AND 100 THEN
     RAISE EXCEPTION 'invalid SCIM page' USING ERRCODE = '22023';
   END IF;
 END;
+$$;
+
+-- The stored email constraint is case-sensitive. Never pick a winner
+-- from two tenant identities with the same normalized address.
+CREATE FUNCTION public.enterprise_scim_email_user_v1(p_organization_id uuid, p_email text)
+RETURNS uuid LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT (array_agg(candidate.id))[1] FROM (
+    SELECT u.id FROM public.users u
+     WHERE u.organization_id = p_organization_id AND u.access_scope_type <> 'platform'
+       AND lower(btrim(u.email)) = lower(btrim(p_email))
+     LIMIT 2
+  ) candidate HAVING count(*) = 1
 $$;
 
 CREATE FUNCTION api.enterprise_scim_preprovisioned_user_v1(
@@ -52,7 +110,8 @@ BEGIN
   RETURN (
     SELECT jsonb_build_object('id', u.id, 'email', u.email, 'full_name', u.full_name)
       FROM public.users u
-     WHERE u.organization_id = p_organization_id AND u.email = lower(btrim(p_email))
+     WHERE u.organization_id = p_organization_id
+       AND u.id = public.enterprise_scim_email_user_v1(p_organization_id, p_email)
   );
 END;
 $$;
@@ -72,7 +131,8 @@ BEGIN
         JOIN public.users u ON u.organization_id = su.organization_id AND u.id = su.user_id
        WHERE su.organization_id = p_organization_id
          AND (p_resource_id IS NULL OR su.id = p_resource_id)
-         AND (p_email IS NULL OR u.email = lower(btrim(p_email)))
+         AND u.access_scope_type <> 'platform'
+         AND (p_email IS NULL OR u.id = (SELECT public.enterprise_scim_email_user_v1(p_organization_id, p_email)))
     ), page AS (
       SELECT * FROM matching ORDER BY created_at, id LIMIT p_count OFFSET p_start_index - 1
     )
@@ -106,6 +166,7 @@ BEGIN
       FROM page p
       JOIN public.enterprise_scim_group_members gm ON gm.group_id = p.id AND gm.organization_id = p_organization_id
       JOIN public.users u ON u.organization_id = gm.organization_id AND u.id = gm.user_id
+                         AND u.access_scope_type <> 'platform'
       LEFT JOIN public.enterprise_scim_users su ON su.organization_id = gm.organization_id AND su.user_id = gm.user_id
      GROUP BY gm.group_id
   )
@@ -203,7 +264,8 @@ $$;
 
 -- Distinguish wire receipts from direct calls to the canonical writer. In
 -- particular, legacy group receipts contain raw user IDs and cannot be served.
-ALTER TABLE public.enterprise_scim_idempotency ADD COLUMN api_operation text;
+ALTER TABLE public.enterprise_scim_idempotency
+  ADD COLUMN api_operation text, ADD COLUMN api_user_ids uuid[];
 
 CREATE FUNCTION api.enterprise_scim_mutate_v1(
   p_organization_id uuid, p_token_id uuid, p_idempotency_key text, p_request_digest text,
@@ -217,6 +279,11 @@ DECLARE
   v_result jsonb;
   v_members jsonb;
   v_group_id uuid;
+  v_role_id uuid;
+  v_user_ids uuid[];
+  v_locked integer;
+  v_user_id uuid;
+  v_email text;
 BEGIN
   PERFORM public.enterprise_scim_require_token_v1(p_organization_id, p_token_id);
   IF p_idempotency_key IS NULL OR p_idempotency_key !~ '^[A-Za-z0-9._:-]{8,200}$'
@@ -240,24 +307,62 @@ BEGIN
     IF v_receipt.request_digest <> p_request_digest OR v_receipt.api_operation IS DISTINCT FROM p_operation THEN
       RAISE EXCEPTION 'SCIM idempotency conflict' USING ERRCODE = '23505';
     END IF;
+    -- A mapping may change after commit. Guard the original identities
+    -- without translating the request a second time or rebuilding its body.
+    IF (SELECT count(*) FROM public.users u WHERE u.id = ANY(v_receipt.api_user_ids)
+         AND u.organization_id = p_organization_id AND u.access_scope_type <> 'platform')
+       IS DISTINCT FROM cardinality(v_receipt.api_user_ids) THEN
+      RAISE EXCEPTION 'SCIM receipt outside tenant' USING ERRCODE = '42501';
+    END IF;
     RETURN jsonb_build_object('status', v_receipt.response_status, 'body', v_receipt.response_body);
   END IF;
 
-  IF p_operation IN ('user.update','user.delete') THEN
-    PERFORM 1 FROM public.enterprise_scim_users
-     WHERE organization_id = p_organization_id AND id = p_resource_id FOR UPDATE;
+  IF p_operation = 'user.create' THEN
+    SELECT u.id, u.email INTO v_user_id, v_email FROM public.users u
+     WHERE u.organization_id = p_organization_id AND u.id = nullif(p_payload->>'user_id','')::uuid
+       AND u.access_scope_type <> 'platform' FOR UPDATE;
+    IF NOT FOUND OR public.enterprise_scim_email_user_v1(p_organization_id, v_email) IS DISTINCT FROM v_user_id THEN
+      RAISE EXCEPTION 'invalid SCIM identity' USING ERRCODE = '42501';
+    END IF;
+    v_user_ids := ARRAY[v_user_id];
+  ELSIF p_operation IN ('user.update','user.delete') THEN
+    SELECT ARRAY[su.user_id] INTO v_user_ids FROM public.enterprise_scim_users su
+      JOIN public.users u ON u.organization_id = su.organization_id AND u.id = su.user_id
+     WHERE su.organization_id = p_organization_id AND su.id = p_resource_id
+       AND u.access_scope_type <> 'platform' FOR UPDATE OF su, u;
     IF NOT FOUND THEN RAISE EXCEPTION 'SCIM user not found' USING ERRCODE = 'P0002'; END IF;
-  ELSIF p_operation = 'group.create' THEN
-    SELECT coalesce(jsonb_agg(jsonb_build_object('value', id) ORDER BY id), '[]') INTO v_members
-      FROM unnest(public.enterprise_scim_member_ids_v1(p_organization_id, coalesce(p_payload->'members', '[]'))) id;
-    v_payload := jsonb_set(v_payload, '{members}', v_members);
-  ELSIF p_operation IN ('group.update','group.delete') THEN
-    PERFORM 1 FROM public.enterprise_scim_groups
-     WHERE organization_id = p_organization_id AND id = p_resource_id FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'SCIM group not found' USING ERRCODE = 'P0002'; END IF;
-    IF p_operation = 'group.update' THEN
-      v_payload := jsonb_set(v_payload, '{operations}', public.enterprise_scim_group_operations_v1(
-        p_organization_id, p_resource_id, p_payload->'operations'));
+  ELSIF p_operation IN ('group.create','group.update','group.delete') THEN
+    IF p_operation = 'group.create' THEN
+      SELECT id INTO v_role_id FROM public.rbac_roles
+       WHERE organization_id = p_organization_id AND key = lower(btrim(p_payload->>'role_key')) AND is_active FOR SHARE;
+      IF NOT FOUND THEN RAISE EXCEPTION 'invalid SCIM role' USING ERRCODE = '22023'; END IF;
+      SELECT coalesce(jsonb_agg(jsonb_build_object('value', id) ORDER BY id), '[]') INTO v_members
+        FROM unnest(public.enterprise_scim_member_ids_v1(p_organization_id, coalesce(p_payload->'members', '[]'))) id;
+      v_payload := jsonb_set(v_payload, '{members}', v_members);
+    ELSE
+      SELECT role_id INTO v_role_id FROM public.enterprise_scim_groups
+       WHERE organization_id = p_organization_id AND id = p_resource_id FOR UPDATE;
+      IF NOT FOUND THEN RAISE EXCEPTION 'SCIM group not found' USING ERRCODE = 'P0002'; END IF;
+      IF p_operation = 'group.update' THEN
+        v_payload := jsonb_set(v_payload, '{operations}', public.enterprise_scim_group_operations_v1(
+          p_organization_id, p_resource_id, p_payload->'operations'));
+        v_members := jsonb_path_query_array(v_payload, '$.operations[*] ? (@.path == "members").value[*]');
+      END IF;
+    END IF;
+
+    -- Match the canonical writer's group -> role -> user lock order. Lock
+    -- even members omitted from a patch: clear, active and delete touch them.
+    PERFORM pg_advisory_xact_lock(hashtextextended(format('enterprise_scim_group_role:%s:%s', p_organization_id, v_role_id), 0));
+    v_user_ids := ARRAY(
+      SELECT gm.user_id FROM public.enterprise_scim_group_members gm
+       WHERE gm.organization_id = p_organization_id AND gm.group_id = p_resource_id
+      UNION SELECT (item->>'value')::uuid FROM jsonb_array_elements(v_members) m(item)
+    );
+    PERFORM 1 FROM public.users u WHERE u.organization_id = p_organization_id AND u.id = ANY(v_user_ids)
+       AND u.access_scope_type <> 'platform' ORDER BY u.id FOR UPDATE;
+    GET DIAGNOSTICS v_locked = ROW_COUNT;
+    IF v_locked <> cardinality(v_user_ids) THEN
+      RAISE EXCEPTION 'invalid SCIM member' USING ERRCODE = '22023';
     END IF;
   END IF;
 
@@ -274,14 +379,21 @@ BEGIN
       INTO v_members FROM jsonb_array_elements(api.enterprise_scim_groups_v1(
         p_organization_id, p_token_id, v_group_id, 1, 1) #> '{resources,0,members}') m(item);
     v_result := jsonb_set(v_result, '{body,members}', v_members);
-    UPDATE public.enterprise_scim_idempotency SET response_body = v_result->'body'
-     WHERE organization_id = p_organization_id AND idempotency_key = p_idempotency_key;
   END IF;
+  UPDATE public.enterprise_scim_idempotency SET response_body = v_result->'body', api_user_ids = v_user_ids
+   WHERE organization_id = p_organization_id AND idempotency_key = p_idempotency_key;
   RETURN v_result;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.enterprise_scim_require_token_v1(uuid,uuid,integer,integer),
+REVOKE ALL ON FUNCTION public.enterprise_scim_authenticate_token_v1(text),
+  public.enterprise_scim_rotate_token_v1(text,text,text) FROM PUBLIC, anon, authenticated, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.enterprise_scim_authenticate_token_v1(text),
+  public.enterprise_scim_rotate_token_v1(text,text,text) TO service_role;
+
+REVOKE ALL ON FUNCTION public.enterprise_scim_valid_token_v1(public.enterprise_scim_tokens),
+  public.enterprise_scim_email_user_v1(uuid,text),
+  public.enterprise_scim_require_token_v1(uuid,uuid,integer,integer),
   public.enterprise_scim_member_ids_v1(uuid,jsonb),
   public.enterprise_scim_group_operations_v1(uuid,uuid,jsonb)
   FROM PUBLIC, anon, authenticated, ui_rpc_executor, service_role;

@@ -17,6 +17,7 @@ WHERE p.pronamespace = 'api'::regnamespace AND p.proname LIKE 'enterprise\_scim\
 SELECT ok(bool_and(NOT has_function_privilege(r, p.oid, 'EXECUTE')), 'translation helpers are internal')
 FROM pg_proc p CROSS JOIN unnest(ARRAY['service_role','anon','authenticated','ui_rpc_executor']) r
 WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
+  'enterprise_scim_valid_token_v1','enterprise_scim_email_user_v1',
   'enterprise_scim_member_ids_v1','enterprise_scim_group_operations_v1','enterprise_scim_require_token_v1');
 SELECT ok(NOT EXISTS (
   SELECT FROM pg_class c WHERE c.relnamespace = 'api'::regnamespace AND c.relname LIKE 'enterprise\_scim\_%'
@@ -31,7 +32,8 @@ SELECT gen_random_uuid() org, gen_random_uuid() other_org, gen_random_uuid() rol
 INSERT INTO public.organizations (id,name,slug)
 SELECT id, 'SCIM service', 'scim-' || id FROM fixture, unnest(ARRAY[org,other_org]) id;
 INSERT INTO public.users (id,organization_id,email,full_name,user_type,status,access_scope_type)
-SELECT id, CASE WHEN id = other_user THEN other_org ELSE org END, id || '@example.test',
+SELECT id, CASE WHEN id = other_user THEN other_org ELSE org END,
+       id || CASE WHEN id = second_user THEN '@Example.Test' ELSE '@example.test' END,
        'Synthetic', 'ops_admin', 'active', 'tenant'
 FROM fixture, unnest(ARRAY[first_user,second_user,other_user]) id;
 INSERT INTO public.rbac_roles (id,organization_id,key,name)
@@ -81,12 +83,60 @@ SELECT throws_ok($q$SELECT api.enterprise_scim_preprovisioned_user_v1(org,NULL,f
 SELECT is(api.enterprise_scim_preprovisioned_user_v1(org,token,other_user || '@example.test'), NULL::jsonb,
   'another tenant identity is invisible') FROM fixture;
 SELECT is(api.enterprise_scim_preprovisioned_user_v1(org,token,second_user || '@example.test'),
-  jsonb_build_object('id',second_user,'email',second_user || '@example.test','full_name','Synthetic'),
-  'only the pre-provisioning lookup exposes the canonical identity to the service') FROM fixture;
+  jsonb_build_object('id',second_user,'email',second_user || '@Example.Test','full_name','Synthetic'),
+  'lowercase lookup finds a mixed-case stored address and preserves its spelling') FROM fixture;
 SELECT throws_ok($q$SELECT pg_temp.mutate('bad-create','user.create',NULL,
   jsonb_build_object('user_id',other_user,'external_id','bad')) FROM fixture$q$,
   '42501', NULL, 'a foreign canonical identity cannot be mapped');
 
+RESET ROLE;
+-- A revoked token can be left active by an administrative write. Neither
+-- authentication nor rotation may use it, even if its expiry is in the future.
+UPDATE public.enterprise_scim_tokens t SET active = true, last_used_at = NULL, expires_at = now() + interval '1 day'
+  FROM fixture f WHERE t.id = f.old_token;
+SET LOCAL ROLE service_role;
+SELECT is((SELECT count(*) FROM api.enterprise_scim_authenticate_token_v1(repeat('1',64))), 0::bigint,
+  'revoked but active token cannot authenticate');
+SELECT is((SELECT count(*) FROM api.enterprise_scim_rotate_token_v1(repeat('1',64),repeat('3',64),'scim_Invalid')),
+  0::bigint, 'revoked but active token cannot rotate');
+SELECT throws_ok($q$SELECT api.enterprise_scim_mutate_v1(org,old_token,'revoked-delete',repeat('4',64),
+  'user.delete',first_mapping,'{}') FROM fixture$q$, '42501', NULL, 'revoked token ID cannot mutate');
+RESET ROLE;
+SELECT ok(t.active AND t.revoked_at IS NOT NULL AND t.last_used_at IS NULL,
+  'denied authentication and rotation leave token state untouched')
+  FROM public.enterprise_scim_tokens t JOIN fixture f ON f.old_token = t.id;
+SELECT is((SELECT count(*) FROM public.enterprise_scim_tokens WHERE organization_id = f.org), 2::bigint,
+  'no replacement token was issued') FROM fixture f;
+SELECT is((SELECT count(*) FROM public.enterprise_scim_audit WHERE organization_id = f.org AND operation = 'token.rotate'),
+  1::bigint, 'only the valid rotation was audited') FROM fixture f;
+
+UPDATE public.users u SET access_scope_type = 'platform' FROM fixture f WHERE u.id = f.second_user;
+SET LOCAL ROLE service_role;
+SELECT is(api.enterprise_scim_preprovisioned_user_v1(org,token,second_user || '@Example.Test'), NULL::jsonb,
+  'even same-organization platform accounts are invisible') FROM fixture;
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-create','user.create',NULL,
+  jsonb_build_object('user_id',second_user,'external_id','second','active',false,'full_name','Changed'))
+  FROM fixture$q$, '42501', NULL, 'a known platform UUID cannot be provisioned');
+RESET ROLE;
+SELECT ok(u.status = 'active' AND u.full_name = 'Synthetic' AND NOT EXISTS (
+  SELECT FROM public.enterprise_scim_users su WHERE su.user_id = u.id),
+  'denied provisioning did not change the account or create a mapping')
+  FROM public.users u JOIN fixture f ON f.second_user = u.id;
+UPDATE public.users u SET access_scope_type = 'tenant' FROM fixture f WHERE u.id = f.second_user;
+
+-- The raw email is unique, but its normalized form is not.
+UPDATE public.users u SET email = f.second_user || '@example.test' FROM fixture f WHERE u.id = f.first_user;
+SET LOCAL ROLE service_role;
+SELECT is(api.enterprise_scim_preprovisioned_user_v1(org,token,second_user || '@example.test'), NULL::jsonb,
+  'ambiguous normalized addresses cannot select an arbitrary identity') FROM fixture;
+SELECT is(api.enterprise_scim_users_v1(org,token,NULL,1,1,second_user || '@example.test'),
+  '{"total_results":0,"resources":[]}'::jsonb, 'ambiguous filter fails closed even when one account is mapped') FROM fixture;
+SELECT throws_ok($q$SELECT pg_temp.mutate('ambiguous-create','user.create',NULL,
+  jsonb_build_object('user_id',second_user,'external_id','second')) FROM fixture$q$,
+  '42501', NULL, 'provisioning rechecks ambiguity after lookup');
+RESET ROLE;
+UPDATE public.users u SET email = f.first_user || '@example.test' FROM fixture f WHERE u.id = f.first_user;
+SET LOCAL ROLE service_role;
 UPDATE fixture SET second_mapping = (pg_temp.mutate('user-create','user.create',NULL,
   jsonb_build_object('user_id',second_user,'external_id','second')) #>> '{body,id}')::uuid;
 SELECT isnt(second_mapping, second_user, 'User creation returns a SCIM mapping') FROM fixture;
@@ -96,7 +146,7 @@ SELECT is(api.enterprise_scim_users_v1(org,token,NULL,3,1,NULL),
   '{"total_results":2,"resources":[]}'::jsonb, 'out-of-range pages preserve total') FROM fixture;
 SELECT is(api.enterprise_scim_users_v1(org,token,NULL,2,1,NULL) #>> '{resources,0,id}',
   greatest(first_mapping,second_mapping)::text, 'equal creation instants use a stable ID tiebreaker') FROM fixture;
-SELECT is(api.enterprise_scim_users_v1(org,token,NULL,1,100,upper(second_user || '@example.test'))
+SELECT is(api.enterprise_scim_users_v1(org,token,NULL,1,100,'  ' || upper(second_user || '@example.test') || '  ')
     #>> '{resources,0,id}', second_mapping::text, 'email filter selects the mapped identity') FROM fixture;
 SELECT is(api.enterprise_scim_users_v1(org,token,other_mapping,1,1,NULL),
   '{"total_results":0,"resources":[]}'::jsonb, 'no foreign user details') FROM fixture;
@@ -161,6 +211,66 @@ SELECT is((SELECT count(*) FROM claims), 2::bigint, 'only successful creates cla
 SELECT is((SELECT count(*) FROM audits WHERE operation <> 'token.rotate'), 2::bigint, 'no failed request was audited');
 SELECT is((SELECT response_body FROM claims WHERE idempotency_key = 'group-create'), original->'body',
   'the stored response has wire IDs') FROM fixture;
+
+-- Simulate an existing mapped user being promoted outside the SCIM flow.
+UPDATE public.users u SET access_scope_type = 'platform' FROM fixture f WHERE u.id = f.first_user;
+SET LOCAL ROLE service_role;
+SELECT is(api.enterprise_scim_preprovisioned_user_v1(org,token,first_user || '@example.test'), NULL::jsonb,
+  'platform account with an exact email match stays hidden') FROM fixture;
+SELECT is(api.enterprise_scim_users_v1(org,token,first_mapping,1,1,NULL),
+  '{"total_results":0,"resources":[]}'::jsonb, 'platform mapping is hidden by ID') FROM fixture;
+SELECT is(api.enterprise_scim_users_v1(org,token,NULL,1,10,NULL) #>> '{resources,0,id}',
+  second_mapping::text, 'eligible tenant mapping remains visible') FROM fixture;
+SELECT is(api.enterprise_scim_users_v1(org,token,NULL,1,10,NULL)->>'total_results',
+  '1','platform mapping is excluded from totals') FROM fixture;
+SELECT is(api.enterprise_scim_groups_v1(org,token,group_id,1,1) #> '{resources,0,members}', '[]'::jsonb,
+  'a platform member and its address are hidden') FROM fixture;
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-edit','user.update',first_mapping,
+  '{"display_name":"Changed","active":false}') FROM fixture$q$, 'P0002', NULL, 'platform mapping is not editable');
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-delete','user.delete',first_mapping,'{}') FROM fixture$q$,
+  'P0002', NULL, 'platform mapping is not deletable');
+SELECT throws_ok($q$SELECT pg_temp.mutate('group-create','group.create',NULL,
+  pg_temp.create_group(jsonb_build_array(jsonb_build_object('value',first_mapping)))) FROM fixture$q$,
+  '42501', NULL, 'retry cannot reveal a promoted member from an old receipt');
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-group','group.create',NULL,
+  pg_temp.create_group(jsonb_build_array(jsonb_build_object('value',second_mapping),
+    jsonb_build_object('value',first_mapping))) || '{"external_id":"other"}') FROM fixture$q$,
+  '22023', NULL, 'a platform mapping rejects a mixed group create');
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-remove','group.update',group_id,
+  jsonb_build_object('operations',jsonb_build_array(pg_temp.change('remove',first_mapping)))) FROM fixture$q$,
+  '22023', NULL, 'cannot remove a platform member');
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-clear','group.update',group_id,
+  '{"operations":[{"op":"remove","path":"members"}]}') FROM fixture$q$,
+  '22023', NULL, 'remove-all cannot bypass scope checks');
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-disable','group.update',group_id,
+  '{"operations":[{"op":"replace","path":"active","value":false}]}') FROM fixture$q$,
+  '22023', NULL, 'group deactivation cannot revoke a platform grant');
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-drop','group.delete',group_id,'{}') FROM fixture$q$,
+  '22023', NULL, 'group deletion cannot revoke a platform grant');
+RESET ROLE;
+SELECT ok(EXISTS (
+  SELECT FROM fixture f JOIN public.users u ON u.id = f.first_user
+  JOIN public.enterprise_scim_users su ON su.id = f.first_mapping AND su.user_id = u.id
+  JOIN public.enterprise_scim_groups g ON g.id = f.group_id
+  JOIN public.enterprise_scim_group_members gm ON gm.group_id = g.id AND gm.user_id = u.id
+  WHERE u.full_name = 'Synthetic' AND u.status = 'active' AND su.active AND g.active
+), 'platform account, mapping, group and membership are intact');
+SELECT is((SELECT array_agg(user_id) FROM grants_now), ARRAY[first_user], 'platform grant preserved') FROM fixture;
+SELECT is((SELECT count(*) FROM claims), 2::bigint, 'no denied platform claim was committed');
+SELECT is((SELECT count(*) FROM audits), 3::bigint, 'no denied platform operation was audited');
+UPDATE public.users u SET access_scope_type = 'tenant' FROM fixture f WHERE u.id = f.first_user;
+UPDATE public.users u SET access_scope_type = 'platform' FROM fixture f WHERE u.id = f.second_user;
+SET LOCAL ROLE service_role;
+SELECT throws_ok($q$SELECT pg_temp.mutate('platform-add','group.update',group_id,
+  jsonb_build_object('operations',jsonb_build_array(pg_temp.change('add',second_mapping)))) FROM fixture$q$,
+  '22023', NULL, 'cannot add a platform mapping to a healthy group');
+RESET ROLE;
+SELECT is((SELECT array_agg(user_id) FROM grants_now), ARRAY[first_user], 'no platform grant created') FROM fixture;
+SELECT is((SELECT array_agg(gm.user_id) FROM public.enterprise_scim_group_members gm WHERE gm.group_id = f.group_id),
+  ARRAY[first_user], 'denied add did not change membership') FROM fixture f;
+SELECT is((SELECT count(*) FROM claims), 2::bigint, 'denied add wrote no receipt');
+SELECT is((SELECT count(*) FROM audits), 3::bigint, 'denied add wrote no audit');
+UPDATE public.users u SET access_scope_type = 'tenant' FROM fixture f WHERE u.id = f.second_user;
 
 SET LOCAL ROLE service_role;
 UPDATE fixture SET patched = pg_temp.mutate('patch-ordered','group.update',group_id,
@@ -229,6 +339,16 @@ SELECT throws_ok($q$SELECT api.enterprise_scim_groups_v1(org,token,group_id,1,1)
 UPDATE public.enterprise_scim_tokens t SET expires_at = now() - interval '1 day' FROM fixture f WHERE t.id = f.token;
 SELECT throws_ok($q$SELECT api.enterprise_scim_users_v1(org,token,NULL,1,10,NULL) FROM fixture$q$,
   '42501', NULL, 'expired token ID cannot read the directory');
+
+SELECT is((SELECT count(*) FROM api.enterprise_scim_authenticate_token_v1(repeat('2',64))), 0::bigint,
+  'expired token cannot authenticate');
+SELECT is((SELECT count(*) FROM api.enterprise_scim_rotate_token_v1(repeat('2',64),repeat('4',64),'scim_Expired')),
+  0::bigint, 'expired token cannot rotate');
+UPDATE public.enterprise_scim_tokens t SET expires_at = NULL, active = false FROM fixture f WHERE t.id = f.token;
+SELECT is((SELECT count(*) FROM api.enterprise_scim_authenticate_token_v1(repeat('2',64))), 0::bigint,
+  'inactive unrevoked token cannot authenticate');
+SELECT is((SELECT count(*) FROM api.enterprise_scim_rotate_token_v1(repeat('2',64),repeat('5',64),'scim_Inactive')),
+  0::bigint, 'inactive unrevoked token cannot rotate');
 
 SELECT * FROM finish();
 ROLLBACK;
