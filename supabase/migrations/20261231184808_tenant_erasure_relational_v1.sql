@@ -625,8 +625,7 @@ END;
 $logs$;
 
 CREATE OR REPLACE FUNCTION public.tenant_erase_batch_v1(p_organization_id uuid, p_batch integer DEFAULT 500)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
-SET app.audit_raw_operation TO 'erase' AS $function$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_started timestamptz := clock_timestamp();
   v_state public.organization_lifecycle;

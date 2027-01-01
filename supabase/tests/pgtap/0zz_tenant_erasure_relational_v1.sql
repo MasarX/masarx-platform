@@ -107,8 +107,8 @@ ALTER FUNCTION retention_is_held_v1(text,uuid,uuid,timestamptz) RENAME TO absent
 SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','missing helper');
 SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','batch without helper');
 ALTER FUNCTION absent_helper(text,uuid,uuid,timestamptz) RENAME TO retention_is_held_v1;
-SELECT ok((SELECT 'app.audit_raw_operation=erase' = ANY(proconfig) FROM pg_proc
-  WHERE oid = 'tenant_erase_batch_v1(uuid,integer)'::regprocedure), 'preserve the signed audit erasure mode');
+SELECT ok(pg_get_functiondef('public.tenant_erase_batch_v1(uuid,integer)'::regprocedure) !~* 'app[.]audit_raw_operation',
+  'tenant erasure does not use a session setting to authorize audit maintenance');
 SELECT ok((SELECT erase_step = 0 AND erase_after = '00000000-0000-0000-0000-000000000000' AND erase_files IS NULL FROM organization_lifecycle WHERE organization_id = pg_temp.i('a'))
   AND (SELECT is_active FROM bank_accounts WHERE id = pg_temp.i('held'))
   AND (SELECT count(*) = 3 FROM settings_resolution_log WHERE organization_id = pg_temp.i('a') AND id = pg_temp.i('log')),
