@@ -1,12 +1,29 @@
--- The hourly purge stays available before Vault configuration. Once activated, only
--- a verified prefix can be deleted, and its new boundary is sealed in the same transaction.
+-- Raw deletion stays paused until owner activation. The hold guard and replay trigger
+-- from 20270101040104 remain in force for every row removed by a verified prefix purge.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
+SELECT 'public.audit_raw_held_v1(public.audit_table_changes,regclass,timestamptz)'::regprocedure;
+
 UPDATE public.partitioning_config
    SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{retention_policy}', '"retain"', true)
  WHERE table_name = 'audit_table_changes';
+
+-- A partition can have a disabled clone even when both parent triggers are enabled.
+CREATE FUNCTION public.audit_raw_require_custody_v1() RETURNS VOID
+LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_setting('session_replication_role') = 'replica'
+    OR EXISTS (SELECT FROM pg_partition_tree('public.audit_table_changes') p
+    WHERE (SELECT count(*) FROM pg_trigger WHERE tgrelid = p.relid
+      AND tgenabled IN ('O', 'A') AND (tgname, tgfoid) IN (
+        ('audit_raw_hold_guard', 'public.audit_raw_hold_guard_v1()'::regprocedure),
+        ('audit_raw_replay', 'public.audit_raw_replay_v1()'::regprocedure))) <> 2) THEN
+    RAISE EXCEPTION 'Raw audit hold and replay triggers must be enabled' USING ERRCODE = '55000';
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.audit_raw_require_custody_v1() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION public.purge_audit_table_changes_v1(
   p_keep INTERVAL DEFAULT INTERVAL '30 days', p_batch INTEGER DEFAULT 50000
@@ -25,6 +42,8 @@ BEGIN
   IF NOT public.audit_raw_active_v1() THEN
     RAISE EXCEPTION 'Raw audit sealing has not been activated' USING ERRCODE = '55000';
   END IF;
+  LOCK TABLE public.retention_legal_holds IN SHARE MODE;
+  PERFORM public.audit_raw_require_custody_v1();
   FOR h IN
     SELECT heads.* FROM public.audit_trail_heads heads WHERE EXISTS (
       SELECT 1 FROM public.audit_table_changes a WHERE a.organization_id = heads.organization_id
@@ -34,9 +53,12 @@ BEGIN
     IF (public.audit_raw_verify_v1(h.organization_id)->>'intact')::boolean IS NOT TRUE THEN
       RAISE EXCEPTION 'Raw audit verification failed before purge' USING ERRCODE = '23514';
     END IF;
-    SELECT COALESCE(min(seq) FILTER (WHERE created_at >= v_cutoff) - 1, max(seq)) INTO v_through
-      FROM (SELECT seq, created_at FROM public.audit_table_changes
-        WHERE organization_id = h.organization_id ORDER BY seq LIMIT p_batch - v_total) candidates;
+    -- The verified chain is contiguous. Stop inspecting rows at the first barrier in this batch.
+    v_through := least(h.table_changes_last_seq, h.table_changes_purged_through_seq + (p_batch - v_total));
+    SELECT COALESCE((SELECT a.seq - 1 FROM public.audit_table_changes a
+      WHERE a.organization_id = h.organization_id AND a.seq <= v_through
+        AND (a.created_at >= v_cutoff OR public.audit_raw_held_v1(a, a.tableoid::regclass, clock_timestamp()) IS NOT FALSE)
+      ORDER BY a.seq LIMIT 1), v_through) INTO v_through;
     CONTINUE WHEN v_through = h.table_changes_purged_through_seq;
     UPDATE public.audit_trail_heads heads SET table_changes_purged_through_seq = v_through,
       table_changes_purged_hash = a.hash FROM public.audit_table_changes a
@@ -72,6 +94,7 @@ SET lock_timeout TO '5s'
 AS $$
 DECLARE
   t jsonb;
+  target regclass;
   row_tableoid oid;
   row_ctid tid;
   deleted_count bigint;
@@ -88,24 +111,26 @@ BEGIN
     skipped_fk_count := 0;
     target_errors := '[]'::jsonb;
     BEGIN
-      IF (t->>'rel')::regclass = 'public.audit_table_changes'::regclass AND public.audit_raw_active_v1() THEN
+      target := (t->>'rel')::regclass;
+      IF target = 'public.audit_table_changes'::regclass THEN
         deleted_count := public.purge_audit_table_changes_v1((t->>'keep')::interval, p_batch);
+      ELSIF pg_partition_root(target) = 'public.audit_table_changes'::regclass THEN
+        RAISE EXCEPTION 'Raw retention must target the full chain' USING ERRCODE = '22023';
       ELSE
-        EXECUTE format(
-          'DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2)',
-          (t->>'rel')::regclass, t->>'ts')
-        USING t->>'keep', p_batch;
-        GET DIAGNOSTICS deleted_count = ROW_COUNT;
-      END IF;
-    EXCEPTION
-      WHEN foreign_key_violation THEN
+        -- Only independent logs may fall back to skipping FK-blocked rows.
         BEGIN
+          EXECUTE format(
+            'DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2)',
+            target, t->>'ts')
+          USING t->>'keep', p_batch;
+          GET DIAGNOSTICS deleted_count = ROW_COUNT;
+        EXCEPTION WHEN foreign_key_violation THEN
           FOR row_tableoid, row_ctid IN EXECUTE format(
             'SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2',
-            (t->>'rel')::regclass, t->>'ts')
+            target, t->>'ts')
           USING t->>'keep', p_batch LOOP
             BEGIN
-              EXECUTE format('DELETE FROM %1$s WHERE tableoid = $1 AND ctid = $2', (t->>'rel')::regclass)
+              EXECUTE format('DELETE FROM %1$s WHERE tableoid = $1 AND ctid = $2', target)
               USING row_tableoid, row_ctid;
               GET DIAGNOSTICS row_deleted = ROW_COUNT;
               deleted_count := deleted_count + row_deleted;
@@ -117,10 +142,9 @@ BEGIN
                 EXIT;
             END;
           END LOOP;
-        EXCEPTION
-          WHEN OTHERS THEN
-            target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
         END;
+      END IF;
+    EXCEPTION
       WHEN OTHERS THEN
         target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
     END;
@@ -135,101 +159,8 @@ $$;
 REVOKE ALL ON FUNCTION public.purge_log_retention_v1(JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.purge_log_retention_v1(JSONB, INTEGER) TO service_role;
 
--- Statement triggers do not propagate to partitions. Protect both existing children and
--- future leaves locked down by create_next_partitions(), including direct TRUNCATE.
-CREATE FUNCTION public.audit_raw_guard_partition_v1(p_rel REGCLASS) RETURNS VOID
-LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $$
-BEGIN
-  IF pg_partition_root(p_rel) IS DISTINCT FROM 'public.audit_table_changes'::regclass THEN
-    RAISE EXCEPTION 'Expected a raw audit partition' USING ERRCODE = '22023';
-  END IF;
-  EXECUTE format('REVOKE TRIGGER, TRUNCATE ON TABLE %s FROM service_role', p_rel);
-  EXECUTE format('CREATE OR REPLACE TRIGGER audit_table_changes_guard_truncate
-    BEFORE TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION public.audit_table_changes_guard_v1()', p_rel);
-END $$;
-REVOKE ALL ON FUNCTION public.audit_raw_guard_partition_v1(REGCLASS) FROM PUBLIC, anon, authenticated, service_role;
-
-CREATE OR REPLACE FUNCTION public.enforce_service_only_rls_v1(p_rel regclass)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO public, pg_temp
-AS $$
-DECLARE
-  v_schema TEXT;
-  v_relname TEXT;
-  v_policy TEXT;
-  v_is_leaf BOOLEAN;
-  v_is_finance_tree BOOLEAN;
-BEGIN
-  SELECT n.nspname, c.relname, c.relkind = 'r'
-    INTO v_schema, v_relname, v_is_leaf
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE c.oid = p_rel;
-
-  IF v_schema IS NULL OR v_relname IS NULL THEN
-    RAISE EXCEPTION 'enforce_service_only_rls_v1: relation not found (%).', p_rel;
-  END IF;
-
-  EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', v_schema, v_relname);
-
-  EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC', v_schema, v_relname);
-  EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM anon', v_schema, v_relname);
-  EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM authenticated', v_schema, v_relname);
-  v_is_finance_tree := pg_partition_root(p_rel) = to_regclass('public.finance_events');
-  IF v_is_finance_tree OR p_rel IN (
-    to_regclass('public.finance_event_dedupe'),
-    to_regclass('public.settlement_events'),
-    to_regclass('public.settlement_batch_finance_events'),
-    to_regclass('public.billing_invoice_events')
-  ) THEN
-    EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM service_role', v_schema, v_relname);
-    EXECUTE format('GRANT SELECT, INSERT ON TABLE %I.%I TO service_role', v_schema, v_relname);
-
-    -- Install local triggers so detaching a partition preserves its ledger guard.
-    IF v_is_finance_tree AND v_is_leaf THEN
-      EXECUTE format(
-        'CREATE OR REPLACE TRIGGER trg_ledger_immutable_rows_v1
-           BEFORE UPDATE OR DELETE ON %I.%I FOR EACH ROW
-           EXECUTE FUNCTION public.immutable_ledger_block_mutation_trg_v1(''finance_events'')',
-        v_schema, v_relname
-      );
-      EXECUTE format(
-        'CREATE OR REPLACE TRIGGER trg_ledger_immutable_truncate_v1
-           BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT
-           EXECUTE FUNCTION public.immutable_ledger_block_mutation_trg_v1(''finance_events'')',
-        v_schema, v_relname
-      );
-    END IF;
-  ELSIF pg_partition_root(p_rel) = 'public.audit_table_changes'::regclass AND public.audit_raw_active_v1() THEN
-    EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM service_role', v_schema, v_relname);
-    EXECUTE format('GRANT SELECT, INSERT ON TABLE %I.%I TO service_role', v_schema, v_relname);
-    PERFORM public.audit_raw_guard_partition_v1(p_rel);
-  ELSE
-    EXECUTE format('GRANT ALL ON TABLE %I.%I TO service_role', v_schema, v_relname);
-  END IF;
-
-  v_policy := v_relname || '_service_policy';
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = v_schema
-      AND tablename = v_relname
-      AND policyname = v_policy
-  ) THEN
-    EXECUTE format(
-      'CREATE POLICY %I ON %I.%I FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE)',
-      v_policy, v_schema, v_relname
-    );
-  END IF;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.enforce_service_only_rls_v1(REGCLASS) FROM PUBLIC, anon, authenticated, service_role;
-
 -- Bootstrap rewrites retained rows under an exclusive lock. Keep it out of the deploy
--- transaction and leave both existing jobs untouched until the owner provisions Vault.
+-- transaction. Require Vault and working custody triggers before lifting the deletion pause.
 -- Only the owner can activate. Install the chain after a00_ingress_persistence_redaction
 -- alphabetically, so even the one-time UPDATE hashes the actual sanitized NEW record.
 CREATE FUNCTION public.activate_audit_table_changes_v1() RETURNS VOID
@@ -239,6 +170,7 @@ BEGIN
   PERFORM public.audit_seal_key_v1();
   LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;
   IF public.audit_raw_active_v1() THEN RETURN; END IF;
+  PERFORM public.audit_raw_require_custody_v1();
   CREATE TRIGGER audit_table_changes_chain_before_insert
     BEFORE INSERT OR UPDATE OF seq ON public.audit_table_changes
     FOR EACH ROW EXECUTE FUNCTION public.audit_table_change_chain_v1();
@@ -250,16 +182,14 @@ BEGIN
   END LOOP;
   CREATE TRIGGER audit_table_changes_guard BEFORE UPDATE OR DELETE ON public.audit_table_changes
     FOR EACH ROW EXECUTE FUNCTION public.audit_table_changes_guard_v1();
-  FOR r IN SELECT relid FROM pg_partition_tree('public.audit_table_changes'::regclass) LOOP
-    PERFORM public.audit_raw_guard_partition_v1(r.relid);
-  END LOOP;
+  DROP TRIGGER audit_raw_delete_paused ON public.audit_table_changes;
   PERFORM public.run_audit_table_changes_sealer_v1();
   PERFORM cron.schedule('audit_table_changes_seal_minutely', '* * * * *',
     'SELECT public.run_audit_table_changes_sealer_v1()');
 END $$;
 REVOKE ALL ON FUNCTION public.activate_audit_table_changes_v1() FROM PUBLIC, anon, authenticated, service_role;
 COMMENT ON FUNCTION public.activate_audit_table_changes_v1() IS
-  'After provisioning a random Vault audit_seal_signing_key, run once as owner to bootstrap, sign and enable raw sealing.';
+  'Only after verifying chain-ordered restore replay and provisioning audit_seal_signing_key, activate as owner to enable signed prefix deletion.';
 
 CREATE FUNCTION public.ui_verify_audit_table_changes_v1(p_organization_id UUID DEFAULT NULL)
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$

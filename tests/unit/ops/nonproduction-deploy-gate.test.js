@@ -99,15 +99,17 @@ test('permits the settings read capability migration without an approval', () =>
 });
 
 test('raw audit activation is additive and leaves event sealing independent of the Vault key', () => {
-  const chain = source('supabase/migrations/20261230102504_audit_table_changes_integrity_v1.sql');
-  const retention = source('supabase/migrations/20261230102514_audit_table_changes_purge_integrity_v1.sql');
+  const chain = source('supabase/migrations/20270101040204_audit_table_changes_integrity_v1.sql');
+  const retention = source('supabase/migrations/20270101040214_audit_table_changes_purge_integrity_v1.sql');
   expect(sqlRisk(chain)).toBe('');
   expect(sqlRisk(retention)).toBe('');
   expect(chain).toContain("FROM vault.decrypted_secrets WHERE name = 'audit_seal_signing_key'");
   expect(chain + retention).not.toContain('app.audit_seal_signing_key');
   expect(chain + retention).not.toContain('FUNCTION public.seal_audit_events_v1');
   expect(retention).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
-  expect(retention).toContain('CREATE OR REPLACE TRIGGER audit_table_changes_guard_truncate');
+  expect(retention).toMatch(/CREATE TRIGGER audit_table_changes_guard BEFORE UPDATE OR DELETE[\s\S]*DROP TRIGGER audit_raw_delete_paused/);
+  expect(retention).toMatch(/LOCK TABLE public\.retention_legal_holds IN SHARE MODE;[\s\S]*public\.audit_raw_held_v1\(a, a\.tableoid::regclass,/);
+  expect(retention).not.toContain('FUNCTION public.enforce_service_only_rls_v1');
   expect(retention).toContain("'SELECT public.run_audit_table_changes_sealer_v1()'");
   expect(retention).toContain('REVOKE ALL ON FUNCTION public.activate_audit_table_changes_v1() FROM PUBLIC, anon, authenticated, service_role');
   expect(retention).toContain('PERFORM public.audit_seal_key_v1();');

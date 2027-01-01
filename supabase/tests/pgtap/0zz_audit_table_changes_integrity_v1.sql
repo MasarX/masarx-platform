@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
-SELECT plan(82);
+SELECT plan(98);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'signed manifests exist');
 SELECT is((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -22,6 +22,7 @@ SELECT ok(NOT has_function_privilege('service_role', 'public.audit_seal_key_v1()
 -- A dedicated historical range avoids any dependence on the rolling partition window.
 CREATE TABLE public.audit_table_changes_integrity_old PARTITION OF public.audit_table_changes_p0
   FOR VALUES FROM ('1900-01-01') TO ('1900-02-01');
+SELECT public.enforce_service_only_rls_v1('public.audit_table_changes_integrity_old');
 CREATE TEMP TABLE fx AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS other,
   gen_random_uuid() AS admin, gen_random_uuid() AS staff, gen_random_uuid() AS client,
   gen_random_uuid() AS sender, gen_random_uuid() AS client_user, gen_random_uuid() AS sender_user,
@@ -48,10 +49,19 @@ SELECT throws_ok('SELECT public.activate_audit_table_changes_v1()', '22023', NUL
 SELECT ok(NOT public.audit_raw_active_v1() AND NOT EXISTS (SELECT 1 FROM cron.job
   WHERE jobname = 'audit_table_changes_seal_minutely'), 'unconfigured installs leave the new job off');
 SELECT lives_ok('SELECT public.seal_audit_events_v1()', 'event sealing still works without a raw signing key');
+SAVEPOINT paused;
 SELECT pg_temp.add_raw(expired, '1900-01-02') FROM fx;
-SELECT is((public.purge_log_retention_v1(
-  '[{"rel":"public.audit_table_changes","ts":"created_at","keep":"100 years"}]')->'public.audit_table_changes'->>'deleted'),
-  '1', 'original retention continues before activation');
+CREATE TEMP TABLE paused_result AS SELECT public.purge_log_retention_v1('[
+  {"rel":"public.audit_table_changes","ts":"created_at","keep":"100 years"},
+  {"rel":"public.audit_table_changes_integrity_old","ts":"created_at","keep":"100 years"}]') AS result;
+SELECT is((SELECT result #>> '{public.audit_table_changes,errors,0,sqlstate}' FROM paused_result),
+  '55000', 'the generic purge cannot bypass the pause before activation');
+SELECT is((SELECT result #>> '{public.audit_table_changes_integrity_old,errors,0,sqlstate}' FROM paused_result),
+  '22023', 'the generic purge refuses raw leaf targets before activation');
+SELECT ok((SELECT count(*) = 1 FROM public.audit_table_changes_integrity_old)
+  AND NOT EXISTS (SELECT FROM public.retention_erasure_replay JOIN fx ON organization_id = expired),
+  'paused attempts retain evidence and record no erasures');
+ROLLBACK TO paused;
 
 -- Simulate historical ingress values stored before the sanitizer was installed.
 SET LOCAL session_replication_role = replica;
@@ -60,6 +70,11 @@ INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name
 SET LOCAL session_replication_role = origin;
 CREATE TEMP TABLE signing AS SELECT encode(gen_random_bytes(32), 'hex') AS material;
 SELECT vault.create_secret(material, 'audit_seal_signing_key', 'Rollback-only audit test') FROM signing;
+SAVEPOINT missing_replay;
+ALTER TABLE public.audit_table_changes DISABLE TRIGGER audit_raw_replay;
+SELECT throws_ok('SELECT public.activate_audit_table_changes_v1()', '55000', NULL,
+  'activation cannot lift the deletion pause without replay');
+ROLLBACK TO missing_replay;
 SELECT public.activate_audit_table_changes_v1();
 SELECT ok(public.audit_raw_active_v1() AND (SELECT count(*) = 1 FROM cron.job
   WHERE jobname = 'audit_table_changes_seal_minutely'), 'activation installs the guard and one scheduled sealer');
@@ -175,6 +190,61 @@ RESET ROLE;
 RESET app.audit_raw_operation;
 SELECT is((SELECT count(*) FROM public.audit_table_changes JOIN fx ON organization_id = expired),
   3::bigint, 'denied direct writes leave all rows in place');
+
+SAVEPOINT custody;
+SET LOCAL session_replication_role = replica;
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '55000', NULL, 'purge requires firing row triggers');
+ROLLBACK TO custody;
+ALTER TABLE public.audit_table_changes_integrity_old DISABLE TRIGGER audit_raw_replay;
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '55000', NULL,
+  'a disabled leaf replay trigger blocks prefix deletion');
+ROLLBACK TO custody;
+CREATE TEMP TABLE originals AS SELECT a.id, a.organization_id, a.created_at, a.seq
+  FROM public.audit_table_changes a JOIN fx ON a.organization_id = expired;
+INSERT INTO public.retention_legal_holds(relation_name, organization_id, record_id, reason, released_at)
+  SELECT 'public.audit_table_changes', organization_id, id, 'prefix fixture', now() + interval '1 day'
+  FROM originals WHERE seq = 1;
+SELECT pg_temp.add_raw(other, '1900-01-06') FROM fx;
+SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 1::bigint,
+  'a scheduled release protects the first row but another organization progresses');
+SELECT ok((SELECT count(*) = 3 FROM public.audit_table_changes JOIN fx ON organization_id = expired)
+  AND (SELECT count(*) = 1 FROM public.retention_erasure_replay JOIN fx ON organization_id = other)
+  AND (SELECT pg_temp.intact(other) AND pg_temp.intact(expired) FROM fx), 'only the other chain advanced');
+UPDATE public.retention_legal_holds SET relation_name = 'public.audit_table_changes_integrity_old', released_at = NULL
+  WHERE record_id = (SELECT id FROM originals WHERE seq = 1);
+SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 0::bigint, 'a physical hold blocks the entire prefix');
+SELECT is(public.purge_log_retention_v1(
+  '[{"rel":"public.audit_table_changes_integrity_old","ts":"created_at","keep":"100 years"}]')
+  #>> '{public.audit_table_changes_integrity_old,errors,0,sqlstate}', '22023', 'no leaf fallback after activation');
+UPDATE public.retention_legal_holds SET record_id = (SELECT id FROM originals WHERE seq = 2)
+  WHERE record_id = (SELECT id FROM originals WHERE seq = 1);
+SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 1::bigint, 'a middle hold permits only its predecessor');
+SELECT ok((SELECT table_changes_purged_through_seq = 1 AND pg_temp.intact(expired)
+  FROM public.audit_trail_heads JOIN fx ON organization_id = expired)
+  AND (SELECT array_agg(seq ORDER BY seq) = ARRAY[2,3]::bigint[] FROM public.audit_table_changes JOIN fx
+    ON organization_id = expired), 'the held row and its entire suffix remain intact');
+SELECT is((SELECT count(*) FROM public.retention_erasure_replay JOIN fx ON organization_id = expired),
+  1::bigint, 'no replay events for held or skipped rows');
+UPDATE public.retention_legal_holds SET released_at = now() WHERE record_id = (SELECT id FROM originals WHERE seq = 2);
+SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 2::bigint, 'release resumes at the held boundary');
+SET LOCAL timezone TO 'UTC';
+SELECT ok((SELECT count(*) = 3 AND count(DISTINCT o.seq) = 3 AND bool_and(
+    e.root_relation_name = 'public.audit_table_changes' AND e.relation_name = 'public.audit_table_changes_integrity_old'
+    AND e.record_key = to_jsonb(o) - 'seq')
+  FROM originals o JOIN public.retention_erasure_replay e ON e.record_id = o.id AND e.organization_id = o.organization_id)
+  AND (SELECT pg_temp.intact(expired) FROM fx), 'each deletion records its exact UTC key once and leaves a valid seal');
+ROLLBACK TO custody;
+CREATE FUNCTION pg_temp.reject_replay() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE foreign_key_violation USING MESSAGE = 'replay fixture'; END $$;
+CREATE TRIGGER reject_replay BEFORE INSERT ON public.retention_erasure_replay
+  FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_replay();
+SELECT is(public.purge_log_retention_v1('[{"rel":"public.audit_table_changes","ts":"created_at","keep":"100 years"}]')
+  #>> '{public.audit_table_changes,errors,0,sqlstate}', '23503', 'replay failure never enters row-wise FK fallback');
+SELECT ok((SELECT table_changes_purged_through_seq = 0 AND pg_temp.intact(expired)
+  FROM public.audit_trail_heads JOIN fx ON organization_id = expired)
+  AND NOT EXISTS (SELECT FROM public.retention_erasure_replay JOIN fx ON organization_id = expired),
+  'a replay failure rolls back the entire prefix and seal');
+ROLLBACK TO custody;
 
 SAVEPOINT corrupt;
 SET LOCAL session_replication_role = replica;

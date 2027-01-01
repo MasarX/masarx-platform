@@ -318,11 +318,6 @@
       "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
       "sha256": "60ba2d18f465eb0829aab00521759c729b4d5bf862a6b0127ce1fc5d47412053",
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
-    },
-    {
-      "file": "supabase/migrations/20261230102514_audit_table_changes_purge_integrity_v1.sql",
-      "sha256": "1ad86518dff629adc86fb62d926908b10be785fa0fcb1e282e35b62ac60deb61",
-      "reason": "Preserves the owner-only partition RLS helper from 20261121022928 with catalog-quoted targets and existing finance and non-audit grants. Activated raw audit leaves receive service_role SELECT and INSERT only. The owner installs truncate guards and revokes service_role TRIGGER and TRUNCATE only on regclass targets rooted at public.audit_table_changes."
     }
   ]
 }

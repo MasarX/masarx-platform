@@ -1,4 +1,4 @@
--- Install the primitives first. Activation, including bootstrap, is atomic in 102514.
+-- Install the primitives first. Activation, including bootstrap, is atomic in 20270101040214.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
@@ -101,9 +101,7 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.audit_table_change_chain_v1() FROM PUBLIC, anon, authenticated, service_role;
 
--- These settings delimit the existing bounded SECURITY DEFINER routines. The invoker guard
--- also requires owner-only privileges, so setting a session variable cannot authorize DML.
-ALTER FUNCTION public.tenant_erase_batch_v1(UUID, INTEGER) SET app.audit_raw_operation TO 'erase';
+-- The tenant eraser already sets its own mode. Both paths also require owner privileges.
 ALTER FUNCTION public.backfill_ingress_persisted_redaction_v1(INTEGER) SET app.audit_raw_operation TO 'sanitize';
 
 CREATE FUNCTION public.audit_table_changes_guard_v1() RETURNS trigger
@@ -113,7 +111,7 @@ DECLARE
   v_key BYTEA;
   v_mutable TEXT[] := ARRAY['row_old', 'row_new', 'request_context'];
 BEGIN
-  IF TG_OP = 'TRUNCATE' OR NOT has_function_privilege(current_user, 'public.audit_seal_key_v1()', 'EXECUTE') THEN
+  IF NOT has_function_privilege(current_user, 'public.audit_seal_key_v1()', 'EXECUTE') THEN
     RAISE EXCEPTION 'Raw audit changes require an authorized maintenance routine' USING ERRCODE = '42501';
   END IF;
   IF TG_OP = 'DELETE' AND OLD.created_at < now() - INTERVAL '30 days' AND EXISTS (
