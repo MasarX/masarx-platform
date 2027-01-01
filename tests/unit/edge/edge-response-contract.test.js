@@ -82,6 +82,16 @@ describe("registry-wide Edge response contract", () => {
     expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 
+  test("keeps server metadata separate from the verified tenant callback", async () => {
+    const serverInfo = Object.freeze({ remoteAddr: { hostname: "203.0.113.42" } });
+    const handler = jest.fn(() => Response.json({ ok: true }));
+    const req = new Request("https://edge.example.test");
+    const response = await shared.withEdgeResponseContext(handler)(req, serverInfo);
+    expect(handler.mock.calls[0][1]).toBe(serverInfo);
+    expect(handler.mock.calls[0][2]).toEqual(expect.any(Function));
+    expect(JSON.stringify([...response.headers]) + await response.text()).not.toContain("203.0.113.42");
+  });
+
   test("injects context without consuming the inbound body", async () => {
     const request = new Request("https://edge.example.test", {
       method: "POST",

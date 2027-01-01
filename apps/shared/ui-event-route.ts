@@ -335,7 +335,7 @@ export async function handleUiEventRequest(
       );
     }
     parsed = text ? JSON.parse(text) : null;
-  } catch (_error) {
+  } catch {
     return jsonResponseWithRequestId(
       { error: "Invalid payload.", requestId },
       400,

@@ -382,6 +382,26 @@ test("falls back to root telemetry endpoint when configured base path is not act
   unmount();
 });
 
+test.each(["1", "0"])("page exit propagates the browser sampling decision at rate %s", async rate => {
+  jest.replaceProperty(process, "env", {
+    ...process.env, NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example",
+    NEXT_PUBLIC_OTEL_TRACES_SAMPLER_ARG: rate, NEXT_PUBLIC_UI_EVENT_MAX_BYTES: "5000",
+  });
+  const { unmount } = renderReporter();
+  reportUiEvent(createEvent("private"));
+  window.dispatchEvent(new Event("pagehide"));
+  await Promise.resolve();
+  unmount();
+  expect(sendBeaconMock).not.toHaveBeenCalled();
+  const [[url, request], ...signals] = fetchMock.mock.calls;
+  expect(url).toBe("/api/ui-event");
+  expect(request.keepalive).toBe(true);
+  const log = JSON.parse(signals.at(-1)[1].body).resourceLogs[0].scopeLogs[0].logRecords[0];
+  expect(request.headers.traceparent).toBe(["00", log.traceId, log.spanId, "0" + rate].join("-"));
+  expect(signals.filter(([target]) => target.endsWith("/traces"))).toHaveLength(Number(rate));
+  expect(JSON.stringify(signals)).not.toContain("private");
+});
+
 test("a browser batch propagates its span without exporting client event context", async () => {
   process.env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT = "https://collector.example";
   try {

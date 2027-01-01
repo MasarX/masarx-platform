@@ -150,12 +150,12 @@ export function UiTelemetryReporter({ appBasePath }: { appBasePath: string }) {
           });
         };
         const shouldUseBeacon =
-          canUseBeacon && Boolean(options?.preferBeacon);
+          !context && canUseBeacon && Boolean(options?.preferBeacon);
         if (shouldUseBeacon) {
           if (resolveByteLength(payload) <= maxBytes) {
             const eventPayload = new Blob([payload], { type: "application/json" });
             const beaconEndpoint = appendRequestIdQuery(endpoint, requestId);
-            finish(!navigator.sendBeacon(beaconEndpoint, eventPayload));
+            navigator.sendBeacon(beaconEndpoint, eventPayload);
             continue;
           }
         }

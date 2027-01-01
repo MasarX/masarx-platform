@@ -1,7 +1,6 @@
 import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   buildErrorEnvelope,
-  deriveChildTraceparent,
   extractToken,
   invokeSupabaseRpcWithAuthFallback,
   isEdgeSmokeRequest,
@@ -223,7 +222,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const corsHeaders = corsPolicy.headers;
   const requestId = req.headers.get("x-request-id")?.trim() || null;
   const trace = resolveTraceContext(req, correlationId);
-  const apiCallerTraceparent = deriveChildTraceparent(trace.traceparent) || trace.traceparent;
   const toErrorBody = (
     status: number,
     body: Record<string, unknown>,
@@ -484,7 +482,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
             jobId,
             job?.timeout_seconds ?? null,
             responseCorrelationId,
-            apiCallerTraceparent,
+            trace.traceparent,
             trace.tracestate ?? null,
             trace.trace_id,
             trace.span_id,
