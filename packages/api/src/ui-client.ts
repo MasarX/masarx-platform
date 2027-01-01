@@ -478,33 +478,21 @@ export function createUiClientFromSupabase(
       offset: number = 0,
       sort?: UiSort | null,
       options?: UiListResourceOptions | null
-    ) => {
-      const args = buildListResourceArgs(resource, filters, limit, offset, sort, options);
-      if (resource === "audit_table_changes") {
-        return rpc<UiResourceList>("ui_list_audit_table_changes_v1", {
-          p_filters: args.p_filters,
-          p_limit: args.p_limit,
-          p_offset: args.p_offset,
-          p_sort: args.p_sort,
-        });
-      }
-      return rpc<UiResourceList>("ui_list_resource_v1", args);
-    },
+    ) =>
+      rpc<UiResourceList>(
+        "ui_list_resource_v1",
+        buildListResourceArgs(resource, filters, limit, offset, sort, options)
+      ),
     resourceMetrics: (
       resource: string,
       filters?: Record<string, unknown>,
       columns?: string[] | null
     ) =>
-      resource === "audit_table_changes"
-        ? rpc<UiResourceMetrics>("ui_audit_table_changes_metrics_v1", {
-            p_filters: filters ?? {},
-            p_columns: columns ?? null,
-          })
-        : rpc<UiResourceMetrics>("ui_resource_metrics_v1", {
-            p_resource: resource,
-            p_filters: filters ?? {},
-            p_columns: columns ?? null,
-          }),
+      rpc<UiResourceMetrics>("ui_resource_metrics_v1", {
+        p_resource: resource,
+        p_filters: filters ?? {},
+        p_columns: columns ?? null,
+      }),
     updateResource: (params: {
       resource: string;
       id: string;
@@ -1029,9 +1017,7 @@ export function createUiClientFromSupabase(
         p_config: params.config ?? {},
       }),
     getResource: (resource: string, id: string) =>
-      resource === "audit_table_changes"
-        ? rpc<UiResourceDetail>("ui_get_audit_table_change_v1", { p_id: id })
-        : rpc<UiResourceDetail>("ui_get_resource_v1", { p_resource: resource, p_id: id }),
+      rpc<UiResourceDetail>("ui_get_resource_v1", { p_resource: resource, p_id: id }),
     getWorkflowRunOutputStatus: (
       workflowRunId: string,
       outputUrlPaths?: string[] | null

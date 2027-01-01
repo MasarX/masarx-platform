@@ -214,17 +214,6 @@ const getUiServerClient = cache(() => {
     options?: UiListResourceOptions | null
   ) => {
     const args = buildListResourceArgs(resource, filters, limit, offset, sort, options);
-    if (resource === "audit_table_changes") {
-      const governedArgs = {
-        p_filters: args.p_filters,
-        p_limit: args.p_limit,
-        p_offset: args.p_offset,
-        p_sort: args.p_sort,
-      };
-      return memoize(buildCacheKey("ui_list_audit_table_changes_v1", governedArgs), () =>
-        rpc<UiResourceList>("ui_list_audit_table_changes_v1", governedArgs)
-      );
-    }
     return memoize(buildCacheKey("ui_list_resource_v1", args), () =>
       rpc<UiResourceList>("ui_list_resource_v1", args)
     );
@@ -235,38 +224,22 @@ const getUiServerClient = cache(() => {
     columns?: string[] | null
   ) =>
     memoize(
-      buildCacheKey(
-        resource === "audit_table_changes"
-          ? "ui_audit_table_changes_metrics_v1"
-          : "ui_resource_metrics_v1",
-        {
+      buildCacheKey("ui_resource_metrics_v1", {
+        p_resource: resource,
+        p_filters: filters ?? {},
+        p_columns: columns ?? null,
+      }),
+      () =>
+        rpc<UiResourceMetrics>("ui_resource_metrics_v1", {
           p_resource: resource,
           p_filters: filters ?? {},
           p_columns: columns ?? null,
-        }
-      ),
-      () =>
-        resource === "audit_table_changes"
-          ? rpc<UiResourceMetrics>("ui_audit_table_changes_metrics_v1", {
-              p_filters: filters ?? {},
-              p_columns: columns ?? null,
-            })
-          : rpc<UiResourceMetrics>("ui_resource_metrics_v1", {
-              p_resource: resource,
-              p_filters: filters ?? {},
-              p_columns: columns ?? null,
-            })
+        })
     );
-  const getResource = (resource: string, id: string) => {
-    if (resource === "audit_table_changes") {
-      return memoize(buildCacheKey("ui_get_audit_table_change_v1", { p_id: id }), () =>
-        rpc<UiResourceDetail>("ui_get_audit_table_change_v1", { p_id: id })
-      );
-    }
-    return memoize(buildCacheKey("ui_get_resource_v1", { p_resource: resource, p_id: id }), () =>
+  const getResource = (resource: string, id: string) =>
+    memoize(buildCacheKey("ui_get_resource_v1", { p_resource: resource, p_id: id }), () =>
       rpc<UiResourceDetail>("ui_get_resource_v1", { p_resource: resource, p_id: id })
     );
-  };
   const getWorkflowRunOutputStatus = (
     workflowRunId: string,
     outputUrlPaths?: string[] | null

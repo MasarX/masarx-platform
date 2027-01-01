@@ -1110,6 +1110,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_upsert_provider_auth_config_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_upsert_webhook_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_upsert_webhook_source_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.ui_verify_audit_table_changes_v1(uuid)', '{authenticated}', 'Raw verification requires audit_reader_org_v1 and refuses support sessions', 'postgres'),
+  ('public.ui_get_audit_seal_manifest_v1(uuid)', '{authenticated}', 'Signed head export requires audit_reader_org_v1 and refuses support sessions', 'postgres'),
   ('public.ui_verify_audit_trail_v1(uuid)', '{authenticated}', 'audit trail reader; audit_reader_org_v1 checks audit_log.read and the organization', 'postgres'),
   ('public.ui_workflow_binding_clone_override_v1(text,text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_workflow_binding_reset_override_v1(text,text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -1262,13 +1264,7 @@ WHERE member.function_oid IS NULL
 ORDER BY entry.signature, caller.role_name;
 
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
-  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres'),
-  ('public.ui_list_audit_table_changes_v1(jsonb,integer,integer,jsonb,uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
-  ('public.ui_get_audit_table_change_v1(uuid,uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
-  ('public.ui_audit_table_changes_metrics_v1(jsonb,text[],uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
-  ('public.ui_verify_audit_table_changes_v1(uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
-  ('public.ui_export_audit_table_changes_v1(jsonb,uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres'),
-  ('public.ui_get_audit_seal_manifest_v1(uuid)', '{authenticated}', 'Audit reader delegates capability and organization checks to audit_table_changes_reader_org_v1', 'postgres');
+  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres');
 
 SELECT is_empty(
   'SELECT * FROM pg_temp.definer_execute_unlisted',

@@ -1,170 +1,242 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(27);
+SET LOCAL timezone TO 'UTC';
+SELECT plan(66);
 
-SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'raw audit seal manifests table exists');
+SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'signed manifests exist');
+SELECT is((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+  AND table_name = 'audit_table_changes' AND column_name IN ('seq', 'previous_hash', 'hash', 'redaction_signature')),
+  4::bigint, 'raw rows carry chain links and row-specific evidence');
 SELECT ok((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
-  AND table_name = 'audit_table_changes' AND column_name IN ('seq', 'previous_hash', 'hash')) = 3,
-  'raw audit rows carry chain sequence and hashes');
-SELECT ok((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
-  AND table_name = 'audit_trail_heads' AND column_name LIKE 'table_changes_%') >= 5,
-  'audit trail heads retain raw-chain seal state');
-SELECT has_function('public', 'ui_verify_audit_table_changes_v1', ARRAY['uuid'],
-  'tamper and gap verification RPC exists');
-SELECT has_function('public', 'ui_export_audit_table_changes_v1', ARRAY['jsonb', 'uuid'],
-  'signed raw audit export RPC exists');
-SELECT has_function('api', 'ui_list_audit_table_changes_v1', ARRAY['jsonb', 'integer', 'integer', 'jsonb', 'uuid'],
-  'API list wrapper exists');
-SELECT has_function('public', 'purge_audit_table_changes_v1', ARRAY['interval', 'integer'],
-  'prefix-aware audit retention helper exists');
+  AND table_name = 'audit_trail_heads' AND column_name LIKE 'table_changes_%') >= 7, 'raw head state exists');
+SELECT has_function('api', 'ui_verify_audit_table_changes_v1', ARRAY['uuid'], 'verification API exists');
+SELECT has_function('api', 'ui_get_audit_seal_manifest_v1', ARRAY['uuid'], 'signed head export exists');
+SELECT has_function('public', 'purge_audit_table_changes_v1', ARRAY['interval', 'integer'], 'prefix purge exists');
 SELECT is((SELECT config->>'retention_policy' FROM public.partitioning_config
-  WHERE table_name = 'audit_table_changes'), 'retain',
-  'partition archiver leaves audit partitions attached');
+  WHERE table_name = 'audit_table_changes'), 'retain', 'raw partitions stay attached');
+SELECT ok(NOT has_function_privilege('service_role', 'public.audit_seal_key_v1()', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.audit_raw_verify_v1(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'api.ui_get_audit_seal_manifest_v1(uuid)', 'EXECUTE'),
+  'the key and unchecked helpers are private and anonymous export is forbidden');
 
-CREATE TEMP TABLE audit_fixture (org UUID PRIMARY KEY);
-INSERT INTO audit_fixture VALUES (gen_random_uuid());
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, row_new, changed_by, created_at)
-SELECT org, 'public', 'audit_integrity_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()),
-  jsonb_build_object('status', 'created'), 'pgtap', now() FROM audit_fixture;
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, row_old, row_new, changed_by, created_at)
-SELECT org, 'public', 'audit_integrity_fixture', 'UPDATE', jsonb_build_object('id', gen_random_uuid()),
-  jsonb_build_object('status', 'created'), jsonb_build_object('status', 'updated'), 'pgtap', now() FROM audit_fixture;
+-- A dedicated historical range avoids any dependence on the rolling partition window.
+CREATE TABLE public.audit_table_changes_integrity_old PARTITION OF public.audit_table_changes_p0
+  FOR VALUES FROM ('1900-01-01') TO ('1900-02-01');
+CREATE TEMP TABLE fx AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS other,
+  gen_random_uuid() AS admin, gen_random_uuid() AS staff, gen_random_uuid() AS client,
+  gen_random_uuid() AS sender, gen_random_uuid() AS client_user, gen_random_uuid() AS sender_user,
+  gen_random_uuid() AS expired, gen_random_uuid() AS ingress, gen_random_uuid() AS erased;
+GRANT SELECT ON fx TO authenticated, service_role;
+CREATE FUNCTION pg_temp.add_raw(p_org UUID, p_time TIMESTAMPTZ DEFAULT now()) RETURNS VOID LANGUAGE sql AS $$
+  INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, pk, row_new, created_at)
+    VALUES (p_org, 'public', 'raw_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()),
+      '{"status":"created"}', p_time)
+$$;
+CREATE FUNCTION pg_temp.intact(p_org UUID) RETURNS BOOLEAN LANGUAGE sql AS $$
+  SELECT (public.audit_raw_verify_v1(p_org)->>'intact')::boolean
+$$;
+CREATE FUNCTION pg_temp.act(p_user UUID) RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config('request.jwt.claim.sub', p_user::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated')::text, true);
+END $$;
 
-SELECT ok((SELECT count(*) = 2 AND bool_and(seq IS NOT NULL AND hash IS NOT NULL)
-  FROM public.audit_table_changes a JOIN audit_fixture f ON f.org = a.organization_id
-  WHERE a.table_name = 'audit_integrity_fixture'), 'new raw audit rows are chained');
-SELECT set_config('app.audit_seal_signing_key', 'synthetic-pgtap-key', true);
-SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_fixture));
-SELECT set_config('request.jwt.claim.role', 'service_role', true);
-SELECT ok((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_fixture))->>'intact')::boolean,
-  'a sealed raw audit chain verifies intact');
-
-SAVEPOINT unsealed;
-CREATE TEMP TABLE audit_unsealed_fixture (org UUID PRIMARY KEY);
-INSERT INTO audit_unsealed_fixture VALUES (gen_random_uuid());
-INSERT INTO public.audit_trail_heads (organization_id)
-SELECT org FROM audit_unsealed_fixture;
-ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, created_at)
-SELECT org, 'public', 'audit_unsealed_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now()
-  FROM audit_unsealed_fixture;
-SELECT ok(NOT (public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_unsealed_fixture))->>'intact')::boolean,
-  'unsealed raw rows are reported as integrity failures');
-ROLLBACK TO unsealed;
-
-SAVEPOINT tamper;
-ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
-UPDATE public.audit_table_changes SET row_new = jsonb_build_object('status', 'tampered')
- WHERE organization_id = (SELECT org FROM audit_fixture) AND table_name = 'audit_integrity_fixture'
-   AND op = 'INSERT';
-SELECT is((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_fixture))->>'first_problem_seq')::bigint,
-  (SELECT min(seq) FROM public.audit_table_changes WHERE organization_id = (SELECT org FROM audit_fixture)
-    AND table_name = 'audit_integrity_fixture'), 'edited row is reported by the verifier');
-ROLLBACK TO tamper;
-
--- A second fixture proves a missing row is reported as a gap against the sealed head.
-
-CREATE TEMP TABLE audit_gap_fixture (org UUID PRIMARY KEY);
-INSERT INTO audit_gap_fixture VALUES (gen_random_uuid());
-INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, pk, created_at)
-SELECT org, 'public', 'audit_gap_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() FROM audit_gap_fixture;
-INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, pk, created_at)
-SELECT org, 'public', 'audit_gap_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() FROM audit_gap_fixture;
-SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_gap_fixture));
-ALTER TABLE public.audit_table_changes DISABLE TRIGGER USER;
-DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT org FROM audit_gap_fixture)
-  AND table_name = 'audit_gap_fixture' AND seq = (SELECT min(seq) FROM public.audit_table_changes
-    WHERE organization_id = (SELECT org FROM audit_gap_fixture) AND table_name = 'audit_gap_fixture');
-SELECT ok(NOT (public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_gap_fixture))->>'intact')::boolean,
-  'missing raw audit rows are reported as gaps');
-ALTER TABLE public.audit_table_changes ENABLE TRIGGER USER;
-
-CREATE TEMP TABLE audit_direct_purge_fixture (org UUID PRIMARY KEY);
-INSERT INTO audit_direct_purge_fixture VALUES (gen_random_uuid());
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, row_new, changed_by, created_at)
-SELECT org, 'public', 'audit_direct_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()),
-  jsonb_build_object('status', 'created'), 'pgtap', now() - INTERVAL '31 days'
-  FROM audit_direct_purge_fixture;
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, row_new, changed_by, created_at)
-SELECT org, 'public', 'audit_direct_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()),
-  jsonb_build_object('status', 'created'), 'pgtap', now() - INTERVAL '31 days'
-  FROM audit_direct_purge_fixture;
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, row_new, changed_by, created_at)
-SELECT org, 'public', 'audit_direct_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()),
-  jsonb_build_object('status', 'created'), 'pgtap', now() - INTERVAL '31 days'
-  FROM audit_direct_purge_fixture;
-SELECT set_config('request.jwt.claim.role', 'service_role', true);
-SELECT throws_ok(
-  format('DELETE FROM public.audit_table_changes WHERE organization_id = %L::uuid AND seq = %s',
-    (SELECT org FROM audit_direct_purge_fixture),
-    (SELECT min(seq) + 1 FROM public.audit_table_changes a JOIN audit_direct_purge_fixture f ON f.org = a.organization_id
-      WHERE a.table_name = 'audit_direct_purge_fixture')),
-  '42501', NULL, 'direct service-role deletion cannot skip the next purge sequence');
-SELECT is((SELECT count(*) FROM public.audit_table_changes a JOIN audit_direct_purge_fixture f ON f.org = a.organization_id
-  WHERE a.table_name = 'audit_direct_purge_fixture'), 3::bigint,
-  'a rejected middle deletion leaves the raw audit chain unchanged');
-DELETE FROM public.audit_table_changes
- WHERE organization_id = (SELECT org FROM audit_direct_purge_fixture)
-   AND seq = (SELECT min(seq) FROM public.audit_table_changes a JOIN audit_direct_purge_fixture f ON f.org = a.organization_id
-     WHERE a.table_name = 'audit_direct_purge_fixture');
-SELECT is((SELECT table_changes_purged_through_seq FROM public.audit_trail_heads h
-  JOIN audit_direct_purge_fixture f ON f.org = h.organization_id),
-  (SELECT min(seq) FROM public.audit_table_changes a JOIN audit_direct_purge_fixture f ON f.org = a.organization_id
-    WHERE a.table_name = 'audit_direct_purge_fixture') - 1,
-  'a contiguous direct purge advances the purge head by one');
-SELECT throws_ok(
-  format('DELETE FROM public.audit_table_changes WHERE organization_id = %L::uuid AND seq = %s',
-    (SELECT org FROM audit_direct_purge_fixture),
-    (SELECT max(seq) FROM public.audit_table_changes a JOIN audit_direct_purge_fixture f ON f.org = a.organization_id
-      WHERE a.table_name = 'audit_direct_purge_fixture')),
-  '42501', NULL, 'direct service-role deletion cannot skip a retained middle row');
-SELECT is((SELECT count(*) FROM public.audit_table_changes a JOIN audit_direct_purge_fixture f ON f.org = a.organization_id
-  WHERE a.table_name = 'audit_direct_purge_fixture'), 2::bigint,
-  'a rejected suffix deletion leaves the retained chain intact');
-SELECT is(public.purge_audit_table_changes_v1(INTERVAL '30 days', 10), 2::bigint,
-  'prefix purge removes only the remaining contiguous rows');
-SELECT ok((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_direct_purge_fixture))->>'intact')::boolean,
-  'a fully purged compliant chain verifies intact');
-
-CREATE TEMP TABLE audit_purge_fixture (org UUID PRIMARY KEY);
-INSERT INTO audit_purge_fixture VALUES (gen_random_uuid());
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, created_at)
-SELECT org, 'public', 'audit_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() - INTERVAL '31 days'
-  FROM audit_purge_fixture;
-INSERT INTO public.audit_table_changes
-  (organization_id, schema_name, table_name, op, pk, created_at)
-SELECT org, 'public', 'audit_purge_fixture', 'INSERT', jsonb_build_object('id', gen_random_uuid()), now() - INTERVAL '31 days'
-  FROM audit_purge_fixture;
-SELECT is((SELECT count(*) FROM public.audit_table_changes a JOIN audit_purge_fixture f ON f.org = a.organization_id
-  WHERE a.table_name = 'audit_purge_fixture'), 2::bigint,
-  'purge fixture contains both old rows');
-SELECT ok((SELECT count(*) = 2 AND count(seq) = 2 AND count(hash) = 2 AND max(seq) - min(seq) = 1
-  FROM public.audit_table_changes a JOIN audit_purge_fixture f ON f.org = a.organization_id
-  WHERE a.table_name = 'audit_purge_fixture'), 'purge fixture rows are chained by the insert trigger');
-SELECT is((SELECT second.previous_hash FROM public.audit_table_changes second JOIN audit_purge_fixture f ON f.org = second.organization_id
-  WHERE second.table_name = 'audit_purge_fixture' AND second.seq = (SELECT min(first.seq) + 1 FROM public.audit_table_changes first
-    JOIN audit_purge_fixture f2 ON f2.org = first.organization_id WHERE first.table_name = 'audit_purge_fixture')),
-  (SELECT first.hash FROM public.audit_table_changes first JOIN audit_purge_fixture f ON f.org = first.organization_id
-   WHERE first.table_name = 'audit_purge_fixture' ORDER BY first.seq LIMIT 1),
-  'purge fixture preserves the hash link between adjacent rows');
-SELECT public.seal_audit_table_changes_v1((SELECT org FROM audit_purge_fixture));
+SELECT set_config('app.audit_seal_signing_key', gen_random_uuid()::text, true);
+SELECT throws_ok('SELECT public.activate_audit_table_changes_v1()', '22023', NULL,
+  'a caller setting cannot activate signing without Vault');
+SELECT ok(NOT public.audit_raw_active_v1() AND NOT EXISTS (SELECT 1 FROM cron.job
+  WHERE jobname = 'audit_table_changes_seal_minutely'), 'unconfigured installs leave the new job off');
+SELECT lives_ok('SELECT public.seal_audit_events_v1()', 'event sealing still works without a raw signing key');
+SELECT pg_temp.add_raw(expired, '1900-01-02') FROM fx;
 SELECT is((public.purge_log_retention_v1(
-  jsonb_build_array(jsonb_build_object('rel', 'public.audit_table_changes', 'ts', 'created_at', 'keep', '30 days')), 10
-)->'public.audit_table_changes'->>'deleted')::bigint, 2::bigint,
-  'audit retention deletes only a contiguous sealed prefix');
-SELECT is((SELECT table_changes_purged_through_seq FROM public.audit_trail_heads h
-  JOIN audit_purge_fixture f ON f.org = h.organization_id), 2::bigint,
-  'audit retention advances the purged chain head');
-SELECT ok((public.ui_verify_audit_table_changes_v1((SELECT org FROM audit_purge_fixture))->>'intact')::boolean,
-  'an empty retained suffix verifies intact when the purge head reaches the last sequence');
-SELECT is((public.ui_export_audit_table_changes_v1('{}', (SELECT org FROM audit_gap_fixture))->'seal_manifest'->>'trail_name'),
-  'audit_table_changes', 'raw exports include a signed seal manifest');
+  '[{"rel":"public.audit_table_changes","ts":"created_at","keep":"100 years"}]')->'public.audit_table_changes'->>'deleted'),
+  '1', 'original retention continues before activation');
+
+-- Simulate historical ingress values stored before the sanitizer was installed.
+SET LOCAL session_replication_role = replica;
+INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, row_new)
+  SELECT ingress, 'public', 'webhook_inbox', 'INSERT', '{"headers":{"authorization":"synthetic"}}' FROM fx;
+SET LOCAL session_replication_role = origin;
+CREATE TEMP TABLE signing AS SELECT encode(gen_random_bytes(32), 'hex') AS material;
+SELECT vault.create_secret(material, 'audit_seal_signing_key', 'Rollback-only audit test') FROM signing;
+SELECT public.activate_audit_table_changes_v1();
+SELECT ok(public.audit_raw_active_v1() AND (SELECT count(*) = 1 FROM cron.job
+  WHERE jobname = 'audit_table_changes_seal_minutely'), 'activation installs the guard and one scheduled sealer');
+SELECT ok((SELECT row_new #>> '{headers,authorization}' IS NULL AND hash = public.audit_table_change_hash_v1(to_jsonb(a))
+  FROM public.audit_table_changes a JOIN fx ON organization_id = ingress AND table_name = 'webhook_inbox'),
+  'bootstrap hashes the final sanitized representation');
+SELECT ok((SELECT pg_temp.intact(ingress) FROM fx), 'bootstrap seals a verifiable prefix');
+
+-- Simulate a sanitizer policy change on an already chained row.
+ALTER TABLE public.audit_table_changes DISABLE TRIGGER a00_ingress_persistence_redaction;
+INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, op, row_new)
+  SELECT ingress, 'public', 'webhook_inbox', 'INSERT', '{"headers":{"authorization":"synthetic"}}' FROM fx;
+ALTER TABLE public.audit_table_changes ENABLE TRIGGER a00_ingress_persistence_redaction;
+SELECT ok((SELECT pg_temp.intact(ingress) FROM fx), 'an append does not invalidate the prior signed prefix');
+SELECT is(public.backfill_ingress_persisted_redaction_v1(1) #>> '{updated,audit_table_changes}', '1',
+  'authorized bounded ingress repair still runs');
+SELECT ok((SELECT pg_temp.intact(ingress) AND redaction_signature IS NOT NULL
+  AND row_new #>> '{headers,authorization}' IS NULL FROM public.audit_table_changes a JOIN fx
+  ON a.organization_id = ingress WHERE seq = 2), 'repaired rows verify with signed evidence');
+
+SELECT pg_temp.add_raw(expired, '1900-01-03') FROM fx;
+SELECT pg_temp.add_raw(expired, '1900-01-04') FROM fx;
+SELECT pg_temp.add_raw(expired, '1900-01-05') FROM fx;
+SELECT ok((SELECT count(*) = 3 AND min(seq) = 1 AND max(seq) = 3 AND count(hash) = 3
+  FROM public.audit_table_changes JOIN fx ON organization_id = expired), 'all three expired rows are chained');
+SELECT is((SELECT a.previous_hash FROM public.audit_table_changes a JOIN fx ON organization_id = expired WHERE seq = 2),
+  (SELECT a.hash FROM public.audit_table_changes a JOIN fx ON organization_id = expired WHERE seq = 1),
+  'each new row links to its predecessor');
+SELECT public.seal_audit_table_changes_v1(expired) FROM fx;
+SET LOCAL timezone TO 'Asia/Riyadh';
+SELECT ok((SELECT pg_temp.intact(expired) FROM fx), 'a sealed raw chain verifies across time zones');
+SELECT throws_ok('TRUNCATE public.audit_table_changes', '42501', NULL, 'raw history cannot be truncated');
+SELECT throws_ok('TRUNCATE public.audit_table_changes_integrity_old', '42501', NULL,
+  'an existing partition cannot bypass the truncate guard');
+CREATE TABLE public.audit_integrity_future PARTITION OF public.audit_table_changes_p0
+  FOR VALUES FROM ('2100-01-01') TO ('2100-02-01');
+SELECT public.enforce_service_only_rls_v1('public.audit_integrity_future'::regclass);
+SELECT throws_ok('TRUNCATE public.audit_integrity_future', '42501', NULL,
+  'new leaves inherit protection through the partition maintenance helper');
+SET LOCAL ROLE service_role;
+SET LOCAL app.audit_raw_operation = 'erase';
+SELECT throws_ok('UPDATE public.audit_table_changes SET row_new = NULL WHERE organization_id = (SELECT expired FROM fx)',
+  '42501', NULL, 'a spoofed maintenance setting cannot authorize erasure');
+SELECT throws_ok('DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT expired FROM fx) AND seq = 2',
+  '42501', NULL, 'a service caller cannot delete a middle row');
+SELECT throws_ok('DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT expired FROM fx) AND seq = 1',
+  '42501', NULL, 'even the first row must go through atomic prefix purge');
+RESET ROLE;
+RESET app.audit_raw_operation;
+SELECT is((SELECT count(*) FROM public.audit_table_changes JOIN fx ON organization_id = expired),
+  3::bigint, 'denied direct writes leave all rows in place');
+
+SAVEPOINT corrupt;
+SET LOCAL session_replication_role = replica;
+UPDATE public.audit_table_changes SET row_new = NULL WHERE organization_id = (SELECT expired FROM fx) AND seq = 1;
+SET LOCAL session_replication_role = origin;
+SELECT is((SELECT public.audit_raw_verify_v1(expired)->>'first_problem_seq' FROM fx), '1',
+  'nulling a payload without authorization is detected at the edited row');
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '23514', NULL, 'purge rejects an edited row');
+ROLLBACK TO corrupt;
+SET LOCAL session_replication_role = replica;
+DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT expired FROM fx) AND seq = 2;
+SET LOCAL session_replication_role = origin;
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'a missing middle row is detected');
+SELECT throws_ok('SELECT public.seal_audit_table_changes_v1(expired) FROM fx', '23514', NULL,
+  'resealing cannot hide a missing row');
+ROLLBACK TO corrupt;
+SET LOCAL session_replication_role = replica;
+SELECT pg_temp.add_raw(expired) FROM fx;
+SET LOCAL session_replication_role = origin;
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'an unchained append is detected');
+ROLLBACK TO corrupt;
+UPDATE public.audit_seal_manifests SET signature = 'invalid' WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'a modified signature fails verification');
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '23514', NULL, 'a bad signature blocks purge');
+ROLLBACK TO corrupt;
+DELETE FROM public.audit_seal_manifests WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'a missing signed seal fails verification');
+SELECT throws_ok('SELECT public.seal_audit_table_changes_v1(expired) FROM fx', '23514', NULL,
+  'the sealer refuses to recreate missing evidence');
+ROLLBACK TO corrupt;
+
+SELECT is(public.purge_audit_table_changes_v1('100 years', 1), 1::bigint, 'one batch removes one expired row');
+SELECT ok((SELECT table_changes_purged_through_seq = 1 AND pg_temp.intact(expired)
+  FROM public.audit_trail_heads JOIN fx ON organization_id = expired), 'a partial purge seals the retained suffix');
+SELECT throws_ok('DELETE FROM public.audit_table_changes WHERE organization_id = (SELECT expired FROM fx) AND seq = 3',
+  '42501', NULL, 'a suffix deletion cannot skip the remaining first row');
+SELECT is((SELECT count(*) FROM public.audit_table_changes JOIN fx ON organization_id = expired),
+  2::bigint, 'both retained rows remain');
+SELECT is((public.purge_log_retention_v1(
+  '[{"rel":"public.audit_table_changes","ts":"created_at","keep":"100 years"}]', 10)
+  ->'public.audit_table_changes'->>'deleted')::bigint, 2::bigint, 'the hourly purge removes the remaining prefix');
+SELECT ok((SELECT table_changes_purged_through_seq = 3 AND table_changes_purged_hash = table_changes_last_hash
+  AND table_changes_merkle_root = '' AND pg_temp.intact(expired)
+  FROM public.audit_trail_heads JOIN fx ON organization_id = expired), 'a fully purged suffix retains its signed boundary');
+SAVEPOINT empty_suffix;
+UPDATE public.audit_trail_heads SET table_changes_last_hash = 'invalid' WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'an empty suffix still checks the tip hash');
+ROLLBACK TO empty_suffix;
+DELETE FROM public.audit_seal_manifests WHERE organization_id = (SELECT expired FROM fx) AND purged_through_seq = 3;
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'an earlier seal cannot replace missing purge evidence');
+ROLLBACK TO empty_suffix;
+SELECT pg_temp.add_raw(expired) FROM fx;
+SELECT pg_temp.add_raw(expired, '1900-01-06') FROM fx;
+SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 0::bigint,
+  'an expired append cannot skip a fresh row');
+SELECT ok((SELECT pg_temp.intact(expired) FROM fx), 'the new suffix continues from the purged hash');
+
+-- Exercise the real eraser, including an old prefix followed by new operational rows.
+SELECT pg_temp.add_raw(erased, '1900-01-07') FROM fx;
+SELECT pg_temp.add_raw(erased, '1900-01-08') FROM fx;
+SELECT set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+INSERT INTO public.organizations (id, name, slug)
+  SELECT id, 'Audit fixture', 'raw-' || id FROM fx, unnest(ARRAY[org, other, erased]) id;
+SELECT set_config('app.organization_onboarding_source', '', true);
+INSERT INTO public.organization_lifecycle (organization_id, status) SELECT erased, 'closed' FROM fx
+  ON CONFLICT (organization_id) DO UPDATE SET status = 'closed';
+SELECT public.seal_audit_table_changes_v1(erased) FROM fx;
+DO $erase$
+BEGIN
+  FOR n IN 1..40 LOOP
+    EXIT WHEN public.tenant_erase_batch_v1((SELECT erased FROM fx), 20);
+  END LOOP;
+END $erase$;
+SELECT ok((SELECT count(DISTINCT redaction_signature) = 2 AND bool_and(row_new IS NULL)
+  FROM public.audit_table_changes JOIN fx ON organization_id = erased WHERE seq IN (1, 2)),
+  'tenant erasure signs each cleared row separately');
+SELECT ok((SELECT pg_temp.intact(erased) FROM fx), 'authorized erasure preserves the original chain');
+SAVEPOINT evidence;
+SET LOCAL session_replication_role = replica;
+UPDATE public.audit_table_changes SET redaction_signature = NULL WHERE organization_id = (SELECT erased FROM fx) AND seq = 1;
+SET LOCAL session_replication_role = origin;
+SELECT ok((SELECT NOT pg_temp.intact(erased) FROM fx), 'erased rows require evidence');
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '23514', NULL, 'missing evidence also blocks purge');
+ROLLBACK TO evidence;
+SET LOCAL session_replication_role = replica;
+UPDATE public.audit_table_changes SET redaction_signature = (SELECT redaction_signature FROM public.audit_table_changes
+  WHERE organization_id = (SELECT erased FROM fx) AND seq = 2) WHERE organization_id = (SELECT erased FROM fx) AND seq = 1;
+SET LOCAL session_replication_role = origin;
+SELECT ok((SELECT NOT pg_temp.intact(erased) FROM fx), 'evidence cannot be copied between erased rows');
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '23514', NULL, 'replayed evidence blocks purge');
+ROLLBACK TO evidence;
+SELECT is(public.purge_audit_table_changes_v1('100 years', 10), 2::bigint, 'verified erased prefix is purgeable');
+SELECT ok((SELECT pg_temp.intact(erased) FROM fx), 'a redacted retained suffix remains verifiable');
+
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+  SELECT client, org, 'Audit client', 'audit-' || client, 'active' FROM fx;
+INSERT INTO public.senders (id, client_id, name, status) SELECT sender, client, 'Sender', 'active' FROM fx;
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+  SELECT v.id, org, v.id || '@example.test', 'Audit user', v.kind, 'active', v.scope, v.scope_id
+  FROM fx, LATERAL (VALUES (admin, 'ops_admin', 'tenant', NULL::uuid), (staff, 'super_admin', 'platform', NULL),
+    (client_user, 'client_admin', 'client', client), (sender_user, 'sender_user', 'sender', sender)) v(id, kind, scope, scope_id);
+SELECT pg_temp.add_raw(org) FROM fx;
+SELECT public.seal_audit_events_v1();
+SELECT public.run_audit_table_changes_sealer_v1();
+SELECT pg_temp.act(admin) FROM fx;
+SELECT ok((api.ui_verify_audit_table_changes_v1()->>'intact')::boolean, 'tenant admin verifies own chain');
+CREATE TEMP TABLE exported AS SELECT api.ui_get_audit_seal_manifest_v1() AS manifest;
+SELECT ok((SELECT manifest->>'signature' = encode(hmac(convert_to(manifest->>'signed_payload', 'UTF8'),
+  convert_to(material, 'UTF8'), 'sha256'), 'hex') AND (manifest->>'signed_payload')::jsonb = manifest->'head_snapshot'
+  AND manifest #>> '{head_snapshot,organization_id}' = org::text
+  AND manifest #>> '{head_snapshot,audit_events_last_hash}' = last_hash
+  FROM exported, signing, fx JOIN public.audit_trail_heads ON organization_id = org),
+  'the external signing input authenticates both tenant heads');
+SELECT throws_ok('SELECT api.ui_verify_audit_table_changes_v1(other) FROM fx', '42501', NULL, 'cross-tenant verify denied');
+SELECT throws_ok('SELECT api.ui_get_audit_seal_manifest_v1(other) FROM fx', '42501', NULL, 'cross-tenant export denied');
+SELECT pg_temp.act(client_user) FROM fx;
+SELECT throws_ok('SELECT api.ui_verify_audit_table_changes_v1()','42501', NULL, 'client verification denied');
+SELECT throws_ok('SELECT api.ui_get_audit_seal_manifest_v1()','42501', NULL, 'client export denied');
+SELECT pg_temp.act(sender_user) FROM fx;
+SELECT throws_ok('SELECT api.ui_verify_audit_table_changes_v1()','42501', NULL, 'sender verification denied');
+SELECT throws_ok('SELECT api.ui_get_audit_seal_manifest_v1()','42501', NULL, 'sender export denied');
+SELECT pg_temp.act(staff) FROM fx;
+SELECT throws_ok('SELECT api.ui_get_audit_seal_manifest_v1()','42501', NULL, 'unresolved platform organization denied');
+INSERT INTO public.tenant_support_sessions (organization_id, staff_user_id, reason, expires_at)
+  SELECT org, staff, 'Synthetic test', now() + INTERVAL '1 hour' FROM fx;
+SELECT throws_ok('SELECT api.ui_verify_audit_table_changes_v1(org) FROM fx','42501', NULL, 'support verification denied');
+SELECT throws_ok('SELECT api.ui_get_audit_seal_manifest_v1(org) FROM fx','42501', NULL, 'support export denied');
 SELECT * FROM finish();
 ROLLBACK;

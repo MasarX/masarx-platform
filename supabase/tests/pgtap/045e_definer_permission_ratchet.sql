@@ -128,19 +128,7 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.'),
   ('public.clear_user_device_push_token_v1(uuid,text)',
-   'Clears push_token only on the caller''s own device row (matched on auth.uid()) or an exact (device_id, push_token) pair held by a shared device.'),
-  ('public.ui_list_audit_table_changes_v1(jsonb,integer,integer,jsonb,uuid)',
-   'Delegates the direct audit capability and organization check to audit_table_changes_reader_org_v1.'),
-  ('public.ui_get_audit_table_change_v1(uuid,uuid)',
-   'Delegates the direct audit capability and organization check to audit_table_changes_reader_org_v1.'),
-  ('public.ui_audit_table_changes_metrics_v1(jsonb,text[],uuid)',
-   'Delegates the direct audit capability and organization check to audit_table_changes_reader_org_v1.'),
-  ('public.ui_verify_audit_table_changes_v1(uuid)',
-   'Delegates the direct audit capability and organization check to audit_table_changes_reader_org_v1.'),
-  ('public.ui_export_audit_table_changes_v1(jsonb,uuid)',
-   'Delegates the direct audit capability and organization check to audit_table_changes_reader_org_v1.'),
-  ('public.ui_get_audit_seal_manifest_v1(uuid)',
-   'Delegates the direct audit capability and organization check to audit_table_changes_reader_org_v1.');
+   'Clears push_token only on the caller''s own device row (matched on auth.uid()) or an exact (device_id, push_token) pair held by a shared device.');
 
 -- Match the effective EXECUTE scope in 045a. Files run in separate
 -- transactions, and the Node pg runner reads each file as plain SQL.
