@@ -33,7 +33,6 @@ BEGIN
 END;
 $$;
 
--- Register a platform-only role without assigning anyone or changing directory readers.
 INSERT INTO public.lookup_values (lookup_definition_id, value, label, status, metadata)
 SELECT id, 'platform_exports.create', 'Create cross-tenant exports', 'active', '{"resource":"platform_exports","action":"create"}'
 FROM public.lookup_definitions WHERE category = 'rbac_permission'
@@ -70,17 +69,15 @@ CREATE TABLE public.platform_export_redaction_policies (
 );
 WITH standard AS (
   SELECT ARRAY[
-    'metadata','settings','credentials','password','password_hash','token','api_key','secret',
-    'notes','subject','special_instructions','contact','contacts','contact_phone','contact_email',
-    'email','phone','phone_number','phone_number_normalized','phone_validation_message','sa_short_code',
-    'raw_input','normalized_line1','normalized_line2','line1','line2',
+    'metadata','settings','communication_preferences','changed_fields','tags','external_id','device_id',
+    'status_reason','suspension_reason','correction_reason','subject','notes','special_instructions',
+    'sa_short_code','raw_input','normalized_line1','normalized_line2','line1','line2',
     'district','city','province','postal_code','country','building_number','additional_directions',
-    'address','address_line_1','address_line1','street','building','unit','short_national_address',
     'coordinates','latitude','longitude','lat','lng','lon'
   ] AS fields
 )
 INSERT INTO public.platform_export_redaction_policies (policy_key, description, removed_fields)
-SELECT 'standard', 'Remove direct contact and free-form address fields.', fields FROM standard
+SELECT 'standard', 'Remove contact, address and free-text fields.', fields FROM standard
 UNION ALL
 SELECT 'strict', 'Standard redaction plus personal names.', fields || ARRAY['name','full_name','recipient_name'] FROM standard;
 
@@ -344,25 +341,18 @@ $function$;
 
 REVOKE ALL ON SEQUENCE public.platform_export_job_events_id_seq FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON TABLE
-  public.platform_export_redaction_policies,
-  public.platform_export_jobs,
-  public.platform_export_job_tenants,
-  public.platform_export_job_datasets,
-  public.platform_export_job_events
+  public.platform_export_redaction_policies, public.platform_export_jobs, public.platform_export_job_events,
+  public.platform_export_job_tenants, public.platform_export_job_datasets
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON FUNCTION
   public.platform_export_text_v1(jsonb), public.platform_export_staff_v1(),
   public.platform_export_scope_open_v1(uuid), public.platform_export_close_tenant_v1(),
   public.platform_export_job_json_v1(uuid),
-  api.ui_platform_export_jobs_v1(),
-  api.platform_export_enqueue_v1(jsonb),
-  api.platform_export_cancel_v1(jsonb),
-  api.platform_export_download_v1(uuid)
+  api.ui_platform_export_jobs_v1(), api.platform_export_download_v1(uuid),
+  api.platform_export_enqueue_v1(jsonb), api.platform_export_cancel_v1(jsonb)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION
-  api.ui_platform_export_jobs_v1(),
-  api.platform_export_enqueue_v1(jsonb),
-  api.platform_export_cancel_v1(jsonb),
-  api.platform_export_download_v1(uuid)
+  api.ui_platform_export_jobs_v1(), api.platform_export_download_v1(uuid),
+  api.platform_export_enqueue_v1(jsonb), api.platform_export_cancel_v1(jsonb)
   TO authenticated;
 COMMIT;

@@ -314,20 +314,18 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const failed = () => withCorsJson(502, { error: "Platform export could not be opened." }, corsHeaders);
     if (signingError || !signedUrl || !URL.canParse(signedUrl)) return failed();
 
-    // Storage starts its relative TTL when it signs. Check its actual expiry after the round trip.
     const link = new URL(signedUrl);
     const exp = decodeJwtPayload(link.searchParams.get("token"))?.exp;
+    const now = Date.now();
     if (link.origin !== new URL(SUPABASE_URL).origin ||
         link.pathname !== `/storage/v1/object/sign/${bucket}/${key}` ||
-        !Number.isSafeInteger(exp) || exp * 1000 <= Date.now() || exp * 1000 > deadline) return failed();
+        !Number.isSafeInteger(exp) || exp * 1000 <= now || exp * 1000 > Math.min(deadline, now + seconds * 1000)) return failed();
     const audit = await serviceClient.rpc("platform_export_audit_download_v1", { p_job_id: jobId });
     if (audit.error || audit.data !== true || exp * 1000 <= Date.now()) {
       return withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
     }
-    return withCorsJson(200, {
-      url: publicStorageUrl(signedUrl),
-      expires_at: new Date(exp * 1000).toISOString(),
-    }, corsHeaders);
+    const expiresAt = new Date(exp * 1000).toISOString();
+    return withCorsJson(200, { url: publicStorageUrl(signedUrl), expires_at: expiresAt }, corsHeaders);
   }
 
   if (resource === "shipment_pod_asset") {

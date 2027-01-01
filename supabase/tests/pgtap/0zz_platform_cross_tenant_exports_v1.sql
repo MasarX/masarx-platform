@@ -55,12 +55,14 @@ DECLARE
 BEGIN
   RETURN NEXT ok((SELECT address_fields <@ removed_fields FROM public.platform_export_redaction_policies WHERE policy_key = 'standard'),
     'standard redaction policy covers address and derived coordinate fields');
-  RETURN NEXT is((SELECT public.platform_export_redact_json_v1('[{"phone_number_normalized":"synthetic","id":1}]', removed_fields) FROM public.platform_export_redaction_policies WHERE policy_key = 'standard'),
-    '[{"id":1}]'::jsonb, 'normalized contact fields are removed from nested arrays');
-  RETURN NEXT is((SELECT public.platform_export_redact_json_v1(
-    '{"id":1,"profile":{"display_name":"Test","contactEmail":"synthetic","secret":"fixture","status":"active"}}',
-    removed_fields) FROM public.platform_export_redaction_policies WHERE policy_key = 'strict'),
-    '{"id":1,"profile":{"status":"active"}}'::jsonb, 'strict removes names and nested contacts, preserving safe values');
+  RETURN QUERY SELECT is(public.platform_export_redact_json_v1(
+    '{"profile":[{"phone_number_normalized":"marker","contactEmail":"marker","secret":"marker","addressLine2":"marker",
+      "statusReason":"marker","correction_reason":"marker","suspensionReason":"marker","contactDetails":["marker"],
+      "address_id":1,"status":"active","amount":9007199254740993.000000000000000001}]}', removed_fields),
+    '{"profile":[{"address_id":1,"status":"active","amount":9007199254740993.000000000000000001}]}'::jsonb,
+    policy_key || ' scrubs nested free text and contacts, preserving IDs, status and precision') FROM public.platform_export_redaction_policies;
+  RETURN NEXT is((SELECT public.platform_export_redact_json_v1('{"profile":{"display_name":"Test","id":1}}', removed_fields)
+    FROM public.platform_export_redaction_policies WHERE policy_key = 'strict'), '{"profile":{"id":1}}'::jsonb, 'strict removes names');
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug) VALUES (home, 'Export Home', 'export-' || home), (target, 'Export Target', 'export-' || target), (outsider, 'Export Outsider', 'export-' || outsider);
   PERFORM set_config('app.organization_onboarding_source', '', true);
@@ -78,6 +80,8 @@ BEGIN
   WHERE s.category = 'access_control_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
   INSERT INTO public.clients (id, organization_id, name, slug, status)
     SELECT id, target, 'Export Client ' || id, 'export-' || id, 'active' FROM unnest(ARRAY[target_client, second_client]) id;
+  INSERT INTO public.support_cases (id, organization_id, subject, status_reason, metadata)
+    VALUES (target, target, 'marker subject', 'marker resolution', '{"resolution":"marker resolution"}');
   INSERT INTO public.addresses (
     id, organization_id, client_id, raw_input, normalized_line1, normalized_line2, line1, line2,
     district, city, province, postal_code, country, building_number, additional_directions,
@@ -128,7 +132,7 @@ BEGIN
     'export_job_not_found%', 'a peer cannot cancel someone else''s request');
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(jsonb_array_length(api.ui_platform_export_jobs_v1() -> 'jobs'), 1, 'staff can list their export jobs');
-  result := api.platform_export_enqueue_v1(jsonb_build_object('tenant_ids', jsonb_build_array(target, home), 'datasets', jsonb_build_array('addresses'), 'redaction_policy', 'standard', 'ticket_reference', 'T-43', 'reason', 'Redaction regression'));
+  result := api.platform_export_enqueue_v1(jsonb_build_object('tenant_ids', jsonb_build_array(target, home), 'datasets', jsonb_build_array('addresses', 'support_cases'), 'redaction_policy', 'standard', 'ticket_reference', 'T-43', 'reason', 'Redaction regression'));
   redaction_job := (result ->> 'id')::uuid;
   RESET ROLE;
   UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
@@ -139,6 +143,8 @@ BEGIN
   UPDATE public.users SET user_type = 'super_admin' WHERE id = staff;
   SET LOCAL ROLE service_role;
   RETURN NEXT is(api.platform_export_claim_v1(redaction_job) ->> 'status', 'processing', 'first claim starts the job');
+  result := api.platform_export_read_page_v1(redaction_job, target, 'support_cases');
+  RETURN NEXT ok(result #>> '{rows,0,id}' = target::text AND result::text NOT LIKE '%marker%', 'standard removes both resolution copies');
   RETURN NEXT throws_ok(format('SELECT api.platform_export_claim_v1(%L)', redaction_job),
     '22023', 'export_job_not_claimable', 'a duplicate delivery cannot also claim in-progress work');
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, outsider, 'addresses'), 'export_scope_not_selected%', 'a worker cannot read an unselected tenant');
@@ -174,7 +180,7 @@ BEGIN
   export_key := 'platform-exports/' || redaction_job || '/export.json';
   expiry := clock_timestamp() + interval '30 minutes';
   artifact := jsonb_build_object('job_id', redaction_job, 'artifact_bucket', 'platform-exports',
-    'artifact_key', export_key, 'artifact_expires_at', expiry, 'row_count', 200);
+    'artifact_key', export_key, 'artifact_expires_at', expiry, 'row_count', 201);
   SET LOCAL ROLE service_role;
   RETURN NEXT throws_like(format(complete_job, artifact || '{"artifact_bucket":"labels"}'::jsonb),
     'signed_artifact_scope_invalid%', 'a different bucket cannot be published');
@@ -252,9 +258,11 @@ BEGIN
   INSERT INTO public.addresses (id, organization_id, client_id, raw_input, city, province, validation_status)
     VALUES ((address_prefix || '200')::uuid, target, second_client, 'Synthetic tie', 'Riyadh', 'Riyadh', 'valid');
   PERFORM pg_temp.act_as(staff);
-  job := (api.platform_export_enqueue_v1(args || '{"datasets":["addresses"]}'::jsonb) ->> 'id')::uuid;
+  job := (api.platform_export_enqueue_v1(args || '{"datasets":["addresses","support_cases"]}'::jsonb) ->> 'id')::uuid;
   PERFORM pg_temp.act_as(NULL, 'service_role');
   PERFORM api.platform_export_claim_v1(job);
+  result := api.platform_export_read_page_v1(job, target, 'support_cases');
+  RETURN NEXT ok(result #>> '{rows,0,id}' = target::text AND result::text NOT LIKE '%marker%', 'strict removes both resolution copies');
   RETURN NEXT throws_ok(format('SELECT api.platform_export_read_page_v1(%L,%L,''addresses'',NULL,200)', job, target),
     '22023', 'export_cursor_ambiguous', '199 lower IDs followed by a tie cannot silently drop row 201');
   RETURN NEXT throws_ok(format('SELECT api.platform_export_read_page_v1(%L,%L,''addresses'')', job, target),
@@ -263,6 +271,11 @@ BEGIN
   RETURN NEXT is(api.platform_export_cancel_v1(jsonb_build_object('job_id', job)) ->> 'status', 'cancelled',
     'staff can stop active work without supplying an optional cancellation note');
   PERFORM pg_temp.act_as(NULL, 'service_role');
+  RETURN NEXT throws_ok(format('SELECT api.platform_export_read_page_v1(%L,%L,''support_cases'')', job, target),
+    '22023', 'export_job_not_processing', 'a cancelled job cannot read another page');
+  IF to_regprocedure('api.platform_export_begin_upload_v1(uuid)') IS NOT NULL THEN
+    RETURN NEXT is(api.platform_export_begin_upload_v1(job), false, 'a cancelled job cannot reserve an upload');
+  END IF;
   RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('job_id', job)),
     'export_job_not_processing%', 'late completion cannot undo cancellation');
   RESET ROLE;

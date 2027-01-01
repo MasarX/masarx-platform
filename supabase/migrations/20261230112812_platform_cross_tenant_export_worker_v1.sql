@@ -17,7 +17,12 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path TO pg_catalog
       SELECT jsonb_object_agg(key, public.platform_export_redact_json_v1(value, p_removed_fields) ORDER BY key)
       FROM jsonb_each(p_value)
       WHERE lower(key) <> ALL (p_removed_fields)
-        AND lower(key) !~ '(phone|mobile|email|password|credential|token|secret|api_key|signature|identity|national_id)'
+        AND regexp_replace(lower(key), '[^a-z0-9]', '', 'g') !~ '(?x)
+          phone|mobile|email|contact|password|credential|token|secret|apikey|signature|identity|nationalid|taxnumber|
+          reason|note|comment|summary|message|instruction|description|subject|title|body|text$|useragent|^(to|cc|ip|recipients?)$|
+          (address|resolution|location)(?!id$)|street|building|shortcode|rawinput|line[12]|district|postal|direction|geostamp|
+          coordinate|latitude|longitude|^(lat|lng|lon|unit|city|province|country)$|metadata|settings(override)?$|
+          communicationpreferences|changedfields|deviceid|externalid|idempotency'
         AND NOT ('name' = ANY (p_removed_fields) AND lower(key) LIKE '%name%')
     ), '{}'::jsonb)
     WHEN 'array' THEN COALESCE((
@@ -32,7 +37,6 @@ CREATE FUNCTION api.platform_export_claim_v1(p_job_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 BEGIN
   PERFORM public.platform_export_assert_worker_v1();
-  -- Only the transaction that made the queued-to-processing transition owns the work.
   UPDATE public.platform_export_jobs
      SET status = 'processing', started_at = statement_timestamp(), updated_at = statement_timestamp()
    WHERE id = p_job_id AND status = 'queued';
@@ -51,8 +55,9 @@ BEGIN
 END;
 $function$;
 
+-- A page uses one statement snapshot. Cancellation stops subsequent pages and publication.
 CREATE FUNCTION api.platform_export_read_page_v1(p_job_id uuid, p_organization_id uuid, p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_job public.platform_export_jobs;
   v_policy public.platform_export_redaction_policies;
@@ -133,8 +138,6 @@ BEGIN
 END;
 $function$;
 
--- Run only after Storage signs. One transaction writes the canonical audit
--- for each tenant. No ticket, link or list of other tenants enters the ledger.
 CREATE FUNCTION api.platform_export_audit_download_v1(p_job_id uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE v_actor uuid; v_tenant uuid;
@@ -156,18 +159,14 @@ $$;
 REVOKE ALL ON FUNCTION
   public.platform_export_assert_worker_v1(),
   public.platform_export_redact_json_v1(jsonb, text[]),
-  api.platform_export_audit_download_v1(uuid),
-  api.platform_export_claim_v1(uuid),
+  api.platform_export_audit_download_v1(uuid), api.platform_export_claim_v1(uuid),
   api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer),
-  api.platform_export_complete_v1(jsonb),
-  api.platform_export_fail_v1(jsonb)
+  api.platform_export_complete_v1(jsonb), api.platform_export_fail_v1(jsonb)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION
-  api.platform_export_audit_download_v1(uuid),
-  api.platform_export_claim_v1(uuid),
+  api.platform_export_audit_download_v1(uuid), api.platform_export_claim_v1(uuid),
   api.platform_export_read_page_v1(uuid, uuid, text, uuid, integer),
-  api.platform_export_complete_v1(jsonb),
-  api.platform_export_fail_v1(jsonb)
+  api.platform_export_complete_v1(jsonb), api.platform_export_fail_v1(jsonb)
   TO service_role;
 
 COMMIT;

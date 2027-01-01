@@ -345,8 +345,8 @@ describe('platform export downloads', () => {
     expect(await response.text()).not.toContain(signedUrl);
   });
 
-  test.each([17, 0, null])('withholds a late, expired or malformed Storage token (%s)', async seconds => {
-    const { response, signedUrl } = await download(record, seconds);
+  test.each([[121, 3600], [600, 3600], [17, 16.5], [0, 16.5], [null, 16.5]])('withholds an invalid Storage expiry (%s with %ss left)', async (seconds, left) => {
+    const { response, signedUrl } = await download({ ...record, expires_at: deadline(left) }, seconds);
     expect(response.status).toBe(502);
     expect(audit).not.toHaveBeenCalled();
     expect(await response.text()).not.toContain(signedUrl);
