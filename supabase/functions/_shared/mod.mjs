@@ -617,6 +617,26 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
       setResponseIdentifiers(source, edge);
       if (responseCorrelationId) source.correlation_id = responseCorrelationId;
       if (responseRequestId) source.request_id = responseRequestId;
+      // Render the ledger conflict only after sanitization and canonical ID resolution.
+      if (response.status === 409 && source.code === "idempotency_key_mismatch" &&
+          source.error?.code === source.code && contentType === "application/problem+json") {
+        const detail = "The Idempotency-Key was already used with a different request fingerprint.";
+        headers.delete("content-length");
+        return Response.json({
+          type: "https://masarx.dev/problems/idempotency-key-reused",
+          title: "Idempotency key reused with a different request",
+          status: response.status,
+          detail,
+          instance: `urn:masarx:request:${source.correlation_id}`,
+          detail_ar: "سبق استخدام مفتاح منع التكرار مع طلب مختلف.",
+          code: source.code,
+          message: detail,
+          error: { code: source.code },
+          correlation_id: source.correlation_id,
+          request_id: source.request_id,
+          trace_id: source.trace_id,
+        }, { status: response.status, headers });
+      }
       headers.delete("content-length");
       return new Response(JSON.stringify(source), {
         status: response.status,

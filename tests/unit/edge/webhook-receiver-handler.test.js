@@ -74,8 +74,8 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
     const resolved = path.resolve(filename);
     if (!resolved.startsWith(functionsRoot + path.sep)) throw new Error('Unexpected module path');
     if (cache.has(resolved)) return cache.get(resolved).exports;
-    const module = { exports: {} };
-    cache.set(resolved, module);
+    const loadedModule = { exports: {} };
+    cache.set(resolved, loadedModule);
     let compiled = compiledCache.get(resolved);
     if (!compiled) {
       compiled = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
@@ -90,8 +90,8 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
     execute(specifier => {
       if (!specifier.startsWith('.')) throw new Error('Unexpected external module');
       return load(path.resolve(path.dirname(resolved), specifier));
-    }, module, module.exports);
-    return module.exports;
+    }, loadedModule, loadedModule.exports);
+    return loadedModule.exports;
   }
   load(entrypointName === 'webhook-receiver' ? entrypoint : path.join(functionsRoot, entrypointName, 'index.ts'));
   if (typeof handler !== 'function') throw new Error('Production Deno.serve was not registered');
@@ -371,6 +371,130 @@ describe('gateway full entrypoint auth composition', () => {
       const app = gateway(() => json({ action: 'error', status: 404, body: { error: 'route_not_found' } }));
       expect((await app.handler(call('/t/fixture-client-token/api/ship'))).status).toBe(404);
       expect(app.calls).toHaveLength(1);
+    });
+
+    test('replays the original shipment and correlation ID with an accurate UTF-8 byte length', async () => {
+      const body = { shipment: { client_reference_number: 'طلب-1' } };
+      const app = gateway(() => json({ action: 'respond', status: 201, body, correlation_id: CANONICAL_ID }));
+      const key = clientKey();
+      const replies = [];
+      for (const id of [CANONICAL_ID, REQUEST_ID]) {
+        const response = await app.handler(new Request(base + '/api/v1/shipments', {
+          method: 'POST', headers: {
+            authorization: 'Bearer ' + key, 'Idempotency-Key': 'same-order', 'x-correlation-id': id,
+            'content-type': 'application/json',
+          }, body: JSON.stringify(body.shipment),
+        }));
+        const text = await response.text();
+        expect(response.status).toBe(201);
+        expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+        expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(text)));
+        expect(JSON.parse(text)).toEqual({ ...body, correlation_id: CANONICAL_ID });
+        replies.push(text);
+      }
+      expect(replies[1]).toBe(replies[0]);
+      expect(app.calls.map(c => c.body.p_headers['idempotency-key'])).toEqual(['same-order', 'same-order']);
+    });
+
+    const mismatch = {
+      type: 'https://masarx.dev/problems/idempotency-key-reused', title: 'Idempotency key reused with a different request',
+      status: 409, detail: 'The Idempotency-Key was already used with a different request fingerprint.',
+      code: 'idempotency_key_mismatch',
+    };
+
+    test('rebuilds a typed conflict from local copy and canonical IDs, ignoring RPC diagnostics', async () => {
+      const app = gateway(() => json({
+        action: 'error', status: 409, correlation_id: CANONICAL_ID,
+        headers: { 'content-type': 'application/problem+json; charset=utf-8', 'content-length': '3', 'x-request-id': BODY_ID },
+        body: {
+          ...mismatch, title: 'private title', detail: 'private detail', detail_ar: 'private translation',
+          message: 'private message', error: 'private exception', stack: 'private stack',
+          correlation_id: BODY_ID, request_id: BODY_ID, instance: 'private instance', trace_id: 'private trace',
+        },
+      }));
+      const request = gatewayRequest();
+      request.headers.set('x-correlation-id', REQUEST_ID);
+      const traceId = INBOX_ID.replaceAll('-', '');
+      request.headers.set('traceparent', `00-${traceId}-0123456789abcdef-01`);
+      const response = await app.handler(request);
+      expect(response.status).toBe(409);
+      expect(response.headers.get('content-type')).toBe('application/problem+json');
+      expect(response.headers.has('content-length')).toBe(false);
+      expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+      expect(response.headers.get('x-request-id')).toBe(REQUEST_ID);
+      expect(response.headers.get('traceparent').split('-')[1]).toBe(traceId);
+      const problem = await response.json();
+      expect(problem).toEqual({
+        ...mismatch, instance: `urn:masarx:request:${CANONICAL_ID}`,
+        correlation_id: CANONICAL_ID, request_id: REQUEST_ID, trace_id: traceId,
+        message: mismatch.detail, error: { code: mismatch.code },
+        detail_ar: 'سبق استخدام مفتاح منع التكرار مع طلب مختلف.',
+      });
+
+      const Ajv2020 = require('ajv/dist/2020');
+      const addFormats = require('ajv-formats');
+      const spec = JSON.parse(fs.readFileSync(path.join(repoRoot, 'docs/api/openapi.json'), 'utf8'));
+      const op = spec.paths['/api/v1/shipments'].post;
+      expect(op.parameters).toContainEqual({ $ref: '#/components/parameters/IdempotencyKeyHeader' });
+      const schema = op.responses[409].content['application/problem+json'].schema;
+      const validate = addFormats(new Ajv2020()).addKeyword('components').compile({ ...schema, components: spec.components });
+      expect(validate(problem)).toBe(true);
+      for (const key of Object.keys(problem)) {
+        const incomplete = { ...problem };
+        delete incomplete[key];
+        expect(validate(incomplete)).toBe(false);
+      }
+      for (const change of [
+        { type: 'urn:wrong' }, { status: 400 }, { title: 'private' }, { detail: 'private' },
+        { detail_ar: 'private' }, { message: 'private' }, { error: { code: 'wrong' } },
+        { request_id: 'invalid' }, { correlation_id: 'invalid' }, { trace_id: 'invalid' },
+        { instance: 'urn:invalid' }, { error: { code: mismatch.code, stack: 'private' } }, { extra: true },
+      ]) expect(validate({ ...problem, ...change })).toBe(false);
+    });
+
+    test.each([
+      ['error', 409, { status: 400 }], ['error', 409, { type: 'urn:private' }],
+      ['error', 409, { detail: null }], ['respond', 409, {}], ['respond', 500, {}],
+      ['accepted_async', 400, {}], ['error', 409, { title: ' ' }], ['error', 409, { code: mismatch.code.toUpperCase() }],
+    ])('sanitizes %s %i with a malformed or unexpected mismatch %j', async (action, status, change) => {
+      const app = gateway(() => json({
+        action, status, outbound_call_id: INBOX_ID, headers: { 'content-type': 'application/problem+json' },
+        body: { ...mismatch, title: 'private title', detail: 'private detail', message: 'diagnostic text', ...change },
+      }));
+      const response = await app.handler(gatewayRequest());
+      await app.drain();
+      expect(app.calls).toHaveLength(1);
+      expect(response.status).toBe(status);
+      expect(response.headers.has('content-length')).toBe(false);
+      const body = await response.json();
+      expect(body.code).not.toBe(mismatch.code);
+      expect(body.error.code).toBe(`http_${status}`);
+      expect(body.correlation_id).toBe(response.headers.get('x-correlation-id'));
+      expect(JSON.stringify(body)).not.toMatch(/private|diagnostic/);
+    });
+
+    test('does not turn diagnostic text into public reason codes on a failed respond action', async () => {
+      const app = gateway(() => json({
+        action: 'respond', status: 500, headers: { 'content-type': 'application/octet-stream' },
+        body: { code: 'private database error', error: 'private diagnostics', message: 'internal exception' },
+      }));
+      const response = await app.handler(gatewayRequest());
+      expect(response.status).toBe(500);
+      const body = await response.json();
+      expect(body).toMatchObject({ code: 'http_500', error: { code: 'http_500' } });
+      expect(JSON.stringify(body)).not.toContain('private');
+    });
+
+    test('a problem media type alone cannot bypass error sanitization', async () => {
+      const app = gateway(() => json({
+        action: 'error', status: 409, headers: { 'content-type': 'application/problem+json' },
+        body: { error: 'client_reference_in_use', stack: 'private diagnostics', message: 'private database failure' },
+      }));
+      const response = await app.handler(gatewayRequest());
+      expect(response.status).toBe(409);
+      const text = await response.text();
+      expect(text).not.toContain('private');
+      expect(JSON.parse(text).error.code).toBe('client_reference_in_use');
     });
 
     test('passes a refusal through', async () => {
