@@ -3,7 +3,7 @@
 -- make additional organization memberships and arbitrary configured hierarchy levels
 -- explicit without changing existing shipment, branch, or client contracts.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101806_saas_hierarchy_primitives_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101914_saas_hierarchy_primitives_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -402,5 +402,5 @@ GRANT EXECUTE ON FUNCTION public.organization_membership_can_manage_v1(UUID), pu
 SELECT * FROM public.apply_table_contracts('public');
 SELECT * FROM public.ensure_audit_triggers();
 SELECT public.refresh_api_contract_views_v1();
-SELECT pg_advisory_unlock(hashtext('20261230101806_saas_hierarchy_primitives_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230101914_saas_hierarchy_primitives_v1'));
 COMMIT;
