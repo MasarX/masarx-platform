@@ -2,6 +2,14 @@
 -- OPS-01 and relational helpers as soon as their migrations are present.
 DO $fixture$
 BEGIN
+  IF to_regprocedure('public.audit_support_read_v1(uuid,text,uuid)') IS NULL THEN
+    CREATE FUNCTION public.audit_support_read_v1(uuid,text,uuid) RETURNS void LANGUAGE plpgsql AS $fn$
+    BEGIN PERFORM public.audit_append_v1($1,$2 || '.read','success',$2,$3::text,NULL,NULL,'{}',NULL,NULL); END;
+    $fn$;
+    CREATE FUNCTION public.audit_support_denied_v1(uuid,text,uuid,text,text) RETURNS void LANGUAGE plpgsql AS $fn$
+    BEGIN PERFORM public.audit_append_v1($1,$5,'denied',$2,$3::text,NULL,NULL,'{}',$4,NULL); END;
+    $fn$;
+  END IF;
   IF to_regclass('public.retention_legal_holds') IS NULL THEN
     CREATE TABLE public.retention_legal_holds (
       relation_name text, record_id uuid, organization_id uuid, reason text,

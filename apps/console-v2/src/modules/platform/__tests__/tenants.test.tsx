@@ -130,13 +130,7 @@ describe('TenantsModule', () => {
     await waitFor(() => expect(start.mock.calls[0]?.[0]).toMatchObject({ allow_changes: true }));
   });
 
-  it('submits once and keeps the closed tenant pending without browser deletion', async () => {
-    await tenants.tenant_lifecycle_change_v1({
-      organization_id: 'org_seed_paused',
-      action: 'close',
-      reason: 'x',
-    });
-    const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1');
+  async function submitErase() {
     renderWithProviders(<TenantsModule />, { identity: staff });
     const { user, panel } = await openTenant('Najd Couriers');
     await user.click(within(panel).getByRole('button', { name: 'Erase personal data' }));
@@ -144,6 +138,17 @@ describe('TenantsModule', () => {
     await user.type(within(form).getByLabelText('Reason'), 'Requested');
     await user.type(within(form).getByLabelText('Type Najd Couriers to confirm'), 'Najd Couriers');
     await user.click(within(form).getByRole('button', { name: 'Erase personal data' }));
+    return { panel, form };
+  }
+
+  it('submits once and keeps the closed tenant pending without browser deletion', async () => {
+    await tenants.tenant_lifecycle_change_v1({
+      organization_id: 'org_seed_paused',
+      action: 'close',
+      reason: 'x',
+    });
+    const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1');
+    const { panel } = await submitErase();
     await waitFor(() => expect(screen.queryByTestId('tenant-form-erase')).toBeNull());
     expect(change).toHaveBeenCalledTimes(1);
     expect(await within(panel).findByText('Erasure pending')).toBeInTheDocument();
@@ -164,13 +169,7 @@ describe('TenantsModule', () => {
       files: [{ bucket: 'labels', name: 'private-example.pdf' }],
     };
     const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1').mockResolvedValueOnce(legacy);
-    renderWithProviders(<TenantsModule />, { identity: staff });
-    const { user, panel } = await openTenant('Najd Couriers');
-    await user.click(within(panel).getByRole('button', { name: 'Erase personal data' }));
-    const form = await screen.findByTestId('tenant-form-erase');
-    await user.type(within(form).getByLabelText('Reason'), 'Requested');
-    await user.type(within(form).getByLabelText('Type Najd Couriers to confirm'), 'Najd Couriers');
-    await user.click(within(form).getByRole('button', { name: 'Erase personal data' }));
+    const { panel, form } = await submitErase();
     expect(await within(form).findByRole('alert')).toHaveTextContent('Could not confirm the request');
     expect(change).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/private-example/)).toBeNull();

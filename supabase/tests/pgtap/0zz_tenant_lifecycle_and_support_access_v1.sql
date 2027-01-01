@@ -10,6 +10,16 @@ SELECT ok(NOT has_function_privilege(r, 'public.tenant_erasure_tick_v1()', 'EXEC
   AND NOT has_table_privilege(r, 'public.tenant_erasure_worker_v1', 'SELECT,INSERT,UPDATE,DELETE'),
   r || ' cannot start or bypass a staff request') FROM unnest(ARRAY['authenticated','anon','service_role','ui_rpc_executor']) r;
 
+-- A raised denial rolls the audit row back. A temporary sequence still
+-- observes the attempted event without changing the RPC error contract.
+CREATE TEMP SEQUENCE lifecycle_denials;
+CREATE FUNCTION pg_temp.observe_lifecycle_denial() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM nextval('pg_temp.lifecycle_denials'); RETURN NEW; END;
+$$;
+CREATE TRIGGER observe_lifecycle_denial AFTER INSERT ON public.audit_events FOR EACH ROW
+  WHEN (NEW.action = 'organization_lifecycle.denied' AND NEW.reason = 'confirm_name_mismatch'
+    AND NEW.outcome = 'denied') EXECUTE FUNCTION pg_temp.observe_lifecycle_denial();
+
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true), set_config('request.jwt.claim.role', 'authenticated', true),
     set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated', 'aal', 'aal2')::text, true);
@@ -194,6 +204,13 @@ BEGIN
     'tenant_user_required%', 'nor close the account as the customer');
   RETURN NEXT is(api.ui_tenant_account_v1() -> 'can_manage', 'false'::jsonb, 'the account page is read-only for them');
 
+  RESET ROLE;
+  IF to_regprocedure('public.audit_append_attributed_v1(uuid,text,text,text,text,text,jsonb,jsonb,text,uuid,uuid,uuid,text,boolean)') IS NOT NULL THEN
+    RETURN NEXT ok(EXISTS (SELECT FROM audit_events e WHERE e.organization_id = acme AND e.actor_user_id = staff
+      AND e.action = 'organization_lifecycle.read' AND to_jsonb(e)->>'support_session_id' = session_id::text
+      AND to_jsonb(e)->>'authorization_mode' = 'support_session'),'active account read retains support attribution');
+  END IF;
+  SET LOCAL ROLE authenticated;
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/ui_list_resource_v1'), 'a view-only session reads lists');
   RETURN NEXT ok(request_guard.support_session_allows_v1('GET', '/shipments'), 'and records');
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/support_access_end_v1'), 'and can be ended');
@@ -301,6 +318,10 @@ BEGIN
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_ok(format(change, request), '55000','tenant_erasure_unavailable','no configured worker');
   RESET ROLE;
+  RETURN NEXT is((SELECT last_value FROM pg_temp.lifecycle_denials),3::bigint,'incorrect names for schedule, close and erase attempted denial audits');
+  RETURN NEXT ok(EXISTS (SELECT FROM audit_events e WHERE e.actor_user_id = staff AND e.organization_id = acme
+    AND e.action = 'organization_lifecycle.read' AND e.resource_id = acme::text
+    AND to_jsonb(e)->>'support_session_id' IS NULL),'direct staff detail read is audited without a support session');
   RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id = acme),
     'closing and refused actions do not enqueue');
   SET LOCAL ROLE service_role;
