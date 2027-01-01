@@ -63,7 +63,7 @@ function loadWorker({
   const deps = {
     ...modules,
     [supabaseImport]: { createClient: () => ({ rpc }) },
-    './_shared/mod.mjs': { readEnv: key => config[key]?.trim() ?? '' },
+    './_shared/mod.mjs': { readEnv: key => config[key]?.trim() ?? '', withEdgeResponseContext: handler => handler },
   };
   const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
     now += callMs;
@@ -328,7 +328,7 @@ describe('database round trips per single-job call', () => {
     });
     const { status, data } = await worker.invoke();
     expect(status).toBe(500);
-    expect(data.error).toContain('active lease not found');
+    expect(data.error).toBe('internal_error');
     expect(worker.rpcNames.at(-1)).toBe('mark_claimed_edge_job_success_v1');
   });
 });

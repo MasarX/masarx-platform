@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -109,7 +110,7 @@ test.each([undefined, '', '  '])('rejects a missing Siteverify hostname %p', asy
   app.fetch.mockResolvedValue(Response.json({ success: true, hostname }));
   const response = await app.handler(request());
   expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ ok: false, error: { code: 'turnstile_invalid' } });
+  expectEdgeError(await response.json(), 'turnstile_invalid');
   expect(app.rpc).not.toHaveBeenCalled();
 });
 
@@ -134,7 +135,7 @@ test.each(['1', '2', '3', null])('refuses nonlocal test material %p in both veri
   app.fetch.mockImplementation(result);
   const response = await app.handler(request());
   expect(response.status).toBe(502);
-  expect(await response.json()).toEqual({ ok: false, error: { code: 'turnstile_verify_failed' } });
+  expectEdgeError(await response.json(), 'turnstile_verify_failed');
   expect(app.fetch).toHaveBeenCalledTimes(prefix ? 0 : 1);
   expect(app.rpc).not.toHaveBeenCalled();
 });
@@ -147,7 +148,7 @@ test.each([
   app.fetch.mockRejectedValue(new Error('private fixture detail'));
   const response = await app.handler(request(route));
   expect(response.status).toBe(502);
-  expect(await response.json()).toEqual({ ok: false, error: { code: 'turnstile_verify_failed' } });
+  expectEdgeError(await response.json(), 'turnstile_verify_failed');
   expect(app.rpc).not.toHaveBeenCalled();
 });
 
@@ -158,7 +159,7 @@ describe.each(signupHandlers)('%s Turnstile admission', (name) => {
 
     const response = await app.handler(request(name));
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'turnstile_invalid' } });
+    expectEdgeError(await response.json(), 'turnstile_invalid');
     expect(app.fetch).toHaveBeenCalledWith(siteverifyUrl, expect.any(Object));
     expect(app.rpc.mock.calls.every(([rpcName]) => !rpcName.endsWith('_create_v1'))).toBe(true);
   });
@@ -174,7 +175,7 @@ describe.each(signupHandlers)('%s Turnstile admission', (name) => {
 
     const response = await app.handler(request(name));
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'turnstile_verify_failed' } });
+    expectEdgeError(await response.json(), 'turnstile_verify_failed');
     expect(app.fetch).toHaveBeenCalledTimes(testSecret ? 0 : 1);
     expect(app.rpc.mock.calls.every(([rpcName]) => !rpcName.endsWith('_create_v1'))).toBe(true);
   });
@@ -185,7 +186,7 @@ describe.each(signupHandlers)('%s Turnstile admission', (name) => {
 
     const response = await app.handler(request(name));
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'turnstile_verify_failed' } });
+    expectEdgeError(await response.json(), 'turnstile_verify_failed');
     expect(app.fetch).toHaveBeenCalledWith(siteverifyUrl, expect.any(Object));
     expect(app.rpc.mock.calls.every(([rpcName]) => !rpcName.endsWith('_create_v1'))).toBe(true);
   });
@@ -224,7 +225,7 @@ describe.each(['marketing-lead-intake', ...signupHandlers])('%s public failure b
     const response = await app.handler(malformed);
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'invalid_json' } });
+    expectEdgeError(await response.json(), 'invalid_json');
     expect(app.logError.mock.calls.flat().join(' ')).not.toContain(detail);
     expect(app.logError.mock.calls.some(([line]) => JSON.parse(line.startsWith("{") ? line : "{}").stage === 'parse_body')).toBe(true);
   });
@@ -240,7 +241,7 @@ describe.each(['marketing-lead-intake', ...signupHandlers])('%s public failure b
 
     const response = await app.handler(request(name));
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ ok: false, error: { code: 'server_misconfigured' } });
+    expectEdgeError(await response.json(), 'server_misconfigured');
     expect(app.logError.mock.calls.flat().join(' ')).not.toContain(detail);
     const stage = name === 'marketing-lead-intake' ? 'intake_rpc' : 'service_client';
     expect(app.logError.mock.calls.some(([line]) => JSON.parse(line.startsWith("{") ? line : "{}").stage === stage)).toBe(true);
@@ -265,7 +266,7 @@ describe.each(['marketing-lead-intake', ...signupHandlers])('%s public failure b
       'tenant-signup-intake': { code: 'rpc_failed' },
     };
     expect(response.status).toBe(name === 'driver-signup-intake' ? 400 : 500);
-    expect(await response.json()).toEqual({ ok: false, error: expectedErrors[name] });
+    expectEdgeError(await response.json(), expectedErrors[name].code);
     expect(app.logError.mock.calls.flat().join(' ')).not.toContain(detail);
     expect(app.logError.mock.calls.some(([line]) => JSON.parse(line.startsWith("{") ? line : "{}").stage === 'intake_rpc')).toBe(true);
   });

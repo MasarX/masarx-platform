@@ -1,4 +1,4 @@
-import { BARCODE_MAX_CHARS, normalizeBarcodeType } from "../_shared/label-barcodes.ts";
+import { BARCODE_MAX_CHARS, normalizeBarcodeType } from "./_shared/label-barcodes.ts";
 export { BARCODE_MAX_CHARS };
 
 type RawSymbol = {

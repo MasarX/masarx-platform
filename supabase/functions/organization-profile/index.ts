@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { MAX_LOGO_BYTES, validatedLogoContentType } from "./_shared/raster-images.mjs";
 
@@ -38,16 +38,15 @@ async function readBody(req: Request) {
   return record(JSON.parse(raw + decoder.decode()));
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
     allowedMethods: ["POST", "OPTIONS"],
     allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
   });
-  const reply = (status: number, body: RecordValue) => new Response(JSON.stringify(body), {
-    status, headers: { ...cors.headers, "content-type": "application/json", "cache-control": "no-store" },
-  });
+  const edge = createEdgeResponseContext(req, { baseHeaders: cors.headers });
+  const reply = (status: number, body: RecordValue) => edge.json(status, body);
   const fail = (status: number, code: string, compensation?: unknown) => reply(status, {
     ok: false, error: { code }, ...(compensation ? { compensation } : {}),
   });
@@ -55,7 +54,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") return fail(405, "method_not_allowed");
     return fail(403, "origin_not_allowed");
   }
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
+  if (req.method === "OPTIONS") return edge.empty(204);
   if (req.method !== "POST") return fail(405, "method_not_allowed");
   const token = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
   if (!token) return fail(401, "missing_authorization");
@@ -160,4 +159,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (error || !result || text(result.organization_id) !== organizationId || !record(result.profile)) return fail(400, "organization_profile_update_failed", await compensate());
     return reply(200, { ok: true, ...publicProfile(result) });
   } catch { return fail(502, "organization_profile_update_unconfirmed", await compensate()); }
-});
+}));

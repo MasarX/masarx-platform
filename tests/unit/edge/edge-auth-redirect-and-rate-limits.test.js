@@ -171,7 +171,7 @@ describe('user-password-reset server-pinned CONSOLE_V2_ORIGIN redirect', () => {
         }),
       }));
       expect(res.status).toBe(503);
-      expect(await res.json()).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
+      expect(await res.json()).toMatchObject({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
       expect(createClient).not.toHaveBeenCalled();
     },
   );
@@ -199,7 +199,7 @@ describe('driver-application-status and driver-application-documents per-address
       body: JSON.stringify(body),
     }));
     expect(res.status).toBe(429);
-    expect(await res.json()).toEqual({ ok: false, error: { code: 'rate_limited' } });
+    expect(await res.json()).toMatchObject({ ok: false, error: { code: 'rate_limited' } });
     expect(rpcCalls).toHaveLength(1);
     expect(rpcCalls[0][0]).toBe('driver_application_rate_limit_v1');
     expect(rpcCalls[0][1]).toEqual({
@@ -227,7 +227,7 @@ describe('driver-application-status and driver-application-documents per-address
       body: JSON.stringify(body),
     }));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: { code: 'server_misconfigured' } });
+    expect(await res.json()).toMatchObject({ ok: false, error: { code: 'server_misconfigured' } });
     expect(rpcCalls).toEqual([]);
   });
 
@@ -252,7 +252,7 @@ describe('driver-application-status and driver-application-documents per-address
     };
     const res = await handler(req);
     expect(res.status).toBe(429);
-    expect(await res.json()).toEqual({ ok: false, error: { code: 'rate_limited' } });
+    expect(await res.json()).toMatchObject({ ok: false, error: { code: 'rate_limited' } });
     expect(bodyRead).toBe(false);
     expect(rpcCalls).toHaveLength(1);
     expect(rpcCalls[0][0]).toBe('driver_application_rate_limit_v1');
@@ -322,7 +322,7 @@ describe('ui-resource-download workflow_runs.output_url origin and HTTPS enforce
       headers: { authorization: 'Bearer user-jwt' },
     }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
+    expect(await res.json()).toMatchObject({
       url: goodUrl,
       expires_at: '2026-12-28T00:00:00Z',
     });
@@ -455,7 +455,7 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
     const { handler, upload } = buildAssetHandler();
     const res = await uploadSvg(handler, svgLogo);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, path: `${TOKEN}/designer/logo.svg` });
+    expect(await res.json()).toMatchObject({ ok: true, path: `${TOKEN}/designer/logo.svg` });
     expect(upload).toHaveBeenCalledTimes(1);
   });
 

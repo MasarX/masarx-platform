@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -93,7 +94,7 @@ async function expectResponse(response, log, status, body) {
   expect(response.headers.get('content-type')).toBe('application/json');
   expect(response.headers.get('access-control-allow-origin')).toBe(origin);
   const text = await response.text();
-  expect(JSON.parse(text)).toEqual(body);
+  expectEdgeEnvelope(JSON.parse(text), body);
   expect(text.includes(verifierSecret)).toBe(false);
   const logValues = log.mock.calls.flat();
   const logEntries = logValues.map((value) => {
