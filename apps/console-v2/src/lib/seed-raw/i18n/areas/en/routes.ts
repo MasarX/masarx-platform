@@ -78,6 +78,7 @@ const messages = {
       '/insights/traces': 'Traces',
       '/insights/audit': 'Audit log',
       '/insights/ui-events': 'UI events',
+      '/insights/web-vitals': 'Web vitals',
       '/insights/telemetry': 'Telemetry',
       '/insights/domain-events': 'Domain events',
       '/insights/api-gateway': 'API request intake',

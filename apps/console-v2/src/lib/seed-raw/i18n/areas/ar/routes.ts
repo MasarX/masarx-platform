@@ -78,6 +78,7 @@ const messages: CatalogShape<typeof English> = {
       '/insights/traces': 'التتبّعات',
       '/insights/audit': 'سجل التدقيق',
       '/insights/ui-events': 'أحداث الواجهة',
+      '/insights/web-vitals': 'مقاييس الويب',
       '/insights/telemetry': 'القياس عن بُعد',
       '/insights/domain-events': 'أحداث النطاق',
       '/insights/api-gateway': 'إدخال طلبات الواجهة البرمجية',

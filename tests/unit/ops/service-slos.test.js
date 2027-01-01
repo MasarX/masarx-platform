@@ -161,7 +161,7 @@ test('latency objectives are no looser than the load-test limits', () => {
 
 test('web surfaces carry the page speed budgets', () => {
   expect(webSurfaces).toEqual(expect.arrayContaining(Object.keys(bundleBudgets.apps)));
-  for (const id of webSurfaces) expect(byId(id).web_vitals_p75).toEqual({ lcp_ms: 2500, inp_ms: 200 });
+  for (const id of webSurfaces) expect(byId(id).web_vitals_p75).toEqual({ lcp_ms: 2500, inp_ms: 200, cls: 0.1 });
 });
 
 test('runbook links resolve and every service is listed in its alert table', () => {

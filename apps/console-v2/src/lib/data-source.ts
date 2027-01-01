@@ -5828,6 +5828,7 @@ const buildSeedResourceMap = (): ResourceMap => ({
   decision_log_directory: _projectDecisionLogDirectory(),
   settings_resolution_directory: _projectSettingsResolutionDirectory(),
   ui_event_log_directory: _projectUiEventLogDirectory(),
+  web_vitals_rollups: ((seed as Record<string, unknown>).web_vitals_rollups ?? []) as ResourceRow[],
   // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C). Mirrors the canonical alerting
   // tables (public.alert_rules + public.alert_triggers + public.ops_alerts).
   // RLS gated by alerts.read / alerts.write (declared in the capability

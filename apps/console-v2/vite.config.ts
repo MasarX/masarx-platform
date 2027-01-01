@@ -15,6 +15,8 @@ const { isHostedRelease, validatePublicBuildConfig } = createRequire(path.join(_
   '../../scripts/ops/vercel/validate-build.js',
 );
 
+const { rumRoutes, buildCommit } = createRequire(path.join(__dirname, 'package.json'))('../shared/rum-build.cjs');
+
 // The dialog base under Drawer, Modal and Palette. Every screen loads it, so it is one file.
 const DIALOG_PACKAGES =
   /\/node_modules\/(?:@radix-ui\/(?:primitive|react-(?:compose-refs|context|dialog|dismissable-layer|focus-guards|focus-scope|id|portal|presence|primitive|slot|use-[a-z-]+))|aria-hidden|get-nonce|react-remove-scroll(?:-bar)?|react-style-singleton|tslib|use-callback-ref|use-sidecar)\//;
@@ -158,6 +160,10 @@ export default defineConfig(({ command, mode }) => {
     // Stringified per Vite's define contract.
     define: {
       __SEED_ENABLED__: JSON.stringify(seedEnabled),
+      'import.meta.env.VITE_RUM_ROUTES': JSON.stringify(rumRoutes(path.join(__dirname, 'src/routes'), '**/*.tsx')),
+      'import.meta.env.VITE_COMMIT_SHA': JSON.stringify(
+        process.env.VITE_COMMIT_SHA || env.VITE_COMMIT_SHA || buildCommit(process.env),
+      ),
       __UI_MESSAGE_CATALOGS__: JSON.stringify(JSON.stringify(sharedUiMessages)),
     },
     resolve: {

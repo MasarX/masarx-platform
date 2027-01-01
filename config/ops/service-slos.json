@@ -277,7 +277,8 @@
       "latency_p99_ms": 2500,
       "web_vitals_p75": {
         "lcp_ms": 2500,
-        "inp_ms": 200
+        "inp_ms": 200,
+        "cls": 0.1
       },
       "error_budget_window_days": 30,
       "burn_rate_alerts": {
@@ -314,7 +315,8 @@
       "latency_p99_ms": 2500,
       "web_vitals_p75": {
         "lcp_ms": 2500,
-        "inp_ms": 200
+        "inp_ms": 200,
+        "cls": 0.1
       },
       "error_budget_window_days": 30,
       "burn_rate_alerts": {
@@ -351,7 +353,8 @@
       "latency_p99_ms": 2500,
       "web_vitals_p75": {
         "lcp_ms": 2500,
-        "inp_ms": 200
+        "inp_ms": 200,
+        "cls": 0.1
       },
       "error_budget_window_days": 30,
       "burn_rate_alerts": {
@@ -388,7 +391,8 @@
       "latency_p99_ms": 2500,
       "web_vitals_p75": {
         "lcp_ms": 2500,
-        "inp_ms": 200
+        "inp_ms": 200,
+        "cls": 0.1
       },
       "error_budget_window_days": 30,
       "burn_rate_alerts": {

@@ -5,6 +5,7 @@
 // (but the SDK itself is dynamically imported only when DSN is set so the dev bundle stays small).
 import type { Metric } from 'web-vitals';
 import * as api from './api';
+import { resolveRumRelease, sanitizeRumRoute } from '@masarx/ui/web-rum';
 
 export interface TelemetryEvent {
   kind: string;
@@ -183,7 +184,7 @@ export function reportError(error: Error, context?: Record<string, unknown>) {
   });
 }
 
-function handleVital(metric: Metric) {
+function reportVital(route: string, metric: Metric) {
   reportEvent({
     kind: `web_vital.${metric.name.toLowerCase()}`,
     payload: {
@@ -192,11 +193,17 @@ function handleVital(metric: Metric) {
       delta: metric.delta,
       navigation_type: metric.navigationType,
       id: metric.id,
+      surface: 'console-v2',
+      route,
+      release: resolveRumRelease(import.meta.env.VITE_RELEASE ?? import.meta.env.VITE_COMMIT_SHA),
     },
   });
 }
 
 export function startTelemetry() {
+  // Web Vitals describe the initial document, even when reported after client-side navigation.
+  const route = sanitizeRumRoute(window.location.pathname, import.meta.env.VITE_RUM_ROUTES ?? '');
+  const handleVital = (metric: Metric) => reportVital(route, metric);
   // Core Web Vitals — always on. The observers read buffered entries, so loading them after
   // the first screen's code misses nothing that happened before.
   import('web-vitals').then(

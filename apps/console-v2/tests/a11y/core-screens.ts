@@ -11,6 +11,7 @@ export const CORE_SCREENS: Array<[string, string]> = [
   ['Pickups', '/operate/pickups'],
   ['Tracking Map', '/operate/tracking-map'],
   ['COD', '/finance/cod'],
+  ['Web Vitals', '/insights/web-vitals'],
 ];
 
 export const VARIANTS = [

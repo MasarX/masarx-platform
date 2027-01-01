@@ -184,6 +184,7 @@ export const navigation = {
         { key: 'traces', label: 'Distributed traces', icon: 'trace_tree', route: '/insights/traces', capability: 'observability.read' },
         { key: 'audit-log', label: 'Audit log', icon: 'shield', route: '/insights/audit', capability: 'audit_log.read' },
         { key: 'ui-events', label: 'UI events', icon: 'eye', route: '/insights/ui-events', capability: 'observability.read' },
+        { key: 'web-vitals', label: 'Web vitals', icon: 'gauge', route: '/insights/web-vitals', capability: 'observability.read' },
         { key: 'domain-events', label: 'Domain events', icon: 'list', route: '/insights/domain-events', capability: 'observability.read' },
         // CLAIM-INSIGHTS-API-GW (Wave 3, Phase C) — Datadog APM / Honeycomb /
         // Postman observability parity surface.

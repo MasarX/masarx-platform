@@ -1,6 +1,10 @@
-import { render } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { reportUiEvent } from "@masarx/ui/client";
 import { UiTelemetryReporter } from "../../apps/shared/ui-telemetry";
+import { WebRumReporter } from "../../apps/shared/web-rum";
+import { onCLS, onINP, onLCP } from "web-vitals";
+
+jest.mock("web-vitals", () => ({ onCLS: jest.fn(), onINP: jest.fn(), onLCP: jest.fn() }));
 
 const createEvent = (suffix: string, messageLength = 90) => ({
   type: "ui.performance",
@@ -54,6 +58,42 @@ afterEach(() => {
   }
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+test.each(["console", "portal"])("%s ships only the initial route template and build with Web Vitals", async (surface) => {
+  const { nextRumEnv } = require("../../apps/shared/rum-build.cjs");
+  const { resolve } = require("node:path");
+  const build = nextRumEnv(resolve(__dirname, "../../apps", surface), { GITHUB_SHA: "a".repeat(40) });
+  jest.replaceProperty(process, "env", {
+    ...process.env, ...build, NEXT_PUBLIC_UI_EVENT_MAX_BYTES: "5000", NEXT_PUBLIC_RELEASE: undefined,
+  });
+  setLocationPath(`/${surface}/marketplace/contracts/short-id?email=a%40example.test`);
+  const { unmount } = render(
+    <>
+      <UiTelemetryReporter appBasePath={`/${surface}`} />
+      <WebRumReporter surface={surface} appBasePath={`/${surface}`} />
+    </>
+  );
+
+  await waitFor(() => expect(onLCP).toHaveBeenCalled());
+  setLocationPath("/another/route");
+  const readings = [[onCLS, "CLS", 0.04], [onINP, "INP", 125], [onLCP, "LCP", 2050]] as const;
+  for (const [observe, name, value] of readings) {
+    (observe as jest.Mock).mock.calls[0][0]({ name, value, delta: value, rating: "good", id: "m1", navigationType: "navigate" });
+  }
+  jest.advanceTimersByTime(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const [url, request] = fetchMock.mock.calls[0];
+  expect(url).toBe(`/${surface}/api/ui-event`);
+  expect(request.body).not.toMatch(/short-id|example|another/);
+  const route = "/marketplace/contracts/[id]";
+  expect(JSON.parse(request.body).events).toEqual(readings.map(([, name, value]) => expect.objectContaining({
+    type: `web_vital.${name.toLowerCase()}`,
+    context: route,
+    meta: expect.objectContaining({ surface, route, value, release: "a".repeat(12) }),
+  })));
+  unmount();
+  jest.clearAllMocks();
 });
 
 test("flushes oversized telemetry batches into multiple requests", () => {
