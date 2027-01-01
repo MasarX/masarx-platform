@@ -7,8 +7,7 @@ CREATE TABLE public.tenant_storage_requests_v1 (
   requested_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   scan_complete BOOLEAN NOT NULL DEFAULT FALSE
 );
--- Keep terminal rows as permanent path reservations. A Storage DELETE is by
--- name and a timed-out call may still arrive after a replacement lease.
+-- Reserve names permanently because a timed-out DELETE may outlive its lease.
 CREATE TABLE public.tenant_storage_deletion_ledger_v1 (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID NOT NULL REFERENCES public.tenant_storage_requests_v1,
@@ -55,29 +54,23 @@ ALTER TABLE public.tenant_storage_requests_v1 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_storage_deletion_ledger_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.tenant_storage_requests_v1, public.tenant_storage_deletion_ledger_v1
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
--- Storage has two pre-canonical namespaces in addition to tenant UUIDs.
-CREATE FUNCTION public.storage_path_tenant_v1(p_bucket TEXT, p_name TEXT)
-RETURNS UUID LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
-DECLARE v_part TEXT := split_part(p_name, '/', 1);
+-- A legacy request identifies a tenant to protect, never authority to delete.
+CREATE FUNCTION public.tenant_storage_path_tenants_v1(p_name TEXT)
+RETURNS UUID[] LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE prefix TEXT := split_part(p_name,'/',1); part TEXT := split_part(p_name,'/',2);
 BEGIN
-  IF v_part = 'bundles' THEN v_part := split_part(p_name, '/', 2);
-  ELSIF v_part = 'driver-applications' AND p_bucket = 'fieldops-evidence' THEN
-    RETURN (SELECT COALESCE(r.approved_organization_id, r.requested_organization_id)
-      FROM public.marketplace_participant_requests r WHERE r.id = CASE WHEN split_part(p_name,'/',2) ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-        THEN split_part(p_name,'/',2)::uuid END);
+  IF prefix = 'driver-applications' THEN
+    RETURN COALESCE((SELECT ARRAY[r.approved_organization_id,r.requested_organization_id]
+      FROM public.marketplace_participant_requests r WHERE r.id = CASE WHEN pg_input_is_valid(part,'uuid') THEN part::uuid END),'{}');
   END IF;
-  IF v_part ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN RETURN v_part::uuid; END IF;
-  RETURN NULL;
+  IF prefix = 'bundles' THEN prefix := part; END IF;
+  RETURN ARRAY[CASE WHEN pg_input_is_valid(prefix,'uuid') THEN prefix::uuid END];
 END; $$;
--- Legacy ownership alone cannot prove exclusivity. Require a tenant or request in the key.
 CREATE FUNCTION public.tenant_storage_path_safe_v1(p_org UUID, p_bucket TEXT, p_name TEXT)
 RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT COALESCE(p_bucket <> 'platform-exports' AND public.valid_storage_location_v1(p_bucket,p_name) AND (
+  SELECT p_bucket <> 'platform-exports' AND public.valid_storage_location_v1(p_bucket,p_name) AND (
     public.is_organization_storage_key_v1(p_org,p_name)
-    OR (((p_bucket = 'labels' AND p_name LIKE 'bundles/%')
-        OR (p_bucket = 'fieldops-evidence' AND p_name LIKE 'driver-applications/%'))
-      AND split_part(p_name,'/',3) <> ''
-      AND public.storage_path_tenant_v1(p_bucket,p_name) = p_org)), FALSE);
+    OR (p_bucket = 'labels' AND p_name LIKE 'bundles/' || p_org || '/%'));
 $$;
 -- Historical references may predate the ownership triggers and conflict classification.
 CREATE FUNCTION public.tenant_storage_reference_conflict_v1(p_org UUID,p_bucket TEXT,p_name TEXT)
@@ -97,25 +90,28 @@ RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
        AND (a.bucket_id,a.object_name) = (p_bucket,p_name) AND (p_org IS NULL OR a.organization_id = p_org));
 $$;
 
-CREATE FUNCTION public.tenant_storage_exclusive_v1(p_org UUID, p_bucket TEXT, p_name TEXT)
+CREATE FUNCTION public.tenant_storage_exclusive_v1(p_org UUID, p_bucket TEXT, p_name TEXT, p_deleted BOOLEAN DEFAULT FALSE)
 RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT public.tenant_storage_path_safe_v1(p_org,p_bucket,p_name)
     AND NOT public.tenant_storage_ambiguous_v1(p_bucket,p_name)
-    AND NOT public.tenant_storage_reference_conflict_v1(p_org,p_bucket,p_name);
+    AND NOT public.tenant_storage_reference_conflict_v1(p_org,p_bucket,p_name)
+    -- Relational erasure retires immutable manifests only after a confirmed receipt.
+    AND (p_deleted OR split_part(p_name,'/',2) <> 'driver-applications' OR EXISTS (
+      SELECT FROM public.driver_application_document_attempts a JOIN public.marketplace_participant_requests r ON r.id=a.request_id
+       WHERE r.id = CASE WHEN pg_input_is_valid(split_part(p_name,'/',3),'uuid') THEN split_part(p_name,'/',3)::uuid END
+         AND COALESCE(r.approved_organization_id,r.requested_organization_id) = p_org
+         AND a.manifest @> jsonb_build_array(jsonb_build_object('storage_bucket',p_bucket,'storage_key',p_name))));
 $$;
--- Serialize incoming writes with enqueue and the last readiness check.
--- Registration uses INSERT ... ON CONFLICT UPDATE, hence AFTER triggers
--- also cover same-owner re-registration without rejecting DO NOTHING.
+-- AFTER triggers serialize writes with enqueue and readiness, including same-owner upserts.
 CREATE FUNCTION public.tenant_storage_guard_write_v1()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
-  v_org UUID; v_name TEXT; v_owner UUID; v_subject UUID;
-  v_source TEXT; v_source_id UUID; v_old_org UUID; v_old_owner UUID; v_old_bucket TEXT; v_old_name TEXT;
+  tenants UUID[]; v_name TEXT; v_owner UUID; v_subject UUID;
+  v_source TEXT; v_source_id UUID; v_old_owner UUID; v_old_bucket TEXT; v_old_name TEXT;
 BEGIN
   IF TG_TABLE_SCHEMA = 'storage' THEN
     IF TG_OP = 'UPDATE' AND (OLD.bucket_id,OLD.name) IS DISTINCT FROM (NEW.bucket_id,NEW.name) THEN
       v_old_bucket := OLD.bucket_id; v_old_name := OLD.name;
-      v_old_org := public.storage_path_tenant_v1(v_old_bucket,v_old_name);
       SELECT organization_id INTO v_old_owner FROM public.storage_object_ownership_v1
        WHERE (bucket_id,object_name) = (v_old_bucket,v_old_name);
     END IF;
@@ -125,13 +121,13 @@ BEGIN
     v_subject := NEW.organization_id; v_owner := v_subject;
     v_source := NEW.source_table; v_source_id := NEW.source_id;
   END IF;
-  v_org := public.storage_path_tenant_v1(NEW.bucket_id, v_name);
   IF v_owner IS NULL OR TG_TABLE_NAME = 'storage_object_ambiguity_v1' THEN
     SELECT organization_id INTO v_owner FROM public.storage_object_ownership_v1
       WHERE bucket_id = NEW.bucket_id AND object_name = v_name;
   END IF;
-  PERFORM FROM public.organization_lifecycle WHERE organization_id IN (v_owner,v_org,v_subject,v_old_org,v_old_owner)
-    ORDER BY organization_id FOR SHARE;
+  tenants := public.tenant_storage_path_tenants_v1(v_name) || public.tenant_storage_path_tenants_v1(v_old_name)
+             || ARRAY[v_owner,v_old_owner,v_subject];
+  PERFORM FROM public.organization_lifecycle WHERE organization_id = ANY(tenants) ORDER BY organization_id FOR SHARE;
   IF TG_TABLE_NAME = 'storage_object_ambiguity_v1' THEN
     UPDATE public.tenant_storage_deletion_ledger_v1
        SET status = 'dead', last_error = 'ambiguous', lease_token = NULL, lease_until = NULL,
@@ -141,8 +137,7 @@ BEGIN
   END IF;
   IF EXISTS (SELECT FROM public.tenant_storage_deletion_ledger_v1
              WHERE (bucket_id,object_name) IN ((NEW.bucket_id,v_name),(v_old_bucket,v_old_name)))
-     OR (EXISTS (SELECT FROM public.tenant_storage_requests_v1
-                  WHERE organization_id IN (v_owner,v_org,v_old_owner,v_old_org))
+     OR (EXISTS (SELECT FROM public.tenant_storage_requests_v1 WHERE organization_id = ANY(tenants))
          AND (TG_TABLE_SCHEMA = 'storage' OR TG_OP = 'UPDATE'
            OR v_source IS DISTINCT FROM 'storage.objects'
            OR NOT EXISTS (SELECT FROM storage.objects s WHERE (s.bucket_id,s.name) = (NEW.bucket_id,v_name)
@@ -174,24 +169,23 @@ RETURNS VOID LANGUAGE sql SET search_path TO pg_catalog, pg_temp AS $$
 $$;
 CREATE FUNCTION public.tenant_storage_guard_approval_v1()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-DECLARE owners UUID[] := ARRAY[COALESCE(OLD.approved_organization_id,OLD.requested_organization_id),
-                              COALESCE(NEW.approved_organization_id,NEW.requested_organization_id)];
+DECLARE owners UUID[] := ARRAY[OLD.approved_organization_id,OLD.requested_organization_id,NEW.approved_organization_id,NEW.requested_organization_id];
 BEGIN
-  -- Enqueue and Storage lock the same lifecycle rows. A later approval
-  -- cannot transfer evidence once its removal may already be in flight.
+  -- Serialize approval with enqueue and in-flight removal on the same lifecycle rows.
   PERFORM FROM public.organization_lifecycle WHERE organization_id = ANY(owners) ORDER BY organization_id FOR SHARE;
   IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') OR
     (EXISTS (SELECT FROM public.tenant_storage_requests_v1 WHERE organization_id = ANY(owners)) AND (
       EXISTS (SELECT FROM public.driver_application_document_attempts WHERE request_id = NEW.id) OR
-      EXISTS (SELECT FROM storage.objects WHERE bucket_id = 'fieldops-evidence' AND name LIKE 'driver-applications/' || NEW.id || '/%') OR
-      EXISTS (SELECT FROM public.storage_object_ownership_v1 WHERE bucket_id = 'fieldops-evidence' AND object_name LIKE 'driver-applications/' || NEW.id || '/%'))) THEN
+      EXISTS (SELECT FROM storage.objects WHERE name ILIKE 'driver-applications/' || NEW.id || '/%') OR
+      EXISTS (SELECT FROM public.storage_object_ownership_v1 WHERE object_name ILIKE 'driver-applications/' || NEW.id || '/%'))) THEN
     RAISE EXCEPTION 'storage_path_reserved_for_erasure' USING ERRCODE = '42501';
   END IF;
   PERFORM public.tenant_storage_reconcile_driver_v1(NEW.id);
   RETURN NEW;
 END; $$;
 CREATE TRIGGER tenant_storage_guard_approval_v1 AFTER UPDATE ON public.marketplace_participant_requests
-  FOR EACH ROW WHEN (COALESCE(OLD.approved_organization_id,OLD.requested_organization_id)
+  FOR EACH ROW WHEN (OLD.requested_organization_id IS DISTINCT FROM NEW.requested_organization_id
+    OR COALESCE(OLD.approved_organization_id,OLD.requested_organization_id)
     IS DISTINCT FROM COALESCE(NEW.approved_organization_id,NEW.requested_organization_id))
   EXECUTE FUNCTION public.tenant_storage_guard_approval_v1();
 SELECT public.tenant_storage_reconcile_driver_v1(NULL);
@@ -205,9 +199,8 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   FROM storage.objects s
   LEFT JOIN public.storage_object_ownership_v1 o ON (o.bucket_id,o.object_name) = (s.bucket_id,s.name)
   WHERE (s.name ILIKE p_org || '/%' OR s.name ILIKE 'bundles/' || p_org || '/%'
-      OR (s.bucket_id = 'fieldops-evidence' AND s.name LIKE 'driver-applications/%'
-          AND public.storage_path_tenant_v1(s.bucket_id,s.name) = p_org))
-    AND (o.organization_id IS DISTINCT FROM p_org OR public.tenant_storage_ambiguous_v1(s.bucket_id,s.name))
+      OR (s.name LIKE 'driver-applications/%' AND p_org = ANY(public.tenant_storage_path_tenants_v1(s.name))))
+    AND (o.organization_id IS DISTINCT FROM p_org OR s.name LIKE 'driver-applications/%' OR public.tenant_storage_ambiguous_v1(s.bucket_id,s.name))
     AND NOT public.tenant_storage_ambiguous_v1(s.bucket_id,s.name,p_org)
   ORDER BY s.bucket_id, s.name LIMIT p_limit;
 $$;
@@ -241,8 +234,7 @@ BEGIN
    WHERE organization_id = p_organization_id;
   RETURN v_count;
 END; $$;
--- The latest registered source can mask earlier references. Check tenant
--- and unscoped holds, and require both preflight dependencies.
+-- Check tenant and unscoped holds since registration can mask earlier sources.
 CREATE FUNCTION public.tenant_storage_clear_v1(p_org UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
@@ -279,8 +271,7 @@ BEGIN
    WHERE organization_id = p_organization_id AND status = 'closed'
      AND organization_id NOT IN (public.marketplace_system_org_id_v1(),'00000000-0000-0000-0000-000000000000') FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'tenant_not_closed' USING ERRCODE = '22023'; END IF;
-  -- Preserve the request (and both sides of the move fence) during a
-  -- hold or dependency outage, but create no deletion work until cleared.
+  -- Preserve move protection during a hold or dependency outage without creating work.
   v_clear := public.tenant_storage_clear_v1(p_organization_id);
   INSERT INTO public.tenant_storage_requests_v1(organization_id,closed_at) VALUES (p_organization_id,v_closed)
     ON CONFLICT DO NOTHING;
@@ -400,7 +391,7 @@ BEGIN
     WHERE (bucket_id,object_name) = (OLD.bucket_id,OLD.name);
   IF v_id IS NULL AND v_token IS NULL THEN
     -- Wait for a racing first enqueue before checking the request table.
-    v_orgs := ARRAY(SELECT public.storage_path_tenant_v1(OLD.bucket_id,OLD.name)
+    v_orgs := ARRAY(SELECT unnest(public.tenant_storage_path_tenants_v1(OLD.name))
       UNION ALL SELECT organization_id FROM public.storage_object_ownership_v1
         WHERE (bucket_id,object_name) = (OLD.bucket_id,OLD.name)
       UNION ALL SELECT organization_id FROM public.storage_object_ambiguity_v1
@@ -469,7 +460,7 @@ BEGIN
       WHERE COALESCE(o.organization_id,d.organization_id) = p_organization_id
         AND (d.status IS DISTINCT FROM 'deleted' OR o.organization_id IS NULL
           OR s.id IS NOT NULL
-          OR NOT public.tenant_storage_exclusive_v1(p_organization_id,d.bucket_id,d.object_name)));
+          OR NOT public.tenant_storage_exclusive_v1(p_organization_id,d.bucket_id,d.object_name,d.status = 'deleted')));
 END; $$;
 -- PostgREST exposes only api. The lifecycle helpers stay SQL-only.
 CREATE FUNCTION api.tenant_storage_claim_deletions_v1(p_limit INTEGER DEFAULT 100)
@@ -487,9 +478,9 @@ CREATE FUNCTION api.tenant_storage_record_deletion_v1(
   SELECT public.tenant_storage_record_deletion_v1(p_id,p_lease_token,p_success,p_error);
 $$;
 
-REVOKE ALL ON FUNCTION public.storage_path_tenant_v1(TEXT,TEXT), public.tenant_storage_guard_write_v1(),
+REVOKE ALL ON FUNCTION public.tenant_storage_path_tenants_v1(TEXT), public.tenant_storage_guard_write_v1(),
   public.tenant_storage_ambiguous_v1(TEXT,TEXT,UUID), public.tenant_storage_path_safe_v1(UUID,TEXT,TEXT),
-  public.tenant_storage_reference_conflict_v1(UUID,TEXT,TEXT), public.tenant_storage_exclusive_v1(UUID,TEXT,TEXT),
+  public.tenant_storage_reference_conflict_v1(UUID,TEXT,TEXT), public.tenant_storage_exclusive_v1(UUID,TEXT,TEXT,BOOLEAN),
   public.tenant_storage_unclassified_v1(UUID,INTEGER), public.tenant_storage_clear_v1(UUID),
   public.tenant_storage_dispatchable_v1(public.tenant_storage_requests_v1),
   public.tenant_storage_reconcile_driver_v1(UUID), public.tenant_storage_guard_approval_v1(),
