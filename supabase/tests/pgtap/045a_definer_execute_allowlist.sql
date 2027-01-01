@@ -882,6 +882,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.tasks_project_dispatch_exception_reason_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.tasks_sync_task_type_key_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.tenant_export_page_v1(text,uuid,integer)', '{authenticated}', 'reviewed: caller check assert_own_tenant_v1 (own organization, organizations.write)', 'postgres'),
+  ('api.tenant_export_page_v2(text,text,integer)', '{authenticated}', 'reviewed: own tenant with organizations.write, full-key cursor', 'postgres'),
+  ('api.tenant_export_manifest_v1()', '{authenticated}', 'reviewed: caller check assert_own_tenant_v1 (own organization, organizations.write)', 'postgres'),
   ('public.tenant_files_to_erase_v1()', '{authenticated}', 'reviewed: NULL unless platform staff with organizations.write; read by storage policies', 'postgres'),
   ('public.tenant_lifecycle_change_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_platform_staff_v1 or assert_own_tenant_v1 for its own closure', 'postgres'),
   ('public.tenant_signup_assert_reviewer_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

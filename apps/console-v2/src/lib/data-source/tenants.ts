@@ -70,6 +70,13 @@ export interface TenantAccount {
   datasets: Array<{ key: string; rows: number }>;
   sessions: SupportSession[];
   last_export_at: string | null;
+  export_manifest?: ExportManifest;
+}
+
+export interface ExportManifest {
+  manifest_version: number;
+  manifest_checksum: string;
+  datasets: Array<{ key: string; rows: number; source_table?: string; manifest_version?: number }>;
 }
 
 export interface TenantLifecycleArgs {
@@ -99,6 +106,10 @@ export interface StoredFile {
 export interface ExportPage {
   rows: Array<Record<string, unknown>>;
   next: string | null;
+  cursor?: string | null;
+  manifest_version?: string | number;
+  manifest_checksum?: string;
+  checksum?: string;
 }
 
 async function callOrSeed<T>(
@@ -403,6 +414,11 @@ export function ui_tenant_account_v1(): Promise<TenantAccount> {
       closure_notice_days: NOTICE_DAYS,
       can_manage: true,
       datasets: SEED_DATASETS.map(([key]) => ({ key, rows: seedDataset(key).length })),
+      export_manifest: {
+        manifest_version: 1,
+        manifest_checksum: 'seed-tenant-export-manifest-v1',
+        datasets: SEED_DATASETS.map(([key]) => ({ key, rows: seedDataset(key).length, manifest_version: 1 })),
+      },
       sessions: seedSessions(tenant.id),
       last_export_at: demo().lastExportAt,
     };
@@ -414,11 +430,19 @@ export function tenant_export_page_v1(
   after: string | null,
   limit: number,
 ): Promise<ExportPage> {
-  return callOrSeed('tenant_export_page_v1', { p_dataset: dataset, p_after: after, p_limit: limit }, () => {
+  return callOrSeed('tenant_export_page_v2', { p_dataset: dataset, p_after: after, p_limit: limit }, () => {
     const rows = seedDataset(dataset);
     const start = after ? rows.findIndex((row) => row.id === after) + 1 : 0;
     const page = rows.slice(start, start + limit);
     demo().lastExportAt = new Date().toISOString();
-    return { rows: page, next: start + limit < rows.length ? String(page.at(-1)?.id ?? '') || null : null };
+    const next = start + limit < rows.length ? String(page.at(-1)?.id ?? '') || null : null;
+    return {
+      rows: page,
+      next,
+      cursor: next,
+      manifest_version: 1,
+      manifest_checksum: 'seed-tenant-export-manifest-v1',
+      checksum: `seed-page-${dataset}-${start}-${page.length}`,
+    };
   });
 }

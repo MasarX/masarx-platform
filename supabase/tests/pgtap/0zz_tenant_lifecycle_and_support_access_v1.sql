@@ -9,6 +9,11 @@ CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
     set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated', 'aal', 'aal2')::text, true);
 $$;
 
+CREATE FUNCTION pg_temp.export_audits(org uuid, actor uuid, dataset text) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT count(*) FROM public.audit_events e WHERE e.organization_id = org AND e.actor_user_id = actor
+    AND e.action = 'security.sensitive_exported' AND e.resource_type = 'tenant_dataset' AND e.resource_id = dataset;
+$$;
+
 SELECT ok(NOT has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE'), r || ' has no direct access to ' || t)
 FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r, unnest(ARRAY['public.organization_lifecycle', 'public.tenant_support_sessions']) t;
 SELECT ok(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND has_function_privilege('authenticated', p.oid, 'EXECUTE'),
@@ -29,6 +34,12 @@ DECLARE
   other_admin uuid := gen_random_uuid();
   acme_client uuid := gen_random_uuid();
   other_client uuid := gen_random_uuid();
+  shadow_client uuid := gen_random_uuid();
+  shared_id uuid := gen_random_uuid();
+  provider uuid := gen_random_uuid();
+  alert_rule uuid := gen_random_uuid();
+  alert_id uuid := gen_random_uuid();
+  alert_call uuid := gen_random_uuid();
   acme_address uuid := gen_random_uuid();
   acme_shipment uuid := gen_random_uuid();
   acme_device uuid := gen_random_uuid();
@@ -41,6 +52,17 @@ DECLARE
   old_run_step uuid := gen_random_uuid();
   session_id uuid;
   result jsonb;
+  manifest jsonb;
+  next_page jsonb;
+  dataset text;
+  boundary text;
+  expected uuid[];
+  seen uuid[];
+  corr uuid;
+  events jsonb;
+  summary jsonb;
+  seq jsonb;
+  tenant_sequence bigint := 0;
   mapping uuid := gen_random_uuid();
   passes int := 0;
   token text := gen_random_uuid()::text;
@@ -60,7 +82,8 @@ BEGIN
   ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, full_name = EXCLUDED.full_name,
     user_type = EXCLUDED.user_type, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
   INSERT INTO public.clients (id, organization_id, name, slug, status)
-  VALUES (acme_client, acme, 'Acme Client', 'lc-' || acme_client, 'active'), (other_client, other, 'Other Client', 'lc-' || other_client, 'active');
+  VALUES (acme_client, acme, 'Acme Client', 'lc-' || acme_client, 'active'), (other_client, other, 'Other Client', 'lc-' || other_client, 'active'),
+    (shadow_client, other, 'Other Client Two', 'lc-' || shadow_client, 'active');
   INSERT INTO public.recipients (organization_id, client_id, name, phone_number, preferred_language)
   VALUES (acme, acme_client, 'Synthetic Person A', '+966500000001', 'ar'), (acme, acme_client, 'Synthetic Person B', '+966500000002', 'ar'),
     (other, other_client, 'Synthetic Person C', '+966500000003', 'ar');
@@ -85,7 +108,7 @@ BEGIN
   VALUES (acme_application, 'driver', acme, acme_application || '@example.test', 'Synthetic Driver', 'Acme', 'synthetic', '{"licence": "synthetic"}');
   INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
   SELECT acme_run, t.id, 1, 'manual', 'in_progress', jsonb_build_object('organization_id', acme, 'recipient_name', 'Synthetic')
-  FROM public.workflow_templates t ORDER BY t.id LIMIT 1;
+  FROM public.workflow_templates t WHERE t.scope_type = 'global' ORDER BY t.id LIMIT 1;
   INSERT INTO public.workflow_run_steps (id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, operation_result, max_retries, handler_key, handler_version)
   SELECT acme_run_step, acme_run, s.id, 1, 'pending', 'lifecycle', '{"recipient_name": "Synthetic"}', 3, s.handler_key, 'v1'
   FROM public.workflow_template_steps s ORDER BY s.id LIMIT 1;
@@ -109,10 +132,27 @@ BEGIN
   INSERT INTO public.support_cases (id, organization_id, subject, metadata)
   VALUES (acme_case, acme, 'Synthetic subject', '{"requester_name": "Synthetic Person A", "source": "portal"}');
   INSERT INTO public.support_messages (organization_id, support_case_id, direction, channel, body) VALUES (acme, acme_case, 'inbound', 'portal', 'Synthetic body');
-  INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, workflow_run_step_id, shipment_id)
-  VALUES (acme_call, 'sms', 'shipment', acme_shipment, 'POST', 'https://example.test', gen_random_uuid(), acme_shipment);
-  INSERT INTO public.comms_attempts (outbound_call_id, provider_id, attempt_number, status) VALUES (acme_call, gen_random_uuid(), 1, 'sent');
+  INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
+  VALUES (shared_id, other, other_client, 'LC-A-' || shared_id, 'delivery', 'pending'),
+    (shared_id, other, shadow_client, 'LC-B-' || shared_id, 'delivery', 'pending');
   SET LOCAL session_replication_role = origin;
+  -- Use the real outbound trigger and FK. Neither legacy bridge knows the caller's organization.
+  INSERT INTO public.providers (id, organization_id, name, provider_type) VALUES (provider, acme, 'Lifecycle provider', 'comms');
+  INSERT INTO public.user_phone_codes (organization_id, user_id, phone_number, code_hash)
+    VALUES (acme, admin, '+966500000005', md5(gen_random_uuid()::text));
+  INSERT INTO public.alert_rules(id, organization_id, rule_name, trigger_source, trigger_conditions, alert_channels)
+    VALUES (alert_rule, acme, 'Lifecycle ' || acme, 'synthetic', '{}', '["whatsapp"]');
+  INSERT INTO public.alert_triggers(id, organization_id, alert_rule_id, resource_type, resource_id, severity, message, notified_at)
+    VALUES (alert_id, acme, alert_rule, 'shipment', acme_shipment, 'critical', 'Synthetic', now());
+  PERFORM set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
+  INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, shipment_id, context)
+  VALUES (acme_call, 'comms_whatsapp', 'provider', provider, 'POST', 'https://example.test', acme_shipment, '{}'),
+    (alert_call, 'comms_whatsapp', 'provider', provider, 'POST', 'https://example.test', NULL, jsonb_build_object('alert_trigger_id', alert_id));
+  INSERT INTO public.comms_attempts (outbound_call_id, provider_id, attempt_number, status)
+  VALUES (acme_call, provider, 1, 'sent'), (alert_call, provider, 1, 'sent');
+  RETURN NEXT is((SELECT count(*) FROM public.outbound_calls oc JOIN public.workflow_run_steps st ON st.id = oc.workflow_run_step_id
+    JOIN public.workflow_runs wr ON wr.id = st.workflow_run_id WHERE oc.id IN (acme_call, alert_call)
+    AND public.workflow_run_organization_v1(wr.context, wr.workflow_template_id) IS NULL), 2::bigint, 'both calls have real unowned runs');
 
   SET LOCAL ROLE authenticated;
 
@@ -184,8 +224,17 @@ BEGIN
   RETURN NEXT throws_like($$SELECT api.tenant_export_page_v1('users')$$, 'tenant_user_required%', 'staff cannot export as the customer');
   RETURN NEXT throws_like(format(change, jsonb_build_object('organization_id', acme, 'action', 'schedule_closure', 'reason', 'x', 'confirm_name', 'Lifecycle Acme')),
     'tenant_user_required%', 'nor close the account as the customer');
-  RETURN NEXT is(api.ui_tenant_account_v1() -> 'can_manage', 'false'::jsonb, 'the account page is read-only for them');
-
+  FOR read_number IN 1..2 LOOP
+    result := api.ui_tenant_account_v1();
+    RETURN NEXT is(result -> 'can_manage', 'false'::jsonb, 'the account page is read-only for them');
+    RETURN NEXT is(result #>> '{export_manifest,manifest_version}', '1', 'the audited account includes the export manifest');
+    RESET ROLE;
+    RETURN NEXT is((SELECT count(*) FROM public.audit_events e WHERE e.organization_id = acme
+      AND e.action = 'organization_lifecycle.read' AND e.resource_id = acme::text
+      AND e.actor_user_id = staff AND e.support_session_id = session_id), read_number::bigint,
+      'exactly one event per account read is attributed to the visiting support user and session');
+    SET LOCAL ROLE authenticated;
+  END LOOP;
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/ui_list_resource_v1'), 'a view-only session reads lists');
   RETURN NEXT ok(request_guard.support_session_allows_v1('GET', '/shipments'), 'and records');
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/support_access_end_v1'), 'and can be ended');
@@ -241,17 +290,148 @@ BEGIN
   -- Export stays inside the tenant.
   PERFORM pg_temp.act_as(driver);
   RETURN NEXT throws_like($$SELECT api.tenant_export_page_v1('recipients')$$, 'tenant_user_required%', 'a driver cannot export');
+  RETURN NEXT throws_like($$SELECT api.tenant_export_page_v2('shipments')$$, 'tenant_user_required%', 'a driver cannot export composite keys');
+  RETURN NEXT throws_like($$SELECT api.tenant_export_manifest_v1()$$, 'tenant_user_required%', 'a driver cannot read the export manifest');
   PERFORM pg_temp.act_as(admin);
+  manifest := api.tenant_export_manifest_v1();
+  RETURN NEXT is(manifest ->> 'manifest_version', '1', 'the authenticated manifest reports its version');
+  RETURN NEXT ok(length(manifest ->> 'manifest_checksum') = 64, 'the authenticated manifest binds a SHA-256 checksum');
+  RETURN NEXT ok(NOT has_function_privilege('authenticated', 'public.tenant_export_rows_v1(uuid,text,uuid,integer)', 'EXECUTE'),
+    'the caller cannot bypass tenant authorization using the internal reader');
   result := api.tenant_export_page_v1('recipients', NULL, 1);
   RETURN NEXT is(jsonb_array_length(result -> 'rows'), 1, 'the export is paged');
+  RETURN NEXT is(result ->> 'cursor', result #>> '{rows,0,id}', 'cursor names the last exported row');
+  RETURN NEXT is(result ->> 'next', result ->> 'cursor', 'legacy next is the same cursor');
+  RETURN NEXT is(result ->> 'manifest_checksum', manifest ->> 'manifest_checksum', 'page binds the authorized manifest');
+  RESET ROLE;
+  RETURN NEXT is(pg_temp.export_audits(acme, admin, 'recipients'), 1::bigint, 'the first page itself records the sensitive export');
+  SET LOCAL ROLE authenticated;
+  next_page := api.tenant_export_page_v1('recipients', (result ->> 'next')::uuid, 1);
+  RETURN NEXT is(jsonb_array_length(next_page -> 'rows'), 1, 'the next page continues');
+  RETURN NEXT ok(next_page #>> '{rows,0,id}' > result #>> '{rows,0,id}', 'the second page advances in key order');
+  RETURN NEXT is(next_page ->> 'manifest_checksum', result ->> 'manifest_checksum', 'the audit write leaves the registry checksum stable');
+  RESET ROLE;
+  RETURN NEXT is(result ->> 'checksum', encode(digest((result -> 'rows')::text, 'sha256'), 'hex'), 'page checksum covers returned rows');
+  RETURN NEXT is(pg_temp.export_audits(acme, admin, 'recipients'), 2::bigint, 'both disclosed pages have sensitive export events');
+  RETURN NEXT is((SELECT count(*) FROM public.decision_log d WHERE d.organization_id = acme
+    AND d.decision_category = 'tenant_export' AND d.decision_point = 'recipients'),
+    1::bigint, 'one export decision across both pages');
+  SET LOCAL ROLE authenticated;
   RETURN NEXT is((SELECT count(*)::int FROM jsonb_array_elements(api.tenant_export_page_v1('recipients') -> 'rows') r WHERE r ->> 'organization_id' = acme::text), 2,
     'the export holds the rows of the tenant');
   RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1('recipients') -> 'rows'), 2, 'and only those');
-  RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1('recipients', (result ->> 'next')::uuid, 1) -> 'rows'), 1, 'the next page continues');
-  FOR result IN SELECT * FROM jsonb_array_elements(api.ui_tenant_account_v1() -> 'datasets') LOOP
-    RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1(result ->> 'key') -> 'rows'), (result ->> 'rows')::int, 'export and count agree for ' || (result ->> 'key'));
+  RETURN NEXT is((SELECT count(*) FROM jsonb_array_elements(api.tenant_export_page_v1('workflow_runs')->'rows') r
+    WHERE r->>'id' IN (acme_run::text, old_run::text)), 2::bigint, 'direct and legacy runs export through the API');
+  RETURN NEXT is((SELECT count(*) FROM jsonb_array_elements(api.tenant_export_page_v1('workflow_run_steps')->'rows') r
+    WHERE r->>'id' IN (acme_run_step::text, old_run_step::text)), 2::bigint, 'steps follow both forms of run ownership');
+  RETURN NEXT ok(api.tenant_export_page_v1('outbound_calls')->'rows' @> jsonb_build_array(
+    jsonb_build_object('id', acme_call), jsonb_build_object('id', alert_call)), 'shipment and alert identify calls on unowned runs');
+  RETURN NEXT ok(api.tenant_export_page_v1('comms_attempts')->'rows' @> jsonb_build_array(
+    jsonb_build_object('outbound_call_id', acme_call), jsonb_build_object('outbound_call_id', alert_call)), 'both attempts follow their calls');
+  result := api.tenant_export_page_v2('user_phone_codes')->'rows';
+  RETURN NEXT ok(jsonb_array_length(result) = 1 AND NOT (result->0 ? 'code_hash'), 'one-time code hashes never reach the client');
+  result := api.tenant_export_page_v1('storage_objects')->'rows';
+  RETURN NEXT is((SELECT array_agg(r->>'name' ORDER BY r->>'name') FROM jsonb_array_elements(result) r),
+    (SELECT array_agg(n ORDER BY n) FROM unnest(ARRAY[acme || '/pod/photo.jpg', acme || '/designer/b.png',
+      'bundles/' || acme || '/labels.pdf', 'lc-import-' || acme || '.csv', 'driver-applications/' || acme_application || '/licence.jpg']) n),
+    'Storage returns only this tenant’s folders, bundle, artifact and driver evidence');
+  PERFORM pg_temp.act_as(other_admin);
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(api.tenant_export_page_v1('workflow_runs')->'rows') r
+    WHERE r->>'id' IN (acme_run::text, old_run::text)), 'another tenant sees neither run');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(api.tenant_export_page_v1('workflow_run_steps')->'rows') r
+    WHERE r->>'id' IN (acme_run_step::text, old_run_step::text)), 'another tenant sees neither step');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(api.tenant_export_page_v1('comms_attempts')->'rows') r
+    WHERE r->>'outbound_call_id' IN (acme_call::text, alert_call::text)), 'another tenant cannot export either attempt');
+  result := api.tenant_export_page_v2('shipments', NULL, 1);
+  RESET ROLE;
+  RETURN NEXT is(pg_temp.export_audits(other, other_admin, 'shipments'), 1::bigint, 'the first full-key page records the export');
+  SET LOCAL ROLE authenticated;
+  next_page := api.tenant_export_page_v2('shipments', result->>'next', 1);
+  RETURN NEXT is(jsonb_array_length(result->'rows'), 1, 'full keys respect the one-row limit');
+  RETURN NEXT is(jsonb_array_length(next_page->'rows'), 1, 'a duplicate UUID continues to the second page');
+  RETURN NEXT is((SELECT array_agg((r->>'client_id')::uuid ORDER BY (r->>'client_id')::uuid)
+    FROM jsonb_array_elements((result->'rows') || (next_page->'rows')) r WHERE r->>'id' = shared_id::text),
+    ARRAY[least(other_client, shadow_client), greatest(other_client, shadow_client)], 'each composite shipment key appears exactly once');
+  RETURN NEXT is(api.tenant_export_page_v2('shipments', next_page->>'cursor', 1)->'rows', '[]'::jsonb, 'the final cursor is exhausted');
+  RESET ROLE;
+  RETURN NEXT is(pg_temp.export_audits(other, other_admin, 'shipments'), 2::bigint, 'one further event for the continuation, none for the empty page');
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1('shipments', NULL, 1)->'rows'), 2, 'legacy UUID pages keep ties together');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_export_page_v2(''shipments'', %L, 1)', jsonb_build_object('id', shared_id)),
+    '22023', 'export_cursor_invalid', 'a partial composite key cannot skip records');
+  RESET ROLE;
+  -- A low UUID forces random self-writes past a naive UUID-only boundary.
+  INSERT INTO public.audit_events (id, organization_id, category, action, outcome, actor_type, resource_type, metadata)
+    VALUES ('00000000-0000-0000-0000-000000000000', other, 'security', 'security.sensitive_exported', 'success', 'system', 'tenant_dataset', '{"token":"private"}');
+  INSERT INTO public.decision_log (id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_inputs)
+    VALUES ('00000000-0000-0000-0000-000000000000', other, 'tenant_export', 'organization', other, 'decision_log', 'exported', '{"token":"private"}');
+  FOR version IN 1..2 LOOP
+    FOREACH dataset IN ARRAY ARRAY['organization','user_phone_codes','decision_log','audit_events'] LOOP
+      boundary := CASE WHEN dataset = 'organization' THEN '00000000-0000-0000-0000-000000000000' END;
+      expected := CASE WHEN boundary IS NOT NULL THEN ARRAY[other] ELSE ARRAY[]::uuid[] END;
+      IF dataset IN ('decision_log','audit_events') THEN
+        EXECUTE format('SELECT array_agg(id ORDER BY id) FROM public.%I WHERE organization_id = $1', dataset) INTO expected USING other;
+        RETURN NEXT ok(cardinality(expected) > 1, dataset || ' has prior history');
+      END IF;
+      manifest := public.tenant_export_manifest_v1(other);
+      RETURN NEXT is((SELECT (d->>'rows')::int FROM jsonb_array_elements(manifest->'datasets') d WHERE d->>'key' = dataset),
+        cardinality(expected), dataset || ' counts all existing rows');
+      seen := '{}';
+      FOR page IN 1..cardinality(expected) + 1 LOOP
+        corr := gen_random_uuid();
+        PERFORM set_config('request.correlation_id', corr::text, true);
+        SET LOCAL ROLE authenticated;
+        -- Interleave another tenant between the first and second pages of each ledger.
+        IF page = 2 AND dataset IN ('decision_log','audit_events') THEN
+          PERFORM pg_temp.act_as(admin);
+          RETURN NEXT is(api.tenant_export_page_v2(dataset, NULL, 1) #>> '{rows,0,organization_id}', acme::text,
+            dataset || ' intervening disclosure belongs to the other tenant');
+          PERFORM pg_temp.act_as(other_admin);
+        END IF;
+        result := CASE version WHEN 1 THEN api.tenant_export_page_v1(dataset, boundary::uuid, 1)
+          ELSE api.tenant_export_page_v2(dataset, boundary, 1) END;
+        RESET ROLE;
+        SELECT COALESCE(jsonb_agg(e.metadata), '[]') INTO events FROM public.audit_events e
+          WHERE e.correlation_id = corr AND e.action = 'security.sensitive_exported' AND e.actor_user_id = other_admin
+            AND e.organization_id = other AND e.resource_id = dataset AND e.resource_type = 'tenant_dataset';
+        seq := NULL;
+        IF dataset IN ('decision_log','audit_events') AND page <= cardinality(expected) THEN
+          tenant_sequence := tenant_sequence + 1;
+          seq := to_jsonb(tenant_sequence);
+        END IF;
+        RETURN NEXT is(events #> '{0,export_sequence}', seq, dataset || ' numbering ignores other tenants and terminal pages');
+        SELECT COALESCE(jsonb_agg(d.decision_inputs), '[]') INTO summary FROM public.decision_log d
+          WHERE d.correlation_id = corr AND d.decision_category = 'tenant_export' AND d.organization_id = other;
+        RETURN NEXT is(summary, CASE WHEN boundary IS NULL THEN jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+          'actor_user_id', other_admin, 'manifest_version', 1, 'manifest_checksum', manifest->>'manifest_checksum',
+          'page_checksum', result->>'checksum', 'export_sequence', seq))) ELSE '[]'::jsonb END, dataset || ' first summary only');
+        RETURN NEXT is(events, CASE WHEN boundary IS NULL OR page <= cardinality(expected) THEN jsonb_build_array(
+          jsonb_strip_nulls(jsonb_build_object('dataset', dataset, 'page_size', 1, 'row_count', jsonb_array_length(result->'rows'),
+            'first_page', boundary IS NULL, 'correlation_id', corr, 'access_kind', 'export', 'export_sequence', seq)))
+          ELSE '[]'::jsonb END, dataset || ' exact safe event per first or disclosed page');
+        RETURN NEXT ok(result->>'manifest_checksum' = manifest->>'manifest_checksum' AND result::text NOT LIKE '%"private"%'
+          AND (result#>'{rows,0}' ? 'export_rank') IS NOT TRUE, dataset || ' stable manifest and redacted rows');
+        RETURN NEXT is(jsonb_array_length(result->'rows'), (page <= cardinality(expected))::int, dataset || ' page size one');
+        boundary := result->>'next';
+        EXIT WHEN boundary IS NULL;
+        seen := array_append(seen, (result#>>'{rows,0,id}')::uuid);
+      END LOOP;
+      RETURN NEXT is(ARRAY(SELECT unnest(seen) ORDER BY 1), expected, dataset || ' every prior row exactly once');
+      RETURN NEXT ok(boundary IS NULL AND result->'rows' = '[]', dataset || ' terminates with an empty page');
+    END LOOP;
   END LOOP;
-  RETURN NEXT throws_ok($$SELECT api.tenant_export_page_v1('settings')$$, '22023', 'export_dataset_unknown', 'other tables cannot be exported');
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(admin);
+  -- Every first page appends to the audit and decision datasets. Recount those two just before reading.
+  FOR result IN SELECT * FROM jsonb_array_elements(api.ui_tenant_account_v1() -> 'datasets') LOOP
+    manifest := result;
+    IF result ->> 'key' IN ('audit_events', 'decision_log') THEN
+      SELECT d INTO manifest FROM jsonb_array_elements(api.tenant_export_manifest_v1() -> 'datasets') d WHERE d ->> 'key' = result ->> 'key';
+    END IF;
+    RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1(result ->> 'key', NULL, 1000) -> 'rows'),
+      (manifest ->> 'rows')::int, 'export and count agree for ' || (result ->> 'key'));
+  END LOOP;
+  RETURN NEXT throws_ok($$SELECT api.tenant_export_page_v1('unknown_dataset')$$, '22023', 'export_dataset_unknown', 'unregistered tables cannot be exported');
   RETURN NEXT isnt(api.ui_tenant_account_v1() ->> 'last_export_at', NULL, 'the export is recorded');
 
   -- Closing: notice first, access until the date, then staff close and erase.

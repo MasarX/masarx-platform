@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
+import * as source from '@/lib/data-source';
 import * as tenants from '@/lib/data-source/tenants';
 import * as files from '@/modules/platform/account-export';
 import { AccountModule } from '@/modules/platform/account';
@@ -47,6 +48,23 @@ describe('AccountModule', () => {
     const rows = await files.readDataset('users', new AbortController().signal, () => {});
     expect(rows).toEqual([{ id: 'a' }, { id: 'b' }]);
     expect(page.mock.calls.map((call) => call[1])).toEqual([null, 'a']);
+  });
+
+  it('passes the full shipment key back unchanged when two clients share a UUID', async () => {
+    const first = { id: 'shared', client_id: 'a' };
+    const second = { id: 'shared', client_id: 'b' };
+    const next = JSON.stringify(first);
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce({ data: { rows: [first], next } })
+      .mockResolvedValueOnce({ data: { rows: [second], next: null } });
+    const rows = await files.readDataset('shipments', new AbortController().signal, () => {});
+    expect(rows).toEqual([first, second]);
+    expect(rpc).toHaveBeenLastCalledWith('tenant_export_page_v2', {
+      p_dataset: 'shipments',
+      p_after: next,
+      p_limit: files.EXPORT_PAGE_SIZE,
+    });
   });
 
   it('writes CSV that covers every column and cannot run as a formula', () => {
