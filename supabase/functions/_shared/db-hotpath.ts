@@ -198,33 +198,36 @@ export const executeHotpathRpc = async <T = unknown>(
       }
       case "lease_and_compose_label_payloads_compact": {
         const rows = await sql.unsafe<T[]>(
-          "select * from public.lease_and_compose_label_payloads_compact($1::uuid[], $2::int, $3::int)",
+          "select * from public.lease_and_compose_label_payloads_compact($1::uuid[], $2::int, $3::int, $4::uuid)",
           [
             args.p_job_ids ?? [],
             args.p_lease_seconds ?? null,
             args.p_max_jobs ?? null,
+            args.p_organization_id ?? null,
           ],
         );
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "lease_label_jobs_by_ids_compact": {
         const rows = await sql.unsafe<T[]>(
-          "select * from public.lease_label_jobs_by_ids_compact($1::uuid[], $2::int, $3::int)",
+          "select * from public.lease_label_jobs_by_ids_compact($1::uuid[], $2::int, $3::int, $4::uuid)",
           [
             args.p_job_ids ?? [],
             args.p_lease_seconds ?? null,
             args.p_max_jobs ?? null,
+            args.p_organization_id ?? null,
           ],
         );
         return { data: rows, error: null, transport: "direct_pooler" };
       }
       case "lease_label_jobs_by_ids": {
         const rows = await sql.unsafe<T[]>(
-          "select * from public.lease_label_jobs_by_ids($1::uuid[], $2::int, $3::int)",
+          "select * from public.lease_label_jobs_by_ids($1::uuid[], $2::int, $3::int, $4::uuid)",
           [
             args.p_job_ids ?? [],
             args.p_lease_seconds ?? null,
             args.p_max_jobs ?? null,
+            args.p_organization_id ?? null,
           ],
         );
         return { data: rows, error: null, transport: "direct_pooler" };
@@ -238,8 +241,8 @@ export const executeHotpathRpc = async <T = unknown>(
       }
       case "get_label_jobs_status": {
         const rows = await sql.unsafe<T[]>(
-          "select * from public.get_label_jobs_status($1::uuid[])",
-          [args.p_job_ids ?? []],
+          "select * from public.get_label_jobs_status($1::uuid[], $2::uuid)",
+          [args.p_job_ids ?? [], args.p_organization_id ?? null],
         );
         return { data: rows, error: null, transport: "direct_pooler" };
       }

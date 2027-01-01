@@ -789,7 +789,7 @@ const leaseJob = async () => {
 
 const leaseJobDb = async () => {
   // Use to_json to avoid composite string parsing issues
-  const { rows } = await pg.query('select to_json(lease_label_job($1::uuid, 60, $2::uuid)) as job', [orgId, onlyJobId]);
+  const { rows } = await pg.query('select to_json(lease_label_job($1::uuid, 60, $2::uuid, true)) as job', [orgId, onlyJobId]);
   if (!rows.length || !rows[0].job || !rows[0].job.id) return null;
   return rows[0].job;
 };
