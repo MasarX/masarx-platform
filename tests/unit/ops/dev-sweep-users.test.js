@@ -83,7 +83,7 @@ test('sweep role configuration only grants reviewed read, create and review-requ
   });
   expect(roles.finance_viewer).toEqual({
     scope: 'tenant', required: ['console_metadata.read', 'finance.read', 'cod.read', 'settlements.read'],
-    optional: [],
+    optional: ['saas_billing.read'],
   });
   expect(roles.sender_user).toEqual({
     scope: 'sender', required: ['shipments.read', 'senders.read'],
@@ -332,7 +332,7 @@ test('sweep provisioner masks generated passwords before use and emits fixed lab
         const user = [...users.values()].find(candidate => candidate.id === id);
         const account = protectedAccounts[user.app_metadata.dev_design_sweep];
         expect([scope, scopeId, useDefault]).toEqual([roles[key].scope, account.scopeId ?? orgId, false]);
-        const configured = key === 'dispatcher' ? tenantRoles.get(key) : roles[key].required;
+        const configured = key === 'dispatcher' ? tenantRoles.get(key) : [...roles[key].required, ...roles[key].optional];
         const capabilities = [...configured, ...(key === driftRole ? ['system.write'] : [])];
         return response([{ roles: [key], capabilities }]);
       }

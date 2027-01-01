@@ -119,7 +119,8 @@ test('all journey accounts share one scoped transaction and repeat without chang
   const query = db.query;
   let writes = 0;
   let exposed = false;
-  let extraGrant = false;
+  // The billing migration adds read access to existing finance viewers.
+  let financeGrants = ['saas_billing.read'];
   db.query = async (sql, params = []) => {
     exposed ||= secretValues.some(p => sql.includes(p) || JSON.stringify(params).includes(p));
     if (/^\s*(?:BEGIN|SET |ROLLBACK|COMMIT)/.test(sql) || /pg_try_advisory|pg_control_system|migration_ledger|schema_migrations|organization_access_open/.test(sql)) {
@@ -156,7 +157,8 @@ test('all journey accounts share one scoped transaction and repeat without chang
     if (sql.includes('upsert_settings_value_v1')) return { rows: [] };
     if (sql.includes('resolve_role_keys_v1')) {
       const key = params[3];
-      return { rows: [{ roles: [key], capabilities: extraGrant ? ['*'] : roles[key].required }] };
+      const capabilities = key === 'finance_viewer' ? [...roles[key].required, ...financeGrants] : roles[key].required;
+      return { rows: [{ roles: [key], capabilities }] };
     }
     if (sql.includes('INSERT INTO auth.users')) {
       const [id, email, encrypted_password, raw_app_meta_data] = params;
@@ -179,14 +181,18 @@ test('all journey accounts share one scoped transaction and repeat without chang
   expect(rows.shipments.map(s => s.sender_id)).toEqual([accounts.sender_user.scopeId, accounts.sender_user_other.scopeId]);
   expect(rows.users.map(u => [u.access_scope_type, u.access_scope_id])).toEqual(Object.values(accounts)
     .map(account => [account.scopeId ? 'sender' : 'tenant', account.scopeId ?? null]));
+  financeGrants = [];
   expect(await seed(db, target, passwords)).toEqual(result);
   expect(writes).toBe(accountKeys.length);
   expect(calls.filter(sql => sql === 'COMMIT')).toHaveLength(2);
   expect(exposed).toBe(false);
 
-  extraGrant = true;
-  await expect(seed(db, target, passwords)).rejects.toThrow(/ownership/);
-  extraGrant = false;
+  for (const denied of ['saas_billing.write', '*']) {
+    financeGrants = ['saas_billing.read', denied];
+    await expect(seed(db, target, passwords)).rejects.toThrow(/ownership/);
+    expect(calls.at(-1)).toBe('ROLLBACK');
+  }
+  financeGrants = ['saas_billing.read'];
   const changed = { ...JSON.parse(passwords), finance_viewer: randomBytes(24).toString('hex') };
   await expect(seed(db, target, JSON.stringify(changed))).rejects.toThrow(/ownership/);
   rows.users[0].access_scope_type = 'platform';

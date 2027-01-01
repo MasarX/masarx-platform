@@ -2,7 +2,7 @@
   "finance_viewer": {
     "scope": "tenant",
     "required": ["console_metadata.read", "finance.read", "cod.read", "settlements.read"],
-    "optional": []
+    "optional": ["saas_billing.read"]
   },
   "sender_user": {
     "scope": "sender",
