@@ -1,0 +1,118 @@
+BEGIN;
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
+SELECT no_plan();
+
+SELECT ok(NOT has_function_privilege(r, p.oid, 'EXECUTE'), r || ' cannot invoke ' || p.oid::regprocedure)
+FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_api_caller_role']) r
+CROSS JOIN pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
+  'platform_export_scope_intact_v1','platform_export_key_v1','platform_export_cleanup_allowed_v1',
+  'platform_export_erasure_ready_v1','platform_export_guard_object_v1','platform_export_capture_deadline_v1',
+  'platform_export_storage_pending_v1','platform_export_retain_scope_v1');
+SELECT is(has_function_privilege(r,'api.platform_export_begin_upload_v1(uuid)','EXECUTE'), r = 'service_role',
+  r || ' has the expected upload privilege')
+FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_api_caller_role']) r;
+
+-- Exercise Storage's real guard without deleting any Storage metadata. HTTP
+-- cleanup, including rollback, is covered by platform-export-erasure-e2e.
+CREATE TEMP TABLE deletion_probe (id uuid, bucket_id text, name text);
+CREATE TRIGGER guard BEFORE DELETE ON deletion_probe
+  FOR EACH ROW EXECUTE FUNCTION public.platform_export_guard_object_v1();
+
+CREATE FUNCTION pg_temp.test_mixed_exports() RETURNS SETOF text LANGUAGE plpgsql AS $test$
+DECLARE
+  a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); other uuid := gen_random_uuid();
+  staff uuid := gen_random_uuid(); failed uuid := gen_random_uuid(); late uuid := gen_random_uuid();
+  expired uuid := gen_random_uuid(); cancelled uuid := gen_random_uuid(); hold_id uuid := gen_random_uuid();
+  write_object constant text := 'INSERT INTO storage.objects(bucket_id,name) VALUES (''platform-exports'',%L)';
+  remove_object constant text := 'DELETE FROM pg_temp.deletion_probe';
+  refusal constant text := 'platform_export_storage_denied';
+  job uuid;
+BEGIN
+  PERFORM set_config('app.organization_onboarding_source','provision_demo_accounts_v1',true);
+  INSERT INTO organizations(id,name,slug)
+    SELECT id,'Synthetic export','export-' || id FROM unnest(ARRAY[a,b,other]) id;
+  PERFORM set_config('app.organization_onboarding_source','',true);
+  INSERT INTO auth.users(id,email) VALUES (staff,staff || '@example.test');
+  INSERT INTO users(id,organization_id,email,full_name,user_type,status,access_scope_type)
+    VALUES (staff,other,staff || '@example.test','Synthetic staff','ops_admin','active','platform')
+    ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type,
+      status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
+  PERFORM set_config('request.method','POST',true), set_config('request.jwt.claim.role','service_role',true),
+    set_config('request.jwt.claims','{"role":"service_role"}',true);
+
+  FOREACH job IN ARRAY ARRAY[failed,late,expired,cancelled] LOOP
+    INSERT INTO platform_export_jobs(id,requested_by,ticket_reference,reason,redaction_policy,created_at)
+      VALUES (job,staff,'Synthetic','Synthetic','standard',now() - interval '2 hours');
+    INSERT INTO platform_export_job_tenants(job_id,organization_id) VALUES (job,a),(job,b);
+    INSERT INTO platform_export_job_datasets(job_id,dataset) VALUES (job,'organization');
+    INSERT INTO platform_export_job_events(job_id,event_type,metadata) VALUES (job,'requested','{"tenant_count":2}');
+    PERFORM api.platform_export_claim_v1(job);
+    RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(job)),'42501',refusal,
+      'processing alone cannot upload');
+    RETURN NEXT ok(api.platform_export_begin_upload_v1(job),'a processing job reserves once');
+    RETURN NEXT ok(NOT api.platform_export_begin_upload_v1(job),'a concurrent reservation cannot reuse the key');
+    RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(job) || '.bak'),'42501',refusal,
+      'an alternate filename cannot hide bytes from cleanup');
+  END LOOP;
+  RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(gen_random_uuid())),'42501',refusal,
+    'no anonymous orphan upload can evade scope evidence');
+  RETURN NEXT throws_ok(format('DELETE FROM platform_export_jobs WHERE id=%L',late),
+    '55000','platform_export_storage_pending','a pending write retains its job and scope');
+  UPDATE platform_export_jobs SET status = 'cancelled' WHERE id = cancelled;
+  RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(cancelled)),'42501',refusal,
+    'cancellation closes an outstanding upload');
+  EXECUTE format(write_object,platform_export_key_v1(failed));
+  EXECUTE format(write_object,platform_export_key_v1(expired));
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET name = %L WHERE bucket_id = %L AND name = %L',
+    platform_export_key_v1(late),'platform-exports',platform_export_key_v1(expired)),'42501',refusal,
+    'a committed key cannot be renamed or moved');
+  PERFORM api.platform_export_fail_v1(jsonb_build_object('job_id',failed,'error_code','export_complete_failed'));
+  PERFORM api.platform_export_complete_v1(jsonb_build_object('job_id',expired,'artifact_bucket','platform-exports',
+    'artifact_key',platform_export_key_v1(expired),'artifact_expires_at',clock_timestamp() + interval '1 hour'));
+
+  INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name FROM storage.objects
+    WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1(expired);
+  PERFORM set_config('request.method','DELETE',true), set_config('storage.operation','storage.object.delete_many',true);
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'live unexpired objects cannot be reaped');
+  UPDATE platform_export_jobs SET artifact_expires_at = now() - interval '1 hour' WHERE id = expired;
+  RETURN NEXT ok(platform_export_cleanup_allowed_v1(expired),'expiry makes the job eligible');
+  RETURN NEXT ok(platform_export_cleanup_allowed_v1(failed),'an uploaded failed job is retryable');
+  INSERT INTO retention_legal_holds(id,relation_name,record_id,organization_id,reason)
+    VALUES (hold_id,'public.organizations',b,b,'Synthetic hold after dispatch');
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'hold on the second tenant wins at DELETE after expiry');
+  TRUNCATE pg_temp.deletion_probe;
+  INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name FROM storage.objects
+    WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1(failed);
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'worker error cleanup cannot bypass a hold');
+  RETURN NEXT ok(NOT platform_export_cleanup_allowed_v1(failed),'held rows are ineligible for the sweep');
+  UPDATE retention_legal_holds SET released_at = now() WHERE id = hold_id;
+  UPDATE platform_export_job_events SET metadata = '{}' WHERE job_id = failed AND event_type = 'requested';
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'incomplete scope evidence blocks deletion');
+  UPDATE platform_export_job_events SET metadata = '{"tenant_count":2}' WHERE job_id = failed AND event_type = 'requested';
+  ALTER FUNCTION public.retention_is_held_v1(text,uuid,uuid,timestamptz) RENAME TO hidden_hold_evidence;
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'missing hold evidence blocks deletion');
+  ALTER FUNCTION public.hidden_hold_evidence(text,uuid,uuid,timestamptz) RENAME TO retention_is_held_v1;
+  INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason)
+    VALUES ('public.organizations',other,other,'Synthetic independent hold');
+  RETURN NEXT lives_ok(remove_object,'a released scope can delete while another tenant is held');
+
+  RETURN NEXT ok((SELECT platform_export_storage_pending_v1(j) FROM platform_export_jobs j WHERE id = failed),
+    'even a deletion receipt cannot override a real object');
+
+  INSERT INTO organization_lifecycle(organization_id,status) VALUES (a,'closed'),(other,'closed');
+  PERFORM set_config('request.method','POST',true);
+  RETURN NEXT is((SELECT status FROM platform_export_jobs WHERE id = late),'cancelled','closure stops a reserved job');
+  RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(late)),'42501',refusal,
+    'a late upload cannot commit after closure');
+  RETURN NEXT ok(NOT platform_export_erasure_ready_v1(a),'outstanding writes and mixed objects block erasure');
+  RETURN NEXT ok(platform_export_erasure_ready_v1(other),'independent tenant has no export blocker');
+  RETURN NEXT ok(NOT platform_export_erasure_ready_v1(b),'an open tenant is never ready');
+  RETURN NEXT ok(NOT platform_export_erasure_ready_v1(NULL),'missing tenant is never ready');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_deletion_ledger_v1 WHERE bucket_id = 'platform-exports'),
+    'mixed objects never enter a single-tenant queue');
+END;
+$test$;
+
+SELECT * FROM pg_temp.test_mixed_exports();
+SELECT * FROM finish();
+ROLLBACK;

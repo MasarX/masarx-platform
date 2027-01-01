@@ -90,6 +90,12 @@ node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE"
 - `no fresh completed backup`: stop all production applies, check the provider's backup page and open a support case. `HTTP 401` or `403` is a token fault, not a missing backup.
 - Restoring overwrites live data and needs the owner's approval. Record the data-loss window first. [stg-backup-restore.sh](../../scripts/deploy/stg-backup-restore.sh) rehearses a restore in an isolated container for a staging release candidate; it cannot restore production.
 
+### Tenant erasure waiting on shared exports
+
+Inspect the associated export jobs through the database owner. Keep object keys, signed links, tenant lists and payloads out of logs. The export worker alone removes mixed files through Storage. A hold on any participating tenant blocks that deletion. Verify the hold was released by the responsible authority and let the next sweep retry. Never delete Storage metadata, remove a job or reassign its key to force progress.
+
+A reservation with no object ID can indicate an interrupted upload. A timeout cannot prove that Storage stopped writing. Keep erasure blocked and reconcile the request, including uncommitted backing versions, with the Storage operator. Escalate missing scope, hold or deletion evidence. After deletion, erasure also waits for the original signing deadline of each authorized download.
+
 ## Outbound relay and egress proxy
 
 The ingress Worker's cron calls `outbound-wake` every minute, which starts `api-caller`. In production, partner calls leave only through the guarded egress proxy.
