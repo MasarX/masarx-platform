@@ -1054,6 +1054,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_resolve_import_scope_context_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_resort_shipment_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_resource_metrics_v1(text,jsonb,text[])', '{authenticated}', 'audit-static: caller checks and resource allow-list; owner is subject to RLS', 'ui_rpc_executor'),
+  ('public.get_ops_metric_owner_rollups_v1(text,uuid,integer)', '{authenticated}', 'Track 5 owner drilldown; platform callers may select a tenant and tenant callers are bound to current_user_org_id()', 'postgres'),
   ('public.ui_retire_provider_auth_config_v1(text,text,text[],text,integer,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_retry_request_v1(jsonb)', '{authenticated}', 'reviewed: requests.write; tenant or platform scope; locks one failed request, three tries', 'postgres'),
   ('public.ui_retry_webhook_delivery_v1(jsonb)', '{authenticated}', 'reviewed: webhooks.write; tenant or client scope; locks one failed client event, three tries', 'postgres'),
