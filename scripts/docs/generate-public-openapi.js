@@ -121,7 +121,7 @@ function sanitizeOperationId(input) {
     .slice(0, 120);
 }
 
-function buildCompatOperation(route, rateLimitResponse) {
+function buildCompatOperation(route, { headers, content }) {
   const methodUpper = String(route.method || '').trim().toUpperCase();
   const methodLower = methodUpper.toLowerCase();
   const pathTemplate = String(route.path_template || '').trim();
@@ -207,7 +207,11 @@ function buildCompatOperation(route, rateLimitResponse) {
           'application/problem+json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
         },
       },
-      429: rateLimitResponse,
+      429: {
+        description: 'Gateway rate limit reached. When configured, API key quotas use hourly or daily UTC windows. See Retry-After for the wait in seconds.',
+        headers,
+        content,
+      },
       500: {
         description: 'Server error.',
         content: {

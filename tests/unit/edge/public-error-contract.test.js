@@ -30,7 +30,7 @@ function expectQuota(operation) {
   const headers = operation.responses[429].headers;
   const expected = {};
   for (const name of limiterHeaders) {
-    expect(quota.headers[name]?.schema.type).toBe('integer');
+    expect(quota.headers[name]).toEqual({ $ref: `#/components/headers/${name}` });
     expected[name] = quota.headers[name];
   }
   if (operation.deprecated === true) {
@@ -99,6 +99,38 @@ describe('RFC 9457 public error contract', () => {
     const { operation } = buildCompatOperation({ method: 'GET', path_template: '/api/example' }, quota);
     expectContracts(contract.paths);
     expectContracts({ '/api/example': { get: operation } });
+  });
+
+  test('shares window-neutral limits and relative reset and retry times', () => {
+    const headers = contract.components.headers;
+    for (const name of limiterHeaders) {
+      const header = headers[name];
+      expect(header.schema).toEqual({ type: 'integer', minimum: name === 'RateLimit-Remaining' ? 0 : 1 });
+      expect(header.description).not.toMatch(/hour|day|daily|webhook/i);
+    }
+    expect(headers['RateLimit-Limit'].description).toMatch(/request limit/i);
+    expect(headers['RateLimit-Remaining'].description).toMatch(/requests remaining/i);
+    expect(headers['RateLimit-Reset'].description).toMatch(/seconds until/i);
+    expect(headers['Retry-After'].description).toMatch(/seconds to wait/i);
+  });
+
+  test('distinguishes hourly webhook sources from configured UTC key quotas on gateway routes and mirrors', () => {
+    expect(quota.description).toMatch(/webhook source.*hourly/i);
+    expect(quota.description).not.toMatch(/daily/i);
+    const { operation } = buildCompatOperation({ method: 'GET', path_template: '/api/example' }, quota);
+    for (const op of [
+      contract.paths['/api/v1/shipments'].post,
+      contract.paths['/api/v1/shipments/{reference}'].get,
+      operation,
+    ]) {
+      const limit = op.responses[429];
+      expect(limit.description).not.toMatch(/webhook/i);
+      expect(limit.description).toMatch(/key/i);
+      expect(limit.description).toMatch(/hourly or daily/i);
+      expect(limit.description).toContain('UTC');
+      expect(limit.headers).toEqual(quota.headers);
+      expect(limit.content).toEqual(quota.content);
+    }
   });
 
   test('keeps legacy JSON separate from canonical and deprecated webhook problems', () => {
