@@ -21,9 +21,9 @@ COMMENT ON TABLE public.saas_payment_adapters IS 'Row-driven payment provider re
 
 CREATE TABLE public.saas_payment_retry_policies (
   provider_key TEXT NOT NULL REFERENCES public.saas_payment_adapters(provider_key) ON DELETE CASCADE,
-  attempt_no SMALLINT NOT NULL CHECK (attempt_no > 0),
+  attempt_no SMALLINT NOT NULL CHECK (attempt_no BETWEEN 1 AND 8),
   delay_seconds INTEGER NOT NULL CHECK (delay_seconds BETWEEN 60 AND 2592000),
-  next_state TEXT NOT NULL CHECK (next_state IN ('retrying', 'grace')),
+  next_state TEXT NOT NULL,
   grace_seconds INTEGER NOT NULL DEFAULT 1209600 CHECK (grace_seconds BETWEEN 0 AND 7776000),
   PRIMARY KEY (provider_key, attempt_no)
 );
@@ -37,7 +37,7 @@ CREATE TABLE public.saas_payment_checkout_sessions (
   idempotency_key TEXT NOT NULL CHECK (btrim(idempotency_key) <> '' AND length(idempotency_key) <= 200),
   provider_session_id TEXT NOT NULL UNIQUE CHECK (btrim(provider_session_id) <> ''),
   token_hash TEXT NOT NULL CHECK (token_hash ~ '^[0-9a-f]{64}$'),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'succeeded', 'failed', 'expired', 'canceled')),
+  status TEXT NOT NULL DEFAULT 'pending',
   amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
   currency TEXT NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   expires_at TIMESTAMPTZ NOT NULL,
@@ -47,7 +47,7 @@ CREATE TABLE public.saas_payment_checkout_sessions (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (organization_id, idempotency_key)
 );
-CREATE INDEX saas_payment_checkout_invoice_idx ON public.saas_payment_checkout_sessions (organization_id, invoice_id, created_at DESC);
+CREATE INDEX saas_payment_checkout_invoice_idx ON public.saas_payment_checkout_sessions (invoice_id, created_at DESC);
 CREATE INDEX saas_payment_checkout_pending_idx ON public.saas_payment_checkout_sessions (status, expires_at) WHERE status = 'pending';
 
 CREATE TABLE public.saas_payment_event_ledger (
@@ -58,7 +58,7 @@ CREATE TABLE public.saas_payment_event_ledger (
   invoice_id UUID REFERENCES public.saas_invoices(id) ON DELETE SET NULL,
   event_type TEXT NOT NULL CHECK (event_type ~ '^[a-z][a-z0-9_.-]{2,127}$'),
   payload_hash TEXT NOT NULL CHECK (payload_hash ~ '^[0-9a-f]{64}$'),
-  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'processed', 'rejected')),
+  status TEXT NOT NULL DEFAULT 'received',
   attempt_count SMALLINT NOT NULL DEFAULT 1 CHECK (attempt_count BETWEEN 1 AND 8),
   error_code TEXT CHECK (error_code IS NULL OR error_code ~ '^[a-z][a-z0-9_]{2,63}$'),
   received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -74,7 +74,7 @@ CREATE TABLE public.saas_payment_reconciliation (
   invoice_id UUID NOT NULL REFERENCES public.saas_invoices(id) ON DELETE RESTRICT,
   payment_id UUID REFERENCES public.saas_payments(id) ON DELETE SET NULL,
   provider_reference TEXT NOT NULL CHECK (btrim(provider_reference) <> '' AND length(provider_reference) <= 200),
-  outcome TEXT NOT NULL CHECK (outcome IN ('matched', 'mismatch', 'unmatched', 'rejected')),
+  outcome TEXT NOT NULL,
   expected_amount NUMERIC(14,2) NOT NULL CHECK (expected_amount > 0),
   received_amount NUMERIC(14,2) CHECK (received_amount >= 0),
   currency TEXT NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
@@ -87,7 +87,7 @@ CREATE TABLE public.saas_payment_dunning (
   invoice_id UUID PRIMARY KEY REFERENCES public.saas_invoices(id) ON DELETE CASCADE,
   organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   provider_key TEXT NOT NULL REFERENCES public.saas_payment_adapters(provider_key),
-  state TEXT NOT NULL DEFAULT 'due' CHECK (state IN ('due', 'retrying', 'grace', 'suspended', 'resolved')),
+  state TEXT NOT NULL DEFAULT 'due',
   attempt_no SMALLINT NOT NULL DEFAULT 0 CHECK (attempt_no BETWEEN 0 AND 8),
   next_attempt_at TIMESTAMPTZ,
   grace_until TIMESTAMPTZ,
@@ -96,6 +96,14 @@ CREATE TABLE public.saas_payment_dunning (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX saas_payment_dunning_due_idx ON public.saas_payment_dunning (state, next_attempt_at);
+
+CREATE INDEX saas_payment_dunning_grace_idx ON public.saas_payment_dunning (grace_until) WHERE state = 'grace';
+CREATE INDEX saas_payment_dunning_org_idx ON public.saas_payment_dunning (organization_id, updated_at DESC);
+CREATE INDEX saas_payment_dunning_provider_idx ON public.saas_payment_dunning (provider_key);
+CREATE INDEX saas_payment_checkout_provider_idx ON public.saas_payment_checkout_sessions (provider_key);
+CREATE INDEX saas_payment_event_invoice_idx ON public.saas_payment_event_ledger (invoice_id);
+CREATE INDEX saas_payment_recon_invoice_idx ON public.saas_payment_reconciliation (invoice_id);
+CREATE INDEX saas_payment_recon_payment_idx ON public.saas_payment_reconciliation (payment_id);
 
 ALTER TABLE public.saas_payment_adapters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.saas_payment_retry_policies ENABLE ROW LEVEL SECURITY;
@@ -107,6 +115,47 @@ REVOKE ALL ON TABLE public.saas_payment_adapters, public.saas_payment_retry_poli
   public.saas_payment_checkout_sessions, public.saas_payment_event_ledger,
   public.saas_payment_reconciliation, public.saas_payment_dunning
   FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE POLICY internal ON public.saas_payment_adapters AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+CREATE POLICY internal ON public.saas_payment_retry_policies AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+CREATE POLICY internal ON public.saas_payment_checkout_sessions AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+CREATE POLICY internal ON public.saas_payment_event_ledger AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+CREATE POLICY internal ON public.saas_payment_reconciliation AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+CREATE POLICY internal ON public.saas_payment_dunning AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes) VALUES
+  ('public', 'saas_payment_adapters', true, true, true, 'Payment provider configuration.'),
+  ('public', 'saas_payment_retry_policies', true, true, true, 'Payment retry schedule.'),
+  ('public', 'saas_payment_checkout_sessions', true, true, false, 'Checkout token hashes.'),
+  ('public', 'saas_payment_event_ledger', true, true, false, 'Webhook receipts and payload hashes.'),
+  ('public', 'saas_payment_reconciliation', true, false, false, 'Provider references.'),
+  ('public', 'saas_payment_dunning', true, true, true, 'Invoice retry state.')
+ON CONFLICT (table_schema, table_name) DO UPDATE SET audit_enabled = EXCLUDED.audit_enabled, notes = EXCLUDED.notes;
+SELECT * FROM public.apply_table_contracts('public');
+SELECT * FROM public.ensure_audit_triggers();
+
+INSERT INTO public.lookup_definitions (category, description, owner_role, approval_policy, is_mutable) VALUES
+  ('saas_checkout_status', 'Payment checkout status', 'finance', 'tier_1', false),
+  ('saas_payment_event_status', 'Payment webhook status', 'finance', 'tier_1', false),
+  ('saas_reconciliation_outcome', 'Payment reconciliation outcome', 'finance', 'tier_1', false),
+  ('saas_dunning_state', 'Invoice retry state', 'finance', 'tier_1', false);
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, sort_order, status)
+SELECT d.id, v.value, initcap(v.value), v.n * 10, 'active'
+FROM (VALUES
+  ('saas_checkout_status', ARRAY['pending','succeeded','failed','expired','canceled']),
+  ('saas_payment_event_status', ARRAY['received','processed','rejected']),
+  ('saas_reconciliation_outcome', ARRAY['matched','mismatch','unmatched','rejected']),
+  ('saas_dunning_state', ARRAY['due','retrying','grace','suspended','resolved']),
+  ('saas_payment_kind', ARRAY['synthetic'])
+) AS c(category, states) JOIN public.lookup_definitions d USING (category)
+CROSS JOIN LATERAL unnest(c.states) WITH ORDINALITY AS v(value,n);
+INSERT INTO public.lookup_column_contracts (table_schema, table_name, column_name, lookup_category, allowed_values) VALUES
+  ('public','saas_payment_checkout_sessions','status','saas_checkout_status',NULL),
+  ('public','saas_payment_event_ledger','status','saas_payment_event_status',NULL),
+  ('public','saas_payment_reconciliation','outcome','saas_reconciliation_outcome',NULL),
+  ('public','saas_payment_dunning','state','saas_dunning_state',NULL),
+  ('public','saas_payment_retry_policies','next_state','saas_dunning_state',ARRAY['retrying','grace']);
+SELECT public.apply_lookup_column_contracts('public');
 
 INSERT INTO public.saas_payment_adapters
   (provider_key, name_en, name_ar, adapter_kind, enabled, webhook_secret_env, config)
@@ -135,7 +184,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION api.saas_payment_checkout_v1(
   p_invoice_id UUID, p_provider TEXT, p_idempotency_key TEXT
-) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_org UUID := public.current_user_org_id();
   v_provider TEXT := lower(btrim(COALESCE(p_provider, '')));
@@ -155,7 +204,7 @@ BEGIN
   SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
     WHERE organization_id = v_org AND idempotency_key = v_key;
   IF FOUND THEN
-    IF v_existing.provider_key <> v_provider THEN
+    IF v_existing.provider_key <> v_provider OR v_existing.invoice_id IS DISTINCT FROM p_invoice_id THEN
       RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
     END IF;
     RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
@@ -179,7 +228,7 @@ BEGIN
     SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
       WHERE organization_id = v_org AND idempotency_key = v_key
       FOR UPDATE;
-    IF NOT FOUND OR v_existing.provider_key <> v_provider THEN
+    IF NOT FOUND OR v_existing.provider_key <> v_provider OR v_existing.invoice_id IS DISTINCT FROM p_invoice_id THEN
       RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
     END IF;
     RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
@@ -194,7 +243,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.saas_payment_ingest_webhook_v1(
   p_provider TEXT, p_event_id TEXT, p_payload JSONB
-) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_provider TEXT := lower(btrim(COALESCE(p_provider, '')));
   v_supplied_event_id TEXT := btrim(COALESCE(p_event_id, ''));
@@ -213,7 +262,6 @@ DECLARE
   v_outcome TEXT;
   v_reason TEXT;
   v_reconciliation_id UUID;
-  v_inserted BOOLEAN := FALSE;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.saas_payment_adapters WHERE provider_key = v_provider AND enabled) THEN
     RAISE EXCEPTION 'payment_provider_unknown' USING ERRCODE = '22023';
@@ -228,12 +276,10 @@ BEGIN
     VALUES (v_provider, v_event_id, v_event_type, v_hash)
     ON CONFLICT (provider_key, event_id) DO NOTHING
     RETURNING * INTO v_ledger;
-  v_inserted := FOUND;
-  IF NOT v_inserted THEN
+  IF NOT FOUND THEN
     SELECT * INTO v_ledger FROM public.saas_payment_event_ledger
       WHERE provider_key = v_provider AND event_id = v_event_id FOR UPDATE;
     IF v_ledger.payload_hash <> v_hash THEN
-      UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'payment_event_conflict', processed_at = now() WHERE id = v_ledger.id;
       RETURN jsonb_build_object('accepted', FALSE, 'replayed', FALSE, 'code', 'payment_event_conflict');
     END IF;
     IF v_ledger.status IN ('processed', 'rejected') THEN
@@ -249,21 +295,29 @@ BEGIN
     UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'checkout_session_not_found', processed_at = now() WHERE id = v_ledger.id;
     RETURN jsonb_build_object('accepted', FALSE, 'code', 'checkout_session_not_found');
   END IF;
-  IF v_session.expires_at <= now()
+  IF v_session.status IN ('succeeded','expired','canceled') OR v_session.expires_at <= now()
     OR COALESCE(p_payload->>'checkout_token', '') = ''
     OR encode(digest(COALESCE(p_payload->>'checkout_token', ''), 'sha256'), 'hex') <> v_session.token_hash THEN
     UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'checkout_token_invalid', processed_at = now() WHERE id = v_ledger.id;
     UPDATE public.saas_payment_checkout_sessions SET status = CASE WHEN expires_at <= now() THEN 'expired' ELSE status END,
-      last_error_code = 'checkout_token_invalid', updated_at = now() WHERE id = v_session.id;
+      last_error_code = 'checkout_token_invalid', updated_at = now() WHERE id = v_session.id AND status = 'pending';
     RETURN jsonb_build_object('accepted', FALSE, 'code', 'checkout_token_invalid');
   END IF;
   SELECT * INTO v_invoice FROM public.saas_invoices WHERE id = v_session.invoice_id AND organization_id = v_session.organization_id FOR UPDATE;
-  IF NOT FOUND OR v_invoice.status <> 'open' OR v_currency <> v_invoice.currency OR v_reference = '' THEN
+  IF NOT FOUND OR v_invoice.status <> 'open' THEN
+    UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'invoice_not_open', processed_at = now() WHERE id = v_ledger.id;
+    RETURN jsonb_build_object('accepted', FALSE, 'code', 'invoice_not_open');
+  END IF;
+  IF v_currency <> v_invoice.currency OR v_reference = '' THEN
     v_reason := CASE WHEN v_currency <> v_invoice.currency THEN 'payment_currency_mismatch' ELSE 'payment_payload_invalid' END;
     v_outcome := 'rejected';
   ELSE
-    BEGIN v_amount := round((p_payload->>'amount')::numeric, 2); EXCEPTION WHEN invalid_text_representation THEN v_amount := NULL; END;
+    BEGIN
+      v_amount := round((p_payload->>'amount')::numeric, 2);
+      IF v_amount < 0 OR v_amount = 'NaN'::numeric THEN v_amount := NULL; END IF;
+    EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range THEN v_amount := NULL; END;
     IF v_amount IS NULL OR v_amount <> v_invoice.total THEN v_outcome := 'mismatch'; v_reason := 'payment_amount_mismatch';
+    ELSIF v_event_type = 'payment.failed' THEN v_outcome := 'unmatched'; v_reason := 'payment_failed';
     ELSIF v_event_type IN ('payment.succeeded', 'payment_success', 'payment.confirmed') THEN v_outcome := 'matched'; v_reason := 'payment_reconciled';
     ELSE v_outcome := 'unmatched'; v_reason := 'payment_event_unhandled'; END IF;
   END IF;
@@ -279,6 +333,7 @@ BEGIN
     SELECT id INTO v_payment_id
     FROM public.saas_payments
     WHERE invoice_id = v_invoice.id AND status = 'reported' AND reviewed_at IS NULL
+      AND organization_id = v_invoice.organization_id
     ORDER BY created_at DESC
     LIMIT 1
     FOR UPDATE;
@@ -288,24 +343,24 @@ BEGIN
         reference = v_reference, reviewed_at = now(), updated_at = now()
       WHERE id = v_payment_id;
     ELSE
-      INSERT INTO public.saas_payments (invoice_id, organization_id, kind, status, amount, currency, reference)
-        VALUES (v_invoice.id, v_session.organization_id, v_provider, 'confirmed', v_amount, v_currency, v_reference)
+      INSERT INTO public.saas_payments (invoice_id, organization_id, kind, status, amount, currency, reference, reviewed_at)
+        VALUES (v_invoice.id, v_session.organization_id, v_provider, 'confirmed', v_amount, v_currency, v_reference, now())
         RETURNING id INTO v_payment_id;
     END IF;
     UPDATE public.saas_payment_reconciliation
       SET payment_id = v_payment_id
       WHERE id = v_reconciliation_id;
     UPDATE public.saas_invoices SET status = 'paid', paid_at = now(), updated_at = now() WHERE id = v_invoice.id;
-    UPDATE public.saas_payment_checkout_sessions SET status = 'succeeded', consumed_at = now(), updated_at = now() WHERE id = v_session.id;
+    UPDATE public.saas_payment_checkout_sessions SET status = 'succeeded', last_error_code = NULL, consumed_at = now(), updated_at = now() WHERE id = v_session.id;
     INSERT INTO public.saas_payment_dunning (invoice_id, organization_id, provider_key, state, updated_at)
       VALUES (v_invoice.id, v_session.organization_id, v_provider, 'resolved', now())
-      ON CONFLICT (invoice_id) DO UPDATE SET state = 'resolved', updated_at = now();
-  ELSE
+      ON CONFLICT (invoice_id) DO UPDATE SET state = 'resolved', next_attempt_at = NULL, grace_until = NULL, last_error_code = NULL;
+    PERFORM public.saas_refresh_standing_v1(v_invoice.organization_id, now());
+  ELSIF v_reason = 'payment_failed' THEN
     UPDATE public.saas_payment_checkout_sessions SET status = 'failed', last_error_code = v_reason, updated_at = now() WHERE id = v_session.id;
     INSERT INTO public.saas_payment_dunning (invoice_id, organization_id, provider_key, state, attempt_no, last_error_code, updated_at)
       VALUES (v_invoice.id, v_session.organization_id, v_provider, 'due', 0, v_reason, now())
-      ON CONFLICT (invoice_id) DO UPDATE SET state = CASE WHEN saas_payment_dunning.state = 'resolved' THEN 'resolved' ELSE 'due' END,
-        last_error_code = EXCLUDED.last_error_code, updated_at = now();
+      ON CONFLICT (invoice_id) DO NOTHING;
   END IF;
   UPDATE public.saas_payment_event_ledger SET status = CASE WHEN v_outcome = 'matched' THEN 'processed' ELSE 'rejected' END,
     organization_id = v_session.organization_id, invoice_id = v_invoice.id, error_code = CASE WHEN v_outcome = 'matched' THEN NULL ELSE v_reason END,
@@ -314,38 +369,71 @@ BEGIN
 END;
 $function$;
 
+-- Renewal, manual review and webhooks use the same standing decision. Invoices
+-- without an adapter retain the original billing policy and strict grace boundary.
+CREATE OR REPLACE FUNCTION public.saas_refresh_standing_v1(p_org UUID, p_now TIMESTAMPTZ)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+DECLARE
+  v_sub public.saas_subscriptions%ROWTYPE;
+  v_grace INTEGER := (public.resolve_settings('saas_billing_policy', 'global', NULL)->>'grace_days')::integer;
+  v_next TEXT;
+BEGIN
+  UPDATE public.saas_payment_dunning d SET state = 'resolved', next_attempt_at = NULL, grace_until = NULL, last_error_code = NULL
+    FROM public.saas_invoices i WHERE i.id = d.invoice_id AND i.organization_id = p_org AND d.organization_id = p_org
+      AND i.status <> 'open' AND d.state <> 'resolved';
+  SELECT * INTO v_sub FROM public.saas_subscriptions WHERE organization_id = p_org FOR UPDATE;
+  IF NOT FOUND OR v_sub.status IN ('trialing', 'canceled') THEN RETURN; END IF;
+  SELECT CASE WHEN bool_or(CASE WHEN d.invoice_id IS NULL THEN i.due_at + make_interval(days => v_grace) < p_now
+                                ELSE d.state = 'suspended' END) THEN 'suspended'
+              WHEN count(*) > 0 THEN 'past_due' ELSE 'active' END INTO v_next
+  FROM public.saas_invoices i LEFT JOIN public.saas_payment_dunning d
+    ON d.invoice_id = i.id AND d.organization_id = i.organization_id
+  WHERE i.organization_id = p_org AND i.status = 'open' AND i.due_at < p_now;
+  IF v_next <> v_sub.status THEN
+    UPDATE public.saas_subscriptions SET status = v_next, version = version + 1 WHERE organization_id = p_org;
+    PERFORM public.saas_log_event_v1(p_org, 'subscription.' || v_next, v_sub.plan_version_id, jsonb_build_object('from', v_sub.status));
+  END IF;
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.saas_payment_dunning_tick_v1(p_now TIMESTAMPTZ DEFAULT now())
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
-  v_row RECORD;
-  v_policy RECORD;
-  v_count INTEGER := 0;
+  v_count INTEGER;
+  v_orgs UUID[];
+  v_org UUID;
 BEGIN
-  FOR v_row IN
-    SELECT d.*, i.status AS invoice_status FROM public.saas_payment_dunning d
-    JOIN public.saas_invoices i ON i.id = d.invoice_id
-    WHERE i.status = 'open' AND d.state NOT IN ('resolved', 'suspended')
-      AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= p_now)
-    FOR UPDATE OF d
-  LOOP
-    SELECT * INTO v_policy FROM public.saas_payment_retry_policies
-      WHERE provider_key = v_row.provider_key AND attempt_no = v_row.attempt_no + 1;
-    IF FOUND THEN
-      UPDATE public.saas_payment_dunning SET attempt_no = v_policy.attempt_no, state = v_policy.next_state,
-        next_attempt_at = CASE WHEN v_policy.next_state = 'retrying' THEN p_now + make_interval(secs => v_policy.delay_seconds) END,
-        grace_until = CASE WHEN v_policy.next_state = 'grace' THEN p_now + make_interval(secs => v_policy.grace_seconds) END,
-        updated_at = p_now WHERE invoice_id = v_row.invoice_id;
-    ELSIF v_row.state = 'grace' AND v_row.grace_until IS NOT NULL AND v_row.grace_until <= p_now THEN
-      UPDATE public.saas_payment_dunning SET state = 'suspended', next_attempt_at = NULL, updated_at = p_now WHERE invoice_id = v_row.invoice_id;
-      UPDATE public.saas_subscriptions SET status = 'suspended', version = version + 1
-        WHERE organization_id = v_row.organization_id AND status IN ('active', 'past_due');
-    END IF;
-    v_count := v_count + 1;
+  WITH due AS (
+    SELECT d.invoice_id, p.attempt_no, p.delay_seconds, p.grace_seconds,
+      CASE WHEN p.attempt_no >= a.max_retries THEN 'grace' ELSE p.next_state END AS next_state
+    FROM public.saas_payment_dunning d
+    JOIN public.saas_invoices i ON i.id = d.invoice_id AND i.organization_id = d.organization_id
+    JOIN public.saas_payment_adapters a ON a.provider_key = d.provider_key AND a.enabled
+    LEFT JOIN public.saas_payment_retry_policies p ON p.provider_key = d.provider_key AND p.attempt_no = d.attempt_no + 1
+    WHERE i.status = 'open' AND i.due_at <= p_now AND (
+      (d.state IN ('due','retrying') AND COALESCE(d.next_attempt_at, i.due_at) <= p_now AND p.attempt_no IS NOT NULL)
+      OR (d.state = 'grace' AND d.grace_until <= p_now))
+    FOR UPDATE OF i, d SKIP LOCKED
+  ), changed AS (
+    UPDATE public.saas_payment_dunning d
+    SET attempt_no = CASE WHEN d.state = 'grace' THEN d.attempt_no ELSE p.attempt_no END,
+        state = CASE WHEN d.state = 'grace' THEN 'suspended' ELSE p.next_state END,
+        next_attempt_at = CASE WHEN d.state <> 'grace' AND p.next_state = 'retrying' THEN p_now + make_interval(secs => p.delay_seconds) END,
+        grace_until = CASE WHEN d.state = 'grace' THEN d.grace_until WHEN p.next_state = 'grace' THEN p_now + make_interval(secs => p.grace_seconds) END
+    FROM due p WHERE p.invoice_id = d.invoice_id
+    RETURNING d.organization_id, d.state
+  )
+  SELECT count(*), array_agg(DISTINCT organization_id) FILTER (WHERE state = 'suspended') INTO v_count, v_orgs FROM changed;
+  FOREACH v_org IN ARRAY COALESCE(v_orgs, '{}'::uuid[]) LOOP
+    PERFORM public.saas_refresh_standing_v1(v_org, p_now);
   END LOOP;
   RETURN v_count;
 END;
 $function$;
 
+SELECT cron.schedule('saas_payment_dunning_hourly', '6 * * * *', 'SELECT public.saas_payment_dunning_tick_v1()');
+
+REVOKE ALL ON FUNCTION public.saas_refresh_standing_v1(UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_payment_adapter_config_v1(TEXT) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_payment_ingest_webhook_v1(TEXT, TEXT, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_payment_dunning_tick_v1(TIMESTAMPTZ) FROM PUBLIC, anon, authenticated, service_role;

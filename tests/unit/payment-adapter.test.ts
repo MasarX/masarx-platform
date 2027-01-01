@@ -1,6 +1,5 @@
 import {
   boundedRetry,
-  nextDunningState,
   safePaymentErrorCode,
   verifyWebhookSignature,
 } from "../../packages/billing/payment-adapter";
@@ -28,29 +27,6 @@ describe("payment adapter contracts", () => {
     await expect(
       verifyWebhookSignature(`${body} `, signature, secret),
     ).resolves.toBe(false);
-  });
-
-  test.each([
-    [
-      { state: "due", attempt: 0, maxAttempts: 3, graceExpired: false },
-      "retrying",
-    ],
-    [
-      { state: "retrying", attempt: 3, maxAttempts: 3, graceExpired: false },
-      "grace",
-    ],
-    [
-      { state: "grace", attempt: 3, maxAttempts: 3, graceExpired: true },
-      "suspended",
-    ],
-    [
-      { state: "resolved", attempt: 9, maxAttempts: 3, graceExpired: true },
-      "resolved",
-    ],
-  ])("advances dunning safely: %o", (input, expected) => {
-    expect(
-      nextDunningState(input as Parameters<typeof nextDunningState>[0]),
-    ).toBe(expected);
   });
 
   test("bounds retries and returns a bilingual-safe error code", () => {

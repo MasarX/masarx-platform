@@ -31,7 +31,7 @@ describe("saas-payment-webhook Edge packaging boundary", () => {
     expect(fs.existsSync(adapterPath)).toBe(true);
     expect(adapter).toContain("export async function verifyWebhookSignature(");
     expect(adapter).toContain("export function boundedRetry(");
-    expect(adapter).toContain("export function nextDunningState(");
+    expect(adapter).not.toContain("function nextDunningState(");
     expect(adapter).toContain("export function safePaymentErrorCode(");
     expect(packageAdapter).toContain(
       'from "../../supabase/functions/_shared/payment-adapter";',

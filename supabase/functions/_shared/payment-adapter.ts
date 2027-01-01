@@ -34,20 +34,6 @@ export function boundedRetry(
     : fallback;
 }
 
-export function nextDunningState(input: {
-  state: DunningState;
-  attempt: number;
-  maxAttempts: number;
-  graceExpired: boolean;
-}): DunningState {
-  if (input.state === "resolved" || input.state === "suspended")
-    return input.state;
-  if (input.state === "grace")
-    return input.graceExpired ? "suspended" : "grace";
-  if (input.attempt < input.maxAttempts) return "retrying";
-  return "grace";
-}
-
 export function safePaymentErrorCode(value: unknown): string {
   const code = typeof value === "string" ? value.trim().toLowerCase() : "";
   return /^[a-z][a-z0-9_]{2,63}$/.test(code) ? code : "payment_provider_error";

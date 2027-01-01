@@ -3,7 +3,6 @@
 // the Supabase Function boundary.
 export {
   boundedRetry,
-  nextDunningState,
   safePaymentErrorCode,
   verifyWebhookSignature,
 } from "../../supabase/functions/_shared/payment-adapter";

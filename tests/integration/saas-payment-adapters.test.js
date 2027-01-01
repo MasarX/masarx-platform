@@ -67,6 +67,7 @@ describeIfDb("BILL-07 payment adapter integration", () => {
       replayed: true,
       code: "checkout_session_not_found",
     });
+    await client.query("RESET ROLE");
     const ledger = await client.query(
       `SELECT count(*)::int AS count FROM public.saas_payment_event_ledger WHERE provider_key = 'synthetic' AND event_id = $1`,
       [payload.event_id],
