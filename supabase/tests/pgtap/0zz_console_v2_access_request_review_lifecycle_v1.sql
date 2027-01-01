@@ -7,7 +7,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(22);
+SELECT plan(23);
 
 DO $$
 DECLARE
@@ -204,6 +204,13 @@ SELECT ok(
        AND a.revoked_at IS NULL
   ),
   'approve review materializes active RBAC user-role assignment'
+);
+
+SELECT is(
+  (SELECT effective_to FROM public.rbac_user_role_assignments
+    WHERE id = (SELECT (body->>'rbac_user_role_assignment_id')::uuid FROM tmp_access_review_approve)),
+  now() + interval '8 hours',
+  'review RPC applies the requested duration to the approved assignment'
 );
 
 SELECT set_config('request.jwt.claim.sub', current_setting('test.access_review_target'), true);

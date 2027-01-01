@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230101924_acc04_jit_access_windows_v1.sql",
+    "sha256": "837410c87b77e81666683da00dcb4863a075ba4eadf7e1c6d930926812f6fded",
+    "issue": 3005,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T08:25:11Z",
+    "reason": "Adds effective access-window columns and a partial expiry index to RBAC assignments, with a constraint and guarded functions. The migration is append-only and preserves existing assignment, audit, and tenant data with no table, column, or row deletion."
   }
 ]

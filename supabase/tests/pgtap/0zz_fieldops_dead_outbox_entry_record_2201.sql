@@ -13,7 +13,7 @@ BEGIN
 END;
 $fixture$;
 
-SELECT plan(45);
+SELECT plan(50);
 
 CREATE FUNCTION pg_temp.test_fieldops_dead_outbox_entry_record()
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
@@ -39,6 +39,7 @@ DECLARE
   v_policy_schema INT;
   v_tenant UUID;
   v_driver_role UUID;
+  v_rider_role UUID;
   v_foreign_role UUID;
   v_device UUID := gen_random_uuid();
   v_other_device UUID := gen_random_uuid();
@@ -152,6 +153,32 @@ BEGIN
   RETURN NEXT throws_ok(format(v_call, v_report), '42501', NULL, 'anon cannot report a discard');
   EXECUTE 'RESET ROLE';
   PERFORM pg_temp.set_outbox_actor(v_driver, v_session);
+  -- A second live persona must not rescue the device's selected driver role.
+  UPDATE public.user_devices SET active_role_id = v_driver_role WHERE id = v_device;
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (v_org, 'outbox_rider', 'Outbox rider', '{"mobile_v2_role":"rider"}') RETURNING id INTO v_rider_role;
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  VALUES (v_org, v_driver, v_rider_role);
+  UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 microsecond'
+  WHERE user_id = v_driver AND role_id = v_driver_role;
+  RETURN NEXT is(public.fieldops_outbox_device_eligible_v1(v_device), false,
+    'the selected driver role is unavailable before its start');
+  RETURN NEXT is(public.fieldops_outbox_device_eligible_v1(v_other_device), true,
+    'an unpinned device can use the caller’s other valid rider assignment');
+  UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_to = now() + interval '1 microsecond'
+  WHERE user_id = v_driver AND role_id = v_driver_role;
+  RETURN NEXT is(public.fieldops_outbox_device_eligible_v1(v_device), true,
+    'the selected role is eligible at the inclusive start and just before the end');
+  UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now()
+  WHERE user_id = v_driver AND role_id = v_driver_role;
+  RETURN NEXT is(public.fieldops_outbox_device_eligible_v1(v_device), false,
+    'the selected driver role expires at its end even before revocation');
+  UPDATE public.rbac_user_role_assignments SET revoked_at = now() WHERE user_id = v_driver AND role_id = v_rider_role;
+  UPDATE public.user_devices SET active_role_id = NULL WHERE id = v_device;
+  RETURN NEXT is(public.fieldops_outbox_device_eligible_v1(v_device), false,
+    'an unpinned device cannot use either an expired driver or revoked rider');
+  UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_to = NULL
+  WHERE user_id = v_driver AND role_id = v_driver_role;
   EXECUTE 'SET LOCAL ROLE authenticated';
 
   RETURN NEXT throws_ok(format(v_call, v_report), '42501', NULL, 'cannot invent a dead entry');

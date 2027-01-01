@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 
-SELECT plan(7);
+SELECT plan(9);
 
 CREATE FUNCTION pg_temp.test_fieldops_caller_check_857()
 RETURNS SETOF text
@@ -72,6 +72,22 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', fixture_supervisor::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', fixture_supervisor, 'role', 'authenticated')::text, true);
+  EXECUTE 'RESET ROLE';
+  UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 microsecond'
+  WHERE user_id = fixture_supervisor;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok('SELECT api.resolve_fieldops_supervisor_queue_v1()',
+    '42501', NULL, 'routes read cannot activate a future supervisor assignment');
+  EXECUTE 'RESET ROLE';
+  UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now()
+  WHERE user_id = fixture_supervisor;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok('SELECT public.resolve_fieldops_supervisor_queue_v1()',
+    '42501', NULL, 'supervisor queue closes at expiry before the sweep');
+  EXECUTE 'RESET ROLE';
+  UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_to = now() + interval '1 microsecond'
+  WHERE user_id = fixture_supervisor;
+  EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT is(
     ARRAY(
       SELECT item->>'id'
