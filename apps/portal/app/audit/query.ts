@@ -30,3 +30,8 @@ export function nextPage(filters: Record<string, string>, cursor: unknown) {
   if (!parsed.success) return null;
   return `/audit?${new URLSearchParams({ ...filters, before_at: parsed.data.created_at, before_id: parsed.data.id })}`;
 }
+
+export const pendingExport = z.object({
+  id: z.guid(),
+  status: z.enum(["queued", "running"]),
+});

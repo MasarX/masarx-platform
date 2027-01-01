@@ -28,49 +28,95 @@ const mockRpc = jest.fn();
 jest.mock("@masarx/auth/server", () => ({
   createServerClient: () => ({ rpc: mockRpc }),
 }));
-const { GET } = require("../../apps/portal/app/api/audit/export/route");
+const { POST, GET } = require("../../apps/portal/app/api/audit/export/route");
+const id = "abcdafff-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const row = { action: " =1+2", reason: "@SUM(1,2)", changes: { name: "a" } };
-async function download(format, data, error = null) {
-  mockRpc.mockResolvedValueOnce({ data, error });
-  const response = await GET({
-    nextUrl: new URL(
-      `https://example.test/api/audit/export?format=${format}&q=sent&client_id=other&before_id=ignored`,
-    ),
-  });
+const queued = { id, status: "queued" };
+const endpoint = "https://example.test/api/audit/export";
+async function download() {
+  const response = await GET({ nextUrl: new URL(endpoint + "?id=" + id) });
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   return response;
 }
+function enqueue(format) {
+  return POST(
+    new Request(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        format,
+        filters: { q: " sent ", client_id: "other", before_id: "ignored" },
+      }),
+    }),
+  );
+}
 
-test.each(["csv", "jsonl"])("%s refuses partial files", async (format) => {
-  const response = await download(format, { rows: [row], truncated: true });
-  expect(response.status).toBe(422);
+test.each(["csv", "jsonl"])(
+  "%s queues only applied filters, then fetches just that job",
+  async (format) => {
+    const content =
+      format === "csv" ? `\ufeffaction\r\n' =1+2` : JSON.stringify(row);
+    mockRpc
+      .mockResolvedValueOnce({ data: { ...queued, content: "private" } })
+      .mockResolvedValueOnce({ data: { id, status: "running" } })
+      .mockResolvedValueOnce({
+        data: {
+          id,
+          status: "ready",
+          format,
+          content,
+          checksum_sha256: "a".repeat(64),
+        },
+      });
+    const response = await enqueue(format);
+    expect(response.status).toBe(202);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(queued);
+    expect(mockRpc).toHaveBeenLastCalledWith(
+      "ui_create_portal_audit_export_v1",
+      {
+        p_format: format,
+        p_filters: { q: "sent" },
+      },
+    );
+    expect((await download()).status).toBe(202);
+    const file = await download();
+    expect(mockRpc).toHaveBeenLastCalledWith("ui_get_portal_audit_export_v1", {
+      p_id: id,
+    });
+    expect(file.headers.get("content-disposition")).toContain(
+      "audit." + format,
+    );
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(content));
+  },
+);
+
+test.each([
+  [{ status: "failed", error_code: "export_row_limit" }, 422],
+  [{ status: "expired" }, 410],
+  [{ status: "failed", error_code: "signing_unavailable" }, 500],
+  [{ status: "ready", format: "csv" }, 500],
+  [{ rows: [row], truncated: true }, 500],
+  [{ id: "other", status: "queued" }, 500],
+])("refuses partial, expired or malformed files %j", async (data, status) => {
+  mockRpc.mockResolvedValueOnce({ data: { id, content: "private", ...data } });
+  const response = await download();
+  expect(response.status).toBe(status);
   expect(response.headers.has("content-disposition")).toBe(false);
-  expect(await response.json()).toEqual({ error: "narrowFilters" });
+  expect(await response.text()).not.toContain("private");
 });
 
-test("export errors hide database details and missing completeness fails closed", async () => {
-  const denied = await download("csv", null, {
-    code: "42501",
-    message: "secret",
+test("invalid inputs never reach SQL and access errors stay private", async () => {
+  mockRpc.mockClear();
+  expect((await enqueue("zip")).status).toBe(400);
+  expect((await GET({ nextUrl: new URL(endpoint) })).status).toBe(400);
+  expect(mockRpc).not.toHaveBeenCalled();
+  mockRpc.mockResolvedValueOnce({
+    error: { code: "42501", message: "secret" },
   });
+  const denied = await download();
   expect(denied.status).toBe(403);
   expect(await denied.text()).not.toContain("secret");
-  expect((await download("csv", { rows: [] })).status).toBe(500);
-});
-
-test("complete exports neutralize formulas only in CSV and omit scope and paging parameters", async () => {
-  const data = { rows: [row], truncated: false };
-  const csv = await download("csv", data);
-  expect(csv.headers.get("content-disposition")).toContain("audit.csv");
-  expect((await csv.text()).split("\n")[1]).toBe(
-    `,' =1+2,,,,,"'@SUM(1,2)",,"{""name"":""a""}"`,
-  );
-  const jsonl = await download("jsonl", data);
-  expect(jsonl.headers.get("content-disposition")).toContain("audit.jsonl");
-  expect(await jsonl.text()).toBe(JSON.stringify(row) + "\n");
-  expect(mockRpc).toHaveBeenLastCalledWith("ui_export_portal_client_audit_v1", {
-    p_filters: { q: "sent" },
-  });
 });
 
 jest.mock("../../apps/portal/app/_kit/portal-page", () => ({

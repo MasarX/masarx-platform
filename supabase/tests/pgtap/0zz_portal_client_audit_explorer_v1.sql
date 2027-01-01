@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(13);
+SELECT plan(36);
 
 SELECT has_function('public', 'portal_audit_client_id_v1', ARRAY['public.audit_events'], 'client resolver exists');
 SELECT has_function('public', 'portal_client_audit_actor_v1', ARRAY[]::text[], 'client actor guard exists');
@@ -47,14 +47,84 @@ WITH first_page AS (SELECT api.ui_portal_client_audit_v1('{"category":"bulk"}', 
   second_page AS (SELECT api.ui_portal_client_audit_v1('{"category":"bulk"}', 100, page->'next_cursor') AS page FROM first_page)
 SELECT is((SELECT count(DISTINCT item->>'id') FROM (SELECT page FROM first_page UNION ALL SELECT page FROM second_page) pages,
   jsonb_array_elements(page->'rows') item), 200::bigint, 'two pages have no missing or repeated rows');
-SELECT is(api.ui_export_portal_client_audit_v1('{"category":"bulk"}'),
-  '{"truncated":true,"rows":[]}'::jsonb, 'an oversized export returns no partial data');
-SELECT is(api.ui_export_portal_client_audit_v1('{"category":"fixture"}') #>> '{rows,0,action}',
-  'fixture.visible', 'narrowing filters returns the matching row');
-SELECT results_eq(
-  $$SELECT metadata->>'rows' FROM public.audit_events WHERE organization_id = (SELECT org_id FROM audit_fx)
-    AND action = 'audit.client_exported' AND outcome = 'success'$$,
-  ARRAY['1'], 'only the completed export records success');
+
+SELECT ok(NOT has_function_privilege('authenticated',
+  'public.portal_client_audit_scoped_page_v1(uuid,uuid,jsonb,integer,timestamptz,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.audit_export_fetch_v1(uuid,uuid,uuid)', 'EXECUTE'),
+  'only internal functions accept a scope');
+SELECT throws_ok($$SELECT api.ui_create_portal_audit_export_v1('{"client_id":"other"}','csv')$$,
+  '22023', NULL, 'cannot inject a client');
+SELECT throws_ok($$SELECT api.ui_create_portal_audit_export_v1('{"resource_id":"ignored"}','csv')$$,
+  '22023', NULL, 'tenant-only filters cannot silently broaden the export');
+INSERT INTO public.audit_events (organization_id, category, action, outcome, actor_type, actor_user_id, resource_type, resource_label, metadata)
+  SELECT org_id, 'masked', 'fixture.masked', 'success', 'platform', person_id, 'client', ' =1+2',
+    jsonb_build_object('client_id', client_id) FROM audit_fx;
+CREATE TEMP TABLE jobs AS SELECT
+  (api.ui_export_portal_client_audit_v1('{"category":"bulk"}')->>'id')::uuid AS bulk,
+  (api.ui_create_portal_audit_export_v1('{"category":"fixture"}','jsonl')->>'id')::uuid AS one,
+  (api.ui_create_portal_audit_export_v1('{"q":"=1+2"}','csv')->>'id')::uuid AS csv,
+  gen_random_uuid() AS peer;
+SELECT is(api.ui_get_portal_audit_export_v1(one)->>'status', 'queued', 'request returns before the worker') FROM jobs;
+SELECT throws_ok($$UPDATE public.audit_export_jobs SET client_id = NULL WHERE id = (SELECT one FROM jobs)$$,
+  '23514', NULL, 'client scope cannot be removed');
+SELECT throws_ok($$SELECT api.ui_create_audit_export_v1('{}','csv')$$, '42501', NULL, 'clients cannot queue tenant exports');
+
+-- Run without the original user or organization in the service session.
+SELECT set_config('request.jwt.claim.role','service_role',true), set_config('request.jwt.claim.sub','',true),
+  set_config('request.jwt.claims','{"role":"service_role"}',true);
+SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'audit_export_signing_key') IS NOT NULL;
+SET LOCAL ROLE service_role;
+SELECT is(public.process_audit_export_jobs_v1(3), 3, 'the same service worker renders all three client jobs');
+RESET ROLE;
+SELECT is((SELECT count(DISTINCT line::jsonb->>'id') FROM jobs, public.audit_export_jobs j,
+  LATERAL unnest(string_to_array(j.content, chr(10))) line WHERE j.id = bulk),
+  10001::bigint, 'all rows beyond the old synchronous cap are present exactly once');
+SELECT ok(row_count = 1 AND strpos(content, ','' =1+2,') > 0 AND strpos(content, f.person_id::text) = 0
+  AND strpos(content, 'organization_id') = 0, 'CSV preserves masking and guards whitespace formulas')
+  FROM public.audit_export_jobs j, jobs, audit_fx f WHERE j.id = csv;
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+  SELECT other_client, org_id, 'Sibling fixture', 'audit-' || other_client, 'active' FROM audit_fx;
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+  SELECT peer, org_id, peer || '@example.test', 'Peer fixture', 'client_admin', 'active', 'client', client_id FROM audit_fx, jobs;
+CREATE FUNCTION pg_temp.act(uid UUID) RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claim.role','authenticated',true), set_config('request.jwt.claim.sub',uid::text,true),
+    set_config('request.jwt.claims', jsonb_build_object('role','authenticated','sub',uid)::text,true);
+END $$;
+SELECT pg_temp.act(peer) FROM jobs;
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(one) FROM jobs$$, '22023', NULL, 'same-client peer denied');
+SELECT pg_temp.act(person_id) FROM audit_fx;
+UPDATE public.users SET access_scope_id = other_client FROM audit_fx WHERE id = person_id;
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(one) FROM jobs$$, '22023', NULL, 'reassigned requester denied');
+UPDATE public.users SET access_scope_id = audit_fx.client_id, user_type = 'driver' FROM audit_fx WHERE id = person_id;
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(one) FROM jobs$$, '42501', NULL, 'capability revoked before download');
+SELECT throws_ok($$SELECT api.ui_create_portal_audit_export_v1('{}','csv')$$, '42501', NULL, 'capability required at request');
+UPDATE public.users SET access_scope_type = 'tenant', access_scope_id = NULL, user_type = 'ops_admin'
+  FROM audit_fx WHERE id = person_id;
+SELECT throws_ok($$SELECT api.ui_get_audit_export_v1(one) FROM jobs$$, '22023', NULL, 'tenant endpoint rejects own former client job');
+CREATE TEMP TABLE tenant_job AS SELECT (api.ui_create_audit_export_v1('{"category":"fixture"}','jsonl')->>'id')::uuid AS tid;
+SELECT is(public.process_audit_export_jobs_v1(1), 1, 'tenant worker path still completes');
+SELECT is(api.ui_get_audit_export_v1(tid)->>'row_count', '2', 'tenant job includes both clients but excludes foreign events') FROM tenant_job;
+UPDATE public.users SET access_scope_type = 'client', access_scope_id = f.client_id, user_type = 'client_admin'
+  FROM audit_fx f WHERE id = f.person_id;
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(tid) FROM tenant_job$$, '22023', NULL, 'client endpoint rejects own former tenant job');
+SELECT throws_ok($$SELECT api.ui_get_audit_export_v1(tid) FROM tenant_job$$, '42501', NULL, 'tenant endpoint rejects current client');
+SELECT is((api.ui_get_portal_audit_export_v1(one)->>'content')::jsonb,
+  api.ui_portal_client_audit_v1('{"category":"fixture"}') #> '{rows,0}', 'JSONL is exactly the filtered Explorer projection') FROM jobs;
+SELECT is(api.ui_get_portal_audit_export_v1(one) #>> '{manifest,client_id}', client_id::text, 'signed client scope') FROM jobs, audit_fx;
+SELECT results_eq($$SELECT action FROM public.audit_events, jobs, audit_fx WHERE resource_id = one::text
+  AND metadata->>'client_id' = client_id::text AND outcome = 'success' ORDER BY action$$,
+  ARRAY['audit.export_completed','audit.export_downloaded','audit.export_requested'], 'request, completion and first download recorded once');
+UPDATE public.audit_export_jobs SET manifest = manifest - 'signature' WHERE id = (SELECT bulk FROM jobs);
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(bulk) FROM jobs$$, 'PAX02', NULL, 'unsigned content is never returned');
+UPDATE public.users SET status = 'suspended' FROM audit_fx WHERE id = person_id;
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(one) FROM jobs$$, '42501', NULL, 'inactive requester denied');
+UPDATE public.users SET status = 'active' FROM audit_fx WHERE id = person_id;
+UPDATE public.audit_export_jobs SET content = 'partial' WHERE id = (SELECT csv FROM jobs);
+SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(csv) FROM jobs$$, 'PAX02', NULL, 'tampered bytes fail closed');
+UPDATE public.audit_export_jobs SET expires_at = now() WHERE id = (SELECT one FROM jobs);
+SELECT is(api.ui_get_portal_audit_export_v1(one)->>'status', 'expired', 'expiry enforced before cron') FROM jobs;
+SELECT ok(content IS NULL AND manifest IS NULL, 'expired bytes and manifest erased') FROM public.audit_export_jobs, jobs WHERE id = one;
 
 SELECT * FROM finish();
 ROLLBACK;

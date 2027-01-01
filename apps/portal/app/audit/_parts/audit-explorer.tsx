@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { pendingExport } from "../query";
 import { useTranslations } from "next-intl";
 import { downloadBlob } from "../../../../../packages/ui/src/file-download";
 import { ActionButton, ActionLink, Chip, Notice } from "../../_kit";
@@ -45,25 +46,69 @@ export function AuditExplorer(props: AuditProps) {
   const t = useTranslations("portal.clientAudit");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
+  const [status, setStatus] = React.useState<
+    "queued" | "running" | "downloaded" | null
+  >(null);
+  const controller = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => controller.current?.abort(), []);
+
   async function download(format: "csv" | "jsonl") {
+    const operation = new AbortController();
+    controller.current = operation;
+    const { signal } = operation;
+    const endpoint = href("/api/audit/export");
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const request = (url: string, init?: RequestInit) => {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => operation.abort(), 120_000);
+      return fetch(url, { ...init, redirect: "error", signal });
+    };
     setBusy(format);
     setFailure(null);
+    setStatus(null);
     try {
-      const query = new URLSearchParams({ ...filters, format });
-      const response = await fetch(href(`/api/audit/export?${query}`), {
-        redirect: "error",
-        signal: AbortSignal.timeout(120_000),
+      let response = await request(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ filters, format }),
       });
+      let id: string | undefined;
+      let delay = 2000;
+      while (response.status === 202) {
+        const job = pendingExport.parse(await response.json());
+        if (id && job.id !== id) throw new Error("audit_job_changed");
+        id = job.id;
+        setStatus(job.status);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, delay);
+          signal.onabort = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        if (signal.aborted) throw new Error("audit_export_aborted");
+        response = await request(`${endpoint}?id=${id}`);
+        delay = Math.min(delay * 2, 15000);
+      }
       if (response.status === 422) return setFailure(t("narrowFilters"));
+      if (response.status === 410) return setFailure(t("expired"));
+      if (response.status === 403 || response.status === 404)
+        return setFailure(t("deniedExport"));
       if (
+        !id ||
         !response.ok ||
-        !response.headers.get("content-disposition")?.startsWith("attachment;")
+        response.headers.get("content-disposition") !==
+          `attachment; filename="audit.${format}"`
       )
         return setFailure(t("exportFailed"));
-      downloadBlob(await response.blob(), `audit.${format}`);
+      const blob = await response.blob();
+      if (signal.aborted) throw new Error("audit_export_aborted");
+      downloadBlob(blob, `audit.${format}`);
+      setStatus("downloaded");
     } catch {
       setFailure(t("exportFailed"));
     } finally {
+      clearTimeout(timeout);
       setBusy(null);
     }
   }
@@ -103,6 +148,9 @@ export function AuditExplorer(props: AuditProps) {
           ))}
         </div>
       </header>
+      <p role="status" className="text-sm text-ui-muted empty:hidden">
+        {!failure && status ? t(status) : null}
+      </p>
       <form
         className="grid gap-3 rounded-xl border border-ui-border bg-ui-surface p-4 sm:grid-cols-2 lg:grid-cols-4"
         method="get"
