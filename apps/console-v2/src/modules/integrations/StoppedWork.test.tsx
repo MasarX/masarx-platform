@@ -1,5 +1,5 @@
 // Background work tabs: what each action sends, what a refusal says, who sees what, and Arabic.
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearToasts, getToasts } from '@/components/toastStore';
@@ -188,7 +188,7 @@ describe('queues', () => {
     show('system');
     expect(await screen.findByText('1,000+')).toBeInTheDocument();
     expect(screen.queryByText('Scheduled jobs')).toBeNull();
-    await userEvent.click(screen.getByText('Labels'));
+    await userEvent.click(screen.getByRole('cell', { name: 'Labels' }));
     expect(go).toHaveBeenCalledWith('/integrations/health?tab=labels');
   });
 
@@ -233,3 +233,236 @@ it.each(['messages', 'events', 'labels', 'driver', 'system'])(
     expect(findUntranslated(document.body, ['SHP'])).toEqual([]);
   },
 );
+
+describe('SystemWork controls', () => {
+  const writer = [...READ, CAP.SYSTEM_WRITE, CAP.ORGANIZATIONS_READ];
+  const summary: work.BackgroundWork = {
+    scope: 'platform',
+    checked_at: '2026-04-25T10:00:00Z',
+    jobs: [],
+    queues: [],
+    policies: [
+      {
+        scope_type: 'system',
+        scope_id: null,
+        queue_key: 'labels',
+        max_inflight: 5,
+        max_per_minute: 40,
+        enabled: false,
+      },
+    ],
+  };
+  const tenants = () =>
+    vi
+      .spyOn(source, 'ui_list_resource_complete')
+      .mockResolvedValue(rows({ id: 'org_a', name: 'المؤسسة الأولى' }));
+
+  it('filters the server read and keeps policy writes away from platform readers', async () => {
+    tenants();
+    const rpc = vi.spyOn(source, 'liveRpc').mockResolvedValue({ data: summary });
+    show('system', [...READ, CAP.ORGANIZATIONS_READ], 'platform');
+    await screen.findByText('Scheduled jobs');
+    expect(screen.queryByText('Queue limits')).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Organization'), 'org_a');
+    await userEvent.selectOptions(screen.getByLabelText('Queue'), 'labels');
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'dlq');
+    expect(rpc).toHaveBeenCalledWith('ui_system_work_v1', {
+      p_args: {
+        organization_id: 'org_a',
+        queue_key: 'labels',
+        status: 'dlq',
+      },
+    });
+    await userEvent.selectOptions(screen.getByLabelText('Organization'), '');
+    expect(rpc).toHaveBeenCalledWith('ui_system_work_v1', { p_args: { queue_key: 'labels', status: 'dlq' } });
+  });
+
+  it('keeps tenant writers within their organization, even with directory access', async () => {
+    const directory = tenants();
+    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue({
+      ...summary,
+      scope: 'organization',
+      jobs: null,
+      queues: [{ key: 'requests', waiting: 1, oldest_waiting_at: null, failed: 0, set_aside: 0 }],
+    });
+    show('system', writer);
+    await screen.findByRole('cell', { name: 'Requests' });
+    expect(screen.getByLabelText('Queue')).toBeVisible();
+    expect(screen.queryByLabelText('Organization')).toBeNull();
+    expect(screen.queryByText('Queue limits')).toBeNull();
+    expect(directory).not.toHaveBeenCalled();
+  });
+
+  it('loads system defaults, requires valid limits and a reason, and retries one intent', async () => {
+    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue(summary);
+    const act = vi
+      .spyOn(work, 'systemWorkAction')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ ok: true, status: 'policy_upsert_applied' });
+    show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+    await userEvent.click(await screen.findByText('Queue limits'));
+    const modal = within(screen.getByRole('dialog'));
+    await userEvent.selectOptions(modal.getByLabelText('Queue'), 'labels');
+    const save = modal.getByText('Save');
+    const limit = modal.getByLabelText('Max concurrent tasks');
+    expect(limit).toHaveValue(5);
+    expect(modal.getByLabelText('Enable limits')).not.toBeChecked();
+    fireEvent.change(modal.getByLabelText('Reason for this action'), { target: { value: '   ' } });
+    await userEvent.click(save);
+    fireEvent.change(modal.getByLabelText('Reason for this action'), {
+      target: { value: ' slow provider ' },
+    });
+    fireEvent.change(limit, { target: { value: '0' } });
+    await userEvent.click(save);
+    expect(act).not.toHaveBeenCalled();
+    fireEvent.change(limit, { target: { value: '3' } });
+    await userEvent.click(save);
+    await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+    await userEvent.click(modal.getByText('Save'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(act).toHaveBeenCalledWith('policy_upsert', {
+      ...summary.policies![0],
+      max_inflight: 3,
+      reason: 'slow provider',
+      idempotency_key: expect.stringMatching(/^console-v2:system-work:policy_upsert:labels:/),
+    });
+    expect(act.mock.calls[1]).toEqual(act.mock.calls[0]);
+  });
+
+  it('switches to a tenant override in RTL without copying the system values or reason', async () => {
+    tenants();
+    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue(summary);
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValue({ data: { ok: true, status: 'policy_upsert_applied' } });
+    search.current = { tab: 'system' };
+    renderWithProviders(<HealthPage />, {
+      locale: 'ar',
+      theme: 'dark',
+      identity: { capabilities: writer, user: { access_scope_type: 'platform' } },
+    });
+    await userEvent.click(await screen.findByText('حدود قائمة الانتظار'));
+    const modal = within(screen.getByRole('dialog'));
+    expect(document.documentElement.dir).toBe('rtl');
+    await userEvent.selectOptions(modal.getByLabelText('القائمة'), 'labels');
+    fireEvent.change(modal.getByLabelText('سبب هذا الإجراء'), { target: { value: 'تعديل عام' } });
+    await userEvent.selectOptions(modal.getByLabelText('تطبيق الحدود على'), 'org_a');
+    expect(modal.getByLabelText('سبب هذا الإجراء')).toHaveValue('');
+    expect(modal.getByLabelText('أقصى عدد للمهام المتزامنة')).toHaveValue(null);
+    fireEvent.change(modal.getByLabelText('أقصى عدد للمهام المتزامنة'), { target: { value: '7' } });
+    fireEvent.change(modal.getByLabelText('أقصى عدد للمهام في الدقيقة'), { target: { value: '20' } });
+    fireEvent.change(modal.getByLabelText('سبب هذا الإجراء'), { target: { value: 'تقليل الضغط' } });
+    await userEvent.click(modal.getByText('حفظ'));
+    expect(rpc).toHaveBeenCalledWith('ui_system_work_action_v1', {
+      p_args: {
+        action: 'policy_upsert',
+        scope_type: 'tenant',
+        scope_id: 'org_a',
+        queue_key: 'labels',
+        max_inflight: 7,
+        max_per_minute: 20,
+        enabled: true,
+        reason: 'تقليل الضغط',
+        idempotency_key: expect.any(String),
+      },
+    });
+  });
+
+  it('fails closed when an action has no idempotency key', async () => {
+    await expect(
+      work.systemWorkAction('retry', { item_id: 'dlq-1', reason: 'operator retry' }),
+    ).rejects.toThrow('systemWorkAction requires idempotency_key');
+  });
+
+  const [webhook, queued] = source.seed.background_work.dlq as work.DlqRow[];
+  it('returns queued domain events only when requested', async () => {
+    expect((await work.readBackgroundWork()).dlq).toEqual([webhook]);
+    expect((await work.readBackgroundWork({ status: 'queued' })).dlq).toEqual([queued]);
+  });
+  const openActions = async () =>
+    userEvent.click(await screen.findByRole('button', { name: /row actions/i }));
+
+  it.each([undefined, null, false, true])(
+    'requires explicit outbound retry eligibility (%s)',
+    async (can_retry) => {
+      const provider: work.DlqRow = {
+        ...webhook,
+        source_kind: 'outbound_call',
+        queue_key: 'messages_and_calls',
+        worker_name: 'outbound_worker',
+        can_retry,
+      };
+      vi.spyOn(source, 'liveRpc').mockResolvedValue({ data: { ...summary, dlq: [provider] } });
+      show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+      await openActions();
+      expect(screen.getByRole('option', { name: /^Retry\b/ })).toHaveAttribute(
+        'aria-disabled',
+        String(can_retry !== true),
+      );
+    },
+  );
+
+  it.each(['retry', 'cancel'] as const)(
+    'binds %s to the canonical source returned by the read RPC',
+    async (action) => {
+      const row: work.DlqRow = { ...(action === 'cancel' ? queued : webhook), can_retry: null };
+      const rpc = vi.spyOn(source, 'liveRpc').mockImplementation(async (name, args) => {
+        if (name === 'ui_system_work_action_v1') return { data: { ok: true, status: action + '_applied' } };
+        if (name !== 'ui_system_work_v1') return null;
+        const status = (args?.p_args as work.QueueFilter).status;
+        return { data: { ...summary, dlq: action === 'retry' || status === 'queued' ? [row] : [] } };
+      });
+      vi.spyOn(window, 'prompt').mockReturnValue('operator reason');
+      show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+      if (action === 'cancel') {
+        await userEvent.selectOptions(await screen.findByLabelText('Status'), 'queued');
+        expect(rpc).toHaveBeenCalledWith('ui_system_work_v1', { p_args: { status: 'queued' } });
+        await screen.findByRole('region', { name: 'Queued requests' });
+      }
+      await openActions();
+      await userEvent.click(
+        screen.getByRole('option', { name: action === 'cancel' ? /^Cancel\b/ : /^Retry\b/ }),
+      );
+      expect(rpc).toHaveBeenCalledWith('ui_system_work_action_v1', {
+        p_args: {
+          action,
+          item_id: row.id,
+          source_id: row.source_id,
+          source_kind: row.source_kind,
+          organization_id: row.organization_id,
+          queue_key: row.queue_key,
+          reason: 'operator reason',
+          idempotency_key: expect.any(String),
+        },
+      });
+    },
+  );
+
+  it('shows the redacted DLQ projection and captures a worker pause reason', async () => {
+    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue({
+      ...summary,
+      dlq: [webhook],
+      workers: [{ worker_name: 'events_worker', paused: false, reason: null }],
+    });
+    const act = vi
+      .spyOn(work, 'systemWorkAction')
+      .mockResolvedValue({ ok: true, status: 'pause_worker_applied' });
+    vi.spyOn(window, 'prompt').mockReturnValue('maintenance window');
+    show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+    expect(await screen.findByText('Dead-letter queue')).toBeInTheDocument();
+    expect(
+      screen.getByText('Details are redacted. Only operational reason and retry state are shown.'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() =>
+      expect(act).toHaveBeenCalledWith(
+        'pause_worker',
+        expect.objectContaining({
+          worker_name: 'events_worker',
+          reason: 'maintenance window',
+          idempotency_key: expect.stringMatching(/^console-v2:system-work:pause_worker:events_worker:/),
+        }),
+      ),
+    );
+  });
+});

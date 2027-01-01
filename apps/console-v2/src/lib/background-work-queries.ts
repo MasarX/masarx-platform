@@ -8,8 +8,13 @@ import {
   type WorkActionResult,
   type WorkFilter,
   type WorkList,
+  systemWorkAction,
+  type SystemWorkAction,
+  type SystemWorkArgs,
+  type QueueFilter,
 } from './data-source/background-work';
 import { catalogLabel } from './decision-labels';
+import { useIdentity } from './identity';
 import { useI18n } from './i18n';
 import { isReadDenied } from './requests-jobs-queries';
 
@@ -28,8 +33,19 @@ export function useWorkList<T extends { id: string } & Record<string, unknown>>(
   });
 }
 
-export function useBackgroundWork() {
-  return useQuery({ queryKey: [ROOT_KEY, 'summary'], queryFn: readBackgroundWork });
+export function useBackgroundWork(filter: QueueFilter) {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: [
+      ROOT_KEY,
+      'summary',
+      identity.user.id,
+      identity.currentScopeType(),
+      identity.currentTenantId(),
+      filter,
+    ],
+    queryFn: () => readBackgroundWork(filter),
+  });
 }
 
 /** Reads every background work list and the linked runs again. */
@@ -42,7 +58,7 @@ export function useRefreshWork() {
 }
 
 /** Runs an action, says in words what the server answered, and reads the lists again. */
-export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: () => void) {
+export function useWorkAction<T = void>(action: (args: T) => Promise<WorkActionResult>, onDone?: () => void) {
   const { t } = useI18n();
   const client = useQueryClient();
   return useMutation({
@@ -59,7 +75,6 @@ export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: (
         catalogLabel(t, 'backgroundWork.outcome', result.status) ?? t('backgroundWork.actionDone'),
         'good',
       );
-      onDone();
     },
     onError: (error) =>
       pushToast(
@@ -67,9 +82,24 @@ export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: (
         'danger',
       ),
     // Another person may have acted first, so a refusal reads the lists again too.
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: [ROOT_KEY] });
+    onSettled: async (result) => {
       void client.invalidateQueries({ queryKey: ['requests'] });
+      await client.invalidateQueries({ queryKey: [ROOT_KEY] });
+      if (result?.ok) onDone?.();
     },
   });
+}
+
+export function useRunSystemWorkAction(onDone?: () => void) {
+  return useWorkAction(
+    ({ action, args }: { action: SystemWorkAction; args: SystemWorkArgs }) => systemWorkAction(action, args),
+    onDone,
+  );
+}
+
+let actionIntentSequence = 0;
+
+export function newActionIdempotencyKey(action: string, resource: string): string {
+  const nonce = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${actionIntentSequence++}`;
+  return `console-v2:system-work:${action}:${resource}:${nonce}`;
 }
