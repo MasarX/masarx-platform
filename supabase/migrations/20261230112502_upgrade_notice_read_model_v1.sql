@@ -18,14 +18,29 @@ CREATE TABLE public.upgrade_notice_remediations (
 );
 COMMENT ON TABLE public.upgrade_notice_remediations IS
   'Per-operator acknowledgement and remediation state for active upgrade notices. Active membership is derived from list_upgrade_notices_v1 and therefore auto-clears when fixed.';
-CREATE INDEX upgrade_notice_remediations_user_idx
-  ON public.upgrade_notice_remediations (organization_id, user_id, updated_at DESC);
+-- The primary key covers tenant-scoped lookups. User deletion needs each FK first.
+CREATE INDEX idx_upgrade_notice_remediations__user_id__fk
+  ON public.upgrade_notice_remediations (user_id);
+CREATE INDEX idx_upgrade_notice_remediations__acknowledged_by__fk
+  ON public.upgrade_notice_remediations (acknowledged_by);
+
+-- Only the definer RPCs below may access state after checking the active notices.
 ALTER TABLE public.upgrade_notice_remediations ENABLE ROW LEVEL SECURITY;
-CREATE POLICY upgrade_notice_remediations_self_read ON public.upgrade_notice_remediations
-  FOR SELECT USING (user_id = auth.uid() AND organization_id = public.current_user_org_id());
-CREATE POLICY upgrade_notice_remediations_self_write ON public.upgrade_notice_remediations
-  FOR ALL USING (user_id = auth.uid() AND organization_id = public.current_user_org_id())
-  WITH CHECK (user_id = auth.uid() AND organization_id = public.current_user_org_id());
+REVOKE ALL ON TABLE public.upgrade_notice_remediations
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+CREATE POLICY upgrade_notice_remediations_internal ON public.upgrade_notice_remediations
+  AS RESTRICTIVE FOR ALL TO anon, authenticated, service_role, ui_rpc_executor
+  USING (false) WITH CHECK (false);
+
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
+VALUES ('public', 'upgrade_notice_remediations', TRUE, TRUE, TRUE,
+  'Per-operator remediation state for scoped upgrade notices.');
+CREATE TRIGGER trg_upgrade_notice_remediations_set_updated_at BEFORE UPDATE ON public.upgrade_notice_remediations
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE TRIGGER audit_row_change BEFORE INSERT OR UPDATE OR DELETE ON public.upgrade_notice_remediations
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.upgrade_notice_remediations
+  FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
 
 CREATE OR REPLACE FUNCTION public.read_upgrade_notice_dashboard_v1(p_limit integer DEFAULT 50)
 RETURNS jsonb
@@ -102,8 +117,7 @@ BEGIN
   ON CONFLICT (organization_id, user_id, notice_type, record_id) DO UPDATE SET
     remediation_status = EXCLUDED.remediation_status,
     acknowledged_at = EXCLUDED.acknowledged_at,
-    acknowledged_by = EXCLUDED.acknowledged_by,
-    updated_at = now();
+    acknowledged_by = EXCLUDED.acknowledged_by;
   RETURN jsonb_build_object('ok', true, 'notice_type', v_type, 'record_id', v_id, 'remediation_status', v_status);
 END;
 $function$;
