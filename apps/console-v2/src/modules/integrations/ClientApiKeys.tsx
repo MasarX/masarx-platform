@@ -1,6 +1,7 @@
 // ClientApiKeys.tsx: the API keys clients made for their own systems, for the organization or for one client.
 // Staff see and stop them, and decide who may have any. Only the client can make one or see its secret.
 import { useState } from 'react';
+import { apiKeyFacts, apiKeyLabels, ApiKeyUsage } from '@masarx/ui/client-api-key-usage';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
@@ -13,6 +14,7 @@ import { useClientApiKeys, useStopClientApiKey, useSwitchClientApiKeys } from '@
 import {
   clientApiKeyRefusal,
   KEYS_SHOWN,
+  loadClientApiKeyUsage,
   type ClientApiKey,
   type ClientApiKeyList,
   type ClientApiKeyScope,
@@ -31,13 +33,34 @@ const stateOf = (key: ClientApiKey): { word: string; kind: ChipKind } =>
 export function ClientApiKeys({ clientId }: { clientId?: string }) {
   const { t } = useI18n();
   const canRead = useCapability(CAP.API_GATEWAY_READ);
-  const organizationId = useIdentity().currentTenantId();
-  const scope: ClientApiKeyScope = { organizationId, clientId };
-  const keys = useClientApiKeys(scope, canRead && Boolean(clientId || organizationId));
-  const drawer = useDrawer();
+  const identity = useIdentity();
+  const organizationId = identity.currentTenantId();
   if (!canRead) return <StateView kind="denied" capability={CAP.API_GATEWAY_READ} />;
   if (!clientId && !organizationId)
     return <StateView kind="empty" title={t(`${ROOT}.chooseOrganization`)} hint="" />;
+  // The drawer retains its body until closed. Never carry it into another account or client.
+  return (
+    <KeyList
+      key={JSON.stringify([identity.user.id, organizationId, clientId])}
+      organizationId={organizationId}
+      clientId={clientId}
+    />
+  );
+}
+
+function useScopeLabel(scopes: ClientApiKeyList['scopes']) {
+  const { t, locale } = useI18n();
+  return apiKeyLabels(scopes, locale, (right) =>
+    t(`${ROOT}.rightNames.${right.replaceAll('.', '_')}`, right),
+  );
+}
+
+function KeyList(scope: ClientApiKeyScope) {
+  const { clientId } = scope;
+  const { t } = useI18n();
+  const keys = useClientApiKeys(scope);
+  const scopeLabel = useScopeLabel(keys.data?.scopes);
+  const drawer = useDrawer();
   if (keys.isError) {
     return clientApiKeyRefusal(keys.error) === 'not_allowed' ? (
       <StateView kind="denied" />
@@ -47,8 +70,7 @@ export function ClientApiKeys({ clientId }: { clientId?: string }) {
   }
   if (!keys.data) return <StateView kind="loading" />;
 
-  const rights = (key: ClientApiKey) =>
-    key.rights.map((right) => t(`${ROOT}.rightNames.${right.replace('.', '_')}`)).join(t(`${ROOT}.and`));
+  const rights = (key: ClientApiKey) => key.rights.map(scopeLabel).join(t(`${ROOT}.and`));
   const columns: DataTableColumn<ClientApiKey>[] = [
     { key: 'name', label: t(`${ROOT}.name`), sortable: true, phone: 'name' },
     ...(clientId
@@ -100,7 +122,7 @@ export function ClientApiKeys({ clientId }: { clientId?: string }) {
           drawer.open({
             title: key.name,
             size: 'sm',
-            body: <KeyDetails apiKey={key} rights={rights(key)} onDone={drawer.close} />,
+            body: <KeyDetails apiKey={key} scopes={keys.data?.scopes} onDone={drawer.close} />,
           })
         }
       />
@@ -177,14 +199,18 @@ function Allowed({ scope, list }: { scope: ClientApiKeyScope; list: ClientApiKey
 
 function KeyDetails({
   apiKey: key,
-  rights,
+  scopes,
   onDone,
 }: {
   apiKey: ClientApiKey;
-  rights: string;
+  scopes: ClientApiKeyList['scopes'];
   onDone: () => void;
 }) {
   const { t, fmtDateTime, fmtNumber } = useI18n();
+  const identity = useIdentity();
+  const label = (name: string) => t(`${ROOT}.${name}`);
+  const scopeLabel = useScopeLabel(scopes);
+  const rights = key.rights.map(scopeLabel).join(label('and'));
   const stop = useStopClientApiKey();
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
@@ -209,7 +235,24 @@ function KeyDetails({
   return (
     <div data-testid="client-api-key">
       <KvGrid
-        rows={facts.map(([name, value]) => ({ key: name, label: t(`${ROOT}.${name}`), value: value ?? '—' }))}
+        rows={[
+          ...facts.map(([name, value]) => ({ key: name, label: label(name), value: value ?? '—' })),
+          ...apiKeyFacts(key, fmtNumber, label),
+        ]}
+      />
+      <ApiKeyUsage
+        row={key}
+        organizationId={identity.currentTenantId()}
+        clientId={key.client_id}
+        userId={identity.user.id}
+        load={loadClientApiKeyUsage}
+        t={label}
+        scopeLabel={scopeLabel}
+        number={fmtNumber}
+        dateTime={fmtDateTime}
+        button={(text, onClick, disabled) => (
+          <Button size="sm" label={text} onClick={onClick} disabled={disabled} />
+        )}
       />
       {key.stopped_at || key.problem === 'ended' ? null : asking ? (
         <div style={{ marginTop: 12 }}>

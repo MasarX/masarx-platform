@@ -1,7 +1,8 @@
 // The API keys clients made for their own systems, and whether they may have any. A secret is never read here.
+import type { ApiKeyLimits, ApiKeyScopeLabel, UsageArgs } from '@masarx/ui/client-api-key-usage';
 import { liveRpc, sleep } from '../data-source';
 
-export interface ClientApiKey extends Record<string, unknown> {
+export interface ClientApiKey extends Record<string, unknown>, ApiKeyLimits {
   id: string;
   name: string;
   prefix: string;
@@ -20,6 +21,7 @@ export interface ClientApiKey extends Record<string, unknown> {
   problem: string | null;
 }
 export interface ClientApiKeyList {
+  scopes?: ApiKeyScopeLabel[];
   enabled: boolean;
   /** This client, or without a client this organization, has its own on or off. */
   own_setting: boolean;
@@ -95,6 +97,11 @@ export async function listClientApiKeys(scope: ClientApiKeyScope): Promise<Clien
     total: items.length,
     items,
   };
+}
+
+export async function loadClientApiKeyUsage(p_args: UsageArgs) {
+  const live = await liveRpc('client_api_keys_usage_v1', { p_args });
+  return live?.data;
 }
 
 export async function stopClientApiKey(keyId: string, reason: string): Promise<void> {
