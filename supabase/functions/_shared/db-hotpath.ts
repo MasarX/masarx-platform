@@ -4,6 +4,7 @@ import { readEnv } from "./mod.mjs";
 export type HotpathMode = "rest_rpc" | "direct_pooler";
 
 type HotpathRpcResult<T> = {
+  notDispatched?: boolean;
   data: T | null;
   error: Error | null;
   transport: "direct_pooler";
@@ -116,11 +117,13 @@ export const executeHotpathRpc = async <T = unknown>(
     };
   }
 
+  let sql: HotpathSql | null = null;
   try {
-    const sql = await getHotpathSql();
+    sql = await getHotpathSql();
     if (!sql) {
       return {
         data: null,
+        notDispatched: true,
         error: new Error("direct hotpath database credentials unavailable"),
         transport: "direct_pooler",
       };
@@ -263,6 +266,7 @@ export const executeHotpathRpc = async <T = unknown>(
   } catch (error) {
     return {
       data: null,
+      notDispatched: !sql,
       error: wrapError(error),
       transport: "direct_pooler",
     };

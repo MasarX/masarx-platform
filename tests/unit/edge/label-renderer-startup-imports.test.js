@@ -6,6 +6,10 @@ const ts = require('typescript');
 
 const filename = path.resolve(__dirname, '../../../supabase/functions/label-renderer/index.ts');
 const source = fs.readFileSync(filename, 'utf8');
+const compiled = ts.transpileModule(source, {
+  fileName: filename,
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
 const pdfSpecifier = 'npm:pdf-lib@1.17.1';
 const legacyFontSpecifier = 'npm:@pdf-lib/fontkit@1.1.1';
 const heavy = [
@@ -28,7 +32,7 @@ beforeAll(async () => {
 
 // Execute the real entrypoint and private construction boundaries with substituted
 // external modules. This is isolate-loading proof, not native JWT/PDF/DB proof.
-function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFailure, env = {}, client, fetch, File,
+function loadRenderer({ hotpath, pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFailure, env = {}, client, fetch, File,
   authorized = false, resolveCorsPolicy = cors.resolveCorsPolicy, setTimeout: schedule = setTimeout } = {}) {
   const imports = [];
   const reachedPdf = new Error('fixture reached PDF construction');
@@ -48,10 +52,6 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
   const module = { exports: {} };
   // Expose private functions only in the test copy; unchanged production still loads for the red wave.
   const expose = '\nmodule.exports = { ensureRendererDeps: typeof ensureRendererDeps === "undefined" ? undefined : ensureRendererDeps, logRenderer, renderTemplatePdf, buildFallbackPdf, buildBundleDocument, handleBundleRequest, handlePrintRequest };';
-  const compiled = ts.transpileModule(source, {
-    fileName: filename,
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
   const execute = vm.runInContext('(function(require,module,exports){\n' + compiled + expose + '\n})',
     sandbox, { filename, timeout: 2000 });
   const pdf = pdfModule ?? {
@@ -71,7 +71,7 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
-    './_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
+    './_shared/db-hotpath.ts': { executeHotpathRpc: hotpath, hotpathModeEnabled: mode => mode === 'direct_pooler' },
     './_shared/label-storage-url.ts': require('../../../supabase/functions/_shared/label-storage-url'),
     './_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
     [pdfSpecifier]: pdf,
@@ -308,7 +308,7 @@ describe('label renderer response privacy', () => {
     expect(JSON.stringify(result.body)).not.toContain(upstreamText);
   }
 
-  function printRenderer({ policy, rpcs = {}, unavailable, uploadFailure, pageFailure } = {}) {
+  function printRenderer({ policy, rpcs = {}, pdfSize = 1, unavailable, uploadFailure, pageFailure } = {}) {
     const settings = {
       default_expires_seconds: 60,
       print_sync_bundle_strategy: 'direct',
@@ -326,24 +326,30 @@ describe('label renderer response privacy', () => {
       compose_label_payloads: success([row]),
       ...rpcs,
     };
+    const rpc = jest.fn((name, args) => typeof responses[name] === 'function'
+      ? responses[name](args) : responses[name] ?? success());
+    const hotpath = jest.fn((_mode, name, args) => rpc(name, args));
     const renderer = loadRenderer({
       env: { ...env, LABEL_RENDERER_DB_JWT: 'fixture-db-jwt' },
+      hotpath,
       client: {
-        rpc: jest.fn((name, args) => typeof responses[name] === 'function'
-          ? responses[name](args) : responses[name] ?? success()),
+        rpc,
         from: () => ({ insert: async () => success() }),
       },
       fetch: async (_url, { method }) => unavailable || (uploadFailure && method === 'PUT')
         ? new Response(upstreamText, { status: 502 }) : Response.json({}),
       pdfModule: {
         PDFDocument: {
+          load: async () => ({ getPageIndices: () => [0] }),
           create: async () => ({
+            getPageCount: () => 1,
+            copyPages: async (_doc, pages) => pages,
             addPage: () => {
               if (pageFailure) throw new Error(upstreamText);
               return { drawText() {}, getWidth: () => 288 };
             },
             embedFont: async () => ({ widthOfTextAtSize: () => 15 }),
-            save: async () => new Uint8Array([1]),
+            save: async () => new Uint8Array(pdfSize),
           }),
         },
         StandardFonts: { Helvetica: 'Helvetica', HelveticaBold: 'HelveticaBold' },
@@ -355,6 +361,7 @@ describe('label renderer response privacy', () => {
     });
     return {
       ...renderer,
+      rpc, hotpath,
       print: (input = { shipments: [shipment] }) => renderer.api.handlePrintRequest(
         { organization_id: 'org', ...input }, 'correlation', integration,
       ),
@@ -374,8 +381,7 @@ describe('label renderer response privacy', () => {
     ['direct', 'request_label_generation_bulk_compact_v1', 'enqueue_label_jobs', 'enqueue_label_jobs_failed', {}],
     ['direct', 'request_label_generation_target_v1', 'enqueue_label_jobs', 'enqueue_label_jobs_failed',
       { targets: [{ target_type: 'shipment', target_id: 'shipment' }] }],
-    ['direct', 'lease_label_jobs_by_ids_compact', 'render_label_jobs', 'lease_label_jobs_by_ids_compact_failed', {}],
-    ['direct', 'compose_label_payloads', 'render_label_jobs', 'compose_label_payloads_failed', {}],
+    ['direct', 'lease_and_compose_label_payloads_compact', 'render_label_jobs', 'compact_compose_failed', {}],
     ['direct', 'complete_label_jobs', 'bundle_labels', 'complete_label_jobs_failed', {}],
     ['merge', 'lease_label_jobs_by_ids', 'render_label_jobs', 'lease_label_jobs_by_ids_failed', {}],
     ['merge', 'compose_label_payloads', 'render_label_jobs', 'compose_label_payloads_failed', {}],
@@ -404,83 +410,200 @@ describe('label renderer response privacy', () => {
       500, 'bundle_labels', 'bundle_upload_failed', 'unknown');
   });
 
-  test('records safe passthrough and compact batch fallbacks in a successful print', async () => {
+  const combined = 'lease_and_compose_label_payloads_compact';
+  const another = { job_id: 'next', composed: { ...composed, job: { ...composed.job, id: 'next' } } };
+  const ids = [job.id, another.job_id];
+  const bulk = { request_label_generation_bulk_compact_v1: success({ job_ids: ids }) };
+  const admissionCalls = renderer => renderer.rpc.mock.calls.filter(([name]) =>
+    /^(lease_|get_label_jobs_status|compose_label_payloads|complete_label_jobs)/.test(name));
+
+  test.each(['rest_rpc', 'direct_pooler'])('%s refuses two jobs with one slot without partial debit', async mode => {
+    let slots = 1;
+    const debits = [];
+    const claim = ({ p_job_ids: requested, p_max_jobs: max }) => {
+      if (Math.min(requested.length, max) > slots) return success([]);
+      debits.push(...requested);
+      slots -= requested.length;
+      return success(requested.map(id => id === job.id ? row : another).reverse());
+    };
+    const partial = () => {
+      debits.push(job.id);
+      return success([row]);
+    };
     const renderer = printRenderer({
-      policy: { single_file_passthrough_enabled: true },
+      policy: { edge_db_mode: mode, render_max_jobs: 1 },
+      rpcs: { ...bulk, [combined]: claim, lease_label_jobs_by_ids_compact: partial, lease_label_jobs_by_ids: partial },
+    });
+    const args = { p_organization_id: 'org', p_job_ids: ids, p_max_jobs: 2, p_lease_seconds: 60 };
+    expectSafe(await renderer.print(), 500, { error: 'lease_label_jobs_by_ids_compact missing rows' });
+    expect(debits).toEqual([]);
+    expect(admissionCalls(renderer)).toEqual([[combined, args]]);
+    slots = 2;
+    expectSafe(await renderer.print(), 200, { status: 'ok', artifact_kind: 'bundle' });
+    expect(debits).toEqual(ids);
+    const calls = admissionCalls(renderer);
+    expect(calls.map(([name]) => name)).toEqual([combined, combined, 'complete_label_jobs']);
+    expect(calls[1][1]).toEqual(args);
+    expect(calls[2][1].p_results.map(result => result.job_id)).toEqual(ids);
+    expect(renderer.hotpath.mock.calls.filter(([, name]) => name === combined)).toHaveLength(mode === 'direct_pooler' ? 2 : 0);
+  });
+
+  test.each(['in_progress', 'succeeded'])('never adopts a foreign %s job after refusal', async status => {
+    const renderer = printRenderer({
+      policy: { print_sync_compact_enabled: false },
       rpcs: {
-        lease_and_compose_label_payloads_compact: failure(),
-        lease_label_jobs_by_ids: failure(),
+        [combined]: success([]), lease_label_jobs_by_ids_compact: success([]), lease_label_jobs_by_ids: success([]),
+        get_label_jobs_status: success([{ job_id: job.id, status, updated_at: new Date().toISOString() }]),
       },
     });
-    const compact = {
-      compact_compose_fallback_reason: 'compact_compose_failed', compact_compose_fallback_reason_class: '42501',
-    };
-    expectSafe(await renderer.print(), 200, {
-      status: 'ok',
-      artifact_kind: 'bundle',
-      steps: expect.arrayContaining([expect.objectContaining({
-        step: 'render_label_jobs',
-        calls: [
-          expect.objectContaining({
-            strategy: 'single_file_passthrough', ...compact,
-            fallback_reason: 'single_file_passthrough_failed', fallback_reason_class: '42501',
-          }),
-          expect.objectContaining(compact),
-        ],
-      })]),
-    });
+    expectSafe(await renderer.print(), 500, { error: 'lease_label_jobs_by_ids_compact missing rows' });
+    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined]);
   });
 
-  test('records a safe compact fallback in a successful single-file print', async () => {
+  test('retries only an empty atomic response with the same complete set and tenant', async () => {
+    const claim = jest.fn().mockReturnValueOnce(success([])).mockReturnValue(success([row, another]));
     const renderer = printRenderer({
-      policy: { single_file_passthrough_enabled: true },
-      rpcs: { lease_and_compose_label_payloads_compact: failure() },
+      policy: { print_sync_lease_recovery_max_attempts: 2, print_sync_compact_enabled: false },
+      rpcs: { ...bulk, [combined]: claim },
     });
-    expectSafe(await renderer.print(), 200, {
-      status: 'ok',
-      artifact_kind: 'single_file',
-      steps: expect.arrayContaining([expect.objectContaining({
-        step: 'render_label_jobs',
-        calls: [expect.objectContaining({
-          compact_compose_fallback_reason: 'compact_compose_failed', compact_compose_fallback_reason_class: '42501',
-        })],
-      })]),
-    });
-  });
-
-  test('keeps the classified compact fallback when legacy composition returns no rows', async () => {
-    const renderer = printRenderer({
-      rpcs: { lease_and_compose_label_payloads_compact: failure(), compose_label_payloads: success([]) },
-    });
-    expectSafe(await renderer.print(), 500, {
-      error: 'compose_label_payloads missing rows',
-      steps: expect.arrayContaining([expect.objectContaining({
-        compact_compose_fallback_reason: 'compact_compose_failed', compact_compose_fallback_reason_class: '42501',
-      })]),
-    });
+    expectSafe(await renderer.print(), 200, { artifact_kind: 'bundle' });
+    const args = { p_organization_id: 'org', p_job_ids: ids, p_max_jobs: 2, p_lease_seconds: 60 };
+    expect(admissionCalls(renderer)).toEqual([[combined, args], [combined, args], ['complete_label_jobs', expect.anything()]]);
   });
 
   test.each([
-    ['lease_label_jobs_by_ids', 'lease_label_jobs_by_ids_failed'],
-    ['get_label_jobs_status', 'get_label_jobs_status_failed'],
-    ['lease_label_jobs_by_ids_compact', 'lease_label_jobs_by_ids_compact_failed'],
-  ])('classifies lease recovery failure from %s', async (rpc, code) => {
-    const retry = jest.fn().mockReturnValueOnce(success([])).mockReturnValue(failure());
+    ['partial', [row]],
+    ['duplicate', [row, row]],
+    ['unexpected', [row, { ...another, job_id: 'other' }]],
+    ['mismatched job', [row, { ...another, composed }]],
+    ['wrong tenant', [row, { ...another, composed: { ...composed, job: { id: 'next', organization_id: 'elsewhere' } } }]],
+    ['missing payload', [row, { ...another, composed: { job: another.composed.job } }]],
+  ])('rejects %s atomic rows before any page or completion', async (_reason, rows) => {
     const renderer = printRenderer({
-      policy: { print_sync_compact_enabled: false, print_sync_lease_recovery_max_attempts: 2 },
+      policy: { print_sync_lease_recovery_max_attempts: 2 }, pageFailure: true,
+      rpcs: { ...bulk, [combined]: success(rows) },
+    });
+    expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'compact_compose_failed', 'unknown');
+    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined]);
+  });
+
+  test('stops on a classified fault while retrying an empty claim', async () => {
+    const claim = jest.fn().mockReturnValueOnce(success([])).mockReturnValue(failure());
+    const renderer = printRenderer({
+      policy: { print_sync_lease_recovery_max_attempts: 3 }, rpcs: { [combined]: claim },
+    });
+    expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'compact_compose_failed', '42501');
+    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined, combined]);
+  });
+
+  test.each(['rest_rpc', 'direct_pooler'])('%s never replays a failed single-file claim', async mode => {
+    const renderer = printRenderer({
+      policy: { single_file_passthrough_enabled: true, edge_db_mode: mode, print_sync_lease_recovery_max_attempts: 2 },
+      rpcs: { [combined]: failure() },
+    });
+    expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'compact_compose_failed', '42501');
+    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined]);
+  });
+
+  test.each([[1, 'single_file'], [1025, 'bundle']])('uses one lease for a %i byte passthrough candidate', async (pdfSize, kind) => {
+    const renderer = printRenderer({
+      policy: { single_file_passthrough_enabled: true, single_file_passthrough_max_bytes: 1024 }, pdfSize,
+    });
+    expectSafe(await renderer.print(), 200, { status: 'ok', artifact_kind: kind });
+    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined, 'complete_label_jobs']);
+  });
+
+  test.each([['rest_rpc', false], ['rest_rpc', true], ['direct_pooler', false], ['direct_pooler', true]])(
+    '%s never replays passthrough completion after a lost reply (upload failure %s)', async (mode, uploadFailure) => {
+      const renderer = printRenderer({
+        policy: { single_file_passthrough_enabled: true, edge_db_mode: mode }, uploadFailure,
+        rpcs: { complete_label_jobs: failure() },
+      });
+      expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'single_file_passthrough_failed', '42501');
+      expect(admissionCalls(renderer)).toEqual([[combined, expect.anything()], ['complete_label_jobs', {
+        p_results: [expect.objectContaining({ status: uploadFailure ? 'failed' : 'succeeded' })],
+      }]]);
+    },
+  );
+
+  test.each([100, 101])('completes all %i jobs at the atomic claim boundary', async count => {
+    const organization_id = randomUUID();
+    const jobs = Array.from({ length: count }, (_, index) => 'job-' + index);
+    const compose = ({ p_job_ids }) => success(p_job_ids.map(id => ({
+      job_id: id, composed: { ...composed, job: { ...composed.job, id, organization_id } },
+    })));
+    const renderer = printRenderer({
+      policy: { render_max_jobs: 50 },
       rpcs: {
-        lease_label_jobs_by_ids_compact: success([]),
-        lease_label_jobs_by_ids: success([]),
-        [rpc]: rpc === 'lease_label_jobs_by_ids_compact' ? retry : failure(),
+        request_label_generation_bulk_compact_v1: success({ job_ids: jobs }),
+        [combined]: compose,
+        lease_label_jobs_by_ids: ({ p_job_ids, p_max_jobs }) =>
+          success(p_job_ids.slice(0, p_max_jobs).map(id => ({ ...job, id, organization_id }))),
+        compose_label_payloads: compose,
+        resolve_label_bundle_targets_for_file_urls: ({ p_file_urls }) =>
+          success(p_file_urls.map((file_url, i) => ({ file_url, input_index: i + 1 }))),
       },
     });
-    expectSafe(await renderer.print(), 500, {
-      error: 'lease_label_jobs_by_ids_compact missing rows',
-      steps: expect.arrayContaining([expect.objectContaining({
-        lease_recovery_status_error: code, lease_recovery_status_error_class: '42501',
-      })]),
-    });
+    expectSafe(await renderer.print({ organization_id, shipments: [shipment] }), 200, { status: 'ok', bundle: { counts: { bundled: count, placeholders: 0 } } });
+    const calls = admissionCalls(renderer);
+    const completed = calls.filter(([name]) => name === 'complete_label_jobs').map(([, args]) => args.p_results);
+    expect(completed.map(batch => batch.length)).toEqual(count === 100 ? [100] : [50, 50, 1]);
+    expect(completed.flat().map(result => result.job_id)).toEqual(jobs);
+    expect(calls.filter(([name]) => name === combined)).toHaveLength(count === 100 ? 1 : 0);
   });
+
+  test.each([combined, 'complete_label_jobs'])('can use REST when the pooler never dispatched %s', async rpc => {
+    const renderer = printRenderer({ policy: { edge_db_mode: 'direct_pooler' } });
+    renderer.hotpath.mockImplementation((_mode, name, args) =>
+      name === rpc ? { ...failure(), notDispatched: true } : renderer.rpc(name, args));
+    expectSafe(await renderer.print(), 200, { status: 'ok', artifact_kind: 'bundle' });
+    expect(renderer.hotpath.mock.calls.slice(1).map(([, name]) => name)).toEqual([combined, 'complete_label_jobs']);
+    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined, 'complete_label_jobs']);
+  });
+
+  test('guards failed merge uploads with the original lease even on a lost reply', async () => {
+    const lease = { attempts: 2, last_attempt_at: '2026-01-01T00:00:00Z', lease_expires_at: '2026-01-01T00:01:00Z' };
+    const complete = jest.fn(() => ({ ...failure(new Error('lost reply')), notDispatched: false }));
+    const renderer = printRenderer({
+      policy: { print_sync_bundle_strategy: 'merge', edge_db_mode: 'direct_pooler' }, uploadFailure: true,
+      rpcs: { lease_label_jobs_by_ids: success([{ ...job, ...lease }]), complete_label_jobs: complete },
+    });
+    expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'complete_label_jobs_failed', 'unknown');
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0][0].p_results.leased_results_v1).toMatchObject([
+      { job_id: job.id, status: 'failed', error_reason: 'upload_failed', expected_lease: lease },
+    ]);
+  });
+
+  const oversized = [job.id, ...Array.from({ length: 100 }, (_, index) => 'job-' + index)];
+  const oversizedBulk = { request_label_generation_bulk_compact_v1: success({ job_ids: oversized }) };
+  test('above the SQL cap, recovers an empty lease then merges only the leased subset', async () => {
+    const lease = jest.fn().mockReturnValueOnce(success([])).mockReturnValue(success([job]));
+    const renderer = printRenderer({
+      policy: { render_max_calls: 2 },
+      rpcs: { ...oversizedBulk, lease_label_jobs_by_ids: lease },
+    });
+    expectSafe(await renderer.print(), 504, { reason: 'label_jobs_timeout', pending_jobs: 100 });
+    const args = expect.objectContaining({ p_job_ids: oversized, p_organization_id: 'org' });
+    expect(admissionCalls(renderer)).toEqual([
+      ['lease_label_jobs_by_ids', args],
+      ['get_label_jobs_status', args],
+      ['lease_label_jobs_by_ids', args],
+      ['compose_label_payloads', { p_job_ids: [job.id] }],
+      ['complete_label_jobs', { p_results: [expect.objectContaining({ job_id: job.id, status: 'succeeded' })] }],
+    ]);
+  });
+
+  test.each([null, {}, [{ ...job, organization_id: 'foreign' }], [{ ...job, id: 'unknown' }], [job, job]].map(data => [data]))(
+    'rejects an invalid merge lease subset (%j)', async leased => {
+      const renderer = printRenderer({
+        policy: Array.isArray(leased) ? { print_sync_bundle_strategy: 'merge' } : { render_max_calls: 2 },
+        rpcs: { ...(Array.isArray(leased) ? bulk : oversizedBulk), lease_label_jobs_by_ids: success(leased) },
+      });
+      expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'lease_label_jobs_by_ids_failed', 'unknown');
+      expect(admissionCalls(renderer).map(([name]) => name)).toEqual(['lease_label_jobs_by_ids']);
+    },
+  );
 
   test('uses the fixed per-job upload reason in results returned by a later print failure', async () => {
     const lease = jest.fn().mockReturnValueOnce(success([job])).mockReturnValue(failure());
@@ -562,6 +685,16 @@ describe('label renderer response privacy', () => {
         status ? [['job'], 'org'] : [['job'], 90, 2, 'org'],
       );
     }
+    sql.unsafe.mockRejectedValueOnce(new Error('lost reply'));
+    expect(await exports.executeHotpathRpc('direct_pooler', combined, args)).toMatchObject({
+      data: null, notDispatched: false,
+    });
+    const offline = {};
+    mocks['./mod.mjs'].readEnv = () => '';
+    vm.runInNewContext(outputText, { exports: offline, require: key => mocks[key], URL });
+    expect(await offline.executeHotpathRpc('direct_pooler', combined, args)).toMatchObject({
+      data: null, notDispatched: true,
+    });
   });
 
   test.each([job.id, null])('single worker requires a safe ID before composition (target=%s)', async id => {
@@ -581,30 +714,6 @@ describe('label renderer response privacy', () => {
     expect(rpc).toHaveBeenCalledWith('lease_label_job', {
       p_job_id: id, p_organization_id: job.organization_id, p_lease_seconds: 120, p_require_unique_id: true,
     });
-  });
-
-  test('keeps tenant scope through compact printing, lease fallback, status and retry', async () => {
-    const combined = jest.fn(() => success([]));
-    const compact = jest.fn(() => success([]));
-    const full = jest.fn(() => success([]));
-    const status = jest.fn(() => success([]));
-    const renderer = printRenderer({
-      policy: { print_sync_lease_recovery_max_attempts: 2 },
-      rpcs: {
-        lease_and_compose_label_payloads_compact: combined,
-        lease_label_jobs_by_ids_compact: compact,
-        lease_label_jobs_by_ids: full,
-        get_label_jobs_status: status,
-      },
-    });
-    expect((await renderer.print()).statusCode).toBe(500);
-    expect(compact).toHaveBeenCalledTimes(2);
-    for (const rpc of [combined, compact, full, status]) {
-      expect(rpc).toHaveBeenCalled();
-      for (const [args] of rpc.mock.calls) {
-        expect(args).toMatchObject({ p_organization_id: job.organization_id, p_job_ids: [job.id] });
-      }
-    }
   });
 
   test.each([job.organization_id, null])('targeted worker forwards organization %s without falling back to the queue', async org => {
@@ -762,6 +871,7 @@ describe('label renderer response privacy', () => {
     const renderer = printRenderer({
       uploadFailure: true,
       rpcs: {
+        [combined]: success([{ ...row, composed: { ...composed, job: { ...composed.job, organization_id: orgId } } }]),
         log_decision: () => Promise.resolve({
           data: null,
           error: { code: '23505', message: `secret decision log failure ${upstreamText}` },
