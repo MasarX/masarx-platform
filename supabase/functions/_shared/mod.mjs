@@ -256,7 +256,8 @@ export const normalizeUuid = (value) => {
 
 const uuidToTraceId = (uuid) => {
   const normalized = normalizeUuid(uuid);
-  return normalized ? normalized.replace(/-/g, "") : null;
+  const traceId = normalized?.replace(/-/g, "");
+  return traceId && !/^0{32}$/.test(traceId) ? traceId : null;
 };
 
 const traceIdToUuid = (traceId) => {
@@ -353,52 +354,30 @@ const readRequestHeader = (req, name) => {
   }
 };
 
-export const resolveTraceContext = (req, correlationId) => {
-  const incomingTraceparent = trimToNull(readRequestHeader(req, "traceparent"));
-  const parsed = parseTraceparent(incomingTraceparent);
-  const tracestate = sanitizeTracestate(readRequestHeader(req, "tracestate"));
-
-  if (parsed) {
-    const spanId = generateSpanId();
-    return {
-      traceparent: formatTraceparent({
-        version: parsed.version,
-        traceId: parsed.traceId,
-        parentId: spanId,
-        traceFlags: parsed.traceFlags,
-      }),
-      tracestate,
-      trace_id: parsed.traceId,
-      span_id: spanId,
-    };
-  }
-
-  const traceId = uuidToTraceId(correlationId) || uuidToTraceId(generateUuidV4Fallback());
+// A contextual request is already inside the server span. Only a new inbound
+// request starts a child, even when a legacy handler resolves the context again.
+const invocationTraces = new WeakMap();
+export const resolveTraceContext = (req, correlationId, sampleTrace) => {
+  const existing = invocationTraces.get(req);
+  if (existing) return existing;
+  const parsed = parseTraceparent(readRequestHeader(req, "traceparent"));
+  const traceId = parsed?.traceId || uuidToTraceId(correlationId) || uuidToTraceId(generateUuidV4Fallback());
   const spanId = generateSpanId();
+  const flags = parseInt(parsed?.traceFlags ?? "01", 16);
+  const sampled = Boolean(flags & 1) && (!sampleTrace || sampleTrace(traceId));
   return {
     traceparent: formatTraceparent({
-      version: "00",
+      version: parsed?.version,
       traceId,
       parentId: spanId,
-      traceFlags: "01",
+      traceFlags: (sampled ? flags : flags & ~1).toString(16).padStart(2, "0"),
     }),
-    tracestate,
+    tracestate: sanitizeTracestate(readRequestHeader(req, "tracestate")),
     trace_id: traceId,
     span_id: spanId,
+    parent_span_id: parsed?.parentId,
+    sampled,
   };
-};
-
-export const deriveChildTraceparent = (traceparent) => {
-  const parsed = parseTraceparent(traceparent);
-  if (!parsed) return null;
-  const spanId = generateSpanId();
-  const next = formatTraceparent({
-    version: parsed.version,
-    traceId: parsed.traceId,
-    parentId: spanId,
-    traceFlags: parsed.traceFlags,
-  });
-  return next || null;
 };
 
 export const resolveCorrelationId = (req, fallback = "") => {
@@ -438,12 +417,12 @@ export const markEdgeResponsePassThrough = (response) => {
   return response;
 };
 
-export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
+export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}, sampleTrace) => {
   const correlationId = resolveCorrelationId(req);
   // A single validated transport identifier joins correlation, request, and trace
   // headers. Domain payload identifiers are preserved by the response normalizer.
   const requestId = correlationId;
-  const trace = resolveTraceContext(req, correlationId);
+  const trace = resolveTraceContext(req, correlationId, sampleTrace);
   const headers = new Headers(baseHeaders);
   headers.set("content-type", headers.get("content-type") || "application/json");
   headers.set("cache-control", headers.get("cache-control") || "no-store");
@@ -565,13 +544,15 @@ const requestWithResponseContext = (req, edge) => {
     if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
     if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
 
-    return new Proxy(req, {
+    const contextual = new Proxy(req, {
       get(target, property) {
         if (property === "headers") return headers;
         const value = Reflect.get(target, property, target);
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
+    invocationTraces.set(contextual, edge.trace);
+    return contextual;
   } catch {
     return null;
   }
@@ -649,16 +630,82 @@ const withResponseContext = async (response, edge, { preserveJsonBody = false } 
   }
 };
 
+// Keep the optional exporter inside the packaged _shared tree. Never derive
+// service or tenant labels from an inbound URL, token or unverified header.
+async function invocationTelemetry(service) {
+  const { resolveObservabilityConfig, createOtlpExporter, shouldSample } = await import("./observability.ts");
+  const config = resolveObservabilityConfig({
+    OTEL_EXPORTER_OTLP_ENDPOINT: readEnv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+    OTEL_EXPORTER_OTLP_HEADERS: readEnv("OTEL_EXPORTER_OTLP_HEADERS"),
+    OTEL_EXPORTER_OTLP_TIMEOUT: readEnv("OTEL_EXPORTER_OTLP_TIMEOUT"),
+    OTEL_TRACES_SAMPLER_ARG: readEnv("OTEL_TRACES_SAMPLER_ARG"),
+    OTEL_SERVICE_NAME: service || readEnv("OTEL_SERVICE_NAME", ["EDGE_SERVICE_NAME"]) || "edge",
+    APP_ENV: readEnv("EDGE_ENVIRONMENT"),
+  });
+  if (!config) throw new Error("invalid_telemetry_config");
+  return {
+    config, exportSignals: createOtlpExporter(config),
+    sampleTrace: traceId => config.enabled && shouldSample(traceId, config.sampleRate),
+  };
+}
+
+async function observeInvocation(req, edge, response, durationMs, tenantId, { config, exportSignals }) {
+  const { trace_id: traceId, span_id: spanId, sampled, parent_span_id: parentSpanId } = edge.trace;
+  const correlationId = normalizeUuid(response.headers.get("x-correlation-id")) || edge.correlationId;
+  const statusCode = response.status;
+  const deliveries = [exportSignals("edge.invocation", {
+    traceId, spanId, sampled, parentSpanId,
+  }, { durationMs, failed: statusCode >= 400, statusCode, tenantId, correlationId })];
+  if (readEnv("EDGE_INVOCATION_METRICS_ENABLED") === "1") {
+    const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
+    const authAttempts = buildRpcAuthAttempts({
+      secretKey: readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SERVICE_ROLE_KEY"]),
+    });
+    if (!url || !authAttempts.length) throw new Error("missing_metric_writer");
+    deliveries.push(invokeSupabaseRpcWithAuthFallback({
+      url: resolveSupabaseUrl(url) + "/rest/v1/rpc/record_edge_invocation_metric_v1",
+      authAttempts, timeoutMs: config.timeoutMs, fetchInit: { redirect: "error" },
+      body: {
+        p_service: config.serviceName,
+        p_operation: /^(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$/.test(req.method) ? req.method : "OTHER",
+        p_duration_ms: durationMs, p_status_code: statusCode, p_trace_id: traceId,
+        p_correlation_id: correlationId, p_sampled: sampled, p_organization_id: tenantId,
+      },
+    }).then(result => result.ok));
+  }
+  if (!(await Promise.all(deliveries)).every(Boolean)) throw new Error("metric_export_failed");
+}
+
 // Apply the shared transport envelope around legacy handlers while preserving their domain payloads.
-export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
-  const edge = createEdgeResponseContext(req, options);
+export const withEdgeResponseContext = (handler, options = {}) => async (req, serverInfo) => {
+  const enabled = (readEnv("OTEL_EXPORTER_OTLP_ENDPOINT") || readEnv("EDGE_INVOCATION_METRICS_ENABLED") === "1")
+    && !/^(true|1)$/i.test(readEnv("OTEL_SDK_DISABLED"));
+  const telemetry = enabled ? await invocationTelemetry(options.service).catch(() => null) : null;
+  const edge = createEdgeResponseContext(req, options, telemetry?.sampleTrace);
+  if (enabled && !telemetry) logStructured("warn", "edge.telemetry.config_failed", {
+    correlation_id: edge.correlationId, trace_id: edge.trace.trace_id, span_id: edge.trace.span_id,
+  });
+  const started = globalThis.performance?.now() ?? Date.now();
+  let tenantId = null;
+  let response;
   try {
     const contextualRequest = requestWithResponseContext(req, edge);
-    if (!contextualRequest) return safeErrorResponse(500, edge, "request_context_failed");
-    return await withResponseContext(await handler(contextualRequest), edge, options);
+    response = contextualRequest
+      ? await withResponseContext(await handler(contextualRequest, serverInfo, id => { tenantId = normalizeUuid(id); }), edge, options)
+      : safeErrorResponse(500, edge, "request_context_failed");
   } catch {
-    return safeErrorResponse(500, edge, "internal_error");
+    response = safeErrorResponse(500, edge, "internal_error");
   }
+  if (telemetry) {
+    const duration = Math.max(0, Math.round((globalThis.performance?.now() ?? Date.now()) - started));
+    const task = observeInvocation(req, edge, response, duration, tenantId, telemetry)
+      .catch(() => logStructured("warn", "edge.telemetry.failed", {
+        correlation_id: edge.correlationId, trace_id: edge.trace.trace_id, span_id: edge.trace.span_id,
+      }));
+    if (globalThis.EdgeRuntime?.waitUntil) globalThis.EdgeRuntime.waitUntil(task);
+    else await task;
+  }
+  return response;
 };
 
 /**

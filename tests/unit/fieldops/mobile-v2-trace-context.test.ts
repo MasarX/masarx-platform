@@ -3,6 +3,7 @@
 // uuidToTraceId / newSpanId / newMobileV2TraceContext / emitMobileV2TraceEvent
 // so callRpc's correlation-id emission stays predictable across RN targets.
 
+import { createMobileClient } from "../../../packages/auth/src/mobile";
 import {
   emitMobileV2TraceEvent,
   newMobileV2TraceContext,
@@ -111,4 +112,81 @@ describe("emitMobileV2TraceEvent", () => {
       spy.mockRestore();
     }
   });
+});
+
+describe("FieldOps RPC export", () => {
+  const endpoint = "https://collector.example";
+  const correlationId = "11111111-1111-4111-8111-111111111111";
+  const traceId = "a".repeat(32);
+  const spanId = "b".repeat(16);
+
+  function setup(rate = "1") {
+    const send = jest.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ok: true }));
+    jest.spyOn(console, "debug").mockImplementation(() => {});
+    jest.replaceProperty(process, "env", {
+      ...process.env, EXPO_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
+      EXPO_PUBLIC_OTEL_TRACES_SAMPLER_ARG: rate, EXPO_PUBLIC_OTEL_SDK_DISABLED: "false",
+    });
+    let mobile!: typeof import("../../../apps/fieldops/src/mobile-v2-trace-context");
+    jest.isolateModules(() => { mobile = require("../../../apps/fieldops/src/mobile-v2-trace-context"); });
+    const payload = (signal: string) => {
+      const call = send.mock.calls.find(([url]) => url === endpoint + "/v1/" + signal);
+      return JSON.parse(String(call?.[1]?.body));
+    };
+    return {
+      send, emit: mobile.emitMobileV2TraceEvent, createContext: mobile.newMobileV2TraceContext,
+      span: () => payload("traces").resourceSpans[0].scopeSpans[0].spans[0],
+      log: () => payload("logs").resourceLogs[0].scopeLogs[0].logRecords[0],
+    };
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each(["01", "00", "03", "02"])("reuses the transmitted RPC IDs and sampling bit (%s)", async flags => {
+    const { send, emit, span, log } = setup();
+    const client = createMobileClient({
+      supabaseUrl: "https://telemetry.invalid", supabaseAnonKey: "synthetic",
+      storage: { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined },
+      getTraceContext: () => ({ correlationId, traceparent: `00-${traceId}-${spanId}-${flags}` }),
+      onRequestTrace: event => emit(`rpc.${event.phase}`, { ...event }),
+    });
+    await client.rpc("resolve_fieldops_tasks_v2");
+    const [url, init] = send.mock.calls[0]!;
+    expect(String(url)).toBe("https://telemetry.invalid/rest/v1/rpc/resolve_fieldops_tasks_v2");
+    const header = new Headers(init?.headers).get("traceparent");
+    expect(header).toBe(`00-${traceId}-${spanId}-${flags}`);
+    expect(log()).toMatchObject({ traceId, spanId, body: { stringValue: "mobile.rpc.ok" } });
+    if (flags === "01" || flags === "03") {
+      expect(span()).toMatchObject({ traceId, spanId, name: "mobile.rpc", status: { code: 1 } });
+      expect(span()).not.toHaveProperty("parentSpanId");
+    } else {
+      expect(send.mock.calls.slice(1).map(([target]) => target)).toEqual([endpoint + "/v1/metrics", endpoint + "/v1/logs"]);
+    }
+  });
+
+  test("zero sampling propagates an unsampled context and retains the error log IDs", () => {
+    const { send, emit, createContext, log } = setup("0");
+    const context = createContext();
+    expect(context.traceparent).toBe(`00-${context.traceId}-${context.parentId}-00`);
+    emit("rpc.error", { ...context, durationMs: 7 });
+    expect(log()).toMatchObject({
+      traceId: context.traceId, spanId: context.parentId, body: { stringValue: "mobile.rpc.error" },
+    });
+    expect(send.mock.calls.map(([target]) => target)).toEqual([endpoint + "/v1/metrics", endpoint + "/v1/logs"]);
+  });
+
+  test.each([undefined, "malformed", `00-${"0".repeat(32)}-${spanId}-01`, `00-${traceId}-${"0".repeat(16)}-01`])(
+    "falls back to the correlation trace without free text for %s", traceparent => {
+      const { send, emit, span, log } = setup();
+      emit("rpc.error", { correlationId, traceparent, durationMs: 43, message: "private" });
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(span()).toMatchObject({
+        traceId: uuidToTraceId(correlationId), spanId: expect.stringMatching(SPAN_ID_RE),
+        name: "mobile.rpc", status: { code: 2 },
+      });
+      expect(span()).not.toHaveProperty("parentSpanId");
+      expect(log()).toMatchObject({ traceId: span().traceId, spanId: span().spanId });
+      expect(JSON.stringify(send.mock.calls)).not.toContain("private");
+    },
+  );
 });

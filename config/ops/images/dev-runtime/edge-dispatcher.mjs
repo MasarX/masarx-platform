@@ -9,6 +9,8 @@ const common = [
   'SUPABASE_URL', 'EDGE_SUPABASE_URL', 'EDGE_PUBLIC_SUPABASE_URL',
   'SUPABASE_ANON_KEY', 'EDGE_ENVIRONMENT', 'EDGE_REQUIRE_DB_JWT', 'EDGE_ALLOW_SERVICE_ROLE_FALLBACK',
 ];
+// Workers never receive collector credentials. Only existing service workers may persist metrics.
+const telemetryKeys = ['OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_TIMEOUT', 'OTEL_TRACES_SAMPLER_ARG', 'OTEL_SDK_DISABLED'];
 const serviceRole = 'SUPABASE_SERVICE_ROLE_KEY';
 const localIngressCors = 'PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS';
 const settingFallbacks = {
@@ -89,13 +91,18 @@ async function bearerClaims(request, signingKey, now) {
 }
 
 function workerEnv(name, env) {
-  return [...common, ...workerKeys[name]]
+  const persistMetrics = env.EDGE_INVOCATION_METRICS_ENABLED === '1' && workerKeys[name].includes(serviceRole);
+  const telemetry = env.OTEL_EXPORTER_OTLP_ENDPOINT || persistMetrics;
+  const settings = [...common, ...workerKeys[name], ...(telemetry ? telemetryKeys : [])]
     .map(key => {
       const explicit = env[key];
       const fallback = settingFallbacks[key];
       return [key, fallback && !explicit?.trim() ? env[fallback] : explicit];
     })
     .filter(([, value]) => value !== undefined);
+  if (telemetry) settings.push(['EDGE_SERVICE_NAME', name]);
+  if (persistMetrics) settings.push(['EDGE_INVOCATION_METRICS_ENABLED', '1']);
+  return settings;
 }
 
 export async function createDispatcher({ rawRegistry, release, env, start, now = () => Math.floor(Date.now() / 1000) }) {

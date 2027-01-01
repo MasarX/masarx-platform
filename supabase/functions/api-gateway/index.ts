@@ -1,7 +1,6 @@
 import { markEdgeResponsePassThrough, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   buildErrorEnvelope,
-  deriveChildTraceparent,
   invokeSupabaseRpcWithAuthFallback,
   logStructured,
   normalizeHeaderKey,
@@ -501,7 +500,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const corsHeaders = corsPolicy.headers;
   const requestId = req.headers.get("x-request-id")?.trim() || null;
   const trace = resolveTraceContext(req, correlationId);
-  const apiCallerTraceparent = deriveChildTraceparent(trace.traceparent) || trace.traceparent;
   const toErrorBody = (
     status: number,
     body: Record<string, unknown>,
@@ -761,7 +759,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         timeoutSeconds,
         authAttempts: rpcAuthAttempts,
         correlationId: intakeCorrelationId,
-        traceparent: apiCallerTraceparent,
+        traceparent: trace.traceparent,
         tracestate: trace.tracestate ?? null,
         requestId,
         traceId: trace.trace_id,
@@ -816,7 +814,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       jobId,
       timeoutSeconds,
       intakeCorrelationId,
-      apiCallerTraceparent,
+      trace.traceparent,
       trace.tracestate ?? null,
     );
     if (!dispatchResult) {

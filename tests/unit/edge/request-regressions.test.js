@@ -20,8 +20,8 @@ function loadHandler(name, { env = {}, createClient = jest.fn(), fetch = jest.fn
   });
   const load = (filename) => {
     if (loaded.has(filename)) return loaded.get(filename).exports;
-    const module = { exports: {} };
-    loaded.set(filename, module);
+    const handlerModule = { exports: {} };
+    loaded.set(filename, handlerModule);
     if (!compiledModules.has(filename)) {
       compiledModules.set(filename, ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
         fileName: `${filename}.ts`,
@@ -38,8 +38,8 @@ function loadHandler(name, { env = {}, createClient = jest.fn(), fetch = jest.fn
       throw new Error(`Unexpected edge import: ${specifier}`);
     };
     const execute = new vm.Script(`(function(require, module, exports) {\n${compiledModules.get(filename)}\n})`, { filename });
-    execute.runInContext(context)(localRequire, module, module.exports);
-    return module.exports;
+    execute.runInContext(context)(localRequire, handlerModule, handlerModule.exports);
+    return handlerModule.exports;
   };
   load(path.join(functionsRoot, name, 'index.ts'));
   return handler;
@@ -94,6 +94,69 @@ describe('organization profile branding authority and compensation', () => {
     } });
     return { handler, upload, remove, from, createSignedUrl, userRpc, serviceRpc, createClient };
   }
+  test('nil caller IDs cannot suppress telemetry and a collector failure preserves the response', async () => {
+    const fetch = jest.fn(async () => { throw new Error('collector unavailable'); });
+    const handler = loadHandler('metrics-echo-test', { fetch, env: {
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test', EDGE_INVOCATION_METRICS_ENABLED: '1',
+      EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon',
+    } });
+    const response = await handler(request({}, { 'x-correlation-id': '0'.repeat(32) }));
+    expect(response.status).toBe(404);
+    expect(response.headers.get('traceparent')).toMatch(/^00-(?!0{32})[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['traces','metrics','logs'].map(signal =>
+      'https://collector.example.test/v1/' + signal));
+  });
+  test.each([true, false])('telemetry records the real handler result with verified tenant only (denied=%s)', async denied => {
+    const fetch = jest.fn(async () => Response.json({ ok: true }));
+    const createClient = () => ({ rpc: async () => denied
+      ? { error: { code: '42501' } }
+      : { data: { organization_id: org, actor_user_id: actor, profile: old } } });
+    const handler = loadHandler('organization-profile', { fetch, createClient, env: {
+      EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon',
+      [denied ? 'EDGE_SUPABASE_SECRET_KEY' : 'SUPABASE_SERVICE_ROLE_KEY']: 'fixture-writer',
+      EDGE_INVOCATION_METRICS_ENABLED: '1',
+      API_GATEWAY_CORS_ALLOW_ORIGINS: 'https://console.example.test',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test',
+    } });
+    const traceId = 'a'.repeat(32);
+    const parent = 'b'.repeat(16);
+    const response = await handler(request({ action: 'read' }, {
+      traceparent: '00-' + traceId + '-' + parent + '-01', 'x-tenant-id': actor,
+    }));
+    const status = denied ? 403 : 200;
+    expect(response.status).toBe(status);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    const sent = Object.fromEntries(fetch.mock.calls.map(([url, init]) => {
+      expect(init.body).not.toMatch(/Synthetic tenant|verified-user|fixture-writer/);
+      expect(init.body).not.toContain(actor);
+      if (denied) expect(init.body).not.toContain(org);
+      if (url.startsWith('https://api.example.test/')) {
+        expect(init.headers.get('apikey')).toBe('fixture-writer');
+        expect(init.headers.get('content-profile')).toBe('api');
+        expect(init.redirect).toBe('error');
+      } else {
+        expect(JSON.stringify(init.headers)).not.toMatch(/fixture-writer|verified-user/);
+      }
+      return [url, JSON.parse(init.body)];
+    }));
+    const span = sent['https://collector.example.test/v1/traces'].resourceSpans[0].scopeSpans[0].spans[0];
+    expect(span).toMatchObject({ traceId, parentSpanId: parent, status: { code: denied ? 2 : 1 } });
+    expect(response.headers.get('traceparent')).toBe('00-' + traceId + '-' + span.spanId + '-01');
+    const log = sent['https://collector.example.test/v1/logs'].resourceLogs[0].scopeLogs[0].logRecords[0];
+    expect(log).toMatchObject({ traceId, spanId: span.spanId });
+    const metric = sent['https://api.example.test/rest/v1/rpc/record_edge_invocation_metric_v1'];
+    expect(metric).toMatchObject({ p_service: 'organization-profile', p_operation: 'POST', p_status_code: status,
+      p_organization_id: denied ? null : org, p_correlation_id: response.headers.get('x-correlation-id'),
+      p_trace_id: traceId, p_sampled: true });
+    expect(metric.p_duration_ms).toBeGreaterThanOrEqual(0);
+    const point = sent['https://collector.example.test/v1/metrics'].resourceMetrics[0].scopeMetrics[0]
+      .metrics[0].gauge.dataPoints[0];
+    expect(point.asDouble).toBe(metric.p_duration_ms);
+    for (const signal of [span, log, point]) {
+      expect(signal.attributes.filter(attr => attr.key === 'tenant.id')).toEqual(
+        denied ? [] : [{ key: 'tenant.id', value: { stringValue: org } }]);
+    }
+  });
   test.each(['read','save','signed_url'])('denies %s before storage or mutation when the writer guard fails', async (action) => {
     const calls = setup({ denied: true });
     expect((await calls.handler(request({ action, ...logo() }))).status).toBe(403);

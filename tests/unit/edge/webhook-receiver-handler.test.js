@@ -289,6 +289,59 @@ describe('gateway full entrypoint auth composition', () => {
     expectInlineWake(app.calls.at(-1));
   });
 
+  test.each([
+    ['disabled', '01', '01'], ['1', '01', '01'], ['0', '01', '00'], ['1', '00', '00'], ['0', null, '00'], ['0', '03', '02'],
+  ])('one gateway span across dispatch and telemetry (rate %s, incoming %s)', async (rate, incoming, flags) => {
+    const origin = 'https://edge.example.test';
+    const app = gateway(target => {
+      if (target.pathname === intake) return json({ action: 'proxy', outbound_call_id: INBOX_ID });
+      if (target.pathname === dispatch) return json({ success: true, result: { status: 200, body: {} } });
+      return json({});
+    }, {
+      EDGE_SUPABASE_URL: origin, EDGE_SERVICE_NAME: 'api-gateway', EDGE_INVOCATION_METRICS_ENABLED: '1',
+      OTEL_EXPORTER_OTLP_ENDPOINT: origin + '/otlp', OTEL_TRACES_SAMPLER_ARG: rate === 'disabled' ? '1' : rate,
+      OTEL_SDK_DISABLED: String(rate === 'disabled'),
+    });
+    const req = gatewayRequest();
+    const traceId = BODY_ID.replaceAll('-', '');
+    const parent = '00f067aa0ba902b7';
+    req.headers.set('x-correlation-id', REQUEST_ID);
+    req.headers.set('x-tenant-id', INBOX_ID);
+    if (incoming) req.headers.set('traceparent', `00-${traceId}-${parent}-${incoming}`);
+    const response = await app.handler(req, { remoteAddr: { hostname: '203.0.113.42' } });
+    await app.drain();
+    expect(response.status).toBe(200);
+    const header = response.headers.get('traceparent');
+    const [, id, spanId, decision] = header.split('-');
+    expect(id).toBe(incoming ? traceId : REQUEST_ID.replaceAll('-', ''));
+    expect(spanId).not.toBe(parent);
+    expect(decision).toBe(flags);
+    const calls = Object.fromEntries(app.calls.map(call => [new URL(call.url).pathname, call]));
+    expect(calls[intake].body.p_headers.traceparent).toBe(header);
+    expect(calls[dispatch].headers.get('traceparent')).toBe(header);
+    const logged = app.logs.filter(log => log.span_id);
+    expect(logged.length).toBeGreaterThanOrEqual(2);
+    for (const log of logged) expect(log).toMatchObject({ trace_id: id, span_id: spanId });
+    if (rate === 'disabled') {
+      expect(app.calls).toHaveLength(2);
+      return;
+    }
+    const metric = calls['/rest/v1/rpc/record_edge_invocation_metric_v1'].body;
+    expect(metric).toMatchObject({
+      p_trace_id: id, p_sampled: flags === '01', p_organization_id: null,
+      p_service: 'api-gateway', p_correlation_id: REQUEST_ID, p_status_code: 200,
+    });
+    expect(calls['/otlp/v1/logs'].body.resourceLogs[0].scopeLogs[0].logRecords[0]).toMatchObject({ traceId: id, spanId });
+    expect(calls['/otlp/v1/metrics']).toBeDefined();
+    const traces = calls['/otlp/v1/traces'];
+    if (flags === '01') expect(traces.body.resourceSpans[0].scopeSpans[0].spans).toMatchObject([
+      { traceId: id, spanId, parentSpanId: parent },
+    ]);
+    else expect(traces).toBeUndefined();
+    const telemetry = app.calls.slice(2).map(call => call.body);
+    expect(JSON.stringify(telemetry)).not.toMatch(/203\.0\.113|fixture|tenant.id|22222222/);
+  });
+
   test('gateway times out a stalled intake RPC and bounds the api-caller call', async () => {
     const stalled = gateway((_target, _call, options) => new Promise((_resolve, reject) => {
       options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
@@ -1050,6 +1103,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const dispatchCalls = app.calls.filter(call => new URL(call.url).pathname === '/functions/v1/api-caller');
     expect(dispatchCalls).toHaveLength(2);
     for (const call of dispatchCalls) {
+      expect(call.headers.get('traceparent')).toBe(response.headers.get('traceparent'));
       expect(call.redirect).toBe('error');
       expect(call.signal).toBeInstanceOf(AbortSignal);
     }

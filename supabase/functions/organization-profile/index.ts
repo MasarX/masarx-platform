@@ -38,7 +38,7 @@ async function readBody(req: Request) {
   return record(JSON.parse(raw + decoder.decode()));
 }
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request, _serverInfo?: unknown, setVerifiedTenant?: (id: string) => void): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -83,6 +83,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   } catch { return fail(503, "organization_profile_authorization_unavailable"); }
   const guard = first(guardData);
   if (guardError || !guard || !record(guard.profile) || text(guard.organization_id) !== organizationId || !UUID.test(text(guard.actor_user_id))) return fail(403, "organization_profile_forbidden");
+  setVerifiedTenant?.(organizationId);
   const action = text(payload.action);
   if (action === "read") return reply(200, { ok: true, ...publicProfile(guard) });
 
@@ -159,4 +160,4 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (error || !result || text(result.organization_id) !== organizationId || !record(result.profile)) return fail(400, "organization_profile_update_failed", await compensate());
     return reply(200, { ok: true, ...publicProfile(result) });
   } catch { return fail(502, "organization_profile_update_unconfirmed", await compensate()); }
-}));
+}, { service: "organization-profile" }));
