@@ -101,6 +101,11 @@ BEGIN
         'role_key', r.key, 'scope_node_id', a.scope_node_id), 'grant_user_role_v1', prior_start
       FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r ON r.id = a.role_id
      WHERE a.id IN (hidden_grant, local_grant);
+  INSERT INTO public.decision_log(id, organization_id, decision_category, resource_type, resource_id,
+    decision_point, decision_outcome, decision_inputs, performed_by_system, timestamp)
+    VALUES (gen_random_uuid(), home, 'users.revoke_role', 'user', target, 'revoke_user_role_v1', 'noop',
+      jsonb_build_object('target_user_id',target,'scope_node_id',sibling,'role_key','missing',
+        'noop_reason','role_key_not_found','idempotent_no_op',true), 'revoke_user_role_v1', prior_start);
 
   expected_local := jsonb_build_object('id',local_grant,'role_key','base','scope_node_id',NULL);
   expected := jsonb_build_array(expected_local,
@@ -124,7 +129,7 @@ BEGIN
   RETURN NEXT is(api.ui_get_resource_v1('user_directory', peer), NULL::jsonb, 'other tenant user is invisible');
   page := api.ui_list_user_security_actions_v1(target, 5);
   RETURN NEXT ok(page->>'total' = '1' AND page#>>'{rows,0,resource_id}' = local_grant::text,
-    'Users history keeps tenant evidence and excludes the sibling decision from rows and totals');
+    'Users history keeps tenant evidence and excludes sibling assignments and no-ops from rows and totals');
   RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('rbac_user_role_assignments')$q$,
     '42501', NULL, 'Users cannot list the assignment resource');
   RETURN NEXT ok(NOT EXISTS (SELECT FROM public.v_rbac_user_role_assignment_directory WHERE id = scoped_grant),
@@ -189,10 +194,33 @@ BEGIN
     'Users verifies the scoped revoke through its own correlated security action');
   RETURN NEXT is(api.ui_get_resource_v1('user_directory', target)->'active_role_assignments',
     jsonb_build_array(expected_local), 'exact revoke removes that assignment and leaves the tenant role');
+  receipt := api.revoke_user_role_v1(jsonb_build_object('organization_id',home,'target_user_id',target,
+    'role_key','dispatch','scope_node_id',branch,'reason','Already absent'), branch);
+  page := api.ui_list_user_security_actions_v1(target, 5);
+  RETURN NEXT ok(receipt @> '{"action":"noop","rbac_user_role_assignment_id":null}'::jsonb
+    AND page->>'total' = '3' AND page->'rows' @> jsonb_build_array(jsonb_build_object(
+      'id',receipt->'settings_resolution_id','correlation_id',receipt->'correlation_id',
+      'resource_type','user','resource_id',target,'decision_outcome','noop',
+      'decision_inputs',jsonb_build_object('scope_node_id',branch,'role_id',receipt->'role_id',
+        'role_key','dispatch','idempotent_no_op',true))),
+    'a second scoped revoke without an assignment ID has its own visible user decision');
+  receipt := api.revoke_user_role_v1(jsonb_build_object('organization_id',home,'target_user_id',target,
+    'role_key','missing','scope_node_id',branch,'reason','Unknown key'), branch);
+  page := api.ui_list_user_security_actions_v1(target, 5);
+  RETURN NEXT ok(page->>'total' = '4' AND page->'rows' @> jsonb_build_array(jsonb_build_object(
+    'id',receipt->'settings_resolution_id','resource_id',target,'decision_inputs',jsonb_build_object(
+      'role_key','missing','scope_node_id',branch,'noop_reason','role_key_not_found'))),
+    'an unknown-key decision stays bound to the visible branch');
   PERFORM pg_temp.act_as(auditor);
   item := api.ui_get_resource_v1('rbac_user_role_assignments', scoped_grant);
   RETURN NEXT ok(item @> jsonb_build_object('id',scoped_grant,'scope_node_id',branch,'revoked_at',now(),
     'effective_from',now(),'effective_to',deadline), 'the same revoked ID and window remain verifiable');
+  page := api.ui_list_resource_v1('rbac_user_role_assignments', jsonb_build_object(
+    'organization_id',home,'user_id',target,'role_id',item->'role_id'), 100, 0, NULL);
+  RETURN NEXT ok(page @> '{"offset":0,"total":2,"has_more":false}'::jsonb
+    AND page->'items' @> jsonb_build_array(jsonb_build_object('id',prior_grant,'revoked_at',now()),
+                                          jsonb_build_object('id',scoped_grant,'revoked_at',now())),
+    'Access Control can verify the entire revoked history for the absent tuple');
   RESET ROLE;
   UPDATE public.organization_memberships SET is_active = false WHERE user_id IN (auditor,manager) AND organization_id = home;
   SET LOCAL ROLE authenticated;

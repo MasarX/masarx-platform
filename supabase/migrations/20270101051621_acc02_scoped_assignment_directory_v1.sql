@@ -166,14 +166,28 @@ BEGIN
            )
          ))
          OR EXISTS (
-           SELECT FROM public.rbac_user_role_assignments a
-           JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id
-           WHERE dl.resource_type = 'rbac_user_role_assignment' AND a.id = dl.resource_id
-             AND a.organization_id = dl.organization_id AND a.user_id = p_target_user_id
-             AND a.scope_node_id::text = dl.decision_inputs->>'scope_node_id'
-             AND a.role_id::text = dl.decision_inputs->>'role_id' AND r.key = dl.decision_inputs->>'role_key'
-             AND (public.is_platform_user() OR public.rbac_assignment_visible_v1(a.organization_id, a.scope_node_id))
-             AND role_directory_private.target_eligible_v1(a.organization_id, a.user_id, a.scope_node_id, true)
+           SELECT FROM public.hierarchy_nodes n
+           LEFT JOIN public.rbac_roles r ON r.organization_id = n.organization_id
+             AND r.key = dl.decision_inputs->>'role_key' AND r.id::text = dl.decision_inputs->>'role_id'
+           WHERE n.organization_id = v_target_org
+             AND n.id = CASE WHEN pg_input_is_valid(dl.decision_inputs->>'scope_node_id', 'uuid')
+                             THEN (dl.decision_inputs->>'scope_node_id')::uuid END
+             AND (public.is_platform_user() OR public.rbac_assignment_visible_v1(v_target_org, n.id))
+             AND role_directory_private.target_eligible_v1(v_target_org, p_target_user_id, n.id, true)
+             AND (
+               (dl.resource_type = 'rbac_user_role_assignment' AND EXISTS (
+                 SELECT FROM public.rbac_user_role_assignments a
+                  WHERE a.id = dl.resource_id AND a.organization_id = v_target_org
+                    AND a.user_id = p_target_user_id AND a.role_id = r.id AND a.scope_node_id = n.id
+               ))
+               -- Revoking an absent role records a user decision without
+               -- an assignment ID. It still belongs to the requested node.
+               OR (dl.resource_type = 'user' AND dl.resource_id = p_target_user_id
+                 AND dl.decision_point = 'revoke_user_role_v1' AND dl.decision_outcome = 'noop'
+                 AND dl.decision_inputs @> jsonb_build_object('target_user_id', p_target_user_id, 'idempotent_no_op', true)
+                 AND (r.id IS NOT NULL OR (NOT dl.decision_inputs ? 'role_id'
+                   AND dl.decision_inputs->>'noop_reason' = 'role_key_not_found')))
+             )
          )
        )
   ), row_data AS (
