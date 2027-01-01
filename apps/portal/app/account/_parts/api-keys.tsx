@@ -97,7 +97,8 @@ function Keys() {
   const scopeLabel = apiKeyLabels(data?.scopes, locale, (right) =>
     t.has(rightKey(right)) ? t(rightKey(right)) : right,
   );
-  const canMake = Boolean(data?.enabled && data.rights?.length);
+  const eligible = new Set(data?.rights);
+  const canMake = Boolean(data?.enabled && eligible.size);
   const state = (row: ApiKey): { label: string; tone: Tone } =>
     row.problem
       ? { label: t("notWorking"), tone: "neutral" }
@@ -232,7 +233,8 @@ function Keys() {
               ]}
               panel={(row) => (
                 <KeyPanel
-                  key={row.id}
+                  key={JSON.stringify([row.id, data.rights, data.enabled])}
+                  eligible={canMake && row.rights.every((r) => eligible.has(r))}
                   row={row}
                   rights={rights(row)}
                   scopeLabel={scopeLabel}
@@ -498,6 +500,7 @@ function CreateForm({
 }
 
 function KeyPanel({
+  eligible,
   scopeLabel,
   row,
   rights,
@@ -506,6 +509,7 @@ function KeyPanel({
   notice,
 }: {
   scopeLabel: (key: string) => string;
+  eligible: boolean;
   row: ApiKey;
   rights: string;
   onReplaced: (made: Secret) => void;
@@ -521,9 +525,11 @@ function KeyPanel({
   const [overlap, setOverlap] = React.useState("0");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  // A key whose maker left can be replaced: the new one belongs to the person who replaces it.
+  // Rotation requires all assigned rights even when the old key has reached its quota.
   const replaceable =
-    !row.replaced && (!row.problem || row.problem === "owner");
+    eligible &&
+    !row.replaced &&
+    [null, "owner", "quota_hour", "quota_day"].includes(row.problem);
 
   const run = async (action: "replace" | "stop") => {
     if (busy) return;

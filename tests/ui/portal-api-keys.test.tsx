@@ -340,6 +340,24 @@ describe("the client's API keys", () => {
     ).toBeVisible();
   });
 
+  test.each([
+    ["quota_hour", true],
+    ["quota_day", true],
+    [null, false],
+  ] as const)(
+    "rotation at %s with all rights = %s",
+    async (problem, eligible) => {
+      const rights = ["shipments.read", returnsScope.key];
+      const items = [row({ rights, problem })];
+      const choices = eligible ? rights : ["shipments.read"];
+      await show({ client_api_keys_list_v1: list({ rights: choices, items }) });
+      await person().click((await screen.findAllByText("Shop system"))[0]!);
+      const panel = within(await screen.findByTestId("portal-keys-panel"));
+      const replace = panel.queryByRole("button", { name: "Replace" });
+      expect(Boolean(replace)).toBe(eligible);
+    },
+  );
+
   test("replaces a key with the chosen overlap and stops it after a second press", async () => {
     const user = person();
     const { rpc } = await show({
