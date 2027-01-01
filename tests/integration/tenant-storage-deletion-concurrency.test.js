@@ -65,7 +65,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     const attempt = () => worker.query('DELETE FROM pg_temp.deletion_probe');
     await worker.query('GRANT DELETE ON pg_temp.deletion_probe TO service_role');
     await worker.query('SET ROLE service_role');
-    await worker.query("SET request.method='DELETE'; SET request.jwt.claim.role='service_role'; SET request.headers=''");
+    await worker.query("SET request.method='DELETE'; SET storage.operation='storage.object.delete'; SET request.jwt.claim.role='service_role'; SET request.headers=''");
     await expect(attempt()).rejects.toMatchObject({ code: '55P03' });
     await expect(register()).rejects.toMatchObject({ code: '55P03' });
     await writer.query('COMMIT');

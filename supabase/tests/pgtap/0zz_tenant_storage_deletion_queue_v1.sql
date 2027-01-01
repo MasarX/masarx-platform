@@ -147,7 +147,7 @@ BEGIN
     'a hold added after claim blocks authorization');
   UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = obj;
   INSERT INTO deletion_probe VALUES (obj,bucket,first_key);
-  PERFORM set_config('request.method','DELETE',TRUE);
+  PERFORM set_config('request.method','DELETE',TRUE), set_config('storage.operation','storage.object.delete',TRUE);
   PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
   PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',old_lease.lease_token)::text,TRUE);
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','claim alone cannot pass Storage');
@@ -166,7 +166,11 @@ BEGIN
   PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',old_lease.lease_token)::text,TRUE);
   PERFORM set_config('request.method','POST',TRUE);
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a permit is valid only on DELETE');
-  PERFORM set_config('request.method','DELETE',TRUE);
+  PERFORM set_config('request.method','DELETE',TRUE), set_config('storage.operation','',TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','unknown operation fails closed');
+  PERFORM set_config('storage.operation','storage.object.delete_many',TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','bulk deletion cannot spend a single-object permit');
+  PERFORM set_config('storage.operation','storage.object.delete',TRUE);
   PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a client cannot spend a service permit');
   PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
