@@ -98,6 +98,25 @@ test('permits the settings read capability migration without an approval', () =>
   expect(sqlRisk(source('supabase/migrations/20261204054710_console_settings_read_v1.sql'))).toBe('');
 });
 
+test('raw audit activation is additive and leaves event sealing independent of the Vault key', () => {
+  const chain = source('supabase/migrations/20270101040204_audit_table_changes_integrity_v1.sql');
+  const retention = source('supabase/migrations/20270101040214_audit_table_changes_purge_integrity_v1.sql');
+  expect(sqlRisk(chain)).toBe('');
+  expect(sqlRisk(retention)).toBe('');
+  expect(chain).toContain("FROM vault.decrypted_secrets WHERE name = 'audit_seal_signing_key'");
+  expect(chain + retention).not.toContain('app.audit_seal_signing_key');
+  expect(chain + retention).not.toMatch(/\bSET\s+app\./i);
+  expect(chain + retention).not.toContain('FUNCTION public.seal_audit_events_v1');
+  expect(retention).toContain('CREATE TRIGGER audit_table_changes_chain_before_insert');
+  expect(retention).toMatch(/CREATE TRIGGER audit_table_changes_guard BEFORE UPDATE OR DELETE[\s\S]*DROP TRIGGER audit_raw_delete_paused ON public\.audit_table_changes;\s+DROP FUNCTION public\.audit_raw_delete_paused_v1\(\);/);
+  expect(retention).toMatch(/current_setting\('transaction_isolation'\) <> 'read committed'[\s\S]*LOCK TABLE public\.retention_legal_holds IN SHARE MODE;[\s\S]*public\.audit_raw_held_v1\(a, a\.tableoid::regclass,/);
+  expect(retention).not.toContain('FUNCTION public.enforce_service_only_rls_v1');
+  expect(retention).toContain("'SELECT public.run_audit_table_changes_sealer_v1()'");
+  expect(retention).toContain('REVOKE ALL ON FUNCTION public.activate_audit_table_changes_v1() FROM PUBLIC, anon, authenticated, service_role');
+  expect(retention).toContain('PERFORM public.audit_seal_key_v1();');
+  expect(retention).not.toContain('PERFORM public.activate_audit_table_changes_v1()');
+});
+
 test.each([
   ['only an existing column', 'ALTER TABLE fixture ADD CONSTRAINT positive CHECK (existing_col > 0);'],
   ['mixed new and existing columns', 'ALTER TABLE fixture ADD c int DEFAULT 0, ADD CHECK (c > existing_col);'],
