@@ -56,6 +56,7 @@ DECLARE
   window_end timestamptz := now() + interval '2 hours';
   original uuid; renewed uuid; moved uuid; tenant_id uuid; exact jsonb;
   result jsonb; replay jsonb; item record; bad jsonb; bad_node uuid;
+  probe_id uuid; probe jsonb;
   before_decisions bigint; before_events bigint;
 BEGIN
   INSERT INTO public.organizations (id,name,slug)
@@ -216,7 +217,11 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact - 'scope_node_id'),
     '42501',NULL,'assignment-only revoke cannot omit a node scope');
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact || at_sibling),
-    '42501',NULL,'assignment-only revoke cannot specify a sibling');
+    '42501','role assignment belongs to another scope','a visible sibling still gives an explicit conflict');
+  RETURN NEXT throws_ok(format('SELECT api.revoke_user_role_v1(%L)',by_key || exact || at_sibling),
+    '42501','role assignment belongs to another scope','visible key conflict retains its reason');
+  RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact || jsonb_build_object('scope_node_id',hidden)),
+    '23503','role assignment not found','an inaccessible requested scope cannot probe even a visible ID');
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact || jsonb_build_object('user_id',admin_id)),
     '23503',NULL,'assignment does not override an explicit user');
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact || jsonb_build_object('role_id',role_id_2)),
@@ -235,19 +240,47 @@ BEGIN
   PERFORM pg_temp.act(peer);
   SET LOCAL ROLE authenticated;
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact),
-    '23503',NULL,'an administrator in another tenant cannot revoke by ID');
+    '23503','role assignment not found','an administrator in another tenant cannot revoke by ID');
   RESET ROLE;
   PERFORM pg_temp.act(admin_id);
   UPDATE public.organization_memberships SET is_active = FALSE WHERE user_id = admin_id AND organization_id = home;
   SET LOCAL ROLE authenticated;
   RETURN NEXT throws_ok(format('SELECT api.revoke_user_role_v1(%L)',by_key || exact),
-    '42501',NULL,'a lapsed administrator cannot revoke a matching node grant');
+    '23503','role assignment not found','a lapsed administrator cannot identify a matching node grant');
   RESET ROLE;
   UPDATE public.organization_memberships SET is_active = TRUE WHERE user_id = admin_id AND organization_id = home;
   UPDATE public.hierarchy_edges SET is_active = FALSE WHERE parent_node_id = first_node AND child_node_id = admin_node;
   SET LOCAL ROLE authenticated;
-  RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact),
-    '42501',NULL,'an administrator outside the scope cannot revoke by assignment id');
+  -- Only sibling remains reachable. The occupied first node, an empty hidden
+  -- node and a missing assignment must not be distinguishable by RPC errors.
+  FOREACH probe_id IN ARRAY ARRAY[original,gen_random_uuid()] LOOP
+    FOREACH bad IN ARRAY ARRAY['{}'::jsonb,at_sibling,at_first,jsonb_build_object('scope_node_id',hidden)] LOOP
+      probe := bad || jsonb_build_object('assignment_id',probe_id);
+      RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',probe),
+        '23503','role assignment not found','ID-only lookup conceals hidden and missing IDs: ' || bad::text);
+      RETURN NEXT throws_ok(format('SELECT api.revoke_user_role_v1(%L)',by_key || probe),
+        '23503','role assignment not found','key lookup conceals hidden and missing IDs: ' || bad::text);
+      IF bad ? 'scope_node_id' THEN
+        RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L,%L)',by_id || probe,bad->>'scope_node_id'),
+          '23503','role assignment not found','named ID revoke conceals hidden and missing IDs');
+        RETURN NEXT throws_ok(format('SELECT api.revoke_user_role_v1(%L,%L)',by_key || probe,bad->>'scope_node_id'),
+          '23503','role assignment not found','named key revoke conceals hidden and missing IDs');
+      END IF;
+    END LOOP;
+  END LOOP;
+  FOR item IN SELECT * FROM (VALUES
+    ('rbac_grant_role_v1',by_id),('rbac_revoke_role_v1',by_id),
+    ('grant_user_role_v1',by_key),('revoke_user_role_v1',by_key)) calls(rpc,args)
+  LOOP
+    FOREACH bad_node IN ARRAY ARRAY[first_node,hidden] LOOP
+      FOREACH probe IN ARRAY ARRAY[item.args, item.args || CASE WHEN item.args ? 'role_id'
+        THEN jsonb_build_object('role_id',role_id_2) ELSE '{"role_key":"acc02_other"}'::jsonb END] LOOP
+        RETURN NEXT throws_ok(format('SELECT api.%I(%L,%L)',item.rpc,
+          probe || jsonb_build_object('scope_node_id',bad_node),bad_node),
+          '42501','role scope is unavailable',item.rpc || ' denies hidden nodes equally for occupied and free slots');
+      END LOOP;
+    END LOOP;
+  END LOOP;
   RESET ROLE;
   UPDATE public.hierarchy_edges SET is_active = TRUE WHERE parent_node_id = first_node AND child_node_id = admin_node;
   UPDATE public.organizations SET billing_status = 'suspended' WHERE id = home;
@@ -306,7 +339,7 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.revoke_user_role_v1(%L)',by_key || exact),
     '42501',NULL,'the retired ID cannot revoke the replacement in the same scope');
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact),
-    '42501',NULL,'a stale assignment-only revoke cannot claim success on the replacement');
+    '42501','role assignment no longer matches','a stale visible ID cannot claim success on the replacement');
   result := api.revoke_user_role_v1(p_args => by_key || at_first || jsonb_build_object('assignment_id',renewed,'reason','finish'),
     p_scope_node_id => first_node);
   replay := api.rbac_revoke_role_v1(at_first || jsonb_build_object('assignment_id',renewed,'reason','repeat'));
@@ -326,6 +359,12 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',by_id || at_first),
     '42501',NULL,'an old tuple cannot revoke the sibling');
   RESET ROLE;
+  UPDATE public.hierarchy_edges SET is_active = FALSE WHERE parent_node_id = sibling AND child_node_id = admin_node;
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact),
+    '23503','role assignment not found','a retired ID cannot expose a hidden replacement');
+  RESET ROLE;
+  UPDATE public.hierarchy_edges SET is_active = TRUE WHERE parent_node_id = sibling AND child_node_id = admin_node;
   PERFORM pg_temp.act(target);
   SET LOCAL ROLE authenticated;
   RETURN NEXT ok(public.user_has_permission_v1('shipments.read',home,sibling)
@@ -369,6 +408,21 @@ BEGIN
     AND (SELECT count(*) = 1 FROM public.domain_events WHERE resource_id = tenant_id
       AND event_type = 'rbac_user_role_assignment.expired' AND payload @> '{"scope_node_id":null}'),
     'tenant expiry keeps its audit and no replacement remains active');
+
+  DELETE FROM public.organization_memberships WHERE organization_id = home AND user_id = admin_id;
+  SET LOCAL ROLE authenticated;
+  result := api.rbac_grant_role_v1(by_id);
+  tenant_id := (result->>'rbac_user_role_assignment_id')::uuid;
+  RETURN NEXT throws_ok(format('SELECT api.rbac_grant_role_v1(%L)',by_id || at_first),
+    '42501','rbac_grant_role_v1 requires an unscoped assignment','legacy grants remain tenant-only');
+  RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact - 'scope_node_id'),
+    '23503','role assignment not found','legacy unscoped access cannot probe a retired node ID');
+  probe := jsonb_build_object('assignment_id',tenant_id);
+  RETURN NEXT ok(api.rbac_revoke_role_v1(probe) @> jsonb_build_object('action','revoked',
+    'scope_node_id',NULL,'rbac_user_role_assignment_id',tenant_id), 'legacy home admin can revoke an unscoped ID');
+  RETURN NEXT ok(api.rbac_revoke_role_v1(probe) @> jsonb_build_object('action','noop',
+    'scope_node_id',NULL,'rbac_user_role_assignment_id',tenant_id), 'legacy unscoped ID retry is stable');
+  RESET ROLE;
 END;
 $test$;
 

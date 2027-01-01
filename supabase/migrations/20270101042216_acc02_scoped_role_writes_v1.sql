@@ -64,6 +64,7 @@ DECLARE
   v_key text := NULLIF(btrim(p_args->>'role_key'), '');
   v_requested uuid := (p_args->>'assignment_id')::uuid;
   v_node uuid;
+  v_denial text;
   v_end timestamptz;
   v_reason text := NULLIF(btrim(p_args->>'reason'), '');
   v_row public.rbac_user_role_assignments%ROWTYPE;
@@ -111,11 +112,26 @@ BEGIN
   -- Discover the lock key without locking the assignment first. Recheck every
   -- identity field on the locked row below, including assignment-only retries.
   IF v_requested IS NOT NULL THEN
+    -- Neither an omitted node nor a reachable sibling may probe a hidden ID.
+    -- Check both scopes before deriving any selector-dependent error or lock.
     SELECT a.* INTO v_row FROM public.rbac_user_role_assignments a
+      JOIN public.users u ON u.id = a.user_id AND u.organization_id = a.organization_id
+      JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id
      WHERE a.id = v_requested AND (v_platform OR a.organization_id = v_home)
+       AND (v_platform OR u.access_scope_type <> 'platform')
+       AND (NOT v_by_key OR r.key = v_key)
        AND (v_org IS NULL OR a.organization_id = v_org)
        AND (v_user IS NULL OR a.user_id = v_user)
-       AND (v_role IS NULL OR a.role_id = v_role);
+       AND (v_role IS NULL OR a.role_id = v_role)
+       AND public.organization_access_open_v1(a.organization_id)
+       AND (v_platform OR (
+         public.rbac_assignment_visible_v1(a.organization_id, v_node)
+         AND (a.scope_node_id IS NOT DISTINCT FROM v_node
+              OR public.rbac_assignment_visible_v1(a.organization_id, a.scope_node_id))
+       ) OR (v_node IS NULL AND a.scope_node_id IS NULL AND NOT EXISTS (
+         SELECT FROM public.organization_memberships m
+          WHERE m.organization_id = a.organization_id AND m.user_id = v_actor
+       )));
     IF NOT FOUND THEN
       RAISE EXCEPTION 'role assignment not found' USING ERRCODE = '23503';
     END IF;
@@ -150,21 +166,10 @@ BEGIN
     SELECT a.* INTO v_row FROM public.rbac_user_role_assignments a
      WHERE a.organization_id = v_org AND a.user_id = v_user AND a.role_id = v_role
        AND a.revoked_at IS NULL FOR UPDATE;
-    IF v_requested IS NOT NULL THEN
-      IF NOT FOUND THEN
-        SELECT a.* INTO v_row FROM public.rbac_user_role_assignments a
-         WHERE a.id = v_requested AND a.organization_id = v_org
-           AND a.user_id = v_user AND a.role_id = v_role FOR UPDATE;
-      END IF;
-      IF v_row.id IS DISTINCT FROM v_requested THEN
-        RAISE EXCEPTION 'role assignment no longer matches' USING ERRCODE = '42501';
-      END IF;
-    END IF;
-    IF v_row.id IS NOT NULL AND v_row.scope_node_id IS DISTINCT FROM v_node THEN
-      IF v_grant AND (v_node IS NULL OR v_row.scope_node_id IS NULL) THEN
-        RAISE EXCEPTION '% requires an unscoped assignment', p_rpc USING ERRCODE = '42501';
-      END IF;
-      RAISE EXCEPTION 'role assignment belongs to another scope' USING ERRCODE = '42501';
+    IF v_requested IS NOT NULL AND NOT FOUND THEN
+      SELECT a.* INTO v_row FROM public.rbac_user_role_assignments a
+       WHERE a.id = v_requested AND a.organization_id = v_org
+         AND a.user_id = v_user AND a.role_id = v_role FOR UPDATE;
     END IF;
   END IF;
 
@@ -181,24 +186,54 @@ BEGIN
           OR (v_grant AND m.user_id = v_user))
           AND NOT public.organization_membership_is_active_v1(m.user_id, v_org)
      ) THEN
-    RAISE EXCEPTION 'role mutation requires active tenant access' USING ERRCODE = '42501';
-  END IF;
-  IF v_node IS NOT NULL THEN
+    v_denial := 'role mutation requires active tenant access';
+  ELSIF v_node IS NOT NULL THEN
+    IF v_grant AND NOT v_platform AND NOT public.organization_membership_is_active_v1(v_actor, v_org) THEN
+      RAISE EXCEPTION '% requires an unscoped assignment', p_rpc USING ERRCODE = '42501';
+    END IF;
     PERFORM 1 FROM public.hierarchy_nodes n WHERE n.id = v_node
       AND n.organization_id = v_org AND n.node_type <> 'platform' AND n.is_active FOR SHARE;
     IF NOT FOUND OR (v_grant AND NOT public.organization_membership_is_active_v1(v_user, v_org)) THEN
-      RAISE EXCEPTION 'role scope is unavailable' USING ERRCODE = '42501';
-    END IF;
-    IF NOT v_platform THEN
+      v_denial := 'role scope is unavailable';
+    ELSIF NOT v_platform THEN
       -- Pin the actor's path against a concurrent hierarchy rebuild or
       -- deactivation, then authorize with the same predicate as assignment RLS.
       PERFORM 1 FROM public.hierarchy_closure c JOIN public.hierarchy_nodes u ON u.id = c.descendant_node_id
        WHERE c.ancestor_node_id = v_node AND u.organization_id = v_org
          AND u.source_table = 'users' AND u.source_id = v_actor AND u.is_active FOR SHARE;
       IF NOT FOUND OR public.rbac_assignment_visible_v1(v_org, v_node) IS NOT TRUE THEN
-        RAISE EXCEPTION 'role scope is unavailable' USING ERRCODE = '42501';
+        v_denial := 'role scope is unavailable';
       END IF;
     END IF;
+  END IF;
+
+  -- Only disclose conflicts after authorization, including after a lock wait.
+  IF v_requested IS NOT NULL THEN
+    IF v_denial IS NOT NULL OR v_row.id IS NULL OR
+       (NOT v_platform AND v_row.scope_node_id IS NOT NULL AND v_row.scope_node_id IS DISTINCT FROM v_node
+        AND public.rbac_assignment_visible_v1(v_org, v_row.scope_node_id) IS NOT TRUE) THEN
+      RAISE EXCEPTION 'role assignment not found' USING ERRCODE = '23503';
+    END IF;
+    IF v_row.id <> v_requested THEN
+      -- A replacement holds the slot. Recheck visibility of the retired ID too.
+      IF NOT EXISTS (
+        SELECT FROM public.rbac_user_role_assignments a
+         WHERE a.id = v_requested AND a.organization_id = v_org
+           AND a.user_id = v_user AND a.role_id = v_role
+           AND (v_platform OR a.scope_node_id IS NULL OR public.rbac_assignment_visible_v1(v_org, a.scope_node_id))
+      ) THEN
+        RAISE EXCEPTION 'role assignment not found' USING ERRCODE = '23503';
+      END IF;
+      RAISE EXCEPTION 'role assignment no longer matches' USING ERRCODE = '42501';
+    END IF;
+  ELSIF v_denial IS NOT NULL THEN
+    RAISE EXCEPTION USING MESSAGE = v_denial, ERRCODE = '42501';
+  END IF;
+  IF v_row.id IS NOT NULL AND v_row.scope_node_id IS DISTINCT FROM v_node THEN
+    IF v_grant AND (v_node IS NULL OR v_row.scope_node_id IS NULL) THEN
+      RAISE EXCEPTION '% requires an unscoped assignment', p_rpc USING ERRCODE = '42501';
+    END IF;
+    RAISE EXCEPTION 'role assignment belongs to another scope' USING ERRCODE = '42501';
   END IF;
 
   v_open := v_row.id IS NOT NULL AND v_row.revoked_at IS NULL;
