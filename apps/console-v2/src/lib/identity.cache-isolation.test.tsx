@@ -153,10 +153,17 @@ const saved = () =>
     .filter((key) => key.includes('.activeTenantScope.'))
     .map((key) => JSON.parse(localStorage.getItem(key)!).tenant);
 
-function pendingSwitch() {
+async function signInOther() {
+  auth.hydrate.mockResolvedValue(identity('other', 'org_c', 'platform'));
+  readRows.mockResolvedValue('C rows');
+  await emit('SIGNED_IN', { user: { id: 'other' } });
+  await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows'));
+}
+
+function deferNext(mock = auth.rpc) {
   let resolve!: (value: unknown) => void;
   let reject!: (error: Error) => void;
-  auth.rpc.mockReturnValueOnce(
+  mock.mockReturnValueOnce(
     new Promise((accept, deny) => {
       resolve = accept;
       reject = deny;
@@ -333,8 +340,8 @@ describe('IdentityProvider cache isolation', () => {
 
   it.each(['success', 'rejection'])('keeps the latest branch on late %s', async (late) => {
     await open(identity('admin', 'org_a', 'platform'));
-    const b = pendingSwitch();
-    const c = pendingSwitch();
+    const b = deferNext();
+    const c = deferNext();
     await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
     readRows.mockResolvedValue('Branch rows');
     frames = [];
@@ -360,16 +367,11 @@ describe('IdentityProvider cache isolation', () => {
 
   it.each(['sign out', 'login', 'reject'])('ignores late results on %s', async (event) => {
     await open(identity('admin', 'org_a', 'platform'));
-    const b = pendingSwitch();
+    const b = deferNext();
     await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
     expect(auth.rpc).toHaveBeenCalledTimes(1);
     if (event === 'sign out') await emit('SIGNED_OUT', null);
-    else {
-      auth.hydrate.mockResolvedValue(identity('other', 'org_c', 'platform'));
-      readRows.mockResolvedValue('C rows');
-      await emit('SIGNED_IN', { user: { id: 'other' } });
-      await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows'));
-    }
+    else await signInOther();
     const mounts = screenMounts;
     await act(async () => {
       if (event === 'reject') b.reject(new Error('offline'));
@@ -382,20 +384,50 @@ describe('IdentityProvider cache isolation', () => {
     else expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows');
   });
 
+  it.each(['session', 'permissions'])('invalidates a pending switch after new %s', async (change) => {
+    const first = identity('admin', 'org_a', 'platform');
+    const login = (session_id: string, exp = 1) => ({
+      user: { id: 'admin' },
+      access_token: `e30.${btoa(JSON.stringify({ session_id, sub: 'admin', exp }))}.synthetic`,
+    });
+    await open(first);
+    await emit('SIGNED_IN', login('A'));
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:A rows'));
+    const mounts = screenMounts;
+    await emit('TOKEN_REFRESHED', login('A', 2));
+    expect(screenMounts).toBe(mounts);
+    const b = deferNext();
+    await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
+    expect(auth.rpc).toHaveBeenCalledTimes(1);
+    if (change === 'session') await emit('SIGNED_IN', login('B'));
+    else {
+      const old = deferNext(auth.hydrate);
+      await emit('TOKEN_REFRESHED', login('A'));
+      auth.hydrate.mockResolvedValue(identity('admin', 'org_a'));
+      await emit('USER_UPDATED', login('A'));
+      await act(async () => old.resolve(first));
+    }
+    await act(async () => b.resolve({ data: orgReceipt }));
+    expect(saved()).toEqual([]);
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:A rows'));
+    expect(frames.some((frame) => frame.startsWith('admin/org_b:'))).toBe(false);
+    if (change === 'permissions') {
+      await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
+      expect(auth.rpc).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it.each(['denied', 'node_id', 'scope_key', 'offline'])('rejects %s safely', async (failure) => {
     const ar = failure === 'offline';
     await loadConsoleCatalog(ar ? 'ar' : 'en');
     if (ar) localStorage.setItem('console-v2.locale', 'ar');
     await open(identity('admin', 'org_a', 'platform'));
-    const c = pendingSwitch();
+    const c = deferNext();
     await act(async () => screen.getByRole('button', { name: 'Branch' }).click());
     await act(async () => {
       if (ar) c.reject(new Error('offline'));
       else if (failure === 'denied') c.resolve({ error: { code: '42501' } });
-      else
-        c.resolve({
-          data: { ...branchReceipt, [failure]: 'sibling' },
-        });
+      else c.resolve({ data: { ...branchReceipt, [failure]: 'sibling' } });
     });
     expect(getToasts()).toEqual([
       expect.objectContaining({
@@ -414,13 +446,10 @@ describe('IdentityProvider cache isolation', () => {
     await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
     const original = saved();
     expect(original[0].id).toBe('org_b');
-    const validation = pendingSwitch();
+    const validation = deferNext();
     await emit('TOKEN_REFRESHED', { user: { id: 'admin' } });
     expect(auth.rpc).toHaveBeenCalledTimes(2);
-    auth.hydrate.mockResolvedValue(identity('other', 'org_c', 'platform'));
-    readRows.mockResolvedValue('C rows');
-    await emit('SIGNED_IN', { user: { id: 'other' } });
-    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows'));
+    await signInOther();
     await act(async () => validation.reject(new Error('offline')));
     expect(saved()).toEqual(original);
     expect(getToasts()).toEqual([]);

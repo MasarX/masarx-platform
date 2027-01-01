@@ -70,8 +70,8 @@ describe('shell/TenantPicker — interaction', () => {
     });
     const trigger = screen.getByRole('button', { name: /active tenant/i });
     await user.click(trigger);
-    // The hierarchy seed projects the 2 organizations into canonical nodes.
-    // Rashed Logistics + Swift Express KSA should
+    // The seed (`apps/console-v2/src/lib/seed-raw/domain-shipments.js`) ships
+    // 2 organizations: Rashed Logistics + Swift Express KSA. Both should
     // surface in the listbox once useResourceList resolves (~40ms in adapter).
     await waitFor(() => {
       expect(
@@ -83,28 +83,23 @@ describe('shell/TenantPicker — interaction', () => {
     ).toBeInTheDocument();
   });
 
-  it('loads the complete hierarchy list and filters by label or id', async () => {
+  it('loads the complete organization list and filters by name or id', async () => {
     const user = userEvent.setup();
     const orgs = Array.from({ length: 65 }, (_, index) => ({
       id: `org_bulk_${String(index).padStart(2, '0')}`,
-      organization_id: `org_bulk_${String(index).padStart(2, '0')}`,
-      node_type: 'org',
-      node_key: `bulk-${String(index).padStart(2, '0')}`,
-      label_en: `Bulk Tenant ${String(index).padStart(2, '0')}`,
-      label_ar: `Bulk Tenant ${String(index).padStart(2, '0')}`,
-      is_active: true,
+      name: `Bulk Tenant ${String(index).padStart(2, '0')}`,
+      billing_status: 'active',
     }));
     orgs.push({
       id: '6b02b133-d9fa-4cf0-905f-45a721aab9a1',
-      organization_id: '6b02b133-d9fa-4cf0-905f-45a721aab9a1',
-      node_type: 'org',
-      node_key: 'onboarding-rehearsal',
-      label_en: 'onboarding rehearsal 1780087431982',
-      label_ar: 'onboarding rehearsal 1780087431982',
-      is_active: true,
+      name: 'onboarding rehearsal 1780087431982',
+      billing_status: 'active',
     });
     const completeListSpy = vi.spyOn(api, 'ui_list_resource_complete').mockResolvedValue({
-      rows: orgs,
+      rows: orgs.map(({ id, name, billing_status }) => ({
+        id, organization_id: id, node_type: 'org', node_key: id,
+        label_en: name, label_ar: name, is_active: billing_status === 'active',
+      })),
       total: orgs.length,
     });
 

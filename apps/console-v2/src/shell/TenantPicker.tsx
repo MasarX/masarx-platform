@@ -6,13 +6,10 @@
 // `current_user_org_id()` is RLS-enforced server-side. Portal users
 // (client/sender) never reach the shell at all (see `AppGuard`).
 //
-// DATA: hierarchy nodes come from the canonical reads contract via
-// `useCompleteResourceList<HierarchyNodeRow>('hierarchy_nodes')`. The live
-// registry entry checks each node against the caller’s scope and keeps the picker from silently falling
-// back to organization rows when hierarchy data is unavailable.
+// DATA: The hierarchy_nodes registry projects only nodes visible to this caller.
 //
-// SELECTION: writes the chosen tenant and deterministic hierarchy cache key
-// into the legacy UI `Scope` ladder via `switchScope({ tenant })`. The user's own `access_scope_type` stays
+// SELECTION: writes the chosen tenant into the legacy UI `Scope` ladder via
+// `switchScope({ tenant })`. The user's own `access_scope_type` stays
 // `platform` — only the *active* lens changes. This mirrors how a real
 // platform admin browsing one tenant's data still has cross-tenant RLS reach.
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';

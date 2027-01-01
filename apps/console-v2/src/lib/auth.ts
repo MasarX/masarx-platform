@@ -108,12 +108,7 @@ function buildScope(args: {
     };
   }
   if (args.orgId) {
-    scope.tenant = {
-      id: args.orgId,
-      label: args.orgName,
-      rank: 2,
-      scopeKey: `organization:${args.orgId}`,
-    };
+    scope.tenant = { id: args.orgId, label: args.orgName, rank: 2 };
   }
   if (args.accessScopeType === 'client' && args.accessScopeId) {
     scope.client = {

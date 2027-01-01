@@ -117,6 +117,70 @@ function storage(): Storage | null {
   }
 }
 
+async function readPersistedActiveTenantScope(
+  user: User, client: NonNullable<ReturnType<typeof getConsoleAuthClient>>,
+  session: string | null, timeout: number, current: () => boolean,
+): Promise<Scope | null> {
+  if (user.access_scope_type !== 'platform' || !user.id) return null;
+  const store = storage();
+  if (!store) return null;
+
+  try {
+    const raw = store.getItem(activeTenantScopeStorageKey(user.id));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const tenant = parsed?.tenant;
+    const accepted = parsed?.loginId === session && typeof tenant?.scopeKey === 'string'
+      && typeof tenant.nodeId === 'string' && tenant.nodeId
+      ? await authorizeTenant(client, tenant, timeout) : null;
+    if (!current() || store.getItem(activeTenantScopeStorageKey(user.id)) !== raw) return null;
+    if (accepted) return { tenant: accepted };
+  } catch {
+    // Expired or malformed selections must not survive the next refresh.
+  }
+  persistActiveTenantScope(user, {}, session);
+  switchFailed();
+  return null;
+}
+
+function persistActiveTenantScope(user: User, scope: Scope, loginId: string | null): void {
+  if (user.access_scope_type !== 'platform' || !user.id) return;
+  const store = storage();
+  if (!store) return;
+
+  const key = activeTenantScopeStorageKey(user.id);
+  const tenant = scope.tenant;
+  if (!tenant?.id) {
+    store.removeItem(key);
+    return;
+  }
+  store.setItem(
+    key,
+    JSON.stringify({
+      loginId,
+      tenant: {
+        id: tenant.id,
+        nodeId: tenant.nodeId,
+        scopeKey: tenant.scopeKey,
+        label: tenant.label ?? tenant.id,
+        rank: tenant.rank ?? 2,
+      },
+    }),
+  );
+}
+
+// Compare logins locally only. The server still authorizes every selected node.
+function loginId(token?: string): string | null {
+  try {
+    const payload = token?.split('.')[1];
+    if (!payload) return null;
+    const { session_id } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof session_id === 'string' ? session_id : null;
+  } catch {
+    return null;
+  }
+}
+
 type Tenant = NonNullable<Scope['tenant']>;
 
 async function authorizeTenant(
@@ -224,6 +288,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
   const cacheOwner = useRef<string | null>(null);
   const [cacheEpoch, setCacheEpoch] = useState(0);
   const sessionUserId = useRef<string | null>(null);
+  const sessionId = useRef<string | null>(null);
   const authGeneration = useRef(0);
   const switchRequest = useRef(0);
 
@@ -325,10 +390,12 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         if (generation !== authGeneration.current) return;
         if (error) throw error;
         const nextSessionUserId = data.session?.user?.id ?? null;
+        const previousLogin = sessionId.current;
+        sessionId.current = loginId(data.session?.access_token);
         if (
           sessionUserId.current &&
           nextSessionUserId &&
-          nextSessionUserId !== sessionUserId.current
+          (previousLogin !== sessionId.current || nextSessionUserId !== sessionUserId.current)
         ) {
           sessionUserId.current = nextSessionUserId;
           clearAllExternalIntakeSourceTokens();
@@ -350,34 +417,11 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           'Timed out hydrating Console session',
         );
         if (generation !== authGeneration.current) return;
-        let scopeOverride: Scope | null = null;
-        if (
-          !snapshot.supportSession && snapshot.user.access_scope_type === 'platform' &&
-          nextSessionUserId === snapshot.user.id
-        ) {
-          const key = activeTenantScopeStorageKey(snapshot.user.id);
-          const raw = storage()?.getItem(key);
-          if (raw != null) {
-            let tenant: Tenant | null = null;
-            try {
-              const saved = JSON.parse(raw)?.tenant;
-              if (typeof saved?.scopeKey === 'string' && typeof saved.nodeId === 'string' && saved.nodeId) {
-                tenant = await authorizeTenant(client, saved, remainingMs());
-              }
-            } catch {
-              // Malformed browser storage cannot restore an override.
-            }
-            if (generation !== authGeneration.current || sessionUserId.current !== nextSessionUserId) return;
-            // Another tab may have already replaced or cleared the saved selection.
-            if (storage()?.getItem(key) === raw) {
-              if (tenant) scopeOverride = { tenant };
-              else {
-                storage()?.removeItem(key);
-                switchFailed();
-              }
-            }
-          }
-        }
+        const current = () => generation === authGeneration.current && sessionUserId.current === nextSessionUserId;
+        const scopeOverride = snapshot.supportSession || nextSessionUserId !== snapshot.user.id
+          ? null
+          : await readPersistedActiveTenantScope(snapshot.user, client, sessionId.current, remainingMs(), current);
+        if (!current()) return;
         const organizationId =
           snapshot.supportSession?.organization_id ||
           scopeOverride?.tenant?.id ||
@@ -517,7 +561,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           if (!accepted) return switchFailed();
           const override = { tenant: accepted };
           try {
-            storage()?.setItem(activeTenantScopeStorageKey(user.id), JSON.stringify(override));
+            persistActiveTenantScope(user, override, sessionId.current);
           } catch {
             return switchFailed();
           }
@@ -591,14 +635,22 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       if (_event === 'SIGNED_OUT' || !session) {
         clearPersistedActiveTenantScopes();
         sessionUserId.current = null;
+        sessionId.current = null;
         dropIdentity('unauthenticated');
         return;
       }
       const nextUserId = session.user?.id ?? null;
       const previousUserId = sessionUserId.current;
       sessionUserId.current = nextUserId;
-      // Another tab signed someone else in: requests already carry the new token.
-      if (previousUserId && nextUserId !== previousUserId) dropIdentity('loading');
+      const nextLogin = loginId(session.access_token);
+      if (previousUserId && (nextUserId !== previousUserId || nextLogin !== sessionId.current)) {
+        dropIdentity('loading');
+      } else if (_event !== 'INITIAL_SESSION' && (refreshSessionInFlight.current || _event === 'USER_UPDATED')) {
+        // A newer event supersedes the old rights snapshot even for the same login.
+        authGeneration.current += 1;
+        refreshSessionInFlight.current = null;
+      }
+      sessionId.current = nextLogin;
       void refreshSession();
     });
 

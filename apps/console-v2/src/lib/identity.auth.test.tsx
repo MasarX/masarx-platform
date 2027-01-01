@@ -184,10 +184,10 @@ describe('lib/identity - Supabase live auth hydration', () => {
       });
     });
 
-    await waitFor(() => expect(result.current.scope.tenant).toMatchObject({
+    expect(result.current.scope.tenant).toMatchObject({
       id: 'org_live_2',
       label: 'Second Live Tenant',
-    }));
+    });
     expect(result.current.currentScopeType()).toBe('platform');
     expect(result.current.currentTenantId()).toBe('org_live_2');
   });
@@ -245,20 +245,18 @@ describe('lib/identity - Supabase live auth hydration', () => {
     second.unmount();
     const key = Object.keys(localStorage).find(key => key.endsWith('.activeTenantScope.usr_live_1'))!;
     const raw = localStorage.getItem(key)!;
-    const forged = JSON.parse(raw);
-    forged.tenant.scopeKey = 'hierarchy:sibling';
-    localStorage.setItem(key, JSON.stringify(forged));
-    const mismatch = renderHook(() => useIdentity(), { wrapper });
-    await waitFor(() => expect(mismatch.result.current.authStatus).toBe('authenticated'));
-    expect(mismatch.result.current.currentScopeKey()).toBe('organization:org_live_1');
-    expect(localStorage.getItem(key)).toBeNull();
-    mismatch.unmount();
-    localStorage.setItem(key, raw);
-    authMocks.client?.rpc.mockResolvedValueOnce({ error: { code: '42501' } });
-    const revoked = renderHook(() => useIdentity(), { wrapper });
-    await waitFor(() => expect(revoked.result.current.authStatus).toBe('authenticated'));
-    expect(revoked.result.current.currentScopeKey()).toBe('organization:org_live_1');
-    expect(localStorage.getItem(key)).toBeNull();
+    for (const failure of ['scope', 'session', 'revoked']) {
+      const saved = JSON.parse(raw);
+      if (failure === 'scope') saved.tenant.scopeKey = 'hierarchy:sibling';
+      if (failure === 'session') saved.loginId = 'old-login';
+      if (failure === 'revoked') authMocks.client?.rpc.mockResolvedValueOnce({ error: { code: '42501' } });
+      localStorage.setItem(key, JSON.stringify(saved));
+      const restored = renderHook(() => useIdentity(), { wrapper });
+      await waitFor(() => expect(restored.result.current.authStatus).toBe('authenticated'));
+      expect(restored.result.current.currentScopeKey()).toBe('organization:org_live_1');
+      expect(localStorage.getItem(key)).toBeNull();
+      restored.unmount();
+    }
   });
 
   it('clears live identity on Supabase SIGNED_OUT events', async () => {
