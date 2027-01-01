@@ -14,6 +14,9 @@
 - Arabic and English clients use the same JSON shapes. Set the preferred locale through the existing request or account settings contract.
 
 ## Published operations
+- POST /v1/webhook — postWebhook (public)
+- POST /api/v1/shipments — client_api_create_shipment (public)
+- GET /api/v1/shipments/{reference} — client_api_read_shipment (public)
 - POST /functions/v1/webhook-receiver — edge_webhook_receiver_post (public)
 - POST /functions/v1/webhook-receiver/{token} — edge_webhook_receiver_legacy_token_post (public)
 - POST /functions/v1/marketing-lead-intake — edge_marketing_lead_intake_post (public)

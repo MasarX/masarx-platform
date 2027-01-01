@@ -6,6 +6,7 @@ const catalog = require('../../../scripts/docs/generate-public-api-catalog');
 const source = require('../../../scripts/docs/public-api-source');
 const edge = require('../../../scripts/edge/functions-registry');
 
+const sdk = require('../../../scripts/api/generate-sdk.cjs');
 const root = path.join(__dirname, '..', '..', '..');
 const registryPath = path.join(root, 'config', 'edge', 'functions.json');
 const openapiPath = path.join(root, 'docs', 'api', 'openapi.json');
@@ -13,14 +14,15 @@ const manifestPath = path.join(root, 'docs', 'api', 'operation-manifest.json');
 const auditPath = path.join(root, 'config', 'edge', 'public-surface-audit.json');
 
 describe('public API catalog', () => {
+  const entries = catalog.loadRegistry(registryPath);
+  const manifest = catalog.readJson(manifestPath);
+  const spec = catalog.readJson(openapiPath);
+  const artifacts = catalog.buildArtifacts(entries, spec);
   test('publishes only public operations while retaining private audit classification', () => {
-    const entries = catalog.loadRegistry(registryPath);
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const audit = JSON.parse(fs.readFileSync(auditPath, 'utf8'));
-    const spec = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
     const publicOperations = entries.flatMap((entry) => catalog.listRoutes(entry).flatMap((route) => route.methods.map((method) => ({ entry, route, method })))).filter(({ entry, route }) => catalog.isPublished(entry, route));
 
-    expect(manifest.operations).toHaveLength(publicOperations.length);
+    expect(manifest.operations.filter(op => op.edge_function)).toHaveLength(publicOperations.length);
     expect(audit.entries).toHaveLength(entries.flatMap((entry) => catalog.listRoutes(entry)).length);
     expect(new Set(audit.entries.map((entry) => entry.surface))).toEqual(new Set(['public', 'compatibility', 'browser-only', 'internal']));
     expect(manifest.operations.every((operation) => operation.surface === 'public')).toBe(true);
@@ -36,8 +38,6 @@ describe('public API catalog', () => {
   });
 
   test('renders deterministic references from the same public manifest', () => {
-    const entries = catalog.loadRegistry(registryPath);
-    const artifacts = catalog.buildArtifacts(entries, JSON.parse(fs.readFileSync(openapiPath, 'utf8')));
     expect(artifacts.manifest).toBe(fs.readFileSync(manifestPath, 'utf8'));
     expect(artifacts.audit).toBe(fs.readFileSync(auditPath, 'utf8'));
     expect(artifacts.llms).toContain('## Published operations');
@@ -47,22 +47,56 @@ describe('public API catalog', () => {
     expect(artifacts.openapi.replace(/\r\n/g, '\n')).toBe(fs.readFileSync(openapiPath, 'utf8').replace(/\r\n/g, '\n'));
   });
 
-  test('maps webhook and gateway token auth to OpenAPI requirements', () => {
-    const entries = catalog.loadRegistry(registryPath);
-    const spec = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
+  test('publishes every OpenAPI method, path and status in deterministic SDK and documentation outputs', () => {
+    const schema = sdk.generate({}, manifest, spec);
+    expect(schema).toBe(fs.readFileSync(path.join(root, 'packages/api-sdk/src/generated/schema.d.ts'), 'utf8'));
+    expect(artifacts.llms).toBe(fs.readFileSync(path.join(root, 'docs/api/llms.txt'), 'utf8'));
+    const ids = [];
+    for (const [url, item] of Object.entries(spec.paths)) for (const [verb, op] of Object.entries(item)) {
+      if (!op.operationId) continue;
+      ids.push(op.operationId);
+      const method = verb.toUpperCase();
+      const statuses = Object.keys(op.responses);
+      expect(manifest.operations).toContainEqual(expect.objectContaining({ operation_id: op.operationId, method, path: url, response_statuses: statuses }));
+      expect(artifacts.llms).toContain(`- ${method} ${url} — ${op.operationId} (public)`);
+      const type = schema.split(`  "${op.operationId}": {`)[1].split('\n  };')[0];
+      expect(type).toContain(`method: '${verb}';`);
+      expect(type).toContain(`path: "${url}";`);
+      expect([...type.matchAll(/^      (\d+):/gm)].map(match => match[1])).toEqual(statuses);
+    }
+    expect(ids).toEqual(expect.arrayContaining(['postWebhook', 'client_api_create_shipment', 'client_api_read_shipment']));
+    expect(manifest.operations.map(op => op.operation_id)).toEqual(ids);
+  });
+
+  test('excludes private operations and provider mirrors from the SDK inventory', () => {
+    const op = spec.paths['/v1/webhook'].post;
+    expect(catalog.buildOperations({ paths: {
+      '/api/mirror': { post: op }, '/v1/internal': { post: { ...op, 'x-masarx-surface': 'internal' } },
+      '/api/v1/mirror': { post: { ...op, 'x-masarx-pack': 'provider' } }, '/v1/ui': { 'x-masarx-surface': 'browser-only', post: op },
+    } })).toEqual([]);
+    expect(() => sdk.generate({}, { operations: manifest.operations.slice(1) }, spec)).toThrow('differs');
+  });
+
+  test('keeps legacy path authentication explicit and all security schemes valid and resolvable', () => {
+    const schemes = spec.components.securitySchemes;
+    for (const scheme of Object.values(schemes)) if (scheme.type === 'apiKey') expect(['header', 'query', 'cookie']).toContain(scheme.in);
+    for (const op of manifest.operations) for (const key of op.security.flatMap(Object.keys)) expect(schemes[key]).toBeDefined();
+    const legacy = spec.paths['/functions/v1/webhook-receiver/{token}'].post;
+    expect(legacy.parameters).toContainEqual(expect.objectContaining({ name: 'token', in: 'path', required: true, description: expect.stringContaining('authenticates') }));
+    expect(legacy.security).toEqual([...spec.paths['/functions/v1/webhook-receiver'].post.security, {}]);
+    expect(() => catalog.buildOperations({ ...spec, components: {} })).toThrow('unknown security scheme');
+    const invalid = { ...schemes, Bad: { type: 'apiKey', in: 'path', name: 'token' } };
+    expect(() => catalog.buildOperations({ ...spec, components: { securitySchemes: invalid } })).toThrow('Invalid apiKey location');
+    expect(artifacts.openapi).not.toContain('WebhookPathToken');
     expect(spec.paths['/functions/v1/webhook-receiver'].post.security).toEqual(expect.arrayContaining([{ WebhookBearer: [] }, { WebhookHeader: [] }]));
     expect(spec.paths['/functions/v1/api-gateway']).toBeUndefined();
-    expect(spec.components.securitySchemes.GatewayBearer).toBeUndefined();
-    expect(catalog.buildOperations(entries).filter((operation) => operation.edge_function === 'api-gateway')).toHaveLength(0);
-    const webhookSubroute = catalog.buildOperations(entries).find((operation) => operation.operation_id === 'edge_webhook_receiver_legacy_token_post');
-    expect(webhookSubroute).toBeDefined();
-    expect(webhookSubroute.auth_scheme).toBe('webhook');
-    const gatewaySubroute = catalog.buildOperations(entries, { includePrivate: true }).find((operation) => operation.operation_id === 'edge_api_gateway_upstream_get');
-    expect(gatewaySubroute.auth_scheme).toBe('gateway');
+    expect(schemes.GatewayBearer).toBeUndefined();
+    expect(manifest.operations.find(op => op.operation_id === legacy.operationId).auth_scheme).toBe('webhook');
+    const gateway = entries.find(entry => entry.name === 'api-gateway');
+    expect(catalog.resolvedAuthScheme(gateway, gateway.route.subroutes[0])).toBe('gateway');
   });
 
   test('fails closed on source/catalog drift', () => {
-    const entries = catalog.loadRegistry(registryPath);
     const broken = entries.map((entry) => entry.name === 'marketing-lead-intake' ? { ...entry, route: { ...entry.route, methods: ['POST'], subroutes: [] }, } : entry);
     expect(() => catalog.checkSource(broken)).toThrow('source accepts GET');
     expect(source.extractSourceMethods(source.readSource('driver-application-status'))).toEqual(['GET', 'POST']);

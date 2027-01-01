@@ -4,7 +4,7 @@ MasarX public APIs use an explicit URL version. New operations start under `/v1`
 
 ## Compatibility
 
-Compatibility routes are identified as `compatibility` in `config/edge/functions.json` and in the operation manifest. They preserve existing provider integrations while new integrations move to the canonical versioned contract. Compatibility behavior is policy-driven and remains subject to tenant, client, sender, and role authorization.
+Compatibility routes are identified as `compatibility` in `config/edge/functions.json` and excluded from the public operation manifest and SDK. They preserve existing provider integrations while new integrations move to the canonical versioned contract. Compatibility behavior is policy-driven and remains subject to tenant, client, sender, and role authorization.
 
 ## Deprecation and sunset
 

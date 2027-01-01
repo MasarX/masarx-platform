@@ -1,6 +1,6 @@
 {
-  "manifest_version": "1.1",
-  "generated_from": "config/edge/functions.json",
+  "manifest_version": "1.2",
+  "generated_from": "docs/api/openapi.json",
   "visibility": "public",
   "versioning": {
     "strategy": "URL path prefix",
@@ -15,6 +15,101 @@
   },
   "operations": [
     {
+      "operation_id": "postWebhook",
+      "edge_function": null,
+      "method": "POST",
+      "path": "/v1/webhook",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "202",
+        "400",
+        "401",
+        "500"
+      ],
+      "security": [
+        {
+          "WebhookBearer": []
+        },
+        {
+          "WebhookHeader": []
+        },
+        {
+          "WebhookQueryToken": []
+        }
+      ],
+      "auth_mode": null,
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "client_api_create_shipment",
+      "edge_function": null,
+      "method": "POST",
+      "path": "/api/v1/shipments",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "201",
+        "400",
+        "401",
+        "403",
+        "404",
+        "409",
+        "413",
+        "422",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "ClientApiKey": []
+        }
+      ],
+      "auth_mode": null,
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "client_api_read_shipment",
+      "edge_function": null,
+      "method": "GET",
+      "path": "/api/v1/shipments/{reference}",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "404",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "ClientApiKey": []
+        }
+      ],
+      "auth_mode": null,
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
       "operation_id": "edge_webhook_receiver_post",
       "edge_function": "webhook-receiver",
       "method": "POST",
@@ -22,6 +117,24 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [
+        {
+          "WebhookBearer": []
+        },
+        {
+          "WebhookHeader": []
+        },
+        {
+          "WebhookQueryToken": []
+        }
+      ],
       "auth_mode": "public_no_jwt",
       "auth_scheme": "webhook",
       "tenant_boundary": "tenant-and-role-scoped",
@@ -37,6 +150,25 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [
+        {
+          "WebhookBearer": []
+        },
+        {
+          "WebhookHeader": []
+        },
+        {
+          "WebhookQueryToken": []
+        },
+        {}
+      ],
       "auth_mode": "public_no_jwt",
       "auth_scheme": "webhook",
       "tenant_boundary": "tenant-and-role-scoped",
@@ -52,6 +184,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -67,6 +207,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -82,6 +230,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -97,6 +253,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -112,6 +276,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -127,6 +299,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -142,6 +322,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -157,6 +345,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -172,6 +368,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",
@@ -187,6 +391,14 @@
       "version": "v1",
       "surface": "public",
       "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
       "auth_mode": "public_no_jwt",
       "auth_scheme": null,
       "tenant_boundary": "tenant-and-role-scoped",

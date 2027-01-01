@@ -1,1 +1,1 @@
-export type { PublicOperationId, operations, paths } from './generated/schema';
+export type { PublicOperationId, operations, paths } from './generated/schema.js';

@@ -12,7 +12,6 @@ const LLMS_PATH = path.join(ROOT, 'docs', 'api', 'llms.txt');
 const SURFACE_DOC_PATH = path.join(ROOT, 'docs', 'api', 'public-surface.md');
 const AUDIT_PATH = path.join(ROOT, 'config', 'edge', 'public-surface-audit.json');
 const { SURFACES, METHODS, parseUtcDate, validateVersionedLink, listRoutes, resolveCatalog } = require('../edge/functions-registry');
-const PUBLIC_SURFACES = new Set(['public']);
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
@@ -25,7 +24,7 @@ function stableStringify(value) {
 function writeOrCheck(filePath, content, check) {
   const current = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n') : null;
   if (check) {
-    if (current !== content) throw new Error(`Drift detected: ${path.relative(ROOT, filePath)}. Re-run npm run docs:api:generate.`);
+    if (current !== content) throw new Error(`Drift detected: ${path.relative(ROOT, filePath)}. Regenerate the public catalog and SDK.`);
     return;
   }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -43,31 +42,11 @@ function operationId(entry, method, route = entry.route) {
 }
 
 function isPublished(entry, route = entry.route) {
-  return entry.enabled !== false && PUBLIC_SURFACES.has(entry.surface) && route?.published !== false;
-}
-
-function responseSchema() {
-  return { type: 'object', additionalProperties: true };
+  return entry.enabled !== false && entry.surface === 'public' && route?.published !== false;
 }
 
 function resolvedAuthScheme(entry, route = entry.route) {
-  return route?.auth_scheme || entry.route?.auth_scheme || null;
-}
-
-function securityRequirements(entry, route = entry.route) {
-  const authScheme = resolvedAuthScheme(entry, route);
-  if (authScheme === 'webhook' || entry.name === 'webhook-receiver') {
-    const requirements = [{ WebhookBearer: [] }, { WebhookHeader: [] }, { WebhookQueryToken: [] }];
-    if (route?.path?.includes('{token}')) requirements.push({ WebhookPathToken: [] });
-    return requirements;
-  }
-  if (authScheme === 'gateway' || entry.name === 'api-gateway') {
-    const requirements = [{ GatewayBearer: [] }, { GatewayHeader: [] }, { GatewayQueryToken: [] }];
-    if (route?.path?.includes('{gateway_token}')) requirements.push({ GatewayPathToken: [] });
-    return requirements;
-  }
-  if (entry.auth_mode === 'supabase_jwt') return [{ SupabaseJWT: [] }];
-  return [];
+  return route.auth_scheme || entry.route.auth_scheme || null;
 }
 
 function deprecationHeaders(route) {
@@ -84,22 +63,28 @@ function deprecationHeaders(route) {
 }
 
 function buildOperation(entry, method, route = entry.route) {
-  const security = securityRequirements(entry, route);
+  const scheme = resolvedAuthScheme(entry, route);
+  const security = scheme === 'webhook' ? [{ WebhookBearer: [] }, { WebhookHeader: [] }, { WebhookQueryToken: [] }]
+    : entry.auth_mode === 'supabase_jwt' ? [{ SupabaseJWT: [] }] : [];
+  // The required path parameter can authenticate on its own, without a second credential.
+  if (scheme === 'webhook' && route.path.includes('{token}')) security.push({});
+  const json = { type: 'object', additionalProperties: true };
   const pathParameters = Array.from(route.path.matchAll(/{([A-Za-z0-9_]+)}/g), (match) => ({
     name: match[1], in: 'path', required: true, schema: { type: 'string' },
+    ...(scheme === 'webhook' && match[1] === 'token' && { description: 'Legacy webhook credential. This token authenticates the request when no header or query token is supplied. Prefer header authentication on the base route.' }),
   }));
   const operation = {
-    tags: [entry.surface === 'compatibility' ? 'Compatibility' : 'Edge API'],
+    tags: ['Edge API'],
     operationId: operationId(entry, method, route),
     summary: `${entry.name}${route.id ? ` ${route.id}` : ''} Edge Function`,
     description: `${route.description} English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.`,
     ...(security.length ? { security } : {}),
     ...(pathParameters.length ? { parameters: pathParameters } : {}),
     ...(['post', 'put', 'patch'].includes(String(method).toLowerCase()) ? {
-      requestBody: { required: false, content: { 'application/json': { schema: responseSchema() } } },
+      requestBody: { required: false, content: { 'application/json': { schema: json } } },
     } : {}),
     responses: {
-      '200': { description: 'Request accepted or completed.', content: { 'application/json': { schema: responseSchema() } }, ...deprecationHeaders(route) },
+      '200': { description: 'Request accepted or completed.', content: { 'application/json': { schema: json } }, ...deprecationHeaders(route) },
       '400': { description: 'The request is invalid.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
       '401': { description: 'Authentication is missing or invalid.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
       '403': { description: 'The caller is not allowed to use this tenant-scoped operation.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
@@ -107,7 +92,8 @@ function buildOperation(entry, method, route = entry.route) {
     },
     'x-masarx-surface': entry.surface,
     'x-masarx-edge-function': entry.name,
-    'x-masarx-api-version': route.version,
+    'x-masarx-api-version': route.version, 'x-masarx-auth-mode': entry.auth_mode,
+    ...(scheme && { 'x-masarx-auth-scheme': scheme }),
   };
   if (route.deprecated) {
     operation.deprecated = true;
@@ -117,35 +103,48 @@ function buildOperation(entry, method, route = entry.route) {
   return operation;
 }
 
-function buildOperations(entries, { includePrivate = false } = {}) {
-  return entries.flatMap((entry) => listRoutes(entry).flatMap((route) => route.methods.map((method) => ({
-    operation_id: operationId(entry, method, route),
-    edge_function: entry.name,
-    method: String(method).toUpperCase(),
-    path: route.path,
-    version: route.version,
-    surface: entry.surface,
-    published: isPublished(entry, route),
-    auth_mode: entry.auth_mode,
-    auth_scheme: resolvedAuthScheme(entry, route),
-    tenant_boundary: entry.surface === 'internal' ? 'platform-only' : entry.surface === 'browser-only' ? 'browser-origin-and-role-scoped' : 'tenant-and-role-scoped',
-    deprecated: route.deprecated,
-    sunset: route.deprecated ? route.sunset : null,
-    deprecation_link: route.deprecated ? route.deprecation_link : null,
-  }))).filter((operation) => includePrivate || operation.published));
+function buildOperations(spec) {
+  const operations = [];
+  const ids = new Set();
+  const schemes = spec.components?.securitySchemes ?? {};
+  for (const [key, scheme] of Object.entries(schemes)) {
+    if (scheme.type === 'apiKey' && !['header', 'query', 'cookie'].includes(scheme.in)) throw new Error(`Invalid apiKey location: ${key}`);
+  }
+  for (const [path, item] of Object.entries(spec.paths)) {
+    const version = path.match(/^\/(?:api\/|functions\/)?(v\d+)\//)?.[1];
+    if (!version || (path.startsWith('/api/') && !path.startsWith('/api/v1/'))) continue;
+    if (path.startsWith('/functions/') && item['x-masarx-surface'] !== 'public') continue;
+    for (const [method, op] of Object.entries(item)) {
+      if (!METHODS.has(method) || 'x-masarx-pack' in op) continue;
+      if ([item, op].some(row => 'x-masarx-surface' in row && row['x-masarx-surface'] !== 'public')) continue;
+      const id = op.operationId;
+      const statuses = Object.keys(op.responses || {});
+      if (typeof id !== 'string' || !id.trim() || ids.has(id) || !statuses.length) throw new Error(`Invalid or duplicate operation: ${method} ${path} (${id})`);
+      const security = op.security ?? spec.security ?? [];
+      for (const key of security.flatMap(Object.keys)) if (!Object.hasOwn(schemes, key)) throw new Error(`${id}: unknown security scheme ${key}`);
+      ids.add(id);
+      operations.push({
+        operation_id: id, edge_function: op['x-masarx-edge-function'] ?? null, method: method.toUpperCase(), path, version,
+        surface: 'public', published: true, response_statuses: statuses, security,
+        auth_mode: op['x-masarx-auth-mode'] ?? null, auth_scheme: op['x-masarx-auth-scheme'] ?? null,
+        tenant_boundary: 'tenant-and-role-scoped', deprecated: op.deprecated === true,
+        sunset: op['x-masarx-sunset'] ?? null, deprecation_link: op['x-masarx-deprecation-link'] ?? null,
+      });
+    }
+  }
+  return operations;
 }
 
-function buildManifest(entries) {
+function buildManifest(spec) {
   return {
-    manifest_version: '1.1',
-    generated_from: 'config/edge/functions.json',
+    manifest_version: '1.2', generated_from: 'docs/api/openapi.json',
     visibility: 'public',
     versioning: {
       strategy: 'URL path prefix', current: 'v1',
       compatibility: 'Existing v1 operations remain available during the published sunset window.',
       deprecation_headers: ['Deprecation', 'Sunset', 'Link; rel="deprecation"'], policy: 'docs/api/versioning.md',
     },
-    operations: buildOperations(entries),
+    operations: buildOperations(spec),
   };
 }
 
@@ -160,8 +159,8 @@ function buildAudit(entries) {
   };
 }
 
-function applyOpenApi(spec, entries, manifest) {
-  const out = JSON.parse(JSON.stringify(spec));
+function applyOpenApi(spec, entries) {
+  const out = structuredClone(spec);
   out.openapi = '3.1.0';
   out.info = out.info || {};
   out.info['x-masarx-api-version'] = 'v1';
@@ -178,10 +177,7 @@ function applyOpenApi(spec, entries, manifest) {
   };
   out.components.securitySchemes.WebhookHeader = { type: 'apiKey', name: 'x-webhook-token', in: 'header', description: 'Webhook source token header.' };
   out.components.securitySchemes.WebhookQueryToken = { type: 'apiKey', name: 'token', in: 'query', description: 'Migration-only webhook token query parameter.' };
-  out.components.securitySchemes.WebhookPathToken = { type: 'apiKey', name: 'token', in: 'path', description: 'Legacy webhook token path. Header bearer authentication is preferred.' };
-  for (const scheme of ['GatewayBearer', 'GatewayHeader', 'GatewayQueryToken', 'GatewayPathToken']) {
-    delete out.components.securitySchemes[scheme];
-  }
+  for (const scheme of ['WebhookPathToken', 'GatewayBearer', 'GatewayHeader', 'GatewayQueryToken', 'GatewayPathToken']) delete out.components.securitySchemes[scheme];
   out.paths = out.paths || {};
   for (const routePath of Object.keys(out.paths)) {
     if (routePath.startsWith('/functions/v1/')) delete out.paths[routePath];
@@ -197,13 +193,13 @@ function applyOpenApi(spec, entries, manifest) {
       out.paths[route.path]['x-masarx-surface'] = entry.surface;
     }
   }
+  const manifest = buildManifest(out);
   const digestInput = JSON.stringify(manifest.operations);
   out['x-masarx-catalog-digest'] = crypto.createHash('sha256').update(digestInput).digest('hex').slice(0, 16);
-  const versionInput = JSON.parse(JSON.stringify(out));
-  versionInput.info = versionInput.info || {};
+  const versionInput = structuredClone(out);
   delete versionInput.info.version;
   out.info.version = `contract-${crypto.createHash('sha256').update(stableStringify(versionInput), 'utf8').digest('hex').slice(0, 12)}`;
-  return out;
+  return { out, manifest };
 }
 
 function buildLlms(manifest) {
@@ -230,8 +226,8 @@ function buildSurfaceDoc(entries) {
 }
 
 function buildArtifacts(entries, spec) {
-  const manifest = buildManifest(entries);
-  return { openapi: stableStringify(applyOpenApi(spec, entries, manifest)), manifest: stableStringify(manifest), llms: buildLlms(manifest), surfaceDoc: buildSurfaceDoc(entries), audit: stableStringify(buildAudit(entries)) };
+  const { out, manifest } = applyOpenApi(spec, entries);
+  return { openapi: stableStringify(out), manifest: stableStringify(manifest), llms: buildLlms(manifest), surfaceDoc: buildSurfaceDoc(entries), audit: stableStringify(buildAudit(entries)) };
 }
 
 function checkSource(entries) {
@@ -239,22 +235,13 @@ function checkSource(entries) {
   if (failures.length) throw new Error(`Source/catalog drift detected:\n- ${failures.join('\n- ')}`);
 }
 
-function parseArgs(argv) {
-  return { check: argv.includes('--check'), skipSource: argv.includes('--skip-source-check') };
-}
-
 function main(argv = process.argv.slice(2)) {
-  const { check, skipSource } = parseArgs(argv);
   const entries = loadRegistry();
-  if (!skipSource) checkSource(entries);
-  const manifest = buildManifest(entries);
+  checkSource(entries);
   const artifacts = buildArtifacts(entries, readJson(OPENAPI_PATH));
-  writeOrCheck(OPENAPI_PATH, artifacts.openapi, check);
-  writeOrCheck(MANIFEST_PATH, artifacts.manifest, check);
-  writeOrCheck(LLMS_PATH, artifacts.llms, check);
-  writeOrCheck(SURFACE_DOC_PATH, artifacts.surfaceDoc, check);
-  writeOrCheck(AUDIT_PATH, artifacts.audit, check);
-  console.log(`[public-api-catalog] ${check ? 'OK' : 'Wrote'} ${manifest.operations.length} public operations.`);
+  const files = { openapi: OPENAPI_PATH, manifest: MANIFEST_PATH, llms: LLMS_PATH, surfaceDoc: SURFACE_DOC_PATH, audit: AUDIT_PATH };
+  for (const [key, file] of Object.entries(files)) writeOrCheck(file, artifacts[key], argv.includes('--check'));
+  console.log(`[public-api-catalog] ${JSON.parse(artifacts.manifest).operations.length} public operations.`);
 }
 
 if (require.main === module) {
@@ -262,7 +249,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  SURFACES, PUBLIC_SURFACES, METHODS, loadRegistry, listRoutes, isPublished, operationId, resolvedAuthScheme, securityRequirements,
+  SURFACES, METHODS, loadRegistry, listRoutes, isPublished, operationId, resolvedAuthScheme, readJson,
   parseUtcDate, validateVersionedLink, writeOrCheck, buildOperation, buildOperations, buildManifest, buildAudit,
   applyOpenApi, buildLlms, buildSurfaceDoc, buildArtifacts, checkSource, main,
 };
