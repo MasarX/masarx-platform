@@ -173,11 +173,7 @@ async function verifyReplayInventoryGuard(admin) {
   await requireSafeReplayInventory(admin);
 }
 
-async function exportReplayVolume({ checked, env, volume, image, directory, admin }) {
-  const mount = (await checked('docker', ['inspect', '--format',
-    `{{range .Mounts}}{{if eq .Destination "${dataMount}"}}{{.Type}}:{{.Name}}{{end}}{{end}}`, volume],
-  env, 15000, { quiet: true })).trim();
-  if (mount !== `volume:${volume}`) throw new Error('Unexpected disposable PostgreSQL data volume');
+async function checkedReplayData(admin) {
   const dataDirectory = (await admin('SHOW data_directory')).trim();
   if (dataDirectory !== dataMount && !dataDirectory.startsWith(dataMount + '/')) {
     throw new Error('PostgreSQL data directory is outside the disposable volume');
@@ -185,9 +181,10 @@ async function exportReplayVolume({ checked, env, volume, image, directory, admi
   const relativeData = dataDirectory.slice(dataMount.length);
   if (!/^(\/[a-zA-Z0-9_-]+)*$/.test(relativeData)) throw new Error('Unexpected PostgreSQL data directory');
   await requireSafeReplayInventory(admin);
+  return relativeData;
+}
 
-  await checked('docker', ['stop', '--signal=SIGINT', '--timeout=60', volume], env, 70000, { quiet: true });
-  const script = `
+const stoppedClusterCheck = `
     export LC_ALL=C
     data="/database$1"
     state=$(pg_controldata "$data")
@@ -195,6 +192,17 @@ async function exportReplayVolume({ checked, env, volume, image, directory, admi
     test -d "$data/pg_wal"
     test ! -L "$data/pg_wal"
     test -z "$(ls -A "$data/pg_tblspc")"
+`;
+
+async function exportReplayVolume({ checked, env, volume, image, directory, admin }) {
+  const mount = (await checked('docker', ['inspect', '--format',
+    `{{range .Mounts}}{{if eq .Destination "${dataMount}"}}{{.Type}}:{{.Name}}{{end}}{{end}}`, volume],
+  env, 15000, { quiet: true })).trim();
+  if (mount !== `volume:${volume}`) throw new Error('Unexpected disposable PostgreSQL data volume');
+  const relativeData = await checkedReplayData(admin);
+
+  await checked('docker', ['stop', '--signal=SIGINT', '--timeout=60', volume], env, 70000, { quiet: true });
+  const script = `${stoppedClusterCheck}
     tar --numeric-owner --sparse -I 'gzip -1' -cf /artifact/${archiveName} -C /database .
   `;
   await checked('docker', replayVolumeCommand({ volume, image, directory }, true, script, [relativeData]),
@@ -239,4 +247,4 @@ async function verifyReplayServiceBootstrap(apiUrl, serviceRoleKey) {
 }
 
 module.exports = { imagePattern, isReplayRequested, migrationDigest, configDigest, buildReplayBinding, writeManifest, verifyReplayArtifact,
-  replayVolumeCommand, exportReplayVolume, restoreReplayVolume, verifyReplayInventoryGuard, verifyReplayServiceBootstrap };
+  checkedReplayData, stoppedClusterCheck, replayVolumeCommand, exportReplayVolume, restoreReplayVolume, verifyReplayInventoryGuard, verifyReplayServiceBootstrap };

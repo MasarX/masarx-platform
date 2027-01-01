@@ -1322,6 +1322,7 @@
           ".github/workflows/scheduled-security-health.yml/dev-outbound-probe",
           ".github/workflows/scheduled-security-health.yml/dev-sweep-users",
           ".github/workflows/scheduled-security-health.yml/dev-sweep-capture",
+          ".github/workflows/scheduled-security-health.yml/migration-recovery",
           ".github/workflows/main.yml/fieldops-play-internal",
           ".github/workflows/main.yml/production-verify",
           ".github/workflows/main.yml/production-preflight",
