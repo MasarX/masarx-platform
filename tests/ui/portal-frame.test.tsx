@@ -29,7 +29,7 @@ const props: FrameProps = {
   capabilities: ["shipments.read"],
   organizationId: "org-1",
   account: {
-    id: "user-1", email: "sender@example.test", organization: "Najd Delivery",
+    id: "user-1", name: null, email: "sender@example.test", organization: "Najd Delivery",
     scopeType: "sender", scopeId: "scope-1", scopeName: "Najd Store",
     signOut: { href: "/auth/sign-out", requestId: "req-1" }, requestAccess: null,
     details: [

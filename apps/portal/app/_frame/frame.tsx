@@ -20,8 +20,8 @@ import {
 import { useReadRegistry } from "../../../../packages/ui/src/read-registry-client";
 import { useHydrated } from "../../../../packages/ui/src/hooks/use-hydrated";
 import { normalizePath } from "../../../../packages/ui/src/navigation-paths";
-import type { BillingAccess } from "../billing/access";
-import { PortalRecovery } from "../billing/recovery";
+import { billingScope, type BillingAccess } from "../billing/decision";
+import { BillingContext, PortalRecovery, useBillingAccess } from "../billing/recovery";
 import { Icon, isIconName } from "../_kit";
 import { AccountMenu, useScopeName, type Account } from "./account-menu";
 import { BrandMark } from "./brand";
@@ -62,16 +62,23 @@ export function Frame(props: FrameProps) {
       defaultLayoutMode={layout.mode}
       layoutModeOptions={[...layout.modeOptions]}
     >
-      <FrameBody {...props} />
+      {props.billing ? <CheckedFrame {...props} billing={props.billing} /> : <FrameBody {...props} />}
     </NavigationStateProvider>
   );
 }
 
-function FrameBody({ billing, appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
+function CheckedFrame(props: FrameProps & { billing: BillingAccess }) {
+  const { billing, account, organizationId } = props;
+  const scope = billingScope(account.id, organizationId, account.scopeType, account.scopeId);
+  const access = useBillingAccess(billing, scope, account.id, organizationId);
+  return <FrameBody {...props} billing={access} />;
+}
+
+function FrameBody({ billing, appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: Omit<FrameProps, "billing"> & { billing?: BillingAccess | null }) {
   const t = useTranslations("portal.frame");
   const pathname = usePathname() ?? "/";
   const router = useRouter();
-  const blocked = billing && !canWriteOperations(billing.state);
+  const blocked = billing !== undefined && !canWriteOperations(billing?.state);
   const isBilling = normalizePath(pathname, basePath) === "/billing";
   const queryClient = useQueryClient();
   const hydrated = useHydrated();
@@ -253,7 +260,11 @@ function FrameBody({ billing, appName, locale, basePath, sections, capabilities,
         </aside>
         <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col focus:outline-none">
           <div ref={content} className="min-w-0 flex-1 overflow-x-clip px-4 pb-8 pt-4 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden lg:px-6 print:overflow-visible print:p-0" data-testid="portal-app-shell-content">
-            {billing && !isBilling ? <PortalRecovery access={billing}>{children}</PortalRecovery> : children}
+            {billing === undefined ? children : billing === null ? (
+              <div role="status" aria-busy="true">{t("states.loading")}</div>
+            ) : isBilling && billing.state ? (
+              <BillingContext.Provider value={billing}>{children}</BillingContext.Provider>
+            ) : <PortalRecovery access={billing}>{children}</PortalRecovery>}
           </div>
         </main>
       </div>

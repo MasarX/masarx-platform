@@ -131,7 +131,7 @@ Native tool routes (mobile `href`)
 
 ## Subscription recovery
 
-After sign-in and V2 authorization, FieldOps checks the organization from the authenticated mobile context. A trial or soft limit keeps work available. A hard limit, overdue payment, suspension or unverified plan pauses the work screen. Check again reloads the same organization’s status. Billing managers can open the configured absolute HTTPS Portal route (`EXPO_PUBLIC_PORTAL_BILLING_URL`, ending in `/billing`, without credentials, query or fragment). If the link is missing or cannot open, FieldOps shows an administrator contact instruction. Other roles see no billing data or management action.
+After sign-in and V2 authorization, FieldOps checks the organization from the authenticated mobile context. A trial or soft limit keeps work available. A hard limit, overdue payment, suspension or unverified plan pauses the work screen. Resuming the app or returning focus requires a fresh check before work restarts. Check again reloads the same organization’s status. Billing managers can open the configured absolute HTTPS Portal route (`EXPO_PUBLIC_PORTAL_BILLING_URL`, ending in `/billing`, without credentials, query or fragment). If the link is missing or cannot open, FieldOps shows an administrator contact instruction. Other roles see no billing data or management action.
 
 ## Device setup (required for ingest)
 - On first run (when online), register the device via `register_user_device_v1` and persist `device_id` in secure storage.

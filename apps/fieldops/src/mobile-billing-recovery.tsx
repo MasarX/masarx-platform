@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Linking, ScrollView } from "react-native";
+import { AppState, Linking, Platform, ScrollView } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { hasCapability, resolveCapabilitySet, type UiMe } from "@masarx/api";
 import { canWriteOperations, type EntitlementSummary } from "@masarx/api/mobile";
@@ -32,8 +32,22 @@ type Props = {
 /** Mounted only after the authenticated user, offline scope and V2 policy agree. */
 export function FieldOpsRecovery({ me, readSummary, onSignOut, configuredUrl, theme, strings, children }: Props) {
   const org = me.org?.id;
+  // A request started before backgrounding cannot authorize the next foreground session.
+  const [foreground, setForeground] = React.useState({ active: AppState.currentState === "active" || AppState.currentState == null, visit: 0 });
+  React.useEffect(() => {
+    const subscription = AppState.addEventListener("change", state => {
+      setForeground(previous => ({ active: state === "active", visit: previous.visit + 1 }));
+    });
+    const focus = () => setForeground(previous => ({ active: true, visit: previous.visit + 1 }));
+    if (Platform.OS === "web") window.addEventListener("focus", focus);
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "web") window.removeEventListener("focus", focus);
+    };
+  }, []);
   const query = useQuery({
-    queryKey: ["ui", "entitlement", me.user.id, org],
+    queryKey: ["ui", "entitlement", me.user.id, org, me.access_scope?.scope_type, me.access_scope?.scope_id, foreground.visit],
+    enabled: foreground.active,
     queryFn: async () => {
       if (!org) throw new Error("missing_organization");
       const summary = await readSummary(org);
@@ -48,7 +62,8 @@ export function FieldOpsRecovery({ me, readSummary, onSignOut, configuredUrl, th
   const signOut = useMutation({ mutationFn: onSignOut, retry: false, networkMode: "always" });
   const [opening, setOpening] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
-  const state = query.isSuccess && query.isFetchedAfterMount ? query.data : null;
+  const pending = !foreground.active || query.isPending || query.fetchStatus !== "idle";
+  const state = !pending && query.isSuccess && query.isFetchedAfterMount ? query.data : null;
   if (state === "healthy") return <>{children}</>;
 
   const copy = strings.billing;
@@ -78,9 +93,9 @@ export function FieldOpsRecovery({ me, readSummary, onSignOut, configuredUrl, th
   const notice = (
     <FxCol gap={MOBILE_V2_SPACING.xl} style={{ direction, backgroundColor: theme.surface, padding: MOBILE_V2_SPACING["4xl"] }}>
       <StatusText style={textStyle} politeness={query.isError ? "assertive" : "polite"}>
-        {query.isPending ? strings.session.bootstrapping : state ? copy[state] : copy.failed}
+        {pending ? strings.session.bootstrapping : state ? copy[state] : copy.failed}
       </StatusText>
-      {!query.isPending && (
+      {!pending && (
         <>
           {destination && (
             <FxButton theme={theme} disabled={opening} onPress={() => void openBilling()}>{copy.open}</FxButton>
@@ -93,14 +108,14 @@ export function FieldOpsRecovery({ me, readSummary, onSignOut, configuredUrl, th
               {copy.retry}
             </FxButton>
           )}
-          {blocked && (
-            <FxButton theme={theme} variant="ghost" disabled={signOut.isPending} onPress={() => signOut.mutate()}>
-              {strings.more.signOut}
-            </FxButton>
-          )}
-          {signOut.isError && <StatusText style={textStyle} politeness="assertive">{strings.confirm.signOutFailedMessage}</StatusText>}
         </>
       )}
+      {blocked && (
+        <FxButton theme={theme} variant="ghost" disabled={signOut.isPending} onPress={() => signOut.mutate()}>
+          {strings.more.signOut}
+        </FxButton>
+      )}
+      {signOut.isError && <StatusText style={textStyle} politeness="assertive">{strings.confirm.signOutFailedMessage}</StatusText>}
     </FxCol>
   );
   if (!blocked) return <>{notice}{children}</>;

@@ -1,4 +1,4 @@
-import type { BillingAccess } from "../billing/access";
+import type { BillingAccess } from "../billing/decision";
 import type { AppFrame } from "../../../shared/app-layout";
 import { SkipLink } from "@masarx/ui";
 import { resolvePortalAppName } from "./app-name";

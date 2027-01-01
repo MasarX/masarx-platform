@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { createUiServerClient } from "@masarx/api/server";
 import { isAccessRefusalUiError } from "../../../../packages/ui/src/utils";
-import { billingAccess, type BillingAccess } from "./access";
+import { billingAccess } from "./access";
+import type { BillingAccess } from "./decision";
 
 const label = z.object({ name_en: z.string().trim().min(1), name_ar: z.string().trim().nullish() });
 const count = z.number().nonnegative().nullable();
@@ -19,6 +20,7 @@ const overview = z.object({
 export type BillingView = {
   state: BillingAccess["state"];
   outcome: "denied" | "failed" | "ready";
+  scope?: string | null;
   plan?: string;
   usage?: { key: string; name: string; used: number | null; limit: number | null }[];
   manageUrl?: string | null;
@@ -35,7 +37,7 @@ function subscriptionUrl() {
 }
 
 export async function loadBilling(context: Parameters<typeof billingAccess>[0]): Promise<BillingView> {
-  const { state, canRead, canManage } = await billingAccess(context);
+  const { state, canRead, canManage, scope } = await billingAccess(context);
   if (!state) return { state, outcome: "failed" };
   if (!canRead) return { state, outcome: "denied" };
 
@@ -46,7 +48,7 @@ export async function loadBilling(context: Parameters<typeof billingAccess>[0]):
     if (result.organization_id !== context.me?.org?.id) return { state, outcome: "failed" };
     const name = (item: z.infer<typeof label>) => (context.isRtl && item.name_ar) || item.name_en;
     return {
-      state,
+      state, scope,
       outcome: "ready",
       plan: result.subscription ? name(result.subscription.plan) : undefined,
       usage: result.usage.filter(item => item.kind !== "feature").map(item => ({

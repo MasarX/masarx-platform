@@ -1,13 +1,45 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { canWriteOperations } from "@masarx/api";
+import { createBrowserClient } from "@masarx/auth/browser";
+import { canWriteOperations, createUiClient } from "@masarx/api";
 import { ActionButton, ActionLink, Card, Notice, PageHead, Screen, buttonClasses } from "../_kit";
 import { useFormat } from "../_kit/format";
-import type { BillingAccess } from "./access";
+import { decideBilling, unavailable, type BillingAccess } from "./decision";
 import type { BillingView } from "./overview";
+
+export const BillingContext = createContext<BillingAccess | null>(null);
+
+export function useBillingAccess(initial: BillingAccess, scope: string, user: string | null, org: string | null) {
+  const path = usePathname();
+  const search = useSearchParams()?.toString();
+  const [session, setSession] = useState({ valid: true });
+  // A return to a previous route must not reuse that visit's healthy decision.
+  const visit = useMemo(() => ({ initial, path, search, scope, session }), [initial, path, search, scope, session]);
+  const [result, setResult] = useState({ visit, access: initial });
+  useEffect(() => {
+    const { data } = createBrowserClient().auth.onAuthStateChange((_event, session) => {
+      const valid = Boolean(user && session?.user.id === user);
+      setSession(previous => previous.valid === valid ? previous : { valid });
+    });
+    return () => data.subscription.unsubscribe();
+  }, [user]);
+  useEffect(() => {
+    if (!org || !visit.session.valid || result.visit === visit) return;
+    const ui = createUiClient();
+    let current = true;
+    void Promise.all([ui.me(), ui.entitlementSummary(org)])
+      .then(([me, summary]) => decideBilling(me, summary))
+      .catch(() => unavailable)
+      .then(access => { if (current) setResult({ visit, access }); });
+    return () => { current = false; };
+  }, [org, result.visit, visit]);
+  if (!org || !session.valid) return unavailable;
+  if (result.visit !== visit) return null;
+  return result.access?.scope === scope ? result.access : unavailable;
+}
 
 function Retry() {
   const t = useTranslations("portal.billing");
@@ -30,12 +62,16 @@ export function PortalRecovery({ access, children }: { access: BillingAccess; ch
       >
         {t(access.state ?? "failed")} {!access.canManage && t("contact")}
       </Notice>
-      {blocked ? <div inert>{children}</div> : children}
+      {!blocked && children}
     </>
   );
 }
 
-export function BillingScreen({ view }: { view: BillingView }) {
+export function BillingScreen({ view: page }: { view: BillingView }) {
+  const access = useContext(BillingContext);
+  const view: BillingView = page.outcome === "ready" && (!access?.canRead || access.scope !== page.scope)
+    ? { state: null, outcome: "failed" }
+    : { ...page, state: access?.state ?? page.state, manageUrl: access?.canManage ? page.manageUrl : undefined };
   const t = useTranslations("portal.billing");
   const titles = useTranslations("portal.frame.titles");
   const { number } = useFormat();

@@ -23,7 +23,7 @@ export function renderWithIntl(
 ) {
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
     <NextIntlClientProvider locale={locale} messages={messages}>
-      <QueryProvider>
+      <QueryProvider userId={null} organizationId={null}>
         <ToastHost>{children}</ToastHost>
       </QueryProvider>
     </NextIntlClientProvider>
