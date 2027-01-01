@@ -971,6 +971,22 @@ test('migration refuses incorrect targets, partial runs and rollback without a k
   expect(image('migrate.mjs')).toContain('pg_try_advisory_lock');
 });
 
+test.each(['bootstrap', 'advance', 'same'])('binds the enrolled proof on %s releases', async plan => {
+  const { provisionProof } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const { sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
+  const slotId = randomUUID();
+  const { organizationId, clientId } = sweepFixtureKeys(slotId);
+  const db = { query: jest.fn().mockResolvedValue({ rows: [{ slot_id: slotId }] }) };
+  await provisionProof(db, slotId, plan, imageDir);
+  expect(db.query.mock.calls).toEqual([
+    ...(plan === 'bootstrap' ? [[image('proof-bootstrap.sql')]] : []),
+    [image('proof.sql')],
+    [expect.stringContaining('WHERE slot_id = $1 RETURNING slot_id'), [slotId, organizationId, clientId]],
+  ]);
+  db.query.mockResolvedValue({ rows: [] });
+  await expect(provisionProof(db, slotId, plan, imageDir)).rejects.toThrow('one database identity row');
+});
+
 test('Edge bundle promotion verifies the checksum and retains an existing release', async () => {
   const { installBundle } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
   const root = directory();
