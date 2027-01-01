@@ -67,7 +67,7 @@ DECLARE
   old_run_step uuid := gen_random_uuid();
   args jsonb := jsonb_build_object('organization_id', acme, 'reason', 'Case 17', 'minutes', 15);
   request_id uuid;
-  checkpoint_sql text := format('UPDATE public.organization_lifecycle SET erase_after = erase_after WHERE organization_id = %L', other);
+  checkpoint_sql text := format('UPDATE public.organization_lifecycle SET erase_after = gen_random_uuid(), erase_step = erase_step + 1 WHERE organization_id = %L', other);
   session jsonb;
   scope jsonb;
   session_id uuid;
@@ -458,6 +458,17 @@ BEGIN
   ALTER FUNCTION public.retention_is_held_v1(text,uuid,uuid,timestamptz) RENAME TO held_fixture_v1;
   RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_preflight_unavailable', 'a missing retention helper prevents scrubbing');
   ALTER FUNCTION public.held_fixture_v1(text,uuid,uuid,timestamptz) RENAME TO retention_is_held_v1;
+  ALTER FUNCTION public.tenant_assert_erasure_unheld_v1(uuid) RENAME TO preflight_fixture_v1;
+  RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_preflight_unavailable', 'a missing preflight alone blocks the checkpoint');
+  ALTER TABLE public.retention_legal_holds RENAME TO holds_fixture;
+  RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_preflight_unavailable', 'missing preflight and holds table block the checkpoint');
+  RETURN NEXT ok(EXISTS (SELECT FROM public.organization_lifecycle l JOIN public.tenant_support_access_requests r USING (organization_id)
+    JOIN public.decision_log d ON d.organization_id = l.organization_id AND d.resource_id = r.id
+    WHERE l.organization_id = other AND r.id = request_id AND r.ticket_reference = 'T-99' AND r.reason = 'Private'
+      AND d.decision_inputs = '{"ticket_reference":"T-99"}' AND d.decision_reason = 'Private' AND NOT l.support_scrubbed
+      AND l.erase_step = 9999 AND l.erase_after = '00000000-0000-0000-0000-000000000000'), 'evidence, marker and cursor stay intact');
+  ALTER TABLE public.holds_fixture RENAME TO retention_legal_holds;
+  ALTER FUNCTION public.preflight_fixture_v1(uuid) RENAME TO tenant_assert_erasure_unheld_v1;
   INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason, released_at)
   VALUES ('public.tenant_support_access_requests', request_id, other, 'Synthetic', statement_timestamp() + interval '1 day');
   RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_legal_hold', 'the support trigger independently checks the hold');
