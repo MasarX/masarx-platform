@@ -318,6 +318,11 @@
       "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
       "sha256": "60ba2d18f465eb0829aab00521759c729b4d5bf862a6b0127ce1fc5d47412053",
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
+    },
+    {
+      "file": "supabase/migrations/20261231193008_tenant_storage_deletion_queue_v1.sql",
+      "sha256": "e8c1d8b1adac98528882da9619abd0dd11bbb12484304f90ef1b66d40700b11f",
+      "reason": "Two storage.objects triggers only. Protect reserved tenant paths on writes and validate the authorized lease and legal holds inside Storage's delete transaction before any bytes are removed. No direct deletes, managed grants, ownership or role changes."
     }
   ]
 }

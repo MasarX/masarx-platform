@@ -1,0 +1,334 @@
+BEGIN;
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
+SELECT no_plan();
+
+SELECT ok(NOT EXISTS (
+  SELECT FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor','service_role']) caller
+  CROSS JOIN unnest(ARRAY['tenant_storage_deletion_ledger_v1','tenant_storage_requests_v1']) relation
+  WHERE has_table_privilege(caller, relation, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+), 'no direct queue access even for workers');
+SELECT ok(NOT EXISTS (
+  SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor']) caller
+  WHERE n.nspname IN ('public','api') AND (p.proname LIKE 'tenant_storage_%' OR p.proname = 'storage_path_tenant_v1')
+    AND has_function_privilege(caller,p.oid,'EXECUTE')
+), 'no client can invoke an internal helper or worker API');
+SELECT is((SELECT array_agg(p.oid::regprocedure::text ORDER BY p.proname) FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace
+           AND p.proname LIKE 'tenant_storage_%' AND has_function_privilege('service_role',p.oid,'EXECUTE')),
+          ARRAY['api.tenant_storage_authorize_deletion_v1(uuid,uuid)','api.tenant_storage_claim_deletions_v1(integer)',
+                'api.tenant_storage_record_deletion_v1(uuid,uuid,boolean,text)'],'exact service worker entry points in api');
+SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_guard_delete_v1()','EXECUTE'),'guard is trigger-only');
+SELECT throws_ok('SELECT api.tenant_storage_claim_deletions_v1(501)',
+  '22023','invalid_storage_limit','oversize claim rejected');
+SELECT throws_ok('SELECT public.tenant_storage_orphan_scan_v1(gen_random_uuid(),NULL)',
+  '22023','invalid_storage_scan','unbounded scan rejected');
+
+-- The stack can replay before OPS-01 lands. Emulate the dependency only
+-- inside this rollback, and use its actual implementation whenever present.
+DO $fixture$
+BEGIN
+  IF to_regclass('public.retention_legal_holds') IS NULL THEN
+    IF public.tenant_storage_clear_v1(gen_random_uuid()) IS DISTINCT FROM FALSE THEN
+      RAISE EXCEPTION 'erasure allowed without retention evidence';
+    END IF;
+    CREATE TABLE public.retention_legal_holds (
+      relation_name TEXT, record_id UUID, organization_id UUID, reason TEXT, released_at TIMESTAMPTZ,
+      starts_at TIMESTAMPTZ DEFAULT now(), ends_at TIMESTAMPTZ
+    );
+    CREATE FUNCTION public.retention_is_held_v1(TEXT,UUID,UUID,TIMESTAMPTZ)
+    RETURNS BOOLEAN LANGUAGE sql AS $fn$
+      SELECT EXISTS (SELECT FROM public.retention_legal_holds WHERE relation_name = $1 AND record_id = $2
+        AND (organization_id IS NULL OR organization_id = $3)
+        AND (released_at IS NULL OR released_at > $4 OR released_at > statement_timestamp()));
+    $fn$;
+  END IF;
+  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN
+    IF public.tenant_storage_clear_v1(gen_random_uuid()) IS DISTINCT FROM FALSE THEN
+      RAISE EXCEPTION 'erasure allowed without the relational preflight';
+    END IF;
+    -- Model only the organization-record case until the relational PR lands.
+    CREATE FUNCTION public.tenant_assert_erasure_unheld_v1(UUID)
+    RETURNS VOID LANGUAGE plpgsql AS $guard$
+    BEGIN
+      IF EXISTS (SELECT FROM public.retention_legal_holds h
+        WHERE h.relation_name = 'public.organizations' AND h.record_id = $1
+          AND public.retention_is_held_v1(h.relation_name,h.record_id,h.organization_id,clock_timestamp())) THEN
+        RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
+      END IF;
+    END;
+    $guard$;
+  END IF;
+END;
+$fixture$;
+
+-- Exercise the exact Storage trigger on synthetic rows, without changing
+-- Storage metadata or disabling Storage's own direct-delete protection.
+SELECT ok(EXISTS (SELECT FROM pg_trigger WHERE tgrelid = 'storage.objects'::regclass
+  AND tgfoid = 'public.tenant_storage_guard_delete_v1()'::regprocedure AND tgenabled = 'O'
+  AND tgtype = 11), 'Storage invokes the guard before each row deletion');
+CREATE TEMP TABLE deletion_probe(id UUID, bucket_id TEXT, name TEXT);
+CREATE TRIGGER deletion_guard BEFORE DELETE ON deletion_probe
+  FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1();
+
+CREATE FUNCTION pg_temp.queue_test() RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
+DECLARE
+  a UUID := gen_random_uuid(); b UUID := gen_random_uuid(); c UUID := gen_random_uuid();
+  bucket TEXT := 'queue-' || gen_random_uuid();
+  first_key TEXT := a || '/first'; second_key TEXT := a || '/second';
+  legacy TEXT := 'logos/' || gen_random_uuid() || '.png';
+  oversized TEXT := c || '/' || repeat('a',3207);
+  obj UUID := gen_random_uuid(); src UUID := gen_random_uuid();
+  other UUID := gen_random_uuid(); doc UUID := gen_random_uuid(); ticket UUID := gen_random_uuid();
+  old_lease RECORD; next_lease RECORD; dead_lease RECORD; stale UUID;
+  ack_id UUID; ack_token UUID := gen_random_uuid();
+  target TEXT := 'DELETE FROM pg_temp.deletion_probe';
+  v_relation TEXT;
+BEGIN
+  PERFORM set_config('app.organization_onboarding_source','provision_demo_accounts_v1',TRUE);
+  INSERT INTO organizations(id,name,slug) VALUES
+    (a,'Queue A','queue-' || a),(b,'Queue B','queue-' || b),(c,'Queue C','queue-' || c),
+    (other,'Queue D','queue-' || other);
+  PERFORM set_config('app.organization_onboarding_source','',TRUE);
+  INSERT INTO storage.buckets(id,name,public) VALUES (bucket,bucket,FALSE);
+  INSERT INTO storage.objects(id,bucket_id,name) VALUES (obj,bucket,first_key),(gen_random_uuid(),bucket,second_key);
+  RETURN NEXT throws_ok(format('SELECT tenant_storage_enqueue_v1(%L)',a),
+    '22023','tenant_not_closed','an active tenant cannot request deletion');
+  INSERT INTO organization_lifecycle(organization_id,status) VALUES (a,'closed'),(b,'closed'),(c,'closed'),(other,'closed');
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(b),'empty tenant without a request is not ready');
+  RETURN NEXT is(tenant_storage_orphan_scan_v1(a,1),1,'orphan scan is bounded');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id = a)
+    AND NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),'scan alone cannot initiate a delete');
+  INSERT INTO storage.objects(bucket_id,name) VALUES (bucket,a || '/initial');
+  RETURN NEXT lives_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
+    a || '/third',bucket,a || '/initial'),'ordinary moves before erasure remain possible');
+  INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason)
+    VALUES ('public.artifacts',src,a,'synthetic source hold');
+  RETURN NEXT is(tenant_storage_enqueue_v1(a,1),0,'a hold prevents enqueue');
+  UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = src;
+  -- A platform-scoped hold targets the tenant by record ID, outside the
+  -- tenant-only Storage filter. Only the relational guard can resolve it.
+  INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,released_at)
+    VALUES ('public.organizations',a,'00000000-0000-0000-0000-000000000000','platform hold',
+            clock_timestamp() + interval '1 day');
+  RETURN NEXT is(tenant_storage_enqueue_v1(a,1),0,'future release outside Storage blocks enqueue');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_deletion_ledger_v1 WHERE organization_id = a),
+    'a failed preflight cannot create deletion work');
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
+    b || '/held',bucket,second_key),'42501','storage_path_reserved_for_erasure','a held request protects unqueued sources');
+  UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = a;
+  RETURN NEXT is(tenant_storage_enqueue_v1(a,1),1,'effective release allows a bounded page');
+  RETURN NEXT is((SELECT scan_complete FROM tenant_storage_requests_v1 WHERE organization_id = a),
+    FALSE,'unfinished scan recorded durably');
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'partial page blocks completion after release');
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
+    b || '/escaped',bucket,a || '/third'),'42501','storage_path_reserved_for_erasure','unscanned source cannot move');
+  RETURN NEXT is(tenant_storage_orphan_scan_v1(a,1),1,'remaining orphan classified without enqueueing more');
+  UPDATE retention_legal_holds SET released_at = clock_timestamp() + interval '1 day' WHERE record_id = a;
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
+    b || '/held',bucket,second_key),'42501','storage_path_reserved_for_erasure','a later hold cannot free a reserved source');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),
+    'relational hold blocks claim without consuming an attempt');
+  UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = a;
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'missing ledger entries block readiness');
+
+  SELECT * INTO STRICT old_lease FROM api.tenant_storage_claim_deletions_v1(1);
+  RETURN NEXT is(old_lease.object_name,first_key,'claims the requested tenant and page only');
+  RETURN NEXT is(old_lease.attempts,1,'the held interval consumed no attempt');
+  UPDATE retention_legal_holds SET released_at = clock_timestamp() + interval '1 day' WHERE record_id = a;
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(old_lease.id,old_lease.lease_token),
+    'a new relational hold after claim stops authorization');
+  UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = a;
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),'active lease cannot be reclaimed');
+  RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(old_lease.id,old_lease.lease_token,FALSE),
+    'cannot report an outcome before authorization');
+  INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason)
+    VALUES ('storage.objects',obj,NULL,'synthetic unscoped object hold');
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(old_lease.id,old_lease.lease_token),
+    'a hold added after claim blocks authorization');
+  UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = obj;
+  INSERT INTO deletion_probe VALUES (obj,bucket,first_key);
+  PERFORM set_config('request.method','DELETE',TRUE);
+  PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
+  PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',old_lease.lease_token)::text,TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','claim alone cannot pass Storage');
+  RETURN NEXT ok(api.tenant_storage_authorize_deletion_v1(old_lease.id,old_lease.lease_token),'live lease authorized once');
+  PERFORM set_config('request.headers','{}',TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a stripped header fails closed');
+  UPDATE deletion_probe SET name = second_key;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','unqueued tenant paths require a permit too');
+  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id) VALUES (bucket,legacy,a);
+  UPDATE deletion_probe SET name = legacy;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','quarantine alone protects a legacy name');
+  UPDATE deletion_probe SET id = gen_random_uuid(), name = b || '/ordinary';
+  RETURN NEXT lives_ok(target,'another tenant can delete an unrelated object without a lease header');
+  RETURN NEXT is((SELECT count(*) FROM deletion_probe),0::bigint,'unrelated delete actually removed the synthetic row');
+  INSERT INTO deletion_probe VALUES (obj,bucket,first_key);
+  PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',old_lease.lease_token)::text,TRUE);
+  PERFORM set_config('request.method','POST',TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a permit is valid only on DELETE');
+  PERFORM set_config('request.method','DELETE',TRUE);
+  PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a client cannot spend a service permit');
+  PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
+  UPDATE deletion_probe SET id = gen_random_uuid();
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a permit is bound to the object identity');
+  UPDATE deletion_probe SET id = obj;
+
+  FOREACH v_relation IN ARRAY ARRAY['public.artifacts','public.artifacts_202612','storage.objects'] LOOP
+    INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,released_at)
+      VALUES (v_relation,CASE WHEN v_relation = 'storage.objects' THEN obj ELSE src END,a,
+              'scheduled release',clock_timestamp() + interval '1 day');
+    RETURN NEXT ok(NOT tenant_storage_clear_v1(a),v_relation || ' remains held until release takes effect');
+    RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid',
+      v_relation || ' hold arriving between authorization and Storage prevents deletion');
+    UPDATE retention_legal_holds SET released_at = statement_timestamp()
+     WHERE relation_name = v_relation AND organization_id = a AND released_at > statement_timestamp();
+    RETURN NEXT ok(tenant_storage_clear_v1(a),v_relation || ' can proceed after effective release');
+  END LOOP;
+  UPDATE retention_legal_holds SET released_at = clock_timestamp() + interval '1 day' WHERE record_id = a;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','late relational hold stops Storage itself');
+  UPDATE retention_legal_holds SET released_at = statement_timestamp() WHERE record_id = a;
+  UPDATE organization_lifecycle SET status = 'active' WHERE organization_id = a;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','reopening revokes an issued permit');
+  UPDATE organization_lifecycle SET status = 'closed' WHERE organization_id = a;
+  RETURN NEXT lives_ok(target,'a live matching permit reaches the Storage transaction after release');
+  RETURN NEXT is((SELECT count(*) FROM deletion_probe),0::bigint,'guard allowed the exact synthetic row');
+  RETURN NEXT ok(EXISTS (SELECT FROM pg_locks WHERE pid = pg_backend_pid() AND granted
+    AND relation = 'public.retention_legal_holds'::regclass AND mode = 'ShareLock'),
+    'hold writers cannot enter until the Storage transaction finishes');
+  INSERT INTO deletion_probe VALUES (obj,bucket,first_key);
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(old_lease.id,old_lease.lease_token),'no permit replay');
+  RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(old_lease.id,old_lease.lease_token,TRUE),
+    'worker success cannot hide an existing object');
+  RETURN NEXT throws_ok(format('SELECT register_storage_object_ownership_v1(%L,%L,%L,%L,%L)',
+    bucket,first_key,a,'artifacts',src),'42501','storage_path_reserved_for_erasure','re-registration blocked');
+  RETURN NEXT throws_ok(format('UPDATE storage.objects SET metadata=%L WHERE id=%L','{}',obj),
+    '42501','storage_path_reserved_for_erasure','an authorized name cannot be overwritten');
+  UPDATE tenant_storage_deletion_ledger_v1 SET lease_until = '-infinity', next_attempt_at = '-infinity'
+    WHERE id = old_lease.id;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','expired permit cannot reach Storage');
+  RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(old_lease.id,old_lease.lease_token,FALSE),
+    'expired acknowledgment rejected before reclaim');
+  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1(1);
+  RETURN NEXT ok(next_lease.id = old_lease.id AND next_lease.attempts = 2
+    AND next_lease.lease_token <> old_lease.lease_token,'reclaim rotates the lease and counts the abandoned attempt');
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(old_lease.id,old_lease.lease_token),
+    'old worker cannot borrow a new lease');
+  RETURN NEXT ok(api.tenant_storage_authorize_deletion_v1(next_lease.id,next_lease.lease_token),
+    'new worker must authorize independently');
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','delayed old DELETE cannot spend a fresh lease');
+  PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',next_lease.lease_token)::text,TRUE);
+  RETURN NEXT lives_ok(target,'the fresh permit authorizes its own Storage request');
+  RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(old_lease.id,old_lease.lease_token,FALSE),
+    'late outcome cannot acknowledge the new permit');
+  RETURN NEXT ok(api.tenant_storage_record_deletion_v1(next_lease.id,next_lease.lease_token,FALSE,'untrusted detail'),
+    'failure recorded');
+  RETURN NEXT ok((SELECT status = 'failed' AND last_error = 'storage_delete_failed' AND next_attempt_at > clock_timestamp()
+      FROM tenant_storage_deletion_ledger_v1 WHERE id = next_lease.id)
+    AND NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),'retry is delayed and raw errors excluded');
+
+  UPDATE tenant_storage_deletion_ledger_v1 SET attempts = 7,next_attempt_at = '-infinity' WHERE id = next_lease.id;
+  SELECT * INTO STRICT dead_lease FROM api.tenant_storage_claim_deletions_v1();
+  RETURN NEXT ok(api.tenant_storage_authorize_deletion_v1(dead_lease.id,dead_lease.lease_token),'last permitted attempt');
+  PERFORM api.tenant_storage_record_deletion_v1(dead_lease.id,dead_lease.lease_token,FALSE,'timeout');
+  RETURN NEXT is((SELECT status FROM tenant_storage_deletion_ledger_v1 WHERE id = dead_lease.id),'dead',
+    'eighth failure dead-letters');
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(dead_lease.id,dead_lease.lease_token)
+    AND NOT api.tenant_storage_record_deletion_v1(dead_lease.id,dead_lease.lease_token,TRUE),'dead leases are inert');
+  RETURN NEXT is(tenant_storage_enqueue_v1(a),2,'repeated enqueue does not reset a dead letter');
+  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1(1);
+  RETURN NEXT ok(api.tenant_storage_authorize_deletion_v1(next_lease.id,next_lease.lease_token),
+    'eligible lease issued before new evidence');
+  INSERT INTO deletion_probe SELECT id,bucket_id,name FROM storage.objects
+    WHERE bucket_id = bucket AND name = next_lease.object_name;
+  PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',next_lease.lease_token)::text,TRUE);
+  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id)
+    VALUES (bucket,next_lease.object_name,c);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid',
+    'ambiguity revokes an already issued permit inside Storage');
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(next_lease.id,next_lease.lease_token),
+    'ambiguity attributed to a different tenant after claim blocks deletion');
+  RETURN NEXT is((SELECT status FROM tenant_storage_deletion_ledger_v1 WHERE id = next_lease.id),'dead',
+    'new ambiguity revokes the lease durably');
+  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1(1);
+  UPDATE tenant_storage_deletion_ledger_v1 SET object_id = gen_random_uuid() WHERE id = next_lease.id;
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(next_lease.id,next_lease.lease_token),
+    'object identity must match even when the path is unchanged');
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'unresolved work keeps the tenant closed');
+
+  -- Simulate an old, incorrectly single-owner shared asset. Even stale queue
+  -- entries cannot authorize it. Keep real Storage metadata intact throughout.
+  INSERT INTO storage.buckets(id,name,public) VALUES ('label-render-assets','label-render-assets',FALSE) ON CONFLICT DO NOTHING;
+  INSERT INTO storage.objects(bucket_id,name) VALUES ('label-render-assets',legacy);
+  INSERT INTO storage_object_ownership_v1(bucket_id,object_name,organization_id)
+    VALUES ('label-render-assets',legacy,c);
+  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id)
+    VALUES ('bad/bucket',c || '/bad',c),(bucket,oversized,c);
+  RETURN NEXT ok(tenant_storage_ambiguous_v1(bucket,oversized,c)
+    AND NOT tenant_storage_path_safe_v1(c,bucket,oversized)
+    AND NOT tenant_storage_path_safe_v1(c,'bad/bucket',c || '/bad'),
+    'oversized evidence is found by exact name and rejected before ledger insertion');
+  INSERT INTO artifacts(id,organization_id,storage_bucket,storage_key) VALUES (doc,c,bucket,c || '/support');
+  INSERT INTO support_cases(id,organization_id,subject) VALUES (ticket,other,'Legacy cross-tenant fixture');
+  ALTER TABLE support_messages DISABLE TRIGGER trg_support_messages_storage_v1;
+  INSERT INTO support_messages(support_case_id,organization_id,direction,channel,artifact_id)
+    VALUES (ticket,other,'outbound','in_app',doc);
+  ALTER TABLE support_messages ENABLE TRIGGER trg_support_messages_storage_v1;
+  PERFORM tenant_storage_enqueue_v1(other);
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(other),'foreign links block the referencing tenant too');
+  RETURN NEXT ok(NOT tenant_storage_exclusive_v1(c,bucket,c || '/support'),
+    'an indirect foreign reference invalidates a canonical claim');
+  RETURN NEXT is(tenant_storage_enqueue_v1(c),0,
+    'unscoped legacy, malformed, oversized and indirectly shared claims never enter the queue');
+  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id)
+    SELECT c,bucket_id,name,id FROM storage.objects WHERE bucket_id = 'label-render-assets' AND name = legacy
+    RETURNING id INTO stale;
+  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1();
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(stale,next_lease.lease_token),
+    'a stale sole claim does not authorize a shared legacy logo');
+  RETURN NEXT is((SELECT status FROM tenant_storage_deletion_ledger_v1 WHERE id = stale),'dead',
+    'unsafe stale claims cannot repeatedly consume the claim window');
+  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,status,
+      attempts,lease_token,lease_until,next_attempt_at)
+    VALUES (c,bucket,c || '/support','processing',8,gen_random_uuid(),'-infinity','-infinity')
+    RETURNING id INTO stale;
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1()),
+    'an eighth lost lease cannot be handed out a ninth time');
+  RETURN NEXT ok((SELECT status = 'dead' AND last_error = 'lease_expired' AND lease_token IS NULL
+    FROM tenant_storage_deletion_ledger_v1 WHERE id = stale),'final worker loss leaves a durable dead letter');
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(c),'unsafe evidence blocks readiness');
+
+  -- The Storage API runs outside SQL. Seed its post-remove boundary directly.
+  PERFORM register_storage_object_ownership_v1(bucket,b || '/gone',b,'artifacts',src);
+  PERFORM register_storage_object_ownership_v1(bucket,b || '/crash',b,'artifacts',src);
+  RETURN NEXT is(tenant_storage_enqueue_v1(b),2,'missing metadata recorded without deletion');
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(b) AND (SELECT count(*) FROM tenant_storage_deletion_ledger_v1
+    WHERE organization_id=b AND status='dead' AND last_error='unverified_absence') = 2,
+    'initially missing objects require independent reconciliation');
+  UPDATE tenant_storage_deletion_ledger_v1 SET status = 'processing', attempts = 1,
+    lease_token = ack_token, lease_until = clock_timestamp() + interval '1 minute',deleted_at = NULL,
+    delete_authorized_at = clock_timestamp(), object_id = gen_random_uuid()
+    WHERE object_name = b || '/gone' RETURNING id INTO ack_id;
+  RETURN NEXT ok(api.tenant_storage_record_deletion_v1(ack_id,ack_token,TRUE),'authorized absent object acknowledged');
+  RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(ack_id,ack_token,TRUE),'token consumed exactly once');
+  UPDATE tenant_storage_deletion_ledger_v1 SET status = 'processing', attempts = 1,lease_token = gen_random_uuid(),
+    lease_until = '-infinity',next_attempt_at = '-infinity',deleted_at = NULL,object_id = gen_random_uuid()
+    WHERE object_name = b || '/crash';
+  SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1();
+  RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(next_lease.id,next_lease.lease_token),
+    'no repeated delete after an API success followed by worker loss');
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(b) AND (SELECT last_error = 'unverified_absence'
+    FROM tenant_storage_deletion_ledger_v1 WHERE id=next_lease.id),'lost API response cannot prove absence');
+  UPDATE tenant_storage_deletion_ledger_v1 SET status='processing',lease_token=ack_token,
+    lease_until='infinity',delete_authorized_at=clock_timestamp() WHERE id=next_lease.id;
+  RETURN NEXT ok(api.tenant_storage_record_deletion_v1(next_lease.id,ack_token,TRUE),'confirmed Storage receipt accepted');
+  RETURN NEXT ok(tenant_storage_ready_v1(b),'every object confirmed absent and every lease resolved');
+  RETURN NEXT throws_ok(format('INSERT INTO storage.objects(bucket_id,name) VALUES (%L,%L)',bucket,b || '/gone'),
+    '42501','storage_path_reserved_for_erasure','terminal paths stay reserved against delayed API requests');
+  UPDATE organization_lifecycle SET changed_at = changed_at + interval '1 day' WHERE organization_id = b;
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(b),'a later closure cannot inherit the previous request');
+END;
+$test$;
+SELECT * FROM pg_temp.queue_test();
+SELECT * FROM finish();
+ROLLBACK;
