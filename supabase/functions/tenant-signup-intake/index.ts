@@ -347,10 +347,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
             : {}) as JsonRecord;
           logStructured("error", "tenant_signup_auto_approve_failed", {
             ...requestLogContext,
-            request_id: requestId,
-            correlation_id: correlationId,
-            trace_id: trace.trace_id,
-            span_id: trace.span_id,
             code: readSafeErrorCode(errorObj.code) || "auto_approve_failed",
           });
         } else {
@@ -358,10 +354,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
           if (inviteErrorCode) {
             logStructured("error", "tenant_signup_auto_approve_invite_failed", {
               ...requestLogContext,
-              request_id: requestId,
-              correlation_id: correlationId,
-              trace_id: trace.trace_id,
-              span_id: trace.span_id,
               code: inviteErrorCode,
             });
           }
@@ -369,10 +361,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       } catch (error) {
         logStructured("error", "tenant_signup_auto_approve_failed", {
           ...requestLogContext,
-          request_id: requestId,
-          correlation_id: correlationId,
-          trace_id: trace.trace_id,
-          span_id: trace.span_id,
           code: extractAutoApproveErrorCode(error),
         });
       }

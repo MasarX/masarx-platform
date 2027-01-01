@@ -704,10 +704,8 @@ const processBatch = async (batch: number, concurrency: number, logContext: Edge
 };
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
-  const correlationId = typeof resolveCorrelationId === "function" ? resolveCorrelationId(req) : "";
-  const trace = typeof resolveTraceContext === "function"
-    ? resolveTraceContext(req, correlationId)
-    : { trace_id: null, span_id: null };
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
   const requestLogContext: EdgeLogContext = {
     request_id: correlationId,
     correlation_id: correlationId,
