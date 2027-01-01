@@ -1,7 +1,17 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1';
-SELECT plan(37);
+SELECT plan(41);
+
+SELECT ok(bool_and(NOT has_function_privilege(caller,
+  'public.lease_label_jobs(uuid,integer,integer)', 'EXECUTE')),
+  'Application roles cannot bypass the API and claim batches directly')
+FROM unnest(ARRAY['anon','authenticated']) caller;
+
+SELECT ok(bool_and(has_function_privilege(caller,
+  'public.lease_label_jobs(uuid,integer,integer)', 'EXECUTE')),
+  'Service and renderer roles retain batch execution')
+FROM unnest(ARRAY['service_role','label_renderer_role','edge_label_renderer_role']) caller;
 
 SELECT ok(bool_and(NOT has_function_privilege(caller,
   'public.claim_label_jobs_with_budget_v1(uuid,integer,integer,uuid[],boolean,boolean,boolean)', 'EXECUTE')),
@@ -23,6 +33,7 @@ DECLARE
   collision uuid := gen_random_uuid();
   terminal_collision uuid := gen_random_uuid();
   first_healthy uuid := gen_random_uuid();
+  fresh_lease jsonb;
   leased uuid[];
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
@@ -118,6 +129,15 @@ BEGIN
 
   UPDATE public.label_jobs SET lease_expires_at = now() - interval '1 minute'
   WHERE organization_id = busy AND id = a[1];
+  SELECT to_jsonb(j) INTO STRICT fresh_lease FROM public.label_jobs j
+  WHERE j.id = first_healthy AND j.organization_id = busy AND j.status = 'in_progress'
+    AND j.lease_expires_at > now();
+  RETURN NEXT is((SELECT count(*) FROM api.lease_and_compose_label_payloads_compact(
+    ARRAY[first_healthy, a[5]], 120, 2, busy)), 0::bigint,
+    'A fresh lease held by a different request cannot be adopted to complete a bundle');
+  RETURN NEXT is((SELECT to_jsonb(j) FROM public.label_jobs j
+    WHERE j.id = first_healthy AND j.organization_id = busy), fresh_lease,
+    'The existing lease is unchanged after a refused bundle');
   RETURN NEXT is((SELECT count(*) FROM api.lease_and_compose_label_payloads_compact(
     ARRAY[a[5], a[6]], 120, 2, busy)), 0::bigint,
     'One free slot cannot admit part of a two-job direct print request');
@@ -158,10 +178,12 @@ BEGIN
   WHERE organization_id = busy AND status = 'in_progress';
   UPDATE public.system_work_charges SET charged_at = now() - interval '61 seconds'
   WHERE organization_id = busy AND queue_key = 'labels';
+  SET LOCAL ROLE edge_label_renderer_role;
   SELECT array_agg(job_id ORDER BY ord) INTO leased
   FROM api.lease_and_compose_label_payloads_compact(ARRAY[a[6], a[5]], 120, 2, busy)
     WITH ORDINALITY AS results(job_id, composed, compose_ms, ord)
   WHERE composed #>> '{payload,target,id}' = route_id::text;
+  RESET ROLE;
   RETURN NEXT is(leased, ARRAY[a[6], a[5]], 'Successful composition returns both payloads in caller order');
   RETURN NEXT is((SELECT units FROM public.system_work_charges WHERE organization_id = busy AND latest),
     2, 'One debit covers both composed jobs');

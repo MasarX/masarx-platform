@@ -537,7 +537,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.label_designer_update_draft(uuid,text,text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.label_designer_validate_label_design_draft(uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.label_designer_whoami()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.lease_label_jobs(uuid,integer,integer)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.list_lookup_values_catalog_json_v1(boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.list_lookup_values_catalog_v1(boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.list_lookup_values_v1(text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
