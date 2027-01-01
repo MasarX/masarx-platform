@@ -7,6 +7,9 @@ SELECT no_plan();
 SELECT ok(NOT has_schema_privilege(caller, 'role_directory_private', 'USAGE'),
           caller || ' cannot name the internal eligibility check')
   FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor']) caller;
+SELECT ok(NOT has_function_privilege(caller, 'role_directory_private.pre_enrollment_home_v1(boolean)', 'EXECUTE'),
+          caller || ' cannot execute the private home lookup')
+  FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor']) caller;
 SELECT ok(has_table_privilege('authenticated', relation, 'SELECT')
           AND has_table_privilege('service_role', relation, 'SELECT')
           AND has_table_privilege('ui_rpc_executor', relation, 'SELECT')
@@ -29,6 +32,8 @@ CREATE FUNCTION pg_temp.check_directories() RETURNS SETOF text LANGUAGE plpgsql 
 DECLARE
   home uuid := gen_random_uuid(); away uuid := gen_random_uuid();
   manager uuid := gen_random_uuid(); auditor uuid := gen_random_uuid(); blocked uuid := gen_random_uuid();
+  old_manager uuid := gen_random_uuid(); old_approver uuid := gen_random_uuid(); viewer uuid := gen_random_uuid();
+  extra_role uuid := gen_random_uuid(); extra_grant uuid;
   target uuid := gen_random_uuid(); legacy uuid := gen_random_uuid(); peer uuid := gen_random_uuid();
   branch uuid := gen_random_uuid(); sibling uuid := gen_random_uuid();
   local_grant uuid := gen_random_uuid(); scoped_grant uuid := gen_random_uuid(); hidden_grant uuid := gen_random_uuid();
@@ -42,7 +47,8 @@ BEGIN
     VALUES (home, 'Directory', 'read-' || home), (away, 'Other', 'read-' || away);
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type)
     SELECT id, org, id || '@example.test', 'Directory fixture', 'ops_admin', 'active', 'tenant'
-      FROM (VALUES (manager,home),(auditor,home),(blocked,home),(target,home),(legacy,home),(peer,away)) f(id,org);
+      FROM (VALUES (manager,home),(auditor,home),(blocked,home),(target,home),(legacy,home),(peer,away),
+                   (old_manager,home),(old_approver,home),(viewer,home)) f(id,org);
   -- Neither reader can inspect another user's membership. A secondary
   -- membership does not change the tenant used for the directory.
   INSERT INTO public.organization_memberships(organization_id, user_id)
@@ -64,10 +70,14 @@ BEGIN
   policy := policy || jsonb_build_object(
     'roles', (policy->'roles') || '[
       {"key":"directory_users","capability_keys":["users.read","users.manage"]},
-      {"key":"directory_audit","capability_keys":["access_policy.read"]}
+      {"key":"directory_audit","capability_keys":["access_policy.read"]},
+      {"key":"directory_approver","capability_keys":["access_policy.read","access_policy.approve"]},
+      {"key":"directory_viewer","capability_keys":["users.read","access_policy.read"]}
     ]'::jsonb,
     'assignments', (policy->'assignments') || jsonb_build_object('user_id', jsonb_build_object(
-      manager, jsonb_build_array('directory_users'), auditor, jsonb_build_array('directory_audit'), blocked, '[]'::jsonb)));
+      manager, jsonb_build_array('directory_users'), auditor, jsonb_build_array('directory_audit'), blocked, '[]'::jsonb,
+      old_manager, jsonb_build_array('directory_users'), old_approver, jsonb_build_array('directory_approver'),
+      viewer, jsonb_build_array('directory_viewer'))));
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', home, policy, policy_version,
     'Rollback-only independent directory capability fixtures');
 
@@ -75,6 +85,7 @@ BEGIN
     SELECT home, k, k, k <> 'inactive'
       FROM unnest(ARRAY['base','dispatch','sibling','future','expired','inactive']) k;
   INSERT INTO public.rbac_roles(organization_id, key, name) VALUES (away, 'dispatch', 'Other dispatch');
+  INSERT INTO public.rbac_roles(id, organization_id, key, name) VALUES (extra_role, home, 'extra', 'Extra');
   INSERT INTO public.rbac_user_role_assignments
     (id, organization_id, user_id, role_id, scope_node_id, assigned_at, effective_from, effective_to, metadata)
     SELECT CASE r.key WHEN 'base' THEN local_grant WHEN 'dispatch' THEN scoped_grant
@@ -266,10 +277,84 @@ BEGIN
     'lapsed reader loses tenant and scoped role history');
   RESET ROLE;
   UPDATE public.organization_memberships SET is_active = true WHERE user_id IN (auditor,manager) AND organization_id = home;
+
+  -- Before enrollment the two unscoped write paths still work. Neither can
+  -- select a raw assignment, acquire hierarchy access or use the other path.
+  PERFORM pg_temp.act_as(old_manager);
+  SET LOCAL ROLE authenticated;
+  receipt := api.grant_user_role_v1(jsonb_build_object('target_user_id',target,'role_key','extra'));
+  extra_grant := (receipt->>'rbac_user_role_assignment_id')::uuid;
+  page := api.ui_list_resource_v1('user_directory', jsonb_build_object('id',target));
+  item := api.ui_get_resource_v1('user_directory',target);
+  RETURN NEXT ok(receipt->>'action' = 'granted' AND item = page#>'{items,0}'
+    AND item->'active_role_assignments' = jsonb_build_array(expected_local,
+      jsonb_build_object('id',extra_grant,'role_key','extra','scope_node_id',NULL)),
+    'pre-enrollment Users manager verifies a new unscoped assignment through list and get');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM public.rbac_user_role_assignments WHERE user_id = target)
+    AND api.ui_get_resource_v1('user_directory', peer) IS NULL,
+    'Users fallback grants no raw or foreign access');
+  RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('rbac_user_role_assignments')$q$,
+    '42501', NULL, 'pre-enrollment Users manager has no Access Control read');
+  page := api.ui_list_user_security_actions_v1(target, 10);
+  RETURN NEXT ok(page->>'total' = '2' AND page->'rows' @> jsonb_build_array(jsonb_build_object(
+    'id',receipt->'settings_resolution_id','resource_id',extra_grant)),
+    'pre-enrollment Users history contains only unscoped decisions');
+  receipt := api.revoke_user_role_v1(jsonb_build_object('target_user_id',target,'role_key','extra',
+    'assignment_id',extra_grant));
+  RETURN NEXT ok(receipt->>'action' = 'revoked' AND
+    api.ui_get_resource_v1('user_directory',target)->'active_role_assignments' = jsonb_build_array(expected_local),
+    'pre-enrollment Users revoke removes the exact ID');
+
+  PERFORM pg_temp.act_as(old_approver);
+  receipt := api.rbac_grant_role_v1(jsonb_build_object('user_id',target,'role_id',extra_role));
+  extra_grant := (receipt->>'rbac_user_role_assignment_id')::uuid;
+  item := api.ui_get_resource_v1('rbac_user_role_assignments',extra_grant);
+  page := api.ui_list_resource_v1('rbac_user_role_assignments',jsonb_build_object('user_id',target));
+  RETURN NEXT ok(receipt->>'action' = 'granted' AND page->>'total' = '3'
+    AND page->'items' @> jsonb_build_array(item) AND item @> jsonb_build_object(
+      'id',extra_grant,'role_id',extra_role,'organization_id',home,'user_id',target,'scope_node_id',NULL,
+      'effective_from',receipt->'effective_from','effective_to',NULL,'revoked_at',NULL,
+      'assigned_by_user_id',NULL,'user_email',NULL) AND NOT item ? 'metadata',
+    'pre-enrollment approver verifies the exact window with no actor, contact or metadata disclosure');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM public.rbac_user_role_assignments WHERE user_id = target)
+    AND api.ui_get_resource_v1('rbac_user_role_assignments',foreign_grant) IS NULL
+    AND api.ui_get_resource_v1('rbac_user_role_assignments',hidden_grant) IS NULL
+    AND api.ui_get_resource_v1('rbac_user_role_assignments',scoped_grant) IS NULL,
+    'approver fallback excludes raw, foreign, sibling and revoked scoped rows');
+  RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('user_directory')$q$,
+    '42501', NULL, 'pre-enrollment Access Control approver has no Users read');
+  receipt := api.rbac_revoke_role_v1(jsonb_build_object('assignment_id',extra_grant));
+  item := api.ui_get_resource_v1('rbac_user_role_assignments',extra_grant);
+  RETURN NEXT ok(receipt->>'action' = 'revoked' AND item @> jsonb_build_object(
+    'id',extra_grant,'revoked_at',now(),'scope_node_id',NULL,'revoked_by_user_id',NULL),
+    'pre-enrollment approver verifies the exact revoke');
+  PERFORM pg_temp.act_as(viewer);
+  RETURN NEXT ok(api.ui_get_resource_v1('user_directory',target)->'active_role_assignments' = '[]'::jsonb
+    AND api.ui_get_resource_v1('rbac_user_role_assignments',local_grant) IS NULL,
+    'read capabilities alone do not authorize the pre-enrollment write readback');
+  RESET ROLE;
+  INSERT INTO public.organization_memberships(organization_id,user_id,valid_from,valid_to,is_active) VALUES
+    (home,old_manager,prior_start,now(),true), (home,old_approver,prior_start,NULL,false);
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(old_manager);
+  RETURN NEXT is(api.ui_get_resource_v1('user_directory',target)->'active_role_assignments','[]'::jsonb,
+    'expired home membership cannot use the Users fallback');
+  PERFORM pg_temp.act_as(old_approver);
+  RETURN NEXT is(api.ui_get_resource_v1('rbac_user_role_assignments',local_grant),NULL::jsonb,
+    'revoked home membership cannot use the Access Control fallback');
+  RESET ROLE;
+  DELETE FROM public.organization_memberships WHERE organization_id = home AND user_id IN (old_manager,old_approver);
   INSERT INTO public.organization_lifecycle(organization_id, status) VALUES (home, 'suspended');
+  PERFORM pg_temp.act_as(old_manager);
   SET LOCAL ROLE authenticated;
   RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('user_directory')$q$,
     '42501', NULL, 'a suspended tenant loses Users read access');
+  PERFORM pg_temp.act_as(old_approver);
+  RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('rbac_user_role_assignments')$q$,
+    '42501', NULL, 'a suspended tenant loses pre-enrollment assignment readback');
+  PERFORM pg_temp.act_as(manager);
+  RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('user_directory')$q$,
+    '42501', NULL, 'a suspended tenant loses enrolled Users read access');
   PERFORM pg_temp.act_as(auditor);
   RETURN NEXT throws_ok($q$SELECT api.ui_list_resource_v1('rbac_user_role_assignments')$q$,
     '42501', NULL, 'a suspended tenant loses assignment read access');

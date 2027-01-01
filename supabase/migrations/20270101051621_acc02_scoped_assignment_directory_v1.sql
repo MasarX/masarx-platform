@@ -41,6 +41,52 @@ REVOKE ALL ON FUNCTION role_directory_private.target_eligible_v1(uuid, uuid, uui
 GRANT EXECUTE ON FUNCTION role_directory_private.target_eligible_v1(uuid, uuid, uuid, boolean)
   TO authenticated, service_role, ui_rpc_executor;
 
+-- The write RPCs retain home-tenant authority before enrollment. Require
+-- BOTH the corresponding write authority and the directory's own read
+-- capability. A support session or a lapsed membership is never a fallback.
+CREATE FUNCTION role_directory_private.pre_enrollment_home_v1(p_users boolean)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp
+AS $home$
+  SELECT actor.organization_id
+    FROM public.users actor
+   WHERE actor.id = auth.uid() AND actor.status = 'active' AND actor.access_scope_type = 'tenant'
+     AND current_setting('role') = 'authenticated' AND NOT public.request_role_is_service_v1()
+     AND actor.organization_id = public.current_user_org_id()
+     AND actor.organization_id = public.current_user_scope_id()
+     AND public.organization_access_open_v1(actor.organization_id)
+     AND NOT EXISTS (
+       SELECT FROM public.organization_memberships m
+        WHERE m.organization_id = actor.organization_id AND m.user_id = actor.id
+     )
+     AND CASE WHEN p_users THEN
+       public.user_has_capability_v1('users.read') AND public.user_has_capability_v1('users.manage')
+     ELSE
+       public.user_has_capability_v1('access_policy.read') AND public.user_has_capability_v1('access_policy.approve')
+     END;
+$home$;
+REVOKE ALL ON FUNCTION role_directory_private.pre_enrollment_home_v1(boolean)
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION role_directory_private.pre_enrollment_home_v1(boolean) TO postgres;
+
+-- No raw row, actor IDs, metadata or scoped evidence crosses this boundary.
+-- The two callers bind the directory at view creation, never from a request.
+CREATE FUNCTION role_directory_private.pre_enrollment_roles_v1(p_users boolean)
+RETURNS TABLE(id uuid, organization_id uuid, user_id uuid, role_id uuid, assigned_at timestamptz,
+              revoked_at timestamptz, effective_from timestamptz, effective_to timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
+AS $roles$
+  SELECT a.id, a.organization_id, a.user_id, a.role_id, a.assigned_at, a.revoked_at, a.effective_from, a.effective_to
+    FROM public.rbac_user_role_assignments a
+   WHERE a.organization_id = (SELECT role_directory_private.pre_enrollment_home_v1(p_users))
+     AND a.scope_node_id IS NULL AND (NOT p_users OR a.revoked_at IS NULL)
+     AND role_directory_private.target_eligible_v1(a.organization_id, a.user_id, NULL, a.revoked_at IS NOT NULL);
+$roles$;
+REVOKE ALL ON FUNCTION role_directory_private.pre_enrollment_roles_v1(boolean)
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION role_directory_private.pre_enrollment_roles_v1(boolean)
+  TO authenticated, service_role, ui_rpc_executor;
+
 -- CREATE OR REPLACE retains the original column positions, ownership and ACLs.
 -- The assignment policy enforces the reader's membership and hierarchy path.
 -- Join the visible role in the same organization before exposing any evidence.
@@ -63,7 +109,13 @@ SELECT u.id, u.organization_id, u.email, u.full_name, u.user_type, u.status,
            array_agg(DISTINCT r.key ORDER BY r.key) AS active_role_keys,
            jsonb_agg(jsonb_build_object('id', a.id, 'role_key', r.key, 'scope_node_id', a.scope_node_id)
                      ORDER BY r.key, a.scope_node_id NULLS FIRST, a.id) AS active_role_assignments
-      FROM public.rbac_user_role_assignments a
+      FROM (
+        SELECT id, organization_id, user_id, role_id, scope_node_id, revoked_at, effective_from, effective_to
+          FROM public.rbac_user_role_assignments
+        UNION ALL
+        SELECT id, organization_id, user_id, role_id, NULL::uuid, revoked_at, effective_from, effective_to
+          FROM role_directory_private.pre_enrollment_roles_v1(true)
+      ) a
       JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id AND r.is_active
      WHERE a.organization_id = u.organization_id AND a.user_id = u.id
        AND (current_user IN ('postgres', 'service_role') OR current_setting('role') = 'service_role'
@@ -79,7 +131,15 @@ SELECT a.id, a.organization_id, a.user_id, u.email AS user_email, u.full_name AS
        assigned_by.email AS assigned_by_email, a.assigned_at, a.revoked_by_user_id,
        revoked_by.email AS revoked_by_email, a.revoked_at, a.metadata, a.created_at, a.updated_at,
        a.scope_node_id, a.effective_from, a.effective_to
-  FROM public.rbac_user_role_assignments a
+  FROM (
+    SELECT id, organization_id, user_id, role_id, assigned_by_user_id, assigned_at, revoked_by_user_id,
+           revoked_at, metadata, created_at, updated_at, scope_node_id, effective_from, effective_to
+      FROM public.rbac_user_role_assignments
+    UNION ALL
+    SELECT id, organization_id, user_id, role_id, NULL::uuid, assigned_at, NULL::uuid,
+           revoked_at, NULL::jsonb, NULL::timestamptz, NULL::timestamptz, NULL::uuid, effective_from, effective_to
+      FROM role_directory_private.pre_enrollment_roles_v1(false)
+  ) a
   JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id
   LEFT JOIN public.users u ON u.id = a.user_id AND u.organization_id = a.organization_id
   LEFT JOIN public.users assigned_by ON assigned_by.id = a.assigned_by_user_id
@@ -160,10 +220,7 @@ BEGIN
          dl.decision_point NOT IN ('grant_user_role_v1', 'revoke_user_role_v1')
          OR (dl.decision_inputs->>'scope_node_id' IS NULL AND (
            public.is_platform_user() OR public.rbac_assignment_visible_v1(v_target_org, NULL)
-           OR NOT EXISTS (
-             SELECT FROM public.organization_memberships m
-              WHERE m.organization_id = v_target_org AND m.user_id = auth.uid()
-           )
+           OR v_target_org = (SELECT role_directory_private.pre_enrollment_home_v1(true))
          ))
          OR EXISTS (
            SELECT FROM public.hierarchy_nodes n
@@ -284,7 +341,7 @@ BEGIN
 END;
 $registry$;
 
--- Extend the sealed executor plan by exactly the OID-bound predicate. No
+-- Extend the sealed executor plan by exactly the two OID-bound helpers. No
 -- authority to name the schema or read memberships, nodes or lifecycle rows.
 DO $receipt$
 DECLARE
@@ -294,7 +351,9 @@ DECLARE
   live_plan jsonb;
   added constant jsonb := jsonb_build_array(jsonb_build_object(
     'object_kind', 'function', 'privilege', 'EXECUTE', 'column_name', NULL,
-    'object_id', 'role_directory_private.target_eligible_v1(uuid,uuid,uuid,boolean)'::regprocedure::oid));
+    'object_id', 'role_directory_private.target_eligible_v1(uuid,uuid,uuid,boolean)'::regprocedure::oid),
+    jsonb_build_object('object_kind', 'function', 'privilege', 'EXECUTE', 'column_name', NULL,
+    'object_id', 'role_directory_private.pre_enrollment_roles_v1(boolean)'::regprocedure::oid));
 BEGIN
   LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
   IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
