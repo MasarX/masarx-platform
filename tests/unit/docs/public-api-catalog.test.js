@@ -5,16 +5,17 @@ const path = require('path');
 const catalog = require('../../../scripts/docs/generate-public-api-catalog');
 const source = require('../../../scripts/docs/public-api-source');
 const edge = require('../../../scripts/edge/functions-registry');
-
 const sdk = require('../../../scripts/api/generate-sdk.cjs');
 const root = path.join(__dirname, '..', '..', '..');
-const registryPath = path.join(root, 'config', 'edge', 'functions.json');
 const openapiPath = path.join(root, 'docs', 'api', 'openapi.json');
 const manifestPath = path.join(root, 'docs', 'api', 'operation-manifest.json');
 const auditPath = path.join(root, 'config', 'edge', 'public-surface-audit.json');
 
 describe('public API catalog', () => {
-  const entries = catalog.loadRegistry(registryPath);
+  let functionsRoot;
+  beforeAll(() => { functionsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-')); });
+  afterAll(() => fs.rmSync(functionsRoot, { recursive: true, force: true }));
+  const entries = catalog.loadRegistry();
   const manifest = catalog.readJson(manifestPath);
   const spec = catalog.readJson(openapiPath);
   const artifacts = catalog.buildArtifacts(entries, spec);
@@ -104,16 +105,31 @@ describe('public API catalog', () => {
     expect(() => catalog.applyOpenApi(hidden, entries)).toThrow('invalid public response source');
     expect(responses['202']).toBeDefined();
     expect(responses['429'].headers['Retry-After']).toBeDefined();
-    responses['429'].headers['RateLimit-Reset'] = { schema: { type: 'integer' } };
-    responses['429'].content = { 'application/problem+json': { schema: { type: 'object' } } };
-    const { out, manifest } = catalog.applyOpenApi(input, entries);
+    const quota = ['RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After'];
+    const headers = Object.fromEntries(quota.map(key => [key, { schema: { type: 'integer' } }]));
+    for (const item of [input.paths['/v1/webhook'].post, input.paths['/api/v1/shipments'].post, input.paths['/api/v1/shipments/{reference}'].get]) {
+      item.responses[429].headers = headers;
+      for (const [status, response] of Object.entries(item.responses)) if (+status >= 400) {
+        response.content = { 'application/problem+json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } };
+      }
+    }
+    const aliases = structuredClone(entries);
+    const webhook = aliases.find(entry => entry.name === 'webhook-receiver');
+    for (const route of catalog.listRoutes(webhook)) Object.assign(route, { deprecated: true, sunset: '2027-01-01T00:00:00Z', deprecation_link: '/v1/policy' });
+    const { out, manifest } = catalog.applyOpenApi(input, aliases);
     const schema = sdk.generate({}, manifest, out);
+    expect(out.paths['/functions/v1/tenant-signup-intake'].post.responses[400].content['application/json'].schema.$ref).toBe('#/components/schemas/LegacyEdgeError');
+    for (const path of ['/api/v1/shipments', '/api/v1/shipments/{reference}']) expect(out.paths[path]).toEqual(input.paths[path]);
     for (const suffix of ['', '/{token}']) {
       const path = '/functions/v1/webhook-receiver' + suffix;
       expect(spec.paths[path].post.responses).toEqual(spec.paths['/v1/webhook'].post.responses);
-      expect(out.paths[path].post.responses).toEqual(responses);
-      expect(schema.split(`path: "${path}";`)[1].split('\n  };')[0]).toMatch(/429: .*RateLimit-Reset.*application\/problem\+json/);
+      expect(out.paths[path].post.responses).toMatchObject(responses);
+      const type = schema.split(`path: "${path}";`)[1].split('\n  };')[0];
+      for (const name of [...quota, 'Deprecation', 'Sunset', 'Link']) expect(type.split('429: ')[1].split('\n')[0]).toContain(name);
+      expect(type).toMatch(/429: .*application\/problem\+json/);
     }
+    delete webhook.route.response_source;
+    expect(() => catalog.applyOpenApi(input, aliases)).toThrow('invalid public response source');
   });
 
   test('fails closed on source/catalog drift', () => {
@@ -130,14 +146,9 @@ describe('public API catalog', () => {
   });
 
   test('fails closed on undocumented route metadata', () => {
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-public-api-'));
-    try {
-      const file = path.join(temp, 'artifact.json');
-      fs.writeFileSync(file, '{}\n');
-      expect(() => catalog.writeOrCheck(file, '{"ok":true}\n', true)).toThrow('Drift detected');
-    } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
-    }
+    const file = path.join(functionsRoot, 'artifact.json');
+    fs.writeFileSync(file, '{}\n');
+    expect(() => catalog.writeOrCheck(file, '{"ok":true}\n', true)).toThrow('Drift detected');
   });
 
   const probe = { name: 'healthz', auth_mode: 'public_no_jwt', enabled: true };
@@ -147,29 +158,24 @@ describe('public API catalog', () => {
   const inline = { ...probe, ...row };
 
   test('resolves inline healthz alongside split entries without publishing private routes', () => {
-    const functionsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-'));
-    try {
-      fs.mkdirSync(path.join(functionsRoot, probe.name));
-      fs.writeFileSync(path.join(functionsRoot, probe.name, 'index.ts'), 'if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) return;');
-      expect(source.checkSourceAgainstRegistry({ functions: [inline] }, { functionsRoot })).toEqual([]);
-      expect(source.checkSourceAgainstRegistry({ functions: [probe], public_api_catalog: [row] }, { functionsRoot })).toEqual([]);
-      const file = path.join(functionsRoot, 'registry.json');
-      const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
-      registry.functions.push(inline);
-      fs.writeFileSync(file, JSON.stringify(registry));
-      const entries = catalog.loadRegistry(file);
-      expect(entries.at(-1)).toEqual(inline);
-      expect(edge.loadRegistry(file, { strict: true, includeCatalogMetadata: true }).at(-1)).toEqual({
-        name: probe.name, enabled: true, authMode: probe.auth_mode, surface: row.surface, route,
-      });
-      const { audit, ...published } = catalog.buildArtifacts(entries, spec);
-      expect(JSON.parse(audit).entries.at(-1)).toMatchObject({ edge_function: probe.name, methods: route.methods, published: false });
-      expect(JSON.stringify(published)).not.toMatch(/healthz|label-designer-assets/);
-      expect(catalog.buildSurfaceDoc([{ ...inline, enabled: false, surface: 'public' }])).not.toContain(route.path);
-      expect(catalog.buildSurfaceDoc([{ ...inline, surface: 'public', route: { ...route, published: false } }])).not.toContain(route.path);
-    } finally {
-      fs.rmSync(functionsRoot, { recursive: true, force: true });
-    }
+    fs.mkdirSync(path.join(functionsRoot, probe.name));
+    fs.writeFileSync(path.join(functionsRoot, probe.name, 'index.ts'), 'if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) return;');
+    expect(source.checkSourceAgainstRegistry({ functions: [inline] }, { functionsRoot })).toEqual([]);
+    expect(source.checkSourceAgainstRegistry({ functions: [probe], public_api_catalog: [row] }, { functionsRoot })).toEqual([]);
+    const file = path.join(functionsRoot, 'registry.json');
+    const registry = catalog.readJson(edge.DEFAULT_REGISTRY_PATH);
+    registry.functions.push(inline);
+    fs.writeFileSync(file, JSON.stringify(registry));
+    const entries = catalog.loadRegistry(file);
+    expect(entries.at(-1)).toEqual(inline);
+    expect(edge.loadRegistry(file, { strict: true, includeCatalogMetadata: true }).at(-1)).toEqual({
+      name: probe.name, enabled: true, authMode: probe.auth_mode, surface: row.surface, route,
+    });
+    const { audit, ...published } = catalog.buildArtifacts(entries, spec);
+    expect(JSON.parse(audit).entries.at(-1)).toMatchObject({ edge_function: probe.name, methods: route.methods, published: false });
+    expect(JSON.stringify(published)).not.toMatch(/healthz|label-designer-assets/);
+    expect(catalog.buildSurfaceDoc([{ ...inline, enabled: false, surface: 'public' }])).not.toContain(route.path);
+    expect(catalog.buildSurfaceDoc([{ ...inline, surface: 'public', route: { ...route, published: false } }])).not.toContain(route.path);
   });
 
   test.each([
@@ -195,13 +201,8 @@ describe('public API catalog', () => {
   });
 
   test('rejects an invalid or incomplete surface classification', () => {
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-public-api-'));
-    try {
-      const file = path.join(temp, 'functions.json');
-      fs.writeFileSync(file, JSON.stringify({ functions: [{ name: 'missing-surface', route: { path: '/x', methods: ['POST'], version: 'v1', deprecated: false, sunset: null } }] }));
-      expect(() => catalog.loadRegistry(file)).toThrow('surface must be public, compatibility, browser-only, or internal');
-    } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
-    }
+    const file = path.join(functionsRoot, 'functions.json');
+    fs.writeFileSync(file, JSON.stringify({ functions: [{ name: 'missing-surface', route: { path: '/x', methods: ['POST'], version: 'v1', deprecated: false, sunset: null } }] }));
+    expect(() => catalog.loadRegistry(file)).toThrow('surface must be public, compatibility, browser-only, or internal');
   });
 });

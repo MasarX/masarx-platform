@@ -5,21 +5,18 @@ const crypto = require('crypto');
 const sourceInventory = require('./public-api-source');
 
 const ROOT = path.join(__dirname, '..', '..');
-const REGISTRY_PATH = path.join(ROOT, 'config', 'edge', 'functions.json');
-const OPENAPI_PATH = path.join(ROOT, 'docs', 'api', 'openapi.json');
-const MANIFEST_PATH = path.join(ROOT, 'docs', 'api', 'operation-manifest.json');
-const LLMS_PATH = path.join(ROOT, 'docs', 'api', 'llms.txt');
-const SURFACE_DOC_PATH = path.join(ROOT, 'docs', 'api', 'public-surface.md');
-const AUDIT_PATH = path.join(ROOT, 'config', 'edge', 'public-surface-audit.json');
-const { SURFACES, METHODS, parseUtcDate, validateVersionedLink, listRoutes, resolveCatalog } = require('../edge/functions-registry');
+const { DEFAULT_REGISTRY_PATH, SURFACES, METHODS, parseUtcDate, validateVersionedLink, listRoutes, resolveCatalog } = require('../edge/functions-registry');
+const docs = path.join(ROOT, 'docs', 'api');
+const files = {
+  openapi: path.join(docs, 'openapi.json'), manifest: path.join(docs, 'operation-manifest.json'), llms: path.join(docs, 'llms.txt'),
+  surfaceDoc: path.join(docs, 'public-surface.md'), audit: path.join(ROOT, 'config/edge/public-surface-audit.json'),
+};
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
 }
 
-function stableStringify(value) {
-  return `${JSON.stringify(value, null, 2)}\n`;
-}
+const stableStringify = value => `${JSON.stringify(value, null, 2)}\n`;
 
 function writeOrCheck(filePath, content, check) {
   const current = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n') : null;
@@ -28,11 +25,11 @@ function writeOrCheck(filePath, content, check) {
     return;
   }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const output = filePath === OPENAPI_PATH ? content.replace(/\n/g, '\r\n') : content;
+  const output = filePath === files.openapi ? content.replace(/\n/g, '\r\n') : content;
   fs.writeFileSync(filePath, output, 'utf8');
 }
 
-function loadRegistry(registryPath = REGISTRY_PATH) {
+function loadRegistry(registryPath = DEFAULT_REGISTRY_PATH) {
   return resolveCatalog(readJson(registryPath));
 }
 
@@ -72,10 +69,10 @@ function buildOperation(entry, method, route, spec) {
   }));
   const source = route.response_source ?? entry.route.response_source;
   const canonical = spec.paths[source]?.[method];
-  if (source !== undefined && (!canonical?.responses || !/^\/(?:api\/)?v\d+\//.test(source) || !isPublicOperation(source, spec.paths[source], canonical))) {
+  if ((source !== undefined || scheme) && (!canonical?.responses || !/^\/(?:api\/)?v\d+\//.test(source) || !isPublicOperation(source, spec.paths[source], canonical))) {
     throw new Error(`${entry.name}: invalid public response source ${method} ${source}`);
   }
-  const error = description => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } });
+  const error = description => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/LegacyEdgeError' } } } });
   const responses = source !== undefined ? structuredClone(canonical.responses) : {
     200: { description: 'Request accepted or completed.', content: { 'application/json': { schema: json } } },
     400: error('The request is invalid.'), 401: error('Authentication is missing or invalid.'),
@@ -169,20 +166,22 @@ function buildAudit(entries) {
 }
 
 function applyOpenApi(spec, entries) {
+  if (!spec.info || !spec.paths || !spec.components?.schemas || !spec.components.securitySchemes) throw new Error('Missing canonical OpenAPI metadata, paths or components');
   const out = structuredClone(spec);
   out.openapi = '3.1.0';
-  out.info = out.info || {};
   out.info['x-masarx-api-version'] = 'v1';
   out.info['x-masarx-versioning-policy'] = 'docs/api/versioning.md';
   out.info['x-masarx-operation-manifest'] = 'operation-manifest.json';
   out.info['x-masarx-public-surface-source'] = 'config/edge/functions.json';
-  out.components = out.components || {};
-  out.components.securitySchemes = out.components.securitySchemes || {};
+  out.components.schemas.LegacyEdgeError = {
+    type: 'object', properties: { code: { type: 'string' }, error: { oneOf: [
+      { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] }, { const: 'Invalid JSON payload' },
+    ] } }, anyOf: [{ required: ['code'] }, { required: ['error'] }],
+  };
   out.components.securitySchemes.SupabaseJWT = {
     type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Supabase access token. Authorization and tenant isolation are enforced server-side.',
   };
   for (const scheme of ['WebhookPathToken', 'GatewayBearer', 'GatewayHeader', 'GatewayQueryToken', 'GatewayPathToken']) delete out.components.securitySchemes[scheme];
-  out.paths = out.paths || {};
   for (const routePath of Object.keys(out.paths)) {
     if (routePath.startsWith('/functions/v1/')) delete out.paths[routePath];
   }
@@ -200,8 +199,7 @@ function applyOpenApi(spec, entries) {
   const manifest = buildManifest(out);
   const digestInput = JSON.stringify(manifest.operations);
   out['x-masarx-catalog-digest'] = crypto.createHash('sha256').update(digestInput).digest('hex').slice(0, 16);
-  const versionInput = structuredClone(out);
-  delete versionInput.info.version;
+  const versionInput = { ...out, info: { ...out.info, version: undefined } };
   out.info.version = `contract-${crypto.createHash('sha256').update(stableStringify(versionInput), 'utf8').digest('hex').slice(0, 12)}`;
   return { out, manifest };
 }
@@ -242,8 +240,7 @@ function checkSource(entries) {
 function main(argv = process.argv.slice(2)) {
   const entries = loadRegistry();
   checkSource(entries);
-  const artifacts = buildArtifacts(entries, readJson(OPENAPI_PATH));
-  const files = { openapi: OPENAPI_PATH, manifest: MANIFEST_PATH, llms: LLMS_PATH, surfaceDoc: SURFACE_DOC_PATH, audit: AUDIT_PATH };
+  const artifacts = buildArtifacts(entries, readJson(files.openapi));
   for (const [key, file] of Object.entries(files)) writeOrCheck(file, artifacts[key], argv.includes('--check'));
   console.log(`[public-api-catalog] ${JSON.parse(artifacts.manifest).operations.length} public operations.`);
 }
