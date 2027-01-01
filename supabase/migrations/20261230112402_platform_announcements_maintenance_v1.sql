@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS public.platform_announcements (
   title_ar TEXT NOT NULL,
   body_en TEXT NOT NULL,
   body_ar TEXT NOT NULL,
-  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning', 'critical')),
+  severity TEXT NOT NULL DEFAULT 'info',
   starts_at TIMESTAMPTZ NOT NULL,
   ends_at TIMESTAMPTZ,
   timezone TEXT NOT NULL DEFAULT 'UTC',
@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS public.platform_announcements (
 );
 CREATE INDEX IF NOT EXISTS idx_platform_announcements_scope_window
   ON public.platform_announcements (organization_id, starts_at, ends_at);
+
+-- The shared severity catalog also includes error. Keep announcement choices
+-- stable as the catalog grows and use apply_lookup_column_contracts' trigger name.
+INSERT INTO public.lookup_column_contracts (table_schema, table_name, column_name, lookup_category, allowed_values)
+VALUES ('public', 'platform_announcements', 'severity', 'severity_level', ARRAY['info', 'warning', 'critical']);
+CREATE TRIGGER trg_lookup_contract_f16d58e0e17c
+  BEFORE INSERT OR UPDATE OF severity ON public.platform_announcements
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+
 CREATE TABLE IF NOT EXISTS public.maintenance_windows (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,

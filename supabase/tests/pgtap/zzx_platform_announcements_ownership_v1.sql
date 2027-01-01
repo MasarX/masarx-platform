@@ -145,6 +145,24 @@ CREATE TEMP VIEW saved_notices AS
     ON m.id IN (f.global_maintenance, f.tenant_maintenance, f.prior_notice);
 CREATE TEMP TABLE inserted_notices AS SELECT * FROM saved_notices;
 
+SELECT is((SELECT severity FROM public.platform_announcements WHERE id = (SELECT prior_notice FROM announcement_fixture)),
+  'info', 'omitting severity defaults to info');
+SELECT is((SELECT severity FROM public.platform_announcements WHERE id = (SELECT tenant_announcement FROM announcement_fixture)),
+  'warning', 'the announcement API accepts warning');
+SELECT ok(EXISTS (
+  SELECT FROM public.lookup_values v JOIN public.lookup_definitions d ON d.id = v.lookup_definition_id
+  WHERE d.category = 'severity_level' AND v.value = 'error' AND v.status = 'active' AND v.retired_at IS NULL
+), 'error is active in the shared severity catalog');
+SELECT throws_ok($$
+  INSERT INTO public.platform_announcements (title_en, title_ar, body_en, body_ar, severity, starts_at)
+  VALUES ('Invalid', 'غير صالح', 'Body', 'المحتوى', 'error', now())
+$$, '23514', 'Invalid lookup value for public.platform_announcements.severity: "error" is not an allowed value for category "severity_level"',
+  'inserts reject a catalog value outside the announcement subset');
+SELECT throws_ok($$
+  UPDATE public.platform_announcements SET severity = 'error' WHERE id = (SELECT prior_notice FROM announcement_fixture)
+$$, '23514', 'Invalid lookup value for public.platform_announcements.severity: "error" is not an allowed value for category "severity_level"',
+  'updates reject a catalog value outside the announcement subset');
+
 SELECT pg_temp.act(tenant_b) FROM announcement_fixture;
 SET LOCAL ROLE authenticated;
 SELECT throws_ok(
@@ -196,7 +214,7 @@ SELECT ok(
   'tenant A can update its own maintenance window with an IANA display zone'
 ) FROM announcement_fixture;
 SELECT is((api.ui_platform_announcement_upsert_v1(
-  pg_temp.announcement_args(prior_notice, org_a, 'edited', 'UTC', '{}', TRUE)
+  pg_temp.announcement_args(prior_notice, org_a, 'edited', 'UTC', '{}', TRUE) || '{"severity":"critical"}'::jsonb
 )->>'updated_at')::timestamptz, now(), 'announcement edit refreshes the previous timestamp') FROM announcement_fixture;
 SELECT is((api.ui_maintenance_window_upsert_v1(
   pg_temp.maintenance_args(prior_notice, org_a, 'edited', 'UTC', '{}', TRUE)
@@ -218,6 +236,8 @@ SELECT throws_ok(
   'tenant A cannot update a global maintenance window even with its own organization id'
 ) FROM announcement_fixture;
 RESET ROLE;
+SELECT is((SELECT severity FROM public.platform_announcements WHERE id = (SELECT prior_notice FROM announcement_fixture)),
+  'critical', 'the announcement API can change info to critical');
 SELECT ok(
   (SELECT starts_at = '2026-12-30T00:00:00Z'::timestamptz
       AND timezone = 'Asia/Riyadh'
