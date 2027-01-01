@@ -44,6 +44,21 @@ RETURNS boolean LANGUAGE sql VOLATILE SET search_path TO pg_catalog, pg_temp AS 
       WHERE last_claim_at BETWEEN clock_timestamp() - interval '2 minutes' AND clock_timestamp());
 $$;
 
+-- The relational migration can replay separately. Resolve its private
+-- guard only after proving the dependencies exist, including on resumes.
+CREATE FUNCTION public.tenant_erasure_preflight_v1(p_org uuid)
+RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF public.tenant_erasure_available_v1() IS NOT TRUE THEN
+    RAISE EXCEPTION 'tenant_erasure_unavailable' USING ERRCODE = '55000';
+  END IF;
+  IF public.tenant_storage_clear_v1(p_org) IS NOT TRUE THEN
+    RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
+  END IF;
+  EXECUTE 'SELECT public.tenant_assert_erasure_unheld_v1($1)' USING p_org;
+END;
+$$;
+
 -- Only the scheduler and the staff RPC may enqueue. The worker can only
 -- claim, request a one-use permit and acknowledge it through the api schema.
 REVOKE ALL ON FUNCTION public.tenant_storage_enqueue_v1(uuid,integer),
@@ -70,10 +85,10 @@ BEGIN
   SELECT d.organization_id INTO v_org FROM public.tenant_storage_deletion_ledger_v1 d
     JOIN public.tenant_storage_requests_v1 r USING (organization_id)
     WHERE d.id = p_id AND r.requested_by IS NOT NULL AND r.next_run_at IS NOT NULL;
-  IF NOT FOUND OR public.tenant_erasure_available_v1() IS NOT TRUE THEN
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'tenant_erasure_not_authorized' USING ERRCODE = '42501';
   END IF;
-  PERFORM public.tenant_assert_erasure_unheld_v1(v_org);
+  PERFORM public.tenant_erasure_preflight_v1(v_org);
   RETURN true;
 END;
 $$;
@@ -157,13 +172,7 @@ BEGIN
       v_status := CASE WHEN v_status = 'suspended' THEN v_status ELSE 'active' END;
     WHEN 'close' THEN v_status := 'closed';
     WHEN 'erase' THEN
-      IF public.tenant_erasure_available_v1() IS NOT TRUE THEN
-        RAISE EXCEPTION 'tenant_erasure_unavailable' USING ERRCODE = '55000';
-      END IF;
-      IF public.tenant_storage_clear_v1(v_org) IS NOT TRUE THEN
-        RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
-      END IF;
-      PERFORM public.tenant_assert_erasure_unheld_v1(v_org);
+      PERFORM public.tenant_erasure_preflight_v1(v_org);
       SELECT * INTO v_request FROM public.tenant_storage_requests_v1 WHERE organization_id = v_org;
       IF v_request.requested_by IS NULL THEN
         PERFORM public.tenant_storage_enqueue_v1(v_org,500);
@@ -343,15 +352,15 @@ BEGIN
       WHERE organization_id = v_org AND status = 'closed' AND changed_at = r.closed_at FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'storage_closure_changed' USING ERRCODE = '22023'; END IF;
     IF public.tenant_storage_clear_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    PERFORM public.tenant_assert_erasure_unheld_v1(v_org);
+    PERFORM public.tenant_erasure_preflight_v1(v_org);
     PERFORM public.tenant_storage_enqueue_v1(v_org,500);
     IF public.tenant_storage_ready_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
     IF public.tenant_erase_batch_v1(v_org,500) IS NOT TRUE THEN RETURN; END IF;
     IF public.tenant_storage_ready_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    PERFORM public.tenant_assert_erasure_unheld_v1(v_org);
+    PERFORM public.tenant_erasure_preflight_v1(v_org);
     IF public.tenant_erase_logs_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
     IF public.tenant_storage_ready_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    PERFORM public.tenant_assert_erasure_unheld_v1(v_org);
+    PERFORM public.tenant_erasure_preflight_v1(v_org);
     UPDATE public.organization_lifecycle SET status = 'erased', changed_at = statement_timestamp(),
       reason = r.request_reason, changed_by = r.requested_by, erase_files = NULL
       WHERE organization_id = v_org AND status = 'closed' AND changed_at = r.closed_at;
@@ -369,10 +378,10 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.tenant_erasure_enabled_v1(), public.tenant_erasure_available_v1(),
-  public.tenant_erasure_tick_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+  public.tenant_erasure_preflight_v1(uuid), public.tenant_erasure_tick_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
 GRANT EXECUTE ON FUNCTION public.tenant_erasure_enabled_v1(), public.tenant_erasure_available_v1(),
-  public.tenant_erasure_tick_v1() TO postgres;
+  public.tenant_erasure_preflight_v1(uuid), public.tenant_erasure_tick_v1() TO postgres;
 REVOKE ALL ON FUNCTION api.tenant_storage_claim_deletions_v1(integer),
   api.tenant_storage_authorize_deletion_v1(uuid,uuid), public.platform_tenant_rows_v1(uuid,uuid),
   public.ui_platform_tenant_detail_v1(uuid), public.tenant_lifecycle_change_v1(jsonb)
