@@ -61,6 +61,16 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await expect(worker.query('UPDATE storage.objects SET name=$1 WHERE bucket_id=$2 AND name=$3',
       [randomUUID() + '/escaped', org, key])).rejects.toMatchObject({ code: '55P03' });
     await worker.query('ROLLBACK');
+    await worker.query('CREATE TEMP TABLE deletion_probe(id uuid, bucket_id text, name text)');
+    await worker.query(
+      'CREATE TRIGGER guard BEFORE DELETE ON deletion_probe FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1()',
+    );
+    await worker.query("INSERT INTO deletion_probe VALUES ($1,'labels',$2)", [objectId, heldKey]);
+    const attempt = () => worker.query('DELETE FROM pg_temp.deletion_probe');
+    await worker.query('GRANT DELETE ON pg_temp.deletion_probe TO service_role');
+    await worker.query('SET ROLE service_role');
+    await worker.query("SET request.method='DELETE'; SET request.jwt.claim.role='service_role'; SET request.headers=''");
+    await expect(attempt()).rejects.toMatchObject({ code: '55P03' });
     await expect(register()).rejects.toMatchObject({ code: '55P03' });
     await writer.query('COMMIT');
     await expect(register()).rejects.toMatchObject({ code: '42501', message: 'storage_path_reserved_for_erasure' });
@@ -79,17 +89,8 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
          next_attempt_at='infinity',delete_authorized_at=clock_timestamp(),deleted_at=NULL`,
       [org, heldKey, objectId, hold],
     );
-    await worker.query('CREATE TEMP TABLE deletion_probe(id uuid, bucket_id text, name text)');
-    await worker.query(
-      'CREATE TRIGGER guard BEFORE DELETE ON deletion_probe FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1()',
-    );
-    await worker.query("INSERT INTO deletion_probe VALUES ($1,'labels',$2)", [objectId, heldKey]);
-    await worker.query(
-      `SELECT set_config('request.headers',$1,false), set_config('request.method','DELETE',false),
-              set_config('request.jwt.claim.role','service_role',false)`,
-      [JSON.stringify({ 'x-tenant-storage-lease': hold })],
-    );
-    const attempt = () => worker.query('DELETE FROM pg_temp.deletion_probe');
+    await expect(attempt()).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
+    await worker.query("SELECT set_config('request.headers',$1,false)", [JSON.stringify({ 'x-tenant-storage-lease': hold })]);
     if (!hasPreflight) {
       await expect(attempt()).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
     } else {
@@ -115,7 +116,7 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
       )).rowCount).toBe(1);
     }
 
-    // Seed the post-Storage boundary without issuing any Storage request.
+    await worker.query('RESET ROLE');
     // The transaction replacing the lease is held open across both RPCs.
     await writer.query(
       `INSERT INTO public.tenant_storage_deletion_ledger_v1

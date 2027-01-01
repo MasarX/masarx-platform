@@ -13,9 +13,11 @@ SELECT ok(NOT EXISTS (
   WHERE n.nspname IN ('public','api') AND (p.proname LIKE 'tenant_storage_%' OR p.proname = 'storage_path_tenant_v1')
     AND has_function_privilege(caller,p.oid,'EXECUTE')
 ), 'no client can invoke an internal helper or worker API');
-SELECT is((SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace
+SELECT is((SELECT array_agg(p.oid::regprocedure::text ORDER BY p.proname) FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace
            AND p.proname LIKE 'tenant_storage_%' AND has_function_privilege('service_role',p.oid,'EXECUTE')),
-          3::bigint,'only three service worker entry points in api');
+          ARRAY['api.tenant_storage_authorize_deletion_v1(uuid,uuid)','api.tenant_storage_claim_deletions_v1(integer)',
+                'api.tenant_storage_record_deletion_v1(uuid,uuid,boolean,text)'],'exact service worker entry points in api');
+SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_guard_delete_v1()','EXECUTE'),'guard is trigger-only');
 SELECT is((SELECT active FROM cron.job WHERE jobname = 'tenant_erasure_tick'),false,'erasure scheduler ships disabled');
 SELECT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1())
   AND NOT EXISTS (SELECT FROM public.tenant_erasure_worker_v1), 'disabled worker cannot claim or report ready');
@@ -164,7 +166,19 @@ BEGIN
   RETURN NEXT ok(api.tenant_storage_authorize_deletion_v1(old_lease.id,old_lease.lease_token),'live lease authorized once');
   PERFORM set_config('request.headers','{}',TRUE);
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a stripped header fails closed');
+  UPDATE deletion_probe SET name = second_key;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','unqueued tenant paths require a permit too');
+  INSERT INTO storage_object_ambiguity_v1(bucket_id,object_name,organization_id) VALUES (bucket,legacy,a);
+  UPDATE deletion_probe SET name = legacy;
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','quarantine alone protects a legacy name');
+  UPDATE deletion_probe SET id = gen_random_uuid(), name = b || '/ordinary';
+  RETURN NEXT lives_ok(target,'another tenant can delete an unrelated object without a lease header');
+  RETURN NEXT is((SELECT count(*) FROM deletion_probe),0::bigint,'unrelated delete actually removed the synthetic row');
+  INSERT INTO deletion_probe VALUES (obj,bucket,first_key);
   PERFORM set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',old_lease.lease_token)::text,TRUE);
+  PERFORM set_config('request.method','POST',TRUE);
+  RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a permit is valid only on DELETE');
+  PERFORM set_config('request.method','DELETE',TRUE);
   PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
   RETURN NEXT throws_ok(target,'42501','storage_delete_permit_invalid','a client cannot spend a service permit');
   PERFORM set_config('request.jwt.claim.role','service_role',TRUE);

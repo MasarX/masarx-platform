@@ -107,7 +107,7 @@ BEGIN
     PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'tenant_not_found', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
   END IF;
-  SELECT * INTO v_before FROM public.organization_lifecycle WHERE organization_id = v_org;
+  SELECT * INTO v_before FROM public.organization_lifecycle WHERE organization_id = v_org FOR UPDATE;
   v_status := COALESCE(v_before.status, 'active');
   v_scheduled := v_before.closure_scheduled_for;
 
