@@ -97,7 +97,7 @@
   },
   {
     "file": "20261230101924_acc04_jit_access_windows_v1.sql",
-    "sha256": "d252d3bb1f42d97c3f6b399f32a938a1432a52cf2e05cdee9218042d83153f04",
+    "sha256": "837410c87b77e81666683da00dcb4863a075ba4eadf7e1c6d930926812f6fded",
     "issue": 3005,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:25:11Z",

@@ -8,7 +8,10 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 
 ALTER TABLE public.rbac_user_role_assignments
   ADD COLUMN IF NOT EXISTS effective_from TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS effective_to TIMESTAMPTZ;
+  ADD COLUMN IF NOT EXISTS effective_to TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS scope_node_id UUID,
+  -- Removed only when the hierarchy FK and tenant validation are installed.
+  ADD CONSTRAINT rbac_user_role_assignments_unscoped_ck CHECK (scope_node_id IS NULL);
 
 UPDATE public.rbac_user_role_assignments
    SET effective_from = assigned_at
@@ -56,7 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_rbac_user_role_assignments_expiry
 CREATE VIEW public.rbac_effective_assignments_v1 WITH (security_invoker = true) AS
 SELECT organization_id, user_id, role_id
 FROM public.rbac_user_role_assignments
-WHERE revoked_at IS NULL AND effective_from <= now()
+WHERE scope_node_id IS NULL AND revoked_at IS NULL AND effective_from <= now()
   AND (effective_to IS NULL OR effective_to > now());
 
 REVOKE ALL ON public.rbac_effective_assignments_v1 FROM PUBLIC, anon, authenticated, service_role;
@@ -368,6 +371,69 @@ REVOKE EXECUTE ON FUNCTION public.fieldops_route_read_role_v1(TEXT, UUID, TEXT)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.fieldops_route_read_role_v1(TEXT, UUID, TEXT) TO postgres;
 
+CREATE OR REPLACE FUNCTION public.resolve_fieldops_supervisor_queue_v1(
+  p_active_role TEXT DEFAULT 'supervisor', p_context JSONB DEFAULT '{}'::jsonb
+)
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_org UUID := public.current_user_org_id();
+  v_queue JSONB;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'resolve_fieldops_supervisor_queue_v1 requires authenticated user' USING ERRCODE = '42501';
+  END IF;
+  IF v_org IS NULL THEN
+    RETURN jsonb_build_object('supervisor_name', NULL, 'queue', '[]'::jsonb, 'active_id', NULL, 'can_decide', FALSE);
+  END IF;
+  IF public.current_user_scope_type() IS DISTINCT FROM 'tenant'
+     OR public.current_user_scope_id() IS DISTINCT FROM v_org
+     OR NOT EXISTS (
+       SELECT 1 FROM public.rbac_effective_assignments_v1 a
+       JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id AND r.is_active
+       WHERE a.user_id = v_user_id AND a.organization_id = v_org
+         AND lower(COALESCE(NULLIF(r.metadata->>'mobile_v2_role', ''), r.key)) = 'supervisor'
+     )
+     OR NOT COALESCE(public.user_has_resource_capability_v1('routes', 'read', 'tenant', v_org), FALSE) THEN
+    RAISE EXCEPTION 'FieldOps supervisor queue requires an authorized tenant supervisor' USING ERRCODE = '42501';
+  END IF;
+
+  WITH approvals AS (
+    SELECT 'run:' || rr.id::text AS item_id, 'route_change' AS kind, rr.driver_user_id AS driver_id,
+           'RUN-' || substr(rr.id::text, 1, 8) AS ref, COALESCE(rr.updated_at, rr.created_at) AS at_ts,
+           concat_ws(' · ', 'Route run awaiting review', NULLIF(rr.status, ''), rr.planned_date::text) AS detail,
+           'route_run' AS resource_type, rr.id AS resource_id
+    FROM public.route_runs rr
+    WHERE rr.organization_id = v_org AND rr.status IN ('pending_review', 'requires_review', 'awaiting_approval')
+    UNION ALL
+    SELECT 'incident:' || inc.id::text, 'incident', inc.reported_by_user_id,
+           'INC-' || substr(inc.id::text, 1, 8), inc.created_at,
+           concat_ws(' · ', NULLIF(inc.type_id, ''), 'severity ' || COALESCE(inc.severity, 'low'),
+                     NULLIF(btrim(COALESCE(inc.statement, '')), '')),
+           'fieldops_incident', inc.id
+    FROM public.fieldops_v2_incidents inc WHERE inc.organization_id = v_org
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'id', a.item_id, 'kind', a.kind, 'driver', COALESCE(u.full_name, '—'), 'ref', a.ref,
+    'atMs', (extract(epoch FROM a.at_ts) * 1000)::bigint, 'detail', COALESCE(a.detail, ''),
+    'reviewState', d.action) ORDER BY a.at_ts DESC), '[]'::jsonb)
+  INTO v_queue
+  FROM approvals a
+  LEFT JOIN public.users u ON u.id = a.driver_id AND u.organization_id = v_org
+  LEFT JOIN public.fieldops_supervisor_decisions d
+    ON d.organization_id = v_org AND d.resource_type = a.resource_type AND d.resource_id = a.resource_id
+  WHERE d.action IS NULL OR d.action IN ('clarify', 'answer');
+
+  RETURN jsonb_build_object('supervisor_name', public.fieldops_v2_user_first_name_v1(v_user_id),
+    'queue', v_queue, 'active_id', v_queue->0->>'id',
+    'can_decide', COALESCE(public.fieldops_supervisor_can_decide_v1(v_org), FALSE));
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.resolve_fieldops_supervisor_queue_v1(TEXT, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_fieldops_supervisor_queue_v1(TEXT, JSONB) TO authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.capability_grant_request_apply_duration_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -378,6 +444,7 @@ DECLARE
   v_duration_text TEXT := NULLIF(btrim(COALESCE(NEW.metadata->>'duration_hours', '')), '');
   v_duration_hours INTEGER;
   v_assignment_id UUID;
+  v_scope UUID;
 BEGIN
   IF v_duration_text IS NULL THEN
     RETURN NEW;
@@ -400,8 +467,13 @@ BEGIN
       USING ERRCODE = '23502';
   END IF;
 
-  -- The grant RPC reuses an unrevoked assignment. A renewal gets the full
-  -- approved duration even if the previous window ended before the next sweep.
+  SELECT scope_node_id INTO v_scope FROM public.rbac_user_role_assignments
+   WHERE id = v_assignment_id AND organization_id = NEW.organization_id
+     AND user_id = NEW.target_user_id AND revoked_at IS NULL FOR UPDATE;
+  IF v_scope IS NOT NULL THEN
+    RAISE EXCEPTION 'capability_grant_requests: duration requires an unscoped assignment' USING ERRCODE = '42501';
+  END IF;
+  -- Only the grant RPC can replace an elapsed window. Never revive one in place.
   UPDATE public.rbac_user_role_assignments
      SET effective_to = GREATEST(effective_from, now()) + make_interval(hours => v_duration_hours),
          metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
@@ -412,10 +484,10 @@ BEGIN
    WHERE id = v_assignment_id
      AND organization_id = NEW.organization_id
      AND user_id = NEW.target_user_id
-     AND revoked_at IS NULL;
+     AND scope_node_id IS NULL AND revoked_at IS NULL AND (effective_to IS NULL OR effective_to > now());
 
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'capability_grant_requests: approved assignment % is missing or revoked', v_assignment_id
+    RAISE EXCEPTION 'capability_grant_requests: approved assignment % is missing, expired or revoked', v_assignment_id
       USING ERRCODE = '23503';
   END IF;
 
@@ -432,6 +504,48 @@ CREATE TRIGGER trg_capability_grant_request_apply_duration_v1
   EXECUTE FUNCTION public.capability_grant_request_apply_duration_v1();
 
 REVOKE ALL ON FUNCTION public.capability_grant_request_apply_duration_v1() FROM PUBLIC, anon, authenticated, service_role;
+
+-- Grant and sweep lock their candidates first. Only the transition to revoked emits audit rows.
+CREATE FUNCTION public.rbac_expire_locked_assignments_v1(p_ids UUID[], p_now TIMESTAMPTZ)
+RETURNS UUID[] LANGUAGE sql SECURITY INVOKER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+  WITH revoked AS (
+    UPDATE public.rbac_user_role_assignments ura
+       SET revoked_at = p_now,
+           metadata = COALESCE(ura.metadata, '{}'::jsonb) || jsonb_build_object(
+             'revocation_reason', 'effective_window_expired',
+             'expired_at', p_now
+           ),
+           updated_at = p_now
+     WHERE ura.id = ANY(p_ids) AND ura.revoked_at IS NULL AND ura.effective_to <= p_now
+     RETURNING ura.id, ura.organization_id, ura.user_id, ura.role_id
+  ), audit_rows AS MATERIALIZED (
+    SELECT id, organization_id, gen_random_uuid() AS correlation_id,
+           jsonb_build_object('user_id', user_id, 'role_id', role_id,
+                              'reason', 'effective_window_expired', 'expired_at', p_now) AS details
+      FROM revoked
+  ), decisions AS (
+    INSERT INTO public.decision_log (
+      id, organization_id, decision_category, resource_type, resource_id,
+      decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id
+    )
+    SELECT gen_random_uuid(), organization_id, 'access_policy.rbac_revoke_role',
+           'rbac_user_role_assignment', id, 'expire_rbac_user_role_assignments_v1',
+           'revoked', details, 'expire_rbac_user_role_assignments_v1', correlation_id
+      FROM audit_rows
+  ), events AS (
+    INSERT INTO public.domain_events (
+      organization_id, event_type, resource_type, resource_id, payload, correlation_id, status
+    )
+    SELECT organization_id, 'rbac_user_role_assignment.expired',
+           'rbac_user_role_assignment', id, details, correlation_id, 'pending'
+      FROM audit_rows
+  )
+  SELECT COALESCE(array_agg(id ORDER BY id), '{}'::uuid[]) FROM audit_rows;
+$function$;
+REVOKE ALL ON FUNCTION public.rbac_expire_locked_assignments_v1(UUID[], TIMESTAMPTZ) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.rbac_expire_locked_assignments_v1(UUID[], TIMESTAMPTZ) TO postgres;
 
 CREATE OR REPLACE FUNCTION public.expire_rbac_user_role_assignments_v1(
   p_now TIMESTAMPTZ DEFAULT now(),
@@ -456,40 +570,8 @@ BEGIN
      ORDER BY effective_to, id
      LIMIT v_limit
      FOR UPDATE SKIP LOCKED
-  ), revoked AS (
-    UPDATE public.rbac_user_role_assignments ura
-       SET revoked_at = v_now,
-           metadata = COALESCE(ura.metadata, '{}'::jsonb) || jsonb_build_object(
-             'revocation_reason', 'effective_window_expired',
-             'expired_at', v_now
-           ),
-           updated_at = v_now
-      FROM expired
-     WHERE ura.id = expired.id
-     RETURNING ura.id, ura.organization_id, ura.user_id, ura.role_id
-  ), audit_rows AS MATERIALIZED (
-    SELECT id, organization_id, gen_random_uuid() AS correlation_id,
-           jsonb_build_object('user_id', user_id, 'role_id', role_id,
-                              'reason', 'effective_window_expired', 'expired_at', v_now) AS details
-      FROM revoked
-  ), decisions AS (
-    INSERT INTO public.decision_log (
-      id, organization_id, decision_category, resource_type, resource_id,
-      decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id
-    )
-    SELECT gen_random_uuid(), organization_id, 'access_policy.rbac_revoke_role',
-           'rbac_user_role_assignment', id, 'expire_rbac_user_role_assignments_v1',
-           'revoked', details, 'expire_rbac_user_role_assignments_v1', correlation_id
-      FROM audit_rows
-  ), events AS (
-    INSERT INTO public.domain_events (
-      organization_id, event_type, resource_type, resource_id, payload, correlation_id, status
-    )
-    SELECT organization_id, 'rbac_user_role_assignment.expired',
-           'rbac_user_role_assignment', id, details, correlation_id, 'pending'
-      FROM audit_rows
   )
-  SELECT COALESCE(array_agg(id ORDER BY id), '{}'::uuid[]) INTO v_ids FROM audit_rows;
+  SELECT public.rbac_expire_locked_assignments_v1(array_agg(id), v_now) INTO v_ids FROM expired;
 
   RETURN jsonb_build_object(
     'ok', TRUE,
@@ -506,6 +588,113 @@ GRANT EXECUTE ON FUNCTION public.expire_rbac_user_role_assignments_v1(TIMESTAMPT
 
 COMMENT ON FUNCTION public.expire_rbac_user_role_assignments_v1(TIMESTAMPTZ, INTEGER)
   IS 'Idempotently revokes expired RBAC assignments in a bounded batch while preserving assignment and audit history.';
+
+CREATE OR REPLACE FUNCTION public.rbac_grant_role_v1(p_args jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_org_id UUID := public.current_user_org_id();
+  v_correlation_id UUID := gen_random_uuid();
+  v_decision_id UUID := gen_random_uuid();
+  v_target_org UUID;
+  v_grant_user UUID := NULLIF(p_args->>'user_id', '')::uuid;
+  v_role_id UUID := NULLIF(p_args->>'role_id', '')::uuid;
+  v_assignment_id UUID;
+  v_end TIMESTAMPTZ;
+  v_scope UUID;
+  v_details JSONB;
+  v_action TEXT;
+  v_idempotent BOOLEAN := FALSE;
+  v_user_org UUID;
+  v_role_org UUID;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 requires authenticated user'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.assert_capability_v1('access_policy.approve');
+  PERFORM public.assert_organization_level_v1('rbac_grant_role_v1');
+
+  IF v_grant_user IS NULL THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 requires user_id'
+      USING ERRCODE = '23502';
+  END IF;
+  IF v_role_id IS NULL THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 requires role_id'
+      USING ERRCODE = '23502';
+  END IF;
+
+  v_target_org := COALESCE(NULLIF(p_args->>'organization_id', '')::uuid, v_org_id);
+  IF v_target_org IS NULL THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 cannot resolve target organization'
+      USING ERRCODE = '23502';
+  END IF;
+  IF v_org_id IS NOT NULL
+     AND v_target_org <> v_org_id
+     AND NOT public.is_platform_user() THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 organization_id outside tenant scope'
+      USING ERRCODE = '42501';
+  END IF;
+
+  -- Pre-flight org consistency (also enforced by trigger; surfaces clearer error).
+  SELECT u.organization_id INTO v_user_org FROM public.users u WHERE u.id = v_grant_user;
+  SELECT r.organization_id INTO v_role_org FROM public.rbac_roles r WHERE r.id = v_role_id;
+  IF v_user_org IS DISTINCT FROM v_target_org THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 user % not found', v_grant_user
+      USING ERRCODE = '23503';
+  END IF;
+  IF v_role_org IS DISTINCT FROM v_target_org THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 role % not found', v_role_id
+      USING ERRCODE = '23503';
+  END IF;
+  -- Serialize grants even when the prior row has just been swept. A sweep skips our locked row.
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_grant_user::text || ':' || v_role_id::text, 0));
+  SELECT id, effective_to, scope_node_id INTO v_assignment_id, v_end, v_scope
+    FROM public.rbac_user_role_assignments
+   WHERE organization_id = v_target_org AND user_id = v_grant_user
+     AND role_id = v_role_id AND revoked_at IS NULL
+   FOR UPDATE;
+  IF v_scope IS NOT NULL OR p_args->>'scope_node_id' IS NOT NULL THEN
+    RAISE EXCEPTION 'rbac_grant_role_v1 requires an unscoped assignment' USING ERRCODE = '42501';
+  END IF;
+  IF v_end <= now() THEN
+    PERFORM public.rbac_expire_locked_assignments_v1(ARRAY[v_assignment_id], now());
+    v_assignment_id := NULL;
+  END IF;
+
+  v_idempotent := v_assignment_id IS NOT NULL;
+  IF v_idempotent THEN
+    v_action := 'noop';
+  ELSE
+    INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+    VALUES (v_target_org, v_grant_user, v_role_id, v_user_id) RETURNING id INTO v_assignment_id;
+    v_action := 'granted';
+  END IF;
+  v_details := jsonb_build_object('user_id', v_grant_user, 'role_id', v_role_id, 'idempotent_no_op', v_idempotent);
+  INSERT INTO public.decision_log (
+    id, organization_id, decision_category, resource_type, resource_id,
+    decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id
+  ) VALUES (
+    v_decision_id, v_target_org, 'access_policy.rbac_grant_role', 'rbac_user_role_assignment', v_assignment_id,
+    'rbac_grant_role_v1', v_action, v_details, 'rbac_grant_role_v1', v_correlation_id
+  );
+  INSERT INTO public.domain_events (
+    organization_id, event_type, resource_type, resource_id, payload, correlation_id, status
+  ) VALUES (
+    v_target_org, 'rbac_user_role_assignment.' || v_action, 'rbac_user_role_assignment', v_assignment_id,
+    v_details, v_correlation_id, 'pending'
+  );
+  RETURN jsonb_build_object('ok', true, 'rbac_user_role_assignment_id', v_assignment_id, 'action', v_action,
+    'idempotent_no_op', v_idempotent, 'correlation_id', v_correlation_id, 'settings_resolution_id', v_decision_id);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.rbac_grant_role_v1(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.rbac_grant_role_v1(jsonb) TO anon, authenticated, service_role;
 
 -- Permission checks enforce the boundary immediately, independently of the audit sweep.
 SELECT cron.schedule(
