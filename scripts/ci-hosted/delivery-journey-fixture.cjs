@@ -50,6 +50,10 @@ async function seedTenant(db, service, language) {
   await createUser(db, organizationId, operator.email, {
     id: operator.id, userType: 'ops_admin', fullName: 'Journey Operator',
   });
+  const publisher = await account('publisher');
+  await createUser(db, organizationId, publisher.email, {
+    id: publisher.id, userType: 'super_admin', accessScopeType: 'platform', fullName: 'Status Publisher',
+  });
   const driver = { ...await account('driver'), name: text.driver };
   await createUser(db, organizationId, driver.email, { id: driver.id, userType: 'driver', fullName: driver.name });
 
@@ -78,7 +82,7 @@ async function seedTenant(db, service, language) {
   assert.equal(policies, 1);
 
   return {
-    organizationId, sender, operator, driver,
+    organizationId, sender, operator, publisher, driver,
     recipient: { name: text.recipient, phone: '+9665' + String(randomInt(10_000_000, 100_000_000)) },
   };
 }

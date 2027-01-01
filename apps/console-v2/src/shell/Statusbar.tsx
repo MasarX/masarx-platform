@@ -7,6 +7,7 @@ import { useRouter } from '@tanstack/react-router';
 import { Icon } from '@/components/Icon';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
+import { isPublicComponent } from '@/lib/component-health';
 import { useCapability, useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
 import { decisionCategoryLabel, decisionScopeName } from '@/lib/decision-labels';
@@ -283,7 +284,6 @@ export function Statusbar({
   const { t, tCount, fmtTime, fmtRelative } = useI18n();
   const { scope } = useIdentity();
   const canReadProviderHealth = useCapability(CAP.INTEGRATIONS_READ);
-  const canReadComponentHealth = useCapability(CAP.OBSERVABILITY_READ);
   const [state, setState] = useState<StatusState>(INITIAL_STATE);
   const [expanded, setExpanded] = useState(false);
   const providerHealth = useResourceList<ProviderHealthRow>(
@@ -299,7 +299,9 @@ export function Statusbar({
   );
   const ndrTasks = useTasks({ task_type: 'dispatch_exception_review' });
   const atRiskTasks = useTasks({ at_risk: true });
-  const componentHealth = useComponentHealthRegistry(canReadComponentHealth);
+  const componentHealth = useComponentHealthRegistry();
+  const canReadComponentHealth = componentHealth.access.read;
+  const publicComponents = componentHealth.isSuccess ? componentHealth.data.components.filter(isPublicComponent) : [];
 
   // Subscribe to evidence stream; status counters below come from registry-backed reads.
   useEffect(() => {
@@ -325,9 +327,7 @@ export function Statusbar({
     componentHealth.dataUpdatedAt,
   );
 
-  useEffect(() => {
-    if (latestQuerySync > 0) setState((prev) => ({ ...prev, lastSync: latestQuerySync }));
-  }, [latestQuerySync]);
+  const latestSync = Math.max(latestQuerySync, state.lastSync ?? 0);
 
   const metrics = useMemo(() => deriveStatusbarMetrics({
     providerHealthRows: providerHealth.data?.rows,
@@ -347,7 +347,7 @@ export function Statusbar({
   const latest: DecisionLogRecent | undefined = state.recent[0];
   // A live page's connection hook is the one clock for "synced" (#405).
   const liveStatus = useLiveStatus();
-  const lastSync = liveStatus?.syncedAt || state.lastSync;
+  const lastSync = liveStatus?.syncedAt || latestSync;
   const syncedAgo = lastSync ? fmtRelative(lastSync) : null;
 
   const navigateTo = (path: string, search?: Record<string, string>) => {
@@ -471,8 +471,8 @@ export function Statusbar({
           </span>
         </button>
 
-        {canReadComponentHealth && componentHealth.data?.components.length ? (() => {
-          const status = componentHealth.data.components.reduce((worst, component) =>
+        {canReadComponentHealth && publicComponents.length ? (() => {
+          const status = publicComponents.reduce((worst, component) =>
             (HEALTH_ORDER[component.status ?? 'unknown'] ?? 0) > (HEALTH_ORDER[worst] ?? 0) ? (component.status ?? 'unknown') : worst,
           'unknown');
           const tone = status === 'down' ? 'danger' : status === 'degraded' ? 'warn' : status === 'operational' ? 'good' : undefined;
@@ -552,7 +552,7 @@ export function Statusbar({
           onClick={handleRefresh}
         >
           <span className="status-seg__icon" aria-hidden="true">⟳</span>
-          <span className="status-seg__value">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
+          <span className="status-seg__value">{fill(t('shell.status.asOf'), { time: latestSync ? fmtTime(latestSync) : '—' })}</span>
         </button>
 
         <button

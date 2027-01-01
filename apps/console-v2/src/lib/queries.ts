@@ -4,6 +4,8 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { readRowsByFilters, readRowsByIds } from './joined-reads';
 import * as api from './api';
+import { scopedHealth, useHealthAccess } from './component-health';
+import type { ComponentHealthRow, ComponentHealthStatus } from './data-source';
 import { reportError } from './telemetry';
 import type { ListResult, DecisionLogEntry, SettingsResolution, UiTrace, UiOnboardingReadiness } from '../types/domain';
 
@@ -85,23 +87,49 @@ export const qk = {
     ['user_security_actions', userId ?? null, limit ?? 10] as const,
   userSessions: (userId?: string | null, limit?: number) =>
     ['user_sessions', userId ?? null, limit ?? 50] as const,
-  componentHealth: () => ['component_health_registry'] as const,
+  componentHealth: (scope: string) => ['component_health_registry', scope] as const,
 } as const;
 
-export function useComponentHealthRegistry(enabled = true) {
-  return useQuery({ queryKey: qk.componentHealth(), queryFn: () => api.component_health_registry_list_v1(), enabled });
+export function useComponentHealthRegistry() {
+  const access = useHealthAccess();
+  const query = useQuery({
+    queryKey: qk.componentHealth(access.key),
+    enabled: access.read,
+    queryFn: async () => {
+      if (!access.read) throw new Error('Health registry unavailable');
+      return scopedHealth(await api.component_health_registry_list_v1(), access);
+    },
+    gcTime: 0,
+    retry: false,
+  });
+  return { ...query, access };
 }
 
-export function useComponentHealthMutation() {
+type EventTitle = { component_id: string; title_en: string; title_ar: string };
+type ExistingEvent = { id: string; summary_en: string; summary_ar: string };
+export type HealthUpdate =
+  | { action: 'component'; payload: Omit<ComponentHealthRow, 'id' | 'status'> }
+  | { action: 'observation'; payload: { component_id: string; status: ComponentHealthStatus } }
+  | { action: 'incident'; payload: EventTitle & ({ status: 'active' } | (ExistingEvent & { status: 'resolved' })) }
+  | { action: 'maintenance'; payload: EventTitle & { starts_at: string; ends_at: string } &
+      ({ status: 'scheduled' } | (ExistingEvent & { status: 'cancelled' })) };
+
+export function useComponentHealthMutation(access: ReturnType<typeof useHealthAccess>) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (args: { action: 'component' | 'observation' | 'incident' | 'maintenance'; payload: Record<string, unknown> }) => {
-      if (args.action === 'component') return api.component_health_registry_upsert_v1(args.payload);
-      if (args.action === 'observation') return api.component_health_observation_append_v1(args.payload);
-      if (args.action === 'incident') return api.component_health_incident_upsert_v1(args.payload);
-      return api.component_health_maintenance_upsert_v1(args.payload);
+    mutationFn: async ({ action, payload }: HealthUpdate) => {
+      if (!access.write) throw new Error('Health update unavailable');
+      const rpc = {
+        component: api.component_health_registry_upsert_v1,
+        observation: api.component_health_observation_append_v1,
+        incident: api.component_health_incident_upsert_v1,
+        maintenance: api.component_health_maintenance_upsert_v1,
+      }[action];
+      const result = await rpc(payload);
+      if (result.ok !== true || !result.id) throw new Error('Health update rejected');
+      return result;
     },
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.componentHealth() }); },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.componentHealth(access.key) }),
   });
 }
 
