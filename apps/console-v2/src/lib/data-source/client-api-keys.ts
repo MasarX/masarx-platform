@@ -6,6 +6,11 @@ export interface ClientApiKey extends Record<string, unknown> {
   name: string;
   prefix: string;
   rights: string[];
+  environment?: 'sandbox' | 'live';
+  quota_per_hour?: number | null;
+  quota_per_day?: number | null;
+  allowlist_count?: number;
+  quota_projection?: { hour_used?: number; day_used?: number; projected_hourly?: number };
   client_id: string;
   client_name: string | null;
   sender_name: string | null;

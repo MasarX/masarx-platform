@@ -404,6 +404,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.client_api_keys_replace_v1(jsonb)', '{authenticated}', 'reviewed: client API keys; client_api_keys.manage for the own client; never more rights than the caller; pgTAP 0zz_client_api_keys_v1', 'postgres'),
   ('public.client_api_keys_stop_v1(jsonb)', '{authenticated}', 'reviewed: client API keys; client_api_keys.manage for the own client, or api_gateway.write in the own organization; pgTAP 0zz_client_api_keys_v1', 'postgres'),
   ('public.client_api_keys_switch_v1(jsonb)', '{authenticated}', 'reviewed: client API keys; api_gateway.write in the own organization; pgTAP 0zz_client_api_keys_v1', 'postgres'),
+  ('public.client_api_keys_usage_v1(jsonb)', '{authenticated}', 'Client administrators with the key rights or staff with api_gateway.read in the selected organization. Covered by 0zz_client_api_keys_v1.', 'postgres'),
   ('public.client_create_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_reactivate_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_suspend_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

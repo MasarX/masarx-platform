@@ -66,6 +66,11 @@ export function ClientApiKeys({ clientId }: { clientId?: string }) {
     },
     { key: 'rights', label: t(`${ROOT}.rights`), render: (_raw, key) => rights(key), searchText: rights },
     {
+      key: 'environment',
+      label: t(`${ROOT}.environment`),
+      render: (raw) => t(`${ROOT}.environments.${raw || 'live'}`),
+    },
+    {
       key: 'last_used_at',
       label: t(`${ROOT}.lastUsed`),
       type: 'datetime',
@@ -199,12 +204,20 @@ function KeyDetails({
     ['client', key.client_name],
     ['sender', key.sender_name ?? t(`${ROOT}.anySender`)],
     ['rights', rights],
+    ['environment', t(`${ROOT}.environments.${key.environment ?? 'live'}`)],
     ['starts', key.prefix],
     ['lastUsed', time(key.last_used_at, 'neverUsed')],
     ['until', time(key.expires_at, 'noEnd')],
     ['created', fmtDateTime(key.created_at)],
     ['by', key.owner_name],
     ['limit', fmtNumber(key.rate_limit_per_hour)],
+    ['quota', key.quota_per_day ? fmtNumber(key.quota_per_day) : t(`${ROOT}.noQuota`)],
+    [
+      'usage',
+      key.quota_projection?.day_used != null
+        ? fmtNumber(key.quota_projection.day_used)
+        : t(`${ROOT}.neverUsed`),
+    ],
   ];
   return (
     <div data-testid="client-api-key">

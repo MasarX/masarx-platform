@@ -80,6 +80,14 @@
     "reason": "Creates the tenant-scoped webhook catalog, destination, subscription, circuit-state and idempotent test-event tables with guarded RPC seams, RLS policies, and a validated append-only ingress registry extension."
   },
   {
+    "file": "20261230110503_client_api_keys_track_3_pr_3e.sql",
+    "sha256": "9ef67200fc3e4d49cafd7c3a5e83f4f4588d056cd33ff6a25fbdd4c413c33be3",
+    "issue": 3002,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T05:23:59Z",
+    "reason": "When the idempotency ledger is installed, renames the internal gateway function to keep its exact replay behavior behind current key, network, environment, scope and quota checks. Reinstates the original signature in the same transaction. No existing table, column or row is removed."
+  },
+  {
     "file": "20261230101717_api_contract_views_repair_v1.sql",
     "sha256": "60ba2d18f465eb0829aab00521759c729b4d5bf862a6b0127ce1fc5d47412053",
     "issue": 3006,

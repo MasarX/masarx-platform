@@ -32,6 +32,7 @@ const API_GATEWAY_CORS_HEADERS = [
   "x-client-info",
   "x-correlation-id",
   "x-masarx-replay-of",
+  "x-masarx-environment",
   "x-request-id",
   "x-webhook-token",
 ];
@@ -131,6 +132,16 @@ const normaliseRequestHeaders = (req: Request): Record<string, string> => {
     normalized[normalizeHeaderKey(key)] = value;
   }
   return normalized;
+};
+
+const resolveServerClientIp = (serverInfo: unknown): string => {
+  if (!serverInfo || typeof serverInfo !== "object") return "";
+  const remoteAddr = (serverInfo as { remoteAddr?: unknown }).remoteAddr;
+  if (!remoteAddr || typeof remoteAddr !== "object") return "";
+  const hostname = (remoteAddr as { hostname?: unknown }).hostname;
+  if (typeof hostname !== "string") return "";
+  const value = hostname.trim();
+  return value && !value.includes(",") && !/[\s\u0000-\u001f\u007f]/.test(value) ? value : "";
 };
 
 const readGatewayTokenFromHeaders = (req: Request, url: URL): string => {
@@ -490,7 +501,7 @@ const runAcceptedAsyncDispatch = ({
   return task;
 };
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request, serverInfo?: unknown): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: API_GATEWAY_CORS_ALLOW_ORIGINS,
@@ -650,6 +661,11 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   }
 
   const requestHeaders = normaliseRequestHeaders(req);
+  // Never forward a caller-provided value for this authorization input. The
+  // edge runtime supplies remoteAddr outside the HTTP header namespace.
+  delete requestHeaders["x-masarx-server-client-ip"];
+  const serverClientIp = resolveServerClientIp(serverInfo);
+  if (serverClientIp) requestHeaders["x-masarx-server-client-ip"] = serverClientIp;
   if (!requestHeaders["x-correlation-id"]) {
     requestHeaders["x-correlation-id"] = correlationId;
   }

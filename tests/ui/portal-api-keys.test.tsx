@@ -126,6 +126,7 @@ describe("the client's API keys", () => {
           rights: ["shipments.read"],
           sender_id: "s-1",
           end_date: "2027-01-31",
+          environment: "live",
         },
       },
       { retries: 0 },
