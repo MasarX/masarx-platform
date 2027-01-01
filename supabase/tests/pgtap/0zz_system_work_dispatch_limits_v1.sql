@@ -58,7 +58,8 @@ BEGIN
       (id, organization_id, scope_type, scope_id, source_workflow_template_id, target_workflow_template_id)
       VALUES (binding, org, 'tenant', org, src, target);
     PERFORM public.upsert_tenant_domain_event_policy(org,
-      jsonb_build_object('limits.synthetic', jsonb_build_object('workflow_template_id', target)));
+      jsonb_build_object('limits.synthetic', jsonb_build_object('workflow_template_id', target),
+                        'limits.shared', jsonb_build_object('workflow_template_id', src)));
     FOR n IN 1..4 LOOP
       stamp := timestamptz '2000-01-01 00:00:00+00'
         + make_interval(secs => n + CASE WHEN org = healthy THEN 10 ELSE 0 END);
@@ -201,6 +202,22 @@ BEGIN
     AND event_type = 'limits.synthetic' AND resource_id <> shared_resource AND status = 'processing'), 2,
     'the next independent request uses the released slot');
   RETURN NEXT is(public.system_work_capacity_v1('requests', healthy, 0, 2), 0, 'three distinct leases spent the full minute');
+
+  -- Same template, resource and key, one remaining credit in each organization.
+  UPDATE public.system_work_noisy_neighbor_policy SET max_inflight = 3, max_per_minute = 4
+    WHERE scope_id = healthy AND queue_key = 'requests';
+  INSERT INTO public.domain_events (organization_id, event_type, resource_type, resource_id, created_at)
+    VALUES (healthy, 'limits.shared', 'shipment', shared_resource, stamp),
+           (capped, 'limits.shared', 'shipment', shared_resource, stamp + interval '1 second');
+  PERFORM pg_temp.dispatch_tick();
+  RETURN NEXT ok((SELECT count(DISTINCT r.id) = 2 AND count(DISTINCT r.idempotency_key) = 1
+    AND bool_and(r.context->>'organization_id' = e.organization_id::text)
+    FROM public.domain_events e JOIN public.workflow_runs r ON r.id = e.workflow_run_id
+    WHERE e.resource_id = shared_resource AND e.event_type = 'limits.shared' AND e.status = 'processing'
+      AND r.workflow_template_id = src), 'a shared template and key still produce two tenant-owned runs');
+  FOREACH org IN ARRAY ARRAY[capped, healthy] LOOP
+    RETURN NEXT is(public.system_work_capacity_v1('requests', org, 0, 1), 0, 'each tenant spent its own final credit');
+  END LOOP;
 END;
 $$;
 SELECT * FROM pg_temp.test_dispatch();
