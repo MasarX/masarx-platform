@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(8);
+SELECT plan(10);
 
 -- ============================================================================
 -- Fixture data
@@ -242,7 +242,7 @@ INSERT INTO outbound_calls (
     '77777777-0000-0000-0000-000000000202',
     'comms_sms',
     'recipient',
-    '99999999-0000-0000-0000-000000000999',
+    '99999999-0000-0000-0000-000000000001',
     'POST',
     'comms://sms',
     '{}'::jsonb,
@@ -261,9 +261,14 @@ SET target_type = EXCLUDED.target_type,
     shipment_id = EXCLUDED.shipment_id,
     workflow_run_step_id = EXCLUDED.workflow_run_step_id;
 
-UPDATE outbound_calls
-SET shipment_id = '88888888-0000-0000-0000-000000000001'
+-- Reproduce an unresolved historical call. New inserts must have a valid target.
+ALTER TABLE public.outbound_calls DISABLE TRIGGER trg_outbound_calls_tenant;
+UPDATE public.outbound_calls
+SET target_id = '99999999-0000-0000-0000-000000000999',
+    shipment_id = '88888888-0000-0000-0000-000000000001',
+    organization_id = NULL
 WHERE id = '77777777-0000-0000-0000-000000000202';
+ALTER TABLE public.outbound_calls ENABLE TRIGGER trg_outbound_calls_tenant;
 
 -- ============================================================================
 -- Tests
@@ -293,11 +298,26 @@ SELECT is(
     'resolve_organization_id_strict finds outbound_call organization from recipient target'
 );
 
-SELECT is(
-    resolve_organization_id_strict('outbound_call', '77777777-0000-0000-0000-000000000202'),
-    'aaaaaaaa-0000-0000-0000-000000000001'::UUID,
-    'resolve_organization_id_strict falls back to shipment organization for outbound_call'
+SELECT throws_ok(
+    $$SELECT public.resolve_organization_id_strict('outbound_call', '77777777-0000-0000-0000-000000000202')$$,
+    'P0001', 'Unable to resolve organization_id for resource_type=outbound_call resource_id=77777777-0000-0000-0000-000000000202',
+    'an unresolved historical call cannot inherit its shipment organization'
 );
+
+SELECT throws_ok(
+    $$SELECT public.log_api_call_event('77777777-0000-0000-0000-000000000202', '{}', '{}', 200, 5, NULL)$$,
+    'P0001', 'Unable to resolve organization_id for resource_type=outbound_call resource_id=77777777-0000-0000-0000-000000000202',
+    'the audit writer rejects an unresolved historical call before any insert'
+);
+
+SELECT set_config('app.answered_call_id', '77777777-0000-0000-0000-000000000202', true);
+SELECT ok(
+    public.provider_answer_setting_organization_v1('label_design') IS NULL
+    AND NOT public.provider_answer_setting_allowed_v1('label_design',
+        '{"organization_id":"aaaaaaaa-0000-0000-0000-000000000001"}', NULL),
+    'a missing materialized owner cannot authorize answer-time settings through a workflow or shipment'
+);
+SELECT set_config('app.answered_call_id', '', true);
 
 SELECT is(
     (SELECT batch_size FROM check_throttle('test_worker')),
