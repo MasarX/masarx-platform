@@ -64,6 +64,28 @@ test('requires both real publication requests and the exact rendered synthetic t
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test('tracking POSTs stay on the verified Edge origin even on redirects', async () => {
+  const { checkTracking } = await import('../../../scripts/ci-hosted/stg-journeys.mjs');
+  const { launch, page } = mockPublication();
+  await checkTracking(origin, project, fixture, {}, launch);
+  const [, handle] = page.route.mock.calls[0];
+  const attempt = (url, status) => ({
+    request: () => ({ url: () => url }),
+    fetch: jest.fn(async () => ({ status: () => status })),
+    abort: jest.fn(), fulfill: jest.fn(),
+  });
+  const external = attempt('https://other.example.test/functions/v1/public-shipment-tracking/verify', 200);
+  const redirect = attempt(endpoint + 'lookup', 307);
+  const direct = attempt(endpoint + 'verify', 200);
+  for (const route of [external, redirect, direct]) await handle(route);
+  expect(external.fetch).not.toHaveBeenCalled();
+  expect(external.abort).toHaveBeenCalledTimes(1);
+  expect(redirect.fetch).toHaveBeenCalledWith(expect.objectContaining({ maxRedirects: 0 }));
+  expect(redirect.abort).toHaveBeenCalledTimes(1);
+  expect(redirect.fulfill).not.toHaveBeenCalled();
+  expect(direct.fulfill).toHaveBeenCalledTimes(1);
+});
+
 test.each([
   [{ wrongResult: true }, 'incorrect rendered tracking result'],
   [{ wrongTarget: true }, 'unexpected tracking publication'],

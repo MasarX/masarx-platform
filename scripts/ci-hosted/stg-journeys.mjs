@@ -12,7 +12,7 @@ function requireValue(value, reason) {
 
 const markerOptions = { maxRedirects: 0, timeout: 10_000, headers: { 'cache-control': 'no-store' } };
 
-export async function withVerifiedPreviews(env, origins, output, use, newContext = () => playwrightRequest.newContext()) {
+export async function withVerifiedPreviews(env, origins, output, checkPreviews, newContext = () => playwrightRequest.newContext()) {
   requireValue(origins.length === 2 && origins[0] !== origins[1] && origins.every(isPreviewOrigin), 'candidate preview binding');
   const contexts = new Map();
   async function markerRequest(url) {
@@ -57,7 +57,7 @@ export async function withVerifiedPreviews(env, origins, output, use, newContext
       });
     }
     writeFileSync(output, JSON.stringify({ cookies, origins: [] }), { flag: 'wx', mode: 0o600 });
-    return await use(markerRequest);
+    return await checkPreviews(markerRequest);
   } finally {
     await Promise.all([...contexts.values()].map(context => context.dispose()));
   }
@@ -67,15 +67,26 @@ export async function checkTracking(origin, projectOrigin, { reference, phoneLas
   launch = options => chromium.launch(options)) {
   const browser = await launch({ env: browserEnv });
   try {
-    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const page = await browser.newPage({ serviceWorkers: 'block', acceptDownloads: false });
     const edgePath = '/functions/v1/public-shipment-tracking/';
-    await page.route(url => url.pathname.startsWith(edgePath),
-      route => new URL(route.request().url()).origin === projectOrigin ? route.continue() : route.abort());
+    await page.route(url => url.pathname.startsWith(edgePath), async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== projectOrigin || url.username || url.password) return route.abort();
+      // A continued POST can follow a 307 outside Playwright's route interception.
+      try {
+        const response = await route.fetch({ maxRedirects: 0, timeout: 15_000 });
+        if (response.status() >= 300 && response.status() < 400) return await route.abort();
+        await route.fulfill({ response });
+      } catch {
+        await route.abort().catch(() => {});
+      }
+    });
     const tracking = new URL('/track/', origin);
     const loaded = await page.goto(tracking.href, { waitUntil: 'domcontentloaded' });
     requireValue(loaded?.ok() && new URL(page.url()).origin === origin, 'published tracking page');
 
     async function submit(action, form, field, value) {
+      requireValue(new URL(page.url()).origin === origin, 'published tracking form');
       await page.locator(form).locator('[name="' + field + '"]').fill(value);
       await page.waitForFunction(() => Boolean(document.querySelector('input[name="cf-turnstile-response"]')?.value),
         undefined, { timeout: 15_000 });

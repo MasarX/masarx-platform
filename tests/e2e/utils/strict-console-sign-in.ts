@@ -1,3 +1,4 @@
+import { fillPasswordForm } from "./signed-in-browser";
 import { readFileSync } from "node:fs";
 import type { BrowserContext, Request, Response } from "@playwright/test";
 import * as sweepRoles from "../../../config/dev/sweep-roles.json";
@@ -103,32 +104,7 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
     try {
       await page.goto(url.href, { waitUntil: "domcontentloaded", timeout });
       const gate = page.getByTestId(authGate);
-      const form = page
-        .getByTestId(authGate + "-sign-in")
-        .and(page.locator('[data-hydrated="true"]'))
-        .locator("form");
-      await form.waitFor({ state: "visible", timeout });
-      if (new URL(page.url()).origin !== url.origin) throw new Error();
-      const method = form.locator('input[type="radio"][name="method"][value="password"]');
-      if (await method.count()) await method.check({ timeout });
-      await Promise.all([
-        form.locator('input[name="email"]').waitFor({ state: "visible", timeout }),
-        form.locator('input[name="password"]').waitFor({ state: "visible", timeout }),
-      ]);
-
-      // Playwright's fill step logs the supplied value. Use the native setter so React sees one input event per field.
-      const filled = await form.evaluate((element, { email, password }) => {
-        const emailInput = element.querySelector<HTMLInputElement>('input[name="email"]');
-        const passwordInput = element.querySelector<HTMLInputElement>('input[name="password"]');
-        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-        if (!emailInput || !passwordInput || !setValue) return false;
-        setValue.call(emailInput, email);
-        emailInput.dispatchEvent(new Event("input", { bubbles: true }));
-        setValue.call(passwordInput, password);
-        passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
-        return true;
-      }, { email, password }, { timeout });
-      if (!filled) throw new Error();
+      const form = await fillPasswordForm(page, authGate, url.origin, { email, password }, timeout);
 
       let response: Response | undefined;
       const captureGrantResponse = (result: Response) => {

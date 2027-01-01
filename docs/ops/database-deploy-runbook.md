@@ -13,6 +13,12 @@ Rerun **Admit the exact ref and lane** with its dependent jobs or rerun all jobs
 - `managed` enables the managed database and hosted publishers, database size report and purge, Edge startup check, diagnostics, outbound probe, design sweeps, schema readout, dry run and FieldOps Play internal build. Play still requires its separate public build configuration.
 - `self-hosted` retains release verification and publishes a commit-bound `dev-deploy-request` artifact. Managed publishers stay skipped, the daily size report records a skip notice and manual managed operations fail with a target error. The advisory artifact proves neither deployment nor authorization to deploy. A controller operation requires separate explicit initiation and verification of the published image manifest. Request upload can precede image publication.
 
+### Browser checks for an enrolled synthetic DEV slot
+
+After seeding the same release, call [`proveDevSlotBrowser({ target, manifest, profile, receipt, passwords })`](../../scripts/deploy/dev-slot-browser.mjs) inside the private operator process. Take `target` from trusted enrollment and publication records. Supply `environment: 'dev'`, `synthetic: true`, the enrollment UUID as `slotId`, the full commit as `release` and the independently verified `sha256:` digest of the exact image manifest bytes as `manifestDigest`. Supply the original manifest and browser profile JSON strings, the slot seed’s returned receipt and the same journey password JSON string. Keep them in memory and disable debug logging. Never derive trust from the served apps or the advisory handoff.
+
+Use the locked checkout with Playwright Chromium, trusted TLS, access to every profile origin and a working Landing challenge configuration. The check verifies frontend markers and legacy redirects before and after dispatcher, sender and tracking reads. It closes each session and emits no browser artifacts. A rejected check identifies the failed stage. Resolve any mismatch or session cleanup failure before accepting the release.
+
 ### Managed DEV dry run
 
 1. Dispatch `operation=dev-dry-run` with the approved DEV `project_ref`. If the environment has a configured project reference, the input must match it.
