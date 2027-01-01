@@ -12,7 +12,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(83);
+SELECT plan(90);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -350,6 +350,27 @@ BEGIN
 
   SELECT array_agg(i.tracking_number ORDER BY i.tracking_number) INTO v_all_parcels
   FROM public.fieldops_v2_inductions i WHERE i.organization_id = org_a;
+
+  PERFORM pg_temp.act_as(loader_one, org_a);
+  INSERT INTO public.mobile_v2_active_role (user_id, organization_id, role_key) VALUES (loader_one, org_a, 'loader');
+  RETURN NEXT is(public.fieldops_read_role_ids_v1(org_a, 'loader', ARRAY['tasks.read']), ARRAY[warehouse_role_a],
+    'an active loader assignment supplies the screen role');
+  RETURN NEXT is(public.fieldops_route_read_role_v1('loader', org_a, 'tasks'), 'loader',
+    'an active loader can open the task route');
+  RETURN NEXT is(ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('route_execution_manifest.read')),
+    ARRAY[warehouse_one], 'the loader sees exactly the assigned warehouse');
+  UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now()
+  WHERE user_id = loader_one AND role_id = warehouse_role_a;
+  RETURN NEXT ok(public.user_has_permission_v1('tasks.read', org_a), 'dispatcher still grants tasks.read');
+  RETURN NEXT throws_ok(format('SELECT public.fieldops_read_role_ids_v1(%L, ''loader'', ARRAY[''tasks.read''])', org_a),
+    '42501', NULL, 'the saved loader cannot borrow the dispatcher permission after expiry');
+  RETURN NEXT throws_ok(format('SELECT public.fieldops_route_read_role_v1(''loader'', %L, ''tasks'')', org_a),
+    '42501', NULL, 'the saved loader cannot open routes after expiry');
+  RETURN NEXT is(ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('route_execution_manifest.read')),
+    ARRAY[]::uuid[], 'dispatcher cannot borrow the expired warehouse membership');
+  UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_to = NULL
+  WHERE user_id = loader_one AND role_id = warehouse_role_a;
+  DELETE FROM public.mobile_v2_active_role WHERE user_id = loader_one;
 
   EXECUTE 'SET LOCAL ROLE authenticated';
 

@@ -3,7 +3,12 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(25);
+SELECT plan(26);
+
+SELECT ok(NOT has_table_privilege('anon', 'public.rbac_effective_assignments_v1', 'SELECT')
+      AND NOT has_table_privilege('authenticated', 'public.rbac_effective_assignments_v1', 'SELECT')
+      AND NOT has_table_privilege('service_role', 'public.rbac_effective_assignments_v1', 'SELECT'),
+  'the assignment projection is internal to the permission checks');
 
 DO $$
 DECLARE

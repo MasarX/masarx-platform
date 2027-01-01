@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(177);
+SELECT plan(182);
 
 CREATE FUNCTION pg_temp.hub_actor(p_actor uuid)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -157,6 +157,25 @@ BEGIN
   RETURN NEXT is(public.ui_apply_navigation_items_v1(v_body, '{}', 'tenant', v_org, v_counter, 'ops_admin'),
     v_body, 'Navigation evaluates the requested counter user instead of the caller');
   PERFORM pg_temp.hub_actor(v_counter);
+  -- The counter still has ops_admin, but only warehouse_operator holds the branch membership.
+  UPDATE public.rbac_user_role_assignments a SET effective_from = now() + interval '1 microsecond'
+  FROM public.rbac_roles r WHERE a.user_id = v_counter AND r.id = a.role_id AND r.key = 'warehouse_operator';
+  RETURN NEXT is(ARRAY(SELECT public.fieldops_hub_pickup_branches_v1(v_org, 'hub_pickup.read', v_counter)),
+    ARRAY[]::uuid[], 'a future warehouse assignment does not qualify the counter at any branch');
+  UPDATE public.rbac_user_role_assignments a SET effective_from = now(), effective_to = now() + interval '1 microsecond'
+  FROM public.rbac_roles r WHERE a.user_id = v_counter AND r.id = a.role_id AND r.key = 'warehouse_operator';
+  RETURN NEXT is(ARRAY(SELECT public.fieldops_hub_pickup_branches_v1(v_org, 'hub_pickup.read', v_counter)),
+    ARRAY[v_branch], 'at the inclusive start only the matching branch is visible');
+  RETURN NEXT is(ARRAY(SELECT public.fieldops_hub_pickup_branches_v1(v_foreign, 'hub_pickup.read', v_counter)),
+    ARRAY[]::uuid[], 'the effective assignment grants no branch in another tenant');
+  UPDATE public.rbac_user_role_assignments a SET effective_from = now() - interval '1 hour', effective_to = now()
+  FROM public.rbac_roles r WHERE a.user_id = v_counter AND r.id = a.role_id AND r.key = 'warehouse_operator';
+  RETURN NEXT is(ARRAY(SELECT public.fieldops_hub_pickup_branches_v1(v_org, 'hub_pickup.read', v_counter)),
+    ARRAY[]::uuid[], 'the branch disappears at the exclusive end before revocation');
+  RETURN NEXT is(ARRAY(SELECT public.fieldops_hub_pickup_branches_v1(v_org, 'hub_pickup.read', v_peer)),
+    ARRAY[v_branch], 'an indefinite assignment at the same branch remains eligible');
+  UPDATE public.rbac_user_role_assignments a SET effective_from = now(), effective_to = NULL
+  FROM public.rbac_roles r WHERE a.user_id = v_counter AND r.id = a.role_id AND r.key = 'warehouse_operator';
   RETURN NEXT is(public.ui_apply_navigation_items_v1(v_body, '{}', 'tenant', v_org, v_ungranted, 'ops_admin') #>> '{0,disabled_reason}',
     'missing_capability', 'An authorized caller cannot enable navigation for an ungranted subject');
   RETURN NEXT is(public.ui_apply_navigation_items_v1(v_body, '{}', 'client', v_org, v_counter, 'ops_admin') #>> '{0,disabled_reason}',
