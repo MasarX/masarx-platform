@@ -14,6 +14,14 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('mfa_policy_for_user_v1', 'Requires the caller’s own user and organization.'),
+  ('mfa_webauthn_readiness_v1', 'Uses the self-only MFA policy resolver.'),
+  ('mfa_register_backup_factor_v1', 'Registers inventory only for the authenticated caller in their organization.'),
+  ('mfa_revoke_backup_factor_v1', 'Revokes only caller-owned inventory in the current organization.'),
+  ('mfa_upsert_requirement_policy_v1', 'Requires settings.write or settings.approve in the current organization.'),
+  ('mfa_request_break_glass_v1', 'Checks settings.write and target organization and policy.'),
+  ('mfa_approve_break_glass_v1', 'Checks settings.approve, organization, independent approver and target policy.'),
+  ('mfa_complete_break_glass_v1', 'Checks settings.approve, organization, dual approval and target policy.'),
   ('assert_feature_flags_write_v1',
    'Raises unless the caller is platform staff with feature_flags.write (20261225114700_feature_flag_rollout_v1.sql).'),
   ('assert_capability_v1',

@@ -7,17 +7,18 @@ import { Button } from "./button";
 import { Input } from "./input";
 import { createUiTranslator } from "./i18n";
 
-type MfaApi = ReturnType<typeof createBrowserClient>["auth"]["mfa"];
+type Client = Pick<ReturnType<typeof createBrowserClient>, "rpc" | "auth">;
 type Factor = { id: string; friendly_name?: string };
 type Enrollment = { qrCode: string; secret: string };
 
 type AuthMfaProps = {
-  mfa: MfaApi;
+  client: Client;
   onVerified: () => void | Promise<void>;
   onSignOut: () => Promise<void>;
 };
 
-export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
+export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
+  const mfa = client.auth.mfa;
   const locale = useLocale();
   const t = React.useMemo(() => createUiTranslator("ui.auth.mfa", { locale }), [locale]);
   const codeId = React.useId();
@@ -26,6 +27,11 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
   const [enrollment, setEnrollment] = React.useState<Enrollment | null>(null);
   const [factorId, setFactorId] = React.useState("");
   const [code, setCode] = React.useState("");
+  const [passkey, setPasskey] = React.useState<string | null>(null);
+  const [visit, setVisit] = React.useState<string | null>(null);
+  const [authorizePasskey, setAuthorizePasskey] = React.useState(false);
+  const [canRecover, setCanRecover] = React.useState(false);
+  const [recovering, setRecovering] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const busy = React.useRef(false);
@@ -33,8 +39,8 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
   const hasFactor = Boolean(factorId);
 
   React.useEffect(() => {
-    if (hasFactor) codeInput.current?.focus();
-  }, [hasFactor]);
+    if (hasFactor || recovering) codeInput.current?.focus();
+  }, [hasFactor, recovering]);
 
   async function run(action: () => Promise<void>, errorKey: string) {
     if (busy.current) return;
@@ -52,10 +58,26 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
   }
 
   async function prepare() {
-    const { data, error: listError } = await mfa.listFactors();
-    if (listError) throw listError;
+    const [{ data, error: listError }, { data: policy, error: policyError }] = await Promise.all([
+      mfa.listFactors(), client.rpc("mfa_policy_for_user_v1"),
+    ]);
+    if (listError || policyError || typeof policy?.require_phishing_resistant !== "boolean" ||
+        typeof policy.recovery_codes_enabled !== "boolean" || typeof policy.webauthn_ready !== "boolean" ||
+        ![1, 2].includes(policy.required_aal)) throw new Error("MFA policy unavailable");
+    setVisit(policy.support_session_id ?? null);
+    const key = data.webauthn[0]?.id;
+    const resistant = policy.require_phishing_resistant;
+    if (!key && resistant && !policy.webauthn_ready) throw new Error("WebAuthn unavailable");
+    setCanRecover(!resistant && policy.recovery_codes_enabled && data.recovery_code.length > 0);
+    if (key) {
+      setPasskey(key);
+      if (resistant || !data.totp.length) return;
+    }
     const firstFactor = data.totp[0];
+    if (resistant && !firstFactor) return setPasskey("");
     if (firstFactor) {
+      // Auth requires AAL2 before adding a second factor. Only WebAuthn unlocks access.
+      setAuthorizePasskey(resistant);
       setFactors(data.totp);
       setFactorId(firstFactor.id);
       return;
@@ -77,14 +99,35 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
     setFactorId(newFactor.id);
   }
 
+  async function verifyPasskey() {
+    const { data, error } = passkey
+      ? await mfa.webauthn.authenticate({ factorId: passkey })
+      : await mfa.webauthn.register({ friendlyName: t("passkeyName") });
+    if (error || !data?.access_token) throw new Error("WebAuthn verification failed");
+    await onVerified();
+  }
+
   async function verify(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const suppliedCode = code.trim();
+    if (recovering && canRecover && suppliedCode) {
+      await run(async () => {
+        setCode("");
+        const { error } = await mfa.recoveryCodes.verify({ code: suppliedCode });
+        if (error) throw error;
+        await onVerified();
+      }, "recoveryFailed");
+      return;
+    }
     if (!factorId || !/^[0-9]{6}$/.test(suppliedCode)) return;
     await run(async () => {
       setCode("");
       const { error: verifyError } = await mfa.challengeAndVerify({ factorId, code: suppliedCode });
       if (verifyError) throw verifyError;
+      if (authorizePasskey) {
+        setFactorId("");
+        return setPasskey("");
+      }
       setEnrollment(null);
       await onVerified();
     }, "verificationFailed");
@@ -93,15 +136,16 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
   return (
     <div className="space-y-4" data-testid="auth-mfa">
       <h1 className="text-xl font-semibold">{t("title")}</h1>
-      {!factorId ? (
+      {!factorId && !recovering && passkey === null ? (
         <div className="space-y-3">
           <p>{t("description")}</p>
           <Button type="button" loading={pending} onClick={() => void run(prepare, "setupFailed")}>
             {t("continue")}
           </Button>
         </div>
-      ) : (
+      ) : factorId || recovering ? (
         <form onSubmit={verify} className="space-y-3">
+          {authorizePasskey ? <p>{t("authorizePasskey")}</p> : null}
           {enrollment ? (
             <div className="space-y-2">
               <p>{t("setupInstructions")}</p>
@@ -111,7 +155,7 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
               <p>{t("manualKey")} <code dir="ltr" className="break-all">{enrollment.secret}</code></p>
             </div>
           ) : null}
-          {factors && factors.length > 1 ? (
+          {!recovering && factors && factors.length > 1 ? (
             <label htmlFor={factorInputId} className="block">
               {t("factorLabel")}
               <select id={factorInputId} className="ms-2" value={factorId} disabled={pending}
@@ -122,23 +166,44 @@ export function AuthMfa({ mfa, onVerified, onSignOut }: AuthMfaProps) {
               </select>
             </label>
           ) : null}
-          <label htmlFor={codeId} className="block">{t("codeLabel")}</label>
+          <label htmlFor={codeId} className="block">{t(recovering ? "recoveryCodeLabel" : "codeLabel")}</label>
           <Input
             ref={codeInput}
             id={codeId}
             dir="ltr"
-            inputMode="numeric"
+            inputMode={recovering ? "text" : "numeric"}
             autoComplete="one-time-code"
-            maxLength={6}
-            pattern="[0-9]{6}"
+            maxLength={recovering ? 128 : 6}
+            pattern={recovering ? undefined : "[0-9]{6}"}
             required
             disabled={pending}
             value={code}
             onChange={(event) => setCode(event.target.value)}
           />
-          <Button type="submit" loading={pending}>{t("verify")}</Button>
+          <Button type="submit" loading={pending}>{t(recovering ? "verifyRecovery" : "verify")}</Button>
         </form>
-      )}
+      ) : null}
+      {canRecover && (!recovering || factorId) ? (
+        <Button type="button" variant="soft" disabled={pending} onClick={() => {
+          setRecovering(!recovering);
+          setCode("");
+          setError(null);
+        }}>
+          {t(recovering ? "authenticatorMethod" : "recoveryMethod")}
+        </Button>
+      ) : null}
+      {passkey !== null ? (
+        <Button type="button" variant="soft" disabled={pending} onClick={() => void run(verifyPasskey, "passkeyFailed")}>
+          {t(passkey ? "usePasskey" : "registerPasskey")}
+        </Button>
+      ) : null}
+      {visit ? (
+        <Button type="button" variant="soft" disabled={pending} onClick={() => void run(async () => {
+          const { data, error } = await client.rpc("support_access_end_v1", { p_session_id: visit });
+          if (error || data?.ok !== true) throw new Error("Exit denied");
+          window.location.reload();
+        }, "exitFailed")}>{t("endVisit")}</Button>
+      ) : null}
       {error ? <p role="alert">{t(error)}</p> : null}
       <Button type="button" variant="ghost" disabled={pending} onClick={() => void run(onSignOut, "signOutFailed")}>
         {t("signOut")}

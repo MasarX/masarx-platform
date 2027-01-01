@@ -119,7 +119,7 @@ export function LoginModule() {
     return (
       <main className="page" data-testid="login-module" style={{ padding: 24 }}>
         <AuthMfa
-          mfa={authClient.auth.mfa}
+          client={authClient}
           onVerified={identity.refreshSession}
           onSignOut={signOutConsole}
         />
