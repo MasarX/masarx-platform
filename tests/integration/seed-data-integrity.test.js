@@ -153,6 +153,55 @@ async function enrollment(db, slotId) {
   return { environment: 'dev', synthetic: true, slotId, systemIdentifier: slot.system_identifier, release };
 }
 
+// Only the disposable test adapter translates the synthetic HTTPS origin to the
+// already validated loopback gateway. Both password sign-ins and all RPCs go to Supabase.
+async function rehearseDrivers(db, target, passwords, local, organizationId) {
+  const { verifyDevSlotFieldOps } = await import('../../scripts/deploy/dev-slot-journeys.mjs');
+  const { REPOSITORY, readProfile, sha256 } = await import('../../config/ops/images/dev-runtime/profile.mjs');
+  const hosts = Object.fromEntries(['console', 'console-v2', 'kong', 'landing', 'portal'].map(k => [k, k + '.example.test']));
+  const profile = JSON.stringify({ hosts, anon_key: local.SUPABASE_ANON_KEY });
+  const manifest = { kind: 'dev-runtime', schema_version: 1, repository: REPOSITORY, ref: 'refs/heads/main',
+    commit: target.release, public_config_sha256: sha256(readProfile(profile).bytes) };
+  const inputs = { manifest, profile, attemptId: randomUUID(), passwords,
+    driverPasswords: [0, 1].map(() => randomBytes(28).toString('hex') + 'Aa1!') };
+  const snapshot = async () => (await db.query(`SELECT id, xmin, to_jsonb(s) AS value FROM public.shipments s
+    WHERE organization_id = $1 ORDER BY id`, [organizationId])).rows;
+  const before = await snapshot();
+  expect(before.length).toBeGreaterThan(0);
+  const request = global.fetch;
+  const gateway = jest.spyOn(global, 'fetch').mockImplementation((input, options) => {
+    const url = new URL(input);
+    if (url.origin !== 'https://' + hosts.kong || options.redirect !== 'error') throw new Error('Unexpected transport');
+    return request(new URL(url.pathname + url.search, local.SUPABASE_URL), options);
+  });
+  const query = db.query;
+  try {
+    // Simulate a lost connection before fixture deletion. A retry must identify
+    // the same two committed accounts and stop without reassigning anything.
+    db.query = (sql, args) => {
+      if (sql.startsWith('DELETE FROM public.route_stops')) throw new Error('Interrupted cleanup');
+      return query(sql, args);
+    };
+    await expect(verifyDevSlotFieldOps(db, target, inputs)).rejects.toThrow(/cleanup$/);
+    db.query = query;
+    const drivers = await query(`SELECT id FROM auth.users WHERE raw_app_meta_data->>'dev_fieldops' = $1`, [inputs.attemptId]);
+    expect(drivers.rowCount).toBe(2);
+    const ids = drivers.rows.map(row => row.id);
+    expect((await query('SELECT DISTINCT user_id FROM auth.sessions WHERE user_id = ANY($1::uuid[])', [ids])).rowCount).toBe(2);
+    await expect(verifyDevSlotFieldOps(db, target, inputs)).resolves.toEqual({ assigned: true, unrelatedDenied: true, cleaned: true });
+    expect((await query(`SELECT id FROM public.route_runs WHERE organization_id = $1
+      UNION ALL SELECT id FROM public.route_stops WHERE organization_id = $1
+      UNION ALL SELECT id FROM public.users WHERE id = ANY($2::uuid[])
+      UNION ALL SELECT id FROM auth.users WHERE id = ANY($2::uuid[])
+      UNION ALL SELECT user_id FROM auth.identities WHERE user_id = ANY($2::uuid[])
+      UNION ALL SELECT user_id FROM auth.sessions WHERE user_id = ANY($2::uuid[])`, [organizationId, ids])).rowCount).toBe(0);
+    expect(await snapshot()).toEqual(before);
+  } finally {
+    db.query = query;
+    gateway.mockRestore();
+  }
+}
+
 test('committed DEV sweep logins can sign in with their exact scopes and survive a repeated seed', async () => {
   const { journeyFixture } = await import('../../scripts/deploy/dev-sweep-users.mjs');
   const { seedDevSlotJourneys } = await import('../../scripts/deploy/dev-slot-journeys.mjs');
@@ -219,6 +268,8 @@ test('committed DEV sweep logins can sign in with their exact scopes and survive
       expect(data.capabilities).toEqual(expect.arrayContaining(roles[role].required));
       expect(data.capabilities.every(cap => [...roles[role].required, ...roles[role].optional].includes(cap))).toBe(true);
     }
+    await rehearseDrivers(db, target, passwords, local, organizationId);
+    expect(await run()).toEqual(fixture);
     const after = await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails]);
     const changed = { ...JSON.parse(passwords), dispatcher: randomBytes(28).toString('hex') };
     await expect(seedDevSlotJourneys(db, target, JSON.stringify(changed))).rejects.toThrow(/ownership/);
