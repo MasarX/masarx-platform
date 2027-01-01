@@ -11,6 +11,11 @@ import * as tenants from './data-source/tenants';
 const KEY = 'tenant_admin';
 
 const PAGE_SIZE = 50;
+const ERASURE_POLL_MS = 60_000;
+
+function hasPendingErasure(page: tenants.TenantDirectoryResult | undefined) {
+  return page?.tenants.some((row) => row.erase_pending === true);
+}
 
 async function refreshTenants(client: QueryClient): Promise<void> {
   await Promise.all([
@@ -24,13 +29,35 @@ export function usePlatformTenants(
   cursor: tenants.TenantDirectoryCursor | null,
   enabled: boolean,
 ) {
-  const page = (after: tenants.TenantDirectoryCursor | null) => ({
-    queryKey: [KEY, 'list', filters, after],
-    queryFn: () => tenants.ui_platform_tenants_v1({ ...filters, cursor: after, limit: PAGE_SIZE }),
+  const pageKey = (after: tenants.TenantDirectoryCursor | null) => [KEY, 'list', filters, after];
+  const readPage = (after: tenants.TenantDirectoryCursor | null) =>
+    tenants.ui_platform_tenants_v1({ ...filters, cursor: after, limit: PAGE_SIZE });
+  const current = useQuery({
+    queryKey: pageKey(cursor),
+    enabled: enabled && !!cursor,
+    queryFn: async ({ client, queryKey }) => {
+      const previous = client.getQueryData<tenants.TenantDirectoryResult>(queryKey);
+      const page = await readPage(cursor);
+      // Only page one returns counts. Read them after the poll, including when the last pending row leaves.
+      if (cursor && hasPendingErasure(previous)) {
+        void client.refetchQueries(
+          { queryKey: pageKey(null), exact: true, type: 'active' },
+          { cancelRefetch: false },
+        );
+      }
+      return page;
+    },
+    refetchInterval: ({ state }) => (hasPendingErasure(state.data) ? ERASURE_POLL_MS : false),
   });
-  // Keep the counts on page one subscribed so lifecycle changes refresh them on any page.
-  const first = useQuery({ ...page(null), enabled });
-  const current = useQuery({ ...page(cursor), enabled: enabled && !!cursor });
+  // A successful cursor poll already refreshes page one. Keep its own interval if the cursor read fails.
+  const pollingCurrent = cursor && !current.isError && hasPendingErasure(current.data);
+  const first = useQuery({
+    queryKey: pageKey(null),
+    queryFn: () => readPage(null),
+    enabled,
+    refetchInterval: ({ state }) =>
+      !pollingCurrent && hasPendingErasure(state.data) ? ERASURE_POLL_MS : false,
+  });
   return { query: cursor ? current : first, counts: first.data?.counts };
 }
 
@@ -42,6 +69,7 @@ export function usePlatformTenantPages(search: string, enabled: boolean) {
     initialPageParam: null as tenants.TenantDirectoryCursor | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled,
+    refetchInterval: ({ state }) => (state.data?.pages.some(hasPendingErasure) ? ERASURE_POLL_MS : false),
   });
 }
 
@@ -49,6 +77,7 @@ export function usePlatformTenantDetail(organizationId: string) {
   return useQuery({
     queryKey: [KEY, 'detail', organizationId],
     queryFn: () => tenants.ui_platform_tenant_detail_v1(organizationId),
+    refetchInterval: ({ state }) => (state.data?.tenant.erase_pending === true ? ERASURE_POLL_MS : false),
   });
 }
 

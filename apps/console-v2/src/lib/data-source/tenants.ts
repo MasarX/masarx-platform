@@ -16,6 +16,7 @@ export interface TenantRow extends Record<string, unknown> {
   slug: string | null;
   lifecycle_status: TenantStatus;
   lifecycle_reason: string | null;
+  erase_pending?: boolean;
   lifecycle_changed_at: string | null;
   closure_scheduled_for: string | null;
   billing_status: string | null;
