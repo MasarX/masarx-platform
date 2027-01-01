@@ -26,12 +26,10 @@ const CELL_STYLE = {
   textAlign: 'start',
 } as const;
 
-function metric(value: number | null, suffix = '') {
-  return value == null ? '—' : `${value.toFixed(suffix ? 2 : 0)}${suffix}`;
-}
-
 export function WebVitalsModule() {
   const { t, fmtNumber, fmtDateTime } = useI18n();
+  const duration = (ms: number | null) =>
+    ms == null ? '—' : fmtNumber(ms, { style: 'unit', unit: 'millisecond', maximumFractionDigits: 2 });
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
   const query = useResourceList<WebVitalsRollup>('web_vitals_rollups', { page_size: 250 });
   const rows = query.data?.rows ?? [];
@@ -92,9 +90,9 @@ export function WebVitalsModule() {
                   <td style={{ ...CELL_STYLE, fontFamily: 'var(--font-mono)' }}>
                     <bdi>{row.release}</bdi>
                   </td>
-                  <td style={CELL_STYLE}>{metric(row.lcp_p75_ms, ' ms')}</td>
-                  <td style={CELL_STYLE}>{metric(row.inp_p75_ms, ' ms')}</td>
-                  <td style={CELL_STYLE}>{metric(row.cls_p75)}</td>
+                  <td style={CELL_STYLE}>{duration(row.lcp_p75_ms)}</td>
+                  <td style={CELL_STYLE}>{duration(row.inp_p75_ms)}</td>
+                  <td style={CELL_STYLE}>{row.cls_p75 == null ? '—' : fmtNumber(row.cls_p75)}</td>
                   <td style={CELL_STYLE}>
                     {fmtNumber(Math.max(row.lcp_samples ?? 0, row.inp_samples ?? 0, row.cls_samples ?? 0))}
                   </td>
