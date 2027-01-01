@@ -274,6 +274,11 @@ UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'bank_a
 INSERT INTO public.bank_accounts(organization_id, key, currency, is_active, created_at, updated_at)
   SELECT due, key, 'sar', key = 'active', '2000-01-01Z', '2000-02-01Z' FROM tenant_pair
   CROSS JOIN unnest(ARRAY['account','subject','legacy','reconciled','active','unused']) key;
+INSERT INTO public.organization_lifecycle(organization_id,status,changed_at)
+  SELECT due,'closed','2000-02-01Z' FROM tenant_pair
+  ON CONFLICT (organization_id) DO UPDATE SET status = EXCLUDED.status, changed_at = EXCLUDED.changed_at;
+UPDATE public.bank_accounts SET retention_closed_at = '2000-02-01Z'
+WHERE organization_id = (SELECT due FROM tenant_pair) AND NOT is_active;
 INSERT INTO public.finance_events(organization_id,event_type,direction,amount,currency,
   account_type,account_id,subject_type,subject_id,occurred_at)
   SELECT b.organization_id, 'bank_statement', 'in', 1, 'sar',
@@ -288,7 +293,7 @@ INSERT INTO public.bank_recon_matches(organization_id,bank_statement_event_id,ba
   FROM public.bank_accounts b JOIN public.finance_events_retention_jan f ON f.organization_id = b.organization_id
   WHERE b.key = 'reconciled' AND f.account_type = 'bank';
 SELECT is(public.retention_delete_batch_v1('bank_accounts', 10, '2001-04-15Z'), 1,
-  'only the unreferenced inactive account is eligible');
+  'only the unreferenced account with confirmed closure is eligible');
 SELECT is((SELECT array_agg(b.key ORDER BY b.key) FROM public.bank_accounts b JOIN tenant_pair p ON b.organization_id = p.due),
   ARRAY['account','active','legacy','reconciled','subject'], 'account, subject, reconciliation and active records survive');
 
