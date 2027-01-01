@@ -1,4 +1,5 @@
 import "server-only";
+import { readInviteBody } from "./read-invite-body";
 import { createHash, randomBytes } from "node:crypto";
 import { getVerifiedAccessToken, normalizeAppBasePath, validateTrustedBrowserRequest } from "@masarx/auth";
 import { readInviteConsoleBase } from "../../../../shared/tenant-user-invite-origin";
@@ -12,32 +13,6 @@ const response = (status: number, body: JsonRecord) => Response.json(body, {
   status, headers: { "cache-control": "no-store" },
 });
 const MAX_INVITE_BODY_BYTES = 8192;
-
-// Same bounded reader/cancel pattern as the existing UI-event route, with this route's smaller limit.
-async function readInviteBody(request: Request): Promise<string | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  let text = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
-      bytes += value.byteLength;
-      if (bytes > MAX_INVITE_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    reader.releaseLock();
-  }
-}
 
 function callbackUrl() {
   // Never accept a browser-supplied redirect or derive it from forwarded Host headers.
@@ -65,7 +40,7 @@ export async function POST(request: Request) {
   }
   let args: JsonRecord;
   try {
-    const text = await readInviteBody(request);
+    const text = await readInviteBody(request, MAX_INVITE_BODY_BYTES);
     if (text === null) return response(413, { ok: false, code: "request_too_large" });
     args = record(JSON.parse(text));
   } catch {
