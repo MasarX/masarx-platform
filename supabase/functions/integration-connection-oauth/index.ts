@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { executeBoundedEgress } from "../api-caller/egress.mjs";
 import { createGuardedProxyFetch, resolveGuardedProxyConfiguration } from "../api-caller/proxy.mjs";
@@ -163,7 +163,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   } catch { return fail(503, "oauth_not_configured"); }
   const user = createClient(URL_BASE, ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false }, db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}`, apikey: ANON_KEY } },
+    global: { fetch: fetchSupabase, headers: { Authorization: `Bearer ${token}`, apikey: ANON_KEY } },
   });
   let userId = "";
   let sessionId = "";
@@ -214,6 +214,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   }
 
   const service = createClient(URL_BASE, SERVICE_KEY, {
+    global: { fetch: fetchSupabase },
     auth: { persistSession: false, autoRefreshToken: false }, db: { schema: "api" },
   }) as unknown as RpcClient;
   let claim: RecordValue;

@@ -1238,6 +1238,92 @@ export const resolveIngressDbAuth = ({
   };
 };
 
+// PostgREST retries GET network failures. AbortError also stops those retries
+// when the deadline came from this transport instead of the query builder.
+export class EdgeRequestTimeout extends Error {
+  constructor(timeoutMs) {
+    super(`Supabase request timed out after ${timeoutMs}ms`);
+    this.name = "AbortError";
+    this.code = "edge_request_timeout";
+  }
+}
+
+export const SUPABASE_RPC_TIMEOUT_MS = 10_000;
+export const SUPABASE_STORAGE_TIMEOUT_MS = 15_000;
+
+const startSupabaseDeadline = (timeoutMs, caller = null) => {
+  caller?.throwIfAborted();
+  const controller = new AbortController();
+  const signal = caller ? AbortSignal.any([caller, controller.signal]) : controller.signal;
+  const timer = setTimeout(() => controller.abort(new EdgeRequestTimeout(timeoutMs)), timeoutMs);
+  let onAbort;
+  /** @type {Promise<never>} */
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  };
+
+  return { signal, cancelled, cleanup };
+};
+
+/**
+ * postgres.js queries are cancellable promises. Do not wait for a remote
+ * cancellation acknowledgement before returning the local timeout.
+ * @template T
+ * @param {Promise<T> & {cancel: () => void}} query
+ * @returns {Promise<T>}
+ */
+export const withSupabaseQueryDeadline = async (query) => {
+  const { signal, cancelled, cleanup } = startSupabaseDeadline(SUPABASE_RPC_TIMEOUT_MS);
+  try {
+    return await Promise.race([query, cancelled]);
+  } finally {
+    cleanup();
+    if (signal.aborted) query.cancel();
+  }
+};
+
+const fetchWithDeadline = async (input, init, timeoutMs, consume) => {
+  const { signal, cancelled, cleanup } = startSupabaseDeadline(timeoutMs, init.signal ?? input.signal);
+  let streaming = false;
+  try {
+    // A custom transport or body reader may ignore cancellation.
+    const response = await Promise.race([fetch(input, { ...init, signal }), cancelled]);
+    if (consume) return await Promise.race([consume(response), cancelled]);
+    if (!response.body) return response;
+
+    // The SDK reads after fetch returns, including incremental proof downloads.
+    // Keep backpressure and the original deadline until EOF, error, or cancel.
+    const { readable, writable } = new TransformStream();
+    const result = new Response(readable, response);
+    // ResponseInit omits the final URL and redirect flag used by inline wakes.
+    Object.defineProperties(result, {
+      url: { value: response.url },
+      redirected: { value: response.redirected },
+      type: { value: response.type },
+    });
+    // pipeTo forwards failures to the SDK's reader.
+    response.body.pipeTo(writable, { signal }).then(cleanup, cleanup);
+    streaming = true;
+    return result;
+  } finally {
+    if (!streaming) cleanup();
+  }
+};
+
+/** @type {typeof fetch} */
+export const fetchSupabase = (input, init = {}) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  const timeoutMs = url.pathname.includes("/storage/v1/")
+    ? SUPABASE_STORAGE_TIMEOUT_MS
+    : SUPABASE_RPC_TIMEOUT_MS;
+  return fetchWithDeadline(input, init, timeoutMs);
+};
+
 export const invokeSupabaseRpcWithAuthFallback = async ({
   url,
   body,
@@ -1247,8 +1333,8 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
   timeoutMs,
 } = {}) => {
   const numericTimeoutMs = Number(timeoutMs);
-  if (!Number.isFinite(numericTimeoutMs) || numericTimeoutMs <= 0) {
-    const error = new RangeError("invokeSupabaseRpcWithAuthFallback requires a finite timeoutMs greater than 0");
+  if (!Number.isFinite(numericTimeoutMs) || numericTimeoutMs <= 0 || numericTimeoutMs > 2_147_483_647) {
+    const error = new RangeError("invokeSupabaseRpcWithAuthFallback requires a finite timeoutMs greater than 0 and at most 2147483647");
     error.code = "edge_invalid_timeout";
     throw error;
   }
@@ -1275,31 +1361,17 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
       }
     }
 
-    let deadlineExpired = false;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      deadlineExpired = true;
-      controller.abort();
-    }, numericTimeoutMs);
-    const requestSignal = fetchInit.signal
-      ? AbortSignal.any([fetchInit.signal, controller.signal])
-      : controller.signal;
     let response;
+    let responseBody;
     try {
-      response = await fetch(rpcUrl, {
+      ({ response, body: responseBody } = await fetchWithDeadline(rpcUrl, {
         ...fetchInit,
-        signal: requestSignal,
         method: "POST",
         headers,
         body: JSON.stringify(body ?? {}),
-      });
+      }, numericTimeoutMs, async (response) => ({ response, body: await toResponseBody(response) })));
     } catch (error) {
-      clearTimeout(timer);
-      const isAbort =
-        deadlineExpired ||
-        error?.name === "AbortError" ||
-        /abort/i.test(String(error?.message ?? ""));
-      if (deadlineExpired && isAbort) {
+      if (error instanceof EdgeRequestTimeout) {
         return {
           ok: false,
           attempted: attempt,
@@ -1314,8 +1386,6 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
       }
       throw error;
     }
-    clearTimeout(timer);
-    const responseBody = await toResponseBody(response);
     lastResult = { attempt, response, body: responseBody };
     if (response.ok) {
       return {

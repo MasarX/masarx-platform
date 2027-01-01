@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   approveTenantSignupRequest,
@@ -51,6 +51,7 @@ const createUserClient = (token: string) => {
       schema: TENANT_SIGNUP_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -76,6 +77,7 @@ const createServiceClient = () => {
       schema: TENANT_SIGNUP_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
       },

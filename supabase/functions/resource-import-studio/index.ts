@@ -14,6 +14,7 @@ import {
   canonicalStorageKey,
   databaseErrorCodeForLog,
   extractToken,
+  fetchSupabase,
   logStructured,
   parseRequestBody,
   readEnv,
@@ -211,6 +212,7 @@ const createUserClient = (supabaseUrl: string, token: string) => {
     auth: { persistSession: false },
     db: { schema: EDGE_RPC_SCHEMA },
     global: {
+      fetch: fetchSupabase,
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -231,6 +233,7 @@ const createServiceClient = (supabaseUrl: string) => {
     auth: { persistSession: false },
     db: { schema: EDGE_RPC_SCHEMA },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
       },

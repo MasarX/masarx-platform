@@ -1,7 +1,7 @@
 import { isTurnstileTestSecret, sanitizeTurnstileErrorCodes, turnstileHostnameFailure } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { classifyError, databaseErrorCodeForLog, logStructured, parseRequestBody, readClientIp, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, classifyError, databaseErrorCodeForLog, logStructured, parseRequestBody, readClientIp, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 
 import { serveTrackingProof } from "./proof.ts";
 
@@ -157,6 +157,7 @@ const createServiceClient = () => {
       schema: TRACKING_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
       },

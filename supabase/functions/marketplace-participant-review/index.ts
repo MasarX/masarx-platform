@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   approveMarketplaceParticipantRequest,
   asString,
@@ -53,6 +53,7 @@ const createUserClient = (token: string) => {
       schema: MARKETPLACE_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -77,6 +78,7 @@ const createServiceClient = () => {
       schema: MARKETPLACE_RPC_SCHEMA,
     },
     global: {
+      fetch: fetchSupabase,
       headers: {
         apikey: apiKeyHeader,
       },

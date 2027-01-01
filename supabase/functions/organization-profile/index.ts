@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { createEdgeResponseContext, extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { fetchSupabase, createEdgeResponseContext, extractToken, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { MAX_LOGO_BYTES, validatedLogoContentType } from "./_shared/raster-images.mjs";
 
@@ -71,7 +71,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   if (!URL_BASE || !ANON_KEY) return fail(503, "server_misconfigured");
   const user = createClient(URL_BASE, ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false }, db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}`, apikey: ANON_KEY } }, accessToken: async () => token,
+    global: { fetch: fetchSupabase, headers: { Authorization: `Bearer ${token}`, apikey: ANON_KEY } }, accessToken: async () => token,
   });
   const organizationId = text(payload.organization_id).toLowerCase();
   let guardData: unknown;
@@ -88,7 +88,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
 
   const service = () => {
     if (!SERVICE_KEY) throw new Error("server_misconfigured");
-    return createClient(URL_BASE, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, db: { schema: "api" } });
+    return createClient(URL_BASE, SERVICE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }, db: { schema: "api" },
+      global: { fetch: fetchSupabase },
+    });
   };
   if (action === "signed_url") {
     const logo = record(guard.logo);

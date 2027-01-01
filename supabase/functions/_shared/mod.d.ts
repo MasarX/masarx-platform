@@ -3,6 +3,14 @@ export declare function isEdgeSmokeRequest(req: Request): boolean;
 export declare function resolveSupabaseUrl(configuredUrl: string): string;
 export declare function databaseErrorCodeForLog(code: unknown): string | null;
 export declare function normaliseHeaders(headers: Headers): Record<string, string>;
+export declare const SUPABASE_RPC_TIMEOUT_MS: number;
+export declare const SUPABASE_STORAGE_TIMEOUT_MS: number;
+export declare const fetchSupabase: typeof fetch;
+export declare class EdgeRequestTimeout extends Error {
+  constructor(timeoutMs: number);
+  code: "edge_request_timeout";
+}
+export declare function withSupabaseQueryDeadline<T>(query: Promise<T> & { cancel(): void }): Promise<T>;
 export declare function toResponseBody(response: Response): Promise<unknown>;
 export declare function redactLogValue(value: unknown, maxDepth?: number): unknown;
 export declare function normalizeUuid(value: unknown): string | null;

@@ -62,7 +62,8 @@ describe('tenant admin lifecycle edge functions', () => {
       ...rpc,
     };
     const rpcs = [];
-    const createClient = (_url, key) => ({
+    const createClient = jest.fn((_url, key) => ({
+      storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: 'https://files.example.test/logo' } }) }) },
       auth: { admin },
       rpc: async (name, args) => {
         calls.push(name);
@@ -70,7 +71,7 @@ describe('tenant admin lifecycle edge functions', () => {
         const answer = answers[name];
         return { data: null, error: null, ...(typeof answer === 'function' ? answer(args) : answer) };
       },
-    });
+    }));
     let handler;
     const sandbox = vm.createContext({
       Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
@@ -97,7 +98,7 @@ describe('tenant admin lifecycle edge functions', () => {
     };
     load(path.join(functionsRoot, entry, 'index.ts'));
     return {
-      admin, calls, rpcs,
+      admin, calls, rpcs, createClient,
       send: async payload => {
         const response = await handler(new Request('https://edge.example.test/', {
           method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic.user.token' },
@@ -108,6 +109,27 @@ describe('tenant admin lifecycle edge functions', () => {
     };
   }
   const invitation = { email: 'new@example.test', full_name: 'New Person', role_key: 'ops_admin' };
+
+  test('profile signing and invitations bound both authenticated and service clients', async () => {
+    const profile = loadFunction('organization-profile', { rpc: {
+      organization_profile_read_v1: { data: { organization_id: ORG, actor_user_id: ACTOR, profile: {},
+        logo: { storage_bucket: 'label-render-assets', storage_key: ORG + '/branding/logo' } } },
+    } });
+    const invite = loadFunction('tenant-user-invite');
+    expect((await profile.send({ organization_id: ORG, action: 'signed_url' })).status).toBe(200);
+    expect((await invite.send(invitation)).status).toBe(200);
+    for (const fn of [profile, invite]) {
+      const clients = fn.createClient.mock.calls;
+      expect(clients.map(([, key]) => key)).toEqual(['synthetic-anon', 'sb_secret_fixture']);
+      const user = clients[0][2];
+      const service = clients[1][2];
+      expect(user.global.headers.Authorization).toBe('Bearer synthetic.user.token');
+      expect(await user.accessToken()).toBe('synthetic.user.token');
+      expect(service.global.headers?.Authorization).toBeUndefined();
+      expect(user.global.fetch).toEqual(expect.any(Function));
+      expect(service.global.fetch).toBe(user.global.fetch);
+    }
+  });
 
   test('an invitation goes to the configured Console, whatever redirect the caller sends', async () => {
     const fn = loadFunction('tenant-user-invite');

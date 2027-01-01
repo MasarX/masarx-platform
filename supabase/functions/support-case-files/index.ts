@@ -2,7 +2,7 @@
 // The database decides twice as the signed-in caller (may this person add this file, and where; then send it), and
 // this function stores the bytes in between with the service key, so no browser gets write access to storage.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, extractToken, readEnv, withEdgeResponseContext } from "../_shared/mod.mjs";
+import { fetchSupabase, canonicalStorageKey, extractToken, readEnv, withEdgeResponseContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 
 type RecordValue = Record<string, unknown>;
@@ -110,7 +110,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   };
 
   const options = { auth: { persistSession: false, autoRefreshToken: false }, db: { schema: "api" } };
-  const user = createClient(URL_BASE, ANON_KEY, { ...options, global: { headers: { Authorization: `Bearer ${token}` } } });
+  const user = createClient(URL_BASE, ANON_KEY, { ...options, global: { fetch: fetchSupabase, headers: { Authorization: `Bearer ${token}` } } });
   const refuse = (error: { code?: string; message?: string }) => {
     const code = text(error.message);
     if (REFUSALS[code]) return fail(REFUSALS[code], code);
@@ -130,7 +130,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       return withCorsJson(200, { ok: true, replayed: true, support_message_id: slot.support_message_id }, cors.headers);
     }
 
-    const storage = createClient(URL_BASE, SERVICE_KEY, options).storage.from(BUCKET);
+    const storage = createClient(URL_BASE, SERVICE_KEY, { ...options, global: { fetch: fetchSupabase } }).storage.from(BUCKET);
     const stored = await storage.upload(key, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false });
     // The place is made from the checksum, so what is already there is this same file from an earlier try.
     const duplicate = stored.error && ["409", "Duplicate"].some((value) =>

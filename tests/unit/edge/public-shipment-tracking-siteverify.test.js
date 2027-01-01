@@ -324,7 +324,7 @@ describe('public shipment tracking siteverify', () => {
     expect(app.createClient.mock.calls).toEqual([[serviceUrl, serviceKey, {
       auth: { persistSession: false },
       db: { schema: 'fixture_tracking' },
-      global: { headers: { apikey: serviceKey } },
+      global: { fetch: expect.any(Function), headers: { apikey: serviceKey } },
     }]]);
     expect(app.rpc.mock.calls).toEqual([[rpcName, {
       p_input: {
