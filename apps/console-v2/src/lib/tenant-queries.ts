@@ -61,7 +61,18 @@ export function useTenantLifecycleChange() {
 export function useSupportAccessStart() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: tenants.support_access_start_v1,
+    mutationFn: ({
+      organization_id,
+      request,
+    }: {
+      organization_id: string;
+      request: tenants.SupportRequest;
+    }) => {
+      const { id, on_behalf_of_user_id, reason, minutes, allow_changes } = request;
+      return on_behalf_of_user_id == null
+        ? tenants.support_access_start_v1({ organization_id, reason, minutes, allow_changes })
+        : tenants.support_access_start_approved_v1(id, on_behalf_of_user_id);
+    },
     onSuccess: () => refreshTenants(client),
   });
 }
