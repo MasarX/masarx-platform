@@ -82,22 +82,16 @@ async function pendingSession(query, fixture) {
   return row;
 }
 
-async function recordLogin(query, fixture, sessionId, reply) {
+async function recordLogin(query, fixture, sessionId, refreshToken) {
   const row = await session(query, fixture);
-  if (!row) {
-    requireMatch(!sessionId);
-    return;
-  }
-  requireMatch(row.user_agent === fixture.agent);
+  requireMatch(row?.user_agent === fixture.agent);
   if (row.id !== sessionId) {
-    // Only the active login can recover a lost reply. Require the original
-    // issuance transaction. A conflicting reply also needs independent token proof.
-    requireMatch(!reply || (typeof reply.refresh_token === 'string' && reply.refresh_token.length > 0));
-    const digest = reply ? sha256(reply.refresh_token) : null;
+    // A shared issuance transaction alone cannot distinguish a replacement login.
+    requireMatch(typeof refreshToken === 'string' && refreshToken.length > 0);
     const [issued] = await query(`SELECT r.session_id FROM auth.refresh_tokens r JOIN auth.sessions s ON s.id = r.session_id
       WHERE s.user_id = $1 AND r.user_id = $1::uuid::text AND s.id = $2 AND s.xmin = r.xmin AND NOT r.revoked
-        AND ($3::text IS NULL OR 'sha256:' || encode(sha256(convert_to(r.token, 'UTF8')), 'hex') = $3) LIMIT 1`,
-    [fixture.sender.id, row.id, digest]);
+        AND 'sha256:' || encode(sha256(convert_to(r.token, 'UTF8')), 'hex') = $3 LIMIT 1`,
+    [fixture.sender.id, row.id, sha256(refreshToken)]);
     requireMatch(issued?.session_id === row.id);
   }
   await query('INSERT INTO masarx_dev_slot.label_session (digest) VALUES ($1)', [sessionDigest(fixture, row)]);
@@ -164,17 +158,13 @@ async function post(fixture, path, body, jwt) {
 
 async function signIn(fixture, apply) {
   const { sender } = fixture;
-  let reply, claims;
-  try {
-    const login = await post(fixture, '/auth/v1/token?grant_type=password', { email: sender.email, password: sender.password });
-    requireMatch(login.status === 200);
-    reply = JSON.parse(await login.text());
-    claims = decodeJwtPayload(reply.access_token);
-  } finally {
-    await apply(query => recordLogin(query, fixture, claims?.session_id, reply));
-  }
-  const { access_token: jwt, user } = reply;
-  requireMatch(typeof jwt === 'string' && claims?.role === 'authenticated' && claims.sub === sender.id
+  const login = await post(fixture, '/auth/v1/token?grant_type=password', { email: sender.email, password: sender.password });
+  requireMatch(login.status === 200);
+  const { access_token: jwt, refresh_token: refreshToken, user } = JSON.parse(await login.text());
+  const claims = typeof jwt === 'string' ? decodeJwtPayload(jwt) : null;
+  // Without a reply there is no independent evidence for a receipt or automatic cleanup.
+  await apply(query => recordLogin(query, fixture, claims?.session_id, refreshToken));
+  requireMatch(claims?.role === 'authenticated' && claims.sub === sender.id
     && fixture.sessionId === claims.session_id
     && typeof claims.session_id === 'string' && uuid.test(claims.session_id) && user?.id === sender.id
     && user.email === sender.email && isDeepStrictEqual(user.app_metadata, sender.metadata));

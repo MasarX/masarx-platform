@@ -79,7 +79,7 @@ async function fixture() {
     }
     if (sql.includes('SELECT digest FROM masarx_dev_slot.label_session')) return { rows: state.digest ? [{ digest: state.digest }] : [] };
     if (sql.includes('SELECT r.session_id FROM auth.refresh_tokens')) {
-      const match = params[2] == null || params[2] === runtime.sha256(state.refresh);
+      const match = params[2] === runtime.sha256(state.refresh);
       return { rows: match ? [{ session_id: state.issued }] : [] };
     }
     if (sql.includes('end_user_sessions_v1')) {
@@ -131,6 +131,7 @@ async function fixture() {
       state.jwt = token({ role: 'authenticated', sub: sender.id, session_id: state.session.id, ...state.claims });
       state.onLogin?.();
       if (state.lostLogin) throw new Error(passwords);
+      if (state.loginResponse) return state.loginResponse(refresh);
       return Response.json({ access_token: state.jwt, refresh_token: refresh, user: { id: sender.id, email: sender.email, app_metadata: sender.metadata } });
     }
     if (path === '/rest/v1/rpc/ui_me_v1') return Response.json(state.me);
@@ -194,7 +195,8 @@ test.each([
 
 test.each([
   s => { s.claims = { session_id: randomUUID() }; }, s => { s.claims = { role: 'service_role' }; },
-  s => { s.claims = { sub: randomUUID() }; }, s => { s.lostLogin = true; }, s => { s.me.access_scope.scope_id = randomUUID(); },
+  s => { s.claims = { sub: randomUUID() }; }, s => { s.me.access_scope.scope_id = randomUUID(); },
+  s => { s.loginResponse = refresh => Response.json({ refresh_token: refresh }); },
   s => { s.me.support_session = { id: randomUUID() }; }, s => { s.me.capabilities = s.sender.required; }, s => { s.who.can_read = false; },
   s => { s.who.can_write = true; }, s => { s.sample.payload.shipment_id = randomUUID(); },
 ])('rejects invalid login or sender before writing and revokes the session %#', async mutate => {
@@ -202,7 +204,8 @@ test.each([
   mutate(s);
   await expect(s.run()).rejects.toThrow(/at (authentication|sender)$/);
   expect(s.writes).toHaveLength(0);
-  expect(s.ended).toHaveLength(1);
+  expect(s.ended).toEqual([s.issued]);
+  expect(s.digest).toBeUndefined();
 });
 
 test.each([
@@ -263,22 +266,47 @@ test('a lost revocation reply does not block draft cleanup and the same attempt 
   expect(s.session).toBeUndefined();
 });
 
-test('a fresh replacement before recording the login cannot be adopted or recovered', async () => {
+test.each([
+  ['lost reply', { lostLogin: true }],
+  ['unsuccessful response', { loginResponse: () => Response.json({}, { status: 503 }) }],
+  ['truncated JSON', { loginResponse: () => new Response('{') }],
+  ['null reply', { loginResponse: () => Response.json(null) }],
+  ['missing tokens', { loginResponse: () => Response.json({}) }],
+  ['invalid tokens', { loginResponse: () => Response.json({ access_token: 'invalid', refresh_token: '' }) }],
+  ['conflicting session without refresh token', { loginResponse: () => Response.json({ access_token: token({ session_id: randomUUID() }) }) }],
+])('%s leaves an unproven session for reconciliation even on retry', async (_, override) => {
+  const s = Object.assign(await fixture(), override);
+  await expectUnprovenSession(s);
+});
+
+test.each([true, false])('a fresh replacement cannot be adopted or recovered (lostLogin=%s)', async lostLogin => {
   const s = await fixture();
+  s.lostLogin = lostLogin;
   s.onLogin = () => {
     s.issued = s.session.id = randomUUID();
     s.refresh = randomBytes(24).toString('hex');
   };
-  await expect(s.run()).rejects.toThrow(/at cleanup$/);
+  await expectUnprovenSession(s, lostLogin ? 0 : 1);
+});
+
+async function expectUnprovenSession(s, tokenLookups = 0) {
+  await expect(s.run()).rejects.toThrow(/^Synthetic DEV label proof refused at cleanup$/);
+  expect(s.ended).toHaveLength(0);
+  expect(s.session?.id).toBe(s.issued);
+  expect(s.digest).toBeUndefined();
+  expect(s.fetch).toHaveBeenCalledTimes(1);
+  const original = s.session;
+  s.fetch.mockClear();
+  const beforeRetry = s.calls.length;
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  expect(s.session).toBe(original);
   expect(s.digest).toBeUndefined();
   expect(s.ended).toHaveLength(0);
-  const replacement = s.session;
-  s.fetch.mockClear();
-  await expect(s.run()).rejects.toThrow(/at ownership$/);
-  expect(s.session).toBe(replacement);
-  expect(s.ended).toHaveLength(0);
   expect(s.fetch).not.toHaveBeenCalled();
-});
+  expect(s.calls.filter(sql => sql.includes('FROM auth.refresh_tokens'))).toHaveLength(tokenLookups);
+  expect(s.calls.join(' ')).not.toMatch(/INSERT INTO|end_user_sessions_v1|DELETE FROM/);
+  expect(s.calls.slice(beforeRetry).join(' ')).not.toMatch(/auth\.users/);
+}
 
 test('never revokes a replacement session even if its agent matches', async () => {
   const s = await fixture();
