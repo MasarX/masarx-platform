@@ -15,11 +15,11 @@ VALUES (:'owner_provider', :'owner_org', 'Outbound duration provider', 'http')
 ON CONFLICT (id) DO NOTHING;
 
 -- Each insert leaves its step in these settings, and the next call would join it. Clear them so every call gets its own.
-CREATE FUNCTION pg_temp.record_call(p_id uuid, p_status text, p_created timestamptz, p_completed timestamptz) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION pg_temp.record_call(p_provider uuid, p_id uuid, p_status text, p_created timestamptz, p_completed timestamptz) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
   INSERT INTO public.outbound_calls(id, call_type, target_type, target_id, method, url, status, created_at, completed_at)
-    VALUES (p_id, 'provider_api', 'provider', :'owner_provider', 'POST', 'https://example.test/span', p_status, p_created, p_completed);
+    VALUES (p_id, 'provider_api', 'provider', p_provider, 'POST', 'https://example.test/span', p_status, p_created, p_completed);
 END;
 $$;
 
@@ -29,7 +29,7 @@ INSERT INTO spans(label, created_at, completed_at, expected) VALUES
   ('30 days', now() - interval '30 days', now(), 2147483647),
   ('completed 91 days before it was recorded', now(), now() - interval '91 days', 0),
   ('1.5 seconds', now() - interval '1.5 seconds', now(), 1500);
-SELECT lives_ok(format('SELECT pg_temp.record_call(%L, ''completed'', %L, %L)', id, created_at, completed_at),
+SELECT lives_ok(format('SELECT pg_temp.record_call(%L, %L, ''completed'', %L, %L)', :'owner_provider', id, created_at, completed_at),
   'an outbound call is recorded: ' || label) FROM spans ORDER BY label;
 SELECT is((SELECT s.duration_ms FROM public.outbound_calls o JOIN public.workflow_run_steps s ON s.id = o.workflow_run_step_id WHERE o.id = spans.id),
   expected, 'its step duration: ' || label) FROM spans ORDER BY label;
@@ -40,7 +40,7 @@ SELECT is((SELECT d.duration_ms FROM public.outbound_calls o JOIN public.workflo
 -- A call that waited 30 days is answered now.
 CREATE TEMP TABLE waits(path text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO waits(path) VALUES ('finalize_outbound_workflow_step_v1'), ('store_response');
-SELECT pg_temp.record_call(id, 'pending_edge', now() - interval '30 days', NULL) FROM waits;
+SELECT pg_temp.record_call(:'owner_provider', id, 'pending_edge', now() - interval '30 days', NULL) FROM waits;
 UPDATE public.outbound_calls SET status = 'completed', response_status_code = 200, completed_at = now()
   WHERE id = (SELECT id FROM waits WHERE path = 'finalize_outbound_workflow_step_v1');
 

@@ -12,8 +12,8 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(path.basename(migrationPath)).toMatch(/^\d+_.+\.sql$/);
     expect(path.basename(migrationPath).slice(0, -4)).toMatch(/08_ops04_tenant_queue_materialization_v1$/);
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
-    expect(sql).toContain('UPDATE public.outbound_calls oc\nSET organization_id = COALESCE(eligible.context_org, eligible.target_org, eligible.shipment_org)');
-    expect(sql).toContain('UPDATE public.webhook_inbox wi\nSET organization_id = ws.organization_id');
+    expect(sql).toContain('UPDATE public.outbound_calls oc\n    SET organization_id = c.target_org');
+    expect(sql).toContain('UPDATE public.webhook_inbox wi\n  SET organization_id = ws.organization_id');
     expect(sql).not.toMatch(/ALTER COLUMN\s+organization_id\s+SET\s+NOT NULL/i);
     expect(sql).not.toMatch(/ADD\s+CONSTRAINT\s+.*FOREIGN KEY/i);
     expect(sql).not.toContain('REFERENCES public.organizations(id)');
@@ -26,20 +26,21 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain('FROM public.recipients r');
     expect(sql).toContain('FROM public.shipments s');
     expect(sql).toContain('FROM public.webhook_sources ws');
-    expect(sql).toContain('COUNT(DISTINCT candidate.organization_id)');
+    expect(sql).toContain('v_shipment_org <> v_target_org');
+    expect(sql).toContain('v_context_org <> v_target_org');
     expect(sql).toContain("USING ERRCODE = '23514'");
     expect(sql).toContain("USING ERRCODE = '23503'");
     expect(sql).toContain("USING ERRCODE = '22023'");
   });
 
   test('preserves unresolved historical rows while validating future writes', () => {
-    expect(sql).toContain('WHERE oc.organization_id IS NULL');
-    expect(sql).toContain('Legacy rows with deleted or unknown');
-    expect(sql).toContain('resolvable organization targets were not backfilled');
-    expect(sql).toContain('resolvable webhook sources were not backfilled');
-    expect(sql).toContain("TG_OP = 'UPDATE' AND OLD.organization_id IS NULL");
-    expect(sql).toContain('NEW.target_type IS NOT DISTINCT FROM OLD.target_type');
-    expect(sql).toContain('NEW.webhook_source_id IS NOT DISTINCT FROM OLD.webhook_source_id');
+    expect(sql).toContain('c.organization_id IS NULL AND c.resolved');
+    expect(sql).toContain('organization_id IS DISTINCT FROM target_org');
+    expect(sql).toContain('wi.organization_id IS DISTINCT FROM ws.organization_id');
+    expect(sql.match(/TG_OP = 'UPDATE' AND OLD.organization_id IS NULL/g)).toHaveLength(2);
+    expect(sql).toContain('OLD.organization_id <> v_target_org');
+    expect(sql).toContain('OLD.organization_id <> v_source_org');
+    expect(sql.match(/RETURN NEW;/g)).toHaveLength(2);
   });
 
   test('installs write-maintenance triggers and tenant queue indexes', () => {

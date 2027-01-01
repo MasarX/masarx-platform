@@ -2,7 +2,7 @@
 SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
-SELECT plan(12);
+SELECT plan(21);
 
 SELECT has_column('public', 'outbound_calls', 'organization_id', 'outbound_calls has materialized organization_id');
 SELECT has_column('public', 'webhook_inbox', 'organization_id', 'webhook_inbox has materialized organization_id');
@@ -42,7 +42,7 @@ SELECT ok(
     FROM public.outbound_calls oc
     JOIN public.organizations organization_target
       ON organization_target.id = oc.target_id
-    WHERE oc.target_type = 'organization' AND oc.organization_id IS NULL
+    WHERE oc.target_type = 'organization' AND oc.organization_id IS DISTINCT FROM organization_target.id
   ),
   'resolvable organization-target rows were backfilled while unresolved history was preserved'
 );
@@ -51,7 +51,7 @@ SELECT ok(
     SELECT 1
     FROM public.webhook_inbox wi
     JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
-    WHERE wi.organization_id IS NULL AND ws.organization_id IS NOT NULL
+    WHERE wi.organization_id IS DISTINCT FROM ws.organization_id
   ),
   'resolvable webhook rows were backfilled while unresolved history was preserved'
 );
@@ -161,25 +161,56 @@ BEGIN
   EXCEPTION WHEN SQLSTATE '23514' THEN NULL;
   END;
 
-  EXECUTE 'SET LOCAL session_replication_role = replica';
-  INSERT INTO public.outbound_calls (
-    id, call_type, target_type, target_id, method, url, status, priority, scheduled_at
-  )
-  VALUES ('00000000-0000-0000-0000-00000095b009', 'provider_api', 'provider',
-          '00000000-0000-0000-0000-00000095b099', 'GET', 'https://example.test/w95', 'pending', 10, now());
-  EXECUTE 'SET LOCAL session_replication_role = origin';
-
-  BEGIN
-    UPDATE public.outbound_calls
-    SET status = 'completed'
-    WHERE id = '00000000-0000-0000-0000-00000095b009';
-    RAISE EXCEPTION 'unresolved historical outbound update unexpectedly succeeded';
-  EXCEPTION WHEN SQLSTATE '23503' THEN NULL;
-  END;
-
+  -- Keep real workflow steps and constraints. Simulate pre-guard records by
+  -- changing only ownership on existing fixtures inside this transaction.
+  UPDATE public.outbound_calls SET lease_expires_at = now() + interval '1 minute' WHERE id = v_outbound;
+  UPDATE public.webhook_inbox SET lease_expires_at = now() + interval '1 minute', processing_status = 'processing'
+    WHERE id = v_inbox;
   EXECUTE 'RESET ROLE';
 END;
 $$;
+
+SELECT is((SELECT lease_expires_at FROM public.outbound_calls WHERE id = '00000000-0000-0000-0000-00000095b006'),
+          now() + interval '1 minute', 'a valid outbound lease succeeds');
+SELECT ok((SELECT processing_status = 'processing' AND lease_expires_at = now() + interval '1 minute'
+           FROM public.webhook_inbox WHERE id = '00000000-0000-0000-0000-00000095b007'),
+          'a valid webhook lease and processing transition succeed');
+
+ALTER TABLE public.outbound_calls DISABLE TRIGGER a000_materialize_organization_id;
+UPDATE public.outbound_calls SET organization_id = '00000000-0000-0000-0000-00000095b002', lease_expires_at = NULL
+WHERE id = '00000000-0000-0000-0000-00000095b006';
+UPDATE public.outbound_calls SET organization_id = NULL, target_id = gen_random_uuid()
+WHERE id = '00000000-0000-0000-0000-00000095b008';
+ALTER TABLE public.outbound_calls ENABLE TRIGGER a000_materialize_organization_id;
+ALTER TABLE public.webhook_inbox DISABLE TRIGGER a000_materialize_organization_id;
+UPDATE public.webhook_inbox SET organization_id = '00000000-0000-0000-0000-00000095b002',
+  lease_expires_at = NULL, processing_status = 'pending'
+WHERE id = '00000000-0000-0000-0000-00000095b007';
+ALTER TABLE public.webhook_inbox ENABLE TRIGGER a000_materialize_organization_id;
+
+SELECT throws_ok($$UPDATE public.outbound_calls SET status = 'completed'
+  WHERE id = '00000000-0000-0000-0000-00000095b008'$$,
+  '23503', NULL, 'an unresolved historical outbound row stays frozen');
+SELECT throws_ok($$UPDATE public.outbound_calls SET lease_expires_at = now()
+  WHERE id = '00000000-0000-0000-0000-00000095b006'$$,
+  '23514', NULL, 'unchanged provider cannot authorize a wrong-tenant outbound lease');
+SELECT throws_ok($$UPDATE public.webhook_inbox SET lease_expires_at = now()
+  WHERE id = '00000000-0000-0000-0000-00000095b007'$$,
+  '23514', NULL, 'unchanged source cannot authorize a wrong-tenant webhook lease');
+SELECT throws_ok($$UPDATE public.webhook_inbox SET processing_status = 'processing'
+  WHERE id = '00000000-0000-0000-0000-00000095b007'$$,
+  '23514', NULL, 'a mismatched webhook cannot enter processing');
+SELECT throws_ok($$UPDATE public.webhook_inbox SET organization_id = NULL
+  WHERE id = '00000000-0000-0000-0000-00000095b007'$$,
+  '23514', NULL, 'clearing a conflicting tenant cannot silently reassign a webhook');
+SELECT ok((SELECT lease_expires_at IS NULL AND status = 'pending'
+             AND organization_id = '00000000-0000-0000-0000-00000095b002'
+           FROM public.outbound_calls WHERE id = '00000000-0000-0000-0000-00000095b006'),
+          'the refused outbound claim preserves ownership and lease state');
+SELECT ok((SELECT lease_expires_at IS NULL AND processing_status = 'pending'
+             AND organization_id = '00000000-0000-0000-0000-00000095b002'
+           FROM public.webhook_inbox WHERE id = '00000000-0000-0000-0000-00000095b007'),
+          'the refused webhook claims preserve ownership and lease state');
 
 SELECT ok(
   NOT EXISTS (
