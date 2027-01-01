@@ -11,6 +11,7 @@ ALTER TABLE public.audit_table_changes
 CREATE INDEX audit_table_changes_org_seq ON public.audit_table_changes (organization_id, seq);
 
 ALTER TABLE public.audit_trail_heads
+  ADD COLUMN event_purge_signature TEXT,
   ADD COLUMN table_changes_last_seq BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN table_changes_last_hash TEXT NOT NULL DEFAULT '',
   ADD COLUMN table_changes_merkle_root TEXT NOT NULL DEFAULT '',
@@ -168,6 +169,15 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp SET timezone TO 'UTC'
 $$;
 REVOKE ALL ON FUNCTION public.audit_raw_snapshot_v1(public.audit_trail_heads) FROM PUBLIC, anon, authenticated, service_role;
 
+-- Retention can overtake the last combined seal between the two independent cron jobs.
+CREATE FUNCTION public.audit_event_purge_signature_v1(h public.audit_trail_heads) RETURNS TEXT
+LANGUAGE sql STABLE SET search_path TO pg_catalog, extensions, public, pg_temp AS $$
+  SELECT encode(hmac(convert_to(jsonb_build_array('event-purge-v1', h.organization_id,
+    h.table_changes_manifest_id, h.purged_through_seq, h.purged_hash)::text, 'UTF8'),
+    public.audit_seal_key_v1(), 'sha256'), 'hex')
+$$;
+REVOKE ALL ON FUNCTION public.audit_event_purge_signature_v1(public.audit_trail_heads) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.audit_raw_verify_v1(p_org UUID) RETURNS JSONB
 LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, extensions, public, pg_temp SET timezone TO 'UTC' AS $$
 DECLARE
@@ -178,7 +188,7 @@ DECLARE
   v_problem BIGINT;
   v_last TEXT;
   v_sealed_hash TEXT;
-  v_expected JSONB;
+  v_event_invalid BOOLEAN;
   v_sealed public.audit_trail_heads;
 BEGIN
   SELECT * INTO h FROM public.audit_trail_heads WHERE organization_id = p_org;
@@ -202,22 +212,47 @@ BEGIN
      OR COALESCE(v_last, h.table_changes_purged_hash) IS DISTINCT FROM h.table_changes_last_hash THEN
     v_problem := COALESCE(v_problem, COALESCE(h.table_changes_purged_through_seq, 0) + v_checked + 1);
   END IF;
+  -- Check the retained event chain even at bootstrap. Pending events have no sequence yet.
+  SELECT bool_or(seq <> expected OR hash IS DISTINCT FROM public.audit_event_hash_v1(event, seq, prior))
+      OR COALESCE(max(seq), h.purged_through_seq) <> h.last_seq
+      OR COALESCE(max(hash) FILTER (WHERE seq = h.last_seq), h.purged_hash) <> h.last_hash
+    INTO v_event_invalid
+  FROM (SELECT e AS event, e.seq, e.hash, h.purged_through_seq + row_number() OVER w AS expected,
+      lag(e.hash, 1, h.purged_hash) OVER w AS prior
+    FROM public.audit_events e WHERE e.organization_id = p_org AND e.seq IS NOT NULL
+    WINDOW w AS (ORDER BY e.seq)) events;
+  IF v_event_invalid OR h.purged_through_seq < 0
+     OR (h.purged_through_seq = 0 AND h.purged_hash <> '')
+     OR (h.purged_through_seq > 0 AND h.purged_hash !~ '^[0-9a-f]{64}$') THEN
+    v_problem := COALESCE(v_problem, h.table_changes_last_seq);
+  END IF;
   IF m.id IS NULL THEN
     IF h.table_changes_manifest_id IS NOT NULL OR h.table_changes_last_sealed_at IS NOT NULL
        OR h.table_changes_purged_through_seq > 0 OR h.table_changes_merkle_root <> '' THEN
       v_problem := COALESCE(v_problem, h.table_changes_last_seq);
     END IF;
+  ELSIF m.signature IS DISTINCT FROM encode(hmac(convert_to(m.head_snapshot::text, 'UTF8'), v_key, 'sha256'), 'hex') THEN
+    v_problem := COALESCE(v_problem, m.sealed_seq);
   ELSE
     -- Appends since the last seal are checked above but do not belong to its Merkle tree.
     v_sealed := h;
     v_sealed.table_changes_last_seq := m.sealed_seq;
     v_sealed.table_changes_last_hash := COALESCE(v_sealed_hash, h.table_changes_purged_hash);
-    v_expected := public.audit_raw_snapshot_v1(v_sealed) - 'audit_events_last_seq' - 'audit_events_last_hash';
+    v_sealed.last_seq := (m.head_snapshot->>'audit_events_last_seq')::bigint;
+    IF v_sealed.last_seq < h.purged_through_seq THEN
+      IF h.event_purge_signature IS DISTINCT FROM public.audit_event_purge_signature_v1(h) THEN
+        v_problem := COALESCE(v_problem, m.sealed_seq);
+      END IF;
+      v_sealed.last_hash := m.head_snapshot->>'audit_events_last_hash';
+    ELSIF v_sealed.last_seq = h.purged_through_seq THEN
+      v_sealed.last_hash := h.purged_hash;
+    ELSE
+      SELECT hash INTO v_sealed.last_hash FROM public.audit_events WHERE organization_id = p_org AND seq = v_sealed.last_seq;
+    END IF;
     IF m.id IS DISTINCT FROM h.table_changes_manifest_id OR m.created_at IS DISTINCT FROM h.table_changes_last_sealed_at
        OR m.purged_through_seq IS DISTINCT FROM h.table_changes_purged_through_seq
        OR m.sealed_seq < m.purged_through_seq OR m.sealed_seq > m.purged_through_seq + v_checked
-       OR m.head_snapshot - 'audit_events_last_seq' - 'audit_events_last_hash' IS DISTINCT FROM v_expected
-       OR m.signature IS DISTINCT FROM encode(hmac(convert_to(m.head_snapshot::text, 'UTF8'), v_key, 'sha256'), 'hex')
+       OR v_sealed.last_seq > h.last_seq OR m.head_snapshot IS DISTINCT FROM public.audit_raw_snapshot_v1(v_sealed)
        OR h.table_changes_merkle_root IS DISTINCT FROM public.audit_table_changes_merkle_root_v1(p_org, m.sealed_seq) THEN
       v_problem := COALESCE(v_problem, m.sealed_seq);
     END IF;
@@ -229,6 +264,26 @@ BEGIN
     'last_sealed_at', h.table_changes_last_sealed_at, 'retention_days', 30);
 END $$;
 REVOKE ALL ON FUNCTION public.audit_raw_verify_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Both event retention implementations move the boundary under the head lock before DELETE.
+CREATE FUNCTION public.audit_event_purge_checkpoint_v1() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.audit_seal_manifests WHERE id = OLD.table_changes_manifest_id
+      AND (head_snapshot->>'audit_events_last_seq')::bigint < NEW.purged_through_seq) THEN
+    IF (public.audit_raw_verify_v1(OLD.organization_id)->>'intact')::boolean IS NOT TRUE
+       OR NOT EXISTS (SELECT 1 FROM public.audit_events WHERE organization_id = OLD.organization_id
+         AND seq = NEW.purged_through_seq AND hash = NEW.purged_hash) THEN
+      RAISE EXCEPTION 'Invalid event retention checkpoint' USING ERRCODE = '23514';
+    END IF;
+    NEW.event_purge_signature := public.audit_event_purge_signature_v1(NEW);
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.audit_event_purge_checkpoint_v1() FROM PUBLIC, anon, authenticated, service_role;
+CREATE TRIGGER audit_event_purge_checkpoint BEFORE UPDATE OF purged_through_seq ON public.audit_trail_heads
+  FOR EACH ROW WHEN (OLD.table_changes_manifest_id IS NOT NULL AND NEW.purged_through_seq > OLD.purged_through_seq)
+  EXECUTE FUNCTION public.audit_event_purge_checkpoint_v1();
 
 -- Internal writer. The caller holds the head lock and has verified the entire old state.
 CREATE FUNCTION public.audit_raw_write_seal_v1(p_org UUID) RETURNS JSONB
@@ -275,9 +330,10 @@ BEGIN
   FOR v_org IN
     SELECT h.organization_id FROM public.audit_trail_heads h
     LEFT JOIN public.audit_seal_manifests m ON m.id = h.table_changes_manifest_id
-    WHERE (h.table_changes_last_seq > 0 OR h.last_seq > 0)
+    WHERE (h.table_changes_last_seq > 0 OR h.last_seq > 0 OR h.table_changes_manifest_id IS NOT NULL)
       AND (m.id IS NULL OR m.sealed_seq <> h.table_changes_last_seq
-        OR m.head_snapshot->>'audit_events_last_seq' IS DISTINCT FROM h.last_seq::text)
+        OR m.head_snapshot->>'audit_events_last_seq' IS DISTINCT FROM h.last_seq::text
+        OR m.head_snapshot->>'audit_events_last_hash' IS DISTINCT FROM h.last_hash)
     ORDER BY h.organization_id
   LOOP
     PERFORM public.seal_audit_table_changes_v1(v_org);

@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
-SELECT plan(66);
+SELECT plan(82);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'signed manifests exist');
 SELECT is((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -89,6 +89,70 @@ SELECT is((SELECT a.previous_hash FROM public.audit_table_changes a JOIN fx ON o
   (SELECT a.hash FROM public.audit_table_changes a JOIN fx ON organization_id = expired WHERE seq = 1),
   'each new row links to its predecessor');
 SELECT public.seal_audit_table_changes_v1(expired) FROM fx;
+SAVEPOINT events;
+INSERT INTO public.audit_events (organization_id, created_at, category, action, outcome, actor_type, resource_type)
+  SELECT expired, '1900-01-01', 'audit', 'audit.created', 'success', 'system', 'fixture' FROM fx;
+SELECT public.seal_audit_events_v1();
+SELECT ok((SELECT pg_temp.intact(expired) FROM fx), 'a linked event can advance beyond the combined seal');
+SELECT public.run_audit_table_changes_sealer_v1();
+SELECT is((SELECT head_snapshot->>'audit_events_last_seq' FROM public.audit_seal_manifests m
+  JOIN public.audit_trail_heads h ON h.table_changes_manifest_id = m.id JOIN fx ON h.organization_id = expired),
+  '1', 'the scheduled seal records event-only advancement');
+SAVEPOINT event_tip;
+UPDATE public.audit_trail_heads SET last_hash = repeat('a', 64) WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'the same sequence cannot have a different event hash');
+SELECT throws_ok('SELECT public.run_audit_table_changes_sealer_v1()', '23514', NULL,
+  'the scheduler catches a hash-only change');
+SELECT throws_ok('SELECT public.seal_audit_table_changes_v1(expired) FROM fx', '23514', NULL,
+  'manual signing refuses the conflicting event head');
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '23514', NULL,
+  'raw prefix purge cannot sign the conflict');
+ROLLBACK TO event_tip;
+SET LOCAL session_replication_role = replica;
+DELETE FROM public.audit_events WHERE organization_id = (SELECT expired FROM fx);
+SET LOCAL session_replication_role = origin;
+UPDATE public.audit_trail_heads SET last_seq = 0, last_hash = '' WHERE organization_id = (SELECT expired FROM fx);
+SELECT throws_ok('SELECT public.seal_audit_table_changes_v1(expired) FROM fx', '23514', NULL,
+  'a consistent empty event chain cannot roll back a signed event sequence');
+ROLLBACK TO event_tip;
+UPDATE public.audit_trail_heads SET last_seq = 2 WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'advancement must have a corresponding linked event');
+ROLLBACK TO event_tip;
+SET LOCAL session_replication_role = replica;
+UPDATE public.audit_events SET action = 'audit.rewritten' WHERE organization_id = (SELECT expired FROM fx);
+UPDATE public.audit_events e SET hash = public.audit_event_hash_v1(e, seq, '')
+  WHERE organization_id = (SELECT expired FROM fx);
+UPDATE public.audit_trail_heads h SET last_hash = e.hash FROM public.audit_events e
+  WHERE e.organization_id = h.organization_id AND h.organization_id = (SELECT expired FROM fx);
+SET LOCAL session_replication_role = origin;
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'a rehashed event chain must still match the signed tip');
+ROLLBACK TO event_tip;
+INSERT INTO public.audit_events (organization_id, created_at, category, action, outcome, actor_type, resource_type)
+  SELECT expired, '1900-01-02', 'audit', 'audit.updated', 'success', 'system', 'fixture' FROM fx;
+SELECT public.seal_audit_events_v1();
+SELECT public.purge_audit_events_v1();
+SELECT ok((SELECT purged_through_seq = 2 AND last_seq = 2 AND purged_hash = last_hash AND pg_temp.intact(expired)
+  AND NOT EXISTS (SELECT 1 FROM public.audit_events WHERE organization_id = expired)
+  FROM public.audit_trail_heads JOIN fx ON organization_id = expired), 'retention can pass the previous seal');
+SAVEPOINT checkpoint;
+UPDATE public.audit_trail_heads SET last_hash = repeat('c', 64), purged_hash = repeat('c', 64)
+  WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'a substituted retention checkpoint breaks continuity');
+ROLLBACK TO checkpoint;
+SELECT lives_ok('SELECT public.seal_audit_table_changes_v1(expired) FROM fx', 'full retention allows a new seal');
+SELECT ok((SELECT pg_temp.intact(expired) FROM fx), 'the signed head matches the empty retained suffix');
+SAVEPOINT retained;
+SELECT public.record_audit_event_v1('audit.resumed', 'fixture', NULL, expired) FROM fx;
+SELECT public.seal_audit_events_v1();
+SELECT ok((SELECT last_seq = 3 AND pg_temp.intact(expired) FROM public.audit_trail_heads JOIN fx
+  ON organization_id = expired), 'new events link to the fully retained boundary');
+ROLLBACK TO retained;
+UPDATE public.audit_trail_heads SET last_hash = repeat('b', 64) WHERE organization_id = (SELECT expired FROM fx);
+SELECT ok((SELECT NOT pg_temp.intact(expired) FROM fx), 'full retention still checks the terminal event hash');
+UPDATE public.audit_trail_heads SET purged_hash = last_hash WHERE organization_id = (SELECT expired FROM fx);
+SELECT throws_ok('SELECT public.purge_audit_table_changes_v1()', '23514', NULL,
+  'changing both empty-suffix hashes cannot replace the signed event head');
+ROLLBACK TO events;
 SET LOCAL timezone TO 'Asia/Riyadh';
 SELECT ok((SELECT pg_temp.intact(expired) FROM fx), 'a sealed raw chain verifies across time zones');
 SELECT throws_ok('TRUNCATE public.audit_table_changes', '42501', NULL, 'raw history cannot be truncated');
