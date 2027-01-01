@@ -40,6 +40,12 @@ DECLARE
   v_allowed integer;
   v_updated integer;
 BEGIN
+  -- For atomic print requests the limit is an admission ceiling. Reject
+  -- oversized bundles before taking any job or tenant locks.
+  IF p_require_all AND (p_job_ids IS NULL OR cardinality(p_job_ids) > v_limit) THEN
+    RETURN;
+  END IF;
+
   -- Lock a bounded page in queue order, then account once per tenant. When
   -- the head tenant is busy or capped, skip its entire backlog on the refill.
   LOOP
@@ -100,6 +106,7 @@ BEGIN
         ) - v_reserved);
       END IF;
       IF v_allowed < v_requested THEN
+        IF p_require_all THEN RETURN; END IF;
         v_excluded := array_append(v_excluded, v_group.organization_id);
       END IF;
       IF v_allowed > 0 THEN
@@ -111,7 +118,7 @@ BEGIN
       OR p_organization_id = ANY(v_excluded);
   END LOOP;
 
-  IF cardinality(v_ids) = 0 OR (p_require_all AND cardinality(v_ids) <> least(cardinality(p_job_ids), v_limit)) THEN
+  IF cardinality(v_ids) = 0 OR (p_require_all AND cardinality(v_ids) <> cardinality(p_job_ids)) THEN
     RETURN;
   END IF;
 

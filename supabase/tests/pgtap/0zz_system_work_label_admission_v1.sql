@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1';
-SELECT plan(41);
+SELECT plan(48);
 
 SELECT ok(bool_and(NOT has_function_privilege(caller,
   'public.lease_label_jobs(uuid,integer,integer)', 'EXECUTE')),
@@ -27,7 +27,7 @@ DECLARE
   free uuid := gen_random_uuid();
   branch_id uuid := gen_random_uuid();
   route_id uuid := gen_random_uuid();
-  a uuid[] := ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 9));
+  a uuid[] := ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 107));
   b uuid[] := ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 4));
   c uuid[] := ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 5));
   collision uuid := gen_random_uuid();
@@ -88,6 +88,12 @@ BEGIN
     'Renderer single rejects an ambiguous ID');
   RETURN NEXT is((SELECT count(*) FROM api.lease_label_jobs_by_ids_compact(
     ARRAY[collision, b[1]], 120, 2, busy)), 0::bigint, 'Scoped compact refuses collisions and foreign jobs');
+  RETURN NEXT is((SELECT count(*) FROM api.lease_and_compose_label_payloads_compact(
+    ARRAY[a[6], a[5]], 120, 1, busy)), 0::bigint,
+    'A caller limit of one cannot truncate a two-job bundle even with two free slots');
+  RETURN NEXT is((SELECT count(*) FROM public.label_jobs WHERE organization_id = busy AND id IN (a[5], a[6])
+    AND status = 'pending' AND attempts = 0 AND last_attempt_at IS NULL AND lease_expires_at IS NULL),
+    2::bigint, 'The complete request remains available to retry with a sufficient caller limit');
   RETURN NEXT is((SELECT count(*) FROM public.lease_and_compose_label_payloads_compact(
     a[1:3], 60, 3, busy)), 0::bigint, 'Compose refuses a batch exceeding capacity without taking a subset');
   RETURN NEXT is((SELECT count(*) FROM public.system_work_charges WHERE organization_id = busy), 0::bigint,
@@ -189,6 +195,26 @@ BEGIN
     2, 'One debit covers both composed jobs');
   RETURN NEXT is((SELECT position FROM public.system_work_charges WHERE organization_id = busy AND latest),
     7::bigint, 'Composition does not charge twice through the targeted wrapper');
+
+  -- Give the remaining 101 eligible jobs enough headroom that only the
+  -- server's 100-job ceiling can block an atomic request.
+  UPDATE public.system_work_noisy_neighbor_policy SET max_inflight = 200, max_per_minute = 200
+  WHERE scope_type = 'tenant' AND scope_id = busy AND queue_key = 'labels';
+  SET LOCAL ROLE edge_label_renderer_role;
+  SELECT array_agg(job_id) INTO leased FROM api.lease_and_compose_label_payloads_compact(a[7:107], 120, 101, busy);
+  RESET ROLE;
+  RETURN NEXT is(coalesce(cardinality(leased), 0), 0, 'The server cap cannot silently lease a 100-job prefix');
+  RETURN NEXT is((SELECT count(*) FROM public.label_jobs WHERE organization_id = busy AND id = ANY(a[7:107])
+    AND status = 'pending' AND attempts = 0 AND last_attempt_at IS NULL AND lease_expires_at IS NULL),
+    101::bigint, 'Every job in the oversized request is untouched');
+  RETURN NEXT is((SELECT position FROM public.system_work_charges
+    WHERE organization_id = busy AND queue_key = 'labels' AND latest), 7::bigint,
+    'Oversized atomic requests consume no credit');
+  SELECT array_agg(id ORDER BY created_at) INTO leased FROM public.lease_label_jobs_by_ids(a[7:107], 120, 101, busy);
+  RETURN NEXT is(leased, a[7:106], 'Partial workers can still claim the first 100 eligible jobs in order');
+  RETURN NEXT is((SELECT position FROM public.system_work_charges
+    WHERE organization_id = busy AND queue_key = 'labels' AND latest), 107::bigint,
+    'Only the independent worker batch is debited');
 END;
 $test$;
 SELECT * FROM pg_temp.check_label_budgets();
