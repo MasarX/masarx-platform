@@ -39,7 +39,7 @@ SELECT throws_ok($$INSERT INTO public.bank_accounts(organization_id,key,currency
 CREATE TEMP TABLE bank_cases AS
   SELECT gen_random_uuid() AS id, key, owner_id AS org FROM parties,
   unnest(ARRAY['due','fresh','active','disabled','held','unknown','vat','reopened','batch','invoice',
-               'artifact','linked','future','archive','task_only','task_uuid']) key
+               'artifact','linked','future','archive','task_only','task_uuid','route_id','task_path']) key
   UNION ALL SELECT gen_random_uuid(), 'due', other_id FROM parties;
 CREATE TEMP TABLE closed_tenants AS
   SELECT gen_random_uuid() AS tenant, key, CASE key
@@ -54,6 +54,8 @@ INSERT INTO public.organization_lifecycle(organization_id,status,changed_at)
   ON CONFLICT (organization_id) DO UPDATE SET status = EXCLUDED.status, changed_at = EXCLUDED.changed_at;
 UPDATE bank_cases x SET org = c.tenant FROM closed_tenants c, parties p
   WHERE x.key = c.key AND x.org = p.owner_id;
+-- Same key as the healthy due control, scoped to the workflow tenant.
+INSERT INTO bank_cases SELECT gen_random_uuid(), 'due', owner_id FROM parties;
 INSERT INTO public.bank_accounts(id,organization_id,key,currency,is_active,metadata,created_at,updated_at)
   SELECT id,org,key,'sar',key = 'active',
     CASE key WHEN 'unknown' THEN '{"external_copy":true}'::jsonb WHEN 'vat' THEN '{"vat_required":true}'::jsonb
@@ -96,8 +98,28 @@ WITH task_type AS (
 )
 INSERT INTO public.task_events(task_id,organization_id,event_type,payload,task_version)
   SELECT t.id,t.organization_id,'created',
-    jsonb_build_object('bank_account_key',' TASK_ONLY ','details',jsonb_build_object('bank_account_id',x.id)),1
+    jsonb_build_object('bank_account_key',' TASK_ONLY ','details',jsonb_build_object('bank_account_id',x.id),
+      'transfer',jsonb_build_object('route',' TASK_PATH ')),1
   FROM task t JOIN bank_cases x ON x.org = t.organization_id AND x.key = 'task_uuid';
+CREATE TEMP TABLE route_fixture AS SELECT gen_random_uuid() AS template, gen_random_uuid() AS step,
+  gen_random_uuid() AS run, owner_id AS org FROM parties;
+INSERT INTO public.workflow_templates(id,name,version,status,scope_type,scope_id)
+  SELECT template,'Synthetic bank routes',1,'active','tenant',org FROM route_fixture;
+INSERT INTO public.workflow_template_steps(id,workflow_template_id,sequence_order,operation_name,
+  transition_condition,handler_key,handler_version,enabled,metadata)
+  SELECT step,template,1,'deposit_bank_statement_match','always','bank_statement_match','v1',true,
+    '{"expected_task_context_key":"slip","bank_account_key_task_payload_path":"$.event.payload.transfer.route"}'
+  FROM route_fixture;
+INSERT INTO public.workflow_runs(id,workflow_template_id,workflow_template_version,entry_point,workflow_status,context)
+  SELECT f.run,f.template,1,'manual','in_progress',jsonb_build_object('organization_id',f.org,
+    'slip',jsonb_build_object('task_id',t.id),'destination',replace(x.id::text,'-',''))
+  FROM route_fixture f JOIN public.tasks t ON t.organization_id = f.org AND t.task_type_key = 'retention_deposit'
+    JOIN bank_cases x ON x.org = f.org AND x.key = 'route_id';
+INSERT INTO public.workflow_run_steps(workflow_run_id,workflow_template_step_id,sequence_order,operation_name,
+  max_retries,handler_key,step_status,operation_result,metadata)
+  SELECT run,step,1,'deposit_bank_statement_match',0,'bank_statement_match','pending',
+    '{"routes":[" DUE "]}','{"bank_account_id_path":"$.context.destination",
+      "bank_account_key_path":"$.operation_result.routes[0]"}' FROM route_fixture;
 INSERT INTO public.clients(id,organization_id,name,slug)
   SELECT gen_random_uuid(),owner_id,'Synthetic','retention-client' FROM parties;
 INSERT INTO public.billing_invoices(organization_id,client_id,currency,metadata)
@@ -127,6 +149,18 @@ ALTER TABLE archive.renamed_ledger ADD COLUMN account_id uuid, ADD COLUMN subjec
 SELECT is(public.retention_delete_batch_v1('bank_accounts',10,'2000-03-31 12:00Z'),0,
   'the ledger shape catches a renamed archive with no history');
 DROP TABLE archive.renamed_ledger;
+CREATE TABLE public.decision_log_retention_fixture PARTITION OF public.decision_log_p0
+  FOR VALUES FROM ('1998-01-01Z') TO ('1998-02-01Z');
+SELECT is(public.retention_finance_history_missing_v1(),false,'an attached decision partition has known custody');
+INSERT INTO public.decision_log(organization_id,resource_id,resource_type,decision_category,decision_point,
+  decision_outcome,timestamp)
+  SELECT organization_id,id,'bank_account','finance','bank_statement_ingest','recorded','1998-01-15Z' FROM bank_snapshot;
+ALTER TABLE public.decision_log_p0 DETACH PARTITION public.decision_log_retention_fixture;
+ALTER TABLE public.decision_log_retention_fixture RENAME TO detached_decisions;
+ALTER TABLE public.detached_decisions SET SCHEMA archive;
+SELECT is(public.retention_delete_batch_v1('bank_accounts',10,'2000-03-31 12:00Z'),0,
+  'a renamed decision partition with no history still blocks erasure');
+DROP TABLE archive.detached_decisions;
 SAVEPOINT alternate_reference;
 CREATE TABLE public.retention_bank_key_fixture (
   organization_id uuid, key text,
@@ -151,6 +185,10 @@ SELECT results_eq($$SELECT x.id FROM bank_cases x LEFT JOIN public.bank_accounts
   'exact expiry preserves fresh, reconcilable, VAT, held, active, reactivated and other-tenant details');
 SELECT is((SELECT count(*) FROM public.bank_accounts b JOIN bank_cases x USING(id)
   WHERE x.key IN ('task_only','task_uuid')),2::bigint,'task event key and nested UUID both protect accounts');
+SELECT results_eq($$SELECT b.key FROM public.bank_accounts b JOIN route_fixture f ON b.organization_id = f.org
+  WHERE b.key IN ('route_id','due','task_path') ORDER BY 1$$,
+  $$VALUES ('due'::text),('route_id'),('task_path')$$,
+  'custom context ID, operation-result key and task payload paths protect the workflow tenant only');
 SELECT is((SELECT count(*) FROM public.retention_bank_reference_fixture),1::bigint,'no cascaded loss');
 SELECT is((SELECT count(*) FROM public.retention_erasure_replay e JOIN bank_cases x ON x.id = e.record_id
   WHERE e.organization_id = x.org AND e.root_relation_name = 'public.bank_accounts'
@@ -166,7 +204,7 @@ SELECT throws_ok($$SELECT public.record_bank_statement_event_v1(jsonb_build_obje
   'organization_id',x.org,'bank_account_id',x.id,'amount',1,'currency','SAR',
   'direction','in','idempotency_key','synthetic-late-statement'))
   FROM bank_cases x JOIN closed_tenants c ON c.tenant = x.org WHERE x.key = 'due'$$,
-  '23503','Missing bank account in ledger organization','the statement RPC cannot write to an erased UUID');
+  '23503',NULL,'the statement RPC cannot write to an erased UUID before or after the pre-audit lock migration');
 SELECT ok(NOT EXISTS (SELECT FROM public.finance_event_dedupe f JOIN closed_tenants c ON c.tenant = f.organization_id
   WHERE f.idempotency_key = 'synthetic-late-statement') AND NOT EXISTS (
     SELECT FROM public.decision_log d JOIN bank_cases x ON d.resource_id = x.id WHERE x.key = 'due'),

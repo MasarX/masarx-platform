@@ -111,7 +111,8 @@ AS $function$
   WITH roots AS (
     SELECT unnest(ARRAY['finance_events','decision_log','settlement_events','settlement_batches',
       'billing_invoices','billing_invoice_lines','billing_invoice_events','bank_recon_matches',
-      'marketplace_events','marketplace_reputation_events','domain_events','artifact_links','tasks','task_events']) AS name
+      'marketplace_events','marketplace_reputation_events','domain_events','artifact_links','tasks','task_events',
+      'workflow_runs','workflow_run_steps','workflow_template_steps']) AS name
   )
   SELECT EXISTS (
     SELECT FROM roots r JOIN public.archiving_history h
@@ -124,13 +125,15 @@ AS $function$
       n.nspname = 'archive' OR (n.nspname = 'public' AND c.relname <> r.name
         AND r.name IN ('finance_events','decision_log') AND NOT c.relispartition))
   ) OR EXISTS (
-    -- Detached legacy ledger copies may have lost both name and history.
+    -- A renamed detached tree can retain partitions under a new parent.
     SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
     WHERE n.nspname IN ('archive','public') AND c.relkind IN ('r','p','f')
-      AND c.oid <> 'public.finance_events'::regclass AND NOT c.relispartition
-      AND a.attname IN ('account_id','subject_id','occurred_at')
-    GROUP BY c.oid HAVING count(*) = 3
+      AND coalesce(pg_partition_root(c.oid), c.oid) NOT IN
+        ('public.finance_events'::regclass,'public.decision_log'::regclass)
+      AND a.attname IN ('account_id','subject_id','occurred_at','resource_id','decision_category','decision_point')
+    GROUP BY c.oid HAVING count(*) FILTER (WHERE a.attname IN ('account_id','subject_id','occurred_at')) = 3
+      OR count(*) FILTER (WHERE a.attname IN ('resource_id','decision_category','decision_point')) = 3
   );
 $function$;
 REVOKE ALL ON FUNCTION public.retention_finance_history_missing_v1() FROM PUBLIC, anon, authenticated, service_role;
@@ -223,9 +226,9 @@ BEGIN
       public.settlement_batches, public.settlement_events, public.billing_invoices,
       public.billing_invoice_lines, public.billing_invoice_events, public.artifact_links,
       public.tasks, public.task_events, public.decision_log, public.domain_events, public.marketplace_events,
-      public.marketplace_reputation_events, public.workflow_runs IN SHARE MODE NOWAIT;
+      public.marketplace_reputation_events, public.workflow_runs, public.workflow_run_steps IN SHARE MODE NOWAIT;
     IF p_relation = 'public.bank_accounts' THEN
-      LOCK TABLE public.settings, public.organization_lifecycle IN SHARE MODE NOWAIT;
+      LOCK TABLE public.settings, public.organization_lifecycle, public.workflow_template_steps IN SHARE MODE NOWAIT;
       LOCK TABLE public.bank_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
     ELSE
       LOCK TABLE public.marketplace_requests, public.marketplace_contracts,
@@ -280,6 +283,26 @@ BEGIN
     UNION ALL SELECT resource_id FROM public.billing_invoice_lines
     UNION ALL SELECT resource_id FROM public.artifact_links
     UNION ALL SELECT resource_id FROM public.tasks
+  ), runs AS MATERIALIZED (
+    -- Only an explicit non-platform organization narrows a key lookup.
+    -- Missing, inherited or platform ownership may reference any tenant.
+    SELECT wr.id, workflow_template_id, context,
+      CASE WHEN pg_input_is_valid(context->>'organization_id','uuid') THEN
+        nullif((context->>'organization_id')::uuid,'00000000-0000-0000-0000-000000000000') END AS org
+    FROM public.workflow_runs wr
+  ), route_inputs AS (
+    SELECT r.org, r.context, s.metadata AS meta, s.operation_result AS result
+    FROM runs r JOIN public.workflow_run_steps s ON s.workflow_run_id = r.id
+    UNION ALL SELECT r.org, r.context, s.metadata, NULL
+    FROM runs r JOIN public.workflow_template_steps s ON s.workflow_template_id = r.workflow_template_id
+  ), routes AS MATERIALIZED (
+    -- Match the bank statement handler's input envelopes. Include pending
+    -- template steps as well as the metadata frozen on materialized steps.
+    SELECT org, meta, jsonb_build_object('context',coalesce(context,'{}'),
+      'operation_result',coalesce(result,'{}')) AS doc,
+      context -> btrim(meta->>'expected_task_context_key') ->> 'task_id' AS task_id
+    FROM route_inputs WHERE p_relation = 'public.bank_accounts'
+      AND meta ?| ARRAY['bank_account_id_path','bank_account_key_path','bank_account_key_task_payload_path']
   ), payloads AS (
     SELECT organization_id AS org, metadata AS data FROM public.finance_events
     UNION ALL SELECT organization_id, metadata FROM public.bank_recon_matches
@@ -289,12 +312,21 @@ BEGIN
     UNION ALL SELECT organization_id, payload FROM public.billing_invoice_events
     UNION ALL SELECT organization_id, metadata FROM public.tasks
     UNION ALL SELECT organization_id, payload FROM public.task_events
-    UNION ALL SELECT NULL, context FROM public.workflow_runs
+    UNION ALL SELECT org, context FROM runs
+    UNION ALL SELECT r.org, s.operation_result FROM runs r JOIN public.workflow_run_steps s ON s.workflow_run_id = r.id
+    UNION ALL SELECT org, jsonb_build_object(
+      'bank_account_id', public.safe_jsonpath_query_first(doc,meta->>'bank_account_id_path'),
+      'bank_account_key', public.safe_jsonpath_query_first(doc,meta->>'bank_account_key_path')) FROM routes
+    UNION ALL SELECT r.org, jsonb_build_object('bank_account_key',public.safe_jsonpath_query_first(
+      jsonb_build_object('task',to_jsonb(t),'event',to_jsonb(e),'payload',coalesce(e.payload,'{}')),
+      r.meta->>'bank_account_key_task_payload_path'))
+    FROM routes r JOIN public.tasks t ON t.id = CASE WHEN pg_input_is_valid(r.task_id,'uuid') THEN r.task_id::uuid END
+    LEFT JOIN public.task_events e ON e.task_id = t.id
+    WHERE r.meta ? 'bank_account_key_task_payload_path'
     UNION ALL SELECT CASE WHEN scope_type = 'tenant' THEN scope_id END, cached_value
       FROM public.settings WHERE category = 'bank_reconciliation_policy' AND p_relation = 'public.bank_accounts'
   ), refs AS MATERIALIZED (
-    -- No casts from untrusted payloads. Workflow context and inherited settings
-    -- can use a key without an unambiguous organization: protect every match.
+    -- Unknown ownership protects every matching key.
     SELECT p.org, entry->>'key' AS field, lower(btrim(entry->>'value')) AS value
     FROM payloads p CROSS JOIN LATERAL jsonb_path_query(p.data,
       'strict $.** ? (@.type() == "object").keyvalue()') entry
@@ -304,7 +336,8 @@ BEGIN
       'marketplace_request_id','request_id')
   ), blocked AS (
     SELECT a.id FROM anchors a JOIN direct dr ON dr.ref = a.anchor
-    UNION ALL SELECT a.id FROM anchors a JOIN refs r ON r.value = a.anchor::text
+    UNION ALL SELECT a.id FROM anchors a JOIN refs r
+      ON CASE WHEN pg_input_is_valid(r.value,'uuid') THEN r.value::uuid END = a.anchor
     UNION ALL SELECT c.id FROM candidates c JOIN refs r ON r.value = c.key
       AND r.field IN ('bank_account_key','default_bank_account_key') AND (r.org IS NULL OR r.org = c.org)
     UNION ALL SELECT c.id FROM candidates c JOIN public.decision_log l ON l.resource_id = c.id
