@@ -342,6 +342,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.assign_support_case_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.assign_task_v1(uuid,uuid,text,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.audit_capture_row_change()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
+  ('public.audit_change_reader_org_v1()', '{authenticated}', 'audit_log.read and resource capability for a resolved organization outside support sessions', 'postgres'),
   ('public.auth_email_url_policy_rows_v1()', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.auth_get_active_role_v1()', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.auth_set_active_role_v1(text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

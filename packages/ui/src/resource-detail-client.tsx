@@ -9,8 +9,6 @@ import { ResourcePageSplitLayout } from "./resource-page-split-layout";
 import { persistDetailOpenMode } from "./detail/detail-preferences";
 import { createUiTranslator } from "./i18n";
 
-const t = createUiTranslator("ui.resourcePage");
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -67,6 +65,7 @@ export function ResourceDetailClient({
   detailPreferenceResourceKey,
   testIdPrefix,
 }: ResourceDetailClientProps) {
+  const t = createUiTranslator("ui.resourcePage");
   const [detailOpen, setDetailOpen] = React.useState(initialOpen);
   const [detailLayout, setDetailLayout] = React.useState<"full" | "peek">(
     initialLayout

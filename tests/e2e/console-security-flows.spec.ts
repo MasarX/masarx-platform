@@ -1,10 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { loadDemoContext } from "./utils/demo-accounts";
+import { loadDemoContext, pickConsoleUser } from "./utils/demo-accounts";
 import { getConsoleBasePath } from "./utils/base-paths";
 import { isStrictE2EEnv } from "./utils/env";
 import { ensureSignedIn } from "./utils/session";
 import { fetchUserContext } from "./utils/role-matrix";
 import { fetchResourceSampleId } from "./utils/core-resource";
+import { createAuthedSupabaseClient, signOutSupabaseClient } from "./utils/supabase";
 import { assertNavigationPerformance } from "./utils/performance";
 
 const demoContext = loadDemoContext();
@@ -32,7 +33,7 @@ test.describe("console security flows", () => {
   test.beforeAll(() => enforceDemoContext("console", consoleUsers));
 
   test("console audit logs and token rotation detail flows", async ({ page }) => {
-    const user = consoleUsers[0];
+    const user = pickConsoleUser(demoContext);
     test.skip(!user, "No console demo user available.");
     const consoleBasePath = getConsoleBasePath();
 
@@ -56,39 +57,36 @@ test.describe("console security flows", () => {
     const auditResource = resources.find((entry) => entry?.key === "audit_table_changes") ?? null;
     const tokenResource = resources.find((entry) => entry?.key === "token_rotation_requests") ?? null;
 
-    await page.goto(`${consoleBasePath}/security/audit-logs`, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-    await expect(
-      page.locator(
-        '[data-testid="console-audit-logs-ready"], [data-testid="console-audit-logs-error"], [data-testid="console-auth-required"]'
-      )
-    ).toBeVisible();
+    expect(auditResource?.read_scope_types).toContain(user.scope_type);
+    const auditPath = `${consoleBasePath}/security/audit-logs`;
+    await page.goto(auditPath, { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("console-audit-logs-ready")).toBeVisible();
     await assertNavigationPerformance(page);
+    const lang = await page.locator("html").getAttribute("lang");
+    await expect(page.locator("html")).toHaveAttribute("dir", /^ar(-|$)/i.test(lang ?? "") ? "rtl" : "ltr");
 
-    if (auditResource) {
-      const auditSample = await fetchResourceSampleId({
-        resourceKey: "audit_table_changes",
-        idColumn: auditResource.id_column ?? null,
-        email: user.email,
-        password: demoContext.password ?? "",
-      });
-      if (auditSample.id) {
-      await page.goto(
-        `${consoleBasePath}/security/audit-logs?id=${encodeURIComponent(auditSample.id)}`,
-        { waitUntil: "domcontentloaded", timeout: 60_000 }
-      );
-      await expect(
-          page.locator(
-          '[data-testid="console-audit-logs-ready"], [data-testid="console-audit-logs-error"], [data-testid="console-auth-required"]'
-        )
-      ).toBeVisible();
+    const client = await createAuthedSupabaseClient({ email: user.email, password: demoContext.password ?? "" });
+    try {
+      const api = client.schema("api");
+      const { data, error } = await api.rpc("ui_list_audit_changes_v1", { p_limit: 1 });
+      expect(error).toBeNull();
+      const sample = data?.items?.[0];
+      expect(sample?.id).toBeTruthy();
+      const filters = {
+        id: "root", type: "group", op: "and", rules: [
+          { id: "table", type: "rule", key: "table_name", op: "eq", value: sample.table_name },
+          { id: "ops", type: "group", op: "or", rules: [
+            { id: "op", type: "rule", key: "op", op: "eq", value: sample.op },
+          ] },
+        ],
+      };
+      const query = new URLSearchParams({ id: sample.id, filters: JSON.stringify(filters) });
+      await page.goto(`${auditPath}?${query}`, { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("console-audit-logs-ready")).toBeVisible();
+      await expect(page.getByTestId("console-audit-logs-detail")).toContainText(sample.table_name);
       await assertNavigationPerformance(page);
-      await expect(
-        page.locator('[data-testid="console-audit-logs-detail"]')
-      ).toBeVisible();
-    }
+    } finally {
+      await signOutSupabaseClient(client);
     }
 
     await page.goto(`${consoleBasePath}/security/token-rotation`, {

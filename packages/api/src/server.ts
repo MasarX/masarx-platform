@@ -6,7 +6,7 @@ import {
 } from "@masarx/auth/server";
 import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
-import { buildListResourceArgs, type UiListResourceOptions } from "./pagination";
+import { buildListResourceArgs, resourceReadRequest, type UiListResourceOptions } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
   requestAccessPolicyChangeWithCompat,
@@ -213,33 +213,28 @@ const getUiServerClient = cache(() => {
     sort?: UiSort | null,
     options?: UiListResourceOptions | null
   ) => {
-    const args = buildListResourceArgs(resource, filters, limit, offset, sort, options);
-    return memoize(buildCacheKey("ui_list_resource_v1", args), () =>
-      rpc<UiResourceList>("ui_list_resource_v1", args)
+    const [fn, args] = resourceReadRequest(
+      "ui_list_resource_v1",
+      buildListResourceArgs(resource, filters, limit, offset, sort, options)
     );
+    return memoize(buildCacheKey(fn, args), () => rpc<UiResourceList>(fn, args));
   };
   const resourceMetrics = (
     resource: string,
     filters?: Record<string, unknown>,
     columns?: string[] | null
-  ) =>
-    memoize(
-      buildCacheKey("ui_resource_metrics_v1", {
-        p_resource: resource,
-        p_filters: filters ?? {},
-        p_columns: columns ?? null,
-      }),
-      () =>
-        rpc<UiResourceMetrics>("ui_resource_metrics_v1", {
-          p_resource: resource,
-          p_filters: filters ?? {},
-          p_columns: columns ?? null,
-        })
-    );
-  const getResource = (resource: string, id: string) =>
-    memoize(buildCacheKey("ui_get_resource_v1", { p_resource: resource, p_id: id }), () =>
-      rpc<UiResourceDetail>("ui_get_resource_v1", { p_resource: resource, p_id: id })
-    );
+  ) => {
+    const [fn, args] = resourceReadRequest("ui_resource_metrics_v1", {
+      p_resource: resource,
+      p_filters: filters ?? {},
+      p_columns: columns ?? null,
+    });
+    return memoize(buildCacheKey(fn, args), () => rpc<UiResourceMetrics>(fn, args));
+  };
+  const getResource = (resource: string, id: string) => {
+    const [fn, args] = resourceReadRequest("ui_get_resource_v1", { p_resource: resource, p_id: id });
+    return memoize(buildCacheKey(fn, args), () => rpc<UiResourceDetail>(fn, args));
+  };
   const getWorkflowRunOutputStatus = (
     workflowRunId: string,
     outputUrlPaths?: string[] | null

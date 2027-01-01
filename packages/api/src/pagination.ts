@@ -184,6 +184,22 @@ export function normalizeResourceCursor(
   return normalized;
 }
 
+const auditReadRpcs = {
+  ui_list_resource_v1: "ui_list_audit_changes_v1",
+  ui_resource_metrics_v1: "ui_audit_change_metrics_v1",
+  ui_get_resource_v1: "ui_get_audit_change_v1",
+} as const;
+
+// Keep the shared filter, sort and cursor payload intact. Audit RPCs bind
+// their own resource and must never fall back to a generic read on failure.
+export function resourceReadRequest(
+  fn: keyof typeof auditReadRpcs,
+  args: { p_resource: string } & Record<string, unknown>
+): [string, Record<string, unknown>] {
+  const { p_resource: resource, ...params } = args;
+  return resource === "audit_table_changes" ? [auditReadRpcs[fn], params] : [fn, args];
+}
+
 export function buildListResourceArgs(
   resource: string,
   filters?: Record<string, unknown>,

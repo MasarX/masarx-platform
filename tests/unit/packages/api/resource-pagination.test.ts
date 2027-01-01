@@ -24,8 +24,8 @@ import {
   iterateResourceFeed,
   normalizeResourceCursor,
   type UiResourceCursor,
-  type UiResourceList,
 } from "../../../../packages/api/src/pagination";
+import type { UiResourceList } from "../../../../packages/api/src/index";
 import { createUiClientFromSupabase } from "../../../../packages/api/src/ui-client";
 import { createUiServerClient } from "../../../../packages/api/src/server";
 
@@ -313,6 +313,58 @@ describe("resource feed keyset cursor pagination", () => {
     await serverClient.listResource("shipments", {}, 50, 0, null, { cursor: cursor2 });
 
     expect(mockRpc).toHaveBeenCalledTimes(2);
+  });
+
+  describe.each(["server", "browser"])("%s audit change reads", (runtime) => {
+    const client = () => runtime === "server"
+      ? createUiServerClient()
+      : createUiClientFromSupabase({ rpc: mockRpc } as unknown as SupabaseClient);
+    const resource = "audit_table_changes";
+    const filters = {
+      type: "group", id: "root", op: "and", rules: [
+        { type: "rule", id: "table", key: "table_name", op: "eq", value: "shipments" },
+        { type: "group", id: "operations", op: "or", rules: [
+          { type: "rule", id: "create", key: "op", op: "eq", value: "INSERT" },
+          { type: "rule", id: "edit", key: "op", op: "eq", value: "UPDATE" },
+        ] },
+      ],
+    };
+
+    test("forwards the full tree, returned cursor, metrics and detail without a caller-selected resource", async () => {
+      const ui = client();
+      const cursor: UiResourceCursor = {
+        sort_key: "created_at", sort_direction: "desc", sort_value: "2026-12-01T00:00:00Z",
+        id: "00000000-0000-0000-0000-000000000002",
+      };
+      mockRpc.mockResolvedValueOnce({ data: { items: [{ id: cursor.id }], next_cursor: cursor, has_more: true } })
+        .mockResolvedValueOnce({ data: { items: [{ id: "older" }], has_more: false } })
+        .mockResolvedValueOnce({ data: { total: 2 } })
+        .mockResolvedValueOnce({ data: { id: cursor.id } });
+      const page = await ui.listResource(resource, filters, 1);
+      const next = await ui.listResource(resource, filters, 1, 99, null, { cursor: page.next_cursor });
+      expect(next.items).toEqual([{ id: "older" }]);
+      await expect(ui.resourceMetrics(resource, filters)).resolves.toEqual({ total: 2 });
+      await expect(ui.getResource(resource, cursor.id)).resolves.toEqual({ id: cursor.id });
+      const args = { p_filters: filters, p_limit: 1, p_offset: 0 };
+      expect(mockRpc.mock.calls).toEqual([
+        ["ui_list_audit_changes_v1", { ...args, p_sort: null }],
+        ["ui_list_audit_changes_v1", { ...args, p_sort: { key: "created_at", direction: "desc", cursor } }],
+        ["ui_audit_change_metrics_v1", { p_filters: filters, p_columns: null }],
+        ["ui_get_audit_change_v1", { p_id: cursor.id }],
+      ]);
+    });
+
+    test("a refusal never falls back to another reader", async () => {
+      const ui = client();
+      const error = { code: "42501", message: "audit_changes_read_denied" };
+      mockRpc.mockResolvedValue({ error, data: null });
+      await expect(ui.listResource(resource)).rejects.toMatchObject(error);
+      await expect(ui.resourceMetrics(resource)).rejects.toMatchObject(error);
+      await expect(ui.getResource(resource, "unknown")).rejects.toMatchObject(error);
+      expect(mockRpc.mock.calls.map(([fn]) => fn)).toEqual([
+        "ui_list_audit_changes_v1", "ui_audit_change_metrics_v1", "ui_get_audit_change_v1",
+      ]);
+    });
   });
 
   test("iterateResourceFeed walks cursor pages and skips offset on continuation pages", async () => {
