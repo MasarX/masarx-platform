@@ -77,6 +77,19 @@ test.each([
   expect(paths).toEqual([]);
 });
 
+test.each([
+  ['refused claim', () => Response.json({ code: '22023', message: 'export_job_not_claimable' }, { status: 400 })],
+  ['lost claim reply', () => { throw new Error('lost response'); }],
+  ['unclaimed job', () => Response.json({ job: { ...job, status: 'queued' } })],
+  ['contradictory cleanup', () => Response.json({ job, cleanup: [job.id] })],
+])('%s cannot fail a job or remove another worker’s upload', async (_case, dispatch) => {
+  const { handler, paths } = setup({ [rpc('dispatch')]: dispatch });
+  const response = await handler(request(jwt));
+  expect(response.status).toBe(502);
+  expect((await response.json()).error.code).toBe('export_dispatch_failed');
+  expect(paths).toEqual([rpc('dispatch')]);
+});
+
 test('uses only claimed scopes, preserves numeric precision, follows the cursor and completes exactly once', async () => {
   const tenants = [job.tenant_ids[0], randomUUID()];
   const datasets = ['users', 'clients'];

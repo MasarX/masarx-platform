@@ -49,6 +49,7 @@ BEGIN
   INSERT INTO public.platform_export_job_datasets (job_id, dataset)
     SELECT id, 'clients' FROM public.platform_export_jobs WHERE requested_by = actor;
   UPDATE public.platform_export_redaction_policies SET active = false WHERE policy_key = 'standard';
+  PERFORM set_config('request.method', 'POST', true);
   INSERT INTO storage.objects (bucket_id, name)
     SELECT 'platform-exports', 'platform-exports/' || id::text || '/export.json'
     FROM unnest(ARRAY[abandoned, stopped, orphan, closed_export, live_export]) id;

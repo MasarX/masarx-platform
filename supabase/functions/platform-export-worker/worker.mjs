@@ -82,7 +82,7 @@ function validatePage(page, tenant, dataset, after) {
 }
 
 async function collect(job, api, signal) {
-  if (job.status !== "processing" || !selection(job.tenant_ids, 50, uuid) ||
+  if (!selection(job.tenant_ids, 50, uuid) ||
     !selection(job.datasets, 12, name => typeof name === "string" && /^[a-z_]+$/.test(name))) {
     throw new Error("export_selection_invalid");
   }
@@ -121,7 +121,6 @@ async function collect(job, api, signal) {
 }
 
 async function publish(job, api, signal) {
-  if (!uuid(job.id)) throw new Error("export_job_invalid");
   let stage = "read";
   try {
     const { parts, count } = await collect(job, api, signal);
@@ -161,6 +160,11 @@ export function createExportWorker({ supabaseUrl, serviceKey, callerJwt, fetchIm
     const signal = AbortSignal.timeout(55_000);
     try {
       const { job, cleanup = [] } = JSON.parse(await api.rpc("dispatch", {}, signal));
+      // Without a confirmed claim, do not enter the publication failure path
+      // or accept a contradictory request to delete an in-flight upload.
+      if (job != null && (!uuid(job.id) || job.status !== "processing" || cleanup.includes(job.id))) {
+        return edge.error(502, "export_dispatch_failed");
+      }
       const results = await Promise.allSettled([api.remove(cleanup), job && publish(job, api, signal)]);
       if (results.some(result => result.status === "rejected")) return edge.error(502, "export_sweep_failed");
       return edge.empty(204);
