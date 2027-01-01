@@ -113,6 +113,14 @@ The template send uses the same endpoint and response message ID. The seeded res
 }
 ```
 
+#### Catalog subscriptions and sample sends
+
+An active schema can be used for samples. For a live subscription, check `public.webhook_live_schema_supported_v1(event_key, version)`. It requires an active contract visible to the caller and an enabled shipment status emitter for `shipment.status_changed` v1. Publishing another catalog version alone never adds live support. The subscription writer repeats the check at save time.
+
+For samples, pass `"test_only": true` to `public.upsert_webhook_subscription_v1` with the destination, event key and schema version. The enabled binding accepts test sends and stays out of live routing even when a serializer ships. Use a separate destination to test another version of a live event. Setting `"enabled": false` stops an existing binding without changing its filter or version, including after the schema is retired. Supply the expected version to reject stale stops.
+
+[Subscription contract](../../../supabase/migrations/20261230131513_webhook_live_schema_support_v1.sql) · [Rollout and sample tests](../../../supabase/tests/pgtap/0zz_webhook_live_schema_support_v1.sql)
+
 #### Client status webhook (`client_webhook`)
 
 This policy passes the raw carrier event through and adds bearer authentication at dispatch. HTTP 204 acknowledges delivery. The client webhook requires no response body fields. [Forwarding contract](../../../supabase/migrations/202512291300_logestechs_status_webhook_mirror.sql#L857-L917), [policy fixture](../../../tests/integration/workflows/logestechs-status-webhook-mirror.test.js#L181-L198), [event fixture](../../../tests/integration/workflows/logestechs-status-webhook-mirror.test.js#L271-L311).
