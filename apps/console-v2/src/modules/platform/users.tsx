@@ -72,7 +72,7 @@ import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, fillNodes, useFmtFields, useI18n, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName } from '@masarx/config';
 import { useRoleScope, type RoleScope } from './use-role-scope';
-import { isRoleUuid } from '@/lib/role-scope';
+import { validRoleAssignments, type ActiveRoleAssignment } from '@/lib/role-scope';
 import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
 
@@ -108,12 +108,6 @@ export interface UserRow extends Record<string, unknown> {
 // role rollups, and tier flags in the drawer without inventing FE-only
 // fields. Production cutover is a single getSupabaseClient() branch
 // flip in `ui_list_resource_v1('user_directory')`.
-interface ActiveRoleAssignment {
-  id: string;
-  role_key: string;
-  scope_node_id: string | null;
-}
-
 export interface UserDirectoryRow extends Record<string, unknown> {
   active_role_assignments?: ActiveRoleAssignment[];
   id: string;                                // SSOT: users.id
@@ -762,13 +756,10 @@ function RolesTab({
   const { t, fmtList, locale } = useI18n();
   const exact = new Map<string, string>();
   const conflicts = new Set<string>();
-  if (!roleScope.valid || (roleScope.nodeId || assignments !== undefined) && !Array.isArray(assignments)) {
+  if (!roleScope.valid || ((roleScope.nodeId || assignments !== undefined) && !validRoleAssignments(assignments))) {
     return <StateView kind="error" title={t('platformUsers.rolesTab.invalidScope')} />;
   }
   for (const row of assignments ?? []) {
-    if (!isRoleUuid(row?.id) || !row.role_key || (row.scope_node_id !== null && !isRoleUuid(row.scope_node_id))) {
-      return <StateView kind="error" title={t('platformUsers.rolesTab.invalidScope')} />;
-    }
     if ((roleScope.nodeId ?? null) !== row.scope_node_id || exact.has(row.role_key)) conflicts.add(row.role_key);
     else exact.set(row.role_key, row.id);
   }
@@ -836,7 +827,9 @@ function RolesTab({
                   capability={CAP.USERS_MANAGE}
                   disabled={!canManage || pending || conflicts.has(roleKey)}
                   onClick={() => (isActive ? onRevoke(role, exact.get(roleKey)) : onGrant(role))}
-                  ariaLabel={fill(t(isActive ? 'platformUsers.rolesTab.revokeRole' : 'platformUsers.rolesTab.grantRole'), { role: formatRoleName(role, locale) })}
+                  ariaLabel={fill(t(isActive ? 'platformUsers.rolesTab.revokeRole' : 'platformUsers.rolesTab.grantRole'), {
+                    role: formatRoleName(role, locale) + (roleScope.nodeId ? ' · ' + roleScope.label : ''),
+                  })}
                 />
               </div>
             </li>

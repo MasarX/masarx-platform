@@ -98,7 +98,9 @@ it.each(['en', 'ar'] as const)(
     expect(roles).toHaveTextContent(
       locale === 'en' ? 'Hierarchy node · East' : 'عقدة الهيكل التنظيمي · الشرق',
     );
-    fireEvent.click(within(await screen.findByTestId('users-role-row-finance')).getByRole('button'));
+    const action = within(await screen.findByTestId('users-role-row-finance')).getByRole('button');
+    expect(action).toHaveAccessibleName(locale === 'en' ? /East/ : /الشرق/);
+    fireEvent.click(action);
     await waitFor(() =>
       expect(grant).toHaveBeenCalledWith({
         target_user_id: person.id,

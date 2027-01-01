@@ -26,8 +26,8 @@ function backend(
   const revoke = name.includes('revoke');
   const result = {
     ok: true,
-    ...byId,
-    ...byKey,
+    role_id: role,
+    ...(name.startsWith('rbac_') ? { user_id: user } : { target_user_id: user, role_key: 'finance' }),
     scope_node_id: scope,
     rbac_user_role_assignment_id: assignment,
     settings_resolution_id: decision,
@@ -132,6 +132,8 @@ describe('exact role writes through the live API adapter', () => {
     { result: { assignment_id: sibling } },
     { result: { settings_resolution_id: null } },
     { row: { scope_node_id: sibling } },
+    { row: { id: sibling } },
+    { result: { target_user_id: sibling } },
     { result: { effective_to: '2000-01-01T00:00:00Z' } },
     { audit: { scope_node_id: sibling } },
   ])('refuses mismatched grant evidence %j', async (mismatch) => {

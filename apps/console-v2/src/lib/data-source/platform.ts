@@ -52,7 +52,7 @@ import {
   type UserSessionRow,
   withRequiredLiveStringField,
 } from '../data-source';
-import { isRoleUuid } from '../role-scope';
+import { isRoleUuid, validRoleAssignments } from '../role-scope';
 import { hostedInviteRedirect } from '../hosted-redirect';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
@@ -193,6 +193,7 @@ async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
   }
   const live = await livePArgsMutationResult(rpcName, wire, ids);
   if (!live) {
+    if (scope) throw liveBackendUnavailableError(rpcName);
     await sleep(60);
     return buildEnvelope({
       rbac_user_role_assignment_id: requestedId ?? nextResourceId('rbac_user_role_assignment'),
@@ -216,9 +217,10 @@ async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
   if (scope && !revoke && live.effective_to != null && !(Date.parse(String(live.effective_to)) > Date.now())) {
     throw new Error(rpcName + ' expired grant');
   }
-  if (scope && (live.ok !== true || !isRoleUuid(live.role_id) ||
+  if (scope && (live.ok !== true || !isRoleUuid(live.role_id) || live.rbac_user_role_assignment_id !== assignmentId ||
       !isRoleUuid(byKey ? live.target_user_id : live.user_id) || (byKey && live.role_key !== roleKey) ||
-      ![revoke ? 'revoked' : 'granted', 'noop'].includes(String(live.action)) || !isRoleUuid(assignmentId) || !isRoleUuid(live.correlation_id) || !isRoleUuid(live.settings_resolution_id))) {
+      ![revoke ? 'revoked' : 'granted', 'noop'].includes(String(live.action)) ||
+      !isRoleUuid(assignmentId) || !isRoleUuid(live.correlation_id) || !isRoleUuid(live.settings_resolution_id))) {
     throw new Error(rpcName + ' missing scoped role audit evidence');
   }
   if (args.effective_to && Date.parse(String(live.effective_to)) !== Date.parse(String(args.effective_to))) {
@@ -230,7 +232,8 @@ async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
   // row to the decision below, without relying on the cross-scope role-key rollup.
   if (directory && (scope || 'active_role_assignments' in directory)) {
     const rows = directory.active_role_assignments;
-    if (!Array.isArray(rows) || directory.id !== userId || lifecycle?.user?.id !== userId ||
+    if (!validRoleAssignments(rows) || directory.id !== userId || lifecycle?.user?.id !== userId ||
+      lifecycle?.user?.organization_id !== directory.organization_id ||
       (args.organization_id && directory.organization_id !== args.organization_id)) {
       throw new Error(rpcName + ' invalid role directory readback');
     }
@@ -1384,6 +1387,8 @@ async function requireLiveRbacAssignmentReadback(
     if (scopeNodeId !== undefined) {
       assertReadbackValue(row.scope_node_id ?? null, scopeNodeId, 'assignment.scope_node_id', rpcName);
       if (organizationId) assertReadbackValue(row.organization_id, organizationId, 'assignment.organization_id', rpcName);
+      if (scopeNodeId && (expectedStatus === 'active' ? row.revoked_at !== null :
+        !Number.isFinite(Date.parse(String(row.revoked_at))))) throw new Error(rpcName + ' invalid assignment state');
     }
     const roleIdMatches = !normalizedRoleId || asNonEmptyString(row.role_id) === normalizedRoleId;
     const roleKeyMatches = !normalizedRoleKey || asNonEmptyString(row.role_key) === normalizedRoleKey;
