@@ -337,16 +337,20 @@ BEGIN
         v_total := v_total + v_deleted;
       END IF;
     END IF;
+    -- Holds preserve evidence, never delivery rights. Leave live workers their lease.
     UPDATE public.audit_delivery_outbox o
-    SET payload = NULL, payload_redacted_at = v_now,
-        status = CASE WHEN o.status = 'awaiting_signature' THEN 'dead' ELSE o.status END,
+    SET status = 'dead', leased_until = NULL, lease_token = NULL,
         last_error = CASE WHEN o.status = 'awaiting_signature'
-          THEN 'delivery payload retention expired before signing' ELSE o.last_error END
+          THEN 'delivery payload retention expired before signing' ELSE 'delivery payload retention expired' END
+    WHERE o.organization_id = v_head.organization_id AND o.payload_retention_until <= v_now
+      AND (o.status IN ('awaiting_signature', 'pending')
+        OR (o.status = 'in_flight' AND (o.leased_until IS NULL OR o.leased_until <= v_now)));
+    UPDATE public.audit_delivery_outbox o
+    SET payload = NULL, payload_redacted_at = v_now
     WHERE o.organization_id = v_head.organization_id
       AND o.payload IS NOT NULL
-      AND o.status IN ('awaiting_signature', 'succeeded', 'dead')
+      AND o.status IN ('succeeded', 'dead')
       AND o.payload_retention_until <= v_now
-      AND o.created_at <= v_cutoff
       AND NOT public.audit_delivery_on_legal_hold_at_v1(o, v_now);
     GET DIAGNOSTICS v_redacted = ROW_COUNT;
     INSERT INTO public.audit_retention_policy_evidence
@@ -429,18 +433,21 @@ BEGIN
   END IF;
   RETURN QUERY
   WITH picked AS (
-    SELECT o.id FROM public.audit_delivery_outbox o
+    SELECT o.id, o.payload_retention_until FROM public.audit_delivery_outbox o
     WHERE ((o.status = 'pending' AND o.next_attempt_at <= statement_timestamp())
        OR (o.status = 'in_flight' AND o.leased_until <= statement_timestamp()))
-      AND o.payload IS NOT NULL
+      AND o.payload IS NOT NULL AND o.payload_retention_until > statement_timestamp()
     ORDER BY o.next_attempt_at, o.created_at LIMIT p_limit FOR UPDATE SKIP LOCKED
   ), leased AS (
     UPDATE public.audit_delivery_outbox o SET status = 'in_flight', lease_token = gen_random_uuid(),
       leased_until = clock_timestamp() + make_interval(secs => p_lease_seconds)
-    FROM picked p WHERE o.id = p.id RETURNING o.*
+    -- Check the locked row again in case the deadline passed during selection.
+    FROM picked p WHERE o.id = p.id AND p.payload_retention_until > clock_timestamp()
+    RETURNING o.*
   )
   SELECT l.id, l.organization_id, l.destination_id, d.endpoint_url, d.kind, l.idempotency_key,
-    l.payload, l.signature, d.timeout_ms, l.lease_token FROM leased l JOIN public.audit_delivery_destinations d ON d.id = l.destination_id;
+    l.payload, l.signature, d.timeout_ms, l.lease_token FROM leased l JOIN public.audit_delivery_destinations d ON d.id = l.destination_id
+  WHERE l.payload_retention_until > clock_timestamp();
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.claim_audit_delivery_v1(INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
@@ -452,23 +459,26 @@ CREATE OR REPLACE FUNCTION public.record_audit_delivery_attempt_v1(
 ) RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE v_attempt INTEGER; v_max INTEGER; v_base INTEGER; v_next TEXT;
+  v_expiry TIMESTAMPTZ; v_retry_at TIMESTAMPTZ;
 BEGIN
   IF p_lease_token IS NULL OR p_status IS NULL OR p_status NOT IN ('succeeded', 'retryable', 'dead') THEN
     RAISE EXCEPTION 'A valid delivery lease token and result are required' USING ERRCODE = '22023';
   END IF;
-  SELECT o.attempt_count + 1, d.max_attempts, d.retry_base_seconds INTO v_attempt, v_max, v_base
+  SELECT o.attempt_count + 1, d.max_attempts, d.retry_base_seconds, o.payload_retention_until
+    INTO v_attempt, v_max, v_base, v_expiry
     FROM public.audit_delivery_outbox o JOIN public.audit_delivery_destinations d ON d.id = o.destination_id
     WHERE o.id = p_outbox_id AND o.lease_token = p_lease_token AND o.status = 'in_flight' FOR UPDATE OF o;
   IF NOT FOUND THEN RAISE EXCEPTION 'Outbox lease is missing or stale' USING ERRCODE = '42501'; END IF;
   INSERT INTO public.audit_delivery_attempts(outbox_id, attempt_no, status, response_code, error_code, error_detail)
   VALUES (p_outbox_id, v_attempt, p_status, p_response_code, left(p_error_code, 100), left(p_error_detail, 1000));
+  v_retry_at := clock_timestamp() + make_interval(secs => LEAST(3600, v_base * (2 ^ LEAST(v_attempt - 1, 10))));
   v_next := CASE WHEN p_status = 'succeeded' THEN 'succeeded'
-                 WHEN p_status = 'dead' OR v_attempt >= v_max THEN 'dead' ELSE 'pending' END;
+                 WHEN p_status = 'retryable' AND v_attempt < v_max AND v_retry_at < v_expiry THEN 'pending'
+                 ELSE 'dead' END;
   UPDATE public.audit_delivery_outbox
   SET status = v_next, attempt_count = v_attempt, leased_until = NULL, lease_token = NULL,
       delivered_at = CASE WHEN v_next = 'succeeded' THEN clock_timestamp() END,
-      next_attempt_at = CASE WHEN v_next = 'pending' THEN clock_timestamp()
-        + make_interval(secs => LEAST(3600, v_base * (2 ^ LEAST(v_attempt - 1, 10)))) ELSE next_attempt_at END,
+      next_attempt_at = CASE WHEN v_next = 'pending' THEN v_retry_at ELSE next_attempt_at END,
       last_error = CASE WHEN v_next <> 'succeeded' THEN left(COALESCE(p_error_code, p_error_detail,
         CASE WHEN v_next = 'dead' THEN 'delivery failed' ELSE 'delivery retryable failure' END), 1000) END
   WHERE id = p_outbox_id AND lease_token = p_lease_token;
