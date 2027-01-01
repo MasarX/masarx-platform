@@ -323,11 +323,12 @@
             <div class="section-heading">
               <p class="eyebrow" data-i18n="tenant_activation_eyebrow">Tenant onboarding</p>
               <h2 class="section-title" id="tenant-activation-title" data-i18n="tenant_activation_title">Follow your onboarding</h2>
-              <p class="lead" data-i18n="tenant_activation_subtitle">Your request and next steps stay connected to the live server status.</p>
+              <p class="lead" data-i18n="tenant_activation_subtitle">Check your email for an invitation. Sign in to the Portal with your signup email, then refresh here.</p>
             </div>
             <div class="card card-pad tenant-activation-card">
               <div class="tenant-status-row">
                 <span class="chip" data-tenant-status-badge role="status" aria-live="polite"></span>
+                <a class="btn btn-secondary" data-tenant-sign-in target="_blank" rel="noopener noreferrer" data-i18n="tenant_sign_in" hidden>Sign in to Portal</a>
                 <button class="btn btn-secondary" type="button" data-tenant-status-refresh data-i18n="tenant_activation_refresh">Refresh status</button>
               </div>
               <p class="form-status" data-tenant-status-message role="status" aria-live="polite"></p>
@@ -343,7 +344,8 @@
                 <p class="tenant-activation-actions-title" data-i18n="tenant_activation_actions_title">Continue setup</p>
                 <div class="tenant-activation-links">
                   <a class="btn btn-primary" data-tenant-link="team" href="#" data-i18n="tenant_activation_team_link" hidden>Invite your team</a>
-                  <a class="btn btn-secondary" data-tenant-link="integration" href="#" data-i18n="tenant_activation_integration_link" hidden>Connect API and webhook</a>
+                  <a class="btn btn-secondary" data-tenant-link="integration" href="#" data-i18n="tenant_activation_integration_link" hidden>Manage API keys</a>
+                  <a class="btn btn-secondary" data-tenant-link="webhook" href="#" data-i18n="tenant_activation_webhook_link" hidden>Set up a webhook</a>
                   <a class="btn btn-secondary" data-tenant-link="shipment" href="#" data-i18n="tenant_activation_shipment_link" hidden>Create first shipment</a>
                   <a class="btn btn-secondary" data-tenant-link="readiness" href="#" data-i18n="tenant_activation_readiness_link" hidden>Check readiness</a>
                 </div>

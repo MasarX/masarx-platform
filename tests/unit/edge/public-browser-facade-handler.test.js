@@ -337,6 +337,127 @@ describe('local fallback authority and tenant response contract', () => {
   });
 });
 
+describe('tenant signup status receipts', () => {
+  const name = 'tenant-signup-intake';
+  const attempt = '0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11';
+  const statusRequest = (request_id, token, bearer, extra = {}) => new Request('https://edge.example.test/functions/v1/' + name, {
+    method: 'POST',
+    headers: { origin: HOSTED, 'content-type': 'application/json', 'x-real-ip': '203.0.113.4',
+      ...(bearer ? { authorization: 'Bearer ' + bearer } : {}) },
+    body: JSON.stringify({ action: 'status', request_id, token, ...extra }),
+  });
+
+  test('isolates verified accounts behind one Portal address and retains anonymous IP limits', async () => {
+    const { handler, serviceClient } = loadHandler(name);
+    const users = [webcrypto.randomUUID(), webcrypto.randomUUID()];
+    serviceClient.auth.getUser = async bearer => ({ data: { user: {
+      id: users[bearer === 'second' ? 1 : 0], email: 'applicant@example.test', email_confirmed_at: '2026-01-01T00:00:00Z',
+    } } });
+    const used = new Set();
+    const original = serviceClient.rpc;
+    serviceClient.rpc = async (rpc, input) => {
+      if (rpc !== 'tenant_signup_status_v1') return original(rpc, input);
+      expect(input.p_ip_hash).toMatch(/^[a-f0-9]{64}$/);
+      if (used.has(input.p_ip_hash)) return { data: { ok: false, error: { code: 'rate_limited' } } };
+      used.add(input.p_ip_hash);
+      return { data: { ok: true, status: 'pending' } };
+    };
+    const read = async (bearer, ip) => {
+      const req = statusRequest(ID, webcrypto.randomUUID() + '.' + webcrypto.randomUUID(), bearer);
+      if (ip) req.headers.set('x-real-ip', ip);
+      return (await handler(req)).status;
+    };
+    expect(await read('first')).toBe(200);
+    expect(await read('first-renewed', '203.0.113.5')).toBe(429);
+    expect(await read('second')).toBe(200);
+    expect(await read()).toBe(200);
+    expect(await read('fixture.anon.jwt')).toBe(429);
+    expect(await read(undefined, '203.0.113.5')).toBe(200);
+  });
+
+  test.each([false, true])('binds only the public reference and filters the live status (duplicate=%s)', async deduped => {
+    const { handler, serviceClient, errorLogs } = loadHandler(name, {
+      createResult: { id: ID, deduped, status: deduped ? 'approved' : 'pending', attempt_id: attempt },
+    });
+    const original = serviceClient.rpc;
+    const reference = deduped ? attempt : ID;
+    const owner = webcrypto.randomUUID();
+    const user = { id: owner, email: 'PERSON@example.test', email_confirmed_at: '2026-01-01T00:00:00Z' };
+    serviceClient.auth.getUser = jest.fn(async bearer => {
+      if (bearer === 'expired') return { error: { message: 'expired' }, data: { user: null } };
+      if (bearer === 'unconfirmed') return { data: { user: { ...user, email_confirmed_at: null } } };
+      if (bearer === 'unrelated') return { data: { user: { ...user, email: 'other@example.test' } } };
+      return { data: { user } };
+    });
+    const receipt = webcrypto.randomUUID();
+    let saved;
+    let status = 'pending';
+    serviceClient.rpc = jest.fn(async (rpc, input) => {
+      if (rpc === 'tenant_signup_status_issue_v1') {
+        saved = input;
+        return { data: receipt };
+      }
+      if (rpc === 'tenant_signup_status_v1') {
+        if (input.p_receipt_id !== receipt || input.p_digest !== saved.p_digest || input.p_request_id !== saved.p_request_id) {
+          return { data: { ok: false, error: { code: 'invalid_receipt' } } };
+        }
+        return { data: { ok: true, status: input.p_request_id === ID && input.p_auth_user_id === owner &&
+          input.p_owner_digest === saved.p_owner_digest ? status : 'pending', email: 'private@example.test' } };
+      }
+      return original(rpc, input);
+    });
+    const body = await (await handler(request(name, { body: { include_status_token: true } }))).json();
+    expect(body).toMatchObject({ request_id: reference, status: 'pending', status_token: expect.any(String) });
+    expect(saved).toEqual({ p_request_id: reference, p_owner_digest: expect.stringMatching(/^[a-f0-9]{64}$/), p_digest: expect.stringMatching(/^[a-f0-9]{64}$/), p_ip_hash: expect.any(String) });
+    const token = body.status_token;
+    expect(token.split('.')[0]).toBe(receipt);
+    status = 'approved';
+    for (const proof of [undefined, 'fixture.anon.jwt', 'expired', 'unconfirmed', 'unrelated']) {
+      const response = await handler(statusRequest(reference, token, proof));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, request_id: reference, status: 'pending' });
+      const args = serviceClient.rpc.mock.calls.at(-1)[1];
+      if (proof === 'unrelated') expect(args.p_owner_digest).not.toBe(saved.p_owner_digest);
+      else expect(args).toMatchObject({ p_auth_user_id: null, p_owner_digest: null });
+    }
+    const spoofed = await handler(statusRequest(reference, token, undefined, { email: user.email, auth_user_id: owner }));
+    expect(spoofed.status).toBe(403);
+    for (status of ['pending', 'approved', 'rejected', 'reversed']) {
+      const response = await handler(statusRequest(reference, token, 'owner'));
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(await response.json()).toEqual({
+        ok: true, status: deduped ? 'pending' : status === 'reversed' ? 'rejected' : status, request_id: reference,
+        correlation_id: expect.any(String), trace_id: expect.any(String),
+      });
+    }
+    for (const [id, value] of [[reference, undefined], [reference, reference], [reference, receipt + '.' + webcrypto.randomUUID()],
+      [deduped ? ID : attempt, token]]) {
+      const response = await handler(statusRequest(id, value, 'owner'));
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ ok: false, error: { code: 'invalid_receipt' } });
+    }
+    expect(JSON.stringify([serviceClient.rpc.mock.calls, errorLogs])).not.toContain(token.split('.')[1]);
+    expect(JSON.stringify([serviceClient.rpc.mock.calls, errorLogs])).not.toContain(user.email);
+    expect(serviceClient.rpc.mock.calls.filter(([rpc]) => rpc === 'tenant_signup_request_create_v1')).toHaveLength(1);
+  });
+
+  test.each([
+    [{ data: { ok: false, error: { code: 'rate_limited' } } }, 429, 'rate_limited'],
+    [{ error: { message: 'private' } }, 503, 'status_unavailable'],
+    [{ data: { ok: true, status: 'private' } }, 503, 'status_unavailable'],
+  ])('keeps lookup failures safe (%j)', async (result, code, reason) => {
+    const { handler, serviceClient, errorLogs } = loadHandler(name, { policy: { turnstile: { required: true } } });
+    const original = serviceClient.rpc;
+    serviceClient.rpc = (rpc, args) => rpc === 'tenant_signup_status_v1' ? result : original(rpc, args);
+    const response = await handler(statusRequest(ID, webcrypto.randomUUID() + '.' + webcrypto.randomUUID()));
+    expect(response.status).toBe(code);
+    const body = await response.json();
+    expect(body).toMatchObject({ ok: false, error: { code: reason } });
+    expect(JSON.stringify([body, errorLogs])).not.toContain('private');
+  });
+});
+
 describe('tenant signup matches', () => {
   const ATTEMPT = '0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11';
   test.each(['pending', 'approved', 'rejected'])('a match with a request that is %s reads like a new one', async (status) => {

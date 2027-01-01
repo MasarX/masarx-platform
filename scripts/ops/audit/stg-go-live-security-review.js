@@ -1025,14 +1025,15 @@ function buildStaticFindings({ repoRoot, fileMap }) {
   // This is bounded source-call coverage, not runtime credential/schema proof.
   let ts;
   try { ts = require('typescript'); } catch { /* Report unavailable parser per endpoint below. */ }
-  for (const [endpoint, mutation, read] of [
+  for (const [endpoint, mutation, ...additionalRpcs] of [
     ['marketing-lead-intake', 'marketing_lead_request_create_v1', 'marketing_landing_clients_list_v1'],
-    ['tenant-signup-intake', 'tenant_signup_request_create_v1', null],
+    ['tenant-signup-intake', 'tenant_signup_request_create_v1', 'tenant_signup_status_issue_v1', 'tenant_signup_status_v1'],
   ]) {
     const relativePath = `supabase/functions/${endpoint}/index.ts`;
     const entry = fileMap[relativePath];
     const violations = [];
     const unknown = [];
+    const requiredRpcs = [mutation, ...additionalRpcs];
     const seen = new Set();
     const source = typeof entry?.content === 'string' ? entry.content : '';
     if (!source.trim()) unknown.push('Required endpoint source is missing or empty.');
@@ -1070,7 +1071,7 @@ function buildStaticFindings({ repoRoot, fileMap }) {
           const rpc = literal(node.arguments[0]);
           if (!rpc) {
             unknown.push('Dynamic RPC target cannot be qualified by this bounded audit.');
-          } else if (rpc !== mutation && rpc !== read) {
+          } else if (!requiredRpcs.includes(rpc)) {
             violations.push(`RPC ${rpc} is outside the endpoint fixed-RPC contract.`);
           } else {
             seen.add(rpc);
@@ -1085,7 +1086,7 @@ function buildStaticFindings({ repoRoot, fileMap }) {
                 unknown.push('Marketing read auth options require explicit review.');
               }
             } else if (!rpcCall || !isName(callee.expression, 'serviceClient')) {
-              unknown.push('Tenant mutation does not use the supported service-client seam.');
+              unknown.push('Tenant RPC does not use the supported service-client seam.');
             }
           }
         }
@@ -1093,8 +1094,9 @@ function buildStaticFindings({ repoRoot, fileMap }) {
       ts.forEachChild(node, visit);
     };
     if (tree && !tree.parseDiagnostics.length) visit(tree);
-    if (!seen.has(mutation)) unknown.push('Required fixed mutation call is not established.');
-    if (read && !seen.has(read)) unknown.push('Required narrow-read call is not established.');
+    for (const rpc of requiredRpcs) {
+      if (!seen.has(rpc)) unknown.push(`Required RPC ${rpc} is not established.`);
+    }
     // Do not claim helper internals, resolved credentials/schema, grants, or deployment
     // are qualified here. Those remain separate source/native qualification gates.
     for (const [kind, reasons] of [['contract', violations], ['coverage', unknown]]) {

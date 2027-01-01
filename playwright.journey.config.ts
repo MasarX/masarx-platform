@@ -57,7 +57,7 @@ export default defineConfig({
       command: `npm run start -- --hostname ${host}`,
       cwd: path.join(__dirname, 'apps/portal'),
       url: apps.portal,
-      env: noServerSecrets,
+      env: { ...noServerSecrets, LANDING_SITE_URL: apps.landing },
     },
     {
       ...server,
@@ -86,7 +86,8 @@ export default defineConfig({
         LANDING_APP_URL: apps.portal,
         LANDING_ENABLE_INTAKE_MOCKS: '1',
         LANDING_CONTACT_ENDPOINT: '/__landing-contact',
-        LANDING_TENANT_SIGNUP_ENDPOINT: '/__tenant-signup',
+        LANDING_TENANT_SIGNUP_ENDPOINT: new URL('/functions/v1/tenant-signup-intake', SUPABASE_URL).href,
+        LANDING_PORTAL_URL: apps.portal,
         LANDING_TRACKING_ENDPOINT: trackingEndpoint,
         // Cloudflare's public always-pass test key.
         LANDING_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',

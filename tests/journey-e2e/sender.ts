@@ -12,16 +12,9 @@ const messages = {
   ar: { ...ar.ui, list: listAr, form: createAr },
 };
 
-/** A sender signs in to the Portal and creates a shipment for a recipient. Returns its tracking number. */
-export async function createShipment(page: Page, { baseURL, language, sender, reference, recipient, address }: {
-  baseURL: string;
-  language: 'en' | 'ar';
-  sender: { email: string; password: string };
-  reference: string;
-  recipient: { name: string; phone: string };
-  address: { line1: string; city: string };
-}): Promise<string> {
-  const { auth: { signIn }, navigation, list, form } = messages[language];
+export async function signInToPortal(page: Page, baseURL: string, language: 'en' | 'ar',
+  sender: { email: string; password: string }) {
+  const { auth: { signIn } } = messages[language];
 
   await page.goto(baseURL);
   await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
@@ -32,6 +25,19 @@ export async function createShipment(page: Page, { baseURL, language, sender, re
     page.getByRole('button', { name: signIn.submit, exact: true }).click(),
   ]);
   expect(reply.status(), 'Portal sign-in').toBe(200);
+}
+
+/** A sender signs in to the Portal and creates a shipment for a recipient. Returns its tracking number. */
+export async function createShipment(page: Page, { baseURL, language, sender, reference, recipient, address }: {
+  baseURL: string;
+  language: 'en' | 'ar';
+  sender: { email: string; password: string };
+  reference: string;
+  recipient: { name: string; phone: string };
+  address: { line1: string; city: string };
+}): Promise<string> {
+  const { navigation, list, form } = messages[language];
+  await signInToPortal(page, baseURL, language, sender);
 
   // The list and the "create" link are both reached the way a sender reaches them.
   await page.getByRole('link', { name: navigation.items['portal-shipments'], exact: true }).first().click();

@@ -349,3 +349,17 @@ test("pruning stays off outside dev and without a successful preview", async () 
   assert.deepEqual(requests, ["GET"]);
   assert.equal(warnings.length, 1);
 });
+
+for (const [name, value] of [
+  ["LANDING_TENANT_SIGNUP_STATUS_ENDPOINT", devUrl + "/marketing-lead-intake"],
+  ["LANDING_PORTAL_URL", "https://user@portal.example.invalid"],
+  ["LANDING_PORTAL_URL", "http://portal.example.invalid"],
+]) {
+  test(`rejects an unsafe signup destination in ${name} (${value})`, () => {
+    withBuild({ DEPLOY_ENV: "dev", [name]: value }, (result) => {
+      assert.equal(result.status, 1);
+      assert.ok(result.stderr.includes(name));
+      assert.ok(!result.stderr.includes(value));
+    });
+  });
+}

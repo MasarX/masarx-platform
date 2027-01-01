@@ -78,7 +78,7 @@ async function seedTenant(db, service, language) {
   assert.equal(policies, 1);
 
   return {
-    organizationId, sender, operator, driver,
+    organizationId, sender, operator, driver, applicant: await account('applicant'),
     recipient: { name: text.recipient, phone: '+9665' + String(randomInt(10_000_000, 100_000_000)) },
   };
 }
@@ -100,6 +100,11 @@ async function main() {
     await db.query('BEGIN');
     const fixture = {};
     for (const language of Object.keys(locales)) fixture[language] = await seedTenant(db, service, language);
+    stage = 'automatic signup for a generated Auth account';
+    await db.query(`SELECT public.upsert_settings_value_v1('tenant_signup_policy', 'global', NULL,
+      jsonb_set(jsonb_set(public.tenant_signup_policy_v1() || '{"enabled":true,"approval_mode":"auto"}',
+        '{notifications,requester_approved_email}', 'false'), '{onboarding,provision_on_approval}', 'true'),
+      1, 'Disposable signup journey')`);
     await db.query('COMMIT');
     writeFileSync(JOURNEY_FIXTURE_FILE, JSON.stringify(fixture), { mode: 0o600, flag: 'wx' });
   } finally {

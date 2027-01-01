@@ -222,6 +222,7 @@
   const tenantActivation = document.querySelector('[data-tenant-activation]');
   const tenantStatusBadge = document.querySelector('[data-tenant-status-badge]');
   const tenantStatusMessage = document.querySelector('[data-tenant-status-message]');
+  const tenantSignIn = document.querySelector('[data-tenant-sign-in]');
   const tenantStatusRefresh = document.querySelector('[data-tenant-status-refresh]');
   const tenantFunnel = document.querySelector('[data-tenant-funnel]');
   const tenantActivationActions = document.querySelector('[data-tenant-activation-actions]');
@@ -429,7 +430,6 @@
     tenantStatusReference: '',
     tenantStatusPayload: null,
     tenantStatusInFlight: false,
-    tenantStatusTimer: 0,
     tenantStatusGeneration: 0,
     trackingStage: 'lookup',
     trackingReference: '',
@@ -914,8 +914,6 @@
   }
 
   const TENANT_STATUS_STORAGE_KEY = 'masarx_tenant_signup_status_v1';
-  const TENANT_STATUS_POLL_MS = 30_000;
-  const TENANT_STATUS_TERMINAL = new Set(['approved', 'rejected', 'declined']);
   const TENANT_STEP_KEYS = ['signup', 'approval', 'team', 'integration', 'shipment', 'readiness'];
   const TENANT_STEP_ALIASES = {
     team: ['team', 'team_invite', 'invite', 'team_invitation'],
@@ -925,17 +923,8 @@
   };
 
   function tenantStatusEndpoint() {
-    return typeof runtime.tenantSignupStatusEndpoint === 'string'
-      ? runtime.tenantSignupStatusEndpoint.trim() : '';
-  }
-
-  function tenantStatusTokenFrom(data) {
-    for (const entry of [data, data?.result, data?.status, data?.status_result]) {
-      for (const key of ['status_token', 'tenant_status_token', 'request_status_token', 'token']) {
-        if (typeof entry?.[key] === 'string' && entry[key].trim()) return entry[key].trim();
-      }
-    }
-    return '';
+    const intake = String(runtime.tenantSignupEndpoint || '').trim();
+    return intake && runtime.tenantSignupStatusEndpoint === intake ? intake : '';
   }
 
   function saveTenantStatusSession() {
@@ -1016,11 +1005,10 @@
     const links = activation.links && typeof activation.links === 'object' ? activation.links : data?.links;
     const candidate = links && typeof links === 'object' ? links[key] : '';
     const raw = typeof candidate === 'string' ? candidate.trim() : '';
-    const configuredBase = typeof runtime.portalUrl === 'string' && runtime.portalUrl.trim()
-      ? runtime.portalUrl.trim() : (typeof runtime.appUrl === 'string' ? runtime.appUrl.trim() : '');
+    const configuredBase = typeof runtime.portalUrl === 'string' ? runtime.portalUrl.trim() : '';
     if (!configuredBase) return '';
     try {
-      const base = new URL(configuredBase, window.location.href);
+      const base = new URL(configuredBase);
       if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) return '';
       const href = raw || fallbackPath;
       const parsed = new URL(href, base);
@@ -1061,6 +1049,10 @@
     if (!tenantActivation) return;
     const status = normalizeTenantStatus(data);
     const tone = status === 'approved' ? 'success' : status === 'rejected' ? 'error' : '';
+    if (tenantSignupStatus?.textContent.includes(state.tenantStatusReference)) {
+      setIntakeStatus('tenant', contactReceiptStatus(data), 'success');
+      appendBackendReference(tenantSignupStatus, state.tenantStatusReference);
+    }
     if (tenantStatusBadge) {
       tenantStatusBadge.textContent = tenantStatusText(status);
       tenantStatusBadge.dataset.tone = tone;
@@ -1086,21 +1078,23 @@
       const key = step.dataset.tenantStep;
       if (key) step.dataset.state = states[key] || '';
     });
+    if (tenantSignIn) {
+      const portal = tenantActivationLink({}, '', '/');
+      tenantSignIn.hidden = !portal || status !== 'pending' || !state.tenantStatusToken;
+      if (portal) tenantSignIn.href = portal;
+    }
     if (tenantActivationActions) {
-      tenantActivationActions.hidden = status !== 'approved';
-      const fallbackPaths = { team: '/account/team', integration: '/integrations', shipment: '/resources/shipments/new', readiness: '/settings/readiness' };
+      const fallbackPaths = { team: '/account/team', integration: '/account/keys', webhook: '/resources/webhook_sources', shipment: '/resources/shipments/new', readiness: '/settings/readiness' };
       tenantActivationLinks.forEach((link) => {
         const key = link.dataset.tenantLink;
-        const href = key ? tenantActivationLink(data, key, fallbackPaths[key]) : '';
+        const href = status === 'approved' && key ? tenantActivationLink(data, key, fallbackPaths[key]) : '';
         link.hidden = !href;
         if (href) link.setAttribute('href', href);
+        else link.removeAttribute('href');
       });
+      tenantActivationActions.hidden = !tenantActivationLinks.some((link) => !link.hidden);
     }
     state.tenantStatusPayload = data;
-    if (TENANT_STATUS_TERMINAL.has(status)) {
-      window.clearTimeout(state.tenantStatusTimer);
-      state.tenantStatusTimer = 0;
-    }
   }
 
   function showTenantActivation() {
@@ -1108,53 +1102,61 @@
     tenantActivation.hidden = false;
   }
 
-  function scheduleTenantStatusRefresh() {
-    window.clearTimeout(state.tenantStatusTimer);
-    if (!tenantStatusEndpoint() || !state.tenantStatusToken || TENANT_STATUS_TERMINAL.has(normalizeTenantStatus(state.tenantStatusPayload))) return;
-    state.tenantStatusTimer = window.setTimeout(() => { submitTenantStatus({ silent: true }); }, TENANT_STATUS_POLL_MS);
-  }
-
-  async function submitTenantStatus({ silent = false } = {}) {
+  async function submitTenantStatus({ verify = false } = {}) {
     if (!tenantActivation || state.tenantStatusInFlight) return;
     showTenantActivation();
     const endpoint = tenantStatusEndpoint();
-    if (!endpoint) {
-      setTenantStatusMessage('tenant_status_unavailable');
-      return;
-    }
-    if (!state.tenantStatusToken && !state.tenantStatusReference) {
+    if (!endpoint || !state.tenantStatusToken || !state.tenantStatusReference ||
+        state.tenantStatusToken === state.tenantStatusReference) {
       setTenantStatusMessage('tenant_status_unavailable');
       return;
     }
     state.tenantStatusInFlight = true;
-    if (!silent) setTenantStatusMessage('tenant_status_loading');
+    const portal = verify && tenantActivationLink({}, '', '/api/tenant-signup-status');
+    if (tenantStatusRefresh) tenantStatusRefresh.disabled = true;
+    if (verify) renderTenantStatus({ ok: true, status: 'pending' });
+    setTenantStatusMessage('tenant_status_loading');
     const generation = ++state.tenantStatusGeneration;
     const ctrl = new AbortController();
     const timeoutId = window.setTimeout(() => ctrl.abort(), PUBLIC_REQUEST_TIMEOUT_MS);
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST', mode: 'cors', credentials: 'omit', signal: ctrl.signal,
-        headers: withPublicEdgeHeaders({ accept: 'application/json', 'content-type': 'application/json' }),
-        body: JSON.stringify({ ...(state.tenantStatusToken ? { token: state.tenantStatusToken } : {}), ...(state.tenantStatusReference ? { request_id: state.tenantStatusReference } : {}) }),
+      const headers = { accept: 'application/json', 'content-type': 'application/json' };
+      const response = await fetch(portal || endpoint, {
+        method: 'POST', mode: 'cors', credentials: portal ? 'include' : 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: ctrl.signal,
+        headers: portal ? headers : withPublicEdgeHeaders(headers),
+        body: JSON.stringify({ action: 'status', token: state.tenantStatusToken, request_id: state.tenantStatusReference }),
       });
       const data = await readJsonSafe(response);
       if (generation !== state.tenantStatusGeneration) return;
-      if (!response.ok || !data || data.ok === false) {
-        setTenantStatusMessage('tenant_status_error', 'error');
+      if (!response.ok || data?.ok !== true || data.request_id !== state.tenantStatusReference ||
+          !['pending', 'approved', 'rejected'].includes(data.status)) {
+        if (portal && response.status === 401) {
+          setTenantStatusMessage('tenant_sign_in_required', 'error');
+          return;
+        }
+        const invalid = response.status === 403 && data?.error?.code === 'invalid_receipt';
+        if (invalid) {
+          state.tenantStatusToken = '';
+          state.tenantStatusPayload = null;
+          if (tenantStatusBadge) tenantStatusBadge.textContent = '';
+          if (tenantActivationActions) tenantActivationActions.hidden = true;
+          tenantFunnel?.querySelectorAll('[data-tenant-step]').forEach((step) => { step.dataset.state = ''; });
+          saveTenantStatusSession();
+          if (tenantSignIn) tenantSignIn.hidden = true;
+        }
+        setTenantStatusMessage(invalid ? 'tenant_status_unavailable' : response.status === 429 ? 'form_status_rate_limited' : 'tenant_status_error', 'error');
         return;
       }
-      const responseToken = tenantStatusTokenFrom(data);
-      if (responseToken && responseToken !== state.tenantStatusToken) {
-        state.tenantStatusToken = responseToken;
-        saveTenantStatusSession();
-      }
-      renderTenantStatus(data, { checkedAt: new Date() });
-      scheduleTenantStatusRefresh();
+      // Public hydration can validate a receipt but never unlock a decision.
+      renderTenantStatus(portal ? data : { ok: true, status: 'pending' });
     } catch {
       if (generation === state.tenantStatusGeneration) setTenantStatusMessage('tenant_status_error', 'error');
     } finally {
       window.clearTimeout(timeoutId);
-      state.tenantStatusInFlight = false;
+      if (generation === state.tenantStatusGeneration) {
+        state.tenantStatusInFlight = false;
+        if (tenantStatusRefresh) tenantStatusRefresh.disabled = false;
+      }
     }
   }
 
@@ -1759,6 +1761,7 @@
       full_name: String(fd.get('full_name') || '').trim(),
       organization_name: organizationName,
       company: organizationName,
+      ...(action === 'tenant' && tenantStatusEndpoint() ? { include_status_token: true } : {}),
       website_url: String(fd.get('website_url') || '').trim(),
       volume,
       role,
@@ -1818,16 +1821,19 @@
       }
 
       if (action === 'tenant') {
+        if (tenantStatusRefresh) tenantStatusRefresh.disabled = false;
+        state.tenantStatusGeneration += 1;
+        state.tenantStatusInFlight = false;
         state.tenantStatusReference = reference;
-        state.tenantStatusToken = tenantStatusTokenFrom(data) || reference;
+        state.tenantStatusToken = typeof data.status_token === 'string' ? data.status_token.trim() : '';
         saveTenantStatusSession();
         showTenantActivation();
-        renderTenantStatus(data, { checkedAt: new Date() });
+        renderTenantStatus({ ok: true, status: 'pending' });
       }
 
       setIntakeStatus(
         action,
-        contactReceiptStatus(data),
+        action === 'tenant' && tenantStatusEndpoint() ? 'form_status_under_review' : contactReceiptStatus(data),
         'success'
       );
       appendBackendReference(config.status, reference);
@@ -4765,8 +4771,8 @@
 
     if (state.phoneDigits && state.phoneDigits !== 3) applyPhoneDigits(next);
     refreshFormStatusesForLang(next);
-    if (state.tenantStatusPayload && tenantActivation) renderTenantStatus(state.tenantStatusPayload);
-    else if (tenantStatusMessage?.dataset.tenantStatusKey) setTenantStatusMessage(tenantStatusMessage.dataset.tenantStatusKey);
+    if (tenantStatusMessage?.dataset.tenantStatusKey) setTenantStatusMessage(tenantStatusMessage.dataset.tenantStatusKey);
+    else if (state.tenantStatusPayload && tenantActivation) renderTenantStatus(state.tenantStatusPayload);
     applyTrackLinks();
     applyHomeLinks();
     applyView();
@@ -4942,7 +4948,7 @@
     });
   }
 
-  tenantStatusRefresh?.addEventListener('click', () => submitTenantStatus());
+  tenantStatusRefresh?.addEventListener('click', () => submitTenantStatus({ verify: true }));
 
   if (driverForm) {
     driverForm.addEventListener('submit', (e) => {

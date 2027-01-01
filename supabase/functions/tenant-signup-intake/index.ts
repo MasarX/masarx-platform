@@ -1,7 +1,7 @@
 import { turnstileHostnameFailure, verifyMarketingTurnstile } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { logStructured, parseRequestBody, readEnv, resolveCorrelationId, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { extractToken, logStructured, normalizeUuid, parseRequestBody, readEnv, resolveCorrelationId, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   approveTenantSignupRequest,
   asString,
@@ -13,6 +13,10 @@ import {
 } from "./_shared/tenant_signup.ts";
 
 type IntakePayload = {
+  action?: unknown;
+  request_id?: unknown;
+  token?: unknown;
+  include_status_token?: unknown;
   email?: unknown;
   full_name?: unknown;
   organization_name?: unknown;
@@ -129,6 +133,71 @@ const createServiceClient = () => {
   });
 };
 
+type SignupClient = ReturnType<typeof createServiceClient>;
+
+async function issueStatusToken(serviceClient: SignupClient, reference: string, ipHash: string, email: string) {
+  const secret = crypto.randomUUID();
+  try {
+    const { data, error } = await serviceClient.rpc("tenant_signup_status_issue_v1", {
+      p_request_id: reference,
+      p_digest: await sha256Hex(secret),
+      p_owner_digest: await sha256Hex(`${secret}:${email}`),
+      p_ip_hash: ipHash,
+    });
+    const receiptId = normalizeUuid(data);
+    if (!error && receiptId) return `${receiptId}.${secret}`;
+  } catch {
+    // Intake already committed. Keep the reference and email handoff on a partial rollout.
+  }
+  logStructured("error", "tenant_signup_status_issue_failed", { stage: "issue_receipt" });
+  return undefined;
+}
+
+async function verifiedOwner(req: Request, serviceClient: SignupClient) {
+  const bearer = extractToken(req, { allowQueryParam: false, allowWebhookHeader: false });
+  if (!bearer || bearer === SUPABASE_ANON_KEY) return null;
+  const { data, error } = await serviceClient.auth.getUser(bearer);
+  const user = data?.user;
+  return !error && user?.email_confirmed_at && !user.is_anonymous && user.email && normalizeUuid(user.id)
+    ? { id: user.id, email: user.email.trim().toLowerCase() } : null;
+}
+
+async function readSignupStatus(req: Request, serviceClient: SignupClient, payload: IntakePayload, ipHash: string, salt: string, headers: HeadersInit) {
+  const reference = normalizeUuid(asString(payload.request_id));
+  const parts = asString(payload.token).split(".");
+  const receiptId = parts.length === 2 ? normalizeUuid(parts[0]) : null;
+  const secret = parts.length === 2 ? normalizeUuid(parts[1]) : null;
+  const valid = reference && receiptId && secret &&
+    Object.keys(payload).every(key => ["action", "request_id", "token"].includes(key));
+  const failure = (status: number, code: string) => json(status, { ok: false, error: { code } }, headers);
+  try {
+    const owner = valid ? await verifiedOwner(req, serviceClient) : null;
+    // Portal requests share one egress IP. Use only the Auth-verified identity for account limits.
+    const rateKey = owner ? await sha256Hex(`${salt}:signup-account:${owner.id}`) : ipHash;
+    const { data, error } = await serviceClient.rpc("tenant_signup_status_v1", {
+      p_receipt_id: valid ? receiptId : null,
+      p_request_id: valid ? reference : null,
+      p_auth_user_id: owner?.id ?? null,
+      p_owner_digest: owner ? await sha256Hex(`${secret}:${owner.email}`) : null,
+      p_digest: valid && secret ? await sha256Hex(secret) : null,
+      p_ip_hash: rateKey,
+    });
+    if (!error && data?.ok === false && data.error?.code === "rate_limited") return failure(429, "rate_limited");
+    if (!valid || (!error && data?.ok === false && data.error?.code === "invalid_receipt")) {
+      return failure(403, "invalid_receipt");
+    }
+    // A reversed approval must withdraw setup actions without disclosing operator details.
+    const status = data?.status === "reversed" ? "rejected" : data?.status;
+    if (!error && data?.ok === true && ["pending", "approved", "rejected"].includes(status)) {
+      return json(200, { ok: true, status: owner ? status : "pending", request_id: reference }, headers);
+    }
+  } catch {
+    // Do not expose upstream diagnostics or request fields.
+  }
+  logStructured("error", "tenant_signup_status_failed", { stage: "status_rpc" });
+  return failure(503, "status_unavailable");
+}
+
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
 
@@ -226,6 +295,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
 
   const ipHash = await sha256Hex(`${effectiveIpHashSalt}:${clientIp}`);
 
+  if (payload?.action === "status") return readSignupStatus(req, serviceClient, payload, ipHash, effectiveIpHashSalt, cors.headers);
+  if (payload?.action !== undefined) return json(400, { ok: false, error: { code: "invalid_action" } }, cors.headers);
+
   let turnstileVerified = false;
   const effectiveTurnstileSecret =
     TENANT_SIGNUP_TURNSTILE_SECRET_KEY ||
@@ -309,6 +381,12 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   // A match may be somebody else's request: never trigger approval side effects on it.
   const matchedExisting = Boolean(rpcBody.deduped);
 
+  const attemptId = asString(rpcBody.attempt_id);
+  const reference = matchedExisting
+    ? (attemptId && attemptId !== requestId ? attemptId : crypto.randomUUID()) : requestId;
+  const statusToken = payload?.include_status_token === true && reference && rpcBody.ok === true
+    ? await issueStatusToken(serviceClient, reference, ipHash, email) : undefined;
+
   let queueStatus = asString(rpcBody.status) || "under_review";
 
   if (autoApprove && requestId && !matchedExisting) {
@@ -372,7 +450,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     {
       ok: true,
       status: queueStatus,
-      request_id: (matchedExisting ? asString(rpcBody.attempt_id) || crypto.randomUUID() : requestId) || null,
+      request_id: reference || null,
+      status_token: statusToken,
       queue_status: queueStatus,
       auto_approve: autoApprove,
       auto_approve_applied: false,
