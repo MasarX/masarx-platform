@@ -60,6 +60,9 @@ const runId = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const orgId = '22222222-2222-4222-8222-222222222222';
 const userId = '33333333-3333-4333-8333-333333333333';
 
+// Only compiled code is shared. Each loader owns its module cache and runs scripts in fresh contexts.
+const compiledScripts = new Map<string, vm.Script>();
+
 // Execute the real portable TS entrypoints offline, with only their I/O boundaries mocked.
 function tsLoader(globals: Record<string, unknown>, dependencies: Dependencies) {
   const cache = new Map<string, unknown>();
@@ -73,9 +76,14 @@ function tsLoader(globals: Record<string, unknown>, dependencies: Dependencies) 
     }
     const loadedModule: { exports: unknown } = { exports: {} };
     cache.set(absolute, loadedModule.exports);
-    const source = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText;
+    let script = compiledScripts.get(absolute);
+    if (!script) {
+      const source = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      }).outputText;
+      script = new vm.Script(source, { filename: absolute });
+      compiledScripts.set(absolute, script);
+    }
     const requireMock = (name: string): unknown => {
       if (Object.hasOwn(dependencies, name)) return dependencies[name];
       if (name.startsWith('.')) {
@@ -85,12 +93,12 @@ function tsLoader(globals: Record<string, unknown>, dependencies: Dependencies) 
       }
       throw new Error(`Unexpected dependency: ${name}`);
     };
-    vm.runInNewContext(source, {
+    script.runInNewContext({
       module: loadedModule, exports: loadedModule.exports, require: requireMock,
       File, Blob, FormData, Request, Response, Headers, URL, Buffer,
       ArrayBuffer, Uint8Array, TextEncoder, TextDecoder, Error, console,
       ...globals,
-    }, { filename: absolute });
+    });
     return loadedModule.exports as T;
   }
   return load;
