@@ -39,6 +39,13 @@ FROM fx, LATERAL (VALUES
   (staff, other_org, 'super_admin', 'platform', NULL),
   (visitor, other_org, 'super_admin', 'platform', NULL)
 ) u(id, org_id, kind, scope, scope_id);
+-- Give both customer accounts the same operator capabilities as the tenant.
+-- Their narrower scopes must still prevent access to every raw snapshot.
+SELECT ok(settings_id IS NOT NULL, 'assign the operator role to the customer fixtures')
+FROM fx, public.upsert_settings_value_v1('access_control_policy', 'tenant', org,
+  jsonb_build_object('assignments', jsonb_build_object('user_id', jsonb_build_object(
+    client_user, jsonb_build_array('ops_admin'), sender_user, jsonb_build_array('ops_admin')))),
+  1, 'Audit scope test');
 INSERT INTO public.tenant_support_sessions (organization_id, staff_user_id, reason, expires_at)
 SELECT org, visitor, 'Synthetic access check', now() + interval '15 minutes' FROM fx;
 
@@ -68,6 +75,12 @@ BEGIN
     (client_user, 'client'), (sender_user, 'sender'), (visitor, 'narrowed support')
   ) a(id, reason) LOOP
     PERFORM pg_temp.act(actor.id);
+    IF actor.reason IN ('client', 'sender') THEN
+      RETURN NEXT ok(public.user_has_resource_capability_v1('audit_table_changes', 'read'),
+                     actor.reason || ' holds the mapped read capability');
+    ELSIF actor.reason = 'narrowed support' THEN
+      RETURN NEXT is(public.current_user_scope_type(), 'tenant', 'visiting staff have an effective tenant scope');
+    END IF;
     RETURN NEXT throws_ok('SELECT api.ui_list_audit_changes_v1()', '42501', NULL, 'list denies ' || actor.reason);
     RETURN NEXT throws_ok('SELECT api.ui_audit_change_metrics_v1()', '42501', NULL, 'metrics deny ' || actor.reason);
     RETURN NEXT throws_ok('SELECT api.ui_get_audit_change_v1(newest) FROM fx', '42501', NULL, 'detail denies ' || actor.reason);
