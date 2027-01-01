@@ -22,7 +22,8 @@ SELECT columns_are(
     'created_at', 'last_login_at',
     'organization_label', 'organization_slug', 'access_scope_label',
     'active_role_count', 'active_role_keys',
-    'is_platform_user', 'is_tenant_user', 'is_client_user', 'is_sender_user'
+    'is_platform_user', 'is_tenant_user', 'is_client_user', 'is_sender_user',
+    'active_role_assignments'
   ],
   'v_user_directory exposes FE-projection columns'
 );
