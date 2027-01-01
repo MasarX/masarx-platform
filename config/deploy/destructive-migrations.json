@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20270101040104_audit_raw_retention_v1.sql",
+    "sha256": "0d172c6eed5afa3d9ee920bccf64dd3004911d508078622a9730791f0a549f5c",
+    "issue": 3003,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T06:00:59Z",
+    "reason": "The migration calls an owner-only helper on the raw audit partition tree. It checks each regclass against the audit root before replacing grants with service SELECT and INSERT and installing a TRUNCATE blocker. It indexes cross-relation source UUID hold lookups and pauses deletion without purging or rewriting data."
   }
 ]
