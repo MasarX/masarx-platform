@@ -37,7 +37,8 @@ VALUES ('public', 'upgrade_notice_remediations', TRUE, TRUE, TRUE,
   'Per-operator remediation state for scoped upgrade notices.');
 CREATE TRIGGER trg_upgrade_notice_remediations_set_updated_at BEFORE UPDATE ON public.upgrade_notice_remediations
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
-CREATE TRIGGER audit_row_change BEFORE INSERT OR UPDATE OR DELETE ON public.upgrade_notice_remediations
+-- Audit only the row written by the upsert, after set_updated_at has run.
+CREATE TRIGGER audit_row_change AFTER INSERT OR UPDATE OR DELETE ON public.upgrade_notice_remediations
   FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
 CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.upgrade_notice_remediations
   FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
