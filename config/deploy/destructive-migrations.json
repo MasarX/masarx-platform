@@ -88,19 +88,19 @@
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
   },
   {
+    "file": "20270101032001_saas_invoice_tax_zatca_lifecycle_v1.sql",
+    "sha256": "d5e089f48dc04499370ac99e04efab67c9ccfd6118e45e894ca1685496f0341e",
+    "issue": 3000,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T03:27:04Z",
+    "reason": "Adds tenant VAT and ZATCA snapshots after #3059, backfills legacy tax lines from recorded amounts, and preserves invoice identity, paging, FX policy and renewal receipts. No existing invoice or payment is removed."
+  },
+  {
     "file": "20261230101913_webhook_catalog_contracts_v1.sql",
     "sha256": "2aad0ebcbe585fe3c948c57b2422b8deadb62217e04f74095ef45bfbe8501fc6",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
-  },
-  {
-    "file": "20261230101811_saas_invoice_tax_zatca_lifecycle_v1.sql",
-    "sha256": "395443bbc524d6b097537512ec490a6ff899be3a3f4539940eb452eaa5dd9d46",
-    "issue": 3000,
-    "actor": "tree-publisher[bot]",
-    "approvedAt": "2026-12-30T07:45:19Z",
-    "reason": "Rejects oversized or malformed ZATCA QR/XML payloads before mutation and requires an Invoice XML root, while preserving tenant tax rows and existing invoice data."
   }
 ]

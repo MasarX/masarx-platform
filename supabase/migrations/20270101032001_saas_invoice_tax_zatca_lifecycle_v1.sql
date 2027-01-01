@@ -1,8 +1,18 @@
--- BILL-08 / Epic #3000 PR 1F
+-- BILL-08 / Epic #3000 PR 1F. Requires #3059 through 20261231000011.
+-- Keep the receipt-backed runner and v2 settings writer from that migration.
 -- Jurisdictional tax rows and a fail-closed VAT/ZATCA invoice lifecycle.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SET LOCAL lock_timeout = '30s';
+SET LOCAL lock_timeout = '10s';
+
+DO $prerequisite$
+BEGIN
+  IF to_regprocedure('public.saas_normalize_billing_policy_v2(jsonb)') IS NULL
+     OR to_regprocedure('public.saas_invoices_json_v1(uuid,text,integer,text)') IS NULL THEN
+    RAISE EXCEPTION 'saas_invoice:billing_durability_required' USING ERRCODE = '55000';
+  END IF;
+END;
+$prerequisite$;
 
 -------------------------------------------------------------------------------
 -- 1) Row-driven tax configuration and lifecycle lookups.
@@ -15,15 +25,18 @@ CREATE TABLE public.saas_tax_jurisdiction_templates (
   name_en TEXT NOT NULL CHECK (btrim(name_en) <> ''),
   name_ar TEXT NOT NULL CHECK (btrim(name_ar) <> ''),
   vat_number_pattern TEXT NOT NULL CHECK (length(vat_number_pattern) BETWEEN 1 AND 200),
-  default_rate NUMERIC(9,6) NOT NULL CHECK (default_rate >= 0 AND default_rate <= 1),
+  is_default BOOLEAN NOT NULL DEFAULT FALSE,
+  default_rate NUMERIC(6,4) NOT NULL CHECK (default_rate >= 0 AND default_rate <= 1),
   tax_code TEXT NOT NULL CHECK (tax_code = lower(btrim(tax_code)) AND tax_code <> ''),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE UNIQUE INDEX saas_tax_template_default_idx ON public.saas_tax_jurisdiction_templates (is_default) WHERE is_default;
+
 INSERT INTO public.saas_tax_jurisdiction_templates
-  (code, country_code, currency, name_en, name_ar, vat_number_pattern, default_rate, tax_code)
+  (code, country_code, currency, name_en, name_ar, vat_number_pattern, default_rate, tax_code, is_default)
 VALUES
-  ('sa', 'SA', 'SAR', 'Saudi Arabia VAT', 'ضريبة القيمة المضافة في المملكة العربية السعودية', '^3[0-9]{13}3$', 0.15, 'vat')
+  ('sa', 'SA', 'SAR', 'Saudi Arabia VAT', 'ضريبة القيمة المضافة في المملكة العربية السعودية', '^3[0-9]{13}3$', 0.15, 'vat', TRUE)
 ON CONFLICT (code) DO NOTHING;
 
 CREATE TABLE public.saas_tax_jurisdictions (
@@ -54,7 +67,7 @@ CREATE TABLE public.saas_tax_rates (
   tax_code TEXT NOT NULL CHECK (tax_code = lower(btrim(tax_code)) AND tax_code <> ''),
   label_en TEXT NOT NULL CHECK (btrim(label_en) <> ''),
   label_ar TEXT NOT NULL CHECK (btrim(label_ar) <> ''),
-  rate NUMERIC(9,6) NOT NULL CHECK (rate >= 0 AND rate <= 1),
+  rate NUMERIC(6,4) NOT NULL CHECK (rate >= 0 AND rate <= 1),
   currency TEXT NOT NULL CHECK (currency = upper(btrim(currency)) AND length(currency) = 3),
   effective_from DATE NOT NULL,
   effective_to DATE,
@@ -75,8 +88,8 @@ VALUES
   ('saas_tax_exemption_code', 'Validated tax exemption reason codes.', 'finance', 'tier_1', TRUE)
 ON CONFLICT (category) DO NOTHING;
 
-INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, metadata)
-SELECT ld.id, v.value, v.label, v.description, v.sort_order, v.is_default, v.metadata::jsonb
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, status, metadata)
+SELECT ld.id, v.value, v.label, v.description, v.sort_order, v.is_default, 'active', v.metadata::jsonb
 FROM public.lookup_definitions ld
 CROSS JOIN (VALUES
   ('standard', 'Standard VAT', 'Tax at the effective jurisdiction rate.', 10, TRUE, '{}'),
@@ -86,8 +99,8 @@ CROSS JOIN (VALUES
 WHERE ld.category = 'saas_tax_treatment'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
-INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, metadata)
-SELECT ld.id, v.value, v.label, v.description, v.sort_order, FALSE, '{}'::jsonb
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, status, metadata)
+SELECT ld.id, v.value, v.label, v.description, v.sort_order, FALSE, 'active', '{}'::jsonb
 FROM public.lookup_definitions ld
 CROSS JOIN (VALUES
   ('pending', 'Pending', 'Awaiting ZATCA preparation.', 10),
@@ -99,8 +112,8 @@ CROSS JOIN (VALUES
 WHERE ld.category = 'saas_zatca_status'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
-INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, metadata)
-SELECT ld.id, v.value, v.label, v.description, v.sort_order, FALSE, '{}'::jsonb
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, sort_order, is_default, status, metadata)
+SELECT ld.id, v.value, v.label, v.description, v.sort_order, FALSE, 'active', '{}'::jsonb
 FROM public.lookup_definitions ld
 CROSS JOIN (VALUES
   ('export', 'Export exemption', 'A validated export exemption.', 10),
@@ -140,7 +153,7 @@ CREATE TABLE public.saas_invoice_tax_rows (
   jurisdiction_code TEXT NOT NULL CHECK (jurisdiction_code = lower(btrim(jurisdiction_code)) AND jurisdiction_code <> ''),
   tax_code TEXT NOT NULL CHECK (tax_code = lower(btrim(tax_code)) AND tax_code <> ''),
   treatment TEXT NOT NULL CHECK (treatment = lower(btrim(treatment)) AND treatment <> ''),
-  rate NUMERIC(9,6) NOT NULL CHECK (rate >= 0 AND rate <= 1),
+  rate NUMERIC(6,4) NOT NULL CHECK (rate >= 0 AND rate <= 1),
   taxable_amount NUMERIC(14,2) NOT NULL CHECK (taxable_amount >= 0),
   tax_amount NUMERIC(14,2) NOT NULL CHECK (tax_amount >= 0),
   currency TEXT NOT NULL CHECK (currency = upper(btrim(currency)) AND length(currency) = 3),
@@ -205,7 +218,7 @@ INSERT INTO public.saas_tax_jurisdictions
 SELECT o.id, t.code, t.country_code, t.currency, t.name_en, t.name_ar, t.vat_number_pattern, TRUE
 FROM public.organizations o
 CROSS JOIN public.saas_tax_jurisdiction_templates t
-WHERE t.code = 'sa'
+WHERE t.is_default
 ON CONFLICT (organization_id, code) DO NOTHING;
 
 INSERT INTO public.saas_tax_rates
@@ -228,26 +241,20 @@ WHERE NOT EXISTS (
   SELECT 1 FROM public.saas_tax_jurisdictions j
   WHERE j.organization_id = i.organization_id AND j.currency = upper(i.currency)
 );
-INSERT INTO public.saas_tax_rates
-  (jurisdiction_id, tax_code, label_en, label_ar, rate, currency, effective_from, exemption_allowed, reverse_charge_allowed)
-SELECT DISTINCT ON (i.organization_id, i.currency) j.id, 'legacy_vat', 'Legacy VAT', 'ضريبة القيمة المضافة السابقة',
-  i.tax_rate, upper(i.currency), CURRENT_DATE, TRUE, TRUE
-FROM public.saas_invoices i
-JOIN public.saas_tax_jurisdictions j ON j.organization_id = i.organization_id AND j.currency = upper(i.currency)
-WHERE NOT EXISTS (SELECT 1 FROM public.saas_tax_rates r WHERE r.jurisdiction_id = j.id AND r.tax_code = 'legacy_vat')
-ORDER BY i.organization_id, i.currency, i.issued_at DESC;
+-- Historic invoices retain their own amounts. Never install a legacy rate as
+-- today's active rate or choose arbitrarily among rates for the same currency.
 UPDATE public.saas_invoices i
-SET tax_jurisdiction_id = j.id,
-    tax_code = r.tax_code,
-    tax_treatment = 'standard',
+SET tax_jurisdiction_id = j.id, tax_code = 'legacy_vat',
     seller_vat_number = NULLIF(i.seller->>'vat_number', ''),
-    buyer_vat_number = NULLIF(i.buyer->>'vat_number', ''),
-    zatca_status = COALESCE(NULLIF(i.zatca_status, ''), 'pending')
+    buyer_vat_number = NULLIF(i.buyer->>'vat_number', '')
 FROM public.saas_tax_jurisdictions j
-JOIN public.saas_tax_rates r ON r.jurisdiction_id = j.id AND r.currency = upper(i.currency)
-WHERE i.tax_jurisdiction_id IS NULL
-  AND j.organization_id = i.organization_id
+WHERE i.tax_jurisdiction_id IS NULL AND j.organization_id = i.organization_id
   AND j.currency = upper(i.currency);
+
+INSERT INTO public.saas_invoice_tax_rows (invoice_id, organization_id, jurisdiction_code,
+  tax_code, treatment, rate, taxable_amount, tax_amount, currency)
+SELECT i.id, i.organization_id, j.code, i.tax_code, i.tax_treatment, i.tax_rate, i.subtotal, i.tax_amount, i.currency
+FROM public.saas_invoices i JOIN public.saas_tax_jurisdictions j ON j.id = i.tax_jurisdiction_id;
 
 -------------------------------------------------------------------------------
 -- 4) Tenant row seeding, validation and authoritative tax resolution.
@@ -256,8 +263,7 @@ CREATE FUNCTION public.saas_tax_ensure_organization_v1(p_organization_id UUID)
 RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE v_template public.saas_tax_jurisdiction_templates%ROWTYPE; v_jurisdiction UUID;
 BEGIN
-  SELECT * INTO v_template FROM public.saas_tax_jurisdiction_templates ORDER BY code LIMIT 1;
-  IF v_template.id IS NULL THEN RAISE EXCEPTION 'saas_invoice:tax_template_missing' USING ERRCODE = '22023'; END IF;
+  SELECT * INTO STRICT v_template FROM public.saas_tax_jurisdiction_templates WHERE is_default;
   INSERT INTO public.saas_tax_jurisdictions
     (organization_id, code, country_code, currency, name_en, name_ar, vat_number_pattern, is_default)
   VALUES (p_organization_id, v_template.code, v_template.country_code, v_template.currency, v_template.name_en,
@@ -267,22 +273,11 @@ BEGIN
    WHERE organization_id = p_organization_id AND code = v_template.code;
   INSERT INTO public.saas_tax_rates
     (jurisdiction_id, tax_code, label_en, label_ar, rate, currency, effective_from, exemption_allowed, reverse_charge_allowed)
-  VALUES (v_jurisdiction, v_template.tax_code, 'Standard VAT', 'ضريبة القيمة المضافة القياسية', v_template.default_rate,
+  VALUES (v_jurisdiction, v_template.tax_code, 'Standard VAT', 'ضريبة القيمة المضافة القياسية', COALESCE((public.resolve_settings('saas_billing_policy', 'global', NULL)->>'tax_rate')::numeric, v_template.default_rate),
     v_template.currency, CURRENT_DATE, TRUE, TRUE)
   ON CONFLICT (jurisdiction_id, tax_code, effective_from) DO NOTHING;
 END;
 $function$;
-
-CREATE FUNCTION public.saas_tax_seed_organization_v1() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-BEGIN
-  PERFORM public.saas_tax_ensure_organization_v1(NEW.id);
-  RETURN NEW;
-END;
-$function$;
-DROP TRIGGER IF EXISTS saas_tax_seed_organization ON public.organizations;
-CREATE TRIGGER saas_tax_seed_organization AFTER INSERT ON public.organizations
-FOR EACH ROW EXECUTE FUNCTION public.saas_tax_seed_organization_v1();
 
 -- The existing organization trigger can issue an invoice in the same statement.
 -- Seed its tax rows explicitly before it delegates to the subscription path.
@@ -314,15 +309,19 @@ $function$;
 CREATE FUNCTION public.saas_tax_configuration_v1(p_org UUID, p_currency TEXT, p_at DATE DEFAULT CURRENT_DATE)
 RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
   SELECT jsonb_build_object('jurisdiction_id', j.id, 'code', j.code, 'country_code', j.country_code,
-    'currency', j.currency, 'name_en', j.name_en, 'name_ar', j.name_ar, 'tax_rate_id', r.id,
+    'currency', COALESCE(upper(p_currency), j.currency), 'name_en', j.name_en, 'name_ar', j.name_ar, 'tax_rate_id', r.id,
     'tax_code', r.tax_code, 'rate', r.rate, 'label_en', r.label_en, 'label_ar', r.label_ar,
     'exemption_allowed', r.exemption_allowed, 'reverse_charge_allowed', r.reverse_charge_allowed)
   FROM public.saas_tax_jurisdictions j
-  JOIN public.saas_tax_rates r ON r.jurisdiction_id = j.id AND r.currency = upper(p_currency)
+  JOIN public.saas_tax_rates r ON r.jurisdiction_id = j.id AND r.currency = j.currency
     AND p_at >= r.effective_from AND (r.effective_to IS NULL OR p_at <= r.effective_to)
-  WHERE j.organization_id = p_org AND j.currency = upper(p_currency) AND j.is_default
+  WHERE j.organization_id = p_org AND j.is_default
+    -- An approved FX pair permits the jurisdiction's percentage in the plan
+    -- currency. Prices already use that currency and must not be converted twice.
+    AND (p_currency IS NULL OR j.currency = upper(p_currency) OR public.saas_fx_rate_v1(j.currency, p_currency,
+      public.resolve_settings('saas_billing_policy', 'global', NULL)) > 0)
     AND p_at >= j.active_from AND (j.active_to IS NULL OR p_at <= j.active_to)
-  ORDER BY r.effective_from DESC, r.created_at DESC LIMIT 1;
+  ORDER BY r.effective_from DESC, r.updated_at DESC, r.id DESC LIMIT 1;
 $function$;
 
 CREATE FUNCTION public.saas_invoice_tax_guard_v1() RETURNS trigger
@@ -331,16 +330,15 @@ DECLARE v_j public.saas_tax_jurisdictions%ROWTYPE; v_r public.saas_tax_rates%ROW
 BEGIN
   v_treatment := lower(btrim(COALESCE(NEW.tax_treatment, '')));
   IF NOT EXISTS (SELECT 1 FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
-                 WHERE ld.category = 'saas_tax_treatment' AND lv.value = v_treatment) THEN
+                 WHERE ld.category = 'saas_tax_treatment' AND lv.value = v_treatment AND lv.status = 'active') THEN
     RAISE EXCEPTION 'saas_invoice:invalid_tax_treatment' USING ERRCODE = '22023';
   END IF;
   SELECT * INTO v_j FROM public.saas_tax_jurisdictions WHERE id = NEW.tax_jurisdiction_id AND organization_id = NEW.organization_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'saas_invoice:invalid_tax_jurisdiction' USING ERRCODE = '22023'; END IF;
-  SELECT * INTO v_r FROM public.saas_tax_rates WHERE id = (SELECT id FROM public.saas_tax_rates
-    WHERE jurisdiction_id = v_j.id AND tax_code = NEW.tax_code AND currency = NEW.currency
-      AND NEW.issued_at::date >= effective_from AND (effective_to IS NULL OR NEW.issued_at::date <= effective_to)
-    ORDER BY effective_from DESC LIMIT 1);
-  IF NOT FOUND OR v_r.currency <> upper(NEW.currency) THEN
+  SELECT * INTO v_r FROM public.saas_tax_rates
+  WHERE id = (public.saas_tax_configuration_v1(NEW.organization_id, NEW.currency, NEW.issued_at::date)->>'tax_rate_id')::uuid
+    AND jurisdiction_id = v_j.id AND tax_code = NEW.tax_code;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'saas_invoice:invalid_tax_currency' USING ERRCODE = '22023';
   END IF;
   IF NEW.tax_rate IS DISTINCT FROM v_r.rate THEN
@@ -354,7 +352,7 @@ BEGIN
     RAISE EXCEPTION 'saas_invoice:tax_amount_mismatch' USING ERRCODE = '22023';
   ELSIF v_treatment = 'exempt' THEN
     IF NOT v_r.exemption_allowed OR NOT EXISTS (SELECT 1 FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
-      WHERE ld.category = 'saas_tax_exemption_code' AND lv.value = NEW.tax_exemption_code) OR NEW.tax_amount <> 0 THEN
+      WHERE ld.category = 'saas_tax_exemption_code' AND lv.value = NEW.tax_exemption_code AND lv.status = 'active') OR NEW.tax_amount <> 0 THEN
       RAISE EXCEPTION 'saas_invoice:invalid_exemption' USING ERRCODE = '22023';
     END IF;
   ELSIF v_treatment = 'reverse_charge' THEN
@@ -373,7 +371,6 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
-DROP TRIGGER IF EXISTS saas_invoice_tax_guard ON public.saas_invoices;
 CREATE TRIGGER saas_invoice_tax_guard BEFORE INSERT OR UPDATE OF tax_jurisdiction_id, tax_code, tax_treatment,
   tax_exemption_code, reverse_charge_reason, tax_rate, tax_amount, seller_vat_number, buyer_vat_number
 ON public.saas_invoices FOR EACH ROW EXECUTE FUNCTION public.saas_invoice_tax_guard_v1();
@@ -383,7 +380,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $functio
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.saas_invoices i WHERE i.id = NEW.invoice_id AND i.organization_id = NEW.organization_id
                  AND i.tax_code = NEW.tax_code AND i.tax_treatment = NEW.treatment AND i.currency = NEW.currency
-                 AND i.tax_amount = NEW.tax_amount) THEN
+                 AND i.tax_amount = NEW.tax_amount AND i.subtotal = NEW.taxable_amount AND i.tax_rate = NEW.rate) THEN
     RAISE EXCEPTION 'saas_invoice:tax_row_mismatch' USING ERRCODE = '22023';
   END IF;
   IF NEW.treatment = 'reverse_charge' AND NULLIF(btrim(NEW.reverse_charge_reason), '') IS NULL THEN
@@ -404,17 +401,27 @@ CREATE FUNCTION public.saas_issue_invoice_tax_v1(
   p_reverse_charge_reason TEXT DEFAULT NULL
 ) RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
-  v_policy JSONB := public.resolve_settings('saas_billing_policy', 'global', NULL);
-  v_subtotal NUMERIC(14,2) := round(p_amount, 2); v_tax NUMERIC(14,2); v_rate NUMERIC(9,6);
+  v_key TEXT := format('saas:%s:%s:%s:%s:%s', p_org, p_plan_version, p_line_kind,
+    to_char(p_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    to_char(p_end AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+  v_policy JSONB;
+  v_subtotal NUMERIC(14,2); v_tax NUMERIC(14,2); v_rate NUMERIC(6,4);
   v_config JSONB; v_plan RECORD; v_profile public.saas_billing_profiles%ROWTYPE;
   v_seq BIGINT; v_id UUID; v_treatment TEXT := lower(btrim(COALESCE(p_treatment, '')));
-  v_seller_vat TEXT := NULLIF(btrim(v_policy->'seller'->>'vat_number'), '');
+  v_seller_vat TEXT;
   v_buyer_vat TEXT; v_seller_snapshot JSONB; v_due TIMESTAMPTZ;
 BEGIN
+  -- A retry returns the original snapshot even if the policy or profile changed.
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_key, 0));
+  SELECT id INTO v_id FROM public.saas_invoices WHERE idempotency_key = v_key;
+  IF FOUND THEN RETURN v_id; END IF;
+  v_subtotal := round(p_amount, 2);
   IF v_subtotal IS NULL OR v_subtotal <= 0 THEN RETURN NULL; END IF;
+  v_policy := public.resolve_settings('saas_billing_policy', 'global', NULL);
+  v_seller_vat := NULLIF(btrim(v_policy->'seller'->>'vat_number'), '');
   SELECT p.name_en, p.name_ar, v.currency INTO v_plan FROM public.saas_plan_versions v
     JOIN public.saas_plans p ON p.id = v.plan_id WHERE v.id = p_plan_version;
-  IF NOT FOUND THEN RAISE EXCEPTION 'saas_invoice:plan_not_found' USING ERRCODE = 'P0002'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'saas_invoice_plan_not_found' USING ERRCODE = '22023'; END IF;
   v_config := public.saas_tax_configuration_v1(p_org, v_plan.currency, p_now::date);
   IF v_config IS NULL THEN RAISE EXCEPTION 'saas_invoice:tax_configuration_missing' USING ERRCODE = '22023'; END IF;
   v_rate := (v_config->>'rate')::numeric;
@@ -425,13 +432,13 @@ BEGIN
     RAISE EXCEPTION 'saas_invoice:invalid_vat' USING ERRCODE = '22023';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
-                 WHERE ld.category = 'saas_tax_treatment' AND lv.value = v_treatment) THEN
+                 WHERE ld.category = 'saas_tax_treatment' AND lv.value = v_treatment AND lv.status = 'active') THEN
     RAISE EXCEPTION 'saas_invoice:invalid_tax_treatment' USING ERRCODE = '22023';
   END IF;
   IF v_treatment = 'exempt' THEN
     IF p_exemption_code IS NULL OR NOT (v_config->>'exemption_allowed')::boolean OR NOT EXISTS (
       SELECT 1 FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
-      WHERE ld.category = 'saas_tax_exemption_code' AND lv.value = p_exemption_code) THEN
+      WHERE ld.category = 'saas_tax_exemption_code' AND lv.value = p_exemption_code AND lv.status = 'active') THEN
       RAISE EXCEPTION 'saas_invoice:invalid_exemption' USING ERRCODE = '22023';
     END IF;
     v_tax := 0;
@@ -456,11 +463,11 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('saas_invoice_number', 0));
   SELECT COALESCE(max(sequence_no), 0) + 1 INTO v_seq FROM public.saas_invoices;
   v_due := p_now + make_interval(days => (v_policy->>'payment_terms_days')::integer);
-  INSERT INTO public.saas_invoices (organization_id, sequence_no, invoice_number, plan_version_id, lines, currency,
+  INSERT INTO public.saas_invoices (organization_id, sequence_no, invoice_number, idempotency_key, plan_version_id, lines, currency,
     subtotal, tax_rate, tax_amount, total, seller, buyer, period_start, period_end, issued_at, due_at,
     tax_jurisdiction_id, tax_code, tax_treatment, tax_exemption_code, reverse_charge_reason,
     seller_vat_number, buyer_vat_number, zatca_status)
-  SELECT p_org, v_seq, (v_policy->>'invoice_prefix') || '-' || lpad(v_seq::text, 6, '0'), p_plan_version,
+  SELECT p_org, v_seq, (v_policy->>'invoice_prefix') || '-' || lpad(v_seq::text, greatest(6, length(v_seq::text)), '0'), v_key, p_plan_version,
     jsonb_build_array(jsonb_build_object('kind', p_line_kind, 'plan_name_en', v_plan.name_en,
       'plan_name_ar', v_plan.name_ar, 'amount', v_subtotal)), v_plan.currency, v_subtotal, v_rate, v_tax,
     v_subtotal + v_tax, v_seller_snapshot,
@@ -490,24 +497,34 @@ CREATE OR REPLACE FUNCTION public.saas_plan_change_quote_v1(p_org UUID, p_plan_v
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_sub public.saas_subscriptions%ROWTYPE; v_target RECORD; v_price NUMERIC; v_old_price NUMERIC;
+  v_current_currency TEXT; v_fx_rate NUMERIC; v_has_sub BOOLEAN;
   v_config JSONB; v_charge NUMERIC := 0; v_effect TEXT; v_at TIMESTAMPTZ := p_now;
 BEGIN
   SELECT v.trial_days, v.currency INTO v_target FROM public.saas_plan_versions v JOIN public.saas_plans p ON p.id = v.plan_id
   WHERE v.id = p_plan_version AND p.status = 'active' AND p.is_public AND v.published_at IS NOT NULL
     AND v.version = (SELECT max(version) FROM public.saas_plan_versions WHERE plan_id = p.id AND published_at IS NOT NULL);
   v_price := public.saas_price_v1(p_plan_version, p_interval);
-  IF NOT FOUND OR v_price IS NULL THEN RAISE EXCEPTION 'This plan cannot be chosen here' USING ERRCODE = '22023'; END IF;
+  IF NOT FOUND OR v_price IS NULL THEN RAISE EXCEPTION 'saas_plan_unavailable' USING ERRCODE = '22023'; END IF;
+  SELECT * INTO v_sub FROM public.saas_subscriptions WHERE organization_id = p_org;
+  v_has_sub := FOUND;
+  IF v_has_sub THEN
+    SELECT currency INTO v_current_currency FROM public.saas_plan_versions WHERE id = v_sub.plan_version_id;
+    v_fx_rate := public.saas_fx_rate_v1(v_current_currency, v_target.currency,
+      public.resolve_settings('saas_billing_policy', 'global', NULL));
+    IF v_fx_rate IS NULL OR v_fx_rate <= 0 THEN
+      RAISE EXCEPTION 'saas_fx_currency_mismatch' USING ERRCODE = '22023';
+    END IF;
+  END IF;
   v_config := public.saas_tax_configuration_v1(p_org, v_target.currency, p_now::date);
   IF v_config IS NULL THEN RAISE EXCEPTION 'saas_invoice:tax_configuration_missing' USING ERRCODE = '22023'; END IF;
-  SELECT * INTO v_sub FROM public.saas_subscriptions WHERE organization_id = p_org;
-  IF NOT FOUND THEN v_effect := CASE WHEN v_target.trial_days > 0 THEN 'start_trial' ELSE 'start' END; v_charge := CASE WHEN v_target.trial_days > 0 THEN 0 ELSE v_price END;
+  IF NOT v_has_sub THEN v_effect := CASE WHEN v_target.trial_days > 0 THEN 'start_trial' ELSE 'start' END; v_charge := CASE WHEN v_target.trial_days > 0 THEN 0 ELSE v_price END;
   ELSIF EXISTS (SELECT 1 FROM public.saas_invoices WHERE organization_id = p_org AND status = 'open' AND due_at < p_now) THEN
-    RAISE EXCEPTION 'Pay the late invoices before changing the plan' USING ERRCODE = '55000';
+    RAISE EXCEPTION 'saas_plan_change_late_invoice' USING ERRCODE = '55000';
   ELSIF v_sub.status = 'canceled' THEN v_effect := 'start'; v_charge := v_price;
-  ELSIF v_sub.plan_version_id = p_plan_version AND v_sub.billing_interval = p_interval THEN RAISE EXCEPTION 'This is already the current plan' USING ERRCODE = '22023';
+  ELSIF v_sub.plan_version_id = p_plan_version AND v_sub.billing_interval = p_interval THEN RAISE EXCEPTION 'saas_plan_already_current' USING ERRCODE = '22023';
   ELSIF v_sub.status = 'trialing' THEN v_effect := 'switch_trial';
   ELSE
-    v_old_price := COALESCE(v_sub.custom_price, public.saas_price_v1(v_sub.plan_version_id, v_sub.billing_interval));
+    v_old_price := COALESCE(v_sub.custom_price, public.saas_price_v1(v_sub.plan_version_id, v_sub.billing_interval)) * v_fx_rate;
     IF v_sub.billing_interval = p_interval AND v_price > v_old_price THEN
       v_effect := 'upgrade_now'; v_charge := round((v_price - v_old_price) * GREATEST(extract(epoch FROM v_sub.current_period_end - p_now), 0)::numeric / extract(epoch FROM v_sub.current_period_end - v_sub.current_period_start)::numeric, 2);
     ELSE v_effect := 'at_period_end'; v_at := v_sub.current_period_end; END IF;
@@ -527,16 +544,16 @@ $function$;
 CREATE FUNCTION api.saas_save_tax_configuration_v1(p_config JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
-  v_org UUID := public.current_user_org_id(); v_jurisdiction UUID; v_effective DATE;
+  v_org UUID; v_jurisdiction UUID; v_effective DATE;
   v_code TEXT := lower(btrim(COALESCE(p_config->>'code', ''))); v_currency TEXT := upper(btrim(COALESCE(p_config->>'currency', '')));
   v_tax_code TEXT := lower(btrim(COALESCE(p_config->>'tax_code', 'vat'))); v_pattern TEXT := btrim(COALESCE(p_config->>'vat_number_pattern', ''));
   v_rate NUMERIC;
 BEGIN
-  BEGIN v_effective := COALESCE(NULLIF(p_config->>'effective_from', '')::date, CURRENT_DATE);
-  EXCEPTION WHEN invalid_text_representation THEN
-    RAISE EXCEPTION 'saas_invoice:invalid_tax_configuration' USING ERRCODE = '22023';
-  END;
-  PERFORM public.assert_capability_v1('saas_billing.write', 'tenant', v_org);
+  -- The buyer can update its billing profile, never the seller's tax rate.
+  PERFORM public.saas_require_platform_v1();
+  PERFORM public.assert_capability_v1('saas_plans.write');
+  v_org := (p_config->>'organization_id')::uuid;
+  v_effective := COALESCE(NULLIF(p_config->>'effective_from', '')::date, CURRENT_DATE);
   IF v_org IS NULL OR upper(btrim(COALESCE(p_config->>'country_code', ''))) !~ '^[A-Z]{2}$' OR v_code = '' OR v_currency !~ '^[A-Z]{3}$' OR v_tax_code = '' OR v_pattern = ''
      OR length(v_pattern) > 200 OR length(v_code) > 50 OR length(v_tax_code) > 50 THEN
     RAISE EXCEPTION 'saas_invoice:invalid_tax_configuration' USING ERRCODE = '22023';
@@ -547,7 +564,7 @@ BEGIN
     RAISE EXCEPTION 'saas_invoice:invalid_tax_configuration' USING ERRCODE = '22023';
   END;
   v_rate := (p_config->>'rate')::numeric;
-  IF v_rate IS NULL OR v_rate < 0 OR v_rate > 1 OR v_effective < CURRENT_DATE THEN
+  IF v_rate IS NULL OR v_rate <> round(v_rate, 4) OR v_rate < 0 OR v_rate > 1 OR v_effective < CURRENT_DATE THEN
     RAISE EXCEPTION 'saas_invoice:invalid_tax_configuration' USING ERRCODE = '22023';
   END IF;
   UPDATE public.saas_tax_jurisdictions SET is_default = FALSE, updated_at = now()
@@ -565,13 +582,13 @@ BEGIN
   VALUES (v_jurisdiction, v_tax_code, btrim(COALESCE(p_config->>'label_en', v_tax_code)),
     btrim(COALESCE(p_config->>'label_ar', v_tax_code)), v_rate, v_currency, v_effective,
     COALESCE((p_config->>'exemption_allowed')::boolean, FALSE), COALESCE((p_config->>'reverse_charge_allowed')::boolean, FALSE))
-  ON CONFLICT (jurisdiction_id, tax_code, effective_from) DO UPDATE SET rate = EXCLUDED.rate,
+  ON CONFLICT (jurisdiction_id, tax_code, effective_from) DO UPDATE SET rate = EXCLUDED.rate, currency = EXCLUDED.currency,
     label_en = EXCLUDED.label_en, label_ar = EXCLUDED.label_ar,
     exemption_allowed = EXCLUDED.exemption_allowed, reverse_charge_allowed = EXCLUDED.reverse_charge_allowed,
     updated_at = now();
   RETURN jsonb_build_object('ok', TRUE, 'jurisdiction_id', v_jurisdiction, 'code', v_code,
     'currency', v_currency, 'tax_code', v_tax_code, 'rate', v_rate, 'effective_from', v_effective);
-EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range THEN
+EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range OR invalid_datetime_format OR datetime_field_overflow THEN
   RAISE EXCEPTION 'saas_invoice:invalid_tax_configuration' USING ERRCODE = '22023';
 END;
 $function$;
@@ -587,7 +604,7 @@ DECLARE v_invoice public.saas_invoices%ROWTYPE; v_event public.saas_invoice_zatc
 BEGIN
   SELECT * INTO v_invoice FROM public.saas_invoices WHERE id = p_invoice_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'saas_invoice:zatca_not_found' USING ERRCODE = 'P0002'; END IF;
-  IF auth.uid() IS NOT NULL AND NOT public.is_platform_user()
+  IF auth.uid() IS NOT NULL AND public.is_platform_user() IS NOT TRUE
      AND v_invoice.organization_id IS DISTINCT FROM public.current_user_org_id() THEN
     RAISE EXCEPTION 'saas_invoice:zatca_not_found' USING ERRCODE = 'P0002';
   END IF;
@@ -605,6 +622,13 @@ BEGIN
   ELSIF p_action = 'reject' THEN v_next := 'rejected';
   ELSE RAISE EXCEPTION 'saas_invoice:zatca_invalid_action' USING ERRCODE = '22023'; END IF;
   IF v_invoice.zatca_status = v_next THEN
+    -- Even a no-op consumes its key. It cannot later authorize a different transition.
+    IF v_key IS NOT NULL THEN
+      INSERT INTO public.saas_invoice_zatca_events
+        (invoice_id, organization_id, from_status, to_status, operation_key, actor_user_id)
+      VALUES (p_invoice_id, v_invoice.organization_id, v_next, v_next, v_key,
+        (SELECT id FROM public.users WHERE id = auth.uid()));
+    END IF;
     RETURN jsonb_build_object('ok', TRUE, 'invoice_id', p_invoice_id, 'zatca_status', v_invoice.zatca_status, 'already_processed', TRUE);
   END IF;
   IF NOT ((v_invoice.zatca_status = 'pending' AND v_next = 'prepared') OR
@@ -647,17 +671,46 @@ BEGIN
   END IF;
   INSERT INTO public.saas_invoice_zatca_events (invoice_id, organization_id, from_status, to_status, operation_key, actor_user_id, reason_code)
   VALUES (p_invoice_id, v_invoice.organization_id, v_invoice.zatca_status, v_next, v_key,
-    (SELECT id FROM public.users WHERE id = auth.uid()), NULLIF(left(btrim(p_reason_code), 120), ''))
-  ON CONFLICT (invoice_id, operation_key) DO NOTHING;
+    (SELECT id FROM public.users WHERE id = auth.uid()), NULLIF(left(btrim(p_reason_code), 120), ''));
   RETURN jsonb_build_object('ok', TRUE, 'invoice_id', p_invoice_id, 'zatca_status', v_next, 'already_processed', FALSE);
 END;
 $function$;
 
 CREATE UNIQUE INDEX saas_invoices_zatca_uuid_idx ON public.saas_invoices (zatca_uuid) WHERE zatca_uuid IS NOT NULL;
 
-CREATE OR REPLACE FUNCTION public.saas_invoices_json_v1(p_organization_id UUID, p_status TEXT, p_limit INTEGER)
-RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-  SELECT COALESCE(jsonb_agg(row_json ORDER BY issued_at DESC, sequence_no DESC), '[]'::jsonb) FROM (
+CREATE OR REPLACE FUNCTION public.saas_invoices_json_v1(
+  p_organization_id UUID, p_status TEXT, p_limit INTEGER, p_cursor TEXT DEFAULT NULL
+) RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+DECLARE
+  v_cursor JSONB; v_issued_at TIMESTAMPTZ; v_sequence_no BIGINT;
+  v_rows JSONB; v_more BOOLEAN; v_next TEXT;
+BEGIN
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 500 THEN
+    RAISE EXCEPTION 'saas_invoice_limit_invalid' USING ERRCODE = '22023';
+  END IF;
+  IF NULLIF(p_cursor, '') IS NOT NULL THEN
+    BEGIN
+      v_cursor := convert_from(decode(p_cursor, 'base64'), 'UTF8')::jsonb;
+      v_issued_at := (v_cursor->>'issued_at')::timestamptz;
+      v_sequence_no := (v_cursor->>'sequence_no')::bigint;
+    EXCEPTION WHEN data_exception THEN
+      RAISE EXCEPTION 'saas_invoice_cursor_invalid' USING ERRCODE = '22023';
+    END;
+    IF v_issued_at IS NULL OR v_sequence_no IS NULL THEN
+      RAISE EXCEPTION 'saas_invoice_cursor_invalid' USING ERRCODE = '22023';
+    END IF;
+  END IF;
+
+  -- Bound the page before projecting payments, tax lines and ZATCA payloads.
+  WITH picked AS MATERIALIZED (
+    SELECT i.* FROM public.saas_invoices i
+    WHERE (p_organization_id IS NULL OR i.organization_id = p_organization_id)
+      AND (p_status IS NULL OR i.status = p_status)
+      AND (v_issued_at IS NULL OR (i.issued_at, i.sequence_no) < (v_issued_at, v_sequence_no))
+    ORDER BY i.issued_at DESC, i.sequence_no DESC LIMIT p_limit + 1
+  ), page AS (
+    SELECT * FROM picked ORDER BY issued_at DESC, sequence_no DESC LIMIT p_limit
+  ), projected AS (
     SELECT i.issued_at, i.sequence_no, jsonb_build_object('id', i.id, 'organization_id', i.organization_id,
       'organization_name', o.name, 'invoice_number', i.invoice_number, 'status', i.status, 'lines', i.lines,
       'currency', i.currency, 'subtotal', i.subtotal, 'tax_rate', i.tax_rate, 'tax_amount', i.tax_amount, 'total', i.total,
@@ -680,28 +733,37 @@ RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, ex
       'payment', (SELECT jsonb_build_object('id', y.id, 'status', y.status, 'kind', y.kind, 'reference', y.reference,
           'reported_at', y.created_at, 'review_note', y.review_note)
         FROM public.saas_payments y WHERE y.invoice_id = i.id ORDER BY y.created_at DESC LIMIT 1)) AS row_json
-    FROM public.saas_invoices i JOIN public.organizations o ON o.id = i.organization_id
-    LEFT JOIN public.saas_tax_jurisdictions j ON j.id = i.tax_jurisdiction_id
-    WHERE (p_organization_id IS NULL OR i.organization_id = p_organization_id) AND (p_status IS NULL OR i.status = p_status)
-    ORDER BY i.issued_at DESC, i.sequence_no DESC LIMIT p_limit) AS picked;
+    FROM page i JOIN public.organizations o ON o.id = i.organization_id
+    LEFT JOIN public.saas_tax_jurisdictions j ON j.id = i.tax_jurisdiction_id AND j.organization_id = i.organization_id
+  )
+  SELECT COALESCE(jsonb_agg(row_json ORDER BY issued_at DESC, sequence_no DESC), '[]'::jsonb),
+    (SELECT count(*) > p_limit FROM picked),
+    (SELECT encode(convert_to(jsonb_build_object('issued_at', last_row.issued_at,
+      'sequence_no', last_row.sequence_no)::text, 'UTF8'), 'base64')
+      FROM page last_row ORDER BY last_row.issued_at, last_row.sequence_no LIMIT 1)
+  INTO v_rows, v_more, v_next FROM projected;
+  RETURN jsonb_build_object('rows', v_rows, 'has_more', v_more, 'cursor', CASE WHEN v_more THEN v_next END);
+END;
 $function$;
 
 -- Billing overview keeps the derived tax_rate key for existing clients, but it no longer
 -- reads a global rate. Actor names are intentionally omitted from the browser projection.
 CREATE OR REPLACE FUNCTION api.saas_billing_overview_v1()
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_org UUID := public.current_user_org_id(); v_currency TEXT; v_config JSONB;
+DECLARE v_org UUID := public.current_user_org_id(); v_currency TEXT; v_config JSONB; v_invoice_page JSONB;
 BEGIN
   PERFORM public.assert_capability_v1('saas_billing.read', 'tenant', v_org);
   IF v_org IS NULL OR public.current_user_scope_type() NOT IN ('tenant', 'platform') THEN
     RAISE EXCEPTION 'Plan and billing needs an organization' USING ERRCODE = '42501';
   END IF;
   SELECT v.currency INTO v_currency FROM public.saas_subscriptions s JOIN public.saas_plan_versions v ON v.id = s.plan_version_id WHERE s.organization_id = v_org;
-  v_config := public.saas_tax_configuration_v1(v_org, COALESCE(v_currency, 'SAR'));
+  v_config := public.saas_tax_configuration_v1(v_org, v_currency);
+  v_invoice_page := public.saas_invoices_json_v1(v_org, NULL, 200, NULL);
   RETURN public.saas_organization_plan_summary_v1(v_org) || jsonb_build_object(
     'organization_id', v_org, 'plans', (SELECT COALESCE(jsonb_agg(public.saas_plan_version_json_v1(latest.id) ORDER BY p.sort_order, p.plan_key), '[]'::jsonb)
       FROM public.saas_plans p CROSS JOIN LATERAL (SELECT id FROM public.saas_plan_versions WHERE plan_id = p.id AND published_at IS NOT NULL ORDER BY version DESC LIMIT 1) AS latest
-      WHERE p.status = 'active' AND p.is_public), 'invoices', public.saas_invoices_json_v1(v_org, NULL, 200),
+      WHERE p.status = 'active' AND p.is_public),
+    'invoices', v_invoice_page->'rows', 'invoice_page', v_invoice_page,
     'payment_methods', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'kind', kind, 'label', label, 'card_last4', card_last4, 'card_expires_on', card_expires_on, 'is_default', is_default) ORDER BY is_default DESC, created_at), '[]'::jsonb) FROM public.saas_payment_methods WHERE organization_id = v_org),
     'profile', (SELECT jsonb_build_object('legal_name', legal_name, 'vat_number', vat_number, 'billing_email', billing_email, 'address', address, 'purchase_reference', purchase_reference) FROM public.saas_billing_profiles WHERE organization_id = v_org),
     'bank_transfer', public.resolve_settings('saas_billing_policy', 'global', NULL)->'bank_transfer', 'tax_configuration', v_config,
@@ -710,37 +772,6 @@ BEGIN
         'actor_user_id', e.actor_user_id, 'plan_name_en', p.name_en, 'plan_name_ar', p.name_ar) AS item
       FROM public.saas_subscription_events e LEFT JOIN public.saas_plan_versions v ON v.id = e.plan_version_id
       LEFT JOIN public.saas_plans p ON p.id = v.plan_id WHERE e.organization_id = v_org ORDER BY e.created_at DESC LIMIT 50) AS recent));
-END;
-$function$;
-
-CREATE OR REPLACE FUNCTION public.saas_billing_run_v1(p_now TIMESTAMPTZ DEFAULT now())
-RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
-DECLARE v_sub public.saas_subscriptions%ROWTYPE; v_org UUID; v_plan UUID; v_interval TEXT; v_price NUMERIC; v_anchor TIMESTAMPTZ; v_end TIMESTAMPTZ; v_renewed INTEGER := 0; v_ended INTEGER := 0; v_failed INTEGER := 0;
-BEGIN
-  FOR v_sub IN SELECT * FROM public.saas_subscriptions WHERE canceled_at IS NULL AND current_period_end <= p_now ORDER BY current_period_end FOR UPDATE SKIP LOCKED LOOP
-    BEGIN
-      IF v_sub.cancel_at_period_end OR v_sub.status = 'suspended' THEN
-        UPDATE public.saas_subscriptions SET status = 'canceled', canceled_at = p_now, cancel_at_period_end = FALSE, scheduled_plan_version_id = NULL, scheduled_interval = NULL, version = version + 1 WHERE organization_id = v_sub.organization_id;
-        PERFORM public.saas_log_event_v1(v_sub.organization_id, 'subscription.canceled', v_sub.plan_version_id, jsonb_build_object('reason', CASE WHEN v_sub.cancel_at_period_end THEN 'scheduled' ELSE 'unpaid' END)); v_ended := v_ended + 1;
-      ELSE
-        v_plan := COALESCE(v_sub.scheduled_plan_version_id, v_sub.plan_version_id); v_interval := COALESCE(v_sub.scheduled_interval, v_sub.billing_interval);
-        v_price := CASE WHEN v_sub.scheduled_plan_version_id IS NULL AND v_sub.custom_price IS NOT NULL THEN v_sub.custom_price ELSE public.saas_price_v1(v_plan, v_interval) END;
-        IF v_price IS NULL THEN RAISE EXCEPTION 'saas_billing:no_price'; END IF;
-        v_anchor := CASE WHEN v_interval = v_sub.billing_interval THEN v_sub.period_anchor ELSE v_sub.current_period_end END;
-        v_end := public.saas_period_end_v1(v_anchor, v_interval, v_sub.current_period_end);
-        UPDATE public.saas_subscriptions SET plan_version_id = v_plan, billing_interval = v_interval, custom_price = CASE WHEN v_sub.scheduled_plan_version_id IS NULL THEN custom_price END, status = CASE WHEN status = 'trialing' THEN 'active' ELSE status END, period_anchor = v_anchor, current_period_start = v_sub.current_period_end, current_period_end = v_end, scheduled_plan_version_id = NULL, scheduled_interval = NULL, version = version + 1 WHERE organization_id = v_sub.organization_id;
-        PERFORM public.saas_log_event_v1(v_sub.organization_id, 'subscription.renewed', v_plan, jsonb_build_object('interval', v_interval, 'ends_at', v_end, 'plan_changed', v_plan <> v_sub.plan_version_id));
-        PERFORM public.saas_issue_invoice_v1(v_sub.organization_id, v_plan, 'subscription', v_price, v_sub.current_period_end, v_end, p_now); v_renewed := v_renewed + 1;
-      END IF;
-    EXCEPTION WHEN OTHERS THEN
-      v_failed := v_failed + 1;
-      RAISE WARNING 'saas_billing_run_v1 failed: SQLSTATE %', SQLSTATE;
-    END;
-  END LOOP;
-  FOR v_org IN SELECT organization_id FROM public.saas_invoices WHERE status = 'open' AND due_at < p_now GROUP BY organization_id LOOP
-    PERFORM public.saas_refresh_standing_v1(v_org, p_now);
-  END LOOP;
-  RETURN jsonb_build_object('renewed', v_renewed, 'ended', v_ended, 'failed', v_failed);
 END;
 $function$;
 
@@ -753,7 +784,7 @@ DECLARE v_org UUID := public.current_user_org_id(); v_vat TEXT := NULLIF(left(bt
 BEGIN
   PERFORM public.assert_capability_v1('saas_billing.write', 'tenant', v_org);
   SELECT v.currency INTO v_currency FROM public.saas_subscriptions s JOIN public.saas_plan_versions v ON v.id = s.plan_version_id WHERE s.organization_id = v_org;
-  SELECT (public.saas_tax_configuration_v1(v_org, COALESCE(v_currency, 'SAR'))->>'jurisdiction_id')::uuid INTO v_jurisdiction;
+  SELECT (public.saas_tax_configuration_v1(v_org, v_currency)->>'jurisdiction_id')::uuid INTO v_jurisdiction;
   IF NOT public.saas_tax_vat_valid_v1(v_jurisdiction, v_vat) THEN RAISE EXCEPTION 'saas_invoice:invalid_vat' USING ERRCODE = '22023'; END IF;
   INSERT INTO public.saas_billing_profiles (organization_id, legal_name, vat_number, billing_email, address, purchase_reference)
   VALUES (v_org, left(btrim(COALESCE(p_profile->>'legal_name', '')), 200), v_vat,
@@ -775,7 +806,6 @@ SELECT * FROM public.apply_table_contracts('public');
 SELECT * FROM public.ensure_audit_triggers();
 
 REVOKE ALL ON FUNCTION public.saas_tax_ensure_organization_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.saas_tax_seed_organization_v1() FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_tax_vat_valid_v1(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_tax_configuration_v1(UUID, TEXT, DATE) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_invoice_tax_guard_v1() FROM PUBLIC, anon, authenticated, service_role;
