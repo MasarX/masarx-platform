@@ -55,9 +55,12 @@ RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   IF to_regprocedure('public.tenant_storage_clear_v1(uuid)') IS NULL
      OR public.platform_export_scope_intact_v1(p_job_id) IS NOT TRUE
-     OR NOT EXISTS (SELECT FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE)
+     -- A privacy regression must not strand exposed terminal objects.
+     -- Require the original bucket and the exact committed object identity.
      OR NOT EXISTS (
        SELECT FROM public.platform_export_jobs j
+       JOIN storage.objects o ON o.id = j.upload_object_id AND o.name = public.platform_export_key_v1(j.id)
+       JOIN storage.buckets b ON b.id = o.bucket_id AND b.id = 'platform-exports'
        WHERE j.id = p_job_id AND j.upload_reserved_at IS NOT NULL
          AND j.upload_object_id IS NOT NULL AND j.storage_deleted_at IS NULL
          AND (j.artifact_key IS NULL OR j.artifact_key = public.platform_export_key_v1(j.id))

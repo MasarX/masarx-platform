@@ -98,7 +98,11 @@ When `upload_reserved_at` is set and `upload_object_id` is empty, leave erasure 
 
 1. Match the job ID, reservation time and worker invocation to the Storage request. Confirm the worker stopped, the job is terminal and every matching request finished or was aborted, including any retries.
 2. Have the Storage operator confirm the canonical private object is absent from both the API and backing store, including pending multipart uploads, uncommitted versions and queued writes. If bytes remain, preserve them until the full scope and all legal holds are verified.
-3. Record the operator, UTC timestamps and evidence references. Escalate any missing evidence. The reservation has no automatic timeout. Keep it intact pending a reviewed reconciliation. After a normal deletion, erasure also waits for the original signing deadline of each authorized download.
+3. Record the operator, UTC timestamps and evidence references. If any evidence is missing, escalate and leave the reservation intact. There is no automatic timeout.
+4. Once the Storage operator has confirmed the upload never committed, the database owner can reconcile that single reservation in a reviewed transaction. Lock the job with `FOR UPDATE` and match both the job ID and original reservation timestamp. Require a failed or cancelled job, intact tenant scope, clearance from `tenant_storage_clear_v1` for every participant, a private bucket, no canonical object, and no object ID, artifact, download authorization or deletion receipt. Roll back on any mismatch.
+5. In that transaction append an `upload_reconciled` job event with the original reservation timestamp and restricted incident reference. Clear only `upload_reserved_at` on the locked row. Require exactly one affected row, keep the terminal status and verify `platform_export_storage_pending_v1` is false before committing. Let the normal scheduler recheck erasure. Never fabricate a deletion receipt or retry the same key.
+
+If the bucket becomes public, treat it as an exposure incident and restore privacy immediately. Guarded terminal cleanup can continue during containment. Publishing, signing and finalizing affected erasures require a private bucket. After normal deletion, erasure also waits for the original signing deadline of each authorized download.
 
 ## Outbound relay and egress proxy
 
