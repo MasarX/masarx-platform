@@ -2,13 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DeveloperSetup } from '../../../../shared/developer-onboarding/Setup';
-import {
-  sandboxTest,
-  approvedScopes,
-  checkCredentials,
-  samples,
-  type Rpc,
-} from '../../../../shared/developer-onboarding/contract';
+import * as api from '../../../../shared/developer-onboarding/contract';
 
 const empty = {
   plugins: null,
@@ -19,7 +13,7 @@ const empty = {
   canCreate: false,
 };
 const scope = { p_org: 'org', p_client: null };
-function mount(rpc: Rpc, client: string | null = null, locale = 'en') {
+function mount(rpc: api.Rpc, client: string | null = null, locale = 'en') {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <DeveloperSetup scope={{ ...scope, p_client: client }} actor="actor" locale={locale} rpc={rpc} />
@@ -42,21 +36,12 @@ describe('Developer onboarding', () => {
   );
 
   it('uses the signed-in client and catalog version, with no inbound token call', async () => {
+    const event = 'fixture.deliverable';
+    const events = [{ event_key: event, title_en: 'Status', title_ar: 'الحالة', version: 2 }];
     const rpc = vi
       .fn()
-      .mockResolvedValueOnce({
-        ...empty,
-        events: [
-          { event_key: 'shipment.status_changed', title_en: 'Status', title_ar: 'الحالة', version: 2 },
-        ],
-      })
-      .mockResolvedValueOnce({
-        destination: 'd',
-        subscription: 's',
-        client: 'c',
-        event: 'shipment.status_changed',
-        version: 2,
-      });
+      .mockResolvedValueOnce({ ...empty, events })
+      .mockResolvedValueOnce({ destination: 'd', subscription: 's', client: 'c', event, version: 2 });
     mount(rpc, 'c');
     fireEvent.change(await screen.findByLabelText('Destination name'), { target: { value: 'Updates' } });
     fireEvent.change(screen.getByLabelText(/HTTPS endpoint/), {
@@ -74,7 +59,7 @@ describe('Developer onboarding', () => {
           p_target: 'c',
           p_name: 'Updates',
           p_url: 'https://example.test/hook',
-          p_event: 'shipment.status_changed',
+          p_event: event,
           p_version: 2,
         },
       ],
@@ -98,8 +83,8 @@ describe('Developer onboarding', () => {
         credential_generation: 3,
         last_tested_credential_generation: 2,
       });
-    expect(await approvedScopes(rpc, 'c')).toEqual(['read']);
-    await expect(checkCredentials(rpc, 'c')).rejects.toThrow('unconfirmed_credentials');
+    expect(await api.approvedScopes(rpc, 'c')).toEqual(['read']);
+    await expect(api.checkCredentials(rpc, 'c')).rejects.toThrow('unconfirmed_credentials');
   });
 
   it('isolates Arabic client scopes and hides unavailable actions', async () => {
@@ -147,14 +132,14 @@ describe('Developer onboarding', () => {
           result_payload: { plugin_id: 'p', steps: [{ name: 'respond', ok }] },
           status: 'succeeded',
         });
-      const result = sandboxTest(rpc, scope, 'p');
+      const result = api.sandboxTest(rpc, scope, 'p');
       if (sandbox_mode && ok) await expect(result).resolves.toBe('cid');
       else await expect(result).rejects.toThrow('sandbox_unconfirmed');
       expect(rpc.mock.calls.map(([name]) => name)).toEqual([
         'test_integration_plugin_v1',
         'ui_get_resource_v1',
       ]);
-      for (const sample of Object.values(samples(scope, 'p')))
+      for (const sample of Object.values(api.samples(scope, 'p')))
         expect(sample).toContain('test_integration_plugin_v1');
     },
   );

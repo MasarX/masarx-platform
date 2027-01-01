@@ -43,8 +43,9 @@ BEGIN
   END IF;
   IF public.user_has_capability_v1('webhooks.read') AND public.user_has_capability_v1('webhooks.write') THEN
     SELECT coalesce(jsonb_agg(e), '[]') INTO events FROM (
-      SELECT event_key, version, title_en, title_ar FROM public.webhook_event_schema_catalog
-      WHERE is_active ORDER BY event_key, version DESC LIMIT page_size OFFSET p_page::bigint * page_size
+      SELECT event_key, version, title_en, title_ar FROM api.webhook_event_schema_catalog
+      WHERE public.webhook_live_schema_supported_v1(event_key, version)
+      ORDER BY event_key, version DESC LIMIT page_size OFFSET p_page::bigint * page_size
     ) e;
   END IF;
   RETURN jsonb_build_object('plugins', plugins, 'connections', connections, 'events', events,
@@ -66,8 +67,13 @@ BEGIN
     RAISE EXCEPTION 'developer_target_denied' USING ERRCODE = '42501';
   END IF;
   PERFORM public.assert_capability_v1('webhooks.read');
+  PERFORM public.assert_capability_v1('webhooks.write');
   IF p_url IS NULL OR p_url !~ '^https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?$' OR p_version IS NULL THEN
     RAISE EXCEPTION 'developer_destination_invalid' USING ERRCODE = '22023';
+  END IF;
+  IF NOT EXISTS (SELECT FROM api.webhook_event_schema_catalog WHERE event_key = p_event AND version = p_version
+      AND public.webhook_live_schema_supported_v1(event_key, version)) THEN
+    RAISE EXCEPTION 'webhook_event_schema_not_found' USING ERRCODE = '22023';
   END IF;
   destination := public.upsert_webhook_destination_v1(jsonb_build_object(
     'organization_id', p_org, 'client_id', p_target, 'name', btrim(p_name), 'endpoint_url', p_url));

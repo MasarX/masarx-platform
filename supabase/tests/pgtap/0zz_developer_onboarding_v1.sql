@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(10);
+SELECT plan(14);
 
 SELECT ok(NOT has_function_privilege('anon','api.developer_onboarding_v1(uuid,uuid,integer)','execute')
   AND NOT has_function_privilege('anon','api.developer_subscribe_v1(uuid,uuid,uuid,text,text,text,integer)','execute'),
@@ -26,6 +26,8 @@ BEGIN
   INSERT INTO public.integration_plugins(id,organization_id,plugin_key,name,plugin_kind,status,rollout_tier)
     VALUES(plugin,org,'setup-'||plugin,'Demo','webhook','draft','standard');
 
+  INSERT INTO public.webhook_event_schema_catalog(event_key,version,title_en,title_ar,schema,sample_payload,is_active)
+    SELECT event,v,'Test only','للاختبار','{}','{}',true FROM generate_series(2,26) v;
   PERFORM set_config('request.jwt.claim.role','authenticated',true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub',denied::text,true);
@@ -46,8 +48,24 @@ BEGIN
   result := api.developer_onboarding_v1(org,NULL);
   RETURN NEXT ok(result->'plugins' @> jsonb_build_array(jsonb_build_object('id',plugin,'name','Demo')),
     'scoped plugin list accepts the signed-in organization');
+  RETURN NEXT ok(EXISTS(SELECT FROM api.webhook_event_schema_catalog WHERE event_key=event AND version=2)
+    AND result->'events' @> jsonb_build_array(jsonb_build_object('event_key',event,'version',1))
+    AND NOT result->'events' @> jsonb_build_array(jsonb_build_object('event_key',event,'version',2)),
+    'active test versions remain in the catalog but cannot displace live v1 from page one');
   RETURN NEXT throws_ok(format('SELECT api.developer_subscribe_v1(%L,NULL,%L,%L,%L,%L,0)',org,client,'Hook',endpoint,event),
     '22023','webhook_event_schema_not_found','unknown version rejected');
+  RETURN NEXT throws_ok(format('SELECT api.developer_subscribe_v1(%L,NULL,%L,%L,%L,%L,2)',org,client,'Hook',endpoint,event),
+    '22023','webhook_event_schema_not_found','active test-only version rejected at submit');
+  RESET ROLE;
+  UPDATE public.webhook_event_schema_catalog SET is_active=false WHERE event_key=event AND version=1;
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT throws_ok(format('SELECT api.developer_subscribe_v1(%L,NULL,%L,%L,%L,%L,1)',org,client,'Hook',endpoint,event),
+    '22023','webhook_event_schema_not_found','v1 retired since the read cannot be submitted');
+  RESET ROLE;
+  UPDATE public.webhook_event_schema_catalog SET is_active=true WHERE event_key=event AND version=1;
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT is((SELECT count(*) FROM public.webhook_destinations WHERE client_id=client),0::bigint,
+    'unsupported choices leave no destination that could take over legacy routing');
   result := api.developer_subscribe_v1(org,NULL,client,'Hook',endpoint,event,1);
   RETURN NEXT ok(EXISTS(SELECT FROM public.webhook_destinations d JOIN public.webhook_subscriptions s ON s.destination_id=d.id
     WHERE d.client_id=client AND d.organization_id=org AND d.id=(result->>'destination')::uuid AND d.endpoint_url=endpoint
