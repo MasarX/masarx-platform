@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
+import { seed } from '@/lib/data-source';
 import * as tenants from '@/lib/data-source/tenants';
 import * as supabase from '@/lib/supabase';
 import { TenantsModule } from '@/modules/platform/tenants';
@@ -43,6 +44,28 @@ describe('TenantsModule', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it('uses the configured failed-work limit inclusively in the seed directory', async () => {
+    const policy = seed.settings_versions.find(
+      (row: { category: string }) => row.category === 'tenant_health_score_policy',
+    ).value;
+    const failures = policy.dimensions.failed_work;
+    const original = failures.count_limit;
+    expect(original).toBe(5);
+    try {
+      for (const countLimit of [12, 11]) {
+        failures.count_limit = countLimit;
+        tenants.resetTenantSeed();
+        const { tenants: rows } = await tenants.ui_platform_tenants_v1();
+        const row = rows.find((tenant) => tenant.failed_webhooks_7d + tenant.failed_runs_7d === 11)!;
+        expect(row.health).toBe(countLimit === 12 ? 'good' : 'attention');
+        expect(row.health_reason_codes?.includes('failed_work_high')).toBe(countLimit === 11);
+      }
+    } finally {
+      failures.count_limit = original;
+      tenants.resetTenantSeed();
+    }
+  });
+
   it('filters the list by group', async () => {
     renderWithProviders(<TenantsModule />, { identity: staff });
     expect(await screen.findByText('Rashed Logistics')).toBeInTheDocument();
@@ -58,6 +81,149 @@ describe('TenantsModule', () => {
     expect(within(panel).queryByRole('button', { name: 'Suspend' })).toBeNull();
     expect(within(panel).queryByRole('button', { name: 'Erase personal data' })).toBeNull();
   });
+
+  it.each([
+    ['en', 'Health details', 'Show dimensions', 'Access'],
+    ['ar', 'تفاصيل السلامة', 'عرض الأبعاد', 'الوصول'],
+  ] as const)('reveals configured dimensions and codes in %s', async (locale, heading, toggle, access) => {
+    renderWithProviders(<TenantsModule />, { locale, identity: staff });
+    const { user, panel } = await openTenant('Najd Couriers');
+    expect(within(panel).getByText(heading)).toBeInTheDocument();
+    await user.click(within(panel).getByText(toggle));
+    expect(within(panel).getByText(access)).toBeVisible();
+    expect(within(panel).getByText('tenant_access_blocked', { selector: 'bdi' })).toBeVisible();
+    if (locale === 'ar') {
+      expect(
+        findUntranslated(panel, [
+          'Contract under review',
+          'Demo Operator',
+          'Demo Admin',
+          'admin@example.test',
+        ]),
+      ).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['en', 'Blocked', 'Health details', 'Show dimensions'],
+    ['ar', 'متوقّفة', 'تفاصيل السلامة', 'عرض الأبعاد'],
+  ] as const)(
+    'preserves status without score details on older %s responses',
+    async (locale, status, title, toggle) => {
+      const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
+      const row = detail.tenant;
+      delete row.health_score;
+      delete row.health_dimensions;
+      delete row.health_reason_codes;
+      delete row.health_policy_scope;
+      const response = {
+        has_more: false,
+        next_cursor: null,
+        generated_at: row.created_at,
+        tenants: [row],
+      };
+      vi.spyOn(tenants, 'ui_platform_tenants_v1').mockResolvedValue(response);
+      vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
+      renderWithProviders(<TenantsModule />, { locale, identity: staff });
+      expect(await screen.findByText(status)).toBeVisible();
+      const { panel } = await openTenant(row.name);
+      expect(within(panel).getByText(status)).toBeVisible();
+      expect(within(panel).queryByText(title)).toBeNull();
+      expect(within(panel).queryByText(toggle)).toBeNull();
+      expect(document.body).not.toHaveTextContent(/undefined|NaN/);
+    },
+  );
+
+  it.each([
+    ['en', false, 'Show dimensions', 'Failed work', 'Shipment volume', 130],
+    ['ar', true, 'عرض الأبعاد', 'الأعمال الفاشلة', 'حجم الشحنات', 110],
+  ] as const)(
+    'shows the share of enabled weight in %s',
+    async (locale, disableVolume, toggle, label, volume, total) => {
+      const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
+      const row = detail.tenant;
+      row.health_policy_scope = 'tenant';
+      row.health_dimensions = row
+        .health_dimensions!.filter(({ key }) => !disableVolume || key !== 'volume')
+        .map((dimension) => (dimension.key === 'failed_work' ? { ...dimension, weight: 40 } : dimension));
+      vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
+      renderWithProviders(<TenantsModule />, { locale, identity: staff });
+      const { user, panel } = await openTenant(row.name);
+      expect(document.documentElement.dir).toBe(locale === 'ar' ? 'rtl' : 'ltr');
+      await user.click(within(panel).getByText(toggle));
+      const share = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 }).format(
+        40 / total,
+      );
+      expect(within(panel).getByText(label).closest('li')).toHaveTextContent(share);
+      expect(Boolean(within(panel).queryByText(volume))).toBe(!disableVolume);
+    },
+  );
+
+  it.each([
+    ['en', 'Next page', 'Needs attention', 'Tenant override', 'Show dimensions', 'Access'],
+    ['ar', 'الصفحة التالية', 'تحتاج إلى انتباه', 'تجاوز المستأجر', 'عرض الأبعاد', 'الوصول'],
+  ] as const)(
+    'opens the configured tenant on page two in %s',
+    async (locale, next, status, scope, toggle, access) => {
+      const first = (await tenants.ui_platform_tenants_v1()).tenants.find(
+        (tenant) => tenant.is_own_organization,
+      )!;
+      first.name = 'First tenant';
+      const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
+      const row = detail.tenant;
+      row.shipments_30d = row.shipments_prev_30d;
+      row.health_policy_scope = 'tenant';
+      row.health = 'attention';
+      row.health_score = 54;
+      row.health_reason_codes = ['custom_closed'];
+      row.health_dimensions = row.health_dimensions!.map((dimension) => {
+        if (dimension.key === 'access') return { ...dimension, reason_code: 'custom_closed' };
+        if (dimension.key === 'failed_work') return { ...dimension, weight: 40 };
+        return { ...dimension, triggered: false, score: 100 };
+      });
+      const cursor = {
+        sort_key: 'name',
+        sort_direction: 'asc',
+        sort_value: first.name,
+        id: first.id,
+      } as const;
+      const page = {
+        generated_at: first.created_at,
+        tenants: [first],
+        counts: { total: 2, active: 1, stopped: 1, attention: 1 },
+        has_more: true,
+        next_cursor: cursor,
+      };
+      const last = { ...page, tenants: [row], counts: null, has_more: false, next_cursor: null };
+      const list = vi
+        .spyOn(tenants, 'ui_platform_tenants_v1')
+        .mockResolvedValueOnce(page)
+        .mockResolvedValue(last);
+      const read = vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
+      renderWithProviders(<TenantsModule />, { locale, identity: staff });
+      expect(await screen.findByText(first.name)).toBeVisible();
+      expect(screen.queryByText(row.name)).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: next }));
+      const score = `${status} · ${new Intl.NumberFormat(locale).format(54)}`;
+      expect(await screen.findByText(score)).toBeVisible();
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor }));
+      const { user, panel } = await openTenant(row.name);
+      expect(read).toHaveBeenCalledWith(row.id);
+      expect(document.documentElement.dir).toBe(locale === 'ar' ? 'rtl' : 'ltr');
+      const summary = within(panel).getByRole('status');
+      expect(summary).toHaveTextContent(score);
+      expect(summary).toHaveTextContent(scope);
+      await user.click(within(panel).getByText(toggle));
+      const reason = within(panel).getByText('custom_closed', { selector: 'bdi' });
+      expect(reason).toBeVisible();
+      expect(reason.closest('li')).toHaveTextContent(access);
+      const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
+      expect(reason.closest('li')).toHaveTextContent(percent.format(60 / 130));
+      expect(reason.closest('ul')?.children).toHaveLength(4);
+      expect(within(panel).queryByText('shipment_volume_drop')).toBeNull();
+      expect(within(panel).queryByText('tenant_access_blocked')).toBeNull();
+    },
+  );
 
   it('needs a reason, sends it, and shows the new status', async () => {
     const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1');

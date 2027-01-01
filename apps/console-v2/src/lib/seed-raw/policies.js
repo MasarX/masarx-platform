@@ -18,6 +18,18 @@ const OPEN_MAP_TILE_PROVIDER = {
 };
 
 export const settings_versions = [
+  // tenant_health_score_policy — weighted dimensions consumed by the platform
+  // tenant registry. Tenant-scoped rows may deep-merge a dimension or threshold.
+  { id: 'sv_tenant_health_001', category: 'tenant_health_score_policy', scope_type: 'global', scope_id: 'global', value: {
+    dimensions: {
+      access: { enabled: true, weight: 60, reason_code: 'tenant_access_blocked' },
+      volume: { enabled: true, weight: 20, ratio_min: 0.5, reason_code: 'shipment_volume_drop' },
+      failed_work: { enabled: true, weight: 20, count_limit: 5, reason_code: 'failed_work_high' },
+      exceptions: { enabled: true, weight: 10, count_limit: 10, reason_code: 'open_exceptions_high' },
+    },
+    thresholds: { good_min: 83, attention_min: 50 },
+  }, version: 1, status: 'active' },
+
   // pod.required_evidence — design archive C4 example
   { id: 'sv_001', category: 'pod.required_evidence', scope_type: 'global', scope_id: 'global', value: ['photo', 'signature'], effective_from: '2026-01-01', version: 14, status: 'active' },
   { id: 'sv_002', category: 'pod.required_evidence', scope_type: 'client', scope_id: 'cl_exampleparcel_ksa', value: ['photo'], effective_from: '2026-02-15', version: 3, status: 'active' },

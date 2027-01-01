@@ -72,6 +72,13 @@ function billingLabel(value: string | null, t: Translate): string {
   return value ? (catalogLabel(t, 'platformOrganizations.billingStatus', value) ?? value) : '—';
 }
 
+function TenantHealthChip({ tenant }: { tenant: TenantRow }) {
+  const { t, fmtNumber } = useI18n();
+  const status = t(`platformTenants.health.${tenant.health}`);
+  const label = tenant.health_score == null ? status : `${status} · ${fmtNumber(tenant.health_score)}`;
+  return <Chip size="xs" kind={HEALTH_KIND[tenant.health]} label={label} />;
+}
+
 function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
   const label = (key: string) => t(`platformTenants.columns.${key}`);
   return [
@@ -91,14 +98,12 @@ function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
       render: (_raw, row) => <TenantStatusChip status={row.lifecycle_status} />,
     },
     {
-      key: 'health',
+      key: 'health_score',
       label: label('health'),
       sortable: true,
       filterable: true,
       searchText: (row) => t(`platformTenants.health.${row.health}`),
-      render: (_raw, row) => (
-        <Chip size="xs" kind={HEALTH_KIND[row.health]} label={t(`platformTenants.health.${row.health}`)} />
-      ),
+      render: (_raw, row) => <TenantHealthChip tenant={row} />,
     },
     {
       key: 'billing_status',
@@ -289,6 +294,9 @@ function TenantPanel({
   const panel = (key: string) => t(`platformTenants.panel.${key}`);
   const column = (key: string) => t(`platformTenants.columns.${key}`);
   const date = (value: string | null) => <bdi>{value ? fmtDateTime(value) : '—'}</bdi>;
+  const dimensions = tenant.health_dimensions ?? [];
+  const totalWeight = dimensions.reduce((sum, dimension) => sum + dimension.weight, 0);
+  const showHealthDetails = tenant.health_score != null && tenant.health_policy_scope && totalWeight > 0;
   const problems = (
     [
       ['exceptions', tenant.open_exceptions],
@@ -300,6 +308,7 @@ function TenantPanel({
     <div data-testid="tenant-panel">
       <div className="tenant-actions">
         <TenantStatusChip status={tenant.lifecycle_status} />
+        {!showHealthDetails && <TenantHealthChip tenant={tenant} />}
         {tenant.lifecycle_reason ? <bdi>{tenant.lifecycle_reason}</bdi> : null}
       </div>
       {tenant.is_own_organization ? <p className="tenant-note">{panel('ownOrganization')}</p> : null}
@@ -335,6 +344,36 @@ function TenantPanel({
           ]}
         />
       </PanelSection>
+      {showHealthDetails && (
+        <PanelSection title={panel('healthDetails')}>
+          <div className="tenant-health-summary" role="status">
+            <TenantHealthChip tenant={tenant} />
+            <span className="tenant-note">
+              {panel('policyScope')}: {t(`platformTenants.policy.${tenant.health_policy_scope}`)}
+            </span>
+          </div>
+          <details>
+            <summary>{panel('showDimensions')}</summary>
+            <ul className="tenant-list">
+              {dimensions.map((dimension) => (
+                <li key={dimension.key}>
+                  <div className="tenant-list__text">
+                    <bdi>{t(`platformTenants.dimension.${dimension.key}`, dimension.key)}</bdi>
+                    {dimension.triggered ? <bdi className="tenant-note">{dimension.reason_code}</bdi> : null}
+                  </div>
+                  <bdi className="mono">
+                    {fmtNumber(dimension.score)} ·{' '}
+                    {fmtNumber(dimension.weight / totalWeight, {
+                      style: 'percent',
+                      maximumFractionDigits: 2,
+                    })}
+                  </bdi>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </PanelSection>
+      )}
       <PanelSection title={panel('attention')}>
         {problems.length ? (
           <ToolFacts rows={problems.map(([key, count]) => [panel(key), fmtNumber(count)])} />

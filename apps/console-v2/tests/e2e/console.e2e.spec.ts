@@ -34,6 +34,8 @@
 import { readFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import { test, expect, type Page } from '@playwright/test';
+import enTenants from '../../src/lib/seed-raw/i18n/areas/en/platform-tenants.ts';
+import arTenants from '../../src/lib/seed-raw/i18n/areas/ar/platform-tenants.ts';
 import readinessReport from '../../../../scripts/ci-hosted/console-v2-readiness-report.cjs';
 import {
   expectToastWithRpc,
@@ -615,6 +617,42 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
 
   await expectToastWithRpc(page, 'Rollout saved');
 });
+
+for (const [locale, labels] of [
+  ['en', enTenants.platformTenants],
+  ['ar', arTenants.platformTenants],
+] as const) {
+  test(`Story 07A · Tenant health — dimensions are progressively disclosed (${locale})`, async ({ page }) => {
+    await gotoSurfaceBySidebar(page, /Tenants/i, '/platform/tenants');
+    if (locale === 'ar') {
+      await page.getByRole('button', { name: 'AR, switch to Arabic' }).click();
+    }
+    await expect(page.locator('html')).toHaveAttribute('lang', locale);
+    await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
+
+    const row = page.getByRole('row', { name: /Najd Couriers/ });
+    const score = `${labels.health.blocked} · ${new Intl.NumberFormat(locale).format(27)}`;
+    await expect(row.getByText(score, { exact: true })).toBeVisible();
+    await row.click();
+    const panel = page.getByTestId('tenant-panel');
+    await expect(panel.getByRole('heading', { name: labels.panel.healthDetails })).toBeVisible();
+    const summary = panel.getByRole('status');
+    await expect(summary).toContainText(score);
+    await expect(summary).toContainText(labels.policy.global);
+
+    const toggle = panel.getByText(labels.panel.showDimensions, { exact: true });
+    const access = panel.getByText(labels.dimension.access, { exact: true });
+    await expect(access).toBeHidden();
+    await toggle.click();
+    await expect(access).toBeVisible();
+    const reason = panel.getByText('tenant_access_blocked', { exact: true });
+    await expect(reason).toBeVisible();
+    await expect(reason).toHaveCSS('unicode-bidi', 'isolate');
+    await expect(reason).toHaveCSS('direction', 'ltr');
+    await toggle.click();
+    await expect(reason).toBeHidden();
+  });
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // Story 07 — Approve tenant signup → organization appears
