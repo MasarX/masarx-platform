@@ -252,26 +252,18 @@ CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
   p_action TEXT,
   p_reason TEXT
 )
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_organization_id UUID;
-  v_match_count INTEGER;
 BEGIN
-  SELECT count(*)::integer, min(organization_id::text)::uuid
-    INTO v_match_count, v_organization_id
-  FROM public.system_work_live_queue_v1(NULL, p_source_kind, p_source_id);
-  IF v_match_count = 0 THEN
-    RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501';
-  ELSIF v_match_count > 1 THEN
-    RAISE EXCEPTION 'Canonical work item is ambiguous' USING ERRCODE = '42501';
-  END IF;
-  RETURN public.system_work_apply_source_action_v1(
-    p_source_kind, p_source_id, v_organization_id, p_action, p_reason
-  );
+  BEGIN
+    SELECT organization_id INTO STRICT v_organization_id
+    FROM public.system_work_live_queue_v1(NULL, p_source_kind, p_source_id);
+  EXCEPTION
+    WHEN no_data_found THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501';
+    WHEN too_many_rows THEN RAISE EXCEPTION 'Canonical work item is ambiguous' USING ERRCODE = '42501';
+  END;
+  RETURN public.system_work_apply_source_action_v1(p_source_kind, p_source_id, v_organization_id, p_action, p_reason);
 END;
 $function$;
 
@@ -494,15 +486,28 @@ BEGIN
       AND (v_status IS NULL OR q.status = v_status)
   ), recent AS (
     SELECT * FROM visible WHERE status IN ('dlq','quarantined','failed')
+      OR (v_status = 'queued' AND source_kind = 'domain_event')
     ORDER BY created_at DESC, id DESC LIMIT 1000
   ), dlq AS (
-    SELECT jsonb_agg(jsonb_build_object('id', id, 'queue_key', queue_key, 'worker_name', worker_name,
-      'status', status, 'attempts', attempts, 'reason_code', reason_code,
-      'created_at', created_at, 'updated_at', updated_at,
-      'source_kind', source_kind, 'source_id', source_id,
-      'organization_id', CASE WHEN v_platform THEN organization_id END)
-      ORDER BY created_at DESC, id DESC) AS rows
-    FROM recent
+    -- Only the bounded page needs a retry hint. The write RPC rechecks policy under lock.
+    SELECT jsonb_agg(jsonb_build_object('id', r.id, 'queue_key', r.queue_key, 'worker_name', r.worker_name,
+      'status', r.status, 'attempts', r.attempts, 'reason_code', r.reason_code,
+      'created_at', r.created_at, 'updated_at', r.updated_at, 'source_kind', r.source_kind, 'source_id', r.source_id,
+      'organization_id', CASE WHEN v_platform THEN r.organization_id END,
+      'can_retry', CASE
+        WHEN r.source_kind = 'outbound_call' AND NOT (SELECT public.user_has_capability_v1('system.write')) THEN false
+        WHEN c.call_type = 'client_webhook' THEN (SELECT public.user_has_capability_v1('webhooks.write'))
+          AND COALESCE(c.context->>'manual_retry_count', '0') IN ('0','1','2')
+          AND (c.execution_url_vault_id IS NOT NULL OR c.url !~* 'redacted')
+          AND NOT public.outbound_call_delivered_elsewhere_v1(c.id)
+          AND (c.target_type <> 'client' OR NULLIF(c.context->>'operation_template_id','') IS NOT NULL
+            OR public.client_update_current_policy_v1(c, r.organization_id) IS NOT NULL)
+        WHEN c.call_type IN ('comms_sms','comms_whatsapp','comms_email','comms_voice') THEN
+          (SELECT public.user_has_capability_v1('comms.write')) AND c.shipment_id IS NOT NULL
+          AND public.outbound_message_repeatable_v1(c.context, c.body) AND COALESCE(c.context->>'resend_count', '0') IN ('0','1','2')
+        WHEN r.source_kind = 'outbound_call' THEN false END)
+      ORDER BY r.created_at DESC, r.id DESC) AS rows
+    FROM recent r LEFT JOIN public.outbound_calls c ON r.source_kind = 'outbound_call' AND c.id = r.source_id
   ), queue_counts AS (
     SELECT queue_key,
       count(*) FILTER (WHERE status IN ('queued','running')) AS waiting,

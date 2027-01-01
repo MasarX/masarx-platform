@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(154);
+SELECT plan(157);
 
 CREATE TEMP TABLE bw_id (key text PRIMARY KEY, id uuid NOT NULL DEFAULT gen_random_uuid()) ON COMMIT DROP;
 INSERT INTO bw_id (key) SELECT unnest(ARRAY['org', 'other_org', 'platform_org', 'client', 'other_client', 'far_client',
@@ -377,6 +377,9 @@ SELECT is(pg_temp.work_retry('outbound_call', 'hook_failed'), 'client_updates_of
 SELECT is((SELECT count(*)::int FROM public.system_work_action_log WHERE actor_user_id = pg_temp.i('owner')), 0,
   'refused operations leave no success receipts');
 SELECT pg_temp.updates('sender', 'sender', '{"enabled":true,"url":"https://sender.example.com/rotated"}');
+SELECT is((SELECT r->'can_retry' FROM jsonb_array_elements(pg_temp.call_as('owner', 'ui_system_work_v1',
+  '{"queue_key":"messages_and_calls"}')->'dlq') r WHERE r->>'source_id' = pg_temp.i(k)::text),
+  eligible::jsonb, k || ' retry eligibility') FROM (VALUES ('booking','false'),('msg_code','false'),('hook_failed','true')) v(k,eligible);
 SELECT is(pg_temp.work_retry('outbound_call', 'hook_failed'), 'retry_applied', 'the same intent can now run');
 SELECT is((SELECT url FROM public.outbound_calls WHERE id = pg_temp.i('hook_failed')),
   'https://sender.example.com/rotated', 'the current destination wins');

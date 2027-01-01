@@ -73,7 +73,7 @@
   },
   {
     "file": "20261230112612_system_work_runtime_controls_v1.sql",
-    "sha256": "6b90c9932eb0d24c6d5d54e4514e3261281f1dd292b467dadd01a2e18af6880f",
+    "sha256": "1adfbcaab4d5cfe7b641117e7c87d2e5244e4ea8ef3914dd3d2cd2e03b22df57",
     "issue": 3001,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T04:58:14Z",

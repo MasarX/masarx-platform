@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(92);
+SELECT plan(94);
 SELECT has_table('public', 'system_work_queue_items', 'queue projection exists');
 SELECT has_table('public', 'system_work_action_log', 'append-only action ledger exists');
 SELECT has_function('public', 'ui_system_work_v1', ARRAY['jsonb'], 'redacted projection function exists');
@@ -143,12 +143,14 @@ SELECT is((SELECT count(*)::integer FROM public.system_work_action_log WHERE ide
   1, 'retry writes one audit entry');
 SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 0,
   'blocked retries leave no claimable job') FROM system_work_collision_ids;
-UPDATE public.label_jobs SET status = 'pending', max_attempts = 4
+UPDATE public.label_jobs SET id = gen_random_uuid(), status = 'pending', max_attempts = 4
 WHERE id = auth.uid() AND organization_id = (SELECT organization_a FROM system_work_collision_ids);
 SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 1,
-  'the renderer claims only the selected partition key') FROM system_work_collision_ids;
+  'the renderer can claim the rekeyed job') FROM system_work_collision_ids;
 SELECT is((SELECT status FROM public.label_jobs WHERE id = source_id AND organization_id = organization_b),
   'failed', 'the renderer leaves the colliding job alone') FROM system_work_collision_ids;
+SELECT is(api.ui_system_work_v1('{"status":"queued"}') #>> '{dlq,0,source_id}', auth.uid()::text, 'explicit queue view lists requests');
+SELECT is(api.ui_system_work_v1('{"queue_key":"requests"}')->'dlq', '[]'::jsonb, 'default failure view omits pending work');
 SELECT is(api.ui_system_work_v1('{"queue_key":"requests"}') #>> '{queues,0,waiting}', '1', 'retry is visible immediately');
 UPDATE public.users SET access_scope_type = 'platform' WHERE id = auth.uid();
 SET LOCAL ROLE authenticated;

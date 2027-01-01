@@ -41,7 +41,8 @@ describe('SystemWork tenant isolation', () => {
       'system_work_apply_source_action_v1',
       '\n  p_source_kind TEXT,\n  p_source_id UUID,\n  p_action TEXT,\n  p_reason TEXT',
     );
-    expect(wrapper).toMatch(/v_match_count > 1/);
+    expect(wrapper).toContain('SELECT organization_id INTO STRICT');
+    expect(wrapper).toContain('WHEN too_many_rows THEN');
     expect(wrapper).toMatch(/Canonical work item is ambiguous/);
   });
 });

@@ -31,8 +31,6 @@ CREATE TABLE IF NOT EXISTS public.system_work_noisy_neighbor_policy (
   CHECK ((scope_type = 'system' AND scope_id IS NULL) OR (scope_type = 'tenant' AND scope_id IS NOT NULL)),
   UNIQUE NULLS NOT DISTINCT (scope_type, scope_id, queue_key)
 );
-CREATE INDEX IF NOT EXISTS system_work_neighbor_policy_lookup_idx
-  ON public.system_work_noisy_neighbor_policy (scope_type, scope_id, queue_key, enabled);
 
 CREATE TABLE IF NOT EXISTS public.system_work_action_log (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -53,18 +51,11 @@ ALTER TABLE public.system_work_worker_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.system_work_noisy_neighbor_policy ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.system_work_action_log ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY system_work_queue_items_read ON public.system_work_queue_items FOR SELECT USING (
-  public.is_platform_user() OR organization_id = public.current_user_org_id()
-);
-CREATE POLICY system_work_worker_state_read ON public.system_work_worker_state FOR SELECT USING (
-  public.is_platform_user()
-);
-CREATE POLICY system_work_neighbor_policy_read ON public.system_work_noisy_neighbor_policy FOR SELECT USING (
-  scope_type = 'system' OR (scope_type = 'tenant' AND scope_id = public.current_user_org_id())
-);
-CREATE POLICY system_work_action_log_read ON public.system_work_action_log FOR SELECT USING (
-  public.is_platform_user() OR organization_id = public.current_user_org_id()
-);
+-- Clients only use the scoped RPCs. Direct privileges below are service-only.
+CREATE POLICY service_access ON public.system_work_queue_items FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY service_access ON public.system_work_worker_state FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY service_access ON public.system_work_noisy_neighbor_policy FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY service_access ON public.system_work_action_log FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- The log survives account erasure. Never retain operator text or caller-supplied keys here.
 COMMENT ON COLUMN public.system_work_action_log.actor_user_id IS
