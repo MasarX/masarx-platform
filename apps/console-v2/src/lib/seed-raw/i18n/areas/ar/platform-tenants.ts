@@ -13,6 +13,11 @@ const messages: CatalogShape<typeof English> = {
     empty: 'لا يوجد مستأجرون بعد',
     noMatch: 'لا يوجد مستأجرون في هذه المجموعة',
     noSessions: 'لا يوجد وصول للدعم بعد',
+    entitlementMode: {
+      hard_fail: 'الحدود مُطبّقة',
+      log_only: 'الحدود قيد المراقبة',
+      disabled: 'الحدود معطّلة',
+    },
     tabs: { tenants: 'المستأجرون', support: 'وصول الدعم' },
     kpi: {
       group: 'تصفية المستأجرين',

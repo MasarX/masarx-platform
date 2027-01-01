@@ -18,7 +18,8 @@ import type {
   TenantRow,
 } from '@/lib/data-source/tenants';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
-import { useCapability, useIdentity } from '@/lib/identity';
+import type { Locale } from '@/lib/i18n-catalog';
+import { useIdentity } from '@/lib/identity';
 import {
   usePlatformTenantDetail,
   usePlatformTenants,
@@ -117,11 +118,56 @@ function tenantColumns(t: Translate): DataTableColumn<TenantRow>[] {
           '—'
         ),
     },
+    {
+      key: 'plan_label',
+      label: t('saasBilling.plan'),
+      sortable: false,
+      filterable: false,
+      render: (_value, row) => <PlanSummary summary={row.plan_summary} />,
+    },
     { key: 'active_users', label: label('users'), type: 'number', align: 'right', sortable: true },
     { key: 'shipments_30d', label: label('shipments'), type: 'number', align: 'right', sortable: true },
     { key: 'last_activity_at', label: label('lastActivity'), format: 'datetime', sortable: true },
     { key: 'failed_work', label: label('failed'), type: 'number', align: 'right', sortable: true },
   ];
+}
+
+// Re-check the current identity even when a previous directory response is cached.
+function useTenantDirectoryAccess() {
+  const { isPlatformUser, supportSession, hasCapability } = useIdentity();
+  const canRead = hasCapability(CAP.ORGANIZATIONS_READ);
+  const allowed = canRead && isPlatformUser() && !supportSession;
+  return { canRead, allowed, canReadPlans: allowed && hasCapability(CAP.SAAS_PLANS_READ) };
+}
+
+function planLabels(summary: TenantRow['plan_summary'], locale: Locale, t: Translate): string[] {
+  if (summary === undefined) return [];
+  if (summary === null) return [t('saasBilling.noPlan')];
+  const unavailable = t('common.notAvailable');
+  return [
+    summary[`plan_name_${locale}`]?.trim() ||
+      summary.plan_name_en?.trim() ||
+      summary.plan_name_ar?.trim() ||
+      unavailable,
+    catalogLabel(t, 'saasBilling.status', summary.status) ?? unavailable,
+    catalogLabel(t, 'platformTenants.entitlementMode', summary.entitlement_mode) ?? unavailable,
+  ];
+}
+
+function PlanSummary({ summary }: { summary: TenantRow['plan_summary'] }) {
+  const { t, locale } = useI18n();
+  const [name, status, limits] = planLabels(summary, locale, t);
+  if (!name) return null;
+  return (
+    <span className="tenant-list__text">
+      <bdi>{name}</bdi>
+      {status && (
+        <span className="tenant-note">
+          {status} · {limits}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function sessionColumns(t: Translate, when: (value: string) => string): DataTableColumn<SupportSession>[] {
@@ -274,6 +320,7 @@ function TenantPanel({
   onAction: (action: PanelAction, detail: TenantDetail) => void;
 }) {
   const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { canReadPlans } = useTenantDirectoryAccess();
   const detail = usePlatformTenantDetail(id);
   if (detail.isLoading) return <StateView kind="loading" />;
   if (detail.isError || !detail.data) {
@@ -331,6 +378,14 @@ function TenantPanel({
             [panel('previous'), fmtNumber(tenant.shipments_prev_30d)],
             [column('lastActivity'), date(tenant.last_activity_at)],
             [column('billing'), billingLabel(tenant.billing_status, t)],
+            ...(canReadPlans && tenant.plan_summary !== undefined
+              ? [
+                  [t('saasBilling.plan'), <PlanSummary summary={tenant.plan_summary} />] as [
+                    string,
+                    ReactNode,
+                  ],
+                ]
+              : []),
             [panel('created'), date(tenant.created_at)],
           ]}
         />
@@ -408,23 +463,26 @@ function SupportTab() {
 }
 
 export function TenantsModule() {
-  const { t, fmtNumber } = useI18n();
-  const { isPlatformUser } = useIdentity();
-  const canRead = useCapability(CAP.ORGANIZATIONS_READ);
-  const allowed = canRead && isPlatformUser();
+  const { t, locale, fmtNumber } = useI18n();
+  const { allowed, canRead, canReadPlans } = useTenantDirectoryAccess();
   const [tab, setTab] = useState<Tab>('tenants');
   const [group, setGroup] = useState<Group>('total');
   const query = usePlatformTenants(allowed);
   const drawer = useDrawer();
   const modal = useModal();
-  const columns = useMemo(() => tenantColumns(t), [t]);
+  const showPlans = canReadPlans && !!query.data?.tenants.some((row) => row.plan_summary !== undefined);
+  const columns = useMemo(
+    () => tenantColumns(t).filter((column) => showPlans || column.key !== 'plan_label'),
+    [t, showPlans],
+  );
   const rows = useMemo(
     () =>
       (query.data?.tenants ?? []).map((row) => ({
         ...row,
+        plan_label: showPlans ? planLabels(row.plan_summary, locale, t).join(' · ') : '',
         failed_work: row.failed_webhooks_7d + row.failed_runs_7d,
       })),
-    [query.data],
+    [query.data, showPlans, locale, t],
   );
   const shown = useMemo(() => rows.filter(GROUPS[group].has), [rows, group]);
 
