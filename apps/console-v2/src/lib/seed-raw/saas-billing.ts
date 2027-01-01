@@ -4,6 +4,7 @@ import type {
   AdminPlan,
   BillingAdminOverview,
   BillingOverview,
+  UsageHistoryPage,
   PlanChangeQuote,
   PlanUsage,
   PlanVersion,
@@ -254,9 +255,36 @@ function quote(args: Record<string, unknown>): PlanChangeQuote {
   };
 }
 
+const exampleMetric = {
+  metric_key: 'shipments.created',
+  name_en: 'Shipments created',
+  name_ar: 'الشحنات المنشأة',
+  unit: 'count',
+};
+const usageHistory: UsageHistoryPage = {
+  rows: [{ ...exampleMetric, id: 'usage-demo-1', quantity: 1, occurred_at: at(-1) }],
+  has_more: false,
+  cursor: null,
+};
+
 export function seedBillingCall(rpc: string, args: Record<string, unknown>): unknown {
   if (rpc === 'saas_billing_overview_v1') return overview;
   if (rpc === 'saas_admin_overview_v1') return admin;
+  if (rpc === 'saas_usage_history_v1') return usageHistory;
+  if (rpc === 'saas_usage_projection_v1')
+    return {
+      period_start: at(-20),
+      period_end: at(10),
+      as_of: at(0),
+      rows: [{ ...exampleMetric, quantity: 1640, projected_quantity: 2460, events: 1640 }],
+    };
+  if (rpc === 'saas_billing_operations_dashboard_v1')
+    return {
+      next_renewal: subscription?.current_period_end ?? null,
+      metrics: { runs: 0, succeeded: 0, retry: 0, dead_letter: 0, p95_delay_seconds: null },
+      renewals: [],
+      dunning: [],
+    };
   if (rpc === 'saas_admin_organization_v1') {
     return args.p_organization_id === 'org-demo' ? { subscription, usage } : { subscription: null, usage };
   }

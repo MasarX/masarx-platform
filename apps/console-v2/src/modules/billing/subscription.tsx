@@ -11,7 +11,7 @@ import { pushToast } from '@/components/toastStore';
 import { useDrawer } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { fill } from '@/lib/i18n';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import * as billing from '@/lib/data-source/saas-billing';
 import type {
   BillingInterval,
@@ -20,6 +20,7 @@ import type {
   PlanVersion,
   SaasInvoice,
 } from '@/lib/data-source/saas-billing';
+import { BillingOperations, UsageHistory, UsageProjection } from './usage';
 import { ModuleTabPanel, ModuleTabs } from '../platform/module-tabs';
 import { ToolFacts } from '../platform/tool-tabs';
 import {
@@ -367,8 +368,10 @@ export function SubscriptionModule() {
   const canWrite = useCapability(CAP.SAAS_BILLING_WRITE);
   const drawer = useDrawer();
   const [tab, setTab] = useState<Tab>('overview');
+  const { user, currentTenantId } = useIdentity();
+  const scope = [user.id, currentTenantId()] as const;
   const query = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'own'],
+    queryKey: [...SAAS_BILLING_KEY, 'own', ...scope],
     queryFn: billing.saas_billing_overview_v1,
     enabled: canRead,
   });
@@ -518,6 +521,8 @@ export function SubscriptionModule() {
                 <h2>{t('usage')}</h2>
                 <UsageList usage={data.usage} />
               </section>
+              <UsageProjection scope={scope} />
+              <BillingOperations key={JSON.stringify(scope)} scope={scope} canWrite={canWrite} />
               <Plans
                 data={data}
                 onPick={(plan, interval) =>
@@ -569,12 +574,15 @@ export function SubscriptionModule() {
           ) : tab === 'payment' ? (
             <Payment data={data} />
           ) : (
-            <DataTable
-              columns={eventColumns}
-              rows={data.events}
-              viewKey="saas-billing.history"
-              emptyText={t('history.none')}
-            />
+            <div className="saas-stack">
+              <UsageHistory key={JSON.stringify(scope)} scope={scope} />
+              <DataTable
+                columns={eventColumns}
+                rows={data.events}
+                viewKey="saas-billing.history"
+                emptyText={t('history.none')}
+              />
+            </div>
           )}
         </ModuleTabPanel>
       </div>

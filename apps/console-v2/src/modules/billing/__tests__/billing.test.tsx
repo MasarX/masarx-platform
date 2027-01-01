@@ -57,6 +57,87 @@ describe('Plan and billing', () => {
     );
   });
 
+  it('distinguishes actual and projected quantities in the tenant cache', async () => {
+    vi.spyOn(billing, 'saas_usage_projection_v1').mockResolvedValue({
+      period_start: '2026-12-01T00:00:00Z',
+      period_end: '2027-01-01T00:00:00Z',
+      as_of: '2026-12-16T12:00:00Z',
+      rows: [
+        { metric_key: 'tasks.completed', unit: 'count', quantity: 12, projected_quantity: 24, events: 3 },
+      ],
+    });
+    const { queryClient } = renderWithProviders(<SubscriptionModule />, {
+      identity: { capabilities: OWN, user: { id: 'reader', organization_id: 'org-a' }, scope: {} },
+    });
+    const forecast = within(await screen.findByRole('region', { name: /Usage forecast/ }));
+    expect(await forecast.findByText('24')).toBeInTheDocument();
+    expect(forecast.getByText('12')).toBeInTheDocument();
+    expect(queryClient.getQueryData(['saas_billing', 'usage-projection', 'reader', 'org-a'])).toBeDefined();
+  });
+
+  it.each([
+    ['en', 'History', 'Older events', 'Newer events'],
+    ['ar', 'السجل', 'أحداث أقدم', 'أحداث أحدث'],
+  ] as const)(
+    'follows the exact cursor and returns to the first page in %s',
+    async (locale, tab, older, newer) => {
+      const user = userEvent.setup();
+      const cursor = { id: 'event-1', occurred_at: '2026-12-30T00:00:00Z' };
+      const first = { ...cursor, metric_key: 'tasks.completed', quantity: 2, unit: 'count' };
+      const history = vi.spyOn(billing, 'saas_usage_history_v1').mockImplementation(async (_, after) =>
+        after
+          ? {
+              rows: [{ ...first, id: 'event-2', metric_key: 'api.requests' }],
+              cursor: null,
+              has_more: false,
+            }
+          : { rows: [first], cursor, has_more: true },
+      );
+      renderWithProviders(<SubscriptionModule />, { locale, capabilities: OWN });
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      await screen.findByText('tasks.completed');
+      await user.click(screen.getByRole('button', { name: older }));
+      expect(await screen.findByText('api.requests')).toBeInTheDocument();
+      expect(history).toHaveBeenLastCalledWith(25, cursor);
+      expect(screen.getByRole('button', { name: older })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: newer }));
+      expect(await screen.findByText('tasks.completed')).toBeInTheDocument();
+      expect(history).toHaveBeenLastCalledWith(25, null);
+    },
+  );
+
+  it('shows run outcomes, queues the displayed attempt and hides backend errors', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(billing, 'saas_billing_operations_dashboard_v1').mockResolvedValue({
+      next_renewal: null,
+      renewals: [],
+      metrics: { runs: 4, succeeded: 3, retry: 1, dead_letter: 0, p95_delay_seconds: 30 },
+      dunning: [
+        {
+          invoice_id: 'invoice',
+          invoice_number: 'INV-5',
+          state: 'retrying',
+          attempt_no: 2,
+          next_attempt_at: '2026-12-21T00:00:00Z',
+          grace_until: null,
+          can_replay: true,
+        },
+      ],
+    });
+    const replay = vi
+      .spyOn(billing, 'saas_billing_dunning_replay_v1')
+      .mockRejectedValue(new Error('unsafe detail'));
+    const reader = renderWithProviders(<SubscriptionModule />, { capabilities: ['saas_billing.read'] });
+    expect(await screen.findByText('75%')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Queue retry/ })).not.toBeInTheDocument();
+    reader.unmount();
+    renderWithProviders(<SubscriptionModule />, { capabilities: OWN });
+    await user.click(await screen.findByRole('button', { name: 'Queue retry for INV-5' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not queue');
+    expect(replay).toHaveBeenCalledWith('invoice', 2);
+    expect(screen.queryByText('unsafe detail')).not.toBeInTheDocument();
+  });
+
   it('lets a reader look but not change anything', async () => {
     renderWithProviders(<SubscriptionModule />, { capabilities: ['saas_billing.read'] });
     await screen.findByRole('meter', { name: 'Shipments per month' });
