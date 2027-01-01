@@ -5,13 +5,28 @@ const ADMISSION_GAP_MS = 55_000;
 const INLINE_ADMISSION_GAP_MS = 2_000;
 const MAX_INLINE_BATCHES = 3;
 
-export function createOutboundWakeHandler({ supabaseUrl, anonKey, dbJwt, waitUntil, fetchImpl = fetch }) {
+export function createOutboundWakeHandler({ supabaseUrl, anonKey, dbJwt, waitUntil, sweepExports, fetchImpl = fetch }) {
   const baseUrl = supabaseUrl.replace(/\/+$/, "");
   const configured = baseUrl && anonKey && dbJwt.split(".").length === 3;
   let nextAdmissionAt = 0;
   let nextInlineAdmissionAt = 0;
   let inlineWakeScheduled = false;
   if (!configured) console.warn("[outbound-wake] missing server configuration");
+
+  async function wakeExports() {
+    try {
+      const response = await fetchImpl(`${baseUrl}/functions/v1/platform-export-worker`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${dbJwt}`, apikey: anonKey },
+        redirect: "error",
+        signal: AbortSignal.timeout(75_000),
+      });
+      await response.body?.cancel();
+      if (!response.ok) throw new Error();
+    } catch {
+      console.warn("[outbound-wake] platform export sweep failed");
+    }
+  }
 
   async function wake(inline = false) {
     let stage = "admission";
@@ -89,6 +104,8 @@ export function createOutboundWakeHandler({ supabaseUrl, anonKey, dbJwt, waitUnt
           // The database still decides admission across instances.
           nextAdmissionAt = now + ADMISSION_GAP_MS;
           waitUntil(wake());
+          // Exports have independent database admission, even with zero outbound calls.
+          if (sweepExports) waitUntil(wakeExports());
         }
       }
     }

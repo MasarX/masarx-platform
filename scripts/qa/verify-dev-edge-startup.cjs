@@ -9,6 +9,7 @@ const { functions } = require('../../config/edge/functions.json');
 const expectedStatus = {
   'api-caller': [405],
   'outbound-wake': [202],
+  'platform-export-worker': [405],
   'webhook-receiver': [403],
   'label-renderer': [204],
   'label-designer-assets': [204],

@@ -131,6 +131,14 @@ WHERE status IN ('pending_edge', 'failed') AND COALESCE(scheduled_at, now()) <= 
 
 **Recover the backlog.** Due calls resume on the next relay run. Calls that used every retry stay failed. Review them in Console V2 under Integrations, Health, and resend with **Send again**. First check that the partner did not already process the call.
 
+## Platform exports
+
+The scheduled `outbound-wake` invokes `platform-export-worker` with the internal API caller JWT. The worker ships disabled in `cron_config`. Keep it disabled until the combined erasure, legal hold and Storage tests pass. Dispatch requires both `worker_registry.is_active` and `cron_config.enabled` for `platform_export_worker`, the erasure and hold checks, upload reservation and active Storage guards. A disabled or incomplete installation leaves `last_run_at` unchanged. Check the Edge status and bucket privacy before investigating a stalled queue. Keep credentials, job reasons and rows out of logs.
+
+Each sweep fails claims older than five minutes and prioritizes cleanup. For eligible failed, cancelled and expired jobs, Storage rechecks scope, object identity and holds on each single-object DELETE. Verify `storage_deleted_at` and object absence. Preserve held files, ambiguous reservations and files without a provable job scope for authorized reconciliation. A cleanup sweep never publishes work.
+
+Otherwise one queued request can produce a private JSON artifact with a `pages` array of selected tenants, datasets, redacted rows and cursors. Artifacts expire after one hour. Requests exceeding 8 MiB, 1,000 pages or 55 seconds fail without publishing partial results. Request a smaller selection if needed.
+
 ## Label renderer
 
 **Triage**

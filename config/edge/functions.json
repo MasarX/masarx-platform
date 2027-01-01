@@ -12,6 +12,17 @@
       "enabled": true
     },
     {
+      "name": "platform-export-worker",
+      "auth_mode": "supabase_jwt",
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/platform-export-worker", "methods": ["POST"], "version": "v1",
+        "auth": "supabase_jwt", "published": false, "deprecated": false, "sunset": null,
+        "description": "Process queued platform exports and eligible cleanup for the scheduled Edge relay."
+      }
+    },
+    {
       "name": "webhook-receiver",
       "auth_mode": "public_no_jwt",
       "enabled": true
@@ -151,6 +162,7 @@
   "dev_smoke": {
     "api-caller": {"method": "POST", "status": 403, "field": "error.code", "value": "authorization_failed"},
     "outbound-wake": {"excluded": "This relay dispatches work on POST. Other methods only return an empty acknowledgement."},
+    "platform-export-worker": {"method": "POST", "status": 403, "field": "error.code", "value": "authorization_failed"},
     "webhook-receiver": {"method": "POST", "status": 401, "field": "error.code", "value": "http_401"},
     "label-renderer": {"method": "POST", "status": 401, "field": "error.code", "value": "authorization_failed"},
     "label-designer-assets": {"method": "POST", "status": 403, "field": "error.code", "value": "auth_required"},
