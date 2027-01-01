@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(104);
+SELECT plan(108);
 
 SELECT has_table('public', 'client_delivery_replay_jobs', 'replay jobs table exists');
 SELECT has_table('public', 'client_delivery_replay_job_items', 'replay item table exists');
@@ -178,8 +178,8 @@ INSERT INTO public.senders(id,client_id,name,status) VALUES
   (pg_temp.i(38),pg_temp.i(2),'Alternate sender','active');
 INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
 VALUES (pg_temp.i(31),'provider_response','inspector_'||pg_temp.i(31),'{"success_path":"$.ok","field_mappings":{}}',1);
-INSERT INTO public.webhook_sources(id,organization_id,source_identifier,name,provider_type,mapping_config_id,auth_token_hash,sender_id)
-VALUES (pg_temp.i(32),pg_temp.i(1),'inspector-'||pg_temp.i(32),'Inspector shop','shopify',pg_temp.i(31),md5(random()::text),pg_temp.i(30));
+INSERT INTO public.webhook_sources(id,organization_id,source_identifier,name,provider_type,mapping_config_id,auth_token,sender_id,rate_limit_per_hour)
+VALUES (pg_temp.i(32),pg_temp.i(1),'inspector-'||pg_temp.i(32),'Inspector shop','shopify',pg_temp.i(31),pg_temp.i(70)::text,pg_temp.i(30),10);
 INSERT INTO public.webhook_inbox(id,webhook_source_id,provider_type,event_type,raw_payload,processing_status,correlation_id,organization_id,error_message)
 SELECT pg_temp.i(n),pg_temp.i(32),'shopify',event,'{"secret":"sensitive","message":["https://hooks.example.test/hidden-path"]}',
   'failed',gen_random_uuid(),pg_temp.i(1),reason
@@ -346,5 +346,27 @@ SELECT is((SELECT outcome_code FROM public.client_delivery_replay_job_items WHER
   'unavailable','scheduled replay cannot borrow service rights after requester revocation');
 SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(53)),
   'permanently_failed','revoked requester causes no delivery');
+
+-- The rate counter runs between token resolution and persistence, even on the first intake.
+SELECT public.upsert_webhook_ingest_policy('source',pg_temp.i(32),jsonb_build_object('version',1,
+  'workflow',jsonb_build_object('intent','custom.event','template_id',pg_temp.i(40))));
+CREATE FUNCTION pg_temp.intake() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.workflow_intake_webhook_core_v1(pg_temp.i(70)::text,'{}',NULL,
+    jsonb_build_object('event',jsonb_build_object('id',pg_temp.i(71),'type','custom.event')))
+$$;
+CREATE FUNCTION pg_temp.move_source() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.webhook_sources SET sender_id=pg_temp.i(36) WHERE id=NEW.source_id;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER move_source AFTER INSERT OR UPDATE ON public.api_gateway_rate_limits
+  FOR EACH ROW WHEN (NEW.source_id=pg_temp.i(32)) EXECUTE FUNCTION pg_temp.move_source();
+SELECT throws_ok($$SELECT pg_temp.intake()$$,'40001','Webhook binding changed during intake','source reassignment aborts intake');
+SELECT is_empty($$SELECT id FROM public.webhook_inbox WHERE external_id=pg_temp.i(71)::text$$,'no misattributed receipt survives');
+DROP TRIGGER move_source ON public.api_gateway_rate_limits;
+SELECT is(pg_temp.intake()->>'ack_outcome','ack_sent','a stable source accepts the same event');
+SELECT is((SELECT wi.received_client_id FROM public.webhook_inbox wi JOIN public.workflow_runs r ON r.id=wi.workflow_run_id
+  WHERE wi.external_id=pg_temp.i(71)::text AND r.context->>'client_id'=wi.received_client_id::text),
+  pg_temp.i(2),'receipt and workflow agree on the original client');
 SELECT * FROM finish();
 ROLLBACK;

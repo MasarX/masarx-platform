@@ -1,7 +1,4 @@
--- Track 3 PR 3G — client delivery inspector + bounded bulk replay jobs.
--- DEV-06 / DEV-09 part 2, Refs #3002.
--- Raw outbound and inbox tables remain closed. These RPCs are the only client-facing boundary.
-
+-- Client delivery inspector and bounded replay (DEV-06 / DEV-09, #3002).
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtext('20261230110003_track_3_pr_3g_client_delivery_inspector_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -161,6 +158,28 @@ CREATE TRIGGER webhook_inbox_bind_owner BEFORE INSERT OR UPDATE OF
   webhook_source_id, received_organization_id, received_client_id, received_sender_id ON public.webhook_inbox
   FOR EACH ROW EXECUTE FUNCTION public.webhook_inbox_bind_owner_v1();
 
+-- Intake resolves the source before admission. Recheck and hold that exact binding
+-- through the inbox insert, including sources that legitimately have no sender.
+DO $patch$
+DECLARE
+  src text := pg_get_functiondef('public.workflow_intake_webhook_core_v1(text,jsonb,text,jsonb)'::regprocedure);
+  anchor text := '      PERFORM insert_webhook_inbox_record(';
+BEGIN
+  IF length(src) - length(replace(src, anchor, '')) <> length(anchor) THEN
+    RAISE EXCEPTION 'Unexpected webhook intake insert site';
+  END IF;
+  EXECUTE replace(src, anchor, $guard$      PERFORM 1 FROM public.webhook_sources ws
+       WHERE ws.id = v_source.id AND ws.organization_id = v_source.organization_id
+         AND ws.sender_id IS NOT DISTINCT FROM v_source.sender_id
+       FOR SHARE;
+      IF NOT FOUND OR (v_source.sender_id IS NOT NULL AND NOT EXISTS (
+        SELECT FROM public.senders s WHERE s.id = v_source.sender_id AND s.client_id = v_source.client_id FOR SHARE
+      )) THEN
+        RAISE EXCEPTION 'Webhook binding changed during intake' USING ERRCODE = '40001';
+      END IF;
+$guard$ || anchor);
+END $patch$;
+
 -- The worker locks this same inner join, so reassignment cannot race replay.
 CREATE VIEW public.client_delivery_inbound_v1 WITH (security_invoker = true) AS
 SELECT wi.id, wi.organization_id, wi.received_client_id AS client_id, wi.headers, wi.raw_payload,
@@ -173,9 +192,7 @@ SELECT wi.id, wi.organization_id, wi.received_client_id AS client_id, wi.headers
  WHERE wi.organization_id = wi.received_organization_id;
 REVOKE ALL ON public.client_delivery_inbound_v1 FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE OR REPLACE VIEW public.v_client_delivery_detail_v1
-WITH (security_invoker = true)
-AS
+CREATE OR REPLACE VIEW public.v_client_delivery_detail_v1 WITH (security_invoker = true) AS
 WITH outbound AS (
   SELECT oc.id AS delivery_id, 'outbound'::text AS direction, o.organization_id, o.client_id,
     oc.method AS request_method,
@@ -229,8 +246,7 @@ COMMENT ON VIEW public.v_client_delivery_detail_v1 IS
 
 CREATE OR REPLACE FUNCTION public.ui_get_client_delivery_detail_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+SET search_path TO 'public', 'extensions', 'pg_temp' AS $function$
 DECLARE
   v_id uuid := NULLIF(p_args->>'delivery_id','')::uuid;
   v_direction text := lower(COALESCE(NULLIF(p_args->>'direction',''), 'outbound'));
@@ -258,8 +274,7 @@ GRANT EXECUTE ON FUNCTION public.ui_get_client_delivery_detail_v1(jsonb) TO auth
 
 CREATE OR REPLACE FUNCTION public.client_delivery_replay_enqueue_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+SET search_path TO 'public', 'extensions', 'pg_temp' AS $function$
 DECLARE
   v_org uuid := public.current_user_org_id();
   v_user uuid := auth.uid();
@@ -326,11 +341,8 @@ GRANT EXECUTE ON FUNCTION public.client_delivery_replay_enqueue_v1(jsonb) TO aut
 
 -- Both single retries and scheduled batches use this RPC. Preserve its grants and lock order.
 CREATE OR REPLACE FUNCTION public.ui_retry_webhook_delivery_v1(p_args jsonb)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO 'public', 'extensions', 'pg_temp' AS $function$
 DECLARE
   v_id uuid := NULLIF(p_args->>'delivery_id', '')::uuid;
   v_scope text := public.current_user_scope_type();
@@ -345,7 +357,6 @@ BEGIN
     RAISE EXCEPTION 'Capability denied: webhooks.write' USING ERRCODE = '42501';
   END IF;
 
-  -- Every delivery of this event is locked, in one order, so two presses on different rows cannot both send it.
   PERFORM 1 FROM public.outbound_calls oc
   WHERE oc.id IN (SELECT d.id FROM public.outbound_call_deliveries_v1(v_id) d(id)) ORDER BY oc.id FOR UPDATE;
   SELECT oc.* INTO v_call FROM public.outbound_calls oc
@@ -370,18 +381,15 @@ BEGIN
   IF v_count >= 3 THEN
     RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'retry_limit_reached'));
   END IF;
-  -- The address of a finished call can be erased. Without it there is nowhere to send the event.
   IF v_call.execution_url_vault_id IS NULL AND v_call.url ~* 'redacted' THEN
     RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'delivery_details_erased'));
   END IF;
 
-  -- The client may have asked for it from the Portal, which makes a new call.
   IF public.outbound_call_delivered_elsewhere_v1(v_id) THEN
     RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'delivery_sent_again'));
   END IF;
 
-  -- A status update follows the client's settings of today. A call that a workflow built from an operation template has
-  -- no client setting behind it and keeps what it was queued with.
+  -- Operation templates retain their destination. Status updates follow the current policy.
   v_is_update := v_call.target_type = 'client' AND NULLIF(v_call.context->>'operation_template_id', '') IS NULL;
   IF v_is_update THEN
     v_policy := public.client_update_current_policy_v1(v_call, v_owner.organization_id);
@@ -471,7 +479,6 @@ DECLARE
   v_result jsonb;
   v_allowed boolean;
 BEGIN
-  -- Only service_role and the scheduler owner have EXECUTE.
   IF p_max_items IS NULL OR p_max_items NOT BETWEEN 1 AND 25 THEN
     RAISE EXCEPTION 'max_items 1..25 required' USING ERRCODE = '22023';
   END IF;
@@ -563,8 +570,7 @@ $tick$);
 
 CREATE OR REPLACE FUNCTION public.ui_get_client_delivery_replay_job_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+SET search_path TO 'public', 'extensions', 'pg_temp' AS $function$
 DECLARE v_job_id uuid := NULLIF(p_args->>'job_id','')::uuid; v_job jsonb;
 BEGIN
   IF auth.uid() IS NULL OR public.user_has_capability_v1('webhooks.read') IS NOT TRUE THEN RAISE EXCEPTION 'Capability denied: webhooks.read' USING ERRCODE='42501'; END IF;
@@ -590,12 +596,8 @@ GRANT EXECUTE ON FUNCTION api.ui_get_client_delivery_detail_v1(jsonb), api.clien
 INSERT INTO public.audit_redaction_rules AS target (table_schema, table_name, mode, columns, redaction_token)
 VALUES ('public', 'client_delivery_replay_jobs', 'denylist', ARRAY['idempotency_key']::text[], '[REDACTED]')
 ON CONFLICT (table_schema, table_name) DO UPDATE
-SET mode = 'denylist',
-    columns = ARRAY(
-      SELECT DISTINCT column_name
-      FROM unnest(COALESCE(target.columns, '{}'::text[]) || ARRAY['idempotency_key']::text[]) AS columns_to_keep(column_name)
-    ),
-    redaction_token = '[REDACTED]';
+SET mode = EXCLUDED.mode, redaction_token = EXCLUDED.redaction_token,
+    columns = ARRAY(SELECT DISTINCT unnest(target.columns || EXCLUDED.columns));
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'client_delivery_replay_jobs', TRUE, FALSE, TRUE, 'Bounded client-scoped delivery replay job ledger.'),
