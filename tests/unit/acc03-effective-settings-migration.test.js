@@ -46,3 +46,15 @@ test('ACC-03 allocates versions from the table and shares the effective boundary
   expect(migration).toContain('RETURNING history.effective_until INTO v_effective_from');
   expect(migration).toContain('COALESCE(v_effective_from, clock_timestamp())');
 });
+
+test('ACC-03 binds every version to its locked node owner, including the platform', () => {
+  const validator = migration.match(
+    /FUNCTION public\.effective_settings_validate_v1\(\)[^]*?\$function\$;/,
+  )?.[0];
+  expect(validator).toMatch(/WHERE id = NEW\.hierarchy_node_id AND is_active\s+FOR SHARE/);
+  expect(validator).toContain('NEW.settings_owner_key := v_node.settings_owner_key');
+  expect(migration).toContain("COALESCE(organization_id::text, 'platform')");
+  expect(migration).toMatch(
+    /FOREIGN KEY \(hierarchy_node_id, settings_owner_key\)\s+REFERENCES public\.hierarchy_nodes\(id, settings_owner_key\) ON UPDATE NO ACTION/,
+  );
+});
