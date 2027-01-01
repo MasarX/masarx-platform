@@ -112,6 +112,10 @@ export interface CurrentUserContext {
 export interface ListResult<T = Record<string, unknown>> {
   rows: T[];
   total: number;
+  page?: number;
+  page_size?: number;
+  has_more?: boolean;
+  next_cursor?: string | null;
 }
 
 // SCHEMA-DRIFT NOTE (Wave 11 / W11-5 — see __audit__/SCHEMA-DRIFT/INSIGHTS.md §6):

@@ -29,7 +29,7 @@
 //   • No tenant- or scope-specific branches inside this file; all gating runs
 //     through `useCapability(capability)`.
 import { useState, type ReactNode } from 'react';
-import { useRevokeSession, useUserSessions } from '@/lib/queries';
+import { useRevokeAllSessions, useRevokeSession, useUserSessions } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { lookupRow } from '@/lib/api';
 import { Button } from './Button';
@@ -116,7 +116,12 @@ function formatRevocation(row: UserSessionRow, t: Translate, fmtDateTime: (iso: 
   return line;
 }
 
-export function SessionsList({
+export function SessionsList(props: SessionsListProps) {
+  // A new target must never inherit another account's cursor or pending confirmation.
+  return <SessionRoster key={props.userId ?? 'all'} {...props} />;
+}
+
+function SessionRoster({
   userId,
   readCapability = 'users.read',
   writeCapability = 'users.manage',
@@ -131,17 +136,23 @@ export function SessionsList({
   const ownUserId = useIdentity().user?.id;
   const canRevoke = (row: UserSessionRow) => canManage || row.user_id === ownUserId;
 
-  // Fetch the full list and filter client-side when `userId` is set. The
-  // resource registry already gates the read on `users.read`, so when
-  // canRead=false we don't even mount the query — fail-closed, matches the
-  // backend posture for `revoke_session_v1`.
   const canQuery = canRead && (Boolean(userId) || canManage);
-  const list = useUserSessions(userId ?? null, 50, canQuery);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const list = useUserSessions(userId ?? null, 50, canQuery, cursors.at(-1));
+  const nextCursor = list.data?.next_cursor;
 
   const revoke = useRevokeSession();
+  const revokeAll = useRevokeAllSessions();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [revokeFormId, setRevokeFormId] = useState<string | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
+  const [revokeAllFormOpen, setRevokeAllFormOpen] = useState(false);
+  const changePage = (page: string[]) => {
+    setRevokeFormId(null);
+    setRevokeAllFormOpen(false);
+    setRevokeReason('');
+    setCursors(page);
+  };
   const revokeReasonValid = revokeReason.trim().length > 0;
 
   const classes = ['sessions-list', className].filter(Boolean).join(' ');
@@ -211,9 +222,54 @@ export function SessionsList({
     }
   };
 
+  const handleRevokeAll = async () => {
+    if (!userId || !canManage) return;
+    const trimmedReason = revokeReason.trim();
+    if (!trimmedReason) {
+      pushToast(t('shell.sessions.reasonRequiredToast'), 'warn');
+      return;
+    }
+    try {
+      await revokeAll.mutateAsync({ target_user_id: userId, reason: trimmedReason });
+      pushToast(t('shell.sessions.revokeAllDone'), 'good');
+      changePage([]);
+    } catch (e) {
+      pushToast(fill(t('shell.sessions.revokeAllFailed'), { reason: (e as Error)?.message ?? t('shell.unknown') }), 'danger');
+    }
+  };
+
   return (
     <section className={classes} data-testid="sessions-list">
       {hideTitle ? null : <div className="section-eyebrow">{title}</div>}
+
+      {userId && canManage ? (
+        <div style={{ display: 'grid', gap: 8, marginBottom: 10, justifyItems: 'start' }}>
+          <Button
+            label={t('shell.sessions.revokeAll')}
+            kind="danger"
+            size="sm"
+            onClick={() => { setRevokeFormId(null); setRevokeAllFormOpen(true); setRevokeReason(''); }}
+            disabled={revoke.isPending || revokeAll.isPending}
+            ariaLabel={t('shell.sessions.revokeAllLabel')}
+          />
+          {revokeAllFormOpen ? (
+            <div data-testid="sessions-list-revoke-all-form" style={{ display: 'grid', gap: 8, maxWidth: 420 }}>
+              <label className="field__label" htmlFor="sessions-revoke-all-reason">{t('shell.revokeReason')}</label>
+              <input
+                id="sessions-revoke-all-reason"
+                value={revokeReason}
+                onChange={(event) => setRevokeReason(event.target.value)}
+                placeholder={t('shell.sessions.reasonPlaceholder')}
+              />
+              {!revokeReasonValid ? <div className="state__hint" data-testid="sessions-list-revoke-all-reason-required">{t('shell.sessions.reasonRequired')}</div> : null}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button label={t('common.cancel')} kind="ghost" size="sm" onClick={() => { setRevokeAllFormOpen(false); setRevokeReason(''); }} />
+                <Button label={revokeAll.isPending ? t('shell.revoking') : t('shell.sessions.revokeAllConfirm')} kind="danger" size="sm" disabled={revokeAll.isPending || !revokeReasonValid} onClick={handleRevokeAll} />
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {rows.length === 0 ? (
         <StateView kind="empty" />
@@ -355,11 +411,12 @@ export function SessionsList({
                       kind="danger"
                       size="sm"
                       onClick={() => {
+                        setRevokeAllFormOpen(false);
                         setRevokeFormId(row.id);
                         setRevokeReason('');
                       }}
                       ariaLabel={fill(t('shell.sessions.revokeLabel'), { id: row.id })}
-                      disabled={isPending || revoke.isPending}
+                      disabled={isPending || revoke.isPending || revokeAll.isPending}
                     />
                   ) : canRevoke(row) ? (
                     <Button
@@ -377,6 +434,16 @@ export function SessionsList({
           })}
         </ul>
       )}
+      {cursors.length || nextCursor ? (
+        <div className="row">
+          <Button label={t('shell.sessions.previous')} size="sm" kind="ghost"
+            disabled={!cursors.length || revoke.isPending || revokeAll.isPending}
+            onClick={() => changePage(cursors.slice(0, -1))} />
+          <Button label={t('shell.sessions.next')} size="sm" kind="ghost"
+            disabled={!nextCursor || revoke.isPending || revokeAll.isPending}
+            onClick={() => { if (nextCursor) changePage([...cursors, nextCursor]); }} />
+        </div>
+      ) : null}
     </section>
   );
 }

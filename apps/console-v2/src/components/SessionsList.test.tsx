@@ -64,6 +64,23 @@ afterEach(() => {
 });
 
 describe('components/SessionsList — render contract', () => {
+  it('follows the server cursor and returns to the first page', async () => {
+    const user = userEvent.setup();
+    const list = mockSessionList().mockImplementation(async (_, __, cursor) => ({
+      rows: [DEFAULT_SESSION_ROWS[cursor ? 1 : 0]],
+      total: 2,
+      has_more: !cursor,
+      next_cursor: cursor ? null : 'page-2',
+    }));
+    renderWithProviders(<SessionsList />, { capabilities: ['users.read', 'users.manage'] });
+    await user.click(await screen.findByRole('button', { name: 'Next sessions' }));
+    expect(await screen.findByTestId(`sessions-list-item-${DEFAULT_SESSION_ROWS[1].id}`)).toBeVisible();
+    expect(list).toHaveBeenCalledWith(null, 50, 'page-2');
+    expect(screen.getByRole('button', { name: 'Next sessions' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Previous sessions' }));
+    expect(await screen.findByTestId(`sessions-list-item-${DEFAULT_SESSION_ROWS[0].id}`)).toBeVisible();
+  });
+
   it('mounts and renders rows for the supplied userId (own-sessions tab)', async () => {
     mockSessionList();
     renderWithProviders(<SessionsList userId={TEST_USER_ID} />, {
@@ -168,6 +185,32 @@ describe('components/SessionsList — revoke flow', () => {
       sessions_ended: 1,
       correlation_id: 'corr_test',
     });
+  });
+
+  it('shows the admin revoke-all control and calls the explicit API with an audit reason', async () => {
+    const user = userEvent.setup();
+    mockSessionList([
+      { ...DEFAULT_SESSION_ROWS[0], user_id: OTHER_USER_ID },
+    ]);
+    const revokeAllSpy = vi.spyOn(apiMod, 'revoke_all_sessions_v1').mockResolvedValue({
+      ok: true,
+      target_user_id: OTHER_USER_ID,
+      status: 'completed',
+      revocation_audit_id: 'rva_revoke_all',
+      correlation_id: 'corr_revoke_all',
+      sessions_ended: 2,
+    });
+    renderWithProviders(<SessionsList userId={OTHER_USER_ID} />, {
+      capabilities: ['users.read', 'users.manage'],
+    });
+    await screen.findByTestId(`sessions-list-item-${DEFAULT_SESSION_ROWS[0].id}`);
+    await user.click(screen.getByRole('button', { name: 'Revoke all sessions for this user' }));
+    await user.type(screen.getByLabelText(/Revocation reason/i), 'Security rotation');
+    await user.click(screen.getByRole('button', { name: 'Confirm revoke all' }));
+    await waitFor(() => expect(revokeAllSpy).toHaveBeenCalledWith({
+      target_user_id: OTHER_USER_ID,
+      reason: 'Security rotation',
+    }));
   });
 
   afterEach(() => {

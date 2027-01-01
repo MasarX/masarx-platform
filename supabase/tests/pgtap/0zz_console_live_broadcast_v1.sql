@@ -1,7 +1,12 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(24);
+SELECT plan(25);
+
+CREATE FUNCTION pg_temp.live_claims(p_user uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT jsonb_build_object('sub', p_user, 'role', 'authenticated', 'session_id', gen_random_uuid(),
+    'exp', floor(extract(epoch FROM now())) + 3600)::text;
+$$;
 
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'realtime.messages'::regclass),
   'Realtime uses row-level security');
@@ -74,7 +79,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config('request.jwt.claim.sub', v_actor::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_actor, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_actor), true);
   SET LOCAL ROLE authenticated;
   PERFORM set_config('realtime.topic', v_routes, true);
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_routes), 1,
@@ -89,9 +94,16 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_other_routes), 0,
     'first tenant receives nothing from the second tenant');
   RESET ROLE;
+  INSERT INTO request_guard.revoked_sessions (session_id, expires_at)
+    VALUES (current_setting('request.jwt.claims')::jsonb->>'session_id', now() + interval '1 day');
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('realtime.topic', v_routes, true);
+  RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_routes), 0,
+    'the same operator token loses channel access after session revocation');
+  RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', v_other_actor::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_other_actor, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_other_actor), true);
   SET LOCAL ROLE authenticated;
   PERFORM set_config('realtime.topic', v_shipments, true);
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_shipments), 0,
@@ -102,21 +114,21 @@ BEGIN
   RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', v_narrow_actor::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_narrow_actor, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_narrow_actor), true);
   SET LOCAL ROLE authenticated;
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_routes), 0,
     'a client-scoped member cannot subscribe to a tenant topic');
   RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', v_unprivileged::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_unprivileged, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_unprivileged), true);
   SET LOCAL ROLE authenticated;
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_routes), 0,
     'a driver without an RBAC role assignment cannot subscribe to tenant-wide routes');
   RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', v_row_reader::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_row_reader, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_row_reader), true);
   SET LOCAL ROLE authenticated;
   PERFORM set_config('realtime.topic', v_routes, true);
   RETURN NEXT ok(public.user_has_capability_v1('routes.read'),
@@ -163,7 +175,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config('request.jwt.claim.sub', v_other_actor::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_other_actor, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_other_actor), true);
   SET LOCAL ROLE authenticated;
   PERFORM set_config('realtime.topic', v_routes, true);
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_routes), 0,
@@ -174,7 +186,7 @@ BEGIN
   RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', v_row_reader::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_row_reader, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_row_reader), true);
   SET LOCAL ROLE authenticated;
   PERFORM set_config('realtime.topic', v_routes, true);
   RETURN NEXT is((SELECT count(*)::int FROM realtime.messages WHERE topic = v_routes), 0,
@@ -182,7 +194,7 @@ BEGIN
   RESET ROLE;
 
   PERFORM set_config('request.jwt.claim.sub', v_actor::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_actor, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', pg_temp.live_claims(v_actor), true);
   SET LOCAL ROLE authenticated;
   PERFORM set_config('realtime.topic', v_routes, true);
   RETURN NEXT throws_ok(v_publish_routes, '42501',

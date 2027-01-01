@@ -6004,6 +6004,8 @@ export interface ListResult<T = ResourceRow> {
   total: number;
   page?: number;
   page_size?: number;
+  has_more?: boolean;
+  next_cursor?: string | null;
 }
 
 export interface NotificationRow {
@@ -6168,6 +6170,10 @@ export function normalizeLiveListResult<T = ResourceRow>(
     total: typeof rec.total === 'number' ? rec.total : rowsSource.length,
     page: typeof rec.page === 'number' ? rec.page : Math.floor(offset / Math.max(limit, 1)),
     page_size: typeof rec.page_size === 'number' ? rec.page_size : limit,
+    ...(typeof rec.has_more === 'boolean' ? { has_more: rec.has_more } : {}),
+    ...(typeof rec.next_cursor === 'string' || rec.next_cursor === null
+      ? { next_cursor: rec.next_cursor as string | null }
+      : {}),
   };
 }
 
@@ -9917,6 +9923,11 @@ export interface DataSourceRevokeSessionArgs extends Record<string, unknown> {
 }
 
 export const revoke_session_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.revoke_session_v1);
+export interface DataSourceRevokeAllSessionsArgs extends Record<string, unknown> {
+  target_user_id: string;
+  reason: string;
+}
+export const revoke_all_sessions_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.revoke_all_sessions_v1);
 
 export interface UserSessionRow extends Record<string, unknown> {
   id: string;
@@ -9943,9 +9954,10 @@ export interface UserSessionRow extends Record<string, unknown> {
 export async function ui_list_user_sessions_v1(
   targetUserId?: string | null,
   limit = 50,
+  cursor?: string | null,
 ): Promise<ListResult<UserSessionRow>> {
   const { ui_list_user_sessions_v1 } = await loadPlatformAdapter();
-  return ui_list_user_sessions_v1(targetUserId, limit);
+  return ui_list_user_sessions_v1(targetUserId, limit, cursor);
 }
 
 // ----------- Identity / user lifecycle (W37) -----------
@@ -10857,6 +10869,7 @@ export const api = {
   ui_execute_user_device_revoke_v1,
   // Identity / sessions (Phase E2)
   revoke_session_v1,
+  revoke_all_sessions_v1,
   tenant_signup_console_request_v1,
   ui_read_organization_profile_v1, ui_get_organization_logo_url_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,

@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230101934_acc07_session_cursor_revoke_parity_v1.sql",
+    "sha256": "9d732e00fe4ba5f0e4819555ece9fbee4fbeb45f74dae835c626855f72800e01",
+    "issue": 3005,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T08:33:20Z",
+    "reason": "Drops and recreates only the migration-owned Storage and Realtime parity policies. No tables, columns, rows, ownership, or managed-schema grants are removed."
   }
 ]
