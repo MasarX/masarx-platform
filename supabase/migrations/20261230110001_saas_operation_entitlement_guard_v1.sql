@@ -61,6 +61,7 @@ VALUES
   ('scan_events.ingested', 'scan_events.ingested', 'write'),
   ('location_pings.ingested', 'location_pings.ingested', 'write'),
   ('routes.optimized', 'routes.optimized', 'write'),
+  ('artifacts.stored', NULL, 'write'),
   ('pod.artifacts.stored', 'pod.artifacts.stored', 'write'),
   ('api.requests', 'api.requests', 'write'),
   ('shipments.created', 'shipments.created', 'write'),
@@ -341,6 +342,8 @@ DECLARE
   v_time TIMESTAMPTZ;
   v_actor UUID;
   v_key TEXT;
+  v_subject UUID := NEW.id;
+  v_type TEXT := TG_TABLE_NAME;
 BEGIN
   IF v_operation = 'routes.optimized' THEN
     IF NEW.status IS DISTINCT FROM 'solved' OR (TG_OP = 'UPDATE' AND OLD.status = 'solved') THEN
@@ -354,6 +357,17 @@ BEGIN
     END IF;
     v_time := COALESCE(NEW.completed_at, now());
     v_actor := NEW.assigned_to;
+  ELSIF v_operation = 'pod.artifacts.stored' THEN
+    -- A task and its shipment action can share one proof. The FK only
+    -- checks the artifact UUID, so verify ownership before claiming it.
+    PERFORM 1 FROM public.artifacts
+      WHERE id = NEW.artifact_id AND organization_id = NEW.organization_id FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'billing_meter_invalid_scope' USING ERRCODE = '23514';
+    END IF;
+    v_subject := NEW.artifact_id;
+    v_type := 'artifacts';
+    v_time := CASE WHEN TG_OP = 'INSERT' THEN NEW.created_at ELSE now() END;
   ELSE
     v_time := COALESCE(NEW.created_at, now());
   END IF;
@@ -361,7 +375,7 @@ BEGIN
   IF TG_WHEN = 'BEFORE' THEN
     PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, v_operation, 1, v_time);
   ELSE
-    v_key := format('billing:%s:%s', v_operation, NEW.id);
+    v_key := format('billing:%s:%s', v_operation, v_subject);
     IF v_operation IN ('scan_events.ingested', 'location_pings.ingested') THEN
       -- Dedupe already scopes by organization. Complete the source PK with
       -- the UTC microseconds of capture, independent of session time zone.
@@ -369,7 +383,7 @@ BEGIN
     END IF;
     PERFORM public.record_usage_event_v1(jsonb_build_object(
       'organization_id', NEW.organization_id, 'metric_key', v_operation, 'quantity', 1, 'unit', 'count',
-      'subject_type', TG_TABLE_NAME, 'subject_id', NEW.id, 'actor_user_id', v_actor,
+      'subject_type', v_type, 'subject_id', v_subject, 'actor_user_id', v_actor,
       'idempotency_key', v_key, 'occurred_at', v_time,
       'metadata', jsonb_build_object('source_table', TG_TABLE_NAME, 'source_trigger', TG_NAME)
     ));
@@ -396,9 +410,14 @@ CREATE TRIGGER saas_meter_location_pings_ingested_v1
 
 CREATE TRIGGER saas_guard_artifact_stored_v1
   BEFORE INSERT ON public.artifacts FOR EACH ROW
-  EXECUTE FUNCTION public.saas_meter_operation_row_v1('pod.artifacts.stored');
+  EXECUTE FUNCTION public.saas_guard_operation_row_v1('artifacts.stored');
+CREATE TRIGGER saas_guard_pod_link_v1
+  BEFORE INSERT OR UPDATE OF relation_type, organization_id, artifact_id ON public.artifact_links
+  FOR EACH ROW WHEN (NEW.relation_type = 'pod')
+  EXECUTE FUNCTION public.saas_guard_operation_row_v1('pod.artifacts.stored');
 CREATE TRIGGER saas_meter_artifact_stored_v1
-  AFTER INSERT ON public.artifacts FOR EACH ROW
+  AFTER INSERT OR UPDATE OF relation_type, organization_id, artifact_id ON public.artifact_links
+  FOR EACH ROW WHEN (NEW.relation_type = 'pod')
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('pod.artifacts.stored');
 
 CREATE TRIGGER saas_guard_api_request_v1

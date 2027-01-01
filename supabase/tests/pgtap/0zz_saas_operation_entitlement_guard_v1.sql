@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL TIME ZONE 'UTC';
-SELECT plan(73);
+SELECT plan(82);
 
 DO $fixture$
 DECLARE
@@ -345,18 +345,59 @@ SELECT is((SELECT occurred_at FROM public.usage_events
   WHERE subject_id = '00000000-0000-4000-8000-00000000b131' AND metric_key = 'tasks.completed'),
   (SELECT solved FROM route_periods), 'the task ledger uses the completion instant exactly once');
 
--- An ignored candidate must not create a charge before conflict resolution.
-INSERT INTO public.artifacts(organization_id, storage_bucket, storage_key)
-SELECT org, 'billing-test', 'proof-a' FROM route_periods;
-INSERT INTO public.artifacts(organization_id, storage_bucket, storage_key)
-SELECT org, 'billing-test', 'proof-a' FROM route_periods WHERE TRUE ON CONFLICT DO NOTHING;
-SELECT is((SELECT count(*) FROM public.usage_events CROSS JOIN route_periods
-  WHERE organization_id = org AND metric_key = 'pod.artifacts.stored'), 1::bigint,
-  'a skipped artifact insert has no second ledger event');
-SELECT is((SELECT idempotency_key FROM public.usage_events CROSS JOIN route_periods
-  WHERE organization_id = org AND metric_key = 'pod.artifacts.stored'),
-  (SELECT 'billing:pod.artifacts.stored:' || id FROM public.artifacts CROSS JOIN route_periods
-   WHERE organization_id = org AND storage_key = 'proof-a'), 'UUID-only billing keys stay unchanged');
+-- A contactless signature can first link to a task and later to its shipment action.
+CREATE TEMP TABLE proof AS
+SELECT org, gen_random_uuid() AS asset, gen_random_uuid() AS attachment, gen_random_uuid() AS action,
+       '00000000-0000-4000-8000-00000000b102'::uuid AS peer, gen_random_uuid() AS peer_asset,
+       '00000000-0000-4000-8000-00000000b131'::uuid AS task, '00000000-0000-4000-8000-00000000b106'::uuid AS shipment
+FROM route_periods;
+SELECT * FROM public.upsert_settings_value_v1(
+  'saas_entitlements_policy', 'tenant', '00000000-0000-4000-8000-00000000b101',
+  '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[{"metric_key":"pod.artifacts.stored","period":"day","max":1}]}',
+  'pgtap:saas-operation-entitlement-guard', 1, 'one proof per day');
+INSERT INTO public.artifacts(id, organization_id, storage_bucket, storage_key, created_at)
+SELECT asset, org, 'fieldops-evidence', 'proof-a', now() - interval '1 day' FROM proof;
+SELECT is((SELECT count(*) FROM public.usage_events CROSS JOIN proof
+  WHERE organization_id = org AND metric_key = 'pod.artifacts.stored'), 0::bigint, 'registration alone is not proof');
+INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type)
+SELECT org, asset, 'task', task, 'pod' FROM proof;
+SELECT is((SELECT subject_id FROM public.usage_events CROSS JOIN proof WHERE organization_id = org
+  AND metric_key = 'pod.artifacts.stored' AND subject_type = 'artifacts' AND occurred_at = now()),
+  (SELECT asset FROM proof), 'first POD link bills the existing artifact at link time');
+SELECT lives_ok($$INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type)
+  SELECT org, asset, 'shipment_action', action, 'pod' FROM proof UNION ALL
+  SELECT org, asset, 'task', task, 'pod' FROM proof WHERE TRUE ON CONFLICT DO NOTHING$$,
+  'another POD link and a conflict retry succeed at the cap');
+SELECT lives_ok($$INSERT INTO public.artifacts(id, organization_id, storage_bucket, storage_key, source_system)
+  SELECT gen_random_uuid(), org, 'support-case-files', 'case-file', 'support-case-files' FROM proof UNION ALL
+  SELECT attachment, org, 'shipment-files', 'attachment', 'shipment_update_attachment' FROM proof$$,
+  'support files and shipment attachments remain writable at the POD cap');
+INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type)
+SELECT org, attachment, 'shipment', shipment, 'evidence' FROM proof;
+SELECT throws_ok($$INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type)
+  SELECT org, attachment, 'shipment_action', action, 'pod' FROM proof$$,
+  'P0001', 'billing_entitlement_denied', 'a new proof cannot exceed quota');
+SELECT throws_ok($$UPDATE public.artifact_links SET relation_type = 'pod' FROM proof WHERE artifact_id = attachment$$,
+  'P0001', 'billing_entitlement_denied', 'changing a relationship to POD also enforces quota');
+SELECT throws_ok($$INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type)
+  SELECT peer, asset, 'task', task, 'pod' FROM proof$$,
+  '23514', 'billing_meter_invalid_scope', 'another tenant cannot claim the same artifact');
+SELECT ok((SELECT count(*) = 1 AND sum(quantity) = 1 AND bool_and(idempotency_key = 'billing:pod.artifacts.stored:' || asset)
+  FROM public.usage_events CROSS JOIN proof WHERE metric_key = 'pod.artifacts.stored' AND organization_id = org)
+  AND (SELECT quantity = 1 FROM public.saas_usage_counters CROSS JOIN proof WHERE organization_id = org
+       AND metric_key = 'pod.artifacts.stored' AND period = 'day' AND period_start = current_date)
+  AND (SELECT count(*) = 2 FROM public.artifact_links CROSS JOIN proof WHERE artifact_id = asset AND relation_type = 'pod')
+  AND (SELECT count(*) = 1 AND bool_and(relation_type = 'evidence') FROM public.artifact_links CROSS JOIN proof WHERE artifact_id = attachment)
+  AND NOT EXISTS (SELECT FROM public.usage_event_dedupe CROSS JOIN proof WHERE idempotency_key = 'billing:pod.artifacts.stored:' || attachment),
+  'only one artifact is charged and denied writes leave the original evidence link and no claim');
+INSERT INTO public.artifacts(id, organization_id, storage_bucket, storage_key)
+SELECT peer_asset, peer, 'fieldops-evidence', 'proof-a' FROM proof;
+INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type, created_at)
+SELECT peer, peer_asset, 'shipment_action', gen_random_uuid(), 'evidence', now() - interval '1 day' FROM proof;
+UPDATE public.artifact_links SET relation_type = 'pod' FROM proof WHERE artifact_id = peer_asset;
+SELECT is((SELECT subject_id FROM public.usage_events CROSS JOIN proof WHERE organization_id = peer
+  AND metric_key = 'pod.artifacts.stored' AND occurred_at = now()), (SELECT peer_asset FROM proof),
+  'promoting older evidence bills the other tenant at promotion time despite the shared storage key');
 
 -- Reuse one id across both sources and tenants. Keep capture and billing
 -- on different UTC days within the current month's source partitions.
@@ -429,6 +470,12 @@ VALUES ('00000000-0000-4000-8000-00000000b140', '00000000-0000-4000-8000-0000000
         'billing-guard-b@example.test', 'Billing Guard B', 'ops_admin', 'active', 'tenant');
 UPDATE public.saas_subscriptions SET status = 'suspended'
 WHERE organization_id = '00000000-0000-4000-8000-00000000b101';
+SELECT throws_ok($$INSERT INTO public.artifacts(organization_id, storage_bucket, storage_key)
+  SELECT org, 'support-case-files', 'suspended' FROM proof$$,
+  'P0001', 'billing_entitlement_denied', 'generic artifact writes still require good standing');
+SELECT throws_ok($$INSERT INTO public.artifact_links(organization_id, artifact_id, resource_type, resource_id, relation_type)
+  SELECT org, asset, 'task', task, 'pod' FROM proof WHERE TRUE ON CONFLICT DO NOTHING$$,
+  'P0001', 'billing_entitlement_denied', 'POD retries cannot bypass suspension');
 SELECT throws_ok($$INSERT INTO public.scan_events(id, organization_id, scan_type, barcode, captured_at, created_at)
   SELECT id, org, 'pickup', 'BILL-SCAN', captured, billed FROM captures WHERE n = 1 ON CONFLICT DO NOTHING$$,
   'P0001', 'billing_entitlement_denied', 'suspended scan ingestion fails before conflict handling');
