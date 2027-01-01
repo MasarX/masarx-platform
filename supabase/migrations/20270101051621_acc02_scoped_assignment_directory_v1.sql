@@ -244,15 +244,22 @@ BEGIN
                OR (dl.resource_type = 'user' AND dl.resource_id = p_target_user_id
                  AND dl.decision_point = 'revoke_user_role_v1' AND dl.decision_outcome = 'noop'
                  AND dl.decision_category = 'users.revoke_role' AND dl.performed_by_system = dl.decision_point
-                 AND dl.correlation_id IS NOT NULL
-                 AND dl.decision_inputs @> jsonb_build_object('target_user_id', p_target_user_id, 'idempotent_no_op', true)
-                 AND jsonb_typeof(dl.decision_inputs->'role_key') = 'string'
-                 AND btrim(dl.decision_inputs->>'role_key') <> ''
-                 AND dl.decision_inputs - ARRAY['target_user_id','scope_node_id','idempotent_no_op',
-                   'role_key','role_id','reason','noop_reason'] = '{}'::jsonb
-                 AND ((r.id::text = dl.decision_inputs->>'role_id' AND NOT dl.decision_inputs ? 'noop_reason')
-                   OR (r.id IS NULL AND NOT dl.decision_inputs ? 'role_id'
-                     AND dl.decision_inputs->>'noop_reason' = 'role_key_not_found')))
+                 AND dl.correlation_id IS NOT NULL AND dl.decision_reason IS NULL AND dl.settings_resolution_id IS NULL
+                 -- Compare the complete writer payload. Only a trimmed, nonempty
+                 -- string can round-trip as a key or an optional reason.
+                 AND dl.decision_inputs->>'role_key' <> ''
+                 AND dl.decision_inputs = jsonb_build_object(
+                   'target_user_id', p_target_user_id, 'scope_node_id', n.id, 'idempotent_no_op', true,
+                   'role_key', btrim(dl.decision_inputs->>'role_key')
+                 ) || jsonb_strip_nulls(jsonb_build_object('reason', NULLIF(btrim(dl.decision_inputs->>'reason'), '')))
+                   || CASE
+                     WHEN r.id IS NOT NULL AND dl.decision_inputs ? 'role_id'
+                       THEN jsonb_build_object('role_id', r.id)
+                     -- A later insert can share the receipt's transaction timestamp.
+                     -- Only a role already present before it contradicts a missing key.
+                     WHEN r.id IS NULL OR r.created_at >= dl.timestamp
+                       THEN jsonb_build_object('noop_reason', 'role_key_not_found')
+                   END)
              )
          )
        )

@@ -41,7 +41,7 @@ DECLARE
   prior_start timestamptz := now() - interval '1 day';
   deadline timestamptz := now() + interval '1 hour';
   policy jsonb; policy_version integer;
-  page jsonb; item jsonb; expected jsonb; expected_local jsonb; receipt jsonb;
+  page jsonb; item jsonb; expected jsonb; expected_local jsonb; receipt jsonb; history jsonb;
 BEGIN
   INSERT INTO public.organizations(id, name, slug)
     VALUES (home, 'Directory', 'read-' || home), (away, 'Other', 'read-' || away);
@@ -81,8 +81,9 @@ BEGIN
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', home, policy, policy_version,
     'Rollback-only independent directory capability fixtures');
 
-  INSERT INTO public.rbac_roles(organization_id, key, name, is_active)
-    SELECT home, k, k, k <> 'inactive'
+  -- Dispatch already existed at the time of the bogus missing-key receipt.
+  INSERT INTO public.rbac_roles(organization_id, key, name, is_active, created_at)
+    SELECT home, k, k, k <> 'inactive', prior_start - interval '1 day'
       FROM unnest(ARRAY['base','dispatch','sibling','future','expired','inactive']) k;
   INSERT INTO public.rbac_roles(organization_id, key, name) VALUES (away, 'dispatch', 'Other dispatch');
   INSERT INTO public.rbac_roles(id, organization_id, key, name) VALUES (extra_role, home, 'extra', 'Extra');
@@ -127,6 +128,10 @@ BEGIN
         (jsonb_build_object('target_user_id',legacy)),
         (jsonb_build_object('role_id',other.id)),
         (jsonb_build_object('role_key','base')),
+        (jsonb_build_object('reason',jsonb_build_object('nested',true))),
+        (jsonb_build_object('reason',NULL)),
+        (jsonb_build_object('reason',' padded ')),
+        (jsonb_build_object('scope_node_id',replace(branch::text,'-',''))),
         (jsonb_build_object('idempotent_no_op',false)),
         (jsonb_build_object('assignment_id',scoped_grant)),
         (jsonb_build_object('effective_from',now())),
@@ -137,8 +142,13 @@ BEGIN
     decision_point, decision_outcome, decision_inputs, performed_by_system, timestamp, correlation_id)
     SELECT gen_random_uuid(), home, 'users.revoke_role', 'user', target, 'revoke_user_role_v1', 'noop',
       jsonb_build_object('target_user_id',target,'scope_node_id',node,'role_key',role_name,
-        'noop_reason','role_key_not_found','idempotent_no_op',true), 'revoke_user_role_v1', prior_start, gen_random_uuid()
-      FROM (VALUES (sibling,'missing'),(branch,'dispatch'),(branch,'')) bad(node,role_name);
+        'noop_reason','role_key_not_found','idempotent_no_op',true) || patch,
+      'revoke_user_role_v1', prior_start, gen_random_uuid()
+      FROM (VALUES (sibling,'missing','{}'::jsonb), (branch,'dispatch','{}'::jsonb),
+                   (branch,'','{}'::jsonb), (branch,' missing ','{}'::jsonb),
+                   (branch,'missing','{"reason":{"nested":true}}'::jsonb),
+                   (branch,'missing','{"reason":false}'::jsonb),
+                   (branch,'missing','{"role_id":null}'::jsonb)) bad(node,role_name,patch);
 
   expected_local := jsonb_build_object('id',local_grant,'role_key','base','scope_node_id',NULL);
   expected := jsonb_build_array(expected_local,
@@ -235,7 +245,7 @@ BEGIN
       'id',receipt->'settings_resolution_id','correlation_id',receipt->'correlation_id',
       'resource_type','user','resource_id',target,'decision_outcome','noop',
       'decision_inputs',jsonb_build_object('scope_node_id',branch,'role_id',receipt->'role_id',
-        'role_key','dispatch','idempotent_no_op',true))),
+        'role_key','dispatch','reason','Already absent','idempotent_no_op',true))),
     'a second scoped revoke without an assignment ID has its own visible user decision');
   receipt := api.revoke_user_role_v1(jsonb_build_object('organization_id',home,'target_user_id',target,
     'role_key','missing','scope_node_id',branch,'reason','Unknown key'), branch);
@@ -244,6 +254,41 @@ BEGIN
     'id',receipt->'settings_resolution_id','resource_id',target,'decision_inputs',jsonb_build_object(
       'role_key','missing','scope_node_id',branch,'noop_reason','role_key_not_found'))),
     'an unknown-key decision stays bound to the visible branch');
+  RESET ROLE;
+  -- Model a previous transaction with the same writer payload. The later
+  -- role postdates this receipt and ties the live one (now() is stable).
+  INSERT INTO public.decision_log(id, organization_id, decision_category, resource_type, resource_id,
+    decision_point, decision_outcome, decision_inputs, performed_by_system, timestamp, correlation_id)
+    SELECT gen_random_uuid(), home, decision_category, resource_type, target,
+      decision_point, decision_outcome, decision_inputs, performed_by_system, prior_start, gen_random_uuid()
+      FROM public.decision_log
+     WHERE organization_id = home AND id = (receipt->>'settings_resolution_id')::uuid;
+  SET LOCAL ROLE authenticated;
+  history := api.ui_list_user_security_actions_v1(target, 5)->'rows';
+  RETURN NEXT is(jsonb_array_length(history), 5, 'both missing-key decisions are visible before creation');
+  RESET ROLE;
+  INSERT INTO public.rbac_roles(organization_id, key, name) VALUES (home, 'missing', 'Created later');
+  SET LOCAL ROLE authenticated;
+  page := api.ui_list_user_security_actions_v1(target, 5);
+  RETURN NEXT ok(page->>'total' = '5' AND jsonb_array_length(page->'rows') = 5
+    AND page->'rows' @> history AND history @> (page->'rows'),
+    'creating the key preserves all no-ops and excludes sibling and malformed receipts from rows and totals');
+  RETURN NEXT ok(EXISTS (
+    SELECT FROM jsonb_array_elements(page->'rows') entry
+     WHERE entry->'id' = receipt->'settings_resolution_id' AND entry->'correlation_id' = receipt->'correlation_id'
+       AND entry->'decision_inputs' = jsonb_build_object('target_user_id',target,'scope_node_id',branch,
+         'role_key','missing','reason','Unknown key','noop_reason','role_key_not_found','idempotent_no_op',true)
+  ), 'the original missing-key receipt is unchanged and has no retroactive role ID');
+  receipt := api.revoke_user_role_v1(jsonb_build_object('target_user_id',target,
+    'role_key','missing','scope_node_id',branch), branch);
+  page := api.ui_list_user_security_actions_v1(target, 6);
+  RETURN NEXT ok(page->>'total' = '6' AND page->'rows' @> history AND receipt->>'role_id' IS NOT NULL
+    AND EXISTS (
+      SELECT FROM jsonb_array_elements(page->'rows') entry
+       WHERE entry->'id' = receipt->'settings_resolution_id'
+         AND entry->'decision_inputs' = jsonb_build_object('target_user_id',target,'scope_node_id',branch,
+           'role_key','missing','role_id',receipt->'role_id','idempotent_no_op',true)
+    ), 'a later revoke of the now-known role has a separate exact ID and no missing-key reason');
   PERFORM pg_temp.act_as(auditor);
   item := api.ui_get_resource_v1('rbac_user_role_assignments', scoped_grant);
   RETURN NEXT ok(item @> jsonb_build_object('id',scoped_grant,'scope_node_id',branch,'revoked_at',now(),
