@@ -71,28 +71,19 @@ describe('SupportBanner', () => {
     expect(normalizeUiMePayload(payload).supportSession).toBeNull();
   });
 
+  const tenant = { user: { access_scope_type: 'tenant', organization_id: 'org_1' }, scope: {} } as const;
+
   it.each([
     ['en', 'MasarX support (Support operator)', 'End support access'],
     ['ar', 'دعم مَسار إكس (Support operator)', 'إنهاء وصول الدعم'],
   ] as const)('names the operator and revokes access in %s', async (locale, message, button) => {
     vi.spyOn(tenants, 'ui_tenant_support_alert_v1')
       .mockResolvedValue({ active: false })
-      .mockResolvedValueOnce({
-        active: true,
-        staff_name: 'Support operator',
-      });
+      .mockResolvedValueOnce({ active: true, staff_name: 'Support operator' });
     const revoke = vi
       .spyOn(tenants, 'support_access_revoke_v1')
       .mockResolvedValue({ ok: true, sessions_ended: 1 });
-    const refreshSession = vi.fn(async () => {});
-    renderWithProviders(<SupportBanner />, {
-      locale,
-      identity: {
-        user: { access_scope_type: 'tenant', organization_id: 'org_1' },
-        scope: {},
-        refreshSession,
-      },
-    });
+    renderWithProviders(<SupportBanner />, { locale, identity: tenant });
     const alert = await screen.findByTestId('support-access-tenant-alert');
     expect(alert).toHaveTextContent(message);
     expect(alert.querySelector('bdi')).toHaveTextContent('Support operator');
@@ -104,10 +95,7 @@ describe('SupportBanner', () => {
 
   it('renders the tenant alert in Arabic with RTL direction', async () => {
     vi.spyOn(tenants, 'ui_tenant_support_alert_v1').mockResolvedValue({ active: true });
-    renderWithProviders(<SupportBanner />, {
-      locale: 'ar',
-      identity: { user: { access_scope_type: 'tenant', organization_id: 'org_1' } },
-    });
+    renderWithProviders(<SupportBanner />, { locale: 'ar', identity: tenant });
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('دعم مَسار إكس');
     expect(alert).toHaveTextContent('فريق الدعم');
