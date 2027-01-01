@@ -231,6 +231,7 @@ export const navigation = {
         // actions on the page (New flag / Toggle / Set rollout / Engage kill
         // switch / Bulk toggle) are gated by `feature_flags.write`.
         { key: 'platform-feature-flags', label: 'Feature flags', icon: 'flag', route: '/platform/feature-flags', capability: 'feature_flags.read' },
+        { key: 'platform-component-health', label: 'Component health', icon: 'gauge', route: '/platform/component-health', capability: 'observability.read' },
         { key: 'platform-releases', label: 'Releases', icon: 'history', route: '/platform/releases' },
         // CLAIM-PLATFORM-USERS (Phase D4) — operator-visible users admin
         // surface. Mirrors public.users with the canonical user_type,

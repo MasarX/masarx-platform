@@ -6027,6 +6027,63 @@ export interface NotificationList {
   unread_count: number;
 }
 
+export type ComponentHealthStatus = 'unknown' | 'operational' | 'degraded' | 'down';
+export interface ComponentHealthRow {
+  id: string;
+  organization_id: string | null;
+  component_key: string;
+  name_en: string;
+  name_ar: string;
+  description_en: string;
+  description_ar: string;
+  is_public: boolean;
+  sort_order: number;
+  status?: ComponentHealthStatus;
+}
+export interface ComponentHealthIncidentRow { id: string; component_id: string; title_en: string; title_ar: string; status: string; started_at: string; }
+export interface ComponentHealthMaintenanceRow { id: string; component_id: string; title_en: string; title_ar: string; status: string; starts_at: string; ends_at: string; }
+export interface ComponentHealthRegistryList {
+  components: ComponentHealthRow[];
+  incidents?: ComponentHealthIncidentRow[];
+  maintenance?: ComponentHealthMaintenanceRow[];
+}
+export interface ComponentHealthMutation { ok: boolean; id: string; status?: ComponentHealthStatus; }
+
+export async function component_health_registry_list_v1(): Promise<ComponentHealthRegistryList> {
+  const live = await liveRpc<ComponentHealthRegistryList>('component_health_registry_list_v1');
+  if (live) return live.data ?? { components: [] };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC component_health_registry_list_v1');
+  return { components: (((seed as Record<string, unknown>).component_health_registry ?? []) as ComponentHealthRow[]) };
+}
+
+export async function component_health_registry_upsert_v1(args: Record<string, unknown>): Promise<ComponentHealthMutation> {
+  const live = await liveRpc<ComponentHealthMutation>('component_health_registry_upsert_v1', { p_args: args });
+  if (live) return live.data ?? { ok: false, id: '' };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC component_health_registry_upsert_v1');
+  return { ok: true, id: String(args.id ?? `component_${Date.now()}`) };
+}
+
+export async function component_health_observation_append_v1(args: Record<string, unknown>): Promise<ComponentHealthMutation> {
+  const live = await liveRpc<ComponentHealthMutation>('component_health_observation_append_v1', { p_args: args });
+  if (live) return live.data ?? { ok: false, id: '' };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC component_health_observation_append_v1');
+  return { ok: true, id: `observation_${Date.now()}`, status: args.status as ComponentHealthStatus };
+}
+
+export async function component_health_incident_upsert_v1(args: Record<string, unknown>): Promise<ComponentHealthMutation> {
+  const live = await liveRpc<ComponentHealthMutation>('component_health_incident_upsert_v1', { p_args: args });
+  if (live) return live.data ?? { ok: false, id: '' };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC component_health_incident_upsert_v1');
+  return { ok: true, id: String(args.id ?? `incident_${Date.now()}`) };
+}
+
+export async function component_health_maintenance_upsert_v1(args: Record<string, unknown>): Promise<ComponentHealthMutation> {
+  const live = await liveRpc<ComponentHealthMutation>('component_health_maintenance_upsert_v1', { p_args: args });
+  if (live) return live.data ?? { ok: false, id: '' };
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC component_health_maintenance_upsert_v1');
+  return { ok: true, id: String(args.id ?? `maintenance_${Date.now()}`) };
+}
+
 const seedNotificationReads = new Set<string>();
 let seedNotificationReadAllAt: string | null = null;
 

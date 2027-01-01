@@ -1,0 +1,28 @@
+const messages = {
+  componentHealth: {
+    eyebrow: 'Platform operations',
+    title: 'Component health',
+    subtitle: 'Publish safe service status and planned maintenance.',
+    refresh: 'Refresh',
+    save: 'Save',
+    status: 'Status',
+    component: 'Component',
+    noComponents: 'No health components are configured.',
+    accessDenied: 'You need observability access to view component health.',
+    writeDenied: 'System write access is required to publish an observation.',
+    saveSuccess: 'Health observation published.',
+    saveError: 'Unable to publish health observation.',
+    statuses: { unknown: 'Unknown', operational: 'Operational', degraded: 'Degraded', down: 'Down' },
+    publicLabel: 'Public',
+    privateLabel: 'Internal',
+    publish: 'Publish status',
+    description: 'Status summary',
+    incident: 'Incident',
+    maintenance: 'Maintenance',
+    addIncident: 'Add incident',
+    addMaintenance: 'Schedule maintenance',
+    titleLabel: 'Title',
+    titleArabicLabel: 'Arabic title',
+  },
+} as const;
+export default messages;

@@ -32,6 +32,11 @@ export type NotificationList = import('./data-source').NotificationList;
 export const list_notifications_v1 = (limit = 50): Promise<NotificationList> => ds.list_notifications_v1(limit);
 export const mark_notification_read_v1 = (notificationId: string) => ds.mark_notification_read_v1(notificationId);
 export const mark_all_notifications_read_v1 = () => ds.mark_all_notifications_read_v1();
+export const component_health_registry_list_v1 = () => ds.component_health_registry_list_v1();
+export const component_health_registry_upsert_v1 = (args: Record<string, unknown>) => ds.component_health_registry_upsert_v1(args);
+export const component_health_observation_append_v1 = (args: Record<string, unknown>) => ds.component_health_observation_append_v1(args);
+export const component_health_incident_upsert_v1 = (args: Record<string, unknown>) => ds.component_health_incident_upsert_v1(args);
+export const component_health_maintenance_upsert_v1 = (args: Record<string, unknown>) => ds.component_health_maintenance_upsert_v1(args);
 export const ui_list_resource_complete = <T = Record<string, unknown>>(
   key: string,
   opts?: ListOpts,

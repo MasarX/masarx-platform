@@ -1262,7 +1262,13 @@ WHERE member.function_oid IS NULL
 ORDER BY entry.signature, caller.role_name;
 
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
-  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres');
+  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only the caller session organization''s customer-facing lookup metadata; it accepts no organization ID', 'postgres'),
+  ('api.public_status_page_v1()', '{anon,authenticated}', 'public-safe global component status, incidents, and maintenance only; no tenant rows or internal metadata', 'postgres'),
+  ('api.component_health_registry_list_v1()', '{authenticated}', 'observability.read and caller organization scope are enforced inside the function', 'postgres'),
+  ('api.component_health_registry_upsert_v1(jsonb)', '{authenticated}', 'system.write and caller organization scope are enforced inside the function', 'postgres'),
+  ('api.component_health_observation_append_v1(jsonb)', '{authenticated}', 'system.write and component scope are enforced; observations are append-only', 'postgres'),
+  ('api.component_health_incident_upsert_v1(jsonb)', '{authenticated}', 'system.write and component scope are enforced inside the function', 'postgres'),
+  ('api.component_health_maintenance_upsert_v1(jsonb)', '{authenticated}', 'system.write and component scope are enforced inside the function', 'postgres');
 
 SELECT is_empty(
   'SELECT * FROM pg_temp.definer_execute_unlisted',
