@@ -23,6 +23,16 @@ Although full HTTP callouts are mocked in local development, we validate the con
 
 New leased label renderer jobs return a negative, JavaScript-safe integer request ID. The job UUID is the lease identifier. The receipt ID remains stable through claim and completion. Positive receipt IDs issued before the cutover use the same readback while existing work drains. The label print handler and workflow output readback accept both ranges.
 
+## Catalog subscriptions and sample sends
+
+An active schema can be used for samples. For a live subscription, check `public.webhook_live_schema_supported_v1(event_key, version)`. It requires an active contract visible to the caller and an enabled shipment status emitter for `shipment.status_changed` v1. Publishing another catalog version alone never adds live support. The subscription writer repeats the check at save time.
+
+For samples, pass `"test_only": true` to `public.upsert_webhook_subscription_v1` with the destination, event key and schema version. The enabled binding accepts test sends and stays out of live routing even when a serializer ships. Use a separate destination to test another version of a live event. Setting `"enabled": false` stops an existing binding without changing its filter or version, including after the schema is retired. Supply the expected version to reject stale stops.
+
+Bindings created before live delivery was available stay sample-only. Updates preserve omitted fields. To promote a sample, specify `"test_only": false`, `"enabled": true` and the intended `schema_version`. To change the version or filter, include its current value as `expected_schema_version` or `expected_filter`. A stale value rejects the entire update.
+
+[Subscription contract](../../../supabase/migrations/20261230131513_webhook_live_schema_support_v1.sql) · [Rollout and sample tests](../../../supabase/tests/pgtap/0zz_webhook_live_schema_support_v1.sql)
+
 ## Rendered provider examples
 
 Each example shows one request at dispatch and the part of the provider response MasarX uses. The JSON envelope groups the HTTP method, URL, headers, and body for readability. A null body means there is no HTTP body. Hosts, contacts, IDs, and credential placeholders are synthetic. Tenant-configured operations can supply their own URL, headers, and body. Workflows can read the job result and apply the relevant response mapping.
