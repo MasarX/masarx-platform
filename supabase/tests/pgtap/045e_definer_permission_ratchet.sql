@@ -135,7 +135,7 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Clears push_token only on the caller''s own device row (matched on auth.uid()) or an exact (device_id, push_token) pair held by a shared device.'),
   ('public.rbac_assignment_visible_v1(uuid,uuid)',
    'RLS checks only the current tenant caller against active membership and the requested scope.'),
-  ('public.rbac_branch_visible_v1(uuid)',
+  ('public.rbac_branch_visible_v1(uuid,boolean)',
    'RLS checks only whether the requesting user is in scope for the branch.'),
   ('public.user_has_scoped_permission_v1(text,uuid,uuid)',
    'Resolves a permission only after requiring active membership, same-tenant scope reachability, and an effective scoped RBAC assignment.'),

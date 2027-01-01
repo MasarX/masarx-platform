@@ -8,7 +8,7 @@ const file = '20261230102546_acc02_scoped_rbac_v1.sql';
 const migration = fs.readFileSync(path.join(migrations, file), 'utf8');
 const sql = migration.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ');
 
-test('scoped RBAC follows hierarchy and any JIT predicate replacement, with matching locks and approval', () => {
+test('scope validation precedes lifting the JIT constraint, with matching locks and approval', () => {
   const names = fs.readdirSync(migrations);
   expect(names.filter(name => name.startsWith(file.slice(0, 14)))).toEqual([file]);
   const hierarchy = names.find(name => name.endsWith('_saas_hierarchy_primitives_v1.sql'));
@@ -16,6 +16,12 @@ test('scoped RBAC follows hierarchy and any JIT predicate replacement, with matc
   for (const name of names.filter(name => name.endsWith('_acc04_jit_access_windows_v1.sql'))) {
     expect(name < file).toBe(true);
   }
+  const enable = 'ALTER TABLE public.rbac_user_role_assignments DROP CONSTRAINT rbac_user_role_assignments_unscoped_ck;';
+  expect(sql).toContain(enable);
+  const before = sql.split(enable)[0];
+  expect(before).toContain('FOREIGN KEY (scope_node_id, organization_id) REFERENCES public.hierarchy_nodes(id, organization_id)');
+  expect(before).toContain('CREATE TRIGGER trg_rbac_user_role_assignments_scope_validate_v1');
+  expect(before).not.toContain('COMMIT;');
   for (const action of ['lock', 'unlock']) {
     expect(sql).toContain(`pg_advisory_${action}(hashtext('${file.slice(0, -4)}'))`);
   }
@@ -27,19 +33,21 @@ test('scoped RBAC follows hierarchy and any JIT predicate replacement, with matc
 
 test('tenant callers consume only unscoped assignments inside the effective time window', () => {
   const projection = sql.match(/CREATE OR REPLACE VIEW public\.rbac_effective_assignments_v1 [^;]+;/)?.[0];
-  const legacy = sql.match(/CREATE OR REPLACE FUNCTION public\.user_has_permission_v1\( p_permission_key TEXT, p_organization_id UUID DEFAULT NULL \).*?\$function\$;/)?.[0];
-  for (const column of ['effective_from', 'effective_to']) {
-    expect(sql).toContain(`ADD COLUMN IF NOT EXISTS ${column} TIMESTAMPTZ`);
-  }
   expect(projection).toContain('security_invoker = true');
   expect(projection).toContain('ura.scope_node_id IS NULL AND ura.revoked_at IS NULL');
-  expect(projection).toContain('COALESCE(ura.effective_from, ura.assigned_at) <= now()');
+  expect(projection).toContain('ura.effective_from <= now()');
   expect(projection).toContain('ura.effective_to IS NULL OR ura.effective_to > now()');
-  expect(legacy).toContain('FROM public.rbac_effective_assignments_v1 ura');
-  expect(legacy).toContain('v_org IS DISTINCT FROM public.current_user_org_id()');
-  expect(legacy).toContain("public.capability_level_in_reach_v1(v_perm, 'tenant')");
-  expect(legacy).toContain('r.organization_id = v_org AND r.is_active');
-  expect(legacy).toContain('ura.user_id = v_user');
+  expect(projection).toContain('public.organization_access_open_v1(ura.organization_id)');
+  expect(projection).toContain('m.organization_id = ura.organization_id AND m.user_id = ura.user_id');
+  expect(projection).toContain('NOT public.organization_membership_is_active_v1(m.user_id, m.organization_id)');
+});
+
+test('the role-key RPC locks and rejects a scoped conflict before expiry or reuse', () => {
+  const grant = sql.match(/CREATE OR REPLACE FUNCTION public\.grant_user_role_v1.*?\$function\$;/)?.[0];
+  expect(grant).toContain("public.assert_capability_v1('users.manage')");
+  expect(grant).toContain("public.assert_organization_level_v1('grant_user_role_v1')");
+  expect(grant).toMatch(/revoked_at IS NULL FOR UPDATE; IF v_scope IS NOT NULL .*?RAISE EXCEPTION .*?rbac_expire_locked_assignments_v1/);
+  expect(grant).toContain("p_args->>'scope_node_id' IS NOT NULL");
 });
 
 test('scoped checks keep role sources tenant-bound and require downstream reachability', () => {
@@ -48,7 +56,7 @@ test('scoped checks keep role sources tenant-bound and require downstream reacha
   expect(sql).toContain("'branch_memberships'::TEXT AS source_table");
   expect(sql).toContain('a.organization_id = s.organization_id');
   expect(sql).toContain('public.is_in_scope_v1(s.id, auth.uid())');
-  expect(sql).toContain('subject_membership.organization_id = s.organization_id');
+  expect(sql).toContain('public.organization_membership_is_active_v1(a.user_id, s.organization_id)');
   expect(sql).toContain('c.descendant_node_id = s.id');
   expect(sql).toContain('c.descendant_node_id = p_scope_node_id');
   expect(sql).toContain('public.user_has_scoped_permission_v1(p_permission_key, p_scope_node_id, p_organization_id)');
@@ -62,8 +70,10 @@ test('RLS binds the current member and keeps both hierarchy overloads and privat
   expect(policies.join(' ')).not.toContain('organization_membership_is_active_v1');
   expect(sql).toContain('public.organization_membership_is_active_v1(auth.uid(), p_org)');
   expect(sql).not.toMatch(/FUNCTION public\.(is_in_scope_v1|organization_membership_is_active_v1)\(/);
+  expect(sql).toContain('p_write IS FALSE OR b.organization_id = public.current_user_org_id()');
+  expect(policies[1]).toContain('public.rbac_branch_visible_v1(branch_id, FALSE)');
   expect(policies[2].match(/user_has_permission_v1\('agreements.write'/g)).toHaveLength(2);
-  expect(policies[2].match(/public\.rbac_branch_visible_v1\(branch_id\)/g)).toHaveLength(2);
+  expect(policies[2].match(/public\.rbac_branch_visible_v1\(branch_id, TRUE\)/g)).toHaveLength(2);
 });
 
 test('every new authenticated definer has explicit grants and exact 045a and 045e entries', () => {
@@ -73,7 +83,7 @@ test('every new authenticated definer has explicit grants and exact 045a and 045
   const revokes = sql.toLowerCase().replace(/, /g, ',').match(/revoke all on function [^;]+;/g);
   for (const signature of [
     'public.rbac_assignment_visible_v1(uuid,uuid)',
-    'public.rbac_branch_visible_v1(uuid)',
+    'public.rbac_branch_visible_v1(uuid,boolean)',
     'public.user_has_scoped_permission_v1(text,uuid,uuid)',
     'public.user_has_scoped_role_v1(text,uuid,uuid)',
     'public.user_has_permission_v1(text,uuid,uuid)',
@@ -84,5 +94,5 @@ test('every new authenticated definer has explicit grants and exact 045a and 045
     expect(ratchet).toContain(`('${signature}'`);
   }
   expect(allowlist).toContain("('public.user_has_permission_v1(text,uuid)', '{authenticated}'");
-  expect(sql).toContain('REVOKE ALL ON FUNCTION public.user_has_permission_v1(TEXT, UUID) FROM PUBLIC, anon');
+  expect(sql).not.toContain('CREATE OR REPLACE FUNCTION public.rbac_grant_role_v1(');
 });
