@@ -146,6 +146,10 @@ An approved plugin materializes HTTP operations from its configuration. This syn
 
 The alert operation renders its text into `text.body` and uses the same WhatsApp message ID mapping. [Alert operation template](../../../supabase/migrations/202512141601_alert_delivery_ssot_refactor.sql#L177-L205), [dispatch auth](../../../supabase/migrations/202512271805_ops_oncall_whatsapp_auth_hygiene.sql#L10-L44), [provider response mapping](../../../supabase/migrations/202510150223_seed_workflow_templates.sql#L83-L98).
 
+Scheduled and direct dispatch check the tenant’s active silences and maintenance windows before queueing. Matchers use trigger context fields, then fields from `context.labels`, with the actual channel, trigger severity and identifiers taking precedence. A match consumes that notification and records the winning window or silence ID. [Suppression rules](../../../supabase/migrations/20261231165305_alert_dispatch_delivery_v1.sql#L8-L38).
+
+Each queued call contributes one delivery record to its configured channel. Retries stay queued. A successful outbound call measures elapsed time from enqueue through provider acceptance. Exhausted retries and permanent failures appear in the dead-letter view. The 24-hour failure rate uses only finished calls and the latency percentile uses only successes. Delivery records omit destinations and provider messages. [Delivery outcomes](../../../supabase/migrations/20261231165305_alert_dispatch_delivery_v1.sql#L40-L120), [dispatch tests](../../../supabase/tests/pgtap/track5_alert_dispatch_delivery_v1.sql#L58-L139).
+
 ```json
 {
   "request": {
