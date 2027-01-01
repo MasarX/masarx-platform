@@ -1,5 +1,4 @@
-import { firstRpcRow, liveRpc, seed } from '../data-source';
-import { getSupabaseClient } from '../supabase';
+import { firstRpcRow, liveRpc, looksLikeUuid, resolve_resource_download_url_v1, seed } from '../data-source';
 export const EXPORT_DATASETS = [
   'organization',
   'users',
@@ -32,11 +31,6 @@ export interface CrossTenantExportJob extends ExportRequest {
   artifact_expires_at: string | null;
   created_at: string;
   cancelled_at: string | null;
-}
-interface ExportArtifact {
-  bucket: string;
-  key: string;
-  expires_at: string;
 }
 const jobs: CrossTenantExportJob[] = [];
 export function resetCrossTenantExportSeed(): void {
@@ -92,13 +86,7 @@ export async function cancelCrossTenantExport(jobId: string): Promise<CrossTenan
   return structuredClone(job);
 }
 export async function getCrossTenantExportUrl(jobId: string): Promise<string> {
-  const live = await liveRpc<ExportArtifact>('platform_export_download_v1', { p_job_id: jobId });
-  const client = getSupabaseClient();
-  if (!live?.data || !client) throw new Error('export_artifact_unavailable');
-  const { bucket, key, expires_at } = live.data;
-  const seconds = Math.floor((Date.parse(expires_at) - Date.now()) / 1000);
-  if (!Number.isFinite(seconds) || seconds < 1) throw new Error('export_artifact_expired');
-  const { data, error } = await client.storage.from(bucket).createSignedUrl(key, seconds);
-  if (error || !data?.signedUrl) throw error ?? new Error('export_artifact_signing_failed');
-  return data.signedUrl;
+  if (!looksLikeUuid(jobId)) throw new Error('invalid_export_job_id');
+  const { url } = await resolve_resource_download_url_v1({ resource: 'platform_export', id: jobId });
+  return url;
 }
