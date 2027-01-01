@@ -3,6 +3,10 @@ SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT no_plan();
 
+SELECT is(has_function_privilege(role_name, 'public.upsert_settings_value_v1(text,text,uuid,jsonb,integer,text)', 'EXECUTE'),
+  role_name = 'service_role', role_name || ' retains the canonical settings writer boundary')
+FROM (VALUES ('authenticated'), ('anon'), ('service_role')) AS roles(role_name);
+
 CREATE FUNCTION pg_temp.uid(n INTEGER) RETURNS UUID LANGUAGE sql IMMUTABLE AS
   $$ SELECT ('00000000-0000-4000-8000-5aa510000' || lpad(n::text, 3, '0'))::uuid $$;
 CREATE FUNCTION pg_temp.act_as(n INTEGER) RETURNS void LANGUAGE plpgsql AS $$
