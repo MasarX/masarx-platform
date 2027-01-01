@@ -111,6 +111,15 @@ function fixture(fault) {
             : fault === 'no authorization' ? '*' : names.toUpperCase() } });
     }
     expect(options.headers.apikey).toBe(key);
+    expect(options.headers.cookie).toBeUndefined();
+    const tracking = pathname.startsWith('/functions/');
+    if (tracking || (pathname.startsWith('/rest/') && options.headers.origin)) {
+      expect(options.method).toBe('POST');
+      expect(options.headers.authorization).toBe('Bearer ' + (tracking || fault === 'session' ? key : session.access_token));
+      expect(options.body).toEqual(Buffer.from(JSON.stringify({ pathname })));
+      const headers = { ...cors(options.headers.origin, tracking ? 'tracking' : 'rpc'), 'set-cookie': 'gateway=present' };
+      return Response.json({ ok: true }, { headers, status: fault === 'forward' ? 307 : 200 });
+    }
     if (pathname === '/auth/v1/token') {
       const role = roles[grants.length];
       const { email, password } = accounts[role];
@@ -124,7 +133,7 @@ function fixture(fault) {
       };
       grants.push(session.access_token);
       const origin = role === 'dispatcher' ? consoleOrigin : portalOrigin;
-      return Response.json(session, { headers: cors(origin, role === 'dispatcher' ? 'auth' : 'portal') });
+      return Response.json(session, { headers: { ...cors(origin, role === 'dispatcher' ? 'auth' : 'portal'), 'set-cookie': 'auth=present' } });
     }
     expect(options.headers.authorization).toBe('Bearer ' + session.access_token);
     if (pathname === '/auth/v1/logout') {
@@ -137,14 +146,15 @@ function fixture(fault) {
       scope_id: organizationId, role_keys: ['dispatcher'], granted_capabilities: dispatcher.required } });
   });
 
-  async function routed(handle, req, kind) {
-    let forwarded = false;
-    const response = { status: () => 200, headers: () => cors(req.headers().origin, kind) };
-    await handle({ request: () => req, abort: jest.fn(), fetch: async ({ maxRedirects }) => {
-      expect(maxRedirects).toBe(0);
-      return response;
-    }, fulfill: result => { forwarded = result.response === response; } });
-    if (!forwarded) throw new Error('request refused');
+  async function routed(handle, req) {
+    const pathname = new URL(req.url()).pathname;
+    const fulfill = jest.fn();
+    await handle({ request: () => ({ ...req, postDataBuffer: () => Buffer.from(JSON.stringify({ pathname })) }),
+      abort: jest.fn(async () => {}), fulfill });
+    expect(fulfill).toHaveBeenCalledWith({
+      status: 200, body: Buffer.from('{"ok":true}'),
+      headers: { 'content-type': 'application/json', 'access-control-allow-origin': fault === 'wildcard' ? '*' : req.headers().origin },
+    });
   }
 
   function newContext(options) {
@@ -168,7 +178,7 @@ function fixture(fault) {
           frame: () => frame, headers, allHeaders: headers, postDataJSON: () => ({ p_resource: resource }) }),
         ok: () => true, json: () => payload,
       };
-      await routed(route, result.request(), 'rpc');
+      await routed(route, result.request());
       const waiter = waiters.find(entry => entry.match(result));
       if (!waiter) throw new Error('RPC did not match');
       waiter.resolve(result);
@@ -192,12 +202,14 @@ function fixture(fault) {
       const url = (fault === 'origin' ? 'https://other.example.test' : gateway) + '/auth/v1/token?grant_type=password';
       const req = { method: () => 'POST', url: () => url, frame: () => frame, isNavigationRequest: () => false,
         postDataJSON: () => fields, headers: () => ({ origin: fault === 'foreign origin' ? landingOrigin : origin,
+          ...(fault === 'auth cookie' && { cookie: 'ambient=present' }),
           apikey: key, authorization: 'Bearer ' + key, 'content-type': 'application/json;charset=UTF-8',
           'x-client-info': 'fixture', 'x-supabase-api-version': 'fixture', 'sec-fetch-mode': 'cors', accept: '*/*' }) };
       let handedOff = false;
       const attempt = { request: () => req, abort: jest.fn(async () => {}), fulfill: ({ status, body, headers }) => {
         handoffs.push(role);
         expect(status).toBe(200);
+        expect(headers['set-cookie']).toBeUndefined();
         expect(headers['access-control-allow-origin']).toBe(fault === 'wildcard' ? '*' : origin);
         handedOff = body === JSON.stringify(session);
       } };
@@ -206,10 +218,6 @@ function fixture(fault) {
       await pending;
       if (!handedOff) throw new Error(passwords);
       if (fault === 'repeat') await route(attempt);
-      if (fault === 'forward') {
-        await route({ ...attempt, request: () => ({ ...req, url: () => gateway + '/rest/v1/rpc/value' }),
-          fetch: async ({ maxRedirects }) => ({ status: () => maxRedirects === 0 ? 307 : 200 }) });
-      }
       if (consoleApp) {
         await emit('ui_me_v1', { user: { ...session.user, user_type: role }, org: { id: fault === 'org' ? randomUUID() : organizationId },
           access_scope: { scope_type: 'tenant', scope_id: null }, support_session: null });
@@ -255,7 +263,7 @@ function fixture(fault) {
         request: () => ({ url: result.url, method: () => 'POST', headers: () => ({ origin: landingOrigin,
           'content-type': 'application/json', apikey: key, authorization: 'Bearer ' + key }) }),
         ok: () => true, json: () => ({ ok: true }) };
-      await routed(page.route.mock.calls[0][1], result.request(), 'tracking');
+      await routed(page.route.mock.calls[0][1], result.request());
       expect(match(result)).toBe(true);
       return result;
     },
@@ -323,7 +331,7 @@ test.each([
   ...['initial', 'service', 'status', 'redirect'].map(fault => [fault, 'initial frontend verification', 0]),
   ['origin', 'dispatcher', 0],
   ...['auth OPTIONS', 'OPTIONS redirect', 'auth preflight missing', 'auth preflight denied', 'method', 'headers',
-    'foreign origin', 'no authorization']
+    'foreign origin', 'no authorization', 'auth cookie']
     .map(fault => [fault, 'dispatcher', 0]),
   ...['user', 'subject', 'auth missing', 'auth denied', 'rpc OPTIONS', 'rpc missing', 'rpc denied']
     .map(fault => [fault, 'dispatcher', 1]),
