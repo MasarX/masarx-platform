@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
-SELECT plan(98);
+SELECT plan(100);
 
 SELECT ok(to_regclass('public.audit_seal_manifests') IS NOT NULL, 'signed manifests exist');
 SELECT is((SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
@@ -51,6 +51,8 @@ SELECT ok(NOT public.audit_raw_active_v1() AND NOT EXISTS (SELECT 1 FROM cron.jo
 SELECT lives_ok('SELECT public.seal_audit_events_v1()', 'event sealing still works without a raw signing key');
 SAVEPOINT paused;
 SELECT pg_temp.add_raw(expired, '1900-01-02') FROM fx;
+SELECT throws_ok('DELETE FROM public.audit_table_changes_integrity_old', '55000',
+  'Raw audit deletion requires active prefix enforcement', 'failed activation leaves the pause on every leaf');
 CREATE TEMP TABLE paused_result AS SELECT public.purge_log_retention_v1('[
   {"rel":"public.audit_table_changes","ts":"created_at","keep":"100 years"},
   {"rel":"public.audit_table_changes_integrity_old","ts":"created_at","keep":"100 years"}]') AS result;
@@ -76,6 +78,8 @@ SELECT throws_ok('SELECT public.activate_audit_table_changes_v1()', '55000', NUL
   'activation cannot lift the deletion pause without replay');
 ROLLBACK TO missing_replay;
 SELECT public.activate_audit_table_changes_v1();
+SELECT ok(to_regprocedure('public.audit_raw_delete_paused_v1()') IS NULL,
+  'activation retires the temporary pause trigger and function together');
 SELECT ok(public.audit_raw_active_v1() AND (SELECT count(*) = 1 FROM cron.job
   WHERE jobname = 'audit_table_changes_seal_minutely'), 'activation installs the guard and one scheduled sealer');
 SELECT ok((SELECT row_new #>> '{headers,authorization}' IS NULL AND hash = public.audit_table_change_hash_v1(to_jsonb(a))

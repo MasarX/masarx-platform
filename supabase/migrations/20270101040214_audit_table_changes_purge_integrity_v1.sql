@@ -42,6 +42,9 @@ BEGIN
   IF NOT public.audit_raw_active_v1() THEN
     RAISE EXCEPTION 'Raw audit sealing has not been activated' USING ERRCODE = '55000';
   END IF;
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'Raw audit purge requires READ COMMITTED to see newly committed holds' USING ERRCODE = '55000';
+  END IF;
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
   PERFORM public.audit_raw_require_custody_v1();
   FOR h IN
@@ -183,6 +186,7 @@ BEGIN
   CREATE TRIGGER audit_table_changes_guard BEFORE UPDATE OR DELETE ON public.audit_table_changes
     FOR EACH ROW EXECUTE FUNCTION public.audit_table_changes_guard_v1();
   DROP TRIGGER audit_raw_delete_paused ON public.audit_table_changes;
+  DROP FUNCTION public.audit_raw_delete_paused_v1();
   PERFORM public.run_audit_table_changes_sealer_v1();
   PERFORM cron.schedule('audit_table_changes_seal_minutely', '* * * * *',
     'SELECT public.run_audit_table_changes_sealer_v1()');
