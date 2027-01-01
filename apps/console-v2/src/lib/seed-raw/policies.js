@@ -27,7 +27,7 @@ export const settings_versions = [
       failed_work: { enabled: true, weight: 10, count_limit: 10, reason_code: 'failed_work_high' },
       exceptions: { enabled: true, weight: 10, count_limit: 10, reason_code: 'open_exceptions_high' },
     },
-    thresholds: { good_min: 80, attention_min: 50 },
+    thresholds: { good_min: 81, attention_min: 50 },
   }, version: 1, status: 'active' },
 
   // pod.required_evidence — design archive C4 example

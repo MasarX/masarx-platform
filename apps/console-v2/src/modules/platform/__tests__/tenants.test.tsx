@@ -51,13 +51,24 @@ describe('TenantsModule', () => {
     expect(screen.getByText('Najd Couriers')).toBeInTheDocument();
   });
 
-  it('reveals configured health dimensions and reason codes in the tenant drawer', async () => {
+  it('shows only the actions the server allows', async () => {
     renderWithProviders(<TenantsModule />, { identity: staff });
+    const { panel } = await openTenant('Najd Couriers');
+    expect(within(panel).getByRole('button', { name: 'Reactivate' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Suspend' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Erase personal data' })).toBeNull();
+  });
+
+  it.each([
+    ['en', 'Health details', 'Show dimensions', 'Access'],
+    ['ar', 'تفاصيل السلامة', 'عرض الأبعاد', 'الوصول'],
+  ] as const)('reveals configured dimensions and codes in %s', async (locale, heading, toggle, access) => {
+    renderWithProviders(<TenantsModule />, { locale, identity: staff });
     const { user, panel } = await openTenant('Najd Couriers');
-    expect(within(panel).getByText(/Health details/)).toBeInTheDocument();
-    await user.click(within(panel).getByText('Show dimensions'));
-    expect(within(panel).getByText('Access')).toBeInTheDocument();
-    expect(within(panel).getByText('tenant_access_blocked')).toBeInTheDocument();
+    expect(within(panel).getByText(heading)).toBeInTheDocument();
+    await user.click(within(panel).getByText(toggle));
+    expect(within(panel).getByText(access)).toBeVisible();
+    expect(within(panel).getByText('tenant_access_blocked', { selector: 'bdi' })).toBeVisible();
   });
 
   it.each([
@@ -72,10 +83,13 @@ describe('TenantsModule', () => {
       delete row.health_dimensions;
       delete row.health_reason_codes;
       delete row.health_policy_scope;
-      vi.spyOn(tenants, 'ui_platform_tenants_v1').mockResolvedValue({
+      const response = {
+        has_more: false,
+        next_cursor: null,
         generated_at: row.created_at,
         tenants: [row],
-      });
+      };
+      vi.spyOn(tenants, 'ui_platform_tenants_v1').mockResolvedValue(response);
       vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
       renderWithProviders(<TenantsModule />, { locale, identity: staff });
       expect(await screen.findByText(status)).toBeVisible();
@@ -112,13 +126,66 @@ describe('TenantsModule', () => {
     },
   );
 
-  it('shows only the actions the server allows', async () => {
-    renderWithProviders(<TenantsModule />, { identity: staff });
-    const { panel } = await openTenant('Najd Couriers');
-    expect(within(panel).getByRole('button', { name: 'Reactivate' })).toBeInTheDocument();
-    expect(within(panel).queryByRole('button', { name: 'Suspend' })).toBeNull();
-    expect(within(panel).queryByRole('button', { name: 'Erase personal data' })).toBeNull();
-  });
+  it.each([
+    ['en', 'Next page', 'Needs attention', 'Tenant override', 'Show dimensions', 'Access'],
+    ['ar', 'الصفحة التالية', 'تحتاج إلى انتباه', 'تجاوز المستأجر', 'عرض الأبعاد', 'الوصول'],
+  ] as const)(
+    'opens the configured tenant on page two in %s',
+    async (locale, next, status, scope, toggle, access) => {
+      const first = (await tenants.ui_platform_tenants_v1()).tenants.find(
+        (tenant) => tenant.is_own_organization,
+      )!;
+      const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
+      const row = detail.tenant;
+      row.shipments_30d = row.shipments_prev_30d;
+      row.health_policy_scope = 'tenant';
+      row.health = 'attention';
+      row.health_score = 54;
+      row.health_reason_codes = ['custom_closed'];
+      row.health_dimensions = row.health_dimensions!.map((dimension) => {
+        if (dimension.key === 'access') return { ...dimension, reason_code: 'custom_closed' };
+        if (dimension.key === 'failed_work') return { ...dimension, weight: 40 };
+        return { ...dimension, triggered: false, score: 100 };
+      });
+      const cursor = {
+        sort_key: 'name',
+        sort_direction: 'asc',
+        sort_value: first.name,
+        id: first.id,
+      } as const;
+      const page = {
+        generated_at: first.created_at,
+        tenants: [first],
+        counts: { total: 2, active: 1, stopped: 1, attention: 1 },
+        has_more: true,
+        next_cursor: cursor,
+      };
+      const last = { ...page, tenants: [row], counts: null, has_more: false, next_cursor: null };
+      const list = vi
+        .spyOn(tenants, 'ui_platform_tenants_v1')
+        .mockResolvedValueOnce(page)
+        .mockResolvedValue(last);
+      const read = vi.spyOn(tenants, 'ui_platform_tenant_detail_v1').mockResolvedValue(detail);
+      renderWithProviders(<TenantsModule />, { locale, identity: staff });
+      expect(await screen.findByText(first.name)).toBeVisible();
+      expect(screen.queryByText(row.name)).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: next }));
+      const score = `${status} · ${new Intl.NumberFormat(locale).format(54)}`;
+      expect(await screen.findByText(score)).toBeVisible();
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor }));
+      const { user, panel } = await openTenant(row.name);
+      expect(read).toHaveBeenCalledWith(row.id);
+      expect(document.documentElement.dir).toBe(locale === 'ar' ? 'rtl' : 'ltr');
+      const summary = within(panel).getByRole('status');
+      expect(summary).toHaveTextContent(score);
+      expect(summary).toHaveTextContent(scope);
+      await user.click(within(panel).getByText(toggle));
+      const reason = within(panel).getByText('custom_closed', { selector: 'bdi' });
+      expect(reason).toBeVisible();
+      expect(reason.closest('li')).toHaveTextContent(access);
+      expect(within(panel).queryByText('tenant_access_blocked')).toBeNull();
+    },
+  );
 
   it('needs a reason, sends it, and shows the new status', async () => {
     const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1');
@@ -257,10 +324,7 @@ describe('TenantsModule', () => {
   it('is in Arabic, including the side panel', async () => {
     renderWithProviders(<TenantsModule />, { locale: 'ar', identity: staff });
     expect((await screen.findAllByText('المستأجرون')).length).toBeGreaterThan(0);
-    const { user, panel } = await openTenant('Najd Couriers');
-    await user.click(within(panel).getByText('عرض الأبعاد'));
-    expect(within(panel).getByText('الوصول')).toBeVisible();
-    expect(within(panel).getByText('tenant_access_blocked', { selector: 'bdi' })).toBeVisible();
+    const { panel } = await openTenant('Najd Couriers');
     expect(
       findUntranslated(panel, ['Contract under review', 'Demo Operator', 'Demo Admin', 'admin@example.test']),
     ).toEqual([]);

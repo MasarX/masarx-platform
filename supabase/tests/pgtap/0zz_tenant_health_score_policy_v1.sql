@@ -13,7 +13,7 @@ SELECT ok(
 );
 SELECT is(
   (SELECT cached_value #>> '{thresholds,good_min}' FROM public.settings WHERE category = 'tenant_health_score_policy' AND scope_type = 'global' AND scope_id IS NULL),
-  '80',
+  '81',
   'global policy seeds the good threshold'
 );
 SELECT is(
@@ -34,11 +34,11 @@ SELECT lives_ok(
        '{"dimensions":{"failed_work":{"weight":40,"reason_code":"tenant_failed_work"}}}'::jsonb, 1, now()) $$,
   'tenant health policy accepts a valid partial override'
 );
-SELECT ok(
-  pg_get_functiondef('public.platform_tenant_rows_v1(uuid,uuid)'::regprocedure) LIKE '%health_dimensions%' AND
-  pg_get_functiondef('public.platform_tenant_rows_v1(uuid,uuid)'::regprocedure) NOT LIKE '%attention_failed_work_7d%',
-  'tenant projection emits dimensions and no longer uses the fixed health CASE'
-);
+SELECT ok(NOT has_function_privilege('authenticated', 'public.platform_tenant_health_v1(uuid[],boolean)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.platform_tenant_health_v1(uuid[],boolean)', 'EXECUTE'),
+  'only guarded RPCs may expose the health projection');
+SELECT is((SELECT count(*) FROM public.platform_tenant_batch_v1('{}', NULL)), 0::bigint,
+  'an empty page does not fall back to the full directory');
 
 CREATE FUNCTION pg_temp.act_as(actor uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', actor::text, true),
@@ -70,6 +70,10 @@ DECLARE
   baseline jsonb;
   detail jsonb;
   tenants jsonb;
+  term text := 'health-' || gen_random_uuid();
+  first_page jsonb;
+  second_page jsonb;
+  attention jsonb;
   patch jsonb := '{"dimensions":{"access":{"reason_code":"custom_closed"},"failed_work":{"weight":40}},
     "thresholds":{"good_min":60}}';
   disabled jsonb := '{"dimensions":{"access":{"enabled":false},"volume":{"enabled":false},
@@ -80,12 +84,16 @@ BEGIN
   volume_only := public.deep_merge_jsonb(defaults, jsonb_set(disabled, '{dimensions,volume,enabled}', 'true'));
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations(id, name, slug) VALUES
-    (a, 'Synthetic Health A', 'health-' || a), (b, 'Synthetic Health B', 'health-' || b);
+    (a, term || ' 2', 'health-' || a), (b, term || ' 1', 'health-' || b);
   PERFORM set_config('app.organization_onboarding_source', '', true);
+  INSERT INTO auth.users (id, email)
+    SELECT id, id || '@example.test' FROM unnest(ARRAY[staff, writer, reader, other_writer]) AS id;
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type)
     SELECT id, org, id || '@example.test', 'Synthetic staff', kind, 'active', level
     FROM (VALUES (staff, b, 'ops_admin', 'platform'), (writer, a, 'ops_admin', 'tenant'),
-      (reader, a, 'driver', 'tenant'), (other_writer, b, 'ops_admin', 'tenant')) u(id, org, kind, level);
+      (reader, a, 'driver', 'tenant'), (other_writer, b, 'ops_admin', 'tenant')) u(id, org, kind, level)
+    ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type,
+      status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
 
   -- Grant the original read capability explicitly, so a denial proves a write check.
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', a,
@@ -99,6 +107,8 @@ BEGIN
   PERFORM pg_temp.act_as(staff);
   tenants := api.ui_platform_tenants_v1()->'tenants';
   baseline := api.ui_platform_tenant_detail_v1(b)->'tenant';
+  RETURN NEXT is(api.ui_platform_tenants_v1(term, p_group => 'attention')->'tenants', '[]'::jsonb,
+    'neither tenant needs attention before the override');
   RETURN NEXT ok(baseline @> '{"health":"good","health_score":100,"health_policy_scope":"global","health_reason_codes":[]}'
     AND baseline->'health_reason_codes' = '[]' AND tenants @> jsonb_build_array(baseline), 'B is healthy under the global default');
   detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
@@ -121,7 +131,7 @@ BEGIN
     '{"dimensions":{"access":{"reason_code":null}}}', '{"dimensions":{"access":{"reason_code":12}}}',
     '{"dimensions":{"access":{"reason_code":"  "}}}', jsonb_set(patch, '{dimensions,access,reason_code}', to_jsonb(repeat('x', 81))),
     '{"thresholds":{"other":20}}', '{"thresholds":{"good_min":"90"}}', '{"thresholds":{"good_min":101}}',
-    '{"thresholds":{"good_min":40}}', '{"thresholds":{"attention_min":81}}', disabled,
+    '{"thresholds":{"good_min":40}}', '{"thresholds":{"attention_min":82}}', disabled,
     '{"dimensions":{"access":{"weight":0},"volume":{"weight":0},"failed_work":{"weight":0},"exceptions":{"weight":0}}}'
   ] LOOP
     RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(%L, %L)', a, invalid), '23514', NULL, 'refuse ' || invalid::text);
@@ -148,6 +158,19 @@ BEGIN
     "health_dimensions":[{"key":"access","score":0,"weight":60,"triggered":true},{"key":"failed_work","weight":40}]}'
     AND detail->'health_reason_codes' = '["custom_closed"]' AND tenants @> jsonb_build_array(detail),
     'list and detail show round(7000/130), the tenant reason and the inherited access weight');
+  first_page := api.ui_platform_tenants_v1(term, p_limit => 1, p_group => 'total');
+  RETURN NEXT is(first_page->'counts', '{"total":2,"active":1,"stopped":1,"attention":1}'::jsonb,
+    'the first page counts the configured attention tenant beyond the cursor');
+  RETURN NEXT ok(first_page->'tenants' = jsonb_build_array(baseline) AND (first_page->>'has_more')::boolean
+    AND first_page#>>'{next_cursor,id}' = b::text, 'only the unaffected tenant is on page one');
+  second_page := api.ui_platform_tenants_v1(term, p_cursor => first_page->'next_cursor', p_limit => 1, p_group => 'total');
+  RETURN NEXT is(second_page->'tenants', jsonb_build_array(detail),
+    'page two matches detail including status, score, scope, all dimensions and reason codes');
+  RETURN NEXT ok(second_page->'counts' = 'null' AND second_page->'next_cursor' = 'null',
+    'the final page repeats neither counts nor cursor');
+  attention := api.ui_platform_tenants_v1(term, p_group => 'attention');
+  RETURN NEXT is(attention->'counts', first_page->'counts', 'filtering preserves the search-wide configured counts');
+  RETURN NEXT is(attention->'tenants', second_page->'tenants', 'only the overridden tenant is in the attention group');
   RETURN NEXT is(api.ui_platform_tenant_detail_v1(b)->'tenant', baseline, 'A did not change B');
   RETURN NEXT ok(tenants @> jsonb_build_array(baseline), 'the list retains B with global settings');
   PERFORM api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', a, 'action', 'reactivate', 'reason', 'Test reset'));
@@ -178,6 +201,8 @@ BEGIN
   tenants := api.ui_platform_tenants_v1()->'tenants';
   RETURN NEXT ok(detail @> '{"health":"attention","health_score":null}' AND detail->'health_dimensions' = '[]'
     AND tenants @> jsonb_build_array(detail), 'A remains visible without any scorable dimensions');
+  RETURN NEXT is(api.ui_platform_tenants_v1(term, p_group => 'attention')->'tenants', jsonb_build_array(detail),
+    'the fallback status also drives the attention filter');
   RETURN NEXT ok(tenants @> jsonb_build_array(baseline), 'A missing a score does not change B');
   RETURN NEXT is((SELECT count(*) FROM jsonb_array_elements(tenants) t WHERE t->>'id' IN (a::text,b::text)),
     2::bigint, 'both tenants remain in the list');

@@ -64,7 +64,8 @@ VALUES (
       'failed_work', jsonb_build_object('enabled', true, 'weight', 10, 'count_limit', 10, 'reason_code', 'failed_work_high'),
       'exceptions', jsonb_build_object('enabled', true, 'weight', 10, 'count_limit', 10, 'reason_code', 'open_exceptions_high')
     ),
-    'thresholds', jsonb_build_object('good_min', 80, 'attention_min', 50)
+    -- A complete loss of volume alone scores 80 and should still require attention.
+    'thresholds', jsonb_build_object('good_min', 81, 'attention_min', 50)
   )),
   TRUE
 )
