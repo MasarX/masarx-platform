@@ -13,7 +13,12 @@ function failure(status = 500) {
   return Response.json({ error: "exportFailed" }, { status, headers });
 }
 
+// Transport exceptions must have the same private response as returned RPC errors.
 export async function POST(request: NextRequest) {
+  return enqueue(request).catch(() => failure());
+}
+
+async function enqueue(request: NextRequest) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
     return failure(415);
   const body = requestSchema.safeParse(await request.json().catch(() => null));
@@ -23,13 +28,20 @@ export async function POST(request: NextRequest) {
     p_format: body.data.format,
     p_filters: auditFilters((key) => body.data.filters[key]),
   });
-  if (error) return failure(error.code === "42501" ? 403 : 400);
+  if (error)
+    return failure(
+      error.code === "42501" ? 403 : error.code === "22023" ? 400 : 500,
+    );
   const job = pendingExport.safeParse(data);
   if (!job.success) return failure();
   return Response.json(job.data, { status: 202, headers });
 }
 
 export async function GET(request: NextRequest) {
+  return retrieve(request).catch(() => failure());
+}
+
+async function retrieve(request: NextRequest) {
   const id = z.guid().safeParse(request.nextUrl.searchParams.get("id"));
   if (!id.success) return failure(400);
   const client = createServerClient({ allowCookieSet: false });

@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(40);
+SELECT plan(41);
 
 SELECT has_function('public', 'portal_audit_client_id_v1', ARRAY['public.audit_events'], 'client resolver exists');
 SELECT has_function('public', 'portal_client_audit_actor_v1', ARRAY[]::text[], 'client actor guard exists');
@@ -59,11 +59,15 @@ SELECT throws_ok($$SELECT api.ui_create_portal_audit_export_v1('{"resource_id":"
 INSERT INTO public.audit_events (organization_id, category, action, outcome, actor_type, actor_user_id, resource_type, resource_label, metadata)
   SELECT org_id, 'masked', 'fixture.masked', 'success', 'platform', person_id, 'client', ' =1+2',
     jsonb_build_object('client_id', client_id) FROM audit_fx;
+CREATE TEMP TABLE legacy_request AS SELECT api.ui_export_portal_client_audit_v1('{"category":"bulk"}') AS receipt;
+SELECT ok(receipt->>'status' = 'queued' AND receipt->>'format' = 'jsonl'
+  AND NOT (receipt ? 'rows') AND receipt->>'content' IS NULL AND receipt->>'manifest' IS NULL,
+  'legacy RPC returns only a queued job, never synchronous rows or a file') FROM legacy_request;
 CREATE TEMP TABLE jobs AS SELECT
-  (api.ui_export_portal_client_audit_v1('{"category":"bulk"}')->>'id')::uuid AS bulk,
+  (receipt->>'id')::uuid AS bulk,
   (api.ui_create_portal_audit_export_v1('{"category":"fixture"}','jsonl')->>'id')::uuid AS one,
   (api.ui_create_portal_audit_export_v1('{"q":"=1+2"}','csv')->>'id')::uuid AS csv,
-  gen_random_uuid() AS peer;
+  gen_random_uuid() AS peer FROM legacy_request;
 SELECT is(api.ui_get_portal_audit_export_v1(one)->>'status', 'queued', 'request returns before the worker') FROM jobs;
 SELECT throws_ok($$UPDATE public.audit_export_jobs SET client_id = NULL WHERE id = (SELECT one FROM jobs)$$,
   '23514', NULL, 'client scope cannot be removed');

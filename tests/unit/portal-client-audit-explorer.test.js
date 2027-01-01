@@ -38,8 +38,8 @@ async function download() {
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   return response;
 }
-function enqueue(format) {
-  return POST(
+async function enqueue(format) {
+  const response = await POST(
     new Request(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -49,6 +49,8 @@ function enqueue(format) {
       }),
     }),
   );
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  return response;
 }
 
 test.each(["csv", "jsonl"])(
@@ -70,7 +72,6 @@ test.each(["csv", "jsonl"])(
       });
     const response = await enqueue(format);
     expect(response.status).toBe(202);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual(queued);
     expect(mockRpc).toHaveBeenLastCalledWith(
       "ui_create_portal_audit_export_v1",
@@ -105,6 +106,31 @@ test.each([
   expect(response.status).toBe(status);
   expect(response.headers.has("content-disposition")).toBe(false);
   expect(await response.text()).not.toContain("private");
+});
+
+test.each(["csv", "jsonl"])(
+  "legacy %s GET cannot bypass the queue",
+  async (format) => {
+    mockRpc.mockClear();
+    const nextUrl = new URL(
+      endpoint + "?format=" + format + "&q=sent&client_id=other",
+    );
+    const response = await GET({ nextUrl });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.has("content-disposition")).toBe(false);
+    expect(mockRpc).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  ["enqueue", () => enqueue("csv")],
+  ["retrieve", download],
+])("%s keeps transport failures private and uncached", async (_, request) => {
+  mockRpc.mockRejectedValueOnce(new Error("private transport details"));
+  const response = await request();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toEqual({ error: "exportFailed" });
 });
 
 test("invalid inputs never reach SQL and access errors stay private", async () => {
