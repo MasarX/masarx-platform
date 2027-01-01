@@ -221,9 +221,11 @@ const resendHostedInviteEmail = async (
       data: metadata,
     },
   );
-  if (error) throw new Error("invite_user_resend_failed");
+  if (error || asString(data?.user?.id) !== params.existingUserId) {
+    throw new Error("invite_user_resend_failed");
+  }
 
-  return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
+  return { authUserId: params.existingUserId, inviteEmailSent: true };
 };
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
@@ -447,8 +449,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         invite_redirect_to: effectiveInviteRedirectTo || null,
         auth_user_id: authUser.authUserId,
         invite_email_sent: authUser.inviteEmailSent,
-        // Apply must recheck the existing grant after delivery, even if it has since been revoked.
-        ...(isResend ? { action: "resend" } : {}),
+        // Apply must recheck the original target and grant after delivery.
+        ...(isResend ? { action: "resend", target_user_id: existingUserId } : {}),
       },
     },
   );

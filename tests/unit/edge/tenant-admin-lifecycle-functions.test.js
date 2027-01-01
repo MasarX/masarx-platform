@@ -154,18 +154,36 @@ describe('tenant admin lifecycle edge functions', () => {
       const fn = inviteWithPreflight(existing);
       const { status } = await fn.send({
         ...invitation, scope_node_id: null, resend_existing_invite: resend, send_invite_email: send,
-        action: isResend ? 'invite' : 'resend',
+        action: isResend ? 'invite' : 'resend', target_user_id: ACTOR,
       });
       expect(status).toBe(200);
       const applies = fn.rpcs.filter(call => call.name === 'tenant_user_invite_apply_v1');
       expect(applies).toHaveLength(2);
       expect(applies[0].args.p_args).not.toHaveProperty('action');
+      expect(applies[0].args.p_args).not.toHaveProperty('target_user_id');
+      expect(applies[1].args.p_args.target_user_id).toBe(isResend ? INVITEE : undefined);
       expect(applies[1].args.p_args.action).toBe(isResend ? 'resend' : undefined);
       expect(applies[1].args.p_args).toMatchObject({
         actor_user_id: ACTOR, organization_id: ORG, auth_user_id: INVITEE, invite_email_sent: !existing || isResend,
       });
       expect(fn.calls.includes('tenant_user_invite_resend_assert_v1')).toBe(isResend);
       expect(fn.admin.inviteUserByEmail).toHaveBeenCalledTimes(!existing || isResend ? 1 : 0);
+    });
+
+  test.each(['44444444-4444-4444-8444-444444444444', null])(
+    'a changed or missing provider identity (%s) stops resend before final apply', async providerId => {
+      const fn = inviteWithPreflight(INVITEE);
+      fn.admin.inviteUserByEmail.mockResolvedValueOnce({ data: { user: { id: providerId } }, error: null });
+      const { status, body } = await fn.send({ ...invitation, resend_existing_invite: true });
+      expect(fn.rpcs.find(call => call.name === 'tenant_user_invite_resend_assert_v1').args.p_args.target_user_id)
+        .toBe(INVITEE);
+      expect(fn.admin.inviteUserByEmail).toHaveBeenCalledTimes(1);
+      const applies = fn.rpcs.filter(call => call.name === 'tenant_user_invite_apply_v1');
+      expect(applies.map(call => call.args.p_args.preflight_only)).toStrictEqual([true]);
+      expect(status).toBe(400);
+      expect(body).toMatchObject({ ok: false, error: { code: 'tenant_user_invite_unavailable' } });
+      expect(JSON.stringify(body)).not.toContain(INVITEE);
+      if (providerId) expect(JSON.stringify(body)).not.toContain(providerId);
     });
 
   test('a revoked grant at resend apply fails privately without falling back to a new invite', async () => {
