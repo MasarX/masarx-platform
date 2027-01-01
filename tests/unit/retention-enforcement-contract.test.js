@@ -88,3 +88,29 @@ test('new recipient references serialize with retirement before inspecting the c
     expect(lifecycle).toContain('ON public.' + relation + '\n  FOR EACH ROW');
   }
 });
+
+test('the WhatsApp retirement lookup and context trigger use the same scope guard', () => {
+  expect(lifecycle).toContain('public.retention_job_scope_matches_v1(context, p_org, p_client)');
+  expect(lifecycle).toContain('public.retention_job_scope_matches_v1(v_context, organization_id, client_id)');
+  expect(lifecycle).toMatch(/AFTER INSERT OR UPDATE OF call_type, context ON public\.outbound_calls\s+FOR EACH ROW WHEN \(NEW\.call_type = 'comms_whatsapp'/);
+});
+
+test('sibling review locks the lead before testing even unchanged ownership', () => {
+  const previousScope = lifecycle.split("IF TG_OP <> 'INSERT' AND OLD.resource_type = 'marketing_lead_request' THEN")[1]
+    .split('END IF;')[0];
+  expect(previousScope).toMatch(/WHERE id = OLD\.resource_id FOR UPDATE;[\s\S]+retention_review_org_id = OLD\.organization_id/);
+});
+
+test('the exact dispatch result is locked with the task and invalidated on withdrawal', () => {
+  const query = lifecycle.split('JOIN public.workflow_binding_dispatches d')[1].split(';')[0];
+  expect(query).toContain("workflow_binding_dispatch_step_result_v1(to_jsonb(d))->>'task_id' = t.id::text");
+  expect(query).toContain('FOR UPDATE OF t FOR SHARE OF d');
+  expect(lifecycle).toContain('retention_dispatch_id = OLD.id');
+  expect(lifecycle).toMatch(/step_operation_result, inline_progress_result, workflow_run_id\s+OR DELETE ON public\.workflow_binding_dispatches/);
+});
+
+test('legacy clocks need a fresh confirmation before eligibility or an idempotent return', () => {
+  expect(lifecycle).toMatch(/state_column = 'retention_confirmed', state_values = ARRAY\['true'\][^;]+WHERE rule_key IN \('staff_contacts','field_incidents'\)/);
+  expect(lifecycle).toContain('SELECT retention_confirmed AND retention_closed_at IS NOT NULL INTO v_confirmed');
+  expect(lifecycle).toContain('SELECT retention_confirmed AND retention_closed_at IS NOT NULL AND investigation_decision_id = p_decision');
+});
