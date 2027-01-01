@@ -6,7 +6,7 @@ SELECT plan(11);
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
   roles text[] NOT NULL CHECK (
-    cardinality(roles) > 0 AND roles <@ ARRAY['anon', 'authenticated']::text[]
+    cardinality(roles) > 0 AND roles <@ ARRAY['anon', 'authenticated', 'service_role']::text[]
   ),
   reason text NOT NULL CHECK (btrim(reason) <> ''),
   owner text NOT NULL CHECK (btrim(owner) <> '')
@@ -1177,7 +1177,15 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.zone_district_remove_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.zone_districts_enforce_org_match()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.zone_override_requests_sync_manual_review_resolution_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
-  ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres');
+  ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.async_queue_policy_v1(uuid,text)', '{service_role}', 'worker-only queue policy resolver; no application-role execution', 'postgres'),
+  ('public.async_queue_active_count_v1(text,uuid)', '{service_role}', 'worker-only queue active-count resolver; no application-role execution', 'postgres'),
+  ('public.async_queue_claimable_organizations_v1(text)', '{service_role}', 'worker-only queue tenant resolver; no application-role execution', 'postgres'),
+  ('public.claim_fair_tenant_queue_v1(text,integer,text)', '{service_role}', 'worker-only fair queue claimant; no application-role execution', 'postgres'),
+  ('public.claim_fair_tenant_queue_v1(text,integer,text,uuid)', '{service_role}', 'worker-only targeted fair queue claimant; no application-role execution', 'postgres'),
+  ('public.claim_pending_jobs(integer)', '{service_role}', 'worker-only outbound compatibility claimant; no application-role execution', 'postgres'),
+  ('public.claim_next_tabular_import_task_v1(text)', '{service_role}', 'worker-only tabular import claimant; no application-role execution', 'postgres'),
+  ('public.claim_next_webhook_inbox_v1(text)', '{service_role}', 'worker-only webhook claimant; no application-role execution', 'postgres');
 
 SELECT set_eq(
   $$SELECT entry.signature, caller.role_name

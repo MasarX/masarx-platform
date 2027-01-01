@@ -45,8 +45,8 @@ BEGIN
     VALUES (trigger_id, org, 'tenant', org, template, follow_up);
     INSERT INTO public.workflow_trigger_fires (organization_id, workflow_run_trigger_id, source_workflow_run_id) VALUES (org, trigger_id, run);
     INSERT INTO public.domain_events (organization_id, event_type, status) VALUES (org, 'pause_test', 'pending');
-    INSERT INTO public.outbound_calls (call_type, target_type, target_id, method, url, status, priority, workflow_run_step_id, scheduled_at, context)
-    VALUES ('api', 'provider', gen_random_uuid(), 'POST', 'https://example.test/pause', 'pending', 1000, step, now() - interval '1 minute', '{}');
+    INSERT INTO public.outbound_calls (organization_id, call_type, target_type, target_id, method, url, status, priority, workflow_run_step_id, scheduled_at, context)
+    VALUES (org, 'api', 'client', client, 'POST', 'https://example.test/pause', 'pending', 1000, step, now() - interval '1 minute', '{}');
     SET LOCAL session_replication_role = origin;
     INSERT INTO work VALUES (org, 'run', run), (org, 'step', step);
     INSERT INTO work SELECT org, 'fire', f.id FROM public.workflow_trigger_fires f WHERE f.organization_id = org
