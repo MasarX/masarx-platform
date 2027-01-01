@@ -109,10 +109,12 @@ BEGIN
     'a late upload cannot commit after closure');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(a),'outstanding writes and mixed objects block erasure');
   RETURN NEXT ok(platform_export_erasure_ready_v1(other),'independent tenant has no export blocker');
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
+    SELECT organization_id,changed_at,staff,'Synthetic consent',clock_timestamp()
+    FROM organization_lifecycle WHERE organization_id = a;
   PERFORM tenant_storage_enqueue_v1(a);
-  RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'the shared erasure gate consults export readiness');
-  RETURN NEXT ok(EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id=a AND scan_complete),
-    'the request reached the export gate after scanning ordinary files');
+  RETURN NEXT ok(tenant_storage_ready_v1(a),'ordinary tenant storage is clear after scanning');
+  RETURN NEXT ok(NOT tenant_erasure_ready_v1(a),'the finalization gate also consults export readiness');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(b),'an open tenant is never ready');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(NULL),'missing tenant is never ready');
   RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_deletion_ledger_v1 WHERE bucket_id = 'platform-exports'),
