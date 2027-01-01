@@ -1,6 +1,10 @@
 const { randomBytes, randomUUID } = require('node:crypto');
-const { Client } = require('pg');
 const { accountKeys, journeyAccounts, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
+
+class MockClient {
+  getTransactionStatus() { return 'I'; }
+}
+jest.mock('pg', () => ({ Client: MockClient }));
 
 let seed, seal, lock;
 beforeAll(async () => {
@@ -16,8 +20,7 @@ function fixture() {
   const receipt = { slot_id: target.slotId, system_identifier: target.systemIdentifier, live: target.systemIdentifier,
     current_commit: target.release, in_progress: null, inventory: seal(ledger), migration_count: 1 };
   const calls = [];
-  const db = new Client();
-  db.getTransactionStatus = () => 'I';
+  const db = new MockClient();
   const state = { db, target, passwords, calls, receipt, history: [{ version: '1' }], locked: true };
   db.query = async (sql, params) => {
     calls.push(sql);
