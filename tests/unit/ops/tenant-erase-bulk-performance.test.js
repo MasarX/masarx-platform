@@ -61,6 +61,12 @@ function stubTables(steps) {
   tables.get('public.outbound_calls').set('shipment_id', 'uuid').set('context', 'jsonb').set('workflow_run_step_id', 'uuid');
   tables.get('public.integration_connections').set('credentials_vault_id', 'uuid');
   tables.get('public.provider_auth_configs').set('credentials_vault_id', 'uuid');
+  tables.get('public.bank_accounts').set('is_active', 'boolean');
+  tables.get('public.message_templates').set('archived', 'boolean').set('archived_at', 'timestamptz');
+  tables.get('public.audit_table_changes').set('pk', 'jsonb');
+  tables.get('public.addresses').set('country', 'text');
+  tables.get('public.settings_resolution_log').set('resolved_at', 'timestamptz');
+  tables.get('public.address_versions').set('payload', 'jsonb');
   tables.get('public.settings').set('cached_value', 'jsonb');
   tables.get('public.settings_versions').set('value', 'jsonb');
   return [...tables].map(([table, columns]) => `
@@ -94,9 +100,10 @@ function seed(name, counts) {
 }
 
 function script() {
-  const names = ['tenant_erase_batch_v1', 'jsonb_without_personal_data_v1', 'jsonb_without_samples_v1'];
+  const names = ['tenant_exclusive_address_codes_v1', 'tenant_erase_batch_v1', 'jsonb_without_personal_data_v1', 'jsonb_without_samples_v1'];
   const definitions = latestDefinitions({
     ...Object.fromEntries(names.map(name => [name, functionPattern(name)])),
+    erase_resume_step: /ALTER TABLE public\.organization_lifecycle\s+ADD COLUMN erase_resume_step[\s\S]*?UPDATE public\.organization_lifecycle[\s\S]*?;/,
     organization_lifecycle: /CREATE TABLE public\.organization_lifecycle \([\s\S]*?\n\);/,
   });
   const steps = readSteps(definitions.tenant_erase_batch_v1);
@@ -128,6 +135,14 @@ function script() {
     CREATE FUNCTION public.workflow_run_organization_v1(jsonb, uuid) RETURNS text LANGUAGE sql AS $$ SELECT $1 ->> 'organization_id' $$;
     CREATE FUNCTION public.resolve_workflow_context_org_id(jsonb, uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT ($1 ->> 'organization_id')::uuid $$;
     ${definitions.organization_lifecycle}
+    -- A previous release committed the first address page, then stopped.
+    ${seed('upgrade', even(2))}
+    UPDATE public.organization_lifecycle SET erase_step = 9, erase_after = (
+      SELECT id FROM public.addresses ORDER BY id LIMIT 1
+    );
+    INSERT INTO public.bank_accounts (organization_id, is_active) VALUES (${tenant('upgrade')}, true);
+    ${definitions.erase_resume_step}
+    CREATE FUNCTION public.geocoding_normalize_candidate_code(text) RETURNS text LANGUAGE sql AS 'SELECT upper($1)';
     ${names.map(name => definitions[name]).join('\n')}
 
     -- With bench.tick set, each reading of the clock is one second later than the last, so the number of pages
@@ -158,6 +173,12 @@ function script() {
         'pages', (SELECT jsonb_object_agg(table_name, pages) FROM (
           SELECT table_name, jsonb_agg(changed ORDER BY seq) AS pages FROM bench.statements GROUP BY 1) p));
     END $$;
+
+    SET bench.tick = 'on';
+    ${report('upgraded', `bench.erase(${tenant('upgrade')}, 1)`)}
+    ${report('upgradeRows', `(SELECT jsonb_agg(raw_input = 'Erased' ORDER BY id) FROM public.addresses)`)}
+    ${report('upgradeBank', `(SELECT is_active FROM public.bank_accounts)`)}
+    SET bench.tick = 'off';
 
     ${seed('acme', rows)}
     ${seed('other', rows)}
@@ -247,6 +268,12 @@ describe('tenant erasure under bulk load', () => {
       maxStatementsPerCall: 2, calls: Math.ceil(statements / 2),
     });
     expect(result.personalLeft).toBe(0);
+  });
+
+  test('runs the new steps, then resumes at the previous release’s exact address cursor', () => {
+    expect(result.upgraded.done).toBe(true);
+    expect(result.upgradeBank).toBe(false);
+    expect(result.upgradeRows).toEqual([false, true]);
   });
 
   test('continues after a lost call and ends in the same state as an uninterrupted run', () => {

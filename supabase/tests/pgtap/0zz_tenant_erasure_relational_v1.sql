@@ -1,0 +1,170 @@
+BEGIN;
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SELECT plan(34);
+
+CREATE TEMP TABLE ids (key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
+INSERT INTO ids(key) SELECT unnest(ARRAY['a','b','ac','bc','log','demo','unowned','other','template','rule','held']);
+CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM ids WHERE key = $1 $$;
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true),
+       set_config('request.jwt.claim.role', 'service_role', true),
+       set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+INSERT INTO organizations(id, name, slug)
+SELECT id, 'Synthetic ' || key, 'erasure-' || id FROM ids WHERE key IN ('a','b');
+SELECT set_config('app.organization_onboarding_source', '', true);
+INSERT INTO clients(id, organization_id, name, slug, status)
+SELECT pg_temp.i(key || 'c'), id, 'Synthetic', 'client-' || id, 'active' FROM ids WHERE key IN ('a','b');
+
+-- The three leads contain identical contact details. Intentionally forge
+-- tenant claims in public metadata, then link only the verified conversions.
+INSERT INTO marketing_demo_requests(id, email, company, notes, ip_hash, marketing)
+SELECT id, 'same@example.test', 'Synthetic', 'private', 'synthetic',
+       jsonb_build_object('organization_id', pg_temp.i('a'))
+FROM ids WHERE key IN ('demo','unowned','other');
+UPDATE marketing_demo_requests SET organization_id = pg_temp.i('a') WHERE id = pg_temp.i('demo');
+UPDATE marketing_demo_requests SET organization_id = pg_temp.i('b') WHERE id = pg_temp.i('other');
+SELECT throws_ok(format('UPDATE marketing_demo_requests SET organization_id = %L WHERE id = %L',
+  pg_temp.i('a'), pg_temp.i('other')), '23514', 'demo_conversion_already_linked',
+  'a verified link cannot be reassigned to a different tenant');
+INSERT INTO bank_accounts(id, organization_id, key, currency, name, bank_name, iban_last4, iban_sha256,
+                          account_last4, account_sha256, metadata)
+SELECT CASE key WHEN 'a' THEN pg_temp.i('held') ELSE gen_random_uuid() END,
+       id, 'primary', 'SAR', 'Synthetic', 'Bank', '1234', '\x01', '5678', '\x02', '{"owner":"private"}'
+FROM ids WHERE key IN ('a','b');
+INSERT INTO marketplace_disputes(opened_by_organization_id, counterparty_organization_id, status,
+                                 title, category, description, resolution, metadata)
+SELECT pg_temp.i(x), pg_temp.i(y), s, 'Synthetic', 'private', 'private', 'private', '{"custom":"private"}'
+FROM (VALUES ('a','a','resolved'), ('a','a','open'), ('a','b','resolved'),
+             ('b','a','rejected'), ('b','b','resolved')) f(x,y,s);
+INSERT INTO message_templates(id, organization_id, template_name, event_type, channel, language,
+                              subject, body_template, urgency_level)
+SELECT CASE key WHEN 'a' THEN pg_temp.i('template') ELSE gen_random_uuid() END,
+       id, 'template-' || id, 'shipment_created', 'sms', 'en', 'private', 'private', 'medium'
+FROM ids WHERE key IN ('a','b');
+INSERT INTO alert_rules(id, organization_id, rule_name, enabled, trigger_source, trigger_conditions, alert_channels, message_template_id)
+VALUES (pg_temp.i('rule'), pg_temp.i('a'), 'Synthetic', false, 'synthetic', '{}', '[]', pg_temp.i('template'));
+INSERT INTO settings_resolution_log(id, organization_id, category, winning_scope_type, inputs, resolved_at)
+SELECT pg_temp.i('log'), id, 'communication_policy', 'tenant', '{"custom":"private"}',
+       date_trunc('month', now()) + n * interval '1 second'
+FROM ids CROSS JOIN generate_series(1, 3) n WHERE key IN ('a','b');
+INSERT INTO addresses(organization_id, client_id, raw_input, city, province, country, sa_short_code, validation_status)
+SELECT pg_temp.i(o), pg_temp.i(o || 'c'), 'Synthetic', 'Riyadh', 'Riyadh', 'SA', code, 'pending'
+FROM (VALUES ('a','ZYXQ1031'), ('a','ZYXQ1032'), ('b','ZYXQ1032'), ('b','ZYXQ1033'), ('a','ZYXQ1034'), ('a','ZYXQ1036')) x(o,code);
+-- A previous address version can be the last remaining ownership evidence.
+INSERT INTO addresses(organization_id, client_id, raw_input, city, province, country, sa_short_code, validation_status)
+SELECT pg_temp.i(o), pg_temp.i(o || 'c'), 'Synthetic', 'Riyadh', 'Riyadh', 'SA', code, 'pending'
+FROM (VALUES ('a','ZYXQ1035'), ('b','ZYXQ1036')) x(o,code);
+-- Clear just the current projection without resolving it from the history again.
+SET LOCAL app.address_versioning_skip = '1';
+UPDATE addresses SET sa_short_code = NULL
+WHERE (organization_id, sa_short_code) IN ((pg_temp.i('a'),'ZYXQ1035'), (pg_temp.i('b'),'ZYXQ1036'));
+SET LOCAL app.address_versioning_skip = '0';
+SELECT is((SELECT count(DISTINCT v.organization_id)::int FROM address_versions v JOIN addresses a
+  ON (a.organization_id,a.id,a.client_id) = (v.organization_id,v.address_id,v.client_id)
+  WHERE a.sa_short_code IS NULL AND (v.organization_id, v.payload ->> 'sa_short_code') IN
+    ((pg_temp.i('a'),'ZYXQ1035'), (pg_temp.i('b'),'ZYXQ1036'))), 2, 'both codes survive only in those address histories');
+INSERT INTO address_code_registry(country_code, code_type, code_value, coordinates, provider_name, formatted_address)
+SELECT country, kind, code, 'POINT(44 25)'::geography, provider, 'private'
+FROM (VALUES ('SA','sa_short_code','ZYXQ1031','manual'), ('SA','sa_short_code','ZYXQ1032','manual'),
+             ('SA','sa_short_code','ZYXQ1033','manual'), ('SA','sa_short_code','ZYXQ1034','here_reference'),
+             ('SA','sa_short_code','ZYXQ1035','manual'), ('SA','sa_short_code','ZYXQ1036','manual'),
+             ('SA','other','ZYXQ1031','manual'), ('AE','sa_short_code','ZYXQ1031','manual')) x(country,kind,code,provider);
+SET CONSTRAINTS ALL IMMEDIATE;
+
+SELECT ok(NOT has_column_privilege('authenticated','public.marketing_demo_requests','organization_id','UPDATE')
+  AND NOT has_column_privilege('anon','public.marketing_demo_requests','organization_id','INSERT'),
+  'public callers cannot claim a conversion');
+SELECT ok(NOT has_function_privilege('service_role','public.tenant_erase_batch_v1(uuid,integer)','EXECUTE')
+  AND NOT has_function_privilege('authenticated','public.tenant_exclusive_address_codes_v1(uuid)','EXECUTE'),
+  'erasure and cross-tenant code inference remain private');
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '22023', 'tenant_not_closed', 'open tenant rejected');
+INSERT INTO organization_lifecycle(organization_id, status) VALUES (pg_temp.i('a'), 'closed')
+ON CONFLICT (organization_id) DO UPDATE SET status = 'closed';
+SELECT throws_ok(format('UPDATE marketing_demo_requests SET organization_id = %L WHERE id = %L',
+  pg_temp.i('a'), pg_temp.i('unowned')), '23514', 'demo_conversion_tenant_unavailable',
+  'a closed tenant cannot receive new conversion links behind the cursor');
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L, %L)', pg_temp.i('a'), n),
+  '22023', 'invalid_erasure_batch', 'reject invalid batch ' || coalesce(n::text,'null'))
+FROM unnest(ARRAY[NULL, 0, -1, 5001]) n;
+
+-- Exercise the retention boundary whether or not its separate deployment has landed.
+CREATE TABLE IF NOT EXISTS public.retention_legal_holds (
+  relation_name text, record_id uuid, organization_id uuid, reason text, starts_at timestamptz DEFAULT now(),
+  ends_at timestamptz, released_at timestamptz
+);
+INSERT INTO retention_legal_holds(relation_name, record_id, reason)
+VALUES ('public.bank_accounts', pg_temp.i('held'), 'Synthetic hold');
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L, 1)', pg_temp.i('a')),
+  '55000', 'tenant_erasure_legal_hold', 'a held record blocks completion');
+SELECT is((SELECT erase_step FROM organization_lifecycle WHERE organization_id = pg_temp.i('a')), 0,
+  'a hold leaves the cursor untouched');
+UPDATE retention_legal_holds SET released_at = now() WHERE record_id = pg_temp.i('held');
+INSERT INTO retention_legal_holds(relation_name, record_id, organization_id, reason)
+VALUES ('public.settings_resolution_log', pg_temp.i('log'), pg_temp.i('b'), 'Other tenant');
+INSERT INTO retention_legal_holds(relation_name, record_id, reason)
+SELECT 'public.address_code_registry', id, 'Synthetic cache hold' FROM address_code_registry
+WHERE (country_code,code_type,code_value) = ('SA','sa_short_code','ZYXQ1031');
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L, 1)', pg_temp.i('a')),
+  '55000', 'tenant_erasure_legal_hold', 'a cache hold blocks erasure before address evidence is lost');
+UPDATE retention_legal_holds SET released_at = now() WHERE relation_name = 'public.address_code_registry'
+  AND record_id IN (SELECT id FROM address_code_registry WHERE code_value = 'ZYXQ1031');
+CREATE FUNCTION pg_temp.drain() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  FOR n IN 1..40 LOOP
+    IF tenant_erase_batch_v1(pg_temp.i('a'), 1) THEN RETURN TRUE; END IF;
+  END LOOP;
+  RETURN FALSE;
+END $$;
+SELECT ok(pg_temp.drain(), 'one-row pages reach completion');
+SELECT is((SELECT jsonb_build_array(email, company, notes, ip_hash, marketing) FROM marketing_demo_requests
+  WHERE id = pg_temp.i('demo')), jsonb_build_array('erased-' || pg_temp.i('demo') || '@erased.invalid',
+  'Erased', NULL, NULL, '{}'::jsonb), 'only the verified public lead loses contact and marketing content');
+SELECT is((SELECT count(*)::int FROM marketing_demo_requests WHERE id IN (pg_temp.i('other'),pg_temp.i('unowned'))
+  AND email = 'same@example.test' AND notes = 'private'), 2, 'matching contacts and claimed tenant IDs do not establish ownership');
+SELECT is((SELECT jsonb_build_array(key, currency, is_active, name, bank_name, iban_last4, iban_sha256,
+  account_last4, account_sha256, metadata) FROM bank_accounts WHERE id = pg_temp.i('held')),
+  '["primary","SAR",false,null,null,null,null,null,null,{}]'::jsonb, 'preserve bank references without account derivatives');
+SELECT is((SELECT account_last4 FROM bank_accounts WHERE organization_id = pg_temp.i('b') AND key = 'primary'),
+  '5678', 'another account with the same key is unchanged');
+SELECT is((SELECT count(*)::int FROM marketplace_disputes WHERE opened_by_organization_id = pg_temp.i('a')
+  AND counterparty_organization_id = pg_temp.i('a') AND status = 'resolved' AND title = 'Erased'
+  AND category = 'general' AND description IS NULL AND resolution IS NULL AND metadata = '{}'), 1,
+  'closed single-tenant dispute loses free text');
+SELECT is((SELECT count(*)::int FROM marketplace_disputes WHERE opened_by_organization_id IN (pg_temp.i('a'),pg_temp.i('b'))
+  AND description = 'private' AND resolution = 'private'), 4, 'both orientations of shared cases, open and unrelated cases stay intact');
+SELECT is((SELECT body_template FROM message_templates m JOIN alert_rules r
+  ON (r.message_template_id,r.organization_id) = (m.id,m.organization_id)
+  WHERE r.id = pg_temp.i('rule') AND m.archived AND m.subject IS NULL), 'Erased', 'referenced template is archived in place');
+SELECT is((SELECT body_template FROM message_templates WHERE organization_id = pg_temp.i('b')
+  AND template_name = 'template-' || pg_temp.i('b')), 'private', 'other template is unchanged');
+SELECT is((SELECT count(*)::int FROM settings_resolution_log WHERE organization_id = pg_temp.i('a')
+  AND id = pg_temp.i('log')), 0, 'all timestamps for a repeated settings UUID are erased');
+SELECT is((SELECT count(*)::int FROM settings_resolution_log WHERE organization_id = pg_temp.i('b')
+  AND id = pg_temp.i('log')), 3, 'the same settings UUID and timestamps in another tenant survive');
+SELECT is((SELECT count(*)::int FROM address_code_registry WHERE country_code = 'SA' AND code_type = 'sa_short_code'
+  AND code_value = 'ZYXQ1031'), 0, 'remove an exclusive cached code before clearing the address');
+SELECT is((SELECT count(*)::int FROM address_code_registry WHERE code_value IN ('ZYXQ1031','ZYXQ1032','ZYXQ1033','ZYXQ1034')
+  AND formatted_address = 'private'), 5, 'keep foreign, shared, reference, other-country and other-kind entries');
+SELECT is((SELECT count(*)::int FROM address_code_registry WHERE code_value = 'ZYXQ1035'),
+  0, 'an exclusive historical address code is erased');
+SELECT is((SELECT formatted_address FROM address_code_registry WHERE code_value = 'ZYXQ1036'),
+  'private', 'a historical reference from another tenant protects a shared code');
+SELECT is((SELECT count(*)::int FROM addresses WHERE organization_id = pg_temp.i('a') AND sa_short_code IS NOT NULL),
+  0, 'normal address erasure still runs');
+SELECT is((SELECT count(*)::int FROM audit_table_changes WHERE table_name = 'marketing_demo_requests'
+  AND pk ->> 'id' = pg_temp.i('demo')::text AND (row_new IS NOT NULL OR row_old IS NOT NULL)), 0,
+  'snapshots before and after a verified conversion are cleared');
+SELECT is((SELECT count(*)::int FROM audit_table_changes WHERE table_name = 'address_code_registry'
+  AND coalesce(row_old,row_new) ->> 'code_value' = 'ZYXQ1031'
+  AND coalesce(row_old,row_new) ->> 'country_code' = 'SA'
+  AND coalesce(row_old,row_new) ->> 'code_type' = 'sa_short_code'), 0, 'no cached address left in deletion snapshots');
+SELECT is((SELECT count(*)::int FROM audit_table_changes WHERE table_name = 'marketing_demo_requests'
+  AND pk ->> 'id' = pg_temp.i('unowned')::text AND row_new ->> 'notes' = 'private'), 1,
+  'unverified public lead audit history is untouched');
+SELECT is((SELECT count(*)::int FROM audit_table_changes WHERE table_name = 'marketplace_disputes'
+  AND row_new ->> 'opened_by_organization_id' = pg_temp.i('a')::text
+  AND row_new ->> 'counterparty_organization_id' = pg_temp.i('b')::text
+  AND row_new ->> 'description' = 'private'), 1, 'shared dispute evidence is preserved');
+SELECT ok(tenant_erase_batch_v1(pg_temp.i('a'), 1), 'completed erasure is idempotent');
+SELECT * FROM finish();
+ROLLBACK;
