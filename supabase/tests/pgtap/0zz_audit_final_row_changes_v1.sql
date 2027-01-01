@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(26);
+SELECT plan(37);
 
 SELECT ok(NOT EXISTS (
   SELECT FROM (VALUES ('anon'), ('authenticated'), ('service_role')) AS roles(role_name)
@@ -33,6 +33,9 @@ CREATE TABLE public.pgtap_final_row (
 CREATE FUNCTION pg_temp.normalize_note() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.note := upper(btrim(NEW.note));
+  IF NEW.note = 'VETO' THEN
+    RETURN NULL;
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -42,9 +45,17 @@ CREATE TRIGGER z_set_updated_at BEFORE UPDATE ON public.pgtap_final_row
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 CREATE TABLE public.pgtap_final_partitioned (id integer PRIMARY KEY, note text) PARTITION BY RANGE (id);
+CREATE TABLE public.pgtap_final_mid PARTITION OF public.pgtap_final_partitioned
+  FOR VALUES FROM (10) TO (40) PARTITION BY RANGE (id);
+CREATE TABLE public.pgtap_final_always PARTITION OF public.pgtap_final_mid FOR VALUES FROM (10) TO (20);
+CREATE TABLE public.pgtap_final_replica PARTITION OF public.pgtap_final_mid FOR VALUES FROM (20) TO (30);
+CREATE TABLE public.pgtap_final_origin PARTITION OF public.pgtap_final_mid DEFAULT;
 CREATE TABLE public.pgtap_final_leaf PARTITION OF public.pgtap_final_partitioned DEFAULT;
 CREATE TRIGGER audit_row_change BEFORE INSERT OR UPDATE OR DELETE ON public.pgtap_final_partitioned
   FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+ALTER TABLE ONLY public.pgtap_final_mid ENABLE ALWAYS TRIGGER audit_row_change;
+ALTER TABLE public.pgtap_final_always ENABLE ALWAYS TRIGGER audit_row_change;
+ALTER TABLE public.pgtap_final_replica ENABLE REPLICA TRIGGER audit_row_change;
 CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.pgtap_final_partitioned
   FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
 CREATE VIEW public.pgtap_final_view AS SELECT id FROM public.pgtap_final_row;
@@ -76,19 +87,81 @@ SELECT results_eq(
   $$VALUES ('pgtap_final_leaf'::text, 'INSERT'::text, '{"id":1}'::jsonb)$$,
   'the partition clone records exactly one physical insert and no rejected candidate');
 
+CREATE TEMP VIEW partition_modes AS
+  SELECT c.relname::text AS rel, t.tgenabled::text AS mode, t.tgtype::integer AS mask
+  FROM pg_partition_tree('public.pgtap_final_partitioned') p
+  JOIN pg_class c ON c.oid = p.relid
+  JOIN pg_trigger t ON t.tgrelid = p.relid
+  WHERE t.tgname = 'audit_row_change' AND t.tgfoid = 'public.audit_capture_row_change()'::regprocedure;
+SELECT results_eq(
+  $$SELECT * FROM partition_modes ORDER BY rel$$,
+  $$VALUES ('pgtap_final_always', 'A', 29), ('pgtap_final_leaf', 'O', 29),
+    ('pgtap_final_mid', 'A', 29), ('pgtap_final_origin', 'O', 29),
+    ('pgtap_final_partitioned', 'O', 29), ('pgtap_final_replica', 'A', 29)$$,
+  'repair retains replica coverage at every level and adds origin coverage to replica-only clones');
+
+SET LOCAL session_replication_role = replica;
+INSERT INTO public.pgtap_final_partitioned (id) VALUES (2), (11), (21), (31);
+SET LOCAL session_replication_role = origin;
+INSERT INTO public.pgtap_final_partitioned (id) VALUES (3), (12), (22), (32);
+SELECT results_eq(
+  $$SELECT table_name, op, (pk->>'id')::int FROM public.audit_table_changes
+    WHERE table_name IN (SELECT rel FROM partition_modes) ORDER BY 3$$,
+  $$VALUES ('pgtap_final_leaf', 'INSERT', 1), ('pgtap_final_leaf', 'INSERT', 3),
+    ('pgtap_final_always', 'INSERT', 11), ('pgtap_final_always', 'INSERT', 12),
+    ('pgtap_final_replica', 'INSERT', 21), ('pgtap_final_replica', 'INSERT', 22),
+    ('pgtap_final_origin', 'INSERT', 32)$$,
+  'only replica-covered leaves log replicated inserts and every leaf logs ordinary inserts exactly once');
+
 -- An unchanged trigger must keep even its catalog tuple, not just its OID.
 CREATE TEMP TABLE installed AS SELECT oid, ctid AS version FROM pg_trigger
-WHERE tgrelid IN ('public.pgtap_final_row'::regclass, 'public.pgtap_final_partitioned'::regclass,
-  'public.pgtap_final_leaf'::regclass) AND tgname IN ('audit_row_change', 'audit_truncate_change');
+WHERE (tgrelid = 'public.pgtap_final_row'::regclass OR tgrelid IN (
+  SELECT relid FROM pg_partition_tree('public.pgtap_final_partitioned')
+)) AND tgname IN ('audit_row_change', 'audit_truncate_change');
 SELECT is((SELECT count(*) FROM public.ensure_audit_triggers()
   WHERE starts_with(table_name, 'pgtap_final_') AND (created_row_trigger OR created_truncate_trigger)),
   0::bigint, 'a second reconciliation reports no work');
 SELECT is((SELECT count(*) FROM installed i JOIN pg_trigger t ON t.oid = i.oid AND t.ctid = i.version),
-  5::bigint, 'healthy pairs and the clone are untouched');
+  9::bigint, 'healthy pairs and all mixed-mode clones are untouched');
+
+ALTER TABLE public.pgtap_final_replica ENABLE REPLICA TRIGGER audit_row_change;
+ALTER TABLE public.pgtap_final_leaf DISABLE TRIGGER audit_row_change;
+SELECT results_eq(
+  $$SELECT created_row_trigger, created_truncate_trigger FROM public.ensure_audit_triggers()
+    WHERE table_name = 'pgtap_final_partitioned'$$,
+  $$VALUES (true, false)$$, 'a healthy parent does not hide disabled or replica-only descendants');
+SELECT results_eq(
+  $$SELECT * FROM partition_modes WHERE rel IN ('pgtap_final_leaf', 'pgtap_final_replica') ORDER BY rel$$,
+  $$VALUES ('pgtap_final_leaf', 'O', 29), ('pgtap_final_replica', 'A', 29)$$,
+  'mode-only repair enables origin on both descendants without sacrificing replica coverage');
+SELECT is((SELECT count(*) FROM installed i JOIN pg_trigger t ON t.oid = i.oid AND t.ctid = i.version),
+  7::bigint, 'only the two drifted clones changed');
+
+CREATE OR REPLACE TRIGGER audit_row_change BEFORE INSERT OR UPDATE OR DELETE ON public.pgtap_final_partitioned
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+ALTER TABLE ONLY public.pgtap_final_partitioned ENABLE ALWAYS TRIGGER audit_row_change;
+ALTER TABLE public.pgtap_final_partitioned ENABLE REPLICA TRIGGER audit_truncate_change;
+SELECT results_eq(
+  $$SELECT created_row_trigger, created_truncate_trigger FROM public.ensure_audit_triggers()
+    WHERE table_name = 'pgtap_final_partitioned'$$,
+  $$VALUES (true, true)$$, 'repair also covers an ALWAYS parent and a replica-only statement trigger');
+SELECT results_eq(
+  $$SELECT rel, mode FROM partition_modes WHERE mode <> 'O'$$,
+  $$VALUES ('pgtap_final_partitioned'::text, 'A'::text)$$,
+  'restoring an ALWAYS parent does not recursively promote origin-only descendants');
+SET LOCAL session_replication_role = replica;
+TRUNCATE public.pgtap_final_partitioned;
+SET LOCAL session_replication_role = origin;
+TRUNCATE public.pgtap_final_partitioned;
+SELECT is((SELECT count(*) FROM public.audit_table_changes
+  WHERE table_name = 'pgtap_final_partitioned' AND op = 'TRUNCATE'), 2::bigint,
+  'statement audit retains replica coverage and gains ordinary coverage');
 
 SET LOCAL request.jwt.claims = '{"sub":"30000000-0000-0000-0000-000000000003"}';
 CREATE TEMP VIEW captured AS SELECT * FROM public.audit_table_changes
   WHERE schema_name = 'public' AND table_name = 'pgtap_final_row';
+INSERT INTO public.pgtap_final_row (id, note) VALUES (9, ' veto ');
+SELECT is((SELECT count(*) FROM captured), 0::bigint, 'a later BEFORE trigger veto produces no audit event');
 INSERT INTO public.pgtap_final_row (id, note, private_note) VALUES (1, ' first ', 'synthetic A');
 SELECT is((SELECT count(*) FROM captured), 1::bigint, 'one audit row for a plain insert');
 SELECT ok(EXISTS (
@@ -180,7 +253,15 @@ SELECT ok(EXISTS (SELECT FROM pg_trigger WHERE tgrelid = 'public.pgtap_final_row
   AND tgname = 'audit_row_change' AND tgfoid = 'pg_temp.normalize_note()'::regprocedure),
   'the unrelated same-name function binding survives');
 UPDATE public.table_contracts SET audit_enabled = false WHERE table_name = 'pgtap_final_row' AND table_schema = 'public';
-DROP TRIGGER audit_row_change ON public.pgtap_final_partitioned;
+UPDATE public.table_contracts SET audit_enabled = false WHERE table_name = 'pgtap_final_partitioned' AND table_schema = 'public';
+SELECT is((SELECT count(*) FROM public.ensure_audit_triggers()
+  WHERE table_name = 'pgtap_final_partitioned' AND NOT created_row_trigger AND NOT created_truncate_trigger),
+  1::bigint, 'disabling a partitioned contract reports no creations');
+SELECT is((SELECT count(*) FROM pg_trigger WHERE tgrelid IN (
+  SELECT relid FROM pg_partition_tree('public.pgtap_final_partitioned')
+) AND tgname IN ('audit_row_change', 'audit_truncate_change')), 0::bigint,
+  'disabling the parent removes the audit pair and all clones');
+UPDATE public.table_contracts SET audit_enabled = true WHERE table_name = 'pgtap_final_partitioned' AND table_schema = 'public';
 CREATE TRIGGER audit_row_change BEFORE UPDATE ON public.pgtap_final_leaf
   FOR EACH ROW EXECUTE FUNCTION pg_temp.normalize_note();
 SELECT throws_ok($$SELECT * FROM public.ensure_audit_triggers()$$, 'P0001',

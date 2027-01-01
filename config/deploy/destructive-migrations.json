@@ -97,10 +97,10 @@
   },
   {
     "file": "20270101043504_audit_final_row_changes_v1.sql",
-    "sha256": "93cb9fe41996a7d0b3f513ea442c5909ecbf69d18765f30f57103f9f5fd66573",
+    "sha256": "641644b2f298e02a3e83a7b5c7f9be3780cea2638e4bcb1d6c5b7892b27b41b1",
     "issue": 3003,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T04:45:09Z",
+    "approvedAt": "2027-01-01T06:30:18Z",
     "reason": "Replace legacy BEFORE audit triggers in place with AFTER capture. Only disabled public contracts can drop the two named triggers bound to audit_capture_row_change. No table, column or audit history is removed."
   }
 ]

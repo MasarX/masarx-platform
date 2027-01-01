@@ -321,8 +321,8 @@
     },
     {
       "file": "supabase/migrations/20270101043504_audit_final_row_changes_v1.sql",
-      "sha256": "93cb9fe41996a7d0b3f513ea442c5909ecbf69d18765f30f57103f9f5fd66573",
-      "reason": "Preserves ENABLE ALWAYS on a repaired audit trigger. The ALTER TABLE target is a quoted public contract table, and the trigger name comes only from the two canonical audit names. No dynamic grants or managed schema changes."
+      "sha256": "641644b2f298e02a3e83a7b5c7f9be3780cea2638e4bcb1d6c5b7892b27b41b1",
+      "reason": "Restore audit coverage per locked contract table or attached partition using ALTER TABLE ONLY. Schema and relation identifiers are quoted, trigger names are canonical and replica-capable modes become ALWAYS. No dynamic grants or managed schema grants."
     }
   ]
 }
