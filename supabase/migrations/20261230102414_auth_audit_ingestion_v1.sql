@@ -5,7 +5,7 @@
 -- Both paths use this function so action names, tenant attribution and redaction stay
 -- consistent across Console, Portal, FieldOps and Edge code.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101804_auth_audit_ingestion_v1'));
+SELECT pg_advisory_lock(hashtext('20261230102414_auth_audit_ingestion_v1'));
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
@@ -266,5 +266,5 @@ CREATE TRIGGER audit_auth_user_transition_capture
 -- which calls the service-only RPC above. No trigger is installed on the managed
 -- relation, so the migration cannot alter GoTrue-owned schema objects.
 
-SELECT pg_advisory_unlock(hashtext('20261230101804_auth_audit_ingestion_v1'));
+SELECT pg_advisory_unlock(hashtext('20261230102414_auth_audit_ingestion_v1'));
 COMMIT;
