@@ -296,7 +296,7 @@ BEGIN
     VALUES (ticket,other,'outbound','in_app',doc);
   ALTER TABLE support_messages ENABLE TRIGGER trg_support_messages_storage_v1;
   INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
-    SELECT organization_id,changed_at,gen_random_uuid(),'Synthetic consent',now() FROM organization_lifecycle WHERE organization_id IN (b,c,other);
+    SELECT organization_id,changed_at,gen_random_uuid(),'Synthetic consent',now() FROM organization_lifecycle WHERE organization_id IN (c,other);
   PERFORM tenant_storage_enqueue_v1(other);
   RETURN NEXT ok(tenant_storage_reference_conflict_v1(other,NULL,NULL) AND NOT tenant_storage_ready_v1(other),'foreign links block the referencing tenant too');
   RETURN NEXT ok(NOT tenant_storage_exclusive_v1(c,bucket,c || '/support'),
@@ -328,6 +328,8 @@ BEGIN
   -- The Storage API runs outside SQL. Seed its post-remove boundary directly.
   PERFORM register_storage_object_ownership_v1(bucket,b || '/gone',b,'artifacts',src);
   PERFORM register_storage_object_ownership_v1(bucket,b || '/crash',b,'artifacts',src);
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
+    SELECT b,changed_at,gen_random_uuid(),'Synthetic consent',now() FROM organization_lifecycle WHERE organization_id = b;
   RETURN NEXT is(tenant_storage_enqueue_v1(b),2,'missing metadata recorded without deletion');
   RETURN NEXT ok(NOT tenant_storage_ready_v1(b) AND (SELECT count(*) FROM tenant_storage_deletion_ledger_v1
     WHERE organization_id=b AND status='dead' AND last_error='unverified_absence') = 2,

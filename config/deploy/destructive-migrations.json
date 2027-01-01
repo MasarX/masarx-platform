@@ -88,15 +88,15 @@
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
   },
   {
-    "file": "20270101023008_tenant_erasure_continuation_v1.sql",
-    "sha256": "82af1673ba81f825a834785e2e8abcabc416d0197a7e98f601291b87bd56cf4c",
+    "file": "20270101042808_tenant_erasure_continuation_v1.sql",
+    "sha256": "86fdd9fc6fef9b978b2128cf74c918de339385bc87ca0bc1259afc20fe227005",
     "issue": 3007,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:42:04Z",
+    "approvedAt": "2027-01-01T04:29:57Z",
     "reason": "Invalidates legacy scan approvals and constrains scan_complete to live staff-confirmed requests so stale leases cannot authorize deletion. No rows or objects are deleted by migration. Keep both switches off and correct eligibility by rolling forward."
   },
   {
-    "file": "20270101023018_retire_browser_tenant_erasure_v1.sql",
+    "file": "20270101042818_retire_browser_tenant_erasure_v1.sql",
     "sha256": "c6e2770057aae57243e1376c761f352bd9f28e445423a3a5a892413bdeaabcf6",
     "issue": 3007,
     "actor": "tree-publisher[bot]",

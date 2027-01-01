@@ -32,7 +32,8 @@ CREATE POLICY tenant_erasure_worker_internal ON public.tenant_erasure_worker_v1
 CREATE FUNCTION public.tenant_erasure_enabled_v1()
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT to_regprocedure('public.audit_support_read_v1(uuid,text,uuid)') IS NOT NULL
-    AND to_regprocedure('public.audit_support_denied_v1(uuid,text,uuid,text,text)') IS NOT NULL
+    AND EXISTS (SELECT FROM pg_proc WHERE oid = to_regprocedure('public.audit_support_denied_v1(uuid,text,uuid,text,text)')
+      AND prorettype = 'jsonb'::regtype)
     AND to_regclass('public.retention_legal_holds') IS NOT NULL
     AND to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NOT NULL
     AND to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NOT NULL
@@ -72,7 +73,16 @@ $$;
 CREATE OR REPLACE FUNCTION public.tenant_files_to_erase_v1()
 RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $$ SELECT NULL::jsonb $$;
 
-CREATE OR REPLACE FUNCTION public.tenant_lifecycle_change_v1(p_args jsonb)
+-- Audit owns the RPCs. On a pre-audit schema only, temporarily give the
+-- unwrapped implementations the core names and restore them below.
+DO $$
+BEGIN
+  IF to_regprocedure('public.tenant_lifecycle_change_core_v1(jsonb)') IS NULL THEN
+    ALTER FUNCTION public.tenant_lifecycle_change_v1(jsonb) RENAME TO tenant_lifecycle_change_core_v1;
+    ALTER FUNCTION public.ui_platform_tenant_detail_v1(uuid) RENAME TO ui_platform_tenant_detail_core_v1;
+  END IF;
+END $$;
+CREATE OR REPLACE FUNCTION public.tenant_lifecycle_change_core_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
   v_actor uuid := auth.uid();
@@ -94,7 +104,6 @@ BEGIN
     END IF;
   ELSIF public.assert_own_tenant_v1('organizations.write') IS DISTINCT FROM v_org
      OR COALESCE(v_action, '') NOT IN ('schedule_closure', 'cancel_closure') THEN
-    PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'platform_staff_required: organizations.write', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'platform_staff_required: organizations.write' USING ERRCODE = '42501';
   END IF;
 
@@ -104,7 +113,6 @@ BEGIN
 
   SELECT o.name INTO v_name FROM public.organizations o WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' FOR UPDATE;
   IF v_name IS NULL THEN
-    PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'tenant_not_found', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
   END IF;
   SELECT * INTO v_before FROM public.organization_lifecycle WHERE organization_id = v_org FOR UPDATE;
@@ -113,17 +121,14 @@ BEGIN
 
   IF v_action IS NULL OR v_action = 'support_access'
      OR NOT (v_action = ANY (public.tenant_allowed_actions_v1(v_status, v_scheduled))) THEN
-    PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'tenant_action_not_allowed', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'tenant_action_not_allowed' USING ERRCODE = '22023',
       DETAIL = format('%s is not possible while the tenant is %s', COALESCE(v_action, 'This action'), v_status);
   END IF;
   IF v_reason IS NULL THEN
-    PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'reason_required', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023';
   END IF;
   IF (v_action IN ('close', 'erase') OR (v_action = 'schedule_closure' AND NOT v_staff))
      AND btrim(COALESCE(p_args ->> 'confirm_name', '')) IS DISTINCT FROM btrim(v_name) THEN
-    PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'confirm_name_mismatch', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'confirm_name_mismatch' USING ERRCODE = '22023';
   END IF;
 
@@ -181,82 +186,62 @@ BEGIN
 END;
 $function$;
 
--- Decorate the same staff-only rows for the list and drawer in one join.
-CREATE FUNCTION public.platform_tenant_status_rows_v1(p_organization_id uuid)
-RETURNS SETOF jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT t.row_data || jsonb_build_object('erase_pending',
-    t.row_data->>'lifecycle_status' = 'closed' AND q.requested_by IS NOT NULL)
-  FROM public.platform_tenant_rows_v1(p_organization_id, public.current_user_org_id())
-    WITH ORDINALITY AS t(row_data,position)
-  LEFT JOIN public.tenant_storage_requests_v1 q ON q.organization_id = (t.row_data->>'id')::uuid
-  ORDER BY t.position;
-$$;
-
-CREATE OR REPLACE FUNCTION public.ui_platform_tenants_v1()
-RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $$
+-- Preserve the installed health projection, ordering and page bounds.
+DO $$
 BEGIN
-  PERFORM public.assert_platform_staff_v1('organizations.read');
-  RETURN jsonb_build_object('generated_at', statement_timestamp(), 'tenants', COALESCE((
-    SELECT jsonb_agg(t) FROM public.platform_tenant_status_rows_v1(NULL) AS t), '[]'::jsonb));
-END;
-$$;
-
-ALTER FUNCTION api.ui_platform_tenant_detail_v1(uuid) VOLATILE;
-CREATE OR REPLACE FUNCTION public.ui_platform_tenant_detail_v1(p_organization_id uuid)
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp
-AS $function$
-DECLARE
-  v_tenant jsonb;
-  v_can_write boolean;
-BEGIN
-  PERFORM public.assert_platform_staff_v1('organizations.read');
-  PERFORM public.audit_support_read_v1(p_organization_id, 'organization_lifecycle', p_organization_id);
-  v_can_write := public.user_has_capability_v1('organizations.write');
-  SELECT t INTO v_tenant FROM public.platform_tenant_status_rows_v1(p_organization_id) AS t
-  WHERE p_organization_id IS NOT NULL;
-  IF v_tenant IS NULL THEN
-    RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
+  IF to_regprocedure('public.platform_tenant_batch_v1(uuid[],uuid)') IS NOT NULL THEN
+    ALTER FUNCTION public.platform_tenant_batch_v1(uuid[],uuid) RENAME TO platform_tenant_batch_core_v1;
+    CREATE FUNCTION public.platform_tenant_batch_v1(p_ids uuid[], p_own_organization_id uuid)
+    RETURNS SETOF jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $page$
+      SELECT t.item || jsonb_build_object('erase_pending', t.item->>'lifecycle_status' = 'closed' AND q.requested_by IS NOT NULL)
+      FROM public.platform_tenant_batch_core_v1(p_ids,p_own_organization_id) WITH ORDINALITY t(item,pos)
+      LEFT JOIN public.tenant_storage_requests_v1 q ON q.organization_id = (t.item->>'id')::uuid ORDER BY t.pos;
+    $page$;
+    REVOKE ALL ON FUNCTION public.platform_tenant_batch_v1(uuid[],uuid), public.platform_tenant_batch_core_v1(uuid[],uuid)
+      FROM PUBLIC,anon,authenticated,service_role,ui_rpc_executor,edge_api_caller_role;
+    GRANT EXECUTE ON FUNCTION public.platform_tenant_batch_v1(uuid[],uuid) TO postgres;
+  ELSE
+    ALTER FUNCTION public.platform_tenant_rows_v1(uuid,uuid) RENAME TO platform_tenant_rows_core_v1;
+    CREATE FUNCTION public.platform_tenant_rows_v1(p_organization_id uuid, p_own_organization_id uuid)
+    RETURNS SETOF jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $rows$
+      SELECT t.item || jsonb_build_object('erase_pending', t.item->>'lifecycle_status' = 'closed' AND q.requested_by IS NOT NULL)
+      FROM public.platform_tenant_rows_core_v1(p_organization_id,p_own_organization_id) WITH ORDINALITY t(item,pos)
+      LEFT JOIN public.tenant_storage_requests_v1 q ON q.organization_id = (t.item->>'id')::uuid ORDER BY t.pos;
+    $rows$;
+    REVOKE ALL ON FUNCTION public.platform_tenant_rows_v1(uuid,uuid), public.platform_tenant_rows_core_v1(uuid,uuid)
+      FROM PUBLIC,anon,authenticated,service_role,ui_rpc_executor,edge_api_caller_role;
+    GRANT EXECUTE ON FUNCTION public.platform_tenant_rows_v1(uuid,uuid) TO postgres;
   END IF;
+END $$;
 
-  RETURN jsonb_build_object(
-    'tenant', v_tenant,
-    -- Staff cannot lock themselves out of their own organization.
-    'allowed_actions', CASE WHEN v_can_write AND NOT (v_tenant ->> 'is_own_organization')::boolean
-      AND NOT (v_tenant ->> 'erase_pending')::boolean
-      AND (v_tenant ->> 'lifecycle_status' <> 'closed' OR public.tenant_erasure_available_v1())
-      THEN to_jsonb(public.tenant_allowed_actions_v1(v_tenant ->> 'lifecycle_status', (v_tenant ->> 'closure_scheduled_for')::timestamptz))
-      ELSE '[]'::jsonb END,
-    'history', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object('id', h.id, 'at', h.at, 'action', h.action, 'reason', h.reason,
-        'actor_name', (SELECT u.full_name FROM public.users u WHERE u.id = h.actor)) ORDER BY h.at DESC)
-      FROM (
-        SELECT d.id, d.timestamp AS at, d.decision_point AS action, d.decision_reason AS reason,
-          (d.decision_inputs ->> 'actor_user_id')::uuid AS actor
-        FROM public.decision_log d
-        WHERE d.organization_id = p_organization_id AND d.decision_category = 'tenant_lifecycle'
-        ORDER BY d.timestamp DESC LIMIT 100
-      ) h), '[]'::jsonb),
-    'sessions', public.support_sessions_json_v1(p_organization_id, v_can_write),
-    'support_session_max_minutes', public.tenant_lifecycle_policy_v1('support_session_max_minutes'),
-    'admins', COALESCE((
-      SELECT jsonb_agg(jsonb_build_object('name', a.full_name, 'email', a.email) ORDER BY a.full_name)
-      FROM (
-        SELECT u.full_name, u.email FROM public.users u
-        WHERE u.organization_id = p_organization_id AND u.user_type = 'ops_admin' AND lower(u.status) = 'active'
-          AND u.access_scope_type = 'tenant'
-        ORDER BY u.created_at LIMIT 10
-      ) a), '[]'::jsonb));
-END;
-$function$;
+ALTER FUNCTION public.ui_platform_tenant_detail_core_v1(uuid) RENAME TO ui_platform_tenant_detail_base_v1;
+CREATE FUNCTION public.ui_platform_tenant_detail_core_v1(p_organization_id uuid)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE result jsonb := public.ui_platform_tenant_detail_base_v1(p_organization_id);
+BEGIN
+  IF result #>> '{tenant,lifecycle_status}' = 'closed' AND
+     (result #>> '{tenant,erase_pending}' IS DISTINCT FROM 'false' OR NOT public.tenant_erasure_available_v1()) THEN
+    RETURN result || '{"allowed_actions":[]}'::jsonb;
+  END IF;
+  RETURN result;
+END $$;
+REVOKE ALL ON FUNCTION public.ui_platform_tenant_detail_base_v1(uuid), public.ui_platform_tenant_detail_core_v1(uuid),
+  public.tenant_lifecycle_change_core_v1(jsonb) FROM PUBLIC,anon,authenticated,service_role,ui_rpc_executor,edge_api_caller_role;
+GRANT EXECUTE ON FUNCTION public.ui_platform_tenant_detail_core_v1(uuid), public.tenant_lifecycle_change_core_v1(jsonb) TO postgres;
+DO $$
+BEGIN
+  IF to_regprocedure('public.tenant_lifecycle_change_v1(jsonb)') IS NULL THEN
+    ALTER FUNCTION public.tenant_lifecycle_change_core_v1(jsonb) RENAME TO tenant_lifecycle_change_v1;
+    ALTER FUNCTION public.ui_platform_tenant_detail_core_v1(uuid) RENAME TO ui_platform_tenant_detail_v1;
+    ALTER FUNCTION api.ui_platform_tenant_detail_v1(uuid) VOLATILE;
+    GRANT EXECUTE ON FUNCTION public.ui_platform_tenant_detail_v1(uuid), public.tenant_lifecycle_change_v1(jsonb) TO authenticated;
+  END IF;
+END $$;
 
 CREATE FUNCTION public.tenant_erasure_ready_v1(p_org uuid)
-RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
-BEGIN
-  IF public.tenant_storage_ready_v1(p_org) IS NOT TRUE THEN RETURN false; END IF;
-  IF to_regclass('public.platform_export_job_tenants') IS NULL THEN RETURN true; END IF;
-  IF to_regprocedure('public.platform_export_erasure_ready_v1(uuid)') IS NULL THEN RETURN false; END IF;
-  RETURN public.platform_export_erasure_ready_v1(p_org) IS TRUE;
-END;
+RETURNS boolean LANGUAGE sql VOLATILE SET search_path TO pg_catalog, pg_temp AS $$
+  -- Storage locks the closure and checks fresh mixed-export proof on each call.
+  SELECT public.tenant_storage_ready_v1(p_org) IS TRUE;
 $$;
 
 -- Process one request per transaction and rotate blocked tenants behind peers.
@@ -310,15 +295,10 @@ REVOKE ALL ON FUNCTION public.tenant_erasure_enabled_v1(), public.tenant_erasure
 GRANT EXECUTE ON FUNCTION public.tenant_erasure_enabled_v1(), public.tenant_erasure_available_v1(),
   public.tenant_erasure_ready_v1(uuid), public.tenant_erasure_tick_v1() TO postgres;
 REVOKE ALL ON FUNCTION api.tenant_storage_claim_deletions_v1(integer),
-  api.tenant_storage_authorize_deletion_v1(uuid,uuid), public.platform_tenant_status_rows_v1(uuid),
-  public.ui_platform_tenants_v1(), public.ui_platform_tenant_detail_v1(uuid), public.tenant_lifecycle_change_v1(jsonb)
-  FROM PUBLIC,anon,authenticated,service_role,ui_rpc_executor;
+  api.tenant_storage_authorize_deletion_v1(uuid,uuid)
+  FROM PUBLIC,anon,authenticated,service_role,ui_rpc_executor,edge_api_caller_role;
 GRANT EXECUTE ON FUNCTION api.tenant_storage_claim_deletions_v1(integer),
   api.tenant_storage_authorize_deletion_v1(uuid,uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.platform_tenant_status_rows_v1(uuid) TO postgres;
-GRANT EXECUTE ON FUNCTION public.ui_platform_tenants_v1(), public.ui_platform_tenant_detail_v1(uuid),
-  public.tenant_lifecycle_change_v1(jsonb) TO authenticated;
-
 -- Explicit operator activation only, after all dependencies are installed.
 SELECT cron.alter_job(cron.schedule('tenant_erasure_tick','* * * * *',
   'SELECT public.tenant_erasure_tick_v1()'), active := false);

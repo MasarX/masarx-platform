@@ -10,15 +10,22 @@ SELECT ok(NOT has_function_privilege(r, 'public.tenant_erasure_tick_v1()', 'EXEC
   AND NOT has_table_privilege(r, 'public.tenant_erasure_worker_v1', 'SELECT,INSERT,UPDATE,DELETE'),
   r || ' cannot start or bypass a staff request') FROM unnest(ARRAY['authenticated','anon','service_role','ui_rpc_executor']) r;
 
--- A raised denial rolls the audit row back. A temporary sequence still
--- observes the attempted event without changing the RPC error contract.
-CREATE TEMP SEQUENCE lifecycle_denials;
-CREATE FUNCTION pg_temp.observe_lifecycle_denial() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN PERFORM nextval('pg_temp.lifecycle_denials'); RETURN NEW; END;
-$$;
-CREATE TRIGGER observe_lifecycle_denial AFTER INSERT ON public.audit_events FOR EACH ROW
-  WHEN (NEW.action = 'organization_lifecycle.denied' AND NEW.reason = 'confirm_name_mismatch'
-    AND NEW.outcome = 'denied') EXECUTE FUNCTION pg_temp.observe_lifecycle_denial();
+SELECT ok(NOT has_function_privilege(r,p.oid,'EXECUTE'), r || ' cannot bypass audit via ' || p.proname)
+FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor','edge_api_caller_role']) r
+WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('ui_platform_tenant_detail_base_v1',
+  'ui_platform_tenant_detail_core_v1','tenant_lifecycle_change_core_v1','platform_tenant_batch_v1','platform_tenant_batch_core_v1');
+SELECT is(provolatile,'v'::"char",oid::regprocedure || ' permits audit writes') FROM pg_proc
+WHERE pronamespace IN ('public'::regnamespace,'api'::regnamespace) AND proname IN ('ui_platform_tenant_detail_v1','tenant_lifecycle_change_v1');
+
+CREATE FUNCTION pg_temp.http_mismatch(args jsonb) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE result jsonb;
+BEGIN
+  PERFORM set_config('request.method','POST',true),set_config('request.path','/rpc/tenant_lifecycle_change_v1',true);
+  result := api.tenant_lifecycle_change_v1(args);
+  PERFORM set_config('request.method','',true),set_config('request.path','',true);
+  RETURN ok(current_setting('response.status',true) = '400' AND result @> '{"ok":false,"code":"22023","message":"confirm_name_mismatch"}',
+    'HTTP name denial for ' || (args->>'action'));
+END $$;
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true), set_config('request.jwt.claim.role', 'authenticated', true),
@@ -60,6 +67,7 @@ DECLARE
   mapping uuid := gen_random_uuid();
   passes int := 0;
   lease record;
+  audited boolean := to_regprocedure('public.ui_tenant_account_core_v1()') IS NOT NULL;
   request jsonb := jsonb_build_object('organization_id',acme,'action','request_erase','reason','Requested','confirm_name','Lifecycle Acme');
   token text := gen_random_uuid()::text;
   change text := 'SELECT api.tenant_lifecycle_change_v1(%L::jsonb)';
@@ -205,7 +213,7 @@ BEGIN
   RETURN NEXT is(api.ui_tenant_account_v1() -> 'can_manage', 'false'::jsonb, 'the account page is read-only for them');
 
   RESET ROLE;
-  IF to_regprocedure('public.audit_append_attributed_v1(uuid,text,text,text,text,text,jsonb,jsonb,text,uuid,uuid,uuid,text,boolean)') IS NOT NULL THEN
+  IF audited THEN
     RETURN NEXT ok(EXISTS (SELECT FROM audit_events e WHERE e.organization_id = acme AND e.actor_user_id = staff
       AND e.action = 'organization_lifecycle.read' AND to_jsonb(e)->>'support_session_id' = session_id::text
       AND to_jsonb(e)->>'authorization_mode' = 'support_session'),'active account read retains support attribution');
@@ -282,6 +290,7 @@ BEGIN
   -- Closing: notice first, access until the date, then staff close and erase.
   RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'schedule_closure', 'reason', 'Leaving', 'confirm_name', 'Acme')),
     '22023', 'confirm_name_mismatch', 'the customer confirms with the exact name');
+  IF audited THEN RETURN NEXT pg_temp.http_mismatch(request || '{"action":"schedule_closure","confirm_name":"Other"}'); END IF;
   RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'schedule_closure', 'reason', 'Leaving', 'confirm_name', 'Lifecycle Acme')) ->> 'lifecycle_status',
     'closing', 'the customer plans the closure');
   RETURN NEXT is(public.current_user_org_id(), acme, 'and keeps access until the date');
@@ -301,6 +310,7 @@ BEGIN
   PERFORM pg_temp.act_as(staff2);
   RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', acme, 'action', 'close', 'reason', 'x', 'confirm_name', 'acme')),
     '22023', 'confirm_name_mismatch', 'closing needs the exact name');
+  IF audited THEN RETURN NEXT pg_temp.http_mismatch(request || '{"action":"close","confirm_name":"Other"}'); END IF;
   RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'close', 'reason', 'Notice over', 'confirm_name', 'Lifecycle Acme')) ->> 'lifecycle_status', 'closed', 'staff close it after the date');
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(public.current_user_org_id(), home, 'closing ends support access');
@@ -314,15 +324,20 @@ BEGIN
     'reason_required','erase requires nonblank text') FROM jsonb_array_elements('["","\t\n ",false,{},42]') v;
   RETURN NEXT throws_ok(format(change, request || '{"confirm_name":"Other"}'), '22023',
     'confirm_name_mismatch','erase requires the exact name');
+  IF audited THEN RETURN NEXT pg_temp.http_mismatch(request || '{"action":"request_erase","confirm_name":"Other"}'); END IF;
   PERFORM pg_temp.act_as(other_admin);
   RETURN NEXT throws_like(format(change, request), '%platform_staff_required%', 'another tenant cannot submit');
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_ok(format(change, request), '55000','tenant_erasure_unavailable','no configured worker');
   RESET ROLE;
-  RETURN NEXT is((SELECT last_value FROM pg_temp.lifecycle_denials),3::bigint,'incorrect names for schedule, close and erase attempted denial audits');
-  RETURN NEXT ok(EXISTS (SELECT FROM audit_events e WHERE e.actor_user_id = staff AND e.organization_id = acme
-    AND e.action = 'organization_lifecycle.read' AND e.resource_id = acme::text
-    AND to_jsonb(e)->>'support_session_id' IS NULL),'direct staff detail read is audited without a support session');
+  IF audited THEN
+    RETURN NEXT is((SELECT count(*) FROM audit_events WHERE organization_id = acme AND action = 'organization_lifecycle.denied'
+      AND reason = 'confirm_name_mismatch' AND outcome = 'denied' AND resource_id = acme::text),
+      3::bigint,'schedule, close and erase each persist one denial for HTTP only');
+    RETURN NEXT is((SELECT count(*) FROM audit_events e WHERE e.actor_user_id = staff AND e.organization_id = acme
+      AND e.action = 'organization_lifecycle.read' AND e.resource_id = acme::text AND e.support_session_id IS NULL),
+      1::bigint,'one direct staff detail read emits exactly one event');
+  END IF;
   RETURN NEXT ok(NOT EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id = acme),
     'closing and refused actions do not enqueue');
   SET LOCAL ROLE service_role;
@@ -340,7 +355,7 @@ BEGIN
   INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id,status,lease_token,lease_until,delete_authorized_at)
     SELECT acme,bucket_id,name,id,'processing',gen_random_uuid(),'infinity',now() FROM storage.objects WHERE name = acme || '/pod/photo.jpg'
     RETURNING * INTO STRICT lease;
-  PERFORM set_config('storage.allow_delete_query','true',true),set_config('request.method','DELETE',true),
+  PERFORM set_config('storage.operation','storage.object.delete',true),set_config('storage.allow_delete_query','true',true),set_config('request.method','DELETE',true),
     set_config('request.jwt.claim.role','service_role',true),set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',lease.lease_token)::text,true);
   RETURN NEXT throws_ok(format('DELETE FROM storage.objects WHERE id=%L',lease.object_id),'42501','storage_delete_permit_invalid','legacy permit cannot spend an unconfirmed scan');
   SET LOCAL ROLE authenticated;
@@ -350,14 +365,23 @@ BEGIN
     AND NOT result ? 'files', 'one request queues work and returns no object paths');
   PERFORM pg_temp.act_as(staff2);
   RETURN NEXT is(api.tenant_lifecycle_change_v1(request || '{"reason":"Duplicate"}'),result,'replay is idempotent');
-  RETURN NEXT ok(api.ui_platform_tenant_detail_v1(acme) @> '{"tenant":{"erase_pending":true},"allowed_actions":[]}'
-    AND jsonb_array_length(api.ui_platform_tenant_detail_v1(acme)->'allowed_actions') = 0, 'drawer shows pending without another erase');
+  result := api.ui_platform_tenant_detail_v1(acme);
+  RETURN NEXT ok(result @> '{"tenant":{"erase_pending":true}}' AND result->'allowed_actions' = '[]', 'drawer shows pending without another erase');
+  RETURN NEXT ok(api.ui_platform_tenants_v1()->'tenants' @> jsonb_build_array(result->'tenant'),'directory agrees with the pending drawer');
+  IF to_regprocedure('api.ui_platform_tenants_v1(text,text,text,jsonb,integer,text)') IS NOT NULL THEN
+    RETURN NEXT is(api.ui_platform_tenants_v1('lc-' || acme,p_limit => 1,p_group => 'total')->'tenants',
+      jsonb_build_array(result->'tenant'),'paged directory preserves pending status and health fields');
+  END IF;
   PERFORM set_config('storage.allow_delete_query','true',true);
   PERFORM pg_temp.act_as(other_admin);
   DELETE FROM storage.objects WHERE name LIKE '%' || acme || '%';
   GET DIAGNOSTICS passes = ROW_COUNT;
   RETURN NEXT is(passes,0,'another tenant cannot delete them');
   RESET ROLE;
+  IF audited THEN
+    RETURN NEXT is((SELECT count(*) FROM audit_events WHERE actor_user_id = staff2 AND organization_id = acme
+      AND action = 'organization_lifecycle.read' AND resource_id = acme::text),1::bigint,'pending detail emits one read and lists add none');
+  END IF;
   -- Even a stale pre-upgrade list cannot confer visibility or delete rights.
   UPDATE organization_lifecycle SET erase_files = jsonb_build_array(jsonb_build_object(
     'bucket','fieldops-evidence','name',acme || '/pod/photo.jpg')) WHERE organization_id = acme;

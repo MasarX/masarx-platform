@@ -315,7 +315,7 @@
       "reason": "Policies on storage.objects only, for authenticated. Drops the three label designer write policies and limits direct fieldops-evidence uploads to tenant and platform accounts. No role grants, ownership or managed schema change."
     },
     {
-      "file": "supabase/migrations/20270101023018_retire_browser_tenant_erasure_v1.sql",
+      "file": "supabase/migrations/20270101042818_retire_browser_tenant_erasure_v1.sql",
       "sha256": "c6e2770057aae57243e1376c761f352bd9f28e445423a3a5a892413bdeaabcf6",
       "reason": "Removes the two browser erasure policies and their restrictive read exceptions on storage.objects. Keeps own-tenant evidence, designer files, fonts and global asset rules unchanged. No managed role or schema privileges added."
     },
