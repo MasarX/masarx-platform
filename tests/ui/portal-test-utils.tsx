@@ -7,11 +7,13 @@ export async function renderPortal(
   ui: React.ReactElement,
   {
     locale = "en",
+    basePath = "/portal",
     capabilities = [],
     scopeType = null,
     scopeId = null,
   }: {
     locale?: "en" | "ar";
+    basePath?: string;
     capabilities?: string[];
     scopeType?: string | null;
     scopeId?: string | null;
@@ -20,7 +22,7 @@ export async function renderPortal(
   return renderWithIntl(
     <PortalContextProvider
       value={{
-        basePath: "/portal",
+        basePath,
         userId: "user-1",
         timeZone: "Asia/Riyadh",
         organization: { id: "org-1", name: "Test organization" },

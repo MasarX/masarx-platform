@@ -306,7 +306,7 @@ export function AuditExplorer({
         </table>
       </div>
       {nextHref && !error ? (
-        <ActionLink href={nextHref}>{t("next")}</ActionLink>
+        <ActionLink href={href(nextHref)}>{t("next")}</ActionLink>
       ) : null}
     </main>
   );
