@@ -320,7 +320,7 @@
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
     },
     {
-      "file": "supabase/migrations/20261230101906_acc07_session_cursor_revoke_parity_v1.sql",
+      "file": "supabase/migrations/20261230101934_acc07_session_cursor_revoke_parity_v1.sql",
       "sha256": "08bc67500254783eeda9b75d08fb60c62de053391ea64b654fddccd7b7c5dc0a",
       "reason": "Policies on storage.objects and realtime.messages for authenticated and ui_rpc_executor, with the session expiry and revocation predicate. The migration grants the executor predicate access only when required by its dependency plan and changes no managed-schema ownership or table grants."
     }
