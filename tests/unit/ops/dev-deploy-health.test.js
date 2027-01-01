@@ -27,9 +27,10 @@ test.each(['console', 'portal'])('sets the %s dev job limit from its timed deplo
 test('checks only dev deployments from main, after every deploy job and the renderer check', () => {
   const job = deploy.jobs['dev-health'];
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
-  expect(job.needs).toEqual(['admit', 'database', 'label-render-probe', 'console', 'console-v2', 'portal', 'landing', 'ingress']);
+  expect(job.needs).toEqual(['admit', 'select-dev-target', 'database', 'label-render-probe', 'console', 'console-v2', 'portal', 'landing', 'ingress']);
   expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
-  for (const name of job.needs.filter(name => !['admit', 'label-render-probe'].includes(name))) {
+  expect(job.if).toContain("needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt)");
+  for (const name of job.needs.filter(name => !['admit', 'select-dev-target', 'label-render-probe'].includes(name))) {
     expect(job.if).toContain(`needs.${name}.outputs.publication != ''`);
   }
   expect(job.concurrency).toMatchObject({ 'cancel-in-progress': false });

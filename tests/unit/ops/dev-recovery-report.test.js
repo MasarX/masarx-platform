@@ -39,7 +39,7 @@ test('keeps the existing modes, defaults, deployment restrictions and bounds', (
   expect(inputs.probe_run_attempt.default).toBe(1);
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.concurrency).toEqual({ group: 'scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}', 'cancel-in-progress': false });
-  expect(job.needs).toEqual(['admit', 'recovery-scope']);
+  expect(job.needs).toEqual(['admit', 'select-dev-target', 'recovery-scope']);
   expect(job.if).toContain("needs.admit.outputs.lane == 'dev-diagnostic' && !cancelled() &&");
   expect(job.if).toContain("inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1' && needs.recovery-scope.result == 'success' &&");
   expect(job.if).toContain("needs.recovery-scope.outputs.proof == format('absent:{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)");
@@ -64,7 +64,7 @@ test('only a presence boolean reaches preflight and both consumers take proof di
     RECOVERY_PREFLIGHT_RESULT: '${{ needs.recovery-scope.result }}',
     RECOVERY_SCOPE_PROOF: '${{ needs.recovery-scope.outputs.proof }}',
   };
-  expect(preflight.if).toBe("needs.admit.outputs.lane == 'dev-diagnostic' && inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1'");
+  expect(preflight.if).toBe("needs.admit.outputs.lane == 'dev-diagnostic' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && inputs.diagnostic_mode == 'recovery-report' && github.run_attempt == '1'");
   expect(preflight.outputs).toEqual({ proof: '${{ steps.scope.outputs.proof }}' });
   expect(preflight.steps[0].id).toBe('scope');
   expect(preflight.steps[0].env).toEqual({ FALLBACK_PRESENT: "${{ toJSON(secrets.DEV_RECOVERY_BINDING != '') }}" });

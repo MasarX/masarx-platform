@@ -16,12 +16,14 @@ const fixtureRef = 'abcdefghijklmnopqrst';
 const tenantStates = ['ready', 'placeholder_url', 'missing_url', 'missing_secret_ref', 'secret_unreadable', 'pin_mismatch', 'placeholder_secret'];
 
 test('runs one manual dry-run job in dev with only read access and pinned GitHub actions', () => {
-  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-dry-run'");
+  expect(job.if).toBe("${{ needs.admit.outputs.lane == 'dev-dry-run' && !cancelled() && "
+    + "needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) }}");
   expect(workflow.on.workflow_dispatch.inputs.project_ref).toMatchObject({ type: 'string' });
   expect(workflow.permissions).toEqual({ contents: 'read' });
   // Only the train applies to DEV, after the bundle it deploys is verified.
   expect(workflow.jobs.database.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && "
-    + "needs.verify-dev-bundle.result == 'success' && github.ref == 'refs/heads/main' }}");
+    + "needs.verify-dev-bundle.result == 'success' && needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && "
+    + "github.ref == 'refs/heads/main' }}");
   expect(job.permissions).toBeUndefined();
   expect(job.environment).toBe('dev');
   expect(job['timeout-minutes']).toBeGreaterThan(45);
@@ -37,9 +39,10 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
 
 test('runs the API proof only after successful DEV health and Edge publication from main', () => {
   const proof = workflow.jobs['api-caller-proof'];
-  expect(proof.needs).toEqual(['admit', 'database', 'dev-health']);
+  expect(proof.needs).toEqual(['admit', 'select-dev-target', 'database', 'dev-health']);
   expect(proof.environment).toEqual({ name: 'dev', deployment: false });
-  expect(proof.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.dev-health.result == 'success' && "
+  expect(proof.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && "
+    + "needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && needs.dev-health.result == 'success' && "
     + "needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}");
   const [check, results] = proof.steps.slice(-3);
   expect(check.run).toBe('node scripts/deploy/dev-api-caller-proof.cjs');
@@ -369,10 +372,10 @@ test('reports the outcome of every DEV surface', () => {
   expect(workflow.jobs.summary.if).toBe("${{ needs.admit.outputs.lane == 'train' && always() && needs.database.result != 'skipped' }}");
   for (const target of ['console', 'console-v2', 'portal', 'landing', 'ingress']) {
     const expectedNeeds = target === 'ingress'
-      ? ['admit', 'database']
+      ? ['admit', 'select-dev-target', 'database']
       : target === 'console-v2'
-      ? ['admit', 'verify-dev-bundle', 'database', 'label-render-probe']
-      : ['admit', 'verify-dev-bundle', 'database'];
+      ? ['admit', 'select-dev-target', 'verify-dev-bundle', 'database', 'label-render-probe']
+      : ['admit', 'select-dev-target', 'verify-dev-bundle', 'database'];
     expect(workflow.jobs[target].needs).toEqual(expectedNeeds);
     expect(workflow.jobs[target].if).toContain("needs.database.result == 'success'");
     expect(workflow.jobs.summary.needs).toContain(target);
@@ -381,7 +384,8 @@ test('reports the outcome of every DEV surface', () => {
 
 test('runs the configuration readout only on manual dispatch in dev with read access', () => {
   const readout = workflow.jobs['dev-api-schemas'];
-  expect(readout.if).toBe("needs.admit.outputs.lane == 'dev-api-schemas'");
+  expect(readout.if).toBe("${{ needs.admit.outputs.lane == 'dev-api-schemas' && !cancelled() && "
+    + "needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) }}");
   expect(readout.environment).toBe('dev');
   expect(readout['timeout-minutes']).toBe(10);
   expect(workflow.permissions).toEqual({ contents: 'read' });
