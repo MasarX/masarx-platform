@@ -40,11 +40,12 @@ test('concurrent worker wakes publish one redacted private export, then reap it 
     await allowSweep();
     await db.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [staff, email]);
     await db.query(`INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
-      VALUES ($1, $2, $3, 'Synthetic staff', 'ops_admin', 'active', 'platform')
+      VALUES ($1, $2, $3, 'Synthetic staff', 'super_admin', 'active', 'platform')
       ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type,
         status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type`, [staff, org.id, email]);
     await db.query('SET LOCAL ROLE authenticated');
-    await db.query("SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', $2, true)",
+    await db.query(`SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', $2, true),
+      set_config('request.jwt.claim.role', 'authenticated', true)`,
       [JSON.stringify({ sub: staff, role: 'authenticated', aal: 'aal2' }), staff]);
     const { rows: [{ job }] } = await db.query('SELECT api.platform_export_enqueue_v1($1::jsonb) AS job', [{
       tenant_ids: [org.id], datasets: ['users'], redaction_policy: 'strict', reason: 'Synthetic test', ticket_reference: randomUUID(),
