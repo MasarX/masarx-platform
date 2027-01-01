@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SET LOCAL request.jwt.claims = '{"role":"service_role"}';
-SELECT plan(27);
+SELECT plan(46);
 
 SELECT ok(NOT EXISTS (
   SELECT FROM unnest(ARRAY['anon', 'authenticated', 'edge_webhook_role', 'edge_api_gateway_role']) r
@@ -58,7 +58,8 @@ SELECT is(job#>'{spec,policy,domain_allowlist}', '["audit.example.test"]'::jsonb
 CREATE FUNCTION pg_temp.authorized() RETURNS boolean LANGUAGE sql AS $$
   SELECT api.confirm_audit_delivery_v1((job->>'id')::uuid, (job->>'lease_token')::uuid, job->>'fence') FROM receipt
 $$;
-SELECT ok(pg_temp.authorized(), 'fresh lease and signature authorize the send');
+SELECT throws_ok(format('SELECT api.finish_audit_delivery_v1(%L,%L,200,NULL)', job->>'id', job->>'lease_token'),
+  '22023', 'invalid_audit_result', 'a receipt requires a confirmed send') FROM receipt;
 SELECT is(api.confirm_audit_delivery_v1((job->>'id')::uuid, gen_random_uuid(), job->>'fence'), false,
   'wrong token cannot authorize a send') FROM receipt;
 UPDATE public.audit_delivery_destinations d SET enabled = false FROM fixture WHERE d.organization_id = org;
@@ -75,22 +76,85 @@ FROM fixture WHERE o.audit_event_id = event_id;
 SELECT is(pg_temp.authorized(), false, 'expiry during the lease revokes the send');
 UPDATE public.audit_delivery_outbox o SET payload_retention_until = now() + interval '1 day'
 FROM fixture WHERE o.audit_event_id = event_id;
+SELECT is(api.confirm_audit_delivery_v1((job->>'id')::uuid, (job->>'lease_token')::uuid, NULL), false,
+  'a missing fence does not reserve an attempt') FROM receipt;
+UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{policy,domain_allowlist}', '["audit.example.test","*."]')
+FROM fixture WHERE category = 'outbound_egress_policy' AND scope_id = org;
+SELECT is(public.audit_delivery_spec_v1((job->>'id')::uuid, (job->>'lease_token')::uuid), NULL::jsonb,
+  'a malformed sibling blocks the entire spec despite an exact host') FROM receipt;
+SELECT is(pg_temp.authorized(), false, 'invalid policy after claim revokes the fence');
+UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{policy,domain_allowlist}', '["audit.example.test"]')
+FROM fixture WHERE category = 'outbound_egress_policy' AND scope_id = org;
 UPDATE public.audit_delivery_outbox o SET leased_until = now() FROM fixture WHERE o.audit_event_id = event_id;
 SELECT is(pg_temp.authorized(), false, 'expired lease revokes authorization before reclaim');
 SELECT throws_ok(format('SELECT api.finish_audit_delivery_v1(%L,%L,200,NULL)', job->>'id', job->>'lease_token'),
   '42501', 'stale_audit_lease', 'late success cannot overwrite abandoned work') FROM receipt;
-UPDATE receipt SET job = api.claim_signed_audit_delivery_v1();
-SELECT ok(pg_temp.authorized(), 'reclaim issues a usable new lease');
+ALTER TABLE receipt ADD COLUMN previous jsonb;
+UPDATE receipt SET previous = job, job = api.claim_signed_audit_delivery_v1();
+SELECT ok(job->>'lease_token' <> previous->>'lease_token' AND job->>'id' = previous->>'id'
+  AND o.attempt_count = 0 AND o.dispatch_token IS NULL, 'pre-send reclaim rotates the lease without charging an attempt')
+FROM receipt JOIN public.audit_delivery_outbox o ON o.id = (job->>'id')::uuid;
+SELECT ok(pg_temp.authorized(), 'fresh lease and signature authorize the send after pre-send reclaim');
+SELECT is(pg_temp.authorized(), false, 'one lease cannot reserve twice');
 SELECT is(api.finish_audit_delivery_v1((job->>'id')::uuid, (job->>'lease_token')::uuid, 503, NULL),
   'pending', 'temporary failure uses the upstream backoff') FROM receipt;
 SELECT is(api.claim_signed_audit_delivery_v1(), NULL::jsonb, 'retry cannot be claimed early');
 UPDATE public.audit_delivery_outbox o SET next_attempt_at = now() FROM fixture WHERE o.audit_event_id = event_id;
 UPDATE receipt SET job = api.claim_signed_audit_delivery_v1();
+SELECT ok(pg_temp.authorized(), 'the next send can be reserved after recorded backoff');
 SELECT is(api.finish_audit_delivery_v1((job->>'id')::uuid, (job->>'lease_token')::uuid, 429, NULL),
   'dead', 'max attempts exhaust through the original recorder') FROM receipt;
 SELECT is(array_agg(a.response_code ORDER BY a.attempt_no), ARRAY[503,429], 'both attempts are durable')
 FROM public.audit_delivery_attempts a JOIN public.audit_delivery_outbox o ON o.id = a.outbox_id
 JOIN fixture ON o.audit_event_id = event_id;
+
+-- Simulate loss of the finish transaction. Advance only the test row, without sleeps.
+CREATE FUNCTION pg_temp.new_delivery(budget integer) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE fixture SET event_id = gen_random_uuid();
+  UPDATE public.audit_delivery_destinations d SET max_attempts = budget FROM fixture WHERE d.organization_id = org;
+  INSERT INTO public.audit_events(id, organization_id, category, action, outcome, actor_type, resource_type)
+    SELECT event_id, org, 'security', 'lost-receipt', 'success', 'system', 'fixture' FROM fixture;
+  PERFORM api.prepare_audit_deliveries_v1(1);
+END;
+$$;
+SELECT pg_temp.new_delivery(1);
+UPDATE receipt SET job = api.claim_signed_audit_delivery_v1();
+SELECT ok(pg_temp.authorized(), 'single allowed send reserved');
+SELECT is(o.dispatch_token, (job->>'lease_token')::uuid, 'reservation belongs to the confirmed lease')
+FROM receipt JOIN public.audit_delivery_outbox o ON o.id = (job->>'id')::uuid;
+UPDATE public.audit_delivery_outbox o SET leased_until = now() FROM fixture WHERE o.audit_event_id = event_id;
+SELECT is(api.claim_signed_audit_delivery_v1(), NULL::jsonb, 'a lost receipt cannot authorize a second send at limit one');
+SELECT ok(o.status = 'dead' AND o.attempt_count = 1 AND o.dispatch_token IS NULL AND o.lease_token IS NULL
+  AND a.attempt_no = 1 AND a.error_code = 'audit_receipt_missing' AND a.response_code IS NULL,
+  'the abandoned send consumed the only attempt and left durable evidence')
+FROM public.audit_delivery_outbox o JOIN fixture ON o.audit_event_id = event_id
+JOIN public.audit_delivery_attempts a ON a.outbox_id = o.id;
+SELECT throws_ok(format('SELECT api.finish_audit_delivery_v1(%L,%L,200,NULL)', job->>'id', job->>'lease_token'),
+  '42501', 'stale_audit_lease', 'a late receipt cannot overwrite reconciliation') FROM receipt;
+
+SELECT pg_temp.new_delivery(2);
+UPDATE receipt SET job = api.claim_signed_audit_delivery_v1();
+SELECT ok(pg_temp.authorized(), 'first send of two reserved');
+UPDATE public.audit_delivery_outbox o SET leased_until = now() FROM fixture WHERE o.audit_event_id = event_id;
+ALTER TABLE receipt ADD COLUMN before_reclaim timestamptz DEFAULT clock_timestamp();
+SELECT is(api.claim_signed_audit_delivery_v1(), NULL::jsonb, 'reclaim charges the send without immediately resending');
+SELECT ok(o.status = 'pending' AND o.attempt_count = 1
+  AND o.next_attempt_at BETWEEN before_reclaim + interval '30 seconds' AND clock_timestamp() + interval '30 seconds'
+  AND o.last_error = 'audit_receipt_missing', 'lost finish observes the configured 30 second backoff')
+FROM receipt, public.audit_delivery_outbox o JOIN fixture ON o.audit_event_id = event_id;
+UPDATE public.audit_delivery_outbox o SET next_attempt_at = now() FROM fixture WHERE o.audit_event_id = event_id;
+UPDATE receipt SET previous = job, job = api.claim_signed_audit_delivery_v1();
+SELECT ok(job#>>'{spec,idempotency_key}' = previous#>>'{spec,idempotency_key}'
+  AND job->>'lease_token' <> previous->>'lease_token', 'retry preserves the idempotency key and rotates the token') FROM receipt;
+SELECT is(api.confirm_audit_delivery_v1((previous->>'id')::uuid, (previous->>'lease_token')::uuid, previous->>'fence'),
+  false, 'prior token cannot reserve the retry') FROM receipt;
+SELECT ok(pg_temp.authorized(), 'fresh token can reserve the retry');
+SELECT is(api.finish_audit_delivery_v1((job->>'id')::uuid, (job->>'lease_token')::uuid, 204, NULL),
+  'succeeded', 'healthy receipt can finish the final allowed attempt') FROM receipt;
+SELECT ok(o.attempt_count = 2 AND o.dispatch_token IS NULL AND o.lease_token IS NULL,
+  'reservation and receipt charge exactly once per send')
+FROM public.audit_delivery_outbox o JOIN fixture ON o.audit_event_id = event_id;
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -15,7 +15,7 @@ const proxy = 'https://proxy.example.test';
 
 // Load the real JWT batch handler, policy, DNS checks and proxy adapter.
 // Only Deno's network boundary and the SDK's RPC transport are synthetic.
-async function auditWorker({ rpc, send, address = [8, 8, 8, 8].join('.'), proxyUrl = proxy }) {
+async function auditWorker({ rpc, send, dns = { A: [[8, 8, 8, 8].join('.')] }, proxyUrl = proxy }) {
   const shared = await import('../../supabase/functions/_shared/mod.mjs');
   const dbJwt = createEdgeDbJwt({ secret: randomBytes(32), role: 'edge_api_caller_role' });
   const config = {
@@ -46,7 +46,12 @@ async function auditWorker({ rpc, send, address = [8, 8, 8, 8].join('.'), proxyU
     require: name => modules[name], exports: {}, fetch: send, URL, Headers, Response, TextEncoder, Error,
     Deno: {
       serve: fn => { handler = fn; }, env: { get: key => config[key] },
-      createHttpClient: options => options, resolveDns: async (_, type) => type === 'A' ? [address] : [],
+      createHttpClient: options => options,
+      resolveDns: async (_, type) => {
+        if (!(type in dns)) throw Object.assign(new Error('No record'), { name: 'NotFound' });
+        if (dns[type] instanceof Error) throw dns[type];
+        return dns[type];
+      },
     },
   });
   async function invoke(body = { batch: 1 }, token = dbJwt, sweep = '1') {

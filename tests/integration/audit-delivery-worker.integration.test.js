@@ -2,7 +2,10 @@ const { createHash, createHmac, randomUUID, randomBytes } = require('node:crypto
 const { Client } = require('pg');
 const { auditWorker } = require('../shared/audit-delivery-worker');
 
-test('a scheduled audit-only wake signs, retries, then durably acknowledges the same exact request', async () => {
+test.each([
+  ['blocks a malformed mixed allowlist', ['audit.example.test', '*.'], false],
+  ['signs, retries and records the same request for a valid list', ['audit.example.test', '*.other.test'], true],
+])('a scheduled audit-only wake %s', async (_, domains, permitted) => {
   const { createOutboundWakeHandler } = await import('../../supabase/functions/outbound-wake/relay.mjs');
   const db = new Client({ connectionString: process.env.DATABASE_URL, statement_timeout: 5000 });
   const org = randomUUID();
@@ -52,15 +55,23 @@ test('a scheduled audit-only wake signs, retries, then durably acknowledges the 
       '{"enabled":true,"endpoint_url":"https://edge.example.test/functions/v1/api-caller"}',1,'Synthetic audit test')`);
     await db.query(`SELECT public.upsert_settings_value_v1('outbound_egress_policy','tenant',$1,
       jsonb_build_object('version',1,'policy', public.resolve_settings('outbound_egress_policy','global',NULL)->'policy' ||
-        '{"transport_mode":"guarded_proxy","domain_allowlist":["audit.example.test"],"domain_denylist":[],
+        '{"transport_mode":"guarded_proxy","domain_denylist":[],
           "allowed_methods":["POST"],"enforce_https_only":true,"block_private_networks":true,
           "max_timeout_seconds":60,"max_payload_bytes":262144,
-          "header_allowlist":["content-type","idempotency-key","x-masarx-signature"]}'::jsonb),1,'Synthetic audit test')`, [org]);
+          "header_allowlist":["content-type","idempotency-key","x-masarx-signature"]}'::jsonb ||
+        jsonb_build_object('domain_allowlist',$2::jsonb)),1,'Synthetic audit test')`, [org, JSON.stringify(domains)]);
     const { rows: [destination] } = await db.query(
       "SELECT public.create_audit_delivery_destination_v1($1,'webhook',$2,$3) AS id", [org, endpoint, ref]);
     await db.query(`INSERT INTO public.audit_events(id,organization_id,category,action,outcome,actor_type,resource_type,metadata)
       VALUES ($1,$2,'security','fixture','success','system','fixture','{"event":"تغيير","value":9007199254740993}')`, [event, org]);
     await sweep();
+    if (!permitted) {
+      expect(send).not.toHaveBeenCalled();
+      const blocked = await db.query(`SELECT status, last_error, dispatch_token FROM public.audit_delivery_outbox
+        WHERE audit_event_id=$1`, [event]);
+      expect(blocked.rows).toEqual([{ status: 'dead', last_error: 'audit_dispatch_blocked', dispatch_token: null }]);
+      return;
+    }
     expect(send).toHaveBeenCalledTimes(1);
     const { rows: [row] } = await db.query(`UPDATE public.audit_delivery_outbox SET next_attempt_at=now()
       WHERE audit_event_id=$1 AND status='pending' AND attempt_count=1 AND next_attempt_at>now()

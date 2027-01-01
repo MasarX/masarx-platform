@@ -1,6 +1,10 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
+-- A lease alone is reclaimable for free. Once confirmed, its send may have
+-- reached the receiver even if the worker never commits a receipt.
+ALTER TABLE public.audit_delivery_outbox ADD COLUMN dispatch_token uuid;
+
 CREATE INDEX audit_delivery_sign_idx ON public.audit_delivery_outbox (next_attempt_at, created_at)
   WHERE status = 'awaiting_signature';
 
@@ -117,7 +121,10 @@ BEGIN
   END IF;
   SELECT * INTO v_settings FROM public.resolve_settings_row_from_context('outbound_egress_policy',
     jsonb_build_object('organization_id', o.organization_id, 'call_type', 'audit_delivery')) LIMIT 1;
-  IF NOT FOUND OR v_settings.value->'policy' IS NULL
+  -- Require exact membership after whole-list validation. Edge also checks the
+  -- canonical HTTPS URL and raw exact host before performing any DNS lookup.
+  IF NOT FOUND OR (public.outbound_domain_allowlist_v1(
+       v_settings.value#>'{policy,domain_allowlist}', NULL) ? split_part(d.endpoint_url, '/', 3)) IS NOT TRUE
      OR o.leased_until IS NULL OR least(o.leased_until, o.payload_retention_until)
         <= clock_timestamp() + d.timeout_ms * interval '1 millisecond' THEN RETURN NULL; END IF;
   RETURN jsonb_build_object('url', d.endpoint_url, 'body', o.payload::text, 'signature', o.signature,
@@ -134,33 +141,52 @@ AS $function$
 DECLARE v_claim record; v_spec jsonb;
 BEGIN
   IF public.resolve_edge_dispatch_enabled_v1() IS NOT TRUE THEN RETURN NULL; END IF;
-  SELECT * INTO v_claim FROM public.claim_audit_delivery_v1(1, 90);
-  IF NOT FOUND THEN RETURN NULL; END IF;
-  v_spec := public.audit_delivery_spec_v1(v_claim.id, v_claim.lease_token);
-  RETURN jsonb_build_object('id', v_claim.id, 'lease_token', v_claim.lease_token, 'spec', v_spec,
-    'fence', encode(sha256(convert_to(v_spec::text, 'UTF8')), 'hex'));
+  FOR i IN 1..10 LOOP
+    SELECT * INTO v_claim FROM public.claim_audit_delivery_v1(1, 90);
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    -- Claim rotated the expired lease under lock. Charge a lost receipt through
+    -- the same recorder as a network failure before allowing any further send.
+    UPDATE public.audit_delivery_outbox SET dispatch_token = NULL
+      WHERE id = v_claim.id AND lease_token = v_claim.lease_token AND dispatch_token IS NOT NULL;
+    IF FOUND THEN
+      PERFORM public.record_audit_delivery_attempt_v1(v_claim.id, v_claim.lease_token,
+        'retryable', NULL, 'audit_receipt_missing', NULL);
+      CONTINUE;
+    END IF;
+    v_spec := public.audit_delivery_spec_v1(v_claim.id, v_claim.lease_token);
+    RETURN jsonb_build_object('id', v_claim.id, 'lease_token', v_claim.lease_token, 'spec', v_spec,
+      'fence', encode(sha256(convert_to(v_spec::text, 'UTF8')), 'hex'));
+  END LOOP;
+  RETURN NULL;
 END;
 $function$;
 
 CREATE FUNCTION api.confirm_audit_delivery_v1(p_id uuid, p_token uuid, p_fence text)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
 AS $function$
-  SELECT COALESCE(encode(sha256(convert_to(public.audit_delivery_spec_v1(p_id, p_token)::text, 'UTF8')),
-    'hex') = p_fence, false)
+DECLARE v_spec jsonb;
+BEGIN
+  v_spec := public.audit_delivery_spec_v1(p_id, p_token);
+  IF v_spec IS NULL OR encode(sha256(convert_to(v_spec::text, 'UTF8')), 'hex') IS DISTINCT FROM p_fence
+    THEN RETURN false; END IF;
+  UPDATE public.audit_delivery_outbox SET dispatch_token = p_token
+    WHERE id = p_id AND lease_token = p_token AND dispatch_token IS NULL;
+  RETURN FOUND;
+END;
 $function$;
 
 -- Never persist a provider response, URL, raw exception or caller-defined error.
 CREATE FUNCTION api.finish_audit_delivery_v1(p_id uuid, p_token uuid, p_code integer, p_failure text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
 AS $function$
-DECLARE v_status text; v_until timestamptz;
+DECLARE v_status text; v_until timestamptz; v_dispatch uuid;
 BEGIN
-  SELECT leased_until INTO v_until FROM public.audit_delivery_outbox
+  SELECT leased_until, dispatch_token INTO v_until, v_dispatch FROM public.audit_delivery_outbox
     WHERE id = p_id AND lease_token = p_token AND status = 'in_flight' FOR UPDATE;
   IF v_until IS NULL OR v_until <= clock_timestamp() THEN
     RAISE EXCEPTION 'stale_audit_lease' USING ERRCODE = '42501';
   END IF;
-  IF p_failure IS NULL AND p_code BETWEEN 100 AND 599 THEN
+  IF p_failure IS NULL AND p_code BETWEEN 100 AND 599 AND v_dispatch = p_token THEN
     v_status := CASE WHEN p_code BETWEEN 200 AND 299 THEN 'succeeded'
       WHEN p_code IN (408, 425, 429) OR p_code >= 500 THEN 'retryable' ELSE 'dead' END;
     IF v_status <> 'succeeded' THEN p_failure := 'audit_http_error'; END IF;
@@ -169,6 +195,7 @@ BEGIN
   ELSE
     RAISE EXCEPTION 'invalid_audit_result' USING ERRCODE = '22023';
   END IF;
+  UPDATE public.audit_delivery_outbox SET dispatch_token = NULL WHERE id = p_id AND dispatch_token = p_token;
   RETURN public.record_audit_delivery_attempt_v1(p_id, p_token, v_status, p_code, p_failure, NULL);
 END;
 $function$;

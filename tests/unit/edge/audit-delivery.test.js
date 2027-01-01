@@ -6,6 +6,8 @@ const key = randomBytes(32);
 const body = '{"event": "تغيير", "amount": 9007199254740993, "note": "sensitive-marker"}';
 const signature = 'sha256=' + createHmac('sha256', key).update(body).digest('hex');
 const host = 'audit.example.test';
+const publicA = [8, 8, 8, 8].join('.');
+const publicAAAA = '2606:4700:4700::1111';
 const url = 'https://' + host + '/events';
 const lease = { p_id: randomUUID(), p_token: randomUUID() };
 const fence = randomBytes(32).toString('hex');
@@ -71,8 +73,31 @@ test('rejects an untrusted batch role and request-supplied destinations or keys 
 });
 
 test.each([
+  ['IPv4 only', { A: [publicA] }], ['IPv6 only', { AAAA: [publicAAAA] }],
+  ['dual stack', { A: [publicA], AAAA: [publicAAAA] }],
+])('uses the guarded proxy for %s when the resolver reports absent families as NotFound', async (_, dns) => {
+  const { send, invoke } = await fixture({ dns });
+  await invoke();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(url, expect.objectContaining({ client: { proxy: { url: proxy } } }));
+});
+
+test.each([
+  ['no records', {}], ['empty DNS', { A: [], AAAA: [] }],
+  ['failed lookup', { A: [publicA], AAAA: new Error('DNS failure') }],
+  ['private DNS', { A: [[127, 0, 0, 1].join('.')] }],
+  ['mixed public and private DNS', { A: [publicA], AAAA: [publicAAAA, '::1'] }],
+])('rejects %s before reserving or sending', async (_, dns) => {
+  const { rpc, send, invoke } = await fixture({ dns });
+  await invoke();
+  expect(rpc.mock.calls.map(([name]) => name)).not.toContain('confirm_audit_delivery_v1');
+  expect(send).not.toHaveBeenCalled();
+  expect(rpc).toHaveBeenLastCalledWith('finish_audit_delivery_v1', { ...lease, p_code: null, p_failure: 'audit_transport_failed' });
+});
+
+test.each([
   ['stale fence', { live: false }], ['missing proxy even on DEV', { proxyUrl: '' }],
-  ['private DNS', { address: [127, 0, 0, 1].join('.') }], ['HTTP', { spec: { url: url.replace('https', 'http') } }],
+  ['HTTP', { spec: { url: url.replace('https', 'http') } }],
   ['userinfo', { spec: { url: url.replace(host, 'user@' + host) } }],
   ['query', { spec: { url: url + '?key=invalid' } }], ['invalid signature', { spec: { signature: null } }],
   ['direct transport', { policy: { transport_mode: 'direct_trusted_host' } }],
