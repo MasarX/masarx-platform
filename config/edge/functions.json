@@ -150,7 +150,13 @@
     {
       "name": "healthz",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/healthz", "methods": ["GET", "HEAD", "OPTIONS"], "version": "v1",
+        "auth": "public_no_jwt", "deprecated": false, "sunset": null,
+        "description": "Operational liveness and readiness probes for platform monitoring."
+      }
     }
   ],
   "dev_smoke": {

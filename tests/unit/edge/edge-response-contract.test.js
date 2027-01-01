@@ -8,31 +8,92 @@ const root = path.join(__dirname, "../../..");
 const registry = JSON.parse(fs.readFileSync(path.join(root, "config/edge/functions.json"), "utf8"));
 
 let shared;
-let contactlessCompiled;
 beforeAll(async () => {
   shared = await import(pathToFileURL(path.join(root, "supabase/functions/_shared/mod.mjs")).href);
-  contactlessCompiled = ts.transpileModule(
-    fs.readFileSync(path.join(root, "supabase/functions/contactless-pod-intake/index.ts"), "utf8"),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
-  ).outputText;
 });
 
-function loadContactless(env = {}) {
+function loadHandler(name, env = {}) {
+  const compiled = ts.transpileModule(
+    fs.readFileSync(path.join(root, "supabase/functions", name, "index.ts"), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
   let handler;
-  vm.runInNewContext(`(function(require,exports){${contactlessCompiled}\n})`, {
+  vm.runInNewContext(`(function(require,exports){${compiled}\n})`, {
     Request, Response, Headers, Set, Uint8Array, DataView, TextDecoder, AbortSignal, URL,
     crypto: globalThis.crypto,
-    Deno: { serve: (candidate) => { handler = candidate; }, env: { get: (key) => env[key] || "" } },
+    Deno: { serve: (candidate) => { handler = candidate; }, env: { get: (key) => env[key] } },
   })(specifier => {
     if (specifier === "./_shared/mod.mjs") return shared;
+    if (specifier === "./_shared/healthz.ts") return require("../../../supabase/functions/_shared/healthz");
     throw new Error(`Unexpected import: ${specifier}`);
   }, {});
   return handler;
 }
 
+describe("healthz Edge entrypoint", () => {
+  const requestId = "6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41";
+  const traceId = requestId.replaceAll("-", "");
+  const base = { contract: "healthz.v1", service: "edge" };
+  const route = "/functions/v1/healthz";
+
+  afterEach(() => jest.restoreAllMocks());
+
+  async function call(method, query = "") {
+    const handler = loadHandler("healthz", {
+      SUPABASE_URL: "https://backend.example.test",
+      SUPABASE_ANON_KEY: "synthetic",
+    });
+    const response = await handler(new Request("https://edge.example.test" + route + query, {
+      method, headers: { "x-request-id": requestId, traceparent: `00-${traceId}-00f067aa0ba902b7-01` },
+    }));
+    expect(response.headers.get("x-request-id")).toBe(requestId);
+    expect(response.headers.get("x-correlation-id")).toBe(requestId);
+    expect(response.headers.get("traceparent")).toMatch(new RegExp(`^00-${traceId}-[0-9a-f]{16}-01$`));
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return response;
+  }
+
+  test("declares an internal operational route without gateway JWT verification", () => {
+    expect(registry.functions.find(entry => entry.name === "healthz")).toMatchObject({
+      surface: "internal", auth_mode: "public_no_jwt",
+      route: { path: route, methods: ["GET", "HEAD", "OPTIONS"], version: "v1", auth: "public_no_jwt", deprecated: false },
+    });
+  });
+
+  test.each([["GET", "?mode=liveness"], ["OPTIONS", ""]])("%s liveness skips all probes", async (method, query) => {
+    const probe = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected probe"));
+    const response = await call(method, query);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ...base, ok: true, mode: "liveness" });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  test.each([200, 503])("returns only redacted readiness fields on %i and no body on HEAD", async status => {
+    jest.spyOn(globalThis, "fetch").mockImplementation(async url => {
+      if (url.pathname === "/functions/v1/api-gateway") {
+        return Response.json({ error: { code: "http_401" } }, { status: 401 });
+      }
+      return new Response("private dependency details", { status: url.pathname === "/rest/v1/" ? status : 200 });
+    });
+    const response = await call("GET");
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({
+      ...base, ok: status === 200, mode: "readiness",
+      checks: {
+        auth: { ok: true }, edge: { ok: true },
+        db: status === 200 ? { ok: true } : { ok: false, code: "http_503" },
+        queues: { ok: true, skipped: true }, cron: { ok: true, skipped: true },
+      },
+    });
+    const head = await call("HEAD");
+    expect(head.status).toBe(status);
+    expect(head.body).toBeNull();
+  });
+});
+
 describe("registry-wide Edge response contract", () => {
   test("loads all enabled registry entries and resolves a native entrypoint for each", () => {
-    expect(registry.functions).toHaveLength(29);
+    expect(registry.functions).toHaveLength(30);
     for (const entry of registry.functions) {
       expect(entry).toMatchObject({ name: expect.any(String), enabled: true });
       const entrypoint = path.join(root, "supabase/functions", entry.name, "index.ts");
@@ -393,7 +454,7 @@ describe("registry-wide Edge response contract", () => {
 
   test("contactless rejection responses are safe and carry correlation/request IDs", async () => {
     const requestId = "d4edc0de-4f2f-4e46-8d22-7a0e9d95a913";
-    const handler = loadContactless({ CONTACTLESS_POD_SIGNING_ORIGIN: "https://sign.example.test" });
+    const handler = loadHandler("contactless-pod-intake", { CONTACTLESS_POD_SIGNING_ORIGIN: "https://sign.example.test" });
     const response = await handler(new Request("https://edge.example.test", {
       method: "POST",
       headers: {
@@ -410,7 +471,7 @@ describe("registry-wide Edge response contract", () => {
     expect(body).toMatchObject({ ok: false, error: { code: "invalid_signing_token" }, correlation_id: requestId, request_id: requestId });
     expect(body.error.message).toBeUndefined();
 
-    const denied = await loadContactless({ CONTACTLESS_POD_SIGNING_ORIGIN: "https://sign.example.test" })(
+    const denied = await loadHandler("contactless-pod-intake", { CONTACTLESS_POD_SIGNING_ORIGIN: "https://sign.example.test" })(
       new Request("https://edge.example.test", { method: "POST", headers: { origin: "https://evil.example.test" } }),
     );
     expect(denied.status).toBe(403);
