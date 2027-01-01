@@ -178,6 +178,22 @@ describe('shell/TenantPicker — interaction', () => {
     );
   });
 
+  it('marks only the active branch in an organization and hides inactive nodes', async () => {
+    const rows = ['East', 'West', 'Closed'].map((id) => ({
+      id, organization_id: 'org_a', node_type: 'branch', node_key: id,
+      label_en: id, label_ar: id, is_active: id !== 'Closed',
+    }));
+    vi.spyOn(api, 'ui_list_resource_complete').mockResolvedValue({ rows, total: rows.length });
+    renderWithProviders(<TenantPicker />, { identity: {
+      user: { access_scope_type: 'platform', access_scope_id: null }, capabilities: ['all'],
+      scope: { tenant: { id: 'org_a', label: 'East', rank: 2, scopeKey: 'hierarchy:East' } },
+    } });
+    await userEvent.setup().click(screen.getByRole('button', { name: /active tenant/i }));
+    expect(await screen.findByRole('option', { name: /east/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: /west/i })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.queryByRole('option', { name: /closed/i })).toBeNull();
+  });
+
   it('Escape closes the popover', async () => {
     const user = userEvent.setup();
     renderWithProviders(<TenantPicker />, {

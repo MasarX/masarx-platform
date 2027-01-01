@@ -73,30 +73,13 @@ test("a failed read does not hide a later organization change", async () => {
   expect(frames.at(-1)).toBe("B rows");
 });
 
-test("starts with an empty cache when the hierarchical scope key changes", async () => {
-  readRows.mockResolvedValue("A rows");
-  const view = render(
-    <QueryProvider userId="user-a" organizationId="org-a" scopeKey="org-a:branch-a">
-      <Rows />
-    </QueryProvider>,
-  );
-  await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("A rows"));
-  readRows.mockResolvedValue("B rows");
-  view.rerender(
-    <QueryProvider userId="user-a" organizationId="org-a" scopeKey="org-a:branch-b">
-      <Rows />
-    </QueryProvider>,
-  );
-  await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("B rows"));
-});
-
-test("same-organization hierarchy scopes do not share the QueryClient cache", async () => {
+test.each(["org-a:", "hierarchy:"])("isolates same-organization scope keys with prefix %s", async (prefix) => {
   readRows.mockResolvedValue("Branch A rows");
-  const view = render(page("user-a", "org-a", "hierarchy:branch-a"));
+  const view = render(page("user-a", "org-a", `${prefix}branch-a`));
   await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("Branch A rows"));
   readRows.mockResolvedValue("Branch B rows");
   frames = [];
-  view.rerender(page("user-a", "org-a", "hierarchy:branch-b"));
+  view.rerender(page("user-a", "org-a", `${prefix}branch-b`));
   await waitFor(() => expect(screen.getByTestId("rows").textContent).toBe("Branch B rows"));
   expect(frames).not.toContain("Branch A rows");
 });

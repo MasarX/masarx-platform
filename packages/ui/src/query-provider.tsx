@@ -17,40 +17,19 @@ type QueryProviderProps = {
  * One cache per person, organization, and effective hierarchy scope. When one changes the pages
  * below start again with an empty cache, so nobody sees rows read for another scope in the same tab.
  */
-export function QueryProvider({
-  children,
-  userId,
-  organizationId,
-  scopeKey,
-}: QueryProviderProps) {
-  const [owner, setOwner] = React.useState({
-    userId,
-    organizationId,
-    scopeKey: scopeKey ?? null,
-  });
+export function QueryProvider({ children, userId, organizationId, scopeKey = null }: QueryProviderProps) {
+  const [owner, setOwner] = React.useState({ userId, organizationId, scopeKey });
   // A failed context read leaves the organization unknown; for the same person that is no change.
   const nextOrganizationId =
-    userId === owner.userId
-      ? (organizationId ?? owner.organizationId)
-      : organizationId;
-  const nextScopeKey =
-    userId === owner.userId ? (scopeKey ?? owner.scopeKey) : (scopeKey ?? null);
-  if (
-    userId !== owner.userId ||
-    nextOrganizationId !== owner.organizationId ||
-    nextScopeKey !== owner.scopeKey
-  ) {
-    setOwner({
-      userId,
-      organizationId: nextOrganizationId,
-      scopeKey: nextScopeKey,
-    });
+    userId === owner.userId ? (organizationId ?? owner.organizationId) : organizationId;
+  const sameTenant = userId === owner.userId && nextOrganizationId === owner.organizationId;
+  const nextScopeKey = sameTenant ? (scopeKey ?? owner.scopeKey) : scopeKey;
+  if (!sameTenant || nextScopeKey !== owner.scopeKey) {
+    setOwner({ userId, organizationId: nextOrganizationId, scopeKey: nextScopeKey });
   }
 
   return (
-    <OwnedQueryProvider
-      key={JSON.stringify([owner.userId, owner.organizationId, owner.scopeKey])}
-    >
+    <OwnedQueryProvider key={JSON.stringify([owner.userId, owner.organizationId, owner.scopeKey])}>
       {children}
     </OwnedQueryProvider>
   );
@@ -68,7 +47,7 @@ function OwnedQueryProvider({ children }: { children: React.ReactNode }) {
             retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 3000),
           },
         },
-      }),
+      })
   );
 
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;

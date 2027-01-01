@@ -241,6 +241,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
   const [cacheEpoch, setCacheEpoch] = useState(0);
   const sessionUserId = useRef<string | null>(null);
   const authGeneration = useRef(0);
+  const switchRequest = useRef(0);
 
   /**
    * Call before showing an identity. Another person, organization, support visit, or rights set
@@ -279,6 +280,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         ]);
       const previous = cacheOwner.current;
       if (previous === next) return;
+      switchRequest.current += 1;
       cacheOwner.current = next;
       if (previous === null) return;
       void queryClient.cancelQueries();
@@ -500,11 +502,12 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           const requestedScopeKey = resolveScopeKey(merged, requestedOrganizationId);
           // Scope changes cross a server authorization boundary. The picker is only a request;
           // persist and replace the cache owner after the membership/platform RPC accepts it.
+          const request = ++switchRequest.current;
           void (async () => {
-            const { error } = await authClient.rpc('organization_switch_v1', {
+            const { data, error } = await authClient.rpc('organization_switch_v1', {
               p_organization_id: requestedOrganizationId,
             });
-            if (error) return;
+            if (request !== switchRequest.current || error || data?.organization_id !== requestedOrganizationId) return;
             persistActiveTenantScope(user, merged);
             claimCaches({
               userId: user.id,
@@ -586,6 +589,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     });
 
     return () => {
+      switchRequest.current += 1;
       data.subscription.unsubscribe();
     };
   }, [mockValue, refreshSession, dropIdentity]);

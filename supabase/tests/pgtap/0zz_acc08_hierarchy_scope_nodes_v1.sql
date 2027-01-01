@@ -2,7 +2,7 @@
 -- outside the authenticated user's closure, even though it is SECURITY DEFINER.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(8);
+SELECT plan(13);
 
 SELECT ok(to_regprocedure('public.hierarchy_scope_nodes_v1()') IS NOT NULL,
   'hierarchy scope RPC exists');
@@ -14,13 +14,20 @@ SELECT ok(NOT has_function_privilege('anon', 'public.hierarchy_scope_nodes_v1()'
   'anonymous cannot execute hierarchy scope RPC');
 SELECT ok(EXISTS (
   SELECT 1
-    FROM jsonb_array_elements(public.resolve_settings_merged('ui_read_registry', 'platform', NULL)->'resources') r
+    FROM jsonb_array_elements(public.resolve_settings_merged('ui_read_registry', public.get_root_scope_type_key_v1(), NULL)->'resources') r
    WHERE r->>'key' = 'hierarchy_nodes'
-     AND r->>'relation' = 'public.hierarchy_nodes'
+     AND r->>'relation' = 'public.hierarchy_scope_read_v1'
      AND r->>'capability_read' = 'organizations.read'
 ), 'live ui_read_registry exposes hierarchy_nodes');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.hierarchy_nodes'::regclass),
   'hierarchy node RLS remains enabled');
+
+SELECT ok(has_table_privilege('ui_rpc_executor', 'public.hierarchy_scope_read_v1', 'SELECT')
+  AND has_function_privilege('ui_rpc_executor', 'public.hierarchy_scope_rows_v1()', 'EXECUTE')
+  AND NOT has_table_privilege('ui_rpc_executor', 'public.hierarchy_nodes', 'SELECT,INSERT,UPDATE,DELETE')
+  AND NOT has_function_privilege('ui_rpc_executor', 'public.organization_membership_is_active_v1(uuid,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.hierarchy_scope_rows_v1()', 'EXECUTE'),
+  'registry reads only the scoped projection and preserves private helpers');
 
 DO $fixture$
 DECLARE
@@ -37,8 +44,7 @@ BEGIN
   VALUES (user_id, org_id, 'acc08-scope@example.test', 'ACC08 Scope User', 'ops_admin', 'active', 'tenant', NULL)
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.organization_memberships (organization_id, user_id, role_key)
-  VALUES (org_id, user_id, 'owner')
-  ON CONFLICT (organization_id, user_id) DO UPDATE SET is_active = TRUE;
+  VALUES (org_id, user_id, 'member');
   INSERT INTO public.hierarchy_nodes (id, organization_id, node_type, node_key, label_en, label_ar, metadata)
   VALUES
     (visible_id, org_id, 'branch', 'acc08-visible', 'Visible branch', 'فرع ظاهر', '{}'),
@@ -65,6 +71,18 @@ SELECT ok(NOT EXISTS (
   SELECT 1 FROM jsonb_array_elements(public.hierarchy_scope_nodes_v1()->'nodes') n
    WHERE n->>'id' = '8a7b1c0d-8840-4840-8840-884088408840'
 ), 'scope RPC omits a same-organization branch outside the user closure');
+SELECT is(api.organization_switch_v1('8a7b1c0d-8810-4810-8810-881088108810')->>'organization_id',
+  '8a7b1c0d-8810-4810-8810-881088108810', 'active membership accepts the switch');
+SELECT throws_ok($$SELECT api.organization_switch_v1('8a7b1c0d-8890-4890-8890-889088908890')$$,
+  '42501', 'organization_switch:membership_required', 'nonmembers cannot probe organization existence');
+RESET ROLE;
+UPDATE public.organization_memberships SET is_active = FALSE
+ WHERE user_id = '8a7b1c0d-8820-4820-8820-882088208820' AND organization_id = '8a7b1c0d-8810-4810-8810-881088108810';
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$SELECT api.organization_switch_v1('8a7b1c0d-8810-4810-8810-881088108810')$$,
+  '42501', 'organization_switch:membership_required', 'revoked membership prevents switching');
+SELECT throws_ok($$SELECT api.hierarchy_scope_nodes_v1()$$,
+  '42501', 'hierarchy_scope:membership_required', 'revoked membership prevents hierarchy reads');
 RESET ROLE;
 
 SELECT * FROM finish();

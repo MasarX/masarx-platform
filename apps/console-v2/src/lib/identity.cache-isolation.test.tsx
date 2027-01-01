@@ -10,6 +10,7 @@ const auth = vi.hoisted(() => ({
   emit: null as null | ((event: string, session: unknown) => void),
   session: null as unknown,
   hydrate: vi.fn(),
+  rpc: vi.fn(),
   hydrateMetadata: vi.fn(async () => undefined),
 }));
 
@@ -23,7 +24,7 @@ vi.mock('./auth', () => ({
         return { data: { subscription: { unsubscribe: () => undefined } } };
       },
     },
-    rpc: vi.fn(async () => ({ data: null, error: null })),
+    rpc: auth.rpc,
   }),
   hydrateConsoleIdentity: auth.hydrate,
   rememberConsoleAuthRedirect: vi.fn(),
@@ -95,6 +96,7 @@ function Rows() {
     <>
       <p data-testid="rows">{`${user.id}/${currentTenantId()}:${rows.data ?? '-'}`}</p>
       <button onClick={() => switchScope({ tenant: { id: 'org_b', label: 'B', rank: 2 } })}>Switch</button>
+      <button onClick={() => switchScope({ tenant: { id: 'org_a', label: 'Branch', rank: 2, scopeKey: 'hierarchy:branch' } })}>Branch</button>
       <button onClick={() => setOneTimeDialogToken('one-time-source-secret')}>Show token</button>
       {oneTimeDialogToken ? (
         <div role="dialog" data-testid="one-time-token-dialog">
@@ -147,6 +149,7 @@ describe('IdentityProvider cache isolation', () => {
     frames = [];
     screenMounts = 0;
     auth.hydrate.mockReset();
+    auth.rpc.mockReset().mockImplementation(async (_, args) => ({ data: { organization_id: args.p_organization_id } }));
     auth.hydrateMetadata.mockClear();
   });
 
@@ -299,6 +302,21 @@ describe('IdentityProvider cache isolation', () => {
 
     await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_b:B rows'));
     expect(frames).not.toContain('admin/org_b:A rows');
+    expect(liveMetadataCache.workflowTemplateIds).toEqual({});
+  });
+
+  it('isolates a same-tenant branch and ignores a late response from an earlier switch', async () => {
+    await open(identity('admin', 'org_a', 'platform'));
+    let finish!: (value: unknown) => void;
+    auth.rpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
+    readRows.mockResolvedValue('Branch rows');
+    frames = [];
+    await act(async () => screen.getByRole('button', { name: 'Branch' }).click());
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:Branch rows'));
+    await act(async () => finish({ data: { organization_id: 'org_b' } }));
+    expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:Branch rows');
+    expect(frames).not.toContain('admin/org_a:A rows');
     expect(liveMetadataCache.workflowTemplateIds).toEqual({});
   });
 

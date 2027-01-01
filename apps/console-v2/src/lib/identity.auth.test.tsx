@@ -59,7 +59,7 @@ function installClient(session: unknown) {
         return { data: { subscription: { unsubscribe: authMocks.unsubscribe } } };
       }),
     },
-    rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
+    rpc: vi.fn().mockResolvedValue({ data: { organization_id: 'org_live_2' }, error: null }),
   };
 }
 
@@ -116,7 +116,7 @@ describe('lib/identity - Supabase live auth hydration', () => {
           return { data: { subscription: { unsubscribe: authMocks.unsubscribe } } };
         }),
       },
-    rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
+      rpc: vi.fn(),
     };
     authMocks.hydrateConsoleIdentity.mockResolvedValue(snapshot);
 
@@ -178,7 +178,6 @@ describe('lib/identity - Supabase live auth hydration', () => {
       result.current.switchScope({
         tenant: { id: 'org_live_2', label: 'Second Live Tenant', rank: 2 },
       });
-      await Promise.resolve();
     });
 
     await waitFor(() => expect(result.current.scope.tenant).toMatchObject({
@@ -187,6 +186,16 @@ describe('lib/identity - Supabase live auth hydration', () => {
     }));
     expect(result.current.currentScopeType()).toBe('platform');
     expect(result.current.currentTenantId()).toBe('org_live_2');
+  });
+
+  it('leaves the active scope untouched when the switch receipt names a different organization', async () => {
+    installClient({ access_token: 'tok' });
+    authMocks.hydrateConsoleIdentity.mockResolvedValue(snapshot);
+    const { result } = renderHook(() => useIdentity(), { wrapper });
+    await waitFor(() => expect(result.current.authStatus).toBe('authenticated'));
+    await act(async () => result.current.switchScope({ tenant: { id: 'org_live_3', rank: 2 } }));
+    expect(authMocks.client?.rpc).toHaveBeenCalledWith('organization_switch_v1', { p_organization_id: 'org_live_3' });
+    expect(result.current.currentScopeKey()).toBe('organization:org_live_1');
   });
 
   it('persists the platform active tenant lens across live auth hydration', async () => {
@@ -208,11 +217,12 @@ describe('lib/identity - Supabase live auth hydration', () => {
     const first = renderHook(() => useIdentity(), { wrapper });
     await waitFor(() => expect(first.result.current.authStatus).toBe('authenticated'));
 
-    act(() => {
+    await act(async () => {
       first.result.current.switchScope({
         tenant: { id: 'org_live_2', label: 'Second Live Tenant', rank: 2 },
       });
     });
+    expect(first.result.current.currentTenantId()).toBe('org_live_2');
     first.unmount();
 
     const second = renderHook(() => useIdentity(), { wrapper });
