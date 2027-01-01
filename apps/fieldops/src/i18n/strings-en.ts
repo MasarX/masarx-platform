@@ -1226,6 +1226,7 @@ export const EN_STRINGS = {
     scanA11y: "Scan a label",
   },
   outbox: {
+    savedLocally: "Saved on this phone",
     queueSummary: "To send: {count}, {status}",
     title: "Waiting to send",
     connectivity: {
@@ -1736,7 +1737,6 @@ export const EN_STRINGS = {
     proofSaved: "Proof saved",
     pendingTitle: "Delivery pending sync",
     partialPendingTitle: "Partial delivery pending sync",
-    savedLocally: "Saved on this phone",
     proofPendingSync: "Proof saved on this phone. Sync pending.",
     waitingToSend: "Saved, will send online",
     nextStop: "Next, stop {seq}",
@@ -2864,7 +2864,6 @@ export const EN_STRINGS = {
       inboundDockSub: "Trucks to unload",
       manifest: "Load list",
       holdSub: "Need a decision",
-      syncSub: "Saved on this phone",
     },
     driversInQueueHeading: "Drivers waiting",
     coldLabel: "Cold parcels",

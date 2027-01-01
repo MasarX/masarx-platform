@@ -98,7 +98,7 @@ function quickActionCopy(
     case "day-count":
       return { label: strings.eodReconSheet.title, sub: strings.loaderHub.dayCountSub };
     case "sync":
-      return { label: strings.taskViews.typeSync, sub: tiles.syncSub };
+      return { label: strings.taskViews.typeSync, sub: strings.outbox.savedLocally };
     default:
       reportUncataloguedLabel("loader_today_quick_action", rowId);
       return { label: action.label, sub: action.sub };

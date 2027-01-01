@@ -142,7 +142,7 @@ test.each([
     onGoToNext={noop} onBackToTasks={noop}
   />);
   expect(screen.getByText(parcelsExpected === null ? copy.pendingTitle : copy.partialPendingTitle)).toBeInTheDocument();
-  expect(screen.getByText(copy.savedLocally)).toBeInTheDocument();
+  expect(screen.getByText(strings.outbox.savedLocally)).toBeInTheDocument();
   expect(screen.getByTestId("icon-clock")).toBeInTheDocument();
   expect(screen.getByTestId("icon-cloud-up")).toBeInTheDocument();
   for (const icon of ["wifi-off", "cloud-check", "check"]) expect(screen.queryByTestId(`icon-${icon}`)).toBeNull();

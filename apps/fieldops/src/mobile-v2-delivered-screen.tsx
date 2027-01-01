@@ -59,7 +59,7 @@ export function MobileV2DeliveredScreen(props: {
   const proof = {
     confirmed: { icon: "cloud-check", label: copy.proofSaved, tone: "success" },
     queued: { icon: "wifi-off", label: copy.waitingToSend, tone: "warning" },
-    deferred: { icon: "cloud-up", label: copy.savedLocally, tone: "warning" },
+    deferred: { icon: "cloud-up", label: props.strings.outbox.savedLocally, tone: "warning" },
   } as const;
   const chip = proof[receipt.proofStatus];
   return (
