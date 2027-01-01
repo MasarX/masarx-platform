@@ -356,7 +356,13 @@ BEGIN
       DELETE FROM public.%1$I t USING doomed d
       WHERE t.tableoid = d.tableoid AND t.ctid = d.ctid
       RETURNING d.physical_name, t.id, CASE WHEN $8 THEN (to_jsonb(t)->>'organization_id')::uuid END AS org,
-                CASE WHEN $10 THEN jsonb_build_object('id', t.id)
+                -- A dispute's global UUID does not identify its two parties.
+                -- Freeze their roles from the deleted row for restore matching.
+                CASE WHEN $6 = 'public.marketplace_disputes' THEN jsonb_build_object(
+                       'id', t.id,
+                       'opened_by_organization_id', to_jsonb(t)->'opened_by_organization_id',
+                       'counterparty_organization_id', to_jsonb(t)->'counterparty_organization_id')
+                     WHEN $10 THEN jsonb_build_object('id', t.id)
                      ELSE public.retention_record_key_v1($6::regclass, to_jsonb(t)) END AS record_key
     )
     INSERT INTO public.retention_erasure_replay

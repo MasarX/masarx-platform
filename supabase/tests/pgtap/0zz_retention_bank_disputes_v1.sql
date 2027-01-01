@@ -154,7 +154,8 @@ INSERT INTO public.marketplace_work_packages(id,contract_id,request_id,award_id,
   SELECT work,contract,req,award,owner_id,supplier,profile,'completed','1999-01-01Z' FROM cases,parties;
 INSERT INTO public.marketplace_disputes(id,request_id,contract_id,work_package_id,opened_by_organization_id,
   counterparty_organization_id,status,title,resolved_by_user_id,resolved_at,created_at,updated_at,metadata)
-  SELECT dispute,req,contract,work,owner_id,CASE WHEN kind = 'cross_tenant' THEN other_id ELSE supplier END,
+  SELECT dispute,req,contract,work,CASE WHEN kind = 'leap' THEN supplier ELSE owner_id END,
+    CASE kind WHEN 'cross_tenant' THEN other_id WHEN 'leap' THEN owner_id ELSE supplier END,
     CASE kind WHEN 'leap' THEN 'rejected' WHEN 'open' THEN 'open' ELSE 'resolved' END,
     kind,actor,ended,'1998-12-01Z',ended,CASE WHEN kind = 'unknown' THEN '{"evidence":"external"}'::jsonb
       ELSE '{}'::jsonb END FROM cases,parties;
@@ -207,9 +208,20 @@ SELECT is(public.retention_delete_batch_v1('marketplace_disputes',1,'2001-02-28 
   'February 29 advances to February 28 in the next year');
 SELECT is(public.retention_delete_batch_v1('marketplace_disputes',10,'2001-02-28 12:00Z'),0,'no duplicate deletion');
 SELECT results_eq($$SELECT x.kind FROM public.retention_erasure_replay e JOIN cases x ON x.dispute = e.record_id
-  WHERE e.record_key = jsonb_build_object('id',x.dispute) AND e.organization_id IS NULL
-    AND e.root_relation_name = 'public.marketplace_disputes' ORDER BY 1$$,
-  $$VALUES ('due'::text),('fresh'),('leap')$$,'replay uses the global primary key with no invented single owner');
+  CROSS JOIN parties p
+  WHERE e.organization_id IS NULL AND e.root_relation_name = 'public.marketplace_disputes'
+    AND e.relation_name = e.root_relation_name AND e.record_key = jsonb_build_object(
+      'id',x.dispute,
+      'opened_by_organization_id',CASE WHEN x.kind = 'leap' THEN p.supplier ELSE p.owner_id END,
+      'counterparty_organization_id',CASE WHEN x.kind = 'leap' THEN p.owner_id ELSE p.supplier END)
+  ORDER BY 1$$, $$VALUES ('due'::text),('fresh'),('leap')$$,
+  'replay freezes both party roles, including disputes opened by the supplier');
+SET LOCAL ROLE service_role;
+SELECT throws_ok($$UPDATE public.retention_erasure_replay
+  SET record_key = record_key - 'counterparty_organization_id'
+  WHERE root_relation_name = 'public.marketplace_disputes'$$,
+  '42501',NULL,'batch operators cannot rewrite dispute provenance');
+RESET ROLE;
 SELECT is((SELECT count(*) FROM public.artifact_links l JOIN public.artifacts a ON a.id = l.artifact_id
   JOIN parties p ON a.organization_id = p.owner_id),2::bigint,'shared bank and dispute evidence remains intact');
 SELECT * FROM finish();
