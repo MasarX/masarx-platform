@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1';
-SELECT plan(34);
+SELECT plan(37);
 
 SELECT ok(bool_and(NOT has_function_privilege(caller,
   'public.claim_label_jobs_with_budget_v1(uuid,integer,integer,uuid[],boolean,boolean,boolean)', 'EXECUTE')),
@@ -118,6 +118,15 @@ BEGIN
 
   UPDATE public.label_jobs SET lease_expires_at = now() - interval '1 minute'
   WHERE organization_id = busy AND id = a[1];
+  RETURN NEXT is((SELECT count(*) FROM api.lease_and_compose_label_payloads_compact(
+    ARRAY[a[5], a[6]], 120, 2, busy)), 0::bigint,
+    'One free slot cannot admit part of a two-job direct print request');
+  RETURN NEXT is((SELECT count(*) FROM public.label_jobs WHERE organization_id = busy AND id IN (a[5], a[6])
+    AND status = 'pending' AND attempts = 0 AND last_attempt_at IS NULL AND lease_expires_at IS NULL),
+    2::bigint, 'Both direct print jobs remain available for the later atomic retry');
+  RETURN NEXT is((SELECT position FROM public.system_work_charges
+    WHERE organization_id = busy AND queue_key = 'labels' AND latest), 2::bigint,
+    'An atomic capacity refusal does not charge the one available slot');
   RETURN NEXT is((SELECT job_id FROM api.lease_label_jobs_by_ids_compact(
     ARRAY[a[2], a[2], a[3]], 120, 3, busy)), a[2], 'An expired lease frees one slot and repeated IDs lease once');
   UPDATE public.label_jobs SET status = 'succeeded', lease_expires_at = NULL

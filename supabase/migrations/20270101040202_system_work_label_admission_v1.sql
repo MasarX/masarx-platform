@@ -66,7 +66,8 @@ BEGIN
             SELECT FROM public.label_jobs sibling
             WHERE sibling.id = j.id AND sibling.organization_id <> j.organization_id
           ))
-          AND CASE WHEN p_job_ids IS NULL AND j.requested_source = 'label_print_sync' THEN
+          -- Synchronous print appends its correlation ID after the source.
+          AND CASE WHEN p_job_ids IS NULL AND split_part(j.requested_source, ':', 1) = 'label_print_sync' THEN
             coalesce((
               SELECT grace.seconds <= 0 OR j.created_at <= now() - make_interval(secs => grace.seconds)
               FROM public.resolve_settings_row_from_context('label_print_policy',

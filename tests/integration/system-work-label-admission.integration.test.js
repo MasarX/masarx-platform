@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
 const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures');
+const { upsertSettings } = require('../utils/policies');
 
 async function seedJobs(db, org, template, ids) {
   await db.query(`INSERT INTO public.label_template_specs
@@ -42,6 +43,7 @@ test('label workers skip locked jobs, isolate busy tenants and see committed lea
   const quiet = randomUUID();
   const other = randomUUID();
   const healthy = randomUUID();
+  const printing = randomUUID();
   try {
     for (let i = 0; i < 2; i += 1) {
       const db = new Client({ connectionString: DATABASE_URL, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
@@ -73,7 +75,12 @@ test('label workers skip locked jobs, isolate busy tenants and see committed lea
       VALUES ($1, 'Quiet label fixture', 'quiet-label-' || $1::uuid)`, [quiet]);
     // The worker still holds a row lock on the other tenant's copy of
     // "locked". SKIP LOCKED must not hide it from the ambiguity check.
-    await seedJobs(observer, quiet, randomUUID(), [locked, healthy, other]);
+    await upsertSettings('label_print_policy', 'tenant', quiet, {
+      version: 1, max_labels_per_bundle: 400, default_expires_seconds: 900, print_sync_worker_grace_seconds: 600,
+    }, 'Label budget synchronous print fixture', observer);
+    await seedJobs(observer, quiet, randomUUID(), [locked, printing, healthy, other]);
+    await observer.query(`UPDATE public.label_jobs SET requested_source = 'label_print_sync:' || $2::uuid
+      WHERE organization_id = $1 AND id = $2`, [quiet, printing]);
     expect((await observer.query('SELECT id FROM public.lease_label_jobs($1, 120, 1)', [quiet])).rows)
       .toEqual([{ id: healthy }]);
     expect((await observer.query(`SELECT status, attempts FROM public.label_jobs
@@ -81,6 +88,8 @@ test('label workers skip locked jobs, isolate busy tenants and see committed lea
     await observer.query(`UPDATE public.label_jobs SET scheduled_at = now() - interval '1 minute'
       WHERE organization_id = $1 AND id = $2`, [quiet, other]);
     expect((await observer.query(target, [[next, other]])).rows).toEqual([{ job_id: other }]);
+    expect((await observer.query(single, [quiet, null])).rows).toEqual([{ id: null }]);
+    expect((await observer.query(target, [[printing]])).rows).toEqual([{ job_id: printing }]);
     expect((await observer.query(single, [org, last])).rows).toEqual([{ id: null }]);
     await worker.query('COMMIT');
 
