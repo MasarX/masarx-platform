@@ -139,6 +139,8 @@ SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
+  -- Cloned row triggers see the leaf partition name. Pass the parent on partitioned tables.
+  v_table TEXT := COALESCE(TG_ARGV[0], TG_TABLE_NAME);
   v_old JSONB := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) END;
   v_new JSONB := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END;
   v_row JSONB := COALESCE(v_new, v_old);
@@ -149,12 +151,12 @@ DECLARE
   v_outcome TEXT := 'success';
   v_changes JSONB := '{}'::jsonb;
   v_metadata JSONB := jsonb_build_object(
-    'table_name', TG_TABLE_NAME,
+    'table_name', v_table,
     'operation', TG_OP,
     'correlation_id', public.current_correlation_id()
   );
 BEGIN
-  IF TG_TABLE_NAME = 'shipments' THEN
+  IF v_table = 'shipments' THEN
     IF TG_OP = 'UPDATE' AND (OLD.cod_amount, OLD.cod_currency) IS DISTINCT FROM (NEW.cod_amount, NEW.cod_currency) THEN
       v_action := 'cod_adjusted';
       v_resource_type := 'shipment';
@@ -165,7 +167,7 @@ BEGIN
       v_resource_type := 'shipment';
       v_changes := jsonb_build_object('status', jsonb_build_object('from', OLD.status, 'to', NEW.status));
     END IF;
-  ELSIF TG_TABLE_NAME = 'shipment_actions' THEN
+  ELSIF v_table = 'shipment_actions' THEN
     v_resource_type := 'shipment';
     IF lower(COALESCE(v_row->>'action_type', '')) IN ('cod_update', 'cod_adjustment', 'cod_override') THEN
       v_action := 'cod_adjusted';
@@ -175,15 +177,15 @@ BEGIN
       v_action := 'shipment_status_overridden';
     END IF;
     v_changes := jsonb_build_object('action_type', v_row->'action_type', 'canonical_status', v_row->'canonical_status');
-  ELSIF TG_TABLE_NAME IN ('settlement_batches', 'settlement_events') THEN
+  ELSIF v_table IN ('settlement_batches', 'settlement_events') THEN
     v_action := 'settlement_adjusted';
-    v_resource_type := CASE WHEN TG_TABLE_NAME = 'settlement_batches' THEN 'settlement_batch' ELSE 'settlement_event' END;
+    v_resource_type := CASE WHEN v_table = 'settlement_batches' THEN 'settlement_batch' ELSE 'settlement_event' END;
     v_changes := jsonb_build_object('status', v_row->'status', 'event_type', v_row->'event_type', 'to_status', v_row->'to_status');
-  ELSIF TG_TABLE_NAME = 'finance_events' THEN
+  ELSIF v_table = 'finance_events' THEN
     v_action := CASE WHEN lower(COALESCE(v_row->>'event_type', '')) LIKE '%cod%' THEN 'cod_adjusted' ELSE 'settlement_adjusted' END;
     v_resource_type := 'finance_event';
     v_changes := jsonb_build_object('event_type', v_row->'event_type', 'amount', v_row->'amount', 'currency', v_row->'currency');
-  ELSIF TG_TABLE_NAME = 'tasks' THEN
+  ELSIF v_table = 'tasks' THEN
     v_resource_type := 'task';
     IF TG_OP = 'UPDATE' AND OLD.assigned_to IS DISTINCT FROM NEW.assigned_to THEN
       v_action := 'task_reassigned';
@@ -193,16 +195,16 @@ BEGIN
       v_changes := jsonb_build_object('status', jsonb_build_object('from', OLD.status, 'to', NEW.status),
         'status_reason', jsonb_build_object('from', OLD.status_reason, 'to', NEW.status_reason));
     END IF;
-  ELSIF TG_TABLE_NAME = 'route_run_assignments' THEN
+  ELSIF v_table = 'route_run_assignments' THEN
     v_action := 'task_reassigned';
     v_resource_type := 'route_run_assignment';
     v_changes := jsonb_build_object('driver_user_id', jsonb_build_object('from', v_old->'driver_user_id', 'to', v_new->'driver_user_id'),
       'assignment_status', jsonb_build_object('from', v_old->'assignment_status', 'to', v_new->'assignment_status'));
-  ELSIF TG_TABLE_NAME = 'fieldops_reassignment_requests' THEN
+  ELSIF v_table = 'fieldops_reassignment_requests' THEN
     v_action := 'task_reassigned';
     v_resource_type := 'reassignment_request';
     v_changes := jsonb_build_object('target_driver_user_id', v_row->'target_driver_user_id', 'completed_event_id', v_row->'completed_event_id');
-  ELSIF TG_TABLE_NAME = 'tabular_import_runs' THEN
+  ELSIF v_table = 'tabular_import_runs' THEN
     IF TG_OP = 'UPDATE' AND OLD.status IS NOT DISTINCT FROM NEW.status THEN
       IF TG_OP = 'DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
     END IF;
@@ -211,21 +213,21 @@ BEGIN
     v_outcome := CASE WHEN lower(COALESCE(v_row->>'status', '')) IN ('failed', 'canceled') THEN 'failure' ELSE 'success' END;
     v_changes := jsonb_build_object('status', jsonb_build_object('from', v_old->'status', 'to', v_new->'status'),
       'created_count', v_row->'created_count', 'updated_count', v_row->'updated_count', 'failed_count', v_row->'failed_count');
-  ELSIF TG_TABLE_NAME = 'artifact_links' AND lower(COALESCE(v_row->>'relation_type', '')) ~ '(pod|proof|signature|photo|export)' THEN
+  ELSIF v_table = 'artifact_links' AND lower(COALESCE(v_row->>'relation_type', '')) ~ '(pod|proof|signature|photo|export)' THEN
     v_action := 'shipment_pod_changed';
     v_resource_type := 'artifact_link';
     v_changes := jsonb_build_object('relation_type', v_row->'relation_type', 'artifact_id', v_row->'artifact_id');
-  ELSIF TG_TABLE_NAME = 'contactless_pod_submissions' THEN
+  ELSIF v_table = 'contactless_pod_submissions' THEN
     v_action := 'shipment_pod_changed';
     v_resource_type := 'pod_submission';
     v_changes := jsonb_build_object('submitted_at', v_row->'submitted_at', 'signature_artifact_id', v_row->'signature_artifact_id');
-  ELSIF TG_TABLE_NAME = 'route_stops' AND TG_OP = 'UPDATE'
-    AND (OLD.metadata->'proof' IS DISTINCT FROM NEW.metadata->'proof'
-      OR OLD.metadata->'last_proof' IS DISTINCT FROM NEW.metadata->'last_proof') THEN
+  ELSIF v_table = 'route_stops' AND TG_OP = 'UPDATE'
+    AND (v_old->'metadata'->'proof' IS DISTINCT FROM v_new->'metadata'->'proof'
+      OR v_old->'metadata'->'last_proof' IS DISTINCT FROM v_new->'metadata'->'last_proof') THEN
     v_action := 'shipment_pod_changed';
     v_resource_type := 'route_stop';
     v_changes := jsonb_build_object('proof', jsonb_build_object('changed', true));
-  ELSIF TG_TABLE_NAME = 'label_artifacts' AND TG_OP = 'UPDATE' AND OLD.print_count IS DISTINCT FROM NEW.print_count THEN
+  ELSIF v_table = 'label_artifacts' AND TG_OP = 'UPDATE' AND v_old->'print_count' IS DISTINCT FROM v_new->'print_count' THEN
     v_action := 'sensitive_downloaded';
     v_resource_type := 'label_artifact';
     v_changes := jsonb_build_object('print_count', jsonb_build_object('from', OLD.print_count, 'to', NEW.print_count));
@@ -247,7 +249,7 @@ REVOKE ALL ON FUNCTION public.audit_domain_write_capture_v1() FROM PUBLIC, anon,
 
 CREATE TRIGGER audit_domain_shipments
   AFTER UPDATE OF status, cod_amount, cod_currency ON public.shipments
-  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
+  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1('shipments');
 CREATE TRIGGER audit_domain_shipment_actions
   AFTER INSERT OR UPDATE OF action_type, canonical_status, action_data ON public.shipment_actions
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
@@ -259,7 +261,7 @@ CREATE TRIGGER audit_domain_settlement_events
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
 CREATE TRIGGER audit_domain_finance_events
   AFTER INSERT ON public.finance_events
-  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();
+  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1('finance_events');
 CREATE TRIGGER audit_domain_tasks
   AFTER UPDATE OF assigned_to, status, status_reason ON public.tasks
   FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1();

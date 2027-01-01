@@ -1,7 +1,7 @@
 -- pgTAP: AUD-04 domain mutation and sensitive-access audit boundaries.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(28);
+SELECT plan(30);
 
 SELECT ok(to_regprocedure('public.audit_domain_write_capture_v1()') IS NOT NULL,
   'domain write capture trigger function exists');
@@ -67,6 +67,29 @@ SELECT is((SELECT e.action FROM public.audit_events e JOIN pg_temp.shipment_acti
 SELECT is((SELECT e.action FROM public.audit_events e JOIN pg_temp.shipment_actions a
   ON e.organization_id = a.organization_id AND e.resource_id = a.id::text WHERE a.action_type = 'pod'),
   'operations.shipment_pod_changed', 'POD changes use a structured action');
+
+-- Exercise actual PostgreSQL trigger cloning with leaf names unrelated to the logical tables.
+CREATE TEMP TABLE audit_shipments (id uuid DEFAULT gen_random_uuid(), organization_id uuid DEFAULT gen_random_uuid(),
+  status text, cod_amount numeric, cod_currency text) PARTITION BY HASH (id);
+CREATE TEMP TABLE shipment_leaf PARTITION OF pg_temp.audit_shipments FOR VALUES WITH (MODULUS 1, REMAINDER 0);
+CREATE TRIGGER capture AFTER UPDATE ON pg_temp.audit_shipments
+  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1('shipments');
+INSERT INTO pg_temp.audit_shipments (status) VALUES ('pending');
+UPDATE pg_temp.audit_shipments SET status = 'delivered';
+SELECT is((SELECT e.action FROM public.audit_events e JOIN pg_temp.audit_shipments s
+  ON e.organization_id = s.organization_id AND e.resource_id = s.id::text WHERE e.metadata->>'table_name' = 'shipments'),
+  'operations.shipment_status_overridden', 'shipment partitions record the logical shipment event');
+
+CREATE TEMP TABLE audit_finance (id uuid DEFAULT gen_random_uuid(), organization_id uuid DEFAULT gen_random_uuid(),
+  event_type text) PARTITION BY HASH (id);
+CREATE TEMP TABLE finance_leaf PARTITION OF pg_temp.audit_finance FOR VALUES WITH (MODULUS 1, REMAINDER 0);
+CREATE TRIGGER capture AFTER INSERT ON pg_temp.audit_finance
+  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1('finance_events');
+INSERT INTO pg_temp.audit_finance (event_type) VALUES ('cod_adjustment');
+SELECT is((SELECT e.action FROM public.audit_events e JOIN pg_temp.audit_finance f
+  ON e.organization_id = f.organization_id AND e.resource_id = f.id::text WHERE e.metadata->>'table_name' = 'finance_events'),
+  'operations.cod_adjusted', 'finance partitions record the logical finance event');
+
 SELECT is((SELECT prosrc LIKE '%correlation_id%' FROM pg_proc
   WHERE oid = 'public.audit_domain_write_capture_v1()'::regprocedure), true,
   'domain events retain correlation metadata');

@@ -569,6 +569,30 @@ describe('UI resource download storage paths', () => {
     }));
   });
 
+  test('POD POST forwards the correlation ID to the authorized API call without a second audit write', async () => {
+    const shipmentId = randomUUID();
+    const artifactId = randomUUID();
+    const correlationId = randomUUID();
+    const key = `${organizationId}/pod.jpg`;
+    const { handler, createClient, userRpc, serviceRpc, createSignedUrls } = downloadHandler();
+    userRpc.mockResolvedValueOnce({ data: [{ storage_bucket: 'proofs', storage_key: key }], error: null });
+    const response = await handler(new Request('https://api.example.test/functions/v1/ui-resource-download', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user', 'content-type': 'application/json', 'x-correlation-id': correlationId },
+      body: JSON.stringify({ resource: 'shipment_pod_asset', id: artifactId, shipment_id: shipmentId }),
+    }));
+    expect(response.status).toBe(200);
+    expect(createClient.mock.calls[0][2]).toMatchObject({
+      db: { schema: 'api' }, global: { headers: { 'x-correlation-id': correlationId } },
+    });
+    expect(userRpc).toHaveBeenNthCalledWith(1, 'ui_get_shipment_pod_asset_download_v1', {
+      p_shipment_id: shipmentId, p_artifact_id: artifactId,
+    });
+    expect(userRpc).toHaveBeenCalledTimes(2);
+    expect(createSignedUrls).toHaveBeenCalledWith([key], 900);
+    expect(serviceRpc).not.toHaveBeenCalled();
+  });
+
   test('forwards canonical correlation and target tenant to the audit RPC', async () => {
     const correlationId = randomUUID();
     const actorUserId = randomUUID();

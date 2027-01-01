@@ -46,7 +46,7 @@ describe('AUD-04 domain write audit migration', () => {
 
   test('keeps the pgTAP fixture transactional and complete', () => {
     const fixture = read(pgtapPath);
-    expect(fixture).toContain('SELECT plan(28)');
+    expect(fixture).toContain('SELECT plan(30)');
     expect(fixture.trim()).toMatch(/ROLLBACK;$/);
   });
 
@@ -66,9 +66,14 @@ describe('AUD-04 domain write audit migration', () => {
     expect(edge).toContain('const auditFailure = await denyWithoutAudit');
   });
 
+  test.each(['shipments', 'finance_events'])('passes the logical %s table to cloned partition triggers', (table) => {
+    expect(sql).toContain(`ON public.${table}\n  FOR EACH ROW EXECUTE FUNCTION public.audit_domain_write_capture_v1('${table}')`);
+  });
+
   test('audits paged account exports once at the first page', () => {
-    expect(sql).toContain('public.tenant_export_page_v1');
-    expect(sql).toContain("IF p_after IS NULL THEN");
-    expect(sql).toContain("'security.sensitive_exported', 'tenant_dataset'");
+    const body = sql.split('CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(')[1].split('$function$;')[0];
+    const firstPage = body.split('IF p_after IS NULL THEN')[1].split('END IF;')[0];
+    expect(firstPage).toContain("public.audit_sensitive_access_v1('security.sensitive_exported', 'tenant_dataset', p_dataset,");
+    expect(body.match(/public\.audit_sensitive_access_v1\(/g)).toHaveLength(1);
   });
 });
