@@ -6,6 +6,7 @@ const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures
 const batch = 'SELECT * FROM api.claim_pending_edge_job_ids_v1(1)';
 const targeted = 'SELECT * FROM api.claim_edge_job_by_id_v1($1)';
 const sqlWorker = 'SELECT job_id FROM public.claim_pending_jobs(1)';
+const systemLock = "SELECT public.system_work_try_lock_v1('messages_and_calls', $1::uuid) AS held";
 
 async function enqueue(db, org, status, priority) {
   const id = randomUUID();
@@ -24,6 +25,7 @@ test.each([
   ['targeted Edge', targeted],
   ['batch Edge', batch],
   ['SQL', sqlWorker],
+  ['system lock alone', systemLock],
 ])('%s admission excludes concurrent claimants without blocking another tenant', async (_, claim) => {
   const { DATABASE_URL } = process.env;
   if (!DATABASE_URL) throw new Error('Disposable DATABASE_URL required');
@@ -49,12 +51,17 @@ test.each([
     }
     const { slug } = getIntegrationFixtureProfile().organizations.alpha;
     const { rows: [{ id: org }] } = await guard.query('SELECT id FROM public.organizations WHERE slug = $1', [slug]);
-    const first = await enqueue(holder, org, claim === sqlWorker ? 'pending' : 'pending_edge', 1000);
     const second = await enqueue(contender, org, 'pending_edge', 900);
     const pending = await enqueue(contender, org, 'pending', 800);
 
-    expect((await holder.query(claim, claim === targeted ? [first] : [])).rows)
-      .toEqual([expect.objectContaining({ job_id: first })]);
+    if (claim === systemLock) {
+      // No fairness row or outbound job is locked in this case.
+      expect((await holder.query(systemLock, [org])).rows).toEqual([{ held: true }]);
+    } else {
+      const first = await enqueue(holder, org, claim === sqlWorker ? 'pending' : 'pending_edge', 1000);
+      expect((await holder.query(claim, claim === targeted ? [first] : [])).rows)
+        .toEqual([expect.objectContaining({ job_id: first })]);
+    }
     await contender.query('SAVEPOINT denied');
     await expect(contender.query(targeted, [second])).rejects.toMatchObject({
       code: 'P0001', message: `claim_edge_job_by_id_v1: outbound call ${second} is not claimable`,

@@ -191,6 +191,9 @@ DECLARE
   v_ranked uuid[];
   v_turn integer := 0;
   v_prepaid boolean := false;
+  v_system_key text;
+  v_active integer;
+  v_capacity integer := 1;
   v_token_limit INTEGER;
   v_window INTEGER;
   v_weight NUMERIC;
@@ -215,6 +218,10 @@ BEGIN
     v_edge_job := p_worker_id::uuid;
     IF v_scope_to_caller THEN RETURN; END IF;
   END IF;
+  v_system_key := CASE p_queue_name
+    WHEN 'outbound_calls' THEN 'messages_and_calls'
+    WHEN 'webhook_inbox' THEN 'events_received'
+  END;
   IF p_queue_name NOT IN ('outbound_calls', 'webhook_inbox', 'tabular_import') THEN
     RAISE EXCEPTION 'unknown async queue %', p_queue_name USING ERRCODE = '22023';
   END IF;
@@ -283,21 +290,24 @@ BEGIN
     LOOP
       PERFORM public.mark_outbound_url_invalid_v1(v_placeholder_id, 'outbound_worker');
     END LOOP;
-    SELECT array_agg(c.organization_id) INTO v_candidates
-      FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
-     WHERE v_target_org IS NULL OR c.organization_id = v_target_org;
-  ELSE
+  END IF;
+
+  IF v_system_key IS NULL THEN
     INSERT INTO public.async_queue_fairness_state (organization_id, queue_name)
     SELECT c.organization_id, p_queue_name
     FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
     WHERE public.async_queue_policy_v1(c.organization_id, p_queue_name) IS NOT NULL
       AND (v_target_org IS NULL OR c.organization_id = v_target_org)
     ON CONFLICT (organization_id, queue_name) DO NOTHING;
+  ELSIF NOT v_edge THEN
+    SELECT array_agg(c.organization_id) INTO v_candidates
+      FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
+     WHERE v_target_org IS NULL OR c.organization_id = v_target_org;
   END IF;
 
   WHILE v_i < v_limit LOOP
     v_org := NULL;
-    IF p_queue_name = 'outbound_calls' THEN
+    IF v_system_key IS NOT NULL THEN
       -- Rank once per successful turn. A full, locked or empty tenant
       -- advances the cursor without rescanning or sorting the backlog.
       IF v_turn = 0 THEN
@@ -311,6 +321,10 @@ BEGIN
       v_turn := v_turn + 1;
       v_org := v_ranked[v_turn];
       EXIT WHEN v_org IS NULL;
+      IF public.system_work_try_lock_v1(v_system_key, v_org) IS NOT TRUE THEN
+        v_skipped_orgs := array_append(v_skipped_orgs, v_org);
+        CONTINUE;
+      END IF;
 
       SELECT * INTO v_state FROM public.async_queue_fairness_state s
        WHERE s.organization_id = v_org AND s.queue_name = p_queue_name
@@ -362,8 +376,19 @@ BEGIN
       UPDATE public.async_queue_fairness_state SET window_started_at = now(), tokens_used = 0, updated_at = now()
        WHERE organization_id = v_org AND queue_name = p_queue_name RETURNING * INTO STRICT v_state;
     END IF;
-    IF (NOT v_edge AND v_state.tokens_used >= v_token_limit)
-       OR public.async_queue_active_count_v1(p_queue_name, v_org) >= (v_policy->>'max_concurrency')::INTEGER THEN
+    -- Count in a fresh statement after taking both tenant locks. Only live
+    -- leases occupy slots. A waiting handoff retains a debit, never a slot.
+    SELECT public.async_queue_active_count_v1(p_queue_name, v_org) INTO v_active;
+    IF v_system_key IS NOT NULL THEN
+      v_capacity := public.system_work_capacity_v1(v_system_key, v_org, v_active, 1);
+    END IF;
+    IF v_active >= (v_policy->>'max_concurrency')::integer
+       OR v_capacity IS NULL
+       OR (NOT v_edge AND (v_state.tokens_used >= v_token_limit OR v_capacity < 1))
+       -- A prepaid transfer may use the last paid token, but never exceed
+       -- the live system concurrency ceiling when minute capacity is zero.
+       OR (v_edge AND v_capacity = 0 AND v_active >=
+           (public.system_work_resolve_policy_v1(v_system_key, v_org)).max_inflight) THEN
       v_skipped_orgs := array_append(v_skipped_orgs, v_org);
       CONTINUE;
     END IF;
@@ -373,7 +398,7 @@ BEGIN
       SELECT jsonb_build_object('job_id', l.job_id, 'lease_token', l.lease_token), l.prepaid
         INTO v_payload, v_prepaid
         FROM public.lease_outbound_edge_turn_v1(v_org, v_edge_job, v_state.window_started_at,
-          v_state.tokens_used < v_token_limit) l;
+          v_capacity = 1 AND v_state.tokens_used < v_token_limit) l;
       v_claimed := FOUND;
     ELSIF p_queue_name = 'outbound_calls' THEN
       WITH picked AS (
@@ -475,6 +500,9 @@ BEGIN
       IF v_edge AND v_prepaid THEN
         RETURN NEXT v_payload;
         RETURN;
+      END IF;
+      IF v_system_key IS NOT NULL THEN
+        PERFORM public.system_work_charge_v1(v_system_key, v_org, 1);
       END IF;
       UPDATE public.async_queue_fairness_state
          SET virtual_finish = virtual_finish + (1 / v_weight),

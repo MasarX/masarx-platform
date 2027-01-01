@@ -21,7 +21,8 @@ CREATE TEMP TABLE edge_test_tenants AS SELECT gen_random_uuid() AS org, n FROM (
 INSERT INTO public.organizations(id, name, slug)
 SELECT org, 'Edge fairness fixture', 'edge-fair-' || org FROM edge_test_tenants;
 SELECT public.upsert_settings_value_v1('async_queue_fairness_policy', 'tenant', org,
-  '{"queues":{"outbound_calls":{"weight":2,"max_concurrency":2,"token_budget":{"tokens":3,"window_seconds":60}}}}'::jsonb,
+  '{"queues":{"outbound_calls":{"weight":2,"max_concurrency":2,"token_budget":{"tokens":3,"window_seconds":60}},
+              "webhook_inbox":{"weight":1,"max_concurrency":4,"token_budget":{"tokens":20,"window_seconds":60}}}}'::jsonb,
   'test:edge-fairness', 1, 'Synthetic outbound override') FROM edge_test_tenants WHERE n = 8;
 
 CREATE TEMP TABLE edge_test_jobs AS
@@ -65,6 +66,46 @@ SELECT ok(EXISTS (SELECT FROM edge_test_leases l JOIN edge_test_jobs j ON j.id =
 SELECT ok(tokens_used = 2 AND virtual_finish = 1, 'one debit per attempt at the configured weight')
 FROM public.async_queue_fairness_state s JOIN edge_test_tenants t ON t.org = s.organization_id
 WHERE s.queue_name = 'outbound_calls' AND n = 8;
+
+-- The same tenant can have both Edge jobs and workflow leases after ACK.
+-- Changing inbox status must neither free a slot nor consume an outbound slot.
+WITH mapping AS (
+  INSERT INTO public.mapping_configs (mapping_type, mapping_key, mapping_config)
+  VALUES ('webhook_inbound', gen_random_uuid()::text, '{}') RETURNING id
+), source AS (
+  INSERT INTO public.webhook_sources (organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id)
+  SELECT t.org, gen_random_uuid()::text, 'Mixed queue fixture', 'generic', gen_random_uuid()::text, m.id
+  FROM edge_test_tenants t CROSS JOIN mapping m WHERE t.n = 8 RETURNING id, organization_id
+)
+INSERT INTO public.webhook_inbox (webhook_source_id, organization_id, provider_type, raw_payload,
+  processing_status, correlation_id, queue_lease_token, queue_lease_expires_at)
+SELECT s.id, s.organization_id, 'generic', jsonb_build_object('event', gen_random_uuid()),
+       j.status, gen_random_uuid(), gen_random_uuid(), now() + j.duration
+FROM source s CROSS JOIN (VALUES ('pending', interval '1 minute'), ('in_progress', interval '1 minute'),
+  ('in_progress', interval '-1 second')) j(status, duration);
+SELECT is(public.async_queue_active_count_v1('webhook_inbox', org), 2,
+  'raw and post-ACK leases count together, excluding the expired lease and active Edge jobs')
+FROM edge_test_tenants WHERE n = 8;
+SELECT is(public.async_queue_active_count_v1('outbound_calls', org), 2,
+  'only the two live Edge jobs occupy outbound slots') FROM edge_test_tenants WHERE n = 8;
+INSERT INTO public.system_work_noisy_neighbor_policy(scope_type, scope_id, queue_key, max_inflight, max_per_minute)
+SELECT 'tenant', org, 'events_received', 2, 1 FROM edge_test_tenants WHERE n = 8;
+INSERT INTO public.webhook_inbox (webhook_source_id, organization_id, provider_type, raw_payload, processing_status, correlation_id)
+SELECT s.id, s.organization_id, 'generic', jsonb_build_object('event', gen_random_uuid()), 'pending', gen_random_uuid()
+FROM public.webhook_sources s JOIN edge_test_tenants t ON s.organization_id = t.org
+CROSS JOIN generate_series(1, 2) WHERE t.n = 8 AND s.name = 'Mixed queue fixture';
+SELECT is(public.claim_next_webhook_inbox_v1('mixed'), NULL::jsonb,
+  'a live post-ACK workflow lease keeps the stricter inbox concurrency cap full');
+UPDATE public.webhook_inbox SET queue_lease_expires_at = now() - interval '1 second'
+WHERE organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8) AND processing_status = 'in_progress';
+SELECT is(public.claim_next_webhook_inbox_v1('mixed')->>'organization_id', org::text,
+  'the remaining inbox minute token was not spent on the blocked attempt')
+FROM edge_test_tenants WHERE n = 8;
+UPDATE public.webhook_inbox SET queue_lease_expires_at = now() - interval '1 second'
+WHERE organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8) AND queue_lease_token IS NOT NULL;
+SELECT is(public.claim_next_webhook_inbox_v1('mixed'), NULL::jsonb,
+  'an expired lease cannot replenish the system minute budget');
+
 UPDATE public.outbound_calls SET status = 'pending' WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 4);
 SELECT is_empty('SELECT * FROM public.claim_pending_jobs(1)', 'two Edge leases fill SQL capacity');
 SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'two Edge leases fill batch capacity');
@@ -184,6 +225,39 @@ SELECT ok(count(*) = 2 AND bool_and(o.renderer_credential_ref IS NOT NULL
   'both renderer scopes get fenced, counted leases without secrets')
 FROM edge_test_render_leases l JOIN edge_test_render_jobs j ON j.id = l.job_id JOIN public.outbound_calls o ON o.id = j.id;
 SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'idle batch never reissues active leases');
+
+-- No active leases yet. Queued attempts alone cannot consume concurrency.
+CREATE TEMP TABLE edge_test_system AS
+SELECT gen_random_uuid() AS org, gen_random_uuid() AS sql_job, gen_random_uuid() AS direct_job,
+       gen_random_uuid() AS next_job;
+INSERT INTO public.organizations(id, name, slug) SELECT org, 'System limit', 'edge-system-' || org FROM edge_test_system;
+INSERT INTO public.system_work_noisy_neighbor_policy(scope_type, scope_id, queue_key, max_inflight, max_per_minute)
+SELECT 'tenant', org, 'messages_and_calls', 1, 2 FROM edge_test_system;
+INSERT INTO public.outbound_calls(id, organization_id, call_type, target_type, target_id, method, url, status)
+SELECT j.id, f.org, 'provider_api', 'organization', f.org, 'GET', 'https://example.test/system', j.status
+FROM edge_test_system f CROSS JOIN LATERAL (VALUES
+  (f.sql_job, 'pending'), (f.direct_job, 'pending_edge'), (f.next_job, 'pending_edge')) j(id, status);
+SELECT results_eq('SELECT job_id FROM public.claim_pending_jobs(1)', 'SELECT sql_job FROM edge_test_system',
+  'SQL takes the first system token even with other jobs waiting');
+SELECT pg_temp.denied(direct_job, 'SQL occupies the one system slot') FROM edge_test_system;
+SELECT public.handoff_outbound_call_to_edge_v1(sql_job, 'GET', '{}', 3) FROM edge_test_system;
+SELECT results_eq('SELECT job_id FROM api.claim_edge_job_by_id_v1((SELECT direct_job FROM edge_test_system))',
+  'SELECT direct_job FROM edge_test_system', 'a targeted lease takes the last system token');
+SELECT pg_temp.denied(sql_job, 'even a paid handoff must wait for the system slot') FROM edge_test_system;
+UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second'
+WHERE id = (SELECT direct_job FROM edge_test_system);
+SELECT pg_temp.denied(next_job, 'a new attempt cannot spend the paid reservation') FROM edge_test_system;
+SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT sql_job FROM edge_test_system',
+  'a paid transfer resumes without an extra system charge');
+UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second'
+WHERE id = (SELECT sql_job FROM edge_test_system);
+UPDATE public.async_queue_fairness_state SET window_started_at = now() - interval '61 seconds'
+WHERE queue_name = 'outbound_calls' AND organization_id = (SELECT org FROM edge_test_system);
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'a new fairness window cannot reset the system minute');
+UPDATE public.system_work_noisy_neighbor_policy SET max_per_minute = 3
+WHERE queue_key = 'messages_and_calls' AND scope_id = (SELECT org FROM edge_test_system);
+SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT next_job FROM edge_test_system',
+  'raising the cap by one releases exactly one job after the single-debit transfer');
 
 SELECT * FROM finish();
 ROLLBACK;
