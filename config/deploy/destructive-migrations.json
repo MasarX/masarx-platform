@@ -89,7 +89,7 @@
   },
   {
     "file": "20261230101916_acc05_mfa_governance_v1.sql",
-    "sha256": "1335d81a02626b584dd2cdde1781a0d99781a36924cd5d3c259fe2db7938b6bf",
+    "sha256": "c894d6fcb16667002ed8b960520ef5f8e493e9f230419b749b85595deb1f6f52",
     "issue": 3005,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T09:37:21Z",

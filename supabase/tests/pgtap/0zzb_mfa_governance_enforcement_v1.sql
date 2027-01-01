@@ -34,11 +34,13 @@ $$;
 CREATE FUNCTION pg_temp.check_mfa() RETURNS SETOF text LANGUAGE plpgsql AS $$
 DECLARE
   org uuid := gen_random_uuid();
+  visited uuid := gen_random_uuid();
   member uuid := gen_random_uuid();
   admin_id uuid := gen_random_uuid();
   first_id uuid := gen_random_uuid();
   second_id uuid := gen_random_uuid();
   request_id uuid;
+  privileged_request uuid;
   secret text;
   role_id uuid;
 BEGIN
@@ -71,6 +73,13 @@ BEGIN
   SELECT code INTO STRICT secret FROM api.mfa_issue_recovery_codes_v1(member, 1);
   PERFORM pg_temp.sign_in(admin_id, 'aal2');
   request_id := api.mfa_request_break_glass_v1(member, 'Synthetic recovery');
+  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', request_id),
+    '42501', 'Independent break-glass approver required', 'a requester cannot approve their own request');
+  PERFORM pg_temp.sign_in(first_id, 'aal2');
+  privileged_request := api.mfa_request_break_glass_v1(admin_id, 'Recovery for an approver');
+  PERFORM pg_temp.sign_in(admin_id, 'aal2');
+  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', privileged_request),
+    '42501', 'Independent break-glass approver required', 'the target cannot approve their own recovery');
   PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 2::smallint, true, false, false);
   RETURN NEXT throws_ok(format('SELECT api.mfa_request_break_glass_v1(%L, %L)', member, 'Synthetic recovery'),
     '42501', 'Break-glass disabled', 'target role denies requests from an otherwise authorized admin');
@@ -85,6 +94,10 @@ BEGIN
   RETURN NEXT throws_ok('SELECT * FROM api.mfa_issue_recovery_codes_v1()', '42501', 'Recovery codes disabled',
     'disabled recovery cannot rotate codes');
   RETURN NEXT ok(NOT api.mfa_consume_recovery_code_v1(secret), 'disabled recovery cannot consume an issued code');
+  RETURN NEXT throws_ok($sql$SELECT api.mfa_register_backup_factor_v1('disabled', 'recovery')$sql$,
+    '42501', 'Recovery codes disabled', 'registration cannot bypass disabled recovery');
+  RETURN NEXT throws_ok(format('SELECT api.mfa_policy_for_user_v1(%L)', admin_id),
+    '42501', 'Authenticated user required', 'the policy exception is self-only');
   PERFORM pg_temp.sign_in(admin_id, 'aal2');
   PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id);
   PERFORM pg_temp.sign_in(member, 'aal2');
@@ -103,6 +116,23 @@ BEGIN
   PERFORM api.mfa_upsert_requirement_policy_v1('tenant');
   RETURN NEXT ok(api.mfa_complete_break_glass_v1(request_id), 'enabled dual-approved request completes once');
   RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(request_id), 'completed request cannot be replayed');
+  PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 3::smallint);
+  PERFORM pg_temp.sign_in(member, 'aal2', 'mfa/webauthn');
+  RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'a role may require higher assurance than the tenant');
+  PERFORM pg_temp.sign_in(member, 'aal3', 'mfa/webauthn');
+  RETURN NEXT ok(request_guard.privileged_session_allowed_v1(), 'AAL3 satisfies both minima');
+  RESET ROLE;
+  INSERT INTO public.organizations(id, name, slug) VALUES (visited, 'Support test', 'support-' || visited);
+  INSERT INTO public.mfa_requirement_policies(organization_id, require_phishing_resistant) VALUES (visited, true);
+  INSERT INTO public.tenant_support_sessions(organization_id, staff_user_id, reason, expires_at)
+    VALUES (visited, admin_id, 'Synthetic visit', now() + interval '5 minutes');
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.sign_in(admin_id, 'aal2');
+  RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'support staff must satisfy the visited tenant policy');
+  PERFORM set_config('request.path', '/rpc/mfa_policy_for_user_v1', true);
+  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'read-only support can resolve its MFA challenge');
+  PERFORM pg_temp.sign_in(admin_id, 'aal2', 'mfa/webauthn');
+  RETURN NEXT ok(request_guard.privileged_session_allowed_v1(), 'verified support staff meet both tenant policies');
   RESET ROLE;
 END;
 $$;
