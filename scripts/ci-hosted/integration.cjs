@@ -33,7 +33,7 @@ function rendererInvocationEnvironment(jwtSecret) {
 }
 
 function integrationEdgeEnvironment(apiPort) {
-  const { buildEdgeDbJwtBundle } = require('../ops/workspace/edge-db-jwt.js');
+  const { buildEdgeDbJwtBundle, buildSupabaseApiKeys } = require('../ops/workspace/edge-db-jwt.js');
   if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65535) throw new Error('Invalid local API port');
   const jwtSecret = randomBytes(32).toString('hex');
   const salt = randomBytes(32).toString('hex');
@@ -42,6 +42,7 @@ function integrationEdgeEnvironment(apiPort) {
     .flatMap(port => [`http://127.0.0.1:${port}`, `http://localhost:${port}`]).join(',');
   const dbJwts = Object.fromEntries(Object.entries(buildEdgeDbJwtBundle({ secret: jwtSecret, ttlSec: 3600 }))
     .map(([name, value]) => [name.toUpperCase(), value]));
+  const serviceKey = buildSupabaseApiKeys({ secret: jwtSecret, ttlSec: 3600 })?.service;
   return { jwtSecret, vars: {
     PUBLIC_EDGE_LOCAL_QA_ENABLED: '1',
     PUBLIC_EDGE_LOCAL_CORS_ALLOW_ORIGINS: origins,
@@ -56,6 +57,7 @@ function integrationEdgeEnvironment(apiPort) {
     MARKETING_TURNSTILE_SECRET_KEY: require('../../supabase/functions/_shared/turnstile-local-test.mjs').LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
     EDGE_REQUIRE_DB_JWT: '1',
     EDGE_INTERNAL_CALLER_ROLES: 'edge_api_gateway_role,edge_webhook_role,edge_api_caller_role,service_role',
+    SUPABASE_SERVICE_ROLE_KEY: serviceKey,
     ...rendererInvocationEnvironment(jwtSecret),
     ...dbJwts,
   } };

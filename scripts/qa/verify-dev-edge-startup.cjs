@@ -10,6 +10,7 @@ const expectedStatus = {
   'api-caller': [405],
   'outbound-wake': [202],
   'webhook-receiver': [403],
+  'auth-audit-ingest': [405],
   'label-renderer': [204],
   'label-designer-assets': [204],
   'organization-profile': [204],

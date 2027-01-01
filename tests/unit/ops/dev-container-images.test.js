@@ -717,6 +717,7 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
   ];
   // Gateway, webhook and marketing use scoped DB JWTs in DEV.
   const scopedKeys = {
+    'auth-audit-ingest': [serviceRole, 'AUTH_AUDIT_INGEST_TOKEN', 'WEBHOOK_DB_JWT'],
     'api-caller': [callerJwt, 'EDGE_INTERNAL_CALLER_ROLES', ...rendererSigning,
       'API_CALLER_GUARDED_EGRESS_PROXY_URL', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
       'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD'],

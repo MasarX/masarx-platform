@@ -32,10 +32,16 @@ function loadContactless(env = {}) {
 
 describe("registry-wide Edge response contract", () => {
   test("loads all enabled registry entries and resolves a native entrypoint for each", () => {
-    expect(registry.functions).toHaveLength(29);
+    const functionsRoot = path.join(root, "supabase/functions");
+    const entrypoints = fs.readdirSync(functionsRoot, { withFileTypes: true })
+      .filter(dir => dir.isDirectory() && !dir.name.startsWith("_") && fs.existsSync(path.join(functionsRoot, dir.name, "index.ts")))
+      .map(dir => dir.name)
+      .sort();
+    expect(entrypoints.length).toBeGreaterThan(0);
+    expect(registry.functions.map(entry => entry.name).sort()).toEqual(entrypoints);
     for (const entry of registry.functions) {
       expect(entry).toMatchObject({ name: expect.any(String), enabled: true });
-      const entrypoint = path.join(root, "supabase/functions", entry.name, "index.ts");
+      const entrypoint = path.join(functionsRoot, entry.name, "index.ts");
       expect(fs.existsSync(entrypoint)).toBe(true);
       expect(fs.readFileSync(entrypoint, "utf8")).toMatch(/Deno\.serve\s*\(/);
     }
