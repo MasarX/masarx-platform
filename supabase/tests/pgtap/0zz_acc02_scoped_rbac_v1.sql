@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(36);
+SELECT plan(49);
 
 SELECT ok(to_regclass('public.rbac_scoped_assignments_v1') IS NOT NULL,
           'canonical scoped RBAC projection exists');
@@ -140,6 +140,9 @@ SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-444
 SELECT ok(public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001')
           AND public.user_has_scoped_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000013'),
           'the separate tenant role authorizes tenant and descendant access');
+SELECT ok(public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001',
+                                       '8a7b1c0d-4400-4440-8440-000000000013'),
+          'the open-ended tenant grant also authorizes the reachable sibling via the scoped overload');
 SELECT ok(NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000010')
           AND NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000010',
                                                 '8a7b1c0d-4400-4440-8440-000000000007'),
@@ -156,10 +159,19 @@ SELECT throws_ok(
   '42501', NULL, 'branch visibility alone cannot authorize a write');
 RESET ROLE;
 
+-- now() is fixed for this transaction. Move both grant windows around that instant.
 UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 microsecond'
  WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
    AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012');
 SET LOCAL ROLE authenticated;
+SELECT ok(NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001'),
+          'before the start the explicit tenant check denies the tenant grant');
+SELECT ok(NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001',
+                                           '8a7b1c0d-4400-4440-8440-000000000013'),
+          'before the start the scoped overload denies the tenant grant on the sibling');
+SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001',
+                                           '8a7b1c0d-4400-4440-8440-000000000007'),
+          'before the start the scoped overload denies the region grant on its descendant');
 SELECT ok(NOT public.user_has_permission_v1('shipments.write')
           AND NOT public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007')
           AND NOT public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000007'),
@@ -169,6 +181,19 @@ UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_t
  WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
    AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012');
 SET LOCAL ROLE authenticated;
+SELECT ok(public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001'),
+          'at the start the explicit tenant check accepts the tenant grant');
+SELECT ok(public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001',
+                                       '8a7b1c0d-4400-4440-8440-000000000013'),
+          'at the start the tenant grant reaches the sibling');
+SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001'),
+          'at the start the region grant still cannot authorize tenant-wide reads');
+SELECT ok(public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001',
+                                       '8a7b1c0d-4400-4440-8440-000000000007'),
+          'at the start the region grant authorizes its descendant');
+SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001',
+                                           '8a7b1c0d-4400-4440-8440-000000000013'),
+          'at the start the region grant excludes the reachable sibling');
 SELECT ok(public.user_has_permission_v1('shipments.write')
           AND public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007'),
           'the start is inclusive and the instant before expiry remains authorized');
@@ -176,7 +201,20 @@ RESET ROLE;
 UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now()
  WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
    AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012');
+SELECT is((SELECT count(*) FROM public.rbac_user_role_assignments
+            WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
+              AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012')
+              AND effective_to = now() AND revoked_at IS NULL),
+          2::bigint, 'both grants expire at this instant and remain unrevoked before the sweep');
 SET LOCAL ROLE authenticated;
+SELECT ok(NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001'),
+          'at expiry the explicit tenant check denies the tenant grant');
+SELECT ok(NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001',
+                                           '8a7b1c0d-4400-4440-8440-000000000013'),
+          'at expiry the scoped overload denies the tenant grant on the sibling');
+SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001',
+                                           '8a7b1c0d-4400-4440-8440-000000000007'),
+          'at expiry the scoped overload denies the region grant on its descendant');
 SELECT ok(NOT public.user_has_permission_v1('shipments.write')
           AND NOT public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007')
           AND NOT public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000007'),
