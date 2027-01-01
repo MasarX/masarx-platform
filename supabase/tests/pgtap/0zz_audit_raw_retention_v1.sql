@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(45);
 
 -- A fresh range also exercises automatic row-trigger cloning. Use the
 -- production partition maintenance hook for non-inherited grants and TRUNCATE.
@@ -88,21 +88,58 @@ UPDATE public.retention_legal_holds SET ends_at = NULL, relation_name = 'public.
   organization_id = (SELECT org FROM fx) WHERE reason = 'raw fixture';
 SELECT throws_ok($$DELETE FROM public.audit_table_changes WHERE id = (SELECT id FROM fx)$$,
   '55000', 'Raw audit record is held', 'physical hold stops parent deletion');
+SET LOCAL quote_all_identifiers TO on;
+SELECT throws_ok($$DELETE FROM public.audit_table_changes WHERE id = (SELECT id FROM fx)$$,
+  '55000', 'Raw audit record is held', 'session quoting cannot bypass a physical hold');
 UPDATE public.retention_legal_holds SET relation_name = 'public.organization_lifecycle',
   record_id = (SELECT org FROM fx) WHERE reason = 'raw fixture';
 SELECT ok((SELECT bool_and(held) FROM raw_rows), 'organization lifecycle hold protects raw records');
 UPDATE public.retention_legal_holds SET relation_name = 'public.audit_raw_source_leaf',
   record_id = (SELECT source_id FROM fx) WHERE reason = 'raw fixture';
 SELECT ok((SELECT bool_and(held) FROM raw_rows), 'captured source identity survives source row deletion');
+SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
+  'session quoting cannot bypass a captured source hold');
 UPDATE public.retention_legal_holds SET relation_name = 'public.audit_raw_source' WHERE reason = 'raw fixture';
 SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
   'source root hold protects an audit snapshot of a physical source');
+SET LOCAL quote_all_identifiers TO off;
 UPDATE public.retention_legal_holds SET organization_id = (SELECT other_org FROM fx) WHERE reason = 'raw fixture';
 SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'another tenant source hold is isolated');
 SELECT ok((SELECT public.audit_raw_held_v1(
   jsonb_populate_record(a, '{"organization_id":"00000000-0000-0000-0000-000000000000"}'),
   a.tableoid, now()) FROM public.audit_table_changes a JOIN fx USING (id) LIMIT 1),
   'unattributed audit snapshots honor a scoped source hold');
+UPDATE public.retention_legal_holds SET organization_id = (SELECT org FROM fx) WHERE reason = 'raw fixture';
+ALTER TABLE public.audit_raw_source DETACH PARTITION public.audit_raw_source_leaf;
+SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
+  'bare detachment cannot lose a source root hold even without archive history');
+ALTER TABLE public.audit_raw_source_leaf SET SCHEMA archive;
+SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
+  'moving a source leaf out of its captured schema cannot lose a root hold');
+DROP TABLE archive.audit_raw_source_leaf;
+SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
+  'dropping a leaf before recording history cannot lose a source root hold');
+UPDATE public.retention_legal_holds SET released_at = now() - interval '1 minute' WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'unresolved roots respect actual release');
+UPDATE public.retention_legal_holds SET released_at = NULL, record_id = gen_random_uuid() WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'a hold on another UUID does not block an unresolved root');
+UPDATE public.retention_legal_holds SET organization_id = (SELECT other_org FROM fx), record_id = (SELECT source_id FROM fx)
+  WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'unresolved roots remain tenant scoped');
+SELECT ok((SELECT public.audit_raw_held_v1(
+  jsonb_populate_record(a, '{"organization_id":"00000000-0000-0000-0000-000000000000"}'),
+  a.tableoid, now()) FROM public.audit_table_changes a JOIN fx USING (id) LIMIT 1),
+  'unattributed snapshots still honor a scoped source hold after detachment');
+INSERT INTO public.archiving_history(table_name, partition_name, action, outcome)
+  VALUES ('audit_raw_source', 'audit_raw_source_leaf', 'delete', 'success');
+CREATE TABLE public.audit_raw_replacement(id uuid) PARTITION BY HASH(id);
+CREATE TABLE public.audit_raw_source_leaf PARTITION OF public.audit_raw_replacement
+  FOR VALUES WITH (MODULUS 1, REMAINDER 0);
+UPDATE public.retention_legal_holds SET organization_id = (SELECT org FROM fx) WHERE reason = 'raw fixture';
+SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
+  'a new tree reusing the same leaf name cannot hide a historical source root hold');
+UPDATE public.retention_legal_holds SET organization_id = (SELECT other_org FROM fx) WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'historical source holds remain tenant scoped');
 SELECT is((SELECT count(*) FROM events), 0::bigint, 'blocked deletions emit nothing');
 
 ALTER TABLE public.retention_legal_holds RENAME TO missing_raw_holds;
@@ -125,7 +162,9 @@ SELECT ok((SELECT count(*) = 3 FROM raw_rows) AND NOT EXISTS (SELECT FROM events
   'failure rolls back deletions and prior events together');
 
 SET LOCAL timezone TO 'Asia/Riyadh';
+SET LOCAL quote_all_identifiers TO on;
 DELETE FROM public.audit_table_changes WHERE id = (SELECT id FROM fx) AND created_at < (SELECT first_at + interval '2 days' FROM fx);
+SET LOCAL quote_all_identifiers TO off;
 SELECT ok(EXISTS (SELECT FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'relation'
   AND relation = 'public.retention_legal_holds'::regclass AND mode = 'ShareLock' AND granted),
   'the hold lock is retained until commit');
@@ -137,7 +176,7 @@ SELECT ok((SELECT count(*) = 2 AND count(DISTINCT e.record_key) = 2
       'created_at', f.first_at + i * interval '1 day'))
   FROM events e CROSS JOIN fx f CROSS JOIN generate_series(0,1) i
   WHERE (e.record_key->>'created_at')::timestamptz = f.first_at + i * interval '1 day'),
-  'exact UTC keys include physical and root identity without payloads');
+  'session quoting and time zone cannot change physical and root identity or payload-free UTC keys');
 SELECT is((SELECT count(*) FROM raw_rows), 1::bigint, 'newer record sharing the UUID survives');
 DELETE FROM public.audit_raw_fixture;
 INSERT INTO public.audit_table_changes(id, organization_id, schema_name, table_name, op, pk, created_at)

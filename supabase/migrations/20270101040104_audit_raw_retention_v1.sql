@@ -6,17 +6,23 @@ SET LOCAL search_path TO pg_catalog, pg_temp;
 -- Refuse a partial install before changing privileges or installing triggers.
 SELECT 'public.retention_legal_holds'::regclass,
        'public.retention_erasure_replay'::regclass,
+       'public.archiving_history'::regclass,
        'public.retention_is_held_v1(text,uuid,uuid,timestamptz)'::regprocedure,
        'public.retention_record_key_v1(regclass,jsonb)'::regprocedure,
        'public.tenant_assert_erasure_unheld_v1(uuid)'::regprocedure;
 
--- Pin the search path so regclass output always qualifies application relations.
+-- A missing root requires a record-first lookup. The existing index leads
+-- with relation_name, which is exactly what we cannot assume in that case.
+CREATE INDEX retention_legal_holds_record_idx ON public.retention_legal_holds (record_id);
+
+-- Pin qualification and quoting for both hold names and replay events.
 -- A nil tenant is the audit writer's unknown-scope sentinel. As in the tenant
 -- erasure preflight, any scoped hold on that identity must then protect it.
 CREATE FUNCTION public.audit_raw_held_v1(
   p_row public.audit_table_changes, p_leaf regclass, p_now timestamptz
 ) RETURNS boolean
-LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $$
+LANGUAGE plpgsql STABLE SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp SET quote_all_identifiers TO off AS $$
 DECLARE
   scope_id uuid := nullif(p_row.organization_id, '00000000-0000-0000-0000-000000000000'::uuid);
   source_name text;
@@ -45,8 +51,25 @@ BEGIN
     RETURN true;
   END IF;
   source_root := pg_partition_root(to_regclass(source_name));
-  RETURN source_root IS NOT NULL AND source_root::text <> source_name
-    AND public.retention_is_held_v1(source_root::text, source_id, scope_id, p_now) IS NOT FALSE;
+  IF source_root IS NOT NULL AND source_root::text <> source_name
+     AND public.retention_is_held_v1(source_root::text, source_id, scope_id, p_now) IS NOT FALSE THEN
+    RETURN true;
+  END IF;
+
+  -- A detached leaf looks like a standalone table. Without a provable root,
+  -- conservatively honor every in-scope hold on this UUID. A reused partition
+  -- name can also have a different live root, so retain prior archive roots.
+  RETURN EXISTS (
+    SELECT FROM public.retention_legal_holds h
+    WHERE h.record_id = source_id
+      AND (source_root IS NULL OR source_root::text = source_name OR EXISTS (
+        SELECT FROM public.archiving_history a
+        WHERE p_row.schema_name = 'public' AND a.partition_name = p_row.table_name
+          AND a.action IN ('archive', 'delete') AND a.outcome = 'success'
+          AND format('public.%I', a.table_name) = h.relation_name
+      ))
+      AND public.retention_is_held_v1(h.relation_name, source_id, scope_id, p_now) IS NOT FALSE
+  );
 END $$;
 REVOKE ALL ON FUNCTION public.audit_raw_held_v1(public.audit_table_changes,regclass,timestamptz)
   FROM PUBLIC, anon, authenticated, service_role;
@@ -80,7 +103,8 @@ REVOKE ALL ON FUNCTION public.audit_raw_hold_guard_v1() FROM PUBLIC, anon, authe
 -- A transition table loses tableoid. Row triggers retain the exact physical
 -- partition, including for direct leaf statements, without copying snapshots.
 CREATE FUNCTION public.audit_raw_replay_v1() RETURNS trigger
-LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp SET timezone TO 'UTC' AS $$
+LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp
+SET quote_all_identifiers TO off SET timezone TO 'UTC' AS $$
 BEGIN
   INSERT INTO public.retention_erasure_replay
     (relation_name, record_id, organization_id, root_relation_name, record_key)

@@ -27,6 +27,20 @@ test('hold windows use the shared predicate for audit and captured source identi
   expect(predicate).not.toMatch(/starts_at|ends_at|released_at/);
 });
 
+test('a detached source cannot lose its root hold when the live tree changes', () => {
+  const predicate = body('audit_raw_held_v1');
+  expect(predicate).toContain('h.record_id = source_id');
+  expect(predicate).toContain('source_root IS NULL');
+  expect(predicate).toContain('a.partition_name = p_row.table_name');
+  expect(predicate).toContain('public.retention_is_held_v1(h.relation_name, source_id, scope_id, p_now)');
+});
+
+test.each(['audit_raw_held_v1', 'audit_raw_replay_v1'])('%s pins qualified identifier formatting', name => {
+  const settings = body(name).split('AS $$')[0];
+  expect(settings).toContain('SET search_path TO pg_catalog, pg_temp');
+  expect(settings).toContain('SET quote_all_identifiers TO off');
+});
+
 test('the replay trigger uses only the physical identity and canonical UTC key', () => {
   const replay = body('audit_raw_replay_v1');
   expect(migration).toContain('CREATE TRIGGER audit_raw_replay AFTER DELETE ON public.audit_table_changes');

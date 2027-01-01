@@ -321,7 +321,7 @@
     },
     {
       "file": "supabase/migrations/20270101040104_audit_raw_retention_v1.sql",
-      "sha256": "498409aa338301cccf09b519e767f205c099f68cf09b15c31361f3e1fa75fc54",
+      "sha256": "2c71981c6dd5d7e0a21c5d2dcf30d1c44a56d6744de653e3e0f97792fd7423f4",
       "reason": "The owner-only partition helper preserves the RLS, service policies, finance restrictions and non-audit grants from 20261121022928. Only regclass targets rooted at public.audit_table_changes receive the new TRUNCATE guard and restricted grants. The owner revokes all from PUBLIC, anon, authenticated and service_role and grants service_role SELECT and INSERT on that tree."
     }
   ]

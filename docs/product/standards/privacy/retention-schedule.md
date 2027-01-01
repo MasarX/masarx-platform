@@ -18,7 +18,9 @@ Restore into isolation with application access and outbound jobs disabled. Apply
 
 The [raw audit retention guard](../../../../supabase/migrations/20270101040104_audit_raw_retention_v1.sql) pauses deletion on the parent and its partitions until a trusted purge can remove a contiguous prefix. The hourly purge can still process other logs. Keep the pause in place until restore can verify and apply raw audit events in chain order. Never enable the generic retention policy for this table.
 
-Each permitted deletion checks holds on the audit record, physical partition, organisation and captured source identity. The same transaction records the physical and root relations, organisation and complete UTC primary key in `retention_erasure_replay`. The event contains no row snapshots. During recovery, keep the system isolated if any required event cannot be applied and verified.
+Each permitted deletion checks holds on the audit record, physical partition, organisation and captured source identity. If the source partition no longer has a distinct live root, any active hold on that source UUID in scope blocks deletion. When a partition name is reused, successful archive and deletion records preserve earlier root holds.
+
+The same transaction records the physical and root relations, organisation and complete UTC primary key in `retention_erasure_replay`. The event contains no row snapshots. During recovery, keep the system isolated if any required event cannot be applied and verified.
 
 ## Schedule
 
