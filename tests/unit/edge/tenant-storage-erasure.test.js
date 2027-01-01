@@ -344,16 +344,32 @@ test("a stalled request body times out before claim", async () => {
 });
 
 test("a full slow batch stays within the total budget and isolates independent leases", async () => {
-  const slow = value => () => {
-    jest.advanceTimersByTime(1900);
-    return Response.json(value);
+  const rows = [1, 2, 3, 4].map(lease);
+  const replies = [];
+  const defer = () => {
+    const reply = Promise.withResolvers();
+    replies.push(reply);
+    return reply.promise;
   };
-  const app = load({ [claim]: slow([1, 2, 3, 4].map(lease)), [authorize]: slow(true), [remove]: hang, [record]: slow(true) });
+  const app = load({ [claim]: defer, [authorize]: defer, [remove]: hang, [record]: defer });
+  const respond = async (path, value) => {
+    await jest.advanceTimersByTimeAsync(1900);
+    expect(app.calls.at(-1).path).toBe(path);
+    expect(replies).toHaveLength(1);
+    replies.shift().resolve(Response.json(value));
+  };
   const pending = app.send();
-  await jest.runAllTimersAsync();
+  await respond(claim, rows);
+  for (const item of rows) {
+    await respond(authorize, true);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(app.calls.at(-2).headers.get(leaseHeader)).toBe(item.lease_token);
+    expect(app.calls.at(-2).signal.aborted).toBe(true);
+    await respond(record, true);
+  }
   expect(await pending).toMatchObject({ status: 502, claimed: 4, failed: 4, deleted: 0, unconfirmed: 0 });
   expect(performance.now()).toBe(9 * 1900 + 4 * 2000);
   expect(app.calls.filter(call => call.path === record).map(call => call.body.p_lease_token))
-    .toEqual([1, 2, 3, 4].map(n => lease(n).lease_token));
+    .toEqual(rows.map(item => item.lease_token));
   expect(jest.getTimerCount()).toBe(0);
 });
