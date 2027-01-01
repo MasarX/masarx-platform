@@ -34,7 +34,10 @@ export function useRoleScope(organizationId: string | null | undefined) {
         node.organization_id === organizationId &&
         (root
           ? node.node_type === 'org' && tenant?.scopeKey === key
-          : isRoleUuid(nodeId) && key === 'hierarchy:' + nodeId && node.node_type !== 'org'));
+          : isRoleUuid(nodeId) &&
+            key === 'hierarchy:' + nodeId &&
+            !!node.node_type &&
+            !['platform', 'org'].includes(node.node_type)));
   const name = node ? (locale === 'ar' ? node.label_ar : node.label_en) : tenant?.label;
   const label = valid
     ? [

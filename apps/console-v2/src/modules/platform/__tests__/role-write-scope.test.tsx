@@ -20,7 +20,7 @@ const person = {
 const role = { organization_id: org, id: 'role_test', key: 'finance', name: 'Finance', is_active: true };
 const tenant = { id: org, nodeId: node, scopeKey: 'hierarchy:' + node, rank: 2 as const };
 
-function fixture(active: string | null = null) {
+function fixture(active: string | null = null, type = 'branch') {
   const assignments = active
     ? [
         {
@@ -40,7 +40,7 @@ function fixture(active: string | null = null) {
         id: node,
         organization_id: org,
         is_active: true,
-        node_type: 'branch',
+        node_type: type,
         label_en: 'East',
         label_ar: 'الشرق',
       },
@@ -114,6 +114,15 @@ it.each(['en', 'ar'] as const)(
   },
 );
 
+it('keeps the organization control unscoped even when the picker supplied a root node ID', async () => {
+  fixture(null, 'org');
+  const grant = vi.spyOn(api, 'grant_user_role_v1').mockRejectedValue(new Error('denied'));
+  await openRoles({ ...tenant, scopeKey: 'organization:' + org });
+  expect(await screen.findByTestId('users-drawer-roles')).toHaveTextContent('Entire organization · East');
+  fireEvent.click(within(await screen.findByTestId('users-role-row-finance')).getByRole('button'));
+  await waitFor(() => expect(grant).toHaveBeenCalledWith({ target_user_id: person.id, role_key: role.key }));
+});
+
 it('revokes the exact user assignment by role key', async () => {
   fixture(node);
   const revoke = vi.spyOn(api, 'revoke_user_role_v1').mockRejectedValue(new Error('denied'));
@@ -140,6 +149,7 @@ it('does not offer to revoke or replace a sibling assignment', async () => {
 
 it.each([
   { ...tenant, scopeKey: 'hierarchy:' + sibling },
+  { ...tenant, nodeId: sibling, scopeKey: 'hierarchy:' + sibling },
   { ...tenant, scopeKey: 'organization:' + org },
 ])('blocks stale or conflicting selections %j', async (selection) => {
   fixture();
