@@ -14,7 +14,7 @@ export default withConsoleConfig(async ({ appBasePath }) => {
     : !result?.data || result.error ? "unexpected-error" : noOptions ? "no-options" : "ready";
   return <section className="space-y-6" data-testid={`console-tenant-user-invite-${state}`}>
     <Link className="text-sm text-ui-accent underline underline-offset-4" href={`${appBasePath}/resources/users`}>{t("back")}</Link>
-    <div className="flex items-center justify-between gap-4"><h1 className="text-2xl font-semibold text-ui-ink">{t("invite")}</h1><Link className="text-sm text-ui-accent underline underline-offset-4" href={`${appBasePath}/resources/users/invite/bulk`}>{t("bulkInvite")}</Link></div>
+    <h1 className="text-2xl font-semibold text-ui-ink">{t("invite")}</h1>
     {state !== "ready" ? <p role="alert">{t(state === "auth-required" ? "authRequired" : state === "forbidden" ? "forbidden" : state === "no-options" ? "noOptions" : "unexpectedError")}</p>
       : <TenantUserInviteForm endpoint={`${appBasePath}/api/tenant-user-invite`} options={result.data as InviteOptions} />}
   </section>;

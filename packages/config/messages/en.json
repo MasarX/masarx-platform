@@ -440,12 +440,7 @@
       "unexpectedError": "Invitation options are temporarily unavailable. Try again later or contact your administrator.",
       "noOptions": "No invitation choices are available. Ask your tenant administrator to configure user types and roles, then return to users.",
       "noScopeOptions": "No clients or senders are available for this user type. Choose another user type or ask your tenant administrator to configure the required client or sender.",
-      "requestId": "Request: {id}",
-      "bulkInvite": "Bulk invite users",
-      "bulkHint": "Upload a CSV with email, full_name, user_type, role_id, access_scope_type, and access_scope_id columns. Up to 500 rows are checked by the server.",
-      "bulkFile": "CSV file",
-      "bulkSent": "{count, plural, one {# invitation prepared} other {# invitations prepared}}.",
-      "bulkFailed": "The invitation batch could not be prepared. No delivery is claimed."
+      "requestId": "Request: {id}"
     },
     "organizationProfile": {
       "title": "Organization profile and branding",

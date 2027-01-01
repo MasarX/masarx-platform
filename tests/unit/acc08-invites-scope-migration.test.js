@@ -35,12 +35,3 @@ test("ACC-08 hierarchy scope guard is node-authorized and the live registry is c
   expect(registry).toContain("FROM public.hierarchy_scope_rows_v1();");
   expect(registry).not.toMatch(/GRANT .* ON (TABLE )?public\.hierarchy_nodes/);
 });
-
-test("bulk invite route accepts CSV and JSON through a bounded authenticated endpoint", () => {
-  const route = read("apps/console/app/api/tenant-user-invites/bulk/route.ts");
-  expect(route).toContain("validateTrustedBrowserRequest");
-  expect(route).toContain("MAX_ROWS = 500");
-  expect(route).toContain("text/csv");
-  expect(route).toContain("tenant_user_invite_bulk_prepare_v1");
-  expect(route).toContain("request_too_large");
-});
