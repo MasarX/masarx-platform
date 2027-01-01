@@ -14,6 +14,7 @@ function renderMfa(hasFactor: boolean, locale = 'en', resistant = false, recover
   } });
   const verify = vi.fn().mockResolvedValue({ error: null });
   const authenticate = vi.fn().mockResolvedValue({ error: null });
+  const register = vi.fn().mockResolvedValue({ error: null });
   const listFactors = vi.fn().mockResolvedValue({
     data: { totp: hasFactor ? [{ id: factorId }] : [], webauthn: hasFactor ? [{ id: "key" }] : [], recovery_code: [{ id: "codes" }], all: [] },
     error: null,
@@ -24,14 +25,14 @@ function renderMfa(hasFactor: boolean, locale = 'en', resistant = false, recover
   });
   const challengeAndVerify = vi.fn().mockResolvedValue({ data: {}, error: null });
   const onVerified = vi.fn();
-  const mfa = { listFactors, enroll, challengeAndVerify, webauthn: { authenticate }, recoveryCodes: { verify } };
+  const mfa = { listFactors, enroll, challengeAndVerify, webauthn: { authenticate, register }, recoveryCodes: { verify } };
   const client = { auth: { mfa }, rpc } as unknown as ComponentProps<typeof AuthMfa>['client'];
   render(
     <NextIntlClientProvider locale={locale}>
       <AuthMfa client={client} onVerified={onVerified} onSignOut={vi.fn()} />
     </NextIntlClientProvider>,
   );
-  return { enroll, challengeAndVerify, onVerified, verify, authenticate, rpc };
+  return { enroll, challengeAndVerify, onVerified, verify, authenticate, register, rpc };
 }
 
 describe('authenticator verification', () => {
@@ -105,5 +106,29 @@ describe('authenticator verification', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByLabelText('Six-digit authenticator code')).toBeInTheDocument();
     expect(screen.queryByText('Recovery code')).toBeNull();
+  });
+
+  it('does not fall back to enrollment when the policy lookup fails', async () => {
+    const { rpc, enroll, onVerified } = renderMfa(false);
+    rpc.mockResolvedValueOnce({ data: null, error: new Error('Unavailable') });
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(enroll).not.toHaveBeenCalled();
+    expect(onVerified).not.toHaveBeenCalled();
+    expect(screen.queryByText('Recovery code')).toBeNull();
+  });
+
+  it('requires successful WebAuthn registration when no resistant factor is enrolled', async () => {
+    const user = userEvent.setup();
+    const { register, enroll, onVerified } = renderMfa(false, 'en', true);
+    register.mockResolvedValueOnce({ error: new Error('Cancelled') });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    const setup = await screen.findByRole('button', { name: 'Set up a passkey' });
+    await user.click(setup);
+    expect(enroll).not.toHaveBeenCalled();
+    expect(onVerified).not.toHaveBeenCalled();
+    await user.click(setup);
+    expect(register).toHaveBeenCalledWith({ friendlyName: 'Passkey' });
+    expect(onVerified).toHaveBeenCalledOnce();
   });
 });

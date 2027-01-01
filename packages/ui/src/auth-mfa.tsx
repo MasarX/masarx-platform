@@ -37,8 +37,8 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
   const hasFactor = Boolean(factorId);
 
   React.useEffect(() => {
-    if (hasFactor) codeInput.current?.focus();
-  }, [hasFactor]);
+    if (hasFactor || recovering) codeInput.current?.focus();
+  }, [hasFactor, recovering]);
 
   async function run(action: () => Promise<void>, errorKey: string) {
     if (busy.current) return;
@@ -60,17 +60,20 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
       mfa.listFactors(), client.rpc("mfa_policy_for_user_v1"),
     ]);
     if (listError || policyError || typeof policy?.require_phishing_resistant !== "boolean" ||
+        typeof policy.recovery_codes_enabled !== "boolean" || typeof policy.webauthn_ready !== "boolean" ||
         ![1, 2].includes(policy.required_aal)) throw new Error("MFA policy unavailable");
     const key = data.webauthn[0]?.id;
-    setCanRecover(!policy.require_phishing_resistant && policy.recovery_codes_enabled === true && data.recovery_code.length > 0);
+    const recoveryAllowed = !policy.require_phishing_resistant && policy.recovery_codes_enabled && data.recovery_code.length > 0;
     if (policy.require_phishing_resistant || (key && !data.totp.length)) {
       if (policy.webauthn_ready !== true) throw new Error("WebAuthn unavailable");
+      setCanRecover(recoveryAllowed);
       setPasskey(key ?? "");
       return;
     }
     if (key && policy.webauthn_ready === true) setPasskey(key);
     const firstFactor = data.totp[0];
     if (firstFactor) {
+      setCanRecover(recoveryAllowed);
       setFactors(data.totp);
       setFactorId(firstFactor.id);
       return;
@@ -171,12 +174,11 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
           <Button type="submit" loading={pending}>{t(recovering ? "verifyRecovery" : "verify")}</Button>
         </form>
       ) : null}
-      {canRecover && !enrollment ? (
+      {canRecover && (!recovering || factorId) ? (
         <Button type="button" variant="soft" disabled={pending} onClick={() => {
           setRecovering(!recovering);
           setCode("");
           setError(null);
-          codeInput.current?.focus();
         }}>
           {t(recovering ? "authenticatorMethod" : "recoveryMethod")}
         </Button>
