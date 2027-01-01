@@ -13,14 +13,14 @@ const script = 'scripts/deploy/select-dev-target.sh';
 const manual = ['dev-api-schemas', 'dev-dry-run', 'fieldops-play-internal'];
 const health = ['dev-database-size', 'dev-edge-startup', 'dev-diagnostic', 'dev-outbound-probe', 'dev-sweep-users', 'dev-sweep-capture'];
 
-function select(target, lane, event = 'workflow_dispatch', fallback = 'false') {
+function select(target, lane, event = 'workflow_dispatch', fallback = 'false:2', attempt = '2') {
   const directory = mkdtempSync(join(tmpdir(), 'dev-target-'));
   try {
     const output = join(directory, 'output');
     const result = spawnSync('bash', ['--noprofile', '--norc', '-O', 'nocasematch', script], {
       cwd: root, encoding: 'utf8', timeout: 5000,
       env: {
-        PATH: process.env.PATH, GITHUB_EVENT_NAME: event, GITHUB_RUN_ATTEMPT: '2',
+        PATH: process.env.PATH, GITHUB_EVENT_NAME: event, GITHUB_RUN_ATTEMPT: attempt,
         GITHUB_OUTPUT: output, LANE: lane, DEV_DEPLOY_TARGET: target, DEV_TARGET_FALLBACK: fallback,
       },
     });
@@ -41,10 +41,21 @@ test.each([undefined, '', ' ', 'MANAGED', 'Self-Hosted', 'managed ', ' self-host
   },
 );
 
-test.each(['true', '', 'FALSE'])('rejects a wider scope or missing scope proof (%j)', fallback => {
-  expect(select('managed', 'train', 'push', fallback)).toEqual({
-    status: 1, output: '', log: expect.stringMatching(/^::error::Define DEV_DEPLOY_TARGET only in the dev environment/),
-  });
+test.each([['train', 'push'], ['dev-database-size', 'schedule']])('%s requires admission from the current attempt', (lane, event) => {
+  // On a selector-only rerun the visible managed value could now come from a repository fallback.
+  for (const proof of ['false', 'false:1', 'true:2', 'true', '', 'FALSE', 'FALSE:2', 'false:02', 'false:2\n']) {
+    expect(select('managed', lane, event, proof)).toEqual({
+      status: 1, output: '', log: expect.stringMatching(/^::error::Define DEV_DEPLOY_TARGET only in the dev environment.*rerun from admission/),
+    });
+  }
+  for (const attempt of ['', '0', '02', 'invalid']) {
+    expect(select('managed', lane, event, 'false:' + attempt, attempt)).toMatchObject({ status: 1, output: '' });
+  }
+  for (const attempt of ['1', '2', '10']) {
+    expect(select('managed', lane, event, 'false:' + attempt, attempt)).toEqual({
+      status: 0, output: 'route=managed:' + attempt + '\n', log: '',
+    });
+  }
 });
 
 test.each(['push', 'workflow_dispatch'])('the %s train admits exactly one deployment route for this attempt', event => {
@@ -69,7 +80,7 @@ test.each([
 ])('%s selects once from the DEV environment before admitting any managed job', (_, { jobs, on }, lanes) => {
   const gate = jobs[selector];
   expect(jobs.admit.environment).toBeUndefined();
-  expect(jobs.admit.outputs.dev_target_fallback).toBe("${{ toJSON(vars.DEV_DEPLOY_TARGET != '') }}");
+  expect(jobs.admit.outputs.dev_target_fallback).toBe("${{ format('{0}:{1}', toJSON(vars.DEV_DEPLOY_TARGET != ''), github.run_attempt) }}");
   expect(gate.environment).toEqual({ name: 'dev', deployment: false });
   expect(gate.outputs).toEqual({ route: '${{ steps.select.outputs.route }}' });
   expect(gate.steps).toEqual([

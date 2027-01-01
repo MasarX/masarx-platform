@@ -6,7 +6,9 @@ Use `operation=dev-dry-run` in the [main workflow](../../.github/workflows/main.
 
 ### Select the DEV target
 
-Set `DEV_DEPLOY_TARGET` only on the GitHub `dev` environment. A repository or organization fallback blocks DEV selection. Only the exact values below are accepted. Missing, padded, mixed-case or unknown values fail the target check. Rerun the target check with its dependent jobs or start a fresh run. An earlier attempt cannot authorize a new deployment or diagnostic.
+Set `DEV_DEPLOY_TARGET` only on the GitHub `dev` environment. A repository or organization fallback blocks DEV selection. Only the exact values below are accepted. Missing, padded, mixed-case or unknown values fail the target check.
+
+Rerun **Admit the exact ref and lane** with its dependent jobs or rerun all jobs. Admission and target selection must both run in the current attempt. Rerunning only the selector or a downstream job cannot authorize a deployment or diagnostic.
 
 - `managed` enables the managed database and hosted publishers, database size report and purge, Edge startup check, diagnostics, outbound probe, design sweeps, schema readout, dry run and FieldOps Play internal build. Play still requires its separate public build configuration.
 - `self-hosted` retains release verification and publishes a commit-bound `dev-deploy-request` artifact. Managed publishers stay skipped, the daily size report records a skip notice and manual managed operations fail with a target error. The advisory artifact proves neither deployment nor authorization to deploy. A controller operation requires separate explicit initiation and verification of the published image manifest. Request upload can precede image publication.

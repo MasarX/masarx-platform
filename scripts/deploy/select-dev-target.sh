@@ -2,8 +2,9 @@
 set -euo pipefail
 # Actions string equality ignores case. Only emit canonical routes from this DEV environment.
 shopt -u nocasematch
-if [[ "${DEV_TARGET_FALLBACK:-}" != false ]]; then
-  echo '::error::Define DEV_DEPLOY_TARGET only in the dev environment. Check for repository or organization overrides.'
+# A selector-only rerun can inherit admission from before a wider-scope override was added.
+if [[ ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ || "${DEV_TARGET_FALLBACK:-}" != "false:$GITHUB_RUN_ATTEMPT" ]]; then
+  echo '::error::Define DEV_DEPLOY_TARGET only in the dev environment. Remove repository or organization overrides and rerun from admission or rerun all jobs.'
   exit 1
 fi
 case "${DEV_DEPLOY_TARGET:-}" in

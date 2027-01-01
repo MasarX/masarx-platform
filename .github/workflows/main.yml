@@ -100,7 +100,7 @@ jobs:
     outputs:
       lane: ${{ steps.classify.outputs.lane }}
       # Admission has no environment, so a visible target here could mask a missing DEV setting.
-      dev_target_fallback: ${{ toJSON(vars.DEV_DEPLOY_TARGET != '') }}
+      dev_target_fallback: ${{ format('{0}:{1}', toJSON(vars.DEV_DEPLOY_TARGET != ''), github.run_attempt) }}
     steps:
       - name: Classify the exact ref, commit and operation
         id: classify
