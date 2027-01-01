@@ -54,7 +54,8 @@ describe('tenant admin lifecycle edge functions', () => {
       })]));
     const answers = {
       tenant_user_invite_assert_operator_v1: { data: { organization_id: ORG, organization_name: 'Tenant', actor_user_id: ACTOR } },
-      tenant_user_invite_reserve_v1: { data: { ok: true } },
+      tenant_user_invite_reserve_v1: { data: { ok: true, status: 'reserved', reservation_id: 'seat' } },
+      tenant_user_invite_seat_finalize_v1: { data: { ok: true, status: 'finalized' } },
       tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
       tenant_user_invite_resend_assert_v1: { data: { ok: true } },
       tenant_user_invite_apply_v1: args => args.p_args.preflight_only
@@ -82,8 +83,8 @@ describe('tenant admin lifecycle edge functions', () => {
     const cache = new Map();
     const load = filename => {
       if (cache.has(filename)) return cache.get(filename).exports;
-      const module = { exports: {} };
-      cache.set(filename, module);
+      const loaded = { exports: {} };
+      cache.set(filename, loaded);
       const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
         fileName: filename.replace(/\.mjs$/, '.ts'),
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -93,8 +94,8 @@ describe('tenant admin lifecycle edge functions', () => {
         const local = specifier.startsWith('./_shared/')
           ? path.join(functionsRoot, specifier) : path.resolve(path.dirname(filename), specifier);
         return load(local);
-      }, module, module.exports);
-      return module.exports;
+      }, loaded, loaded.exports);
+      return loaded.exports;
     };
     load(path.join(functionsRoot, entry, 'index.ts'));
     return {
@@ -154,118 +155,70 @@ describe('tenant admin lifecycle edge functions', () => {
     }
   });
 
-  test('apply failure deletes only a newly created password login and releases its seat', async () => {
+  test.each([
+    ['new password login', false, false, true],
+    ['emailed login', true, false, false],
+    ['existing password login', false, true, false],
+  ])('apply failure compensates only an owned, unsent login for %s', async (_, send, existing, remove) => {
     const fn = loadFunction('tenant-user-invite', {
       rpc: {
-        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-1' } },
         tenant_user_invite_apply_v1: args => args.p_args.preflight_only
-          ? { data: { ok: true, existing_user_id: null } }
-          : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
+          ? { data: { ok: true } } : { error: { code: '23505' } },
       },
-      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
+      auth: existing ? {
+        createUser: () => ({ error: { message: 'already registered' } }),
+        listUsers: () => ({ data: { users: [{ id: INVITEE, email: invitation.email }] } }),
+      } : {},
     });
-    const response = await fn.send({ ...invitation, send_invite_email: false });
-    expect(response.status).toBe(400);
-    expect(userInvite).toContain('ownedByRequest: true');
-    expect(userInvite).toMatch(/serviceClient\.auth\.admin\.deleteUser\(\s*authUser\.authUserId,?\s*\)/);
-    expect(fn.rpcs).toContainEqual(expect.objectContaining({
-      name: 'tenant_user_invite_rollback_v1',
-      args: { p_args: expect.objectContaining({
-        reservation_id: 'reservation-1', release_code: 'apply_failure',
-        created_user: false, created_assignment: false,
-      }) },
-    }));
+    expect((await fn.send({ ...invitation, send_invite_email: send })).status).toBe(400);
+    expect(fn.rpcs.at(-1)).toMatchObject({ name: 'tenant_user_invite_rollback_v1', as: 'service',
+      args: { p_args: { actor_user_id: ACTOR, organization_id: ORG, auth_user_id: INVITEE,
+        reservation_id: 'seat', release_code: 'apply_failure' } } });
+    expect(fn.admin.deleteUser).toHaveBeenCalledTimes(remove ? 1 : 0);
+    if (remove) {
+      expect(fn.admin.deleteUser).toHaveBeenCalledWith(INVITEE);
+      expect(fn.calls.indexOf('tenant_user_invite_rollback_v1')).toBeLessThan(fn.calls.indexOf('deleteUser'));
+    }
   });
 
-  test('apply failure never deletes an Auth user after an invitation email was sent', async () => {
-    const fn = loadFunction('tenant-user-invite', {
-      rpc: {
-        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-2' } },
-        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
-          ? { data: { ok: true, existing_user_id: null } }
-          : { error: { code: '23505', message: 'synthetic apply failure' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
-      },
-      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
-    });
-    const response = await fn.send(invitation);
-    expect(response.status).toBe(400);
-    expect(fn.admin.deleteUser).not.toHaveBeenCalled();
-    expect(fn.rpcs).toContainEqual(expect.objectContaining({ name: 'tenant_user_invite_rollback_v1' }));
-  });
-
-  test('finalize errors are hard failures and release the active reservation', async () => {
-    const fn = loadFunction('tenant-user-invite', {
-      rpc: {
-        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-3' } },
-        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
-          ? { data: { ok: true, existing_user_id: null } }
-          : { data: {
-            ok: true, user_id: INVITEE, rbac_user_role_assignment_id: 'assignment-3',
-            created_user: true, created_assignment: true,
-          } },
-        tenant_user_invite_seat_finalize_v1: { data: { ok: false, code: 'reservation_not_active', status: 'released' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true } },
-      },
-    });
-    const response = await fn.send(invitation);
+  test.each([
+    { data: { ok: false, code: 'reservation_not_active', status: 'released' } },
+    { error: { code: '57014', message: 'synthetic timeout' } },
+  ])('finalize failure rolls back the owned assignment and preserves emailed Auth (%j)', async answer => {
+    const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_seat_finalize_v1: answer } });
+    const response = await fn.send({ ...invitation, actor_user_id: INVITEE, reservation_id: 'forged' });
     expect(response.status).toBe(500);
-    expect(response.body.ok).toBe(false);
-    expect(response.body.error.code).toBe('tenant_user_invite_finalize_failed');
-    expect(fn.rpcs).toContainEqual(expect.objectContaining({
-      name: 'tenant_user_invite_rollback_v1',
-      args: { p_args: expect.objectContaining({
-        reservation_id: 'reservation-3', release_code: 'finalize_failure',
-        auth_user_id: INVITEE, assignment_id: 'assignment-3',
-        created_user: true, created_assignment: true,
-      }) },
-    }));
-  });
-
-  test('finalize rollback leaves a sent invitation Auth user intact while removing owned application rows', async () => {
-    const fn = loadFunction('tenant-user-invite', {
-      rpc: {
-        tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: 'reservation-sent' } },
-        tenant_user_invite_apply_v1: args => args.p_args.preflight_only
-          ? { data: { ok: true, existing_user_id: null } }
-          : { data: {
-            ok: true, user_id: INVITEE, rbac_user_role_assignment_id: 'assignment-sent',
-            created_user: true, created_assignment: true,
-          } },
-        tenant_user_invite_seat_finalize_v1: { error: { code: '57014', message: 'synthetic timeout' } },
-        tenant_user_invite_rollback_v1: { data: { ok: true, status: 'released', ownership_attested: true, deleted_user: true, deleted_assignment: true } },
-      },
-      auth: { listUsers: () => ({ data: { users: [] }, error: null }) },
-    });
-    const response = await fn.send(invitation);
-    expect(response.status).toBe(500);
+    expect(response.body).toMatchObject({ ok: false, error: { code: 'tenant_user_invite_finalize_failed' } });
     expect(fn.admin.deleteUser).not.toHaveBeenCalled();
-    expect(fn.rpcs).toContainEqual(expect.objectContaining({
-      name: 'tenant_user_invite_rollback_v1',
-      args: { p_args: expect.objectContaining({
-        reservation_id: 'reservation-sent', created_user: true, created_assignment: true,
-      }) },
-    }));
+    expect(fn.rpcs.slice(-3)).toMatchObject([
+      { name: 'tenant_user_invite_apply_v1', args: { p_args: { reservation_id: 'seat', auth_user_id: INVITEE } } },
+      { name: 'tenant_user_invite_seat_finalize_v1', args: { p_args: {
+        reservation_id: 'seat', result: { ok: true, invite_email_sent: true, result: { user_id: INVITEE } },
+      } } },
+      { name: 'tenant_user_invite_rollback_v1', args: { p_args: {
+        actor_user_id: ACTOR, auth_user_id: INVITEE, reservation_id: 'seat', release_code: 'finalize_failure',
+      } } },
+    ]);
   });
 
-  test('the rollback contract is serialized and seat-preserving at the database boundary', () => {
-    const migration = fs.readFileSync(path.join(
-      __dirname,
-      '../../../supabase/migrations/20261230102101_tenant_user_invite_finalize_rollback_v1.sql',
-    ), 'utf8');
-    expect(migration).toContain("tenant_user_invite_apply:' || v_org_id::text || ':' || v_email");
-    expect(migration).toContain('DELETE FROM public.rbac_user_role_assignments WHERE id = v_assignment_id');
-    expect(migration).toContain('DELETE FROM public.users WHERE id = v_user_id');
-    expect(migration).toContain("SET status = 'released'");
-    expect(migration).toContain("status IN ('reserved', 'finalized')");
-    expect(migration).toContain('created_assignment');
-    expect(migration).toContain('created_user');
+  test.each([
+    [{ ok: false, code: 'seat_limit_reached' }, 409],
+    [{ ok: true, status: 'reserved', idempotent: true }, 409],
+    [{ ok: true, status: 'finalized' }, 400],
+    [{ ok: true }, 400],
+  ])('an incomplete or refused reservation fails before Auth (%j)', async (data, status) => {
+    const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_reserve_v1: { data } } });
+    expect((await fn.send(invitation)).status).toBe(status);
+    expect(fn.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    expect(fn.admin.createUser).not.toHaveBeenCalled();
+    expect(fn.calls).not.toContain('tenant_user_invite_rollback_v1');
   });
 
   test('rollback failures are hard failures and do not report a normal refusal', async () => {
     for (const rollback of [
       { error: { code: '57014', message: 'synthetic rollback outage' } },
+      { data: { ok: true, status: 'released' } },
+      { data: { ok: false, status: 'finalized' } },
       { data: { ok: false, code: 'rollback_ownership_conflict', ownership_attested: false } },
     ]) {
       const fn = loadFunction('tenant-user-invite', {
@@ -295,7 +248,7 @@ describe('tenant admin lifecycle edge functions', () => {
             idempotent: true,
             reservation_id: 'reservation-5',
             invite_email_sent: true,
-            result: { invite_email_sent: true, result: { user_id: INVITEE } },
+            result: { ok: true, invite_email_sent: true, result: { user_id: INVITEE } },
           },
         },
       },

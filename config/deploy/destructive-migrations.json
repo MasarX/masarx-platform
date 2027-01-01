@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261231140001_tenant_user_invite_seat_reservation_v1.sql",
+    "sha256": "b3c1cb16fa583b72268ac6855c672a6fa179fefc6d8fa293d110417c8c462f1a",
+    "issue": 3000,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T03:32:49Z",
+    "reason": "Wrap the existing period reader and invite functions without dropping their bodies. Add private seat receipts, service-only lifecycle RPCs and compensation limited to the recorded new membership and role assignment. No existing data is deleted on migration."
   }
 ]

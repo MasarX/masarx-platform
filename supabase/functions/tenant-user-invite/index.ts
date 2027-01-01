@@ -36,7 +36,7 @@ const asString = (value: unknown): string =>
 
 // One answer for every invitation that cannot go ahead. Naming the reason would tell the caller that an email
 // already has a login or belongs to another organization.
-const unavailable = (json: (status: number, body: JsonRecord, headers?: Record<string, string>) => Response) =>
+const unavailable = (json: (status: number, body: JsonRecord) => Response) =>
   json(400, {
     ok: false,
     error: {
@@ -139,12 +139,11 @@ const replaceUnprovenPassword = async (
 const replaceStrangerPassword = async (
   serviceClient: ReturnType<typeof createClient>,
   email: string,
-): Promise<string> => {
+): Promise<void> => {
   const { data, error } = await serviceClient.rpc("tenant_user_invite_unproven_login_v1", { p_email: email });
   if (error) throw new Error("invite_login_lookup_failed");
   const authUserId = asString(data);
   if (authUserId) await replaceUnprovenPassword(serviceClient, authUserId);
-  return authUserId;
 };
 
 const ensureAuthUser = async (
@@ -166,7 +165,6 @@ const ensureAuthUser = async (
   };
 
   if (params.sendInviteEmail) {
-    const existingAuthUserId = await findAuthUserIdByEmail(serviceClient, params.email);
     await replaceStrangerPassword(serviceClient, params.email);
     const { data, error } = await serviceClient.auth.admin.inviteUserByEmail(
       params.email,
@@ -176,7 +174,7 @@ const ensureAuthUser = async (
       },
     );
     if (!error && data?.user?.id) {
-      return { authUserId: asString(data.user.id), inviteEmailSent: true, ownedByRequest: !existingAuthUserId };
+      return { authUserId: asString(data.user.id), inviteEmailSent: true, ownedByRequest: false };
     }
     throw new Error("invite_user_failed");
   }
@@ -251,29 +249,20 @@ const deleteOwnedAuthUser = async (
   }
 };
 
-type AppliedInviteResult = JsonRecord & {
-  rbac_user_role_assignment_id?: string;
-  created_user?: boolean;
-  created_assignment?: boolean;
-};
-
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
   const edge = createEdgeResponseContext(req, { baseHeaders: cors });
-  const json = (status: number, body: JsonRecord, headers?: Record<string, string>) => {
-    void headers;
-    return edge.json(status, body);
-  };
+  const json = (status: number, body: JsonRecord) => edge.json(status, body);
   if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
     if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
-      return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
+      return json(405, { ok: false, error: { code: "method_not_allowed" } });
     }
-    return json(403, { ok: false, error: { code: "origin_not_allowed" } }, cors);
+    return json(403, { ok: false, error: { code: "origin_not_allowed" } });
   }
   if (req.method === "OPTIONS") return edge.empty(204);
   if (req.method !== "POST") {
-    return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
+    return json(405, { ok: false, error: { code: "method_not_allowed" } });
   }
 
   const token = extractToken(req, {
@@ -282,7 +271,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     allowQueryParam: false,
   });
   if (!token) {
-    return json(401, { ok: false, error: { code: "missing_authorization" } }, cors);
+    return json(401, { ok: false, error: { code: "missing_authorization" } });
   }
 
   let payload: JsonRecord;
@@ -290,9 +279,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     payload = (await parseRequestBody(req, { maxBytes: 16 * 1024 })).json as JsonRecord;
   } catch (error) {
     if ((error as { status?: number })?.status === 413) {
-      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors);
+      return json(413, { ok: false, error: { code: "payload_too_large" } });
     }
-    return json(400, { ok: false, error: { code: "invalid_json" } }, cors);
+    return json(400, { ok: false, error: { code: "invalid_json" } });
   }
 
   const email = asString(payload.email).toLowerCase();
@@ -308,19 +297,19 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const inviteRedirectTo = sendInviteEmail ? inviteRedirectUrl(accessScopeType, callerRedirectTo) : "";
 
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    return json(400, { ok: false, error: { code: "invalid_email" } }, cors);
+    return json(400, { ok: false, error: { code: "invalid_email" } });
   }
   if (!fullName) {
-    return json(400, { ok: false, error: { code: "full_name_required" } }, cors);
+    return json(400, { ok: false, error: { code: "full_name_required" } });
   }
   if (!roleKey) {
-    return json(400, { ok: false, error: { code: "role_key_required" } }, cors);
+    return json(400, { ok: false, error: { code: "role_key_required" } });
   }
   if (!targetSurface) {
     return unavailable(json);
   }
   if (sendInviteEmail && !inviteRedirectTo) {
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
   }
 
   let userClient;
@@ -329,7 +318,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     userClient = createUserClient(token);
     serviceClient = createServiceClient();
   } catch {
-    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors);
+    return json(500, { ok: false, error: { code: "server_misconfigured" } });
   }
 
   const { data: guardData, error: guardError } = await userClient.rpc(
@@ -337,7 +326,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     { p_organization_id: organizationId },
   );
   if (guardError) {
-    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } }, cors);
+    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } });
   }
 
   const guard = guardData && typeof guardData === "object" ? guardData as JsonRecord : {};
@@ -345,7 +334,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const organizationName = asString(guard.organization_name);
   const actorUserId = asString(guard.actor_user_id);
   if (!resolvedOrgId || !actorUserId) {
-    return json(403, { ok: false, error: { code: "operator_context_required" } }, cors);
+    return json(403, { ok: false, error: { code: "operator_context_required" } });
   }
 
   const { error: domainError } = await serviceClient.rpc("assert_organization_email_allowed_v1", {
@@ -357,7 +346,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const code = domainError.message === "organization_sign_in:email_domain_not_allowed"
       ? "email_domain_not_allowed"
       : "tenant_user_invite_preflight_failed";
-    return json(400, { ok: false, error: { code } }, cors);
+    return json(400, { ok: false, error: { code } });
   }
 
   const inviteArgsBase: JsonRecord = {
@@ -377,11 +366,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   };
 
   const idempotencyKey = asString(payload.idempotency_key) || crypto.randomUUID();
-  const requestedUserType = asString(payload.user_type) || roleKey;
-  const requiresSeat = accessScopeType === "tenant";
-  const entitlementKey = ["driver", "fieldops_money_driver"].includes(requestedUserType)
-    ? "drivers.active"
-    : "users.active";
   const { data: reserveData, error: reserveError } = await serviceClient.rpc("tenant_user_invite_reserve_v1", {
     p_args: {
       actor_user_id: actorUserId,
@@ -389,89 +373,77 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       email,
       send_invite_email: sendInviteEmail,
       idempotency_key: idempotencyKey,
-      requires_seat: requiresSeat,
-      entitlement_key: entitlementKey,
+      role_key: roleKey,
+      user_type: inviteArgsBase.user_type,
+      full_name: fullName,
+      access_scope_id: accessScopeId,
+      resend_existing_invite: resendExistingInvite,
       access_scope_type: accessScopeType,
     },
   });
   const reserve = reserveData && typeof reserveData === "object" ? reserveData as JsonRecord : {};
   if (reserveError || reserve.ok !== true) {
     if (reserve.code === "rate_limited") {
-      return json(429, { ok: false, error: { code: "rate_limited", message: "Too many invitations in the last hour. Try again later." } }, cors);
+      return json(429, {
+        ok: false,
+        error: { code: "rate_limited", message: "Too many invitations in the last hour. Try again later." },
+      });
     }
     if (reserve.code === "invite_email_required") {
-      return json(403, { ok: false, error: { code: "invite_email_required", message: "An invitation email is required for a new member." } }, cors);
+      return json(403, {
+        ok: false,
+        error: { code: "invite_email_required", message: "An invitation email is required for a new member." },
+      });
     }
-    if (reserve.code === "seat_limit_reached") {
-      return json(409, { ok: false, error: { code: "seat_limit_reached" } }, cors);
+    if (reserve.code === "seat_limit_reached" || reserve.code === "invite_in_progress") {
+      return json(409, { ok: false, error: { code: reserve.code } });
     }
     return unavailable(json);
   }
+  if (reserve.status === "finalized") {
+    const stored = reserve.result as JsonRecord | undefined;
+    if (stored?.ok !== true || !stored.result || typeof stored.result !== "object") return unavailable(json);
+    return json(200, { ok: true, invite_email_sent: stored.invite_email_sent === true, result: stored.result });
+  }
+  if (reserve.idempotent === true) {
+    return json(409, { ok: false, error: { code: "invite_in_progress" } });
+  }
+
   const reservationId = asString(reserve.reservation_id);
-  const appliedInvite: AppliedInviteResult = {};
-  const rollbackAfterFailure = async (
-    releaseCode: string,
-    authUser?: AuthUserResult,
-  ): Promise<boolean> => {
-    let databaseRollbackOk = true;
-    try {
-      const { data, error } = await serviceClient.rpc("tenant_user_invite_rollback_v1", {
-        p_args: {
-          reservation_id: reservationId || null,
-          organization_id: resolvedOrgId,
-          email,
-          auth_user_id: authUser?.authUserId || null,
-          assignment_id: asString(appliedInvite?.rbac_user_role_assignment_id) || null,
-          created_user: appliedInvite?.created_user === true,
-          created_assignment: appliedInvite?.created_assignment === true,
-          release_code: releaseCode,
-        },
-      });
-      const result = data && typeof data === "object" ? data as JsonRecord : {};
-      databaseRollbackOk = !error && result.ok === true &&
-        result.ownership_attested === true &&
-        (!reservationId || result.status === "released");
-    } catch {
-      databaseRollbackOk = false;
+  const refuse = async (reason: string, authUser?: AuthUserResult): Promise<Response> => {
+    if (reservationId) {
+      let released = false;
+      try {
+        const { data, error } = await serviceClient.rpc("tenant_user_invite_rollback_v1", {
+          p_args: {
+            reservation_id: reservationId, organization_id: resolvedOrgId, actor_user_id: actorUserId,
+            email, auth_user_id: authUser?.authUserId || null, release_code: reason,
+          },
+        });
+        released = !error && data?.ok === true && data.status === "released" && data.ownership_attested === true;
+      } catch {
+        released = false;
+      }
+      // A lost reply may mean the database committed. Preserve Auth unless rollback is proven.
+      if (!released || !await deleteOwnedAuthUser(serviceClient, authUser)) {
+        return json(500, { ok: false, error: { code: "tenant_user_invite_rollback_failed" } });
+      }
     }
-    // A sent invitation must remain usable for support recovery. Auth deletion is
-    // allowed only after the database confirms ownership-attested compensation.
-    if (!databaseRollbackOk) return false;
-    return authUser ? await deleteOwnedAuthUser(serviceClient, authUser) : true;
+    if (reason === "finalize_failure") return json(500, { ok: false, error: { code: "tenant_user_invite_finalize_failed" } });
+    if (reason === "configuration_failure") return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
+    return unavailable(json);
   };
-  const refusalAfterRollback = async (
-    releaseCode: string,
-    authUser?: AuthUserResult,
-    status = 400,
-  ): Promise<Response> => {
-    const rolledBack = await rollbackAfterFailure(releaseCode, authUser);
-    return json(rolledBack ? status : 500, {
-      ok: false,
-      error: { code: rolledBack ? "tenant_user_invite_unavailable" : "tenant_user_invite_rollback_failed" },
-    }, cors);
-  };
-  if (reserve.status === "finalized" && reserve.result && typeof reserve.result === "object") {
-    const finalized = reserve.result as JsonRecord;
-    return json(200, {
-      ok: true,
-      invite_email_sent: finalized.invite_email_sent === true,
-      result: finalized.result && typeof finalized.result === "object" ? finalized.result as JsonRecord : finalized,
-    }, cors);
-  }
-  if (reserve.idempotent === true && reserve.status === "reserved") {
-    return json(409, { ok: false, error: { code: "invite_in_progress" } }, cors);
-  }
 
   const { data: preflightData, error: preflightError } = await serviceClient.rpc(
     "tenant_user_invite_apply_v1",
     { p_args: { ...inviteArgsBase, preflight_only: true } },
   );
   if (preflightError) {
-    return await refusalAfterRollback("preflight_failure");
+    return await refuse("preflight_failure");
   }
   const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
   if (preflight.ok !== true) {
-    return await refusalAfterRollback("preflight_failure");
+    return await refuse("preflight_failure");
   }
   const existingUserId = asString(preflight.existing_user_id);
   const existingAccessScopeType = asString(preflight.existing_access_scope_type).toLowerCase();
@@ -482,12 +454,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
     : "";
   if (sendInviteEmail && !effectiveInviteRedirectTo) {
-    const rolledBack = await rollbackAfterFailure("configuration_failure");
-    if (!rolledBack) {
-      return json(500, { ok: false, error: { code: "tenant_user_invite_rollback_failed" } }, cors);
-    }
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
+    return await refuse("configuration_failure");
   }
+  if (existingUserId && reservationId) return await refuse("membership_changed");
+  if (!existingUserId && accessScopeType === "tenant" && !reservationId) return unavailable(json);
 
   let authUser;
   if (existingUserId) {
@@ -505,7 +475,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         },
       );
       if (resendAssertError) {
-        return await refusalAfterRollback("resend_assert_failure");
+        return await refuse("resend_assert_failure");
       }
       try {
         authUser = await resendHostedInviteEmail(serviceClient, {
@@ -517,7 +487,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
           existingUserId,
         });
       } catch {
-        return await refusalAfterRollback("auth_failure");
+        return await refuse("auth_failure");
       }
     } else {
       authUser = { authUserId: existingUserId, inviteEmailSent: false, ownedByRequest: false };
@@ -533,55 +503,36 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         sendInviteEmail,
       });
     } catch {
-      return await refusalAfterRollback("auth_failure");
+      return await refuse("auth_failure");
     }
   }
 
-  const { data: applyData, error: applyError } = await serviceClient.rpc(
-    "tenant_user_invite_apply_v1",
-    {
+  let result: JsonRecord;
+  try {
+    const { data, error } = await serviceClient.rpc("tenant_user_invite_apply_v1", {
       p_args: {
         ...inviteArgsBase,
+        reservation_id: reservationId || null,
         invite_redirect_to: effectiveInviteRedirectTo || null,
         auth_user_id: authUser.authUserId,
         invite_email_sent: authUser.inviteEmailSent,
       },
-    },
-  );
-
-  const result = applyData && typeof applyData === "object" ? applyData as AppliedInviteResult : {};
-  Object.assign(appliedInvite, result);
-  if (applyError || result.ok !== true) {
-    return await refusalAfterRollback("apply_failure", authUser);
+    });
+    if (error || data?.ok !== true) return refuse("apply_failure", authUser);
+    result = data;
+  } catch {
+    return await refuse("apply_failure", authUser);
   }
-
+  const response = { ok: true, invite_email_sent: authUser.inviteEmailSent, result };
   if (reservationId) {
-    let finalized = false;
     try {
       const { data, error } = await serviceClient.rpc("tenant_user_invite_seat_finalize_v1", {
-        p_args: { reservation_id: reservationId, auth_user_id: authUser.authUserId, result: {
-          ok: true,
-          invite_email_sent: authUser.inviteEmailSent,
-          result,
-        } },
+        p_args: { reservation_id: reservationId, auth_user_id: authUser.authUserId, result: response },
       });
-      const finalizeResult = data && typeof data === "object" ? data as JsonRecord : {};
-      finalized = !error && finalizeResult.ok === true && finalizeResult.status === "finalized";
+      if (error || data?.ok !== true || data.status !== "finalized") return refuse("finalize_failure", authUser);
     } catch {
-      finalized = false;
-    }
-    if (!finalized) {
-      const rolledBack = await rollbackAfterFailure("finalize_failure", authUser);
-      return json(500, {
-        ok: false,
-        error: { code: rolledBack ? "tenant_user_invite_finalize_failed" : "tenant_user_invite_rollback_failed" },
-      }, cors);
+      return await refuse("finalize_failure", authUser);
     }
   }
-
-  return json(200, {
-    ok: true,
-    invite_email_sent: authUser.inviteEmailSent,
-    result,
-  }, cors);
+  return json(200, response);
 }));

@@ -1,4 +1,4 @@
-const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
+const { expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -170,7 +170,14 @@ describe('tenant-user-invite scope-aware callback routing', () => {
         if (name === 'tenant_user_invite_assert_operator_v1') {
           return { data: { organization_id: ORG, organization_name: 'Tenant', actor_user_id: ACTOR }, error: null };
         }
-        if (name === 'tenant_user_invite_reserve_v1' || name === 'tenant_user_invite_resend_assert_v1') {
+        if (name === 'tenant_user_invite_reserve_v1') {
+          const needsSeat = !preflight.existing_user_id && args.p_args.access_scope_type === 'tenant';
+          return { data: { ok: true, reservation_id: needsSeat ? 'seat' : null }, error: null };
+        }
+        if (name === 'tenant_user_invite_seat_finalize_v1') {
+          return { data: { ok: true, status: 'finalized' }, error: null };
+        }
+        if (name === 'tenant_user_invite_resend_assert_v1') {
           return { data: { ok: true }, error: null };
         }
         if (name === 'tenant_user_invite_apply_v1') {
