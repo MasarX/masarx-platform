@@ -3,7 +3,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(8);
+SELECT plan(9);
 
 INSERT INTO public.organizations (id, name, slug, timezone) VALUES
   ('8a7b1c0d-4111-4111-8111-111111111111', 'Settings A', 'acc03-owner-a', 'UTC'),
@@ -46,6 +46,9 @@ SELECT throws_ok(
   $$UPDATE public.hierarchy_nodes SET organization_id = '8a7b1c0d-4222-4222-8222-222222222222'
       WHERE node_key = 'acc03-configured'$$,
   '23503', NULL, 'a manager of both tenants cannot transfer a node with current settings');
+UPDATE public.hierarchy_nodes SET node_type = 'site' WHERE node_key = 'acc03-configured';
+SELECT is((SELECT node_type FROM public.hierarchy_nodes WHERE node_key = 'acc03-configured'),
+  'site', 'a detached node can change type while keeping its settings in the same tenant');
 RESET ROLE;
 
 SELECT is((SELECT s.cached_value FROM public.effective_settings s

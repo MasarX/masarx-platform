@@ -12,8 +12,11 @@ SET LOCAL lock_timeout = '30s';
 -- A nullable FK would skip the platform node. Give every node a non-null
 -- owner key so PostgreSQL protects even closed history during concurrent moves.
 ALTER TABLE public.hierarchy_nodes
-  ADD COLUMN settings_owner_key TEXT GENERATED ALWAYS AS (COALESCE(organization_id::text, 'platform')) STORED NOT NULL,
-  ADD CONSTRAINT hierarchy_nodes_settings_owner_uq UNIQUE (id, settings_owner_key);
+  ADD COLUMN settings_owner_key TEXT GENERATED ALWAYS AS (COALESCE(organization_id::text, 'platform')) STORED NOT NULL;
+-- The primary key already guarantees uniqueness. Unlike edge_scope, this FK
+-- target lets a detached node change type without changing its settings owner.
+CREATE UNIQUE INDEX hierarchy_nodes_settings_owner_idx
+  ON public.hierarchy_nodes (id, settings_owner_key);
 
 CREATE TABLE public.effective_settings_versions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
