@@ -9,10 +9,13 @@ const response = (status: number, body: Record<string, unknown>) =>
 const failure = (status: number, code: string, details = {}) =>
   response(status, { ok: false, code, ...details });
 
-const field = z.string().trim().min(1).regex(/^[^\p{Cc}]*$/u);
+const trimmed = z.string().trim();
+const singleLine = z.string().min(1).regex(/^[^\p{Cc}]*$/u);
+const field = trimmed.pipe(singleLine);
 const id = field.pipe(z.guid());
 const invite = z.strictObject({
-  email: field.max(320).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).toLowerCase(),
+  // Zod continues sibling checks after a length error. Gate the format checks behind a pipe.
+  email: trimmed.max(320).pipe(singleLine.regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).toLowerCase()),
   full_name: field.refine((name) => Array.from(name).length <= 200),
   user_type: field,
   role_id: id,
@@ -92,9 +95,9 @@ export async function POST(request: Request) {
       p_batch_id: batchId, p_rows: rows,
     });
     if (error) {
+      // Batch replay conflicts also use 42501. Do not reveal another actor's batch.
       if (error.code === "42501") return failure(403, "invite_batch_not_authorized");
       if (error.code === "22023" || error.code === "22P02") return failure(400, "invalid_request");
-      if (error.code === "55000") return failure(409, "invite_batch_conflict");
       return failure(503, "invite_batch_unavailable");
     }
     if (data?.batch_id !== batchId || data.count !== rows.length) return failure(502, "invalid_receipt");

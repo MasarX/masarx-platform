@@ -54,6 +54,35 @@ test("validates one authenticated CSV batch and exposes no row or provider detai
   });
 });
 
+test.each(["CSV", "JSON"])("%s bounds email before the email format check and preserves the 320-character boundary", async (type) => {
+  const suffix = "@example.test";
+  const boundary = "A".repeat(320 - suffix.length) + suffix;
+  const oversized = "A" + boundary;
+  const submit = (email: string) => POST(type === "CSV"
+    ? request(csv.replace(row.email, email))
+    : json([{ ...row, email }]));
+
+  // Only count email checks. Zod also uses a regex to measure Unicode length.
+  const probe = jest.spyOn(RegExp.prototype, "test");
+  const checkedFormat = (value: string) => probe.mock.calls.some(([input], index) =>
+    input === value && probe.mock.contexts[index]?.source.includes("@"));
+  try {
+    const denied = await submit(oversized);
+    expect(denied.status).toBe(400);
+    expect(await denied.json()).toEqual({ ok: false, code: "invalid_row", row: 1 });
+    expect(rpc).not.toHaveBeenCalled();
+    expect(checkedFormat(oversized)).toBe(false);
+
+    const accepted = await submit(` ${boundary} `);
+    expect(accepted.status).toBe(200);
+    expect(checkedFormat(boundary)).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls[0][1].p_rows[0].email).toBe(boundary.toLowerCase());
+  } finally {
+    probe.mockRestore();
+  }
+});
+
 test("accepts 500 distinct JSON rows in one RPC and rejects the next row", async () => {
   const rows = Array.from({ length: 500 }, (_, index) => ({ ...row, email: `person${index}@example.test` }));
   const response = await POST(json(rows));
@@ -108,7 +137,8 @@ test("checks the actual media type, browser origin and actor before reading the 
   expect(rpc).not.toHaveBeenCalled();
 });
 
-test.each(["role_outside_tenant", "tenant_manager_required", "incompatible_user_scope", "role_not_delegable"])(
+test.each(["role_outside_tenant", "tenant_manager_required", "incompatible_user_scope", "role_not_delegable",
+  "tenant_user_invite_bulk:batch_conflict"])(
   "honors SQL denial for %s without exposing actor or recipient details", async (message) => {
     rpc.mockResolvedValue({ error: { code: "42501", message, details: row.email } });
     const res = await POST(json([row]));
@@ -119,7 +149,7 @@ test.each(["role_outside_tenant", "tenant_manager_required", "incompatible_user_
 
 test.each([
   ["22023", 400, "invalid_request"], ["22P02", 400, "invalid_request"],
-  ["55000", 409, "invite_batch_conflict"], ["XX000", 503, "invite_batch_unavailable"],
+  ["55000", 503, "invite_batch_unavailable"], ["XX000", 503, "invite_batch_unavailable"],
 ])("maps SQL error %s to a safe public response", async (code, status, reason) => {
   rpc.mockResolvedValue({ error: { code, message: row.email } });
   const res = await POST(json([row]));
