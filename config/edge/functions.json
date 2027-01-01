@@ -19,7 +19,13 @@
     {
       "name": "saas-payment-webhook",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/saas-payment-webhook", "methods": ["POST"], "version": "v1",
+        "auth": "public_no_jwt", "auth_scheme": "webhook", "deprecated": false, "sunset": null,
+        "description": "Receives signed payment provider callbacks for invoice reconciliation."
+      }
     },
     {
       "name": "label-renderer",

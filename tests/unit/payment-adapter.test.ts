@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   boundedRetry,
   safePaymentErrorCode,
@@ -8,19 +9,7 @@ describe("payment adapter contracts", () => {
   test("accepts only the exact HMAC signature for the raw body", async () => {
     const body = '{"event_id":"evt-1"}';
     const secret = "synthetic-secret";
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    const signature = Array.from(
-      new Uint8Array(
-        await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)),
-      ),
-      (byte) => byte.toString(16).padStart(2, "0"),
-    ).join("");
+    const signature = createHmac("sha256", secret).update(body).digest("hex");
     await expect(verifyWebhookSignature(body, signature, secret)).resolves.toBe(
       true,
     );
