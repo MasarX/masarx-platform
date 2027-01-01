@@ -96,16 +96,24 @@ REVOKE ALL ON FUNCTION public.resolve_tenant_entitlement_state_v1(uuid, jsonb, t
 CREATE FUNCTION public.ui_entitlement_summary_v1(p_organization_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
-  v_org uuid := coalesce(p_organization_id, public.current_user_org_id());
+  v_current_org uuid := public.current_user_org_id();
+  v_org uuid := coalesce(p_organization_id, v_current_org);
+  v_allowed boolean := current_setting('role') = 'service_role';
   v_summary jsonb;
   v_state text;
   v_billing text;
 BEGIN
-  IF v_org IS NULL OR (
-    current_setting('role') <> 'service_role'
-    AND (auth.uid() IS NULL OR (v_org IS DISTINCT FROM public.current_user_org_id()
-      AND public.is_platform_user() IS NOT TRUE))
-  ) THEN
+  -- A picker selection never changes the caller's identity. During support
+  -- the current org is the visited tenant and platform scope is suspended.
+  IF NOT v_allowed AND auth.uid() IS NOT NULL AND v_current_org IS NOT NULL THEN
+    v_allowed := v_org = v_current_org OR (
+      v_org <> '00000000-0000-0000-0000-000000000000'::uuid
+      AND public.is_platform_user()
+      AND public.user_has_capability_v1('organizations.read')
+      AND public.user_has_capability_v1('saas_plans.read')
+    );
+  END IF;
+  IF v_org IS NULL OR v_allowed IS NOT TRUE THEN
     RAISE EXCEPTION 'tenant_entitlement_forbidden' USING ERRCODE = '42501';
   END IF;
   SELECT o.billing_status INTO v_billing FROM public.organizations o WHERE o.id = v_org;
@@ -128,11 +136,11 @@ REVOKE ALL ON FUNCTION public.ui_entitlement_summary_v1(uuid) FROM PUBLIC, anon,
 GRANT EXECUTE ON FUNCTION public.ui_entitlement_summary_v1(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ui_entitlement_summary_v1(uuid) TO service_role;
 
-CREATE FUNCTION api.ui_entitlement_summary_v1()
+CREATE FUNCTION api.ui_entitlement_summary_v1(p_organization_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, pg_temp AS $function$
-  SELECT public.ui_entitlement_summary_v1(NULL);
+  SELECT public.ui_entitlement_summary_v1(p_organization_id);
 $function$;
-REVOKE ALL ON FUNCTION api.ui_entitlement_summary_v1() FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION api.ui_entitlement_summary_v1() TO authenticated;
+REVOKE ALL ON FUNCTION api.ui_entitlement_summary_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION api.ui_entitlement_summary_v1(uuid) TO authenticated;
 
 COMMIT;

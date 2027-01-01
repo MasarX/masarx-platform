@@ -81,6 +81,8 @@ FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) role_name
 CROSS JOIN unnest(ARRAY['public.ui_entitlement_state_v1(jsonb,text)',
   'public.resolve_tenant_entitlement_state_v1(uuid,jsonb,text)', 'public.assert_tenant_entitlement_operation_v1(uuid)',
   'public.enforce_tenant_entitlement_write_v1()']) sig;
+SELECT ok(NOT has_function_privilege(role_name, 'api.ui_entitlement_summary_v1(uuid)', 'EXECUTE'),
+  role_name || ' cannot call the scoped UI wrapper') FROM unnest(ARRAY['anon', 'service_role']) role_name;
 SELECT ok(EXISTS (
   SELECT 1 FROM pg_trigger WHERE tgrelid = rel AND tgname = 'enforce_tenant_entitlement_write'
     AND tgenabled = 'O' AND NOT tgisinternal
@@ -92,16 +94,20 @@ SELECT ok(NOT EXISTS (
 FROM unnest(ARRAY['public.saas_billing_profiles', 'public.saas_subscription_events',
                   'public.saas_subscriptions', 'public.saas_payments']::regclass[]) rel;
 
-CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() org, gen_random_uuid() other_org,
+CREATE TEMP TABLE fixture AS SELECT gen_random_uuid() org, gen_random_uuid() other_org, gen_random_uuid() home,
+  gen_random_uuid() staff, gen_random_uuid() reviewer, gen_random_uuid() outsider,
   gen_random_uuid() admin_id, gen_random_uuid() driver_id, gen_random_uuid() plan_id,
   gen_random_uuid() normal, gen_random_uuid() limited;
 GRANT SELECT ON fixture TO authenticated;
 INSERT INTO public.organizations (id, name, slug, billing_status)
 SELECT org, 'Guard test', 'guard-' || left(org::text, 8), 'active' FROM fixture
+UNION ALL SELECT home, 'Staff home', 'home-' || left(home::text, 8), 'active' FROM fixture
 UNION ALL SELECT other_org, 'Other test', 'other-' || left(other_org::text, 8), 'active' FROM fixture;
 INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
-SELECT id, org, id || '@example.test', 'Synthetic user', kind, 'active', 'tenant'
-FROM fixture, LATERAL (VALUES (admin_id, 'ops_admin'), (driver_id, 'driver')) u(id, kind);
+SELECT id, tenant, id || '@example.test', 'Synthetic user', kind, 'active', scope
+FROM fixture, LATERAL (VALUES (admin_id, org, 'ops_admin', 'tenant'), (driver_id, org, 'driver', 'tenant'),
+  (outsider, other_org, 'ops_admin', 'tenant'), (staff, home, 'super_admin', 'platform'),
+  (reviewer, home, 'ops_admin', 'platform')) u(id, tenant, kind, scope);
 INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id)
 SELECT org, admin_id, r.role_id FROM fixture,
   LATERAL public.provision_rbac_roles_from_templates_v1(org, ARRAY['ops_admin'], NULL) r
@@ -116,11 +122,83 @@ CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', p_user::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated', 'aal', 'aal2')::text, true);
   SET LOCAL ROLE authenticated;
 END;
 $$;
 GRANT EXECUTE ON FUNCTION pg_temp.act_as(uuid) TO authenticated;
+
+-- Both support contracts must exercise a real visit. Once the approval ledger
+-- exists, a missing approval or revoke RPC must fail the test.
+CREATE FUNCTION pg_temp.check_support(p_state text, p_staff_exit boolean)
+RETURNS SETOF text LANGUAGE plpgsql AS $$
+DECLARE
+  f fixture%ROWTYPE;
+  args jsonb;
+  visit jsonb;
+  request_id uuid;
+  session_id uuid;
+  with_approval boolean := to_regclass('public.tenant_support_access_requests') IS NOT NULL;
+  label text := p_state || CASE WHEN p_staff_exit THEN ' staff exit: ' ELSE ' tenant termination: ' END;
+  operation text := 'INSERT INTO public.route_runs (organization_id) SELECT org FROM fixture';
+BEGIN
+  SELECT * INTO STRICT f FROM fixture;
+  PERFORM pg_temp.act_as(f.staff);
+  args := jsonb_build_object('organization_id', f.org, 'minutes', 15, 'reason', 'Test visit',
+    'allow_changes', true, 'ticket_reference', 'TEST-1', 'resource_scopes', jsonb_build_array('support.read', 'support.write'));
+  IF with_approval THEN
+    request_id := (api.support_access_request_v1(args)->>'request_id')::uuid;
+    PERFORM pg_temp.act_as(f.reviewer);
+    PERFORM api.support_access_approve_v1(request_id);
+    PERFORM pg_temp.act_as(f.staff);
+    visit := api.support_access_start_approved_v1(request_id);
+  ELSE
+    visit := api.support_access_start_v1(args);
+  END IF;
+  session_id := (visit #>> '{session,id}')::uuid;
+  RETURN NEXT is(visit #>> '{session,status}', 'active', label || 'session started');
+  RETURN NEXT is(public.is_platform_user(), false, label || 'no platform bypass');
+  RETURN NEXT is(api.ui_entitlement_summary_v1()->>'organization_id', f.org::text, label || 'default follows support');
+  RETURN NEXT is(api.ui_entitlement_summary_v1(f.org)->>'state', p_state, label || 'visited tenant state');
+  RETURN NEXT throws_ok(format('SELECT api.ui_entitlement_summary_v1(%L)', f.home),
+    '42501', 'tenant_entitlement_forbidden', label || 'home organization inaccessible');
+  RETURN NEXT throws_ok(format('SELECT api.ui_entitlement_summary_v1(%L)', f.other_org),
+    '42501', 'tenant_entitlement_forbidden', label || 'another tenant inaccessible');
+  PERFORM set_config('request.method', 'POST', true);
+  PERFORM set_config('request.path', '/rpc/support_access_end_v1', true);
+  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', label || 'request guard permits exit');
+  RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/route_runs'), label || 'session permits changes');
+  IF p_state = 'healthy' THEN
+    RETURN NEXT lives_ok(operation, label || 'authorized route creation works');
+  ELSE
+    RETURN NEXT throws_ok(operation, '42501', 'tenant_entitlement_read_only', label || 'route creation blocked');
+  END IF;
+
+  PERFORM pg_temp.act_as(f.driver_id);
+  RETURN NEXT throws_ok(format('SELECT api.support_access_end_v1(%L)', session_id),
+    '42501', 'support_session_not_found', label || 'driver cannot end session');
+  PERFORM pg_temp.act_as(f.outsider);
+  RETURN NEXT throws_ok(format('SELECT api.support_access_end_v1(%L)', session_id),
+    '42501', 'support_session_not_found', label || 'unrelated admin cannot end session');
+  IF with_approval AND NOT p_staff_exit THEN
+    RETURN NEXT throws_ok(format('SELECT api.support_access_revoke_v1(%L)', f.org),
+      '42501', 'support_access_revoke_denied', label || 'unrelated admin cannot revoke');
+    PERFORM pg_temp.act_as(f.admin_id);
+    PERFORM set_config('request.path', '/rpc/support_access_revoke_v1', true);
+    RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', label || 'request guard permits revoke');
+    RETURN NEXT is(api.support_access_revoke_v1(f.org)->>'sessions_ended', '1', label || 'admin revokes access');
+    RETURN NEXT is(api.ui_tenant_support_alert_v1()->>'active', 'false', label || 'support alert cleared');
+  ELSE
+    PERFORM pg_temp.act_as(CASE WHEN p_staff_exit THEN f.staff ELSE f.admin_id END);
+    RETURN NEXT is(api.support_access_end_v1(session_id) #>> '{session,status}', 'ended', label || 'visit ended');
+  END IF;
+  PERFORM pg_temp.act_as(f.staff);
+  RETURN NEXT is(api.ui_entitlement_summary_v1()->>'organization_id', f.home::text, label || 'home restored');
+  RETURN NEXT is(public.is_platform_user(), true, label || 'platform scope restored');
+  PERFORM pg_temp.act_as(f.admin_id);
+END;
+$$;
+GRANT EXECUTE ON FUNCTION pg_temp.check_support(text, boolean) TO authenticated;
 
 -- Use the real no-subscription rows and damage one field at a time.
 WITH baseline AS (
@@ -171,8 +249,12 @@ FROM baseline, LATERAL (VALUES
 SELECT pg_temp.act_as(admin_id) FROM fixture;
 SELECT throws_ok('SELECT public.ui_entitlement_summary_v1(other_org) FROM fixture',
   '42501', 'tenant_entitlement_forbidden', 'tenant cannot read another organization');
+SELECT throws_ok('SELECT api.ui_entitlement_summary_v1(other_org) FROM fixture',
+  '42501', 'tenant_entitlement_forbidden', 'scoped wrapper refuses cross-tenant access');
+SELECT is(api.ui_entitlement_summary_v1(org), api.ui_entitlement_summary_v1(), 'explicit own tenant matches default') FROM fixture;
 SELECT is(api.ui_entitlement_summary_v1()->>'state', 'healthy', 'healthy plan');
 SELECT lives_ok($$SELECT api.create_manual_task_v1('general_task','Test','healthy')$$, 'healthy write');
+SELECT * FROM pg_temp.check_support('healthy', true);
 RESET ROLE;
 CREATE TEMP TABLE active_metrics AS SELECT key FROM public.saas_entitlements WHERE is_active;
 UPDATE public.saas_entitlements SET is_active = false WHERE is_active;
@@ -202,6 +284,21 @@ SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','hard'
   '42501', 'tenant_entitlement_read_only', 'hard limit blocks a real write');
 SELECT lives_ok($$SELECT api.saas_save_billing_profile_v1('{"legal_name":"Test","billing_email":"test@example.test"}')$$,
   'authorized profile and subscription event writes work at a hard limit');
+SELECT pg_temp.act_as(reviewer) FROM fixture;
+SELECT ok(public.is_platform_user() AND public.user_has_capability_v1('organizations.read')
+  AND NOT public.user_has_capability_v1('saas_plans.read'), 'directory reader lacks cross-tenant plan access');
+SELECT throws_ok('SELECT api.ui_entitlement_summary_v1(org) FROM fixture',
+  '42501', 'tenant_entitlement_forbidden', 'directory access alone cannot read plan usage');
+SELECT pg_temp.act_as(staff) FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(p_organization_id => org)->>'state', 'hard_limit', 'picker tenant A') FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(other_org)->>'state', 'healthy', 'picker tenant B has its own state') FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(other_org)->>'organization_id', other_org::text, 'picker returns B, not home') FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1(org)->>'state', 'hard_limit', 'switching back to A restores its state') FROM fixture;
+SELECT is(api.ui_entitlement_summary_v1()->>'organization_id', home::text, 'picker does not mutate home') FROM fixture;
+SELECT throws_ok($$SELECT api.ui_entitlement_summary_v1('00000000-0000-0000-0000-000000000000')$$,
+  '42501', 'tenant_entitlement_forbidden', 'shared records are not a picker tenant');
+SELECT * FROM pg_temp.check_support('hard_limit', false);
+SELECT * FROM pg_temp.check_support('hard_limit', true);
 RESET ROLE;
 UPDATE public.saas_subscriptions SET status = 'trialing' WHERE organization_id = (SELECT org FROM fixture);
 SET LOCAL ROLE authenticated;
@@ -214,10 +311,20 @@ UPDATE public.saas_subscriptions SET status = 'past_due', plan_version_id = norm
 SET LOCAL ROLE authenticated;
 SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','late')$$,
   '42501', 'tenant_entitlement_read_only', 'past due blocks a real write');
+SELECT * FROM pg_temp.check_support('past_due', false);
+SELECT * FROM pg_temp.check_support('past_due', true);
 SELECT lives_ok($$SELECT api.saas_report_payment_v1((SELECT id FROM invoice), 'payment-test')$$,
   'past due allows reporting payment');
 SELECT lives_ok($$SELECT api.saas_set_cancellation_v1(true, 'Test')$$, 'past due allows cancellation');
 RESET ROLE;
+SELECT is((SELECT count(*) FROM public.tenant_support_sessions s, fixture f WHERE s.organization_id = f.org
+  AND s.staff_user_id = f.staff AND s.ended_at IS NOT NULL AND s.ended_by = f.admin_id), 2::bigint,
+  'tenant admin ended both restricted visits');
+SELECT is((SELECT count(*) FROM public.tenant_support_sessions s, fixture f WHERE s.organization_id = f.org
+  AND s.staff_user_id = f.staff AND s.ended_at IS NOT NULL AND s.ended_by = f.staff), 3::bigint,
+  'staff exited the healthy and both restricted visits');
+SELECT is((SELECT count(*) FROM public.route_runs WHERE organization_id = (SELECT org FROM fixture)), 1::bigint,
+  'only the healthy visit created a route');
 UPDATE public.saas_subscriptions SET status = 'suspended' WHERE organization_id = (SELECT org FROM fixture);
 SET LOCAL ROLE authenticated;
 SELECT throws_ok($$SELECT api.create_manual_task_v1('general_task','Test','suspended')$$,
