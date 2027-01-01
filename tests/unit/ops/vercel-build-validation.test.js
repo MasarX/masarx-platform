@@ -137,6 +137,12 @@ function expectConsoleV2Builds(cases, envFiles = {}) {
   const app = path.join(root, 'apps/console-v2');
   for (const name of ['node_modules', 'packages', 'scripts']) fs.symlinkSync(path.join(repo, name), path.join(root, name), 'junction');
   fs.mkdirSync(path.join(app, 'node_modules'), { recursive: true });
+  const rumHelper = 'apps/shared/rum-build.cjs';
+  fs.mkdirSync(path.join(root, 'apps/shared'));
+  fs.copyFileSync(path.join(repo, rumHelper), path.join(root, rumHelper));
+  write('apps/console-v2/src/routes/__root.tsx');
+  write('apps/console-v2/src/routes/index.tsx');
+  write('apps/console-v2/src/routes/shipments/$shipmentId.tsx');
   for (const name of fs.readdirSync(source).filter(name => name === 'package.json' || name.endsWith('.ts'))) {
     fs.copyFileSync(path.join(source, name), path.join(app, name));
   }
@@ -155,14 +161,21 @@ function expectConsoleV2Builds(cases, envFiles = {}) {
       process.env = { ...base, ...change };
       try {
         const { config } = await vite.loadConfigFromFile({ command: 'build', mode: 'production' }, ${JSON.stringify(path.join(app, 'vite.config.ts'))}, undefined, 'silent');
-        results.push('ok envDir=' + config.envDir);
-      } catch (error) { results.push(error.message); }
+        results.push({
+          status: 'ok envDir=' + config.envDir,
+          routes: JSON.parse(config.define['import.meta.env.VITE_RUM_ROUTES']),
+        });
+      } catch (error) { results.push({ status: error.message }); }
     }
     console.log('RESULT' + JSON.stringify(results));
   `], { cwd: app, encoding: 'utf8', env });
-  const results = JSON.parse(result.stdout.match(/RESULT(.*)/)?.[1] ?? JSON.stringify([result.stderr]));
+  expect(result.status).toBe(0);
+  const results = JSON.parse(result.stdout.match(/RESULT(.*)/)?.[1] ?? '[]');
   expect(results).toHaveLength(cases.length);
-  cases.forEach(([, expected], index) => expect(results[index]).toContain(expected));
+  cases.forEach(([, expected], index) => {
+    expect(results[index].status).toContain(expected);
+    if (expected.startsWith('ok')) expect(results[index].routes).toBe('/\n/shipments/[id]');
+  });
 }
 
 let root;

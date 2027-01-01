@@ -1,8 +1,10 @@
+import { useState } from 'react';
+import { Button } from '@/components/Button';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { useI18n } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { useResourceList } from '@/lib/queries';
 
 interface WebVitalsRollup {
@@ -31,8 +33,14 @@ export function WebVitalsModule() {
   const duration = (ms: number | null) =>
     ms == null ? '—' : fmtNumber(ms, { style: 'unit', unit: 'millisecond', maximumFractionDigits: 2 });
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
-  const query = useResourceList<WebVitalsRollup>('web_vitals_rollups', { page_size: 250 });
+  const [paging, setPaging] = useState<{ page: number; page_size?: number }>({ page: 0 });
+  const query = useResourceList<WebVitalsRollup>('web_vitals_rollups', paging, { enabled: canRead });
   const rows = query.data?.rows ?? [];
+  const total = query.data?.total ?? 0;
+  // A full first page tells us the server's effective limit after tenant caps.
+  const pageSize = paging.page_size ?? rows.length;
+  const offset = paging.page * pageSize;
+  const hasNext = rows.length > 0 && offset + rows.length < total;
 
   if (!canRead) return <StateView kind="denied" capability={CAP.OBSERVABILITY_READ} />;
 
@@ -44,7 +52,7 @@ export function WebVitalsModule() {
         titlePlain={t('insightsWebVitals.titlePlain')}
         pills={[
           <span key="rows" className="chip chip--neutral">
-            {fmtNumber(rows.length)} {t('insightsWebVitals.groups')}
+            {fmtNumber(total)} {t('insightsWebVitals.groups')}
           </span>,
         ]}
       />
@@ -105,6 +113,32 @@ export function WebVitalsModule() {
             {t('insightsWebVitals.privacyHint')}
           </p>
         </div>
+      )}
+      {(paging.page > 0 || hasNext) && (
+        <nav
+          aria-label={t('platformRecords.pages')}
+          style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--s-2)' }}
+        >
+          <Button
+            label={t('platformRecords.previousPage')}
+            disabled={!paging.page || query.isLoading}
+            onClick={() => setPaging({ page: paging.page - 1, page_size: pageSize })}
+          />
+          {rows.length > 0 && (
+            <span role="status">
+              {fill(t('platformRecords.range'), {
+                from: fmtNumber(offset + 1),
+                to: fmtNumber(offset + rows.length),
+                total: fmtNumber(total),
+              })}
+            </span>
+          )}
+          <Button
+            label={t('platformRecords.nextPage')}
+            disabled={!hasNext}
+            onClick={() => setPaging({ page: paging.page + 1, page_size: pageSize })}
+          />
+        </nav>
       )}
     </div>
   );

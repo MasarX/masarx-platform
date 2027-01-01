@@ -2,7 +2,7 @@
 SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(13);
+SELECT plan(16);
 
 SELECT has_view('public', 'v_web_vitals_rollups', 'Web RUM rollup view exists');
 SELECT has_column('public', 'v_web_vitals_rollups', 'surface', 'surface dimension exists');
@@ -12,9 +12,10 @@ SELECT has_column('public', 'v_web_vitals_rollups', 'lcp_p75_ms', 'LCP p75 exist
 SELECT has_column('public', 'v_web_vitals_rollups', 'inp_p75_ms', 'INP p75 exists');
 SELECT has_column('public', 'v_web_vitals_rollups', 'cls_p75', 'CLS p75 exists');
 SELECT ok(
-  has_table_privilege('authenticated', 'public.v_web_vitals_rollups', 'SELECT')
+  has_table_privilege('ui_rpc_executor', 'public.v_web_vitals_rollups', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'public.v_web_vitals_rollups', 'SELECT')
   AND NOT has_table_privilege('anon', 'public.v_web_vitals_rollups', 'SELECT'),
-  'authenticated can read rollups and anon cannot'
+  'only the registry executor can read rollups on behalf of the caller'
 );
 SELECT ok(
   EXISTS (
@@ -74,6 +75,30 @@ BEGIN
 END;
 $fixture$;
 
+-- A second tenant has a rollup with the same dimensions and must never affect this page.
+CREATE TEMP TABLE rum_other AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS actor;
+INSERT INTO public.organizations (id, name, slug)
+SELECT org, 'Other fixture', 'other-' || left(org::text, 8) FROM rum_other;
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
+SELECT actor, org, actor || '@example.invalid', 'Other tester', 'driver', 'active', 'tenant' FROM rum_other;
+INSERT INTO public.ui_event_log (organization_id, user_id, app, event_type, meta)
+SELECT org, actor, 'portal', 'web_vital.lcp', '{"surface":"portal","route":"/shipments/[id]","release":"r1","value":99}'
+FROM rum_other;
+
+SET LOCAL ROLE authenticated;
+WITH page AS (SELECT api.ui_list_resource_v1('web_vitals_rollups', '{}', 2, 0, NULL) AS body)
+SELECT ok(body->>'total' = '5' AND body->>'has_more' = 'true' AND jsonb_array_length(body->'items') = 2
+  AND (body->'keys') = '["id","organization_id","surface","route","release","lcp_p75_ms","inp_p75_ms","cls_p75",
+    "lcp_samples","inp_samples","cls_samples","last_seen_at"]'::jsonb,
+  'authenticated operator gets the explicit projection and exact tenant total') FROM page;
+WITH pages AS (
+  SELECT api.ui_list_resource_v1('web_vitals_rollups', '{}', 2, n, NULL) AS body
+  FROM generate_series(0, 4, 2) n
+)
+SELECT is(count(DISTINCT item->>'id'), 5::bigint, 'tied timestamps page deterministically without dropping groups')
+FROM pages, jsonb_array_elements(body->'items') item;
+RESET ROLE;
+
 CREATE TEMP VIEW rum_groups AS
 SELECT r.* FROM public.v_web_vitals_rollups r JOIN rum_actor a ON a.org = r.organization_id;
 SELECT is((SELECT count(DISTINCT id) FROM rum_groups), 5::bigint, 'surface, route and release isolate groups');
@@ -86,5 +111,20 @@ SELECT results_eq(
 SELECT is((SELECT lcp_p75_ms FROM rum_groups WHERE surface = 'portal'), 56::float8, 'Portal batch reaches rollup');
 SELECT is((SELECT inp_p75_ms FROM rum_groups WHERE surface = 'console-v2'), 78::float8, 'Console V2 event reaches rollup');
 
+DO $driver$
+DECLARE
+  v_other RECORD;
+BEGIN
+  SELECT * INTO STRICT v_other FROM rum_other;
+  PERFORM set_config('request.jwt.claim.sub', v_other.actor::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object(
+    'sub', v_other.actor, 'organization_id', v_other.org, 'role', 'authenticated'
+  )::text, true);
+END;
+$driver$;
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$SELECT api.ui_list_resource_v1('web_vitals_rollups')$$, '42501', NULL::text,
+  'a driver without observability.read cannot list rollups');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

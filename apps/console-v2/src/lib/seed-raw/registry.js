@@ -2150,6 +2150,13 @@ export const ui_read_registry = {
     relation: 'v_web_vitals_rollups',
     id_column: 'id',
     capability_read: 'observability.read',
+    read_scope_types: ['tenant', 'platform', 'global'],
+    scope_columns: { tenant: 'organization_id' },
+    default_sort: { column: 'last_seen_at', direction: 'desc' },
+    select: [
+      'id', 'organization_id', 'surface', 'route', 'release', 'lcp_p75_ms', 'inp_p75_ms',
+      'cls_p75', 'lcp_samples', 'inp_samples', 'cls_samples', 'last_seen_at',
+    ],
     columns: [
       { key: 'surface', label: 'Surface', sortable: true, filterable: true },
       { key: 'route', label: 'Route', mono: true, sortable: true, filterable: true },
