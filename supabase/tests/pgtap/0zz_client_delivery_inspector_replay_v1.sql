@@ -1,7 +1,8 @@
 -- Track 3 PR 3G contract, isolation, redaction, and bounded replay checks.
 BEGIN;
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(59);
+SELECT plan(73);
 
 SELECT has_table('public', 'client_delivery_replay_jobs', 'replay jobs table exists');
 SELECT has_table('public', 'client_delivery_replay_job_items', 'replay item table exists');
@@ -12,6 +13,10 @@ SELECT ok(NOT has_table_privilege('authenticated', 'public.webhook_inbox', 'SELE
 SELECT ok(NOT has_table_privilege('authenticated', 'public.client_delivery_replay_jobs', 'INSERT'), 'authenticated cannot write replay ledger directly');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.client_delivery_replay_job_items', 'UPDATE'), 'authenticated cannot mutate replay outcomes directly');
 SELECT ok((SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('client_delivery_replay_jobs', 'client_delivery_replay_job_items') AND roles @> ARRAY['service_role']::name[]) = 2, 'replay ledgers have service-role policies');
+SELECT is_empty($$SELECT tablename FROM public.security_rls_user_facing WHERE tablename IN
+  ('client_delivery_replay_jobs','client_delivery_replay_job_items')$$,'API inventory excludes both private ledgers');
+SELECT ok(to_regclass('api.client_delivery_replay_jobs') IS NULL AND to_regclass('api.client_delivery_replay_job_items') IS NULL,
+  'no raw ledger is published as a view');
 SELECT has_view('public', 'v_client_delivery_detail_v1', 'delivery detail projection exists');
 SELECT has_function('public', 'ui_get_client_delivery_detail_v1', ARRAY['jsonb'], 'detail RPC exists');
 SELECT has_function('public', 'client_delivery_replay_enqueue_v1', ARRAY['jsonb'], 'enqueue RPC exists');
@@ -81,10 +86,10 @@ SELECT pg_temp.i(n), pg_temp.i(org), 'Client '||n, 'inspector-'||n, 'active' FRO
 INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type,access_scope_id)
 SELECT pg_temp.i(n), pg_temp.i(org), 'inspector-'||n||'@example.test', 'Inspector '||n, kind,'active',scope,pg_temp.i(client)
 FROM (VALUES (21,1,'super_admin','client',2),(22,1,'super_admin','client',3),(23,5,'super_admin','tenant',NULL),
-             (24,1,'driver','tenant',NULL),(25,1,'super_admin','tenant',NULL)) t(n,org,kind,scope,client);
+             (24,1,'driver','tenant',NULL),(25,1,'super_admin','tenant',NULL),(26,1,'client_admin','client',2)) t(n,org,kind,scope,client);
 INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, status, context, headers)
 SELECT pg_temp.i(n), 'client_webhook','client',pg_temp.i(client),'POST',
- 'https://client.example.test/hook?API_KEY=api-secret&safe=keep&Access-Token=access-secret&Password=password-secret&client%5Fsecret=client-secret&x%2Dapi%2Dkey=x-api-secret',
+ 'https://client.example.test/hook?API_KEY=api-secret&safe=keep&Access-Token=access-secret&Password=password-secret&client%5Fsecret=client-secret&x%2Dapi%2Dkey=x-api-secret#token=hidden',
  status, jsonb_build_object('operation_template_id',pg_temp.i(90)), '{"Idempotency-Key":"sensitive","Accept":"application/json"}'
 FROM (VALUES (11,2,'permanently_failed'),(12,2,'pending'),(13,2,'completed'),(14,3,'pending'),(15,4,'pending'),
              (16,2,'pending'),(17,2,'pending')) t(n,client,status);
@@ -103,8 +108,12 @@ CREATE FUNCTION pg_temp.job() RETURNS uuid LANGUAGE sql AS $$ SELECT current_set
 CREATE FUNCTION pg_temp.read_job() RETURNS jsonb LANGUAGE sql AS $$
   SELECT api.ui_get_client_delivery_replay_job_v1(jsonb_build_object('job_id',pg_temp.job()))->'job'
 $$;
-SELECT pg_temp.actor(21);
+SELECT pg_temp.actor(26);
 SET LOCAL ROLE authenticated;
+SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))#>>'{delivery,status}',
+  'permanently_failed','read-only client sees its own delivery');
+SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11))$$,'42501',NULL,'read-only client cannot enqueue');
+SELECT pg_temp.actor(21);
 SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))#>>'{delivery,request_url}',
   'https://client.example.test/hook?API_KEY=REDACTED&safe=keep&Access-Token=REDACTED&Password=REDACTED&client%5Fsecret=REDACTED&x%2Dapi%2Dkey=REDACTED',
   'authenticated inspector preserves safe query values while masking credential variants');
@@ -115,6 +124,7 @@ SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(VARIADIC ARRAY(SELECT generate_series(1,101))))$$,
   '22023',NULL,'over 100 items denied');
 SELECT set_config('test.replay_job',api.client_delivery_replay_enqueue_v1(pg_temp.args(11,12,13,16))->>'job_id',true);
+SELECT ok(pg_temp.job() IS NOT NULL,'the first enqueue generates a job UUID');
 SELECT is(pg_temp.read_job()->>'status','queued','first authenticated enqueue creates a readable job');
 SELECT is(api.client_delivery_replay_enqueue_v1(pg_temp.args(16,13,12,11))->>'job_id',pg_temp.job()::text,'reordered retry returns same job');
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,12,13,17))$$,'22023',NULL,'different equal-size set denied');
@@ -126,7 +136,9 @@ SELECT throws_ok($$SELECT api.ui_get_client_delivery_detail_v1(jsonb_build_objec
 SELECT pg_temp.actor(23);
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11))$$,'42501',NULL,'other tenant denied');
 SELECT throws_ok($$SELECT pg_temp.read_job()$$,'P0002',NULL,'other tenant cannot read job');
+SELECT throws_ok($$SELECT api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))$$,'P0002',NULL,'other tenant cannot inspect delivery');
 SELECT pg_temp.actor(24);
+SELECT throws_ok($$SELECT pg_temp.read_job()$$,'42501',NULL,'no read capability');
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11))$$,'42501',NULL,'no write capability');
 SELECT pg_temp.actor(25);
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11,14))$$,'42501',NULL,'tenant cannot mix clients');
@@ -135,14 +147,27 @@ SELECT is((SELECT count(*)::int FROM public.client_delivery_replay_jobs WHERE or
 SELECT is((SELECT decision_inputs->>'idempotency_key_sha256' FROM public.decision_log WHERE resource_id=pg_temp.job()),
   encode(digest('replay-secret','sha256'),'hex'),'decision records key digest');
 SELECT ok(NOT EXISTS (SELECT FROM public.decision_log WHERE resource_id=pg_temp.job() AND decision_inputs::text LIKE '%replay-secret%'),'no raw audit key');
+SELECT is((SELECT count(*)::int FROM public.audit_table_changes WHERE table_name='client_delivery_replay_jobs'
+  AND row_new->>'organization_id'=pg_temp.i(1)::text AND op='INSERT'),1,'retries create no phantom job audit rows');
 SELECT is((SELECT row_new->>'idempotency_key' FROM public.audit_table_changes WHERE table_name='client_delivery_replay_jobs'
   AND pk->>'id'=pg_temp.job()::text AND op='INSERT' LIMIT 1),'[REDACTED]','row audit masks the key');
+SELECT throws_ok($$UPDATE public.client_delivery_replay_jobs SET status='invalid' WHERE id=pg_temp.job()$$,
+  '23514',NULL,'job status must match its lookup');
+SELECT throws_ok($$UPDATE public.client_delivery_replay_job_items SET direction='invalid' WHERE job_id=pg_temp.job()$$,
+  '23514',NULL,'delivery direction must match its lookup');
+SELECT throws_ok($$UPDATE public.client_delivery_replay_job_items SET outcome='invalid' WHERE job_id=pg_temp.job()$$,
+  '23514',NULL,'item outcome must match its lookup');
 -- A changed owner cannot be replayed by a queued request.
 UPDATE public.outbound_calls SET target_id=pg_temp.i(3) WHERE id=pg_temp.i(16);
 SELECT is((public.client_delivery_replay_process_v1(pg_temp.job(),2)->>'processed')::int,2,'worker respects bounded batch');
 SELECT is((SELECT processed_items FROM public.client_delivery_replay_jobs WHERE id=pg_temp.job()),2,'two items remain');
 DO $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active); END $$;
 SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(11)),'pending','canonical retry requeues failed delivery');
+SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(13)),'completed','terminal delivery stays untouched');
+SELECT is((SELECT count(*)::int FROM public.decision_log WHERE decision_category='client_delivery_replay'
+  AND decision_inputs->>'job_id'=pg_temp.job()::text),4,'each processed item has a decision');
+SELECT is((SELECT count(*)::int FROM public.audit_table_changes WHERE table_name='client_delivery_replay_job_items'
+  AND op='UPDATE' AND row_new->>'job_id'=pg_temp.job()::text AND row_new->>'outcome' IS NOT NULL),4,'all outcomes audited');
 SELECT is((public.client_delivery_replay_process_v1(pg_temp.job())->>'processed')::int,0,'finished job cannot be processed twice');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.actor(21);

@@ -4,7 +4,7 @@
 
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtext('20261230110003_track_3_pr_3g_client_delivery_inspector_v1'));
-SET search_path TO public, extensions, pg_temp;
+SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
 CREATE OR REPLACE FUNCTION public.client_delivery_redact_json_v1(p_value jsonb)
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS public.client_delivery_replay_jobs (
   idempotency_key text NOT NULL,
   requested_by uuid NOT NULL REFERENCES public.users(id),
   correlation_id uuid NOT NULL DEFAULT gen_random_uuid(),
-  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','cancelled')),
+  status text NOT NULL DEFAULT 'queued',
   total_items integer NOT NULL CHECK (total_items BETWEEN 1 AND 100),
   processed_items integer NOT NULL DEFAULT 0 CHECK (processed_items BETWEEN 0 AND total_items),
   success_count integer NOT NULL DEFAULT 0,
@@ -69,14 +69,45 @@ CREATE TABLE IF NOT EXISTS public.client_delivery_replay_job_items (
   job_id uuid NOT NULL REFERENCES public.client_delivery_replay_jobs(id) ON DELETE CASCADE,
   organization_id uuid NOT NULL REFERENCES public.organizations(id),
   client_id uuid NOT NULL REFERENCES public.clients(id),
-  direction text NOT NULL CHECK (direction IN ('inbound','outbound')),
+  direction text NOT NULL,
   delivery_id uuid NOT NULL,
-  outcome text CHECK (outcome IN ('success','conflict','skipped','failed')),
+  outcome text,
   outcome_code text,
+  created_at timestamptz NOT NULL DEFAULT now(),
   processed_at timestamptz,
   UNIQUE (job_id, direction, delivery_id)
 );
 
+INSERT INTO public.lookup_definitions (category, description, owner_role, approval_policy, is_mutable) VALUES
+  ('delivery_replay_status', 'Delivery replay job progress', 'engineering', 'tier_1', false),
+  ('delivery_replay_direction', 'Source of a delivery replay item', 'engineering', 'tier_1', false),
+  ('delivery_replay_outcome', 'Result of a delivery replay attempt', 'engineering', 'tier_1', false)
+ON CONFLICT (category) DO NOTHING;
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, sort_order, status)
+SELECT d.id, v.value, initcap(replace(v.value, '_', ' ')), v.ordinality, 'active'
+FROM (VALUES
+  ('delivery_replay_status', ARRAY['queued','running','completed','failed','cancelled']),
+  ('delivery_replay_direction', ARRAY['inbound','outbound']),
+  ('delivery_replay_outcome', ARRAY['success','conflict','skipped','failed']),
+  ('decision_category', ARRAY['client_delivery_replay'])
+) c(category, codes) JOIN public.lookup_definitions d USING (category)
+CROSS JOIN LATERAL unnest(c.codes) WITH ORDINALITY v(value, ordinality)
+ON CONFLICT (lookup_definition_id, value) DO NOTHING;
+
+INSERT INTO public.lookup_column_contracts (table_schema, table_name, column_name, lookup_category) VALUES
+  ('public', 'client_delivery_replay_jobs', 'status', 'delivery_replay_status'),
+  ('public', 'client_delivery_replay_job_items', 'direction', 'delivery_replay_direction'),
+  ('public', 'client_delivery_replay_job_items', 'outcome', 'delivery_replay_outcome')
+ON CONFLICT ON CONSTRAINT lookup_column_contracts_unique DO NOTHING;
+CREATE TRIGGER trg_lookup_contract_c1f952b1e95d BEFORE INSERT OR UPDATE OF status ON public.client_delivery_replay_jobs
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+CREATE TRIGGER trg_lookup_contract_972b8d814b07 BEFORE INSERT OR UPDATE OF direction, outcome ON public.client_delivery_replay_job_items
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+
+CREATE INDEX client_delivery_replay_jobs_client_idx ON public.client_delivery_replay_jobs(client_id);
+CREATE INDEX client_delivery_replay_jobs_actor_idx ON public.client_delivery_replay_jobs(requested_by);
+CREATE INDEX client_delivery_replay_items_org_idx ON public.client_delivery_replay_job_items(organization_id);
+CREATE INDEX client_delivery_replay_items_client_idx ON public.client_delivery_replay_job_items(client_id);
 CREATE INDEX client_delivery_replay_ready_idx ON public.client_delivery_replay_jobs(created_at, id)
   WHERE status IN ('queued','running');
 CREATE INDEX IF NOT EXISTS client_delivery_replay_items_job_idx
@@ -96,23 +127,17 @@ WITH outbound AS (
   SELECT oc.id AS delivery_id, 'outbound'::text AS direction, o.organization_id, o.client_id,
     oc.method AS request_method,
     public.redact_sensitive_url(
-      COALESCE(oc.url, ''),
+      regexp_replace(split_part(oc.url, '#', 1), '^([^:/]+://)[^/?]*@', '\1'),
       '{"query":{"protected":[
         {"name":"api-key","case_sensitive":false},
-        {"name":"api_key","case_sensitive":false},
         {"name":"access-token","case_sensitive":false},
-        {"name":"access_token","case_sensitive":false},
         {"name":"auth","case_sensitive":false},
         {"name":"authorization","case_sensitive":false},
-        {"name":"credential","case_sensitive":false},
-        {"name":"key","case_sensitive":false},
-        {"name":"password","case_sensitive":false},
         {"name":"passwd","case_sensitive":false},
         {"name":"pwd","case_sensitive":false},
-        {"name":"secret","case_sensitive":false},
-        {"name":"signature","case_sensitive":false},
-        {"name":"token","case_sensitive":false},
         {"name":"client_secret","case_sensitive":false},
+        {"name":"client-secret","case_sensitive":false},
+        {"name":"x_api_key","case_sensitive":false},
         {"name":"x-api-key","case_sensitive":false}
       ]}}'::jsonb,
       FALSE
@@ -304,6 +329,9 @@ BEGIN
     WHERE job_id=p_job_id AND outcome IS NULL ORDER BY delivery_id, direction LIMIT p_max_items FOR UPDATE SKIP LOCKED LOOP
     BEGIN
       IF v_item.direction = 'outbound' THEN
+        -- Match the single-delivery RPC's lock order across all attempts of the same event.
+        PERFORM 1 FROM public.outbound_calls oc WHERE oc.id IN
+          (SELECT d.id FROM public.outbound_call_deliveries_v1(v_item.delivery_id) d(id)) ORDER BY oc.id FOR UPDATE;
         SELECT oc.status INTO v_status FROM public.outbound_calls oc JOIN public.outbound_call_owner_v1 o USING (id)
          WHERE oc.id = v_item.delivery_id AND oc.call_type = 'client_webhook' AND o.organization_id = v_job.organization_id
            AND o.client_id = v_job.client_id AND (oc.target_type <> 'client' OR oc.target_id = o.client_id) FOR UPDATE OF oc;
@@ -413,9 +441,16 @@ SET mode = 'denylist',
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'client_delivery_replay_jobs', TRUE, FALSE, TRUE, 'Bounded client-scoped delivery replay job ledger.'),
-       ('public', 'client_delivery_replay_job_items', TRUE, FALSE, TRUE, 'Append-only per-delivery replay outcomes.')
+       ('public', 'client_delivery_replay_job_items', TRUE, FALSE, TRUE, 'Per-delivery replay outcomes.')
 ON CONFLICT (table_schema, table_name) DO NOTHING;
-SELECT * FROM public.apply_table_contracts('public');
-SELECT * FROM public.ensure_audit_triggers();
+-- An idempotent INSERT ... ON CONFLICT must not audit a job that was never created.
+CREATE TRIGGER audit_row_change AFTER INSERT OR DELETE OR UPDATE ON public.client_delivery_replay_jobs
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.client_delivery_replay_jobs
+  FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_row_change AFTER INSERT OR DELETE OR UPDATE ON public.client_delivery_replay_job_items
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.client_delivery_replay_job_items
+  FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
 
 COMMIT;
