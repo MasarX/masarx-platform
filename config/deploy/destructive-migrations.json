@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230102004_aud03_structured_billing_api_oauth_audit_v1.sql",
+    "sha256": "5803d9a8f455274e2ef9f00758658c9b08902eaa407b60ebb4b3e95189972e6f",
+    "issue": 3003,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T01:47:59Z",
+    "reason": "Replaces the raw audit trigger contract on billing, API-key and integration tables with structured redacted events, dropping only the prior audit triggers and recreating their static AUD-03 replacements."
   }
 ]
