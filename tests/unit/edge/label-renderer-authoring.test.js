@@ -55,7 +55,7 @@ test('pins the real bwip encoder and keeps the shared bounds inside the existing
   expect(JSON.parse(fs.readFileSync(path.join(repo, 'node_modules/bwip-js/package.json'), 'utf8')).version).toBe('4.11.2');
   expect(source).toContain('import("npm:bwip-js@4.11.2")');
   expect(fs.readFileSync(path.join(repo, 'supabase/functions/label-renderer/barcode.ts'), 'utf8'))
-    .toContain('from "../_shared/label-barcodes.ts"');
+    .toContain('from "./_shared/label-barcodes.ts"');
   expect(fs.readFileSync(path.join(repo, 'scripts/edge/sync-shared.js'), 'utf8'))
     .toContain('copyRecursive(sharedSource, target)');
   expect(Object.keys(barcode.BARCODE_MAX_CHARS)).toEqual(['code128', 'qr', 'ean13', 'upca', 'code39', 'pdf417', 'datamatrix']);

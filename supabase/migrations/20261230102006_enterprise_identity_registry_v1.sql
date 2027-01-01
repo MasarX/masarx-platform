@@ -1,6 +1,7 @@
 -- ACC-06 part 1: verified organization domains and Enterprise SSO metadata.
 -- DNS/HTTP challenge values are never persisted. Workers record only evidence
 -- fingerprints and redacted verification metadata after an external check.
+-- Both digests cover the challenge token itself, never the whole response.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
@@ -19,25 +20,37 @@ CREATE TABLE public.enterprise_verified_domains (
   evidence_http_url TEXT,
   evidence_http_status INTEGER CHECK (evidence_http_status IS NULL OR evidence_http_status BETWEEN 100 AND 599),
   evidence_tls_valid BOOLEAN,
-  CONSTRAINT enterprise_verified_domains_dns_name_ck CHECK (evidence_dns_name IS NULL OR evidence_dns_name ~ '^[A-Za-z0-9_.-]+$'),
-  CONSTRAINT enterprise_verified_domains_http_url_ck CHECK (evidence_http_url IS NULL OR evidence_http_url ~ '^https://[^[:space:]]+$'),
+  CONSTRAINT enterprise_verified_domains_dns_name_ck CHECK (
+    evidence_dns_name IS NULL OR lower(evidence_dns_name) = domain
+    OR (split_part(evidence_dns_name, '.', 1) ~ '^_[A-Za-z0-9_-]{1,62}$'
+        AND lower(substr(evidence_dns_name, strpos(evidence_dns_name, '.') + 1)) = domain)
+  ),
+  CONSTRAINT enterprise_verified_domains_http_url_ck CHECK (
+    evidence_http_url IS NULL OR (
+      split_part(evidence_http_url, '/', 3) = domain
+      AND evidence_http_url ~ '^https://[^/]+/[.]well-known/[A-Za-z0-9_-][A-Za-z0-9_.-]*$')
+  ),
   verifier_reference TEXT,
   verified_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT enterprise_verified_domains_domain_ck CHECK (domain = lower(domain) AND domain ~ '^[a-z0-9-]+([.][a-z0-9-]+)+$'),
+  CONSTRAINT enterprise_verified_domains_domain_ck CHECK (length(domain) <= 253 AND domain = lower(domain)
+    AND domain ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'),
   CONSTRAINT enterprise_verified_domains_evidence_ck CHECK (
-    (verification_method = 'dns_txt' AND evidence_http_url IS NULL)
+    (verification_method = 'dns_txt' AND evidence_http_url IS NULL
+      AND evidence_http_status IS NULL AND evidence_tls_valid IS NULL)
     OR (verification_method = 'http_well_known' AND evidence_dns_name IS NULL)
   ),
   CONSTRAINT enterprise_verified_domains_verified_ck CHECK (
-    status <> 'verified' OR (verified_at IS NOT NULL AND evidence_digest IS NOT NULL AND evidence_observed_at IS NOT NULL
+    status <> 'verified' OR (verified_at IS NOT NULL AND evidence_observed_at IS NOT NULL
+      AND evidence_observed_at <= verified_at AND evidence_digest IS NOT NULL AND evidence_digest = challenge_digest
       AND ((verification_method = 'dns_txt' AND evidence_dns_name IS NOT NULL)
         OR (verification_method = 'http_well_known' AND evidence_http_url IS NOT NULL
-            AND evidence_http_status BETWEEN 200 AND 299 AND evidence_tls_valid IS TRUE)))
+            AND evidence_http_status IS NOT NULL AND evidence_http_status BETWEEN 200 AND 299 AND evidence_tls_valid IS TRUE)))
   ),
   UNIQUE (organization_id, domain),
-  UNIQUE (organization_id, id)
+  UNIQUE (organization_id, id),
+  UNIQUE (organization_id, id, status)
 );
 CREATE INDEX enterprise_verified_domains_org_status_idx
   ON public.enterprise_verified_domains (organization_id, status, updated_at DESC);
@@ -54,16 +67,28 @@ CREATE TABLE public.enterprise_identity_connections (
   client_id TEXT CHECK (client_id IS NULL OR length(client_id) <= 500),
   redirect_uri TEXT CHECK (redirect_uri IS NULL OR redirect_uri ~ '^https://[^[:space:]]+$'),
   secret_ref TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^vault://[A-Za-z0-9_./-]+$'),
+  has_secret BOOLEAN GENERATED ALWAYS AS (secret_ref IS NOT NULL) STORED,
   status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'disabled', 'error')),
   enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  -- Drafts may point to a pending domain. Activation must hold a verified
+  -- domain even across concurrent updates. Disable before revoking ownership.
+  required_domain_status TEXT GENERATED ALWAYS AS (
+    CASE WHEN status = 'active' THEN 'verified' END
+  ) STORED,
   last_checked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT enterprise_identity_connections_domain_fk FOREIGN KEY (organization_id, verified_domain_id)
     REFERENCES public.enterprise_verified_domains (organization_id, id) ON DELETE RESTRICT,
+  CONSTRAINT enterprise_identity_connections_activation_ck CHECK (
+    (NOT enabled OR status = 'active') AND (status <> 'active' OR verified_domain_id IS NOT NULL)
+  ),
+  CONSTRAINT enterprise_identity_connections_verified_fk
+    FOREIGN KEY (organization_id, verified_domain_id, required_domain_status)
+    REFERENCES public.enterprise_verified_domains (organization_id, id, status),
   CONSTRAINT enterprise_identity_connections_protocol_ck CHECK (
-    (protocol = 'saml_2_0' AND (metadata_url IS NOT NULL OR entity_id IS NOT NULL))
-    OR (protocol = 'oidc' AND client_id IS NOT NULL)
+    (protocol = 'saml_2_0' AND (metadata_url IS NOT NULL OR COALESCE(entity_id, '') ~ '[^[:space:]]'))
+    OR (protocol = 'oidc' AND COALESCE(client_id, '') ~ '[^[:space:]]')
   ),
   UNIQUE (organization_id, display_name)
 );
@@ -72,75 +97,38 @@ CREATE INDEX enterprise_identity_connections_org_status_idx
 CREATE INDEX enterprise_identity_connections_domain_idx
   ON public.enterprise_identity_connections (verified_domain_id);
 
-CREATE OR REPLACE FUNCTION public.enterprise_identity_set_updated_at_v1()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SET search_path TO public, extensions, pg_temp
-AS $function$
-BEGIN
-  NEW.updated_at := now();
-  RETURN NEW;
-END;
-$function$;
-REVOKE ALL ON FUNCTION public.enterprise_identity_set_updated_at_v1() FROM PUBLIC, anon, authenticated;
-
-CREATE TRIGGER enterprise_verified_domains_updated_at_v1
-  BEFORE UPDATE ON public.enterprise_verified_domains
-  FOR EACH ROW EXECUTE FUNCTION public.enterprise_identity_set_updated_at_v1();
-CREATE TRIGGER enterprise_identity_connections_updated_at_v1
-  BEFORE UPDATE ON public.enterprise_identity_connections
-  FOR EACH ROW EXECUTE FUNCTION public.enterprise_identity_set_updated_at_v1();
-
 ALTER TABLE public.enterprise_verified_domains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.enterprise_identity_connections ENABLE ROW LEVEL SECURITY;
 
+-- Mirror Organization Settings access. Only the service can record evidence
+-- and provider metadata, including when the caller can edit tenant settings.
 CREATE POLICY enterprise_verified_domains_select_v1
   ON public.enterprise_verified_domains FOR SELECT TO authenticated, ui_rpc_executor
-  USING ((public.is_platform_user() OR organization_id = public.current_user_org_id())
-         AND public.user_has_capability_v1('settings.read'));
-CREATE POLICY enterprise_verified_domains_write_v1
-  ON public.enterprise_verified_domains FOR INSERT TO authenticated, ui_rpc_executor
-  WITH CHECK (organization_id = public.current_user_org_id()
-              AND public.user_has_capability_v1('organizations.write'));
-CREATE POLICY enterprise_verified_domains_update_v1
-  ON public.enterprise_verified_domains FOR UPDATE TO authenticated, ui_rpc_executor
-  USING (organization_id = public.current_user_org_id()
-         AND public.user_has_capability_v1('organizations.write'))
-  WITH CHECK (organization_id = public.current_user_org_id()
-              AND public.user_has_capability_v1('organizations.write'));
-CREATE POLICY enterprise_verified_domains_delete_v1
-  ON public.enterprise_verified_domains FOR DELETE TO authenticated, ui_rpc_executor
-  USING (organization_id = public.current_user_org_id()
-         AND public.user_has_capability_v1('organizations.write'));
+  USING (organization_id = (SELECT public.current_user_org_id())
+    AND (SELECT public.current_user_scope_type()) IN ('tenant', 'platform')
+    AND (SELECT public.user_has_capability_v1('settings.read')));
+CREATE POLICY ui_rpc_executor_trusted ON public.enterprise_verified_domains
+  FOR ALL TO ui_rpc_executor USING ((SELECT public.ui_rpc_request_is_service_v1()))
+  WITH CHECK (false);
 
 CREATE POLICY enterprise_identity_connections_select_v1
   ON public.enterprise_identity_connections FOR SELECT TO authenticated, ui_rpc_executor
-  USING ((public.is_platform_user() OR organization_id = public.current_user_org_id())
-         AND public.user_has_capability_v1('settings.read'));
-CREATE POLICY enterprise_identity_connections_write_v1
-  ON public.enterprise_identity_connections FOR INSERT TO authenticated, ui_rpc_executor
-  WITH CHECK (organization_id = public.current_user_org_id()
-              AND public.user_has_capability_v1('organizations.write'));
-CREATE POLICY enterprise_identity_connections_update_v1
-  ON public.enterprise_identity_connections FOR UPDATE TO authenticated, ui_rpc_executor
-  USING (organization_id = public.current_user_org_id()
-         AND public.user_has_capability_v1('organizations.write'))
-  WITH CHECK (organization_id = public.current_user_org_id()
-              AND public.user_has_capability_v1('organizations.write'));
-CREATE POLICY enterprise_identity_connections_delete_v1
-  ON public.enterprise_identity_connections FOR DELETE TO authenticated, ui_rpc_executor
-  USING (organization_id = public.current_user_org_id()
-         AND public.user_has_capability_v1('organizations.write'));
+  USING (organization_id = (SELECT public.current_user_org_id())
+    AND (SELECT public.current_user_scope_type()) IN ('tenant', 'platform')
+    AND (SELECT public.user_has_capability_v1('settings.read')));
+CREATE POLICY ui_rpc_executor_trusted ON public.enterprise_identity_connections
+  FOR ALL TO ui_rpc_executor USING ((SELECT public.ui_rpc_request_is_service_v1()))
+  WITH CHECK (false);
 
 CREATE POLICY enterprise_verified_domains_service_v1
   ON public.enterprise_verified_domains FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY enterprise_identity_connections_service_v1
   ON public.enterprise_identity_connections FOR ALL TO service_role USING (true) WITH CHECK (true);
 
-REVOKE ALL ON TABLE public.enterprise_verified_domains, public.enterprise_identity_connections FROM PUBLIC, anon, authenticated;
-GRANT SELECT (id, organization_id, domain, verification_method, status, evidence_observed_at, evidence_dns_name, evidence_http_url, evidence_http_status, evidence_tls_valid, verifier_reference, verified_at, created_at, updated_at)
+REVOKE ALL ON TABLE public.enterprise_verified_domains, public.enterprise_identity_connections FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT (id, organization_id, domain, verification_method, status, evidence_observed_at, evidence_dns_name, evidence_http_url, evidence_http_status, evidence_tls_valid, verified_at, created_at, updated_at)
   ON TABLE public.enterprise_verified_domains TO authenticated;
-GRANT SELECT (id, organization_id, verified_domain_id, display_name, protocol, issuer_url, metadata_url, entity_id, client_id, status, enabled, last_checked_at, created_at, updated_at)
+GRANT SELECT (id, organization_id, verified_domain_id, display_name, protocol, issuer_url, metadata_url, entity_id, client_id, status, enabled, has_secret, last_checked_at, created_at, updated_at)
   ON TABLE public.enterprise_identity_connections TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.enterprise_verified_domains, public.enterprise_identity_connections TO service_role;
 
@@ -150,7 +138,7 @@ CREATE OR REPLACE VIEW public.v_verified_domain_directory
   WITH (security_invoker = true) AS
 SELECT id, organization_id, domain, verification_method, status,
        evidence_observed_at, evidence_dns_name, evidence_http_url,
-       evidence_http_status, evidence_tls_valid, verifier_reference,
+       evidence_http_status, evidence_tls_valid,
        verified_at, created_at, updated_at
   FROM public.enterprise_verified_domains;
 
@@ -158,56 +146,52 @@ CREATE OR REPLACE VIEW public.v_enterprise_identity_connection_directory
   WITH (security_invoker = true) AS
 SELECT c.id, c.organization_id, c.verified_domain_id, c.display_name,
        c.protocol, c.issuer_url, c.metadata_url, c.entity_id, c.client_id,
-       c.status, c.enabled, (c.secret_ref IS NOT NULL) AS has_secret,
+       c.status, c.enabled, c.has_secret,
        c.last_checked_at, c.created_at, c.updated_at,
        d.domain AS verified_domain
   FROM public.enterprise_identity_connections c
-  LEFT JOIN public.enterprise_verified_domains d ON d.id = c.verified_domain_id;
+  LEFT JOIN public.enterprise_verified_domains d ON d.id = c.verified_domain_id
+    AND d.organization_id = c.organization_id AND d.status = 'verified';
 
-REVOKE ALL ON public.v_verified_domain_directory, public.v_enterprise_identity_connection_directory FROM PUBLIC, anon;
+REVOKE ALL ON public.v_verified_domain_directory, public.v_enterprise_identity_connection_directory FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.v_verified_domain_directory, public.v_enterprise_identity_connection_directory TO authenticated, service_role;
 
 -- Register the two projections in the existing row-driven Console read registry.
 DO $registry$
 DECLARE
   rec RECORD;
-  next_value JSONB;
-  additions CONSTANT JSONB := jsonb_build_array(
-    jsonb_build_object('key', 'verified_domains', 'relation', 'public.v_verified_domain_directory',
-      'id_column', 'id', 'capability_read', 'settings.read',
-      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
-      'columns', jsonb_build_array(
-        jsonb_build_object('key','domain','label','Domain','sortable',true),
-        jsonb_build_object('key','verification_method','label','Method','filterable',true),
-        jsonb_build_object('key','status','label','Status','filterable',true),
-        jsonb_build_object('key','verified_at','label','Verified','format','datetime'))),
-    jsonb_build_object('key', 'enterprise_identity_connections', 'relation', 'public.v_enterprise_identity_connection_directory',
-      'id_column', 'id', 'capability_read', 'settings.read',
-      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
-      'columns', jsonb_build_array(
-        jsonb_build_object('key','display_name','label','Name','sortable',true),
-        jsonb_build_object('key','protocol','label','Protocol','filterable',true),
-        jsonb_build_object('key','verified_domain','label','Domain','sortable',true),
-        jsonb_build_object('key','status','label','Status','filterable',true),
-        jsonb_build_object('key','enabled','label','Enabled')))
-  );
+  additions CONSTANT JSONB := $resources$[
+    {"key":"verified_domains","label":"Verified domains","relation":"public.v_verified_domain_directory",
+     "id_column":"id","capability_read":"settings.read","read_scope_types":["tenant","platform"],
+     "scope_columns":{"tenant":"organization_id"},
+     "select":["id","organization_id","domain","verification_method","status","verified_at"],
+     "filters":[{"key":"organization_id","column":"organization_id","op":"eq"}]},
+    {"key":"enterprise_identity_connections","label":"Enterprise SSO connections",
+     "relation":"public.v_enterprise_identity_connection_directory","id_column":"id",
+     "capability_read":"settings.read","read_scope_types":["tenant","platform"],
+     "scope_columns":{"tenant":"organization_id"},
+     "select":["id","organization_id","display_name","protocol","verified_domain","status","enabled","has_secret"],
+     "filters":[{"key":"organization_id","column":"organization_id","op":"eq"}]}
+  ]$resources$;
 BEGIN
   FOR rec IN
     SELECT s.scope_type, s.scope_id, sv.value, sv.schema_version
       FROM public.settings s
-      JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+      JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+       AND sv.scope_hash = s.scope_hash AND sv.category = s.category
      WHERE s.category = 'ui_read_registry'
+       AND (s.scope_type = public.get_root_scope_type_key_v1() OR s.scope_type IN ('tenant','platform'))
+     ORDER BY s.scope_type, s.scope_id NULLS FIRST
      FOR UPDATE OF s, sv
   LOOP
-    SELECT jsonb_set(rec.value, '{resources}', rec.value->'resources' ||
-      COALESCE((SELECT jsonb_agg(a) FROM jsonb_array_elements(additions) a
-        WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(rec.value->'resources','[]'::jsonb)) r
-                          WHERE r->>'key' = a->>'key')), '[]'::jsonb))
-      INTO next_value;
-    IF next_value IS DISTINCT FROM rec.value THEN
-      PERFORM public.upsert_settings_value_v1('ui_read_registry', rec.scope_type, rec.scope_id,
-        next_value, rec.schema_version, 'Register ACC-06 verified domains and Enterprise SSO projections');
+    IF EXISTS (SELECT FROM jsonb_array_elements(rec.value->'resources') r
+               JOIN jsonb_array_elements(additions) a ON a->>'key' = r->>'key') THEN
+      RAISE EXCEPTION 'Enterprise identity resource already registered';
     END IF;
+    PERFORM public.upsert_settings_value_v1('ui_read_registry', rec.scope_type, rec.scope_id,
+      jsonb_set(rec.value, '{resources}', (rec.value->'resources') || additions),
+      'migration:20261230102006_enterprise_identity_registry_v1.sql', rec.schema_version,
+      'Register ACC-06 verified domains and Enterprise SSO projections');
   END LOOP;
 END;
 $registry$;

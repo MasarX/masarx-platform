@@ -71,9 +71,9 @@ function loadRenderer({ pdfLoad, pdfModule, fontModule = {}, bidiModule, bidiFai
     './font-asset.ts': require('../../../supabase/functions/label-renderer/font-asset'),
     './auth.mjs': { authorizeLabelRendererRequest: authorize, resolveLabelRendererOperation: () => 'jobs',
       verifyLabelRendererToken: async () => ({ ok: authorized }) },
-    '../_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
-    '../_shared/label-storage-url.ts': require('../../../supabase/functions/_shared/label-storage-url'),
-    '../_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
+    './_shared/db-hotpath.ts': { executeHotpathRpc: jest.fn(), hotpathModeEnabled: () => false },
+    './_shared/label-storage-url.ts': require('../../../supabase/functions/_shared/label-storage-url'),
+    './_shared/asset-cache.ts': require('../../../supabase/functions/_shared/asset-cache'),
     [pdfSpecifier]: pdf,
     'npm:qrcode-generator@1.5.2': { default: jest.fn() },
     [legacyFontSpecifier]: { default: require('@pdf-lib/fontkit') },
@@ -160,19 +160,32 @@ describe('label renderer CORS', () => {
   });
 
   test('returns a marked 500 when header evaluation and logging throw before dispatch', async () => {
-    const { handler, authorize, logStructured } = loadRenderer();
     const request = new Request(endpoint, { method: 'POST' });
-    jest.spyOn(request.headers, 'get').mockImplementation(() => {
-      throw new ReferenceError('fixture request detail');
-    });
+    const requestHeaders = request.headers;
+    const { handler, authorize, logStructured } = loadRenderer();
+    const nativeHeaders = globalThis.Headers;
+    // The shared wrapper clones immutable request headers. Make only that clone
+    // fail at header evaluation so the renderer catch path remains covered.
+    globalThis.Headers = function FailingRequestHeaders(init) {
+      const headers = new nativeHeaders(init);
+      if (init === requestHeaders) headers.get = () => {
+        throw new ReferenceError('fixture request detail');
+      };
+      return headers;
+    };
     logStructured.mockImplementationOnce(() => { throw new Error('fixture log detail'); });
 
-    const response = await handler(request);
+    let response;
+    try {
+      response = await handler(request);
+    } finally {
+      globalThis.Headers = nativeHeaders;
+    }
     expect(response.status).toBe(500);
     expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
-    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
+    expect(await response.json()).toMatchObject({ error: { code: 'renderer_internal', class: 'unknown' } });
     expect(authorize).not.toHaveBeenCalled();
   });
 
@@ -195,7 +208,7 @@ describe('label renderer CORS', () => {
     expect(response.headers.get('x-correlation-id')).toBe(correlationId);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
-    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: 'unknown' } });
+    expect(await response.json()).toMatchObject({ error: { code: 'renderer_internal', class: 'unknown' } });
     expect(authorize).not.toHaveBeenCalled();
   });
 
@@ -238,7 +251,7 @@ describe('label renderer internal errors', () => {
       }),
     }));
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: { code: 'renderer_internal', class: expectedClass } });
+    expect(await response.json()).toMatchObject({ error: { code: 'renderer_internal', class: expectedClass } });
     expect(renderer.logStructured).toHaveBeenCalledWith('error', 'label_renderer.request_failed', {
       service: 'label-renderer',
       correlation_id: expect.any(String),
@@ -800,6 +813,12 @@ describe('label renderer response privacy', () => {
 });
 
 describe('label renderer lazy dependency startup', () => {
+  test('resolves every shared renderer dependency from the deployable function bundle', () => {
+    const barcodeSource = fs.readFileSync(path.resolve(__dirname, '../../../supabase/functions/label-renderer/barcode.ts'), 'utf8');
+    expect(source).not.toMatch(/from [\"']\.\.\/_shared\//);
+    expect(barcodeSource).not.toMatch(/from [\"']\.\.\/_shared\//);
+  });
+
   test('fails closed during production startup when required settings are absent', () => {
     expect(() => loadRenderer({ env: { EDGE_ENVIRONMENT: 'prod' } })).toThrow(
       '[label-renderer] Invalid production configuration. Set',

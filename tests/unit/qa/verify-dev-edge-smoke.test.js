@@ -23,15 +23,16 @@ test('a matching status and provider trace fail without the handler response', a
 test('matches handler JSON and rejects a platform error or a rejected request without retrying', async () => {
   const probe = jest.fn(async url => {
     if (url.endsWith('/label-renderer')) {
-      return Response.json({ error: 'Missing or invalid Authorization token', extra: 'discard' }, { status: 401 });
+      return Response.json({ error: { code: 'authorization_failed' }, extra: 'discard' }, { status: 401 });
     }
     if (url.endsWith('/webhook-receiver')) {
-      return Response.json({ error: 'Missing Authorization bearer token' }, {
+      return Response.json({ error: { code: 'http_401' } }, {
         status: 401, headers: { 'sb-error-code': 'BOOT_ERROR' },
       });
     }
     if (url.endsWith('/api-gateway')) throw new Error('discard');
     if (url.endsWith('/scim')) return Response.json({ scimType: 'invalidToken' }, { status: 401 });
+    if (url.endsWith('/api-caller')) return Response.json({ error: { code: 'authorization_failed' } }, { status: 403 });
     return Response.json({ ok: true });
   });
   const results = await verifySmoke(ref, anonKey, origins, probe);

@@ -1,4 +1,5 @@
-Deno.serve((req: Request) => {
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))((req: Request) => {
   const length = req.headers.get("content-length");
   if (length === null ? !["GET", "HEAD", "OPTIONS"].includes(req.method)
     : !/^[0-9]+$/.test(length) || Number(length) > 4096) {
@@ -9,4 +10,4 @@ Deno.serve((req: Request) => {
     status: 200,
     headers: { "content-type": "application/json" },
   });
-});
+}));

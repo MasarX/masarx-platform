@@ -195,7 +195,7 @@ describe('driver status sanitized failure diagnostics', () => {
     const response = await app.handler(request('driver-signup-intake'));
     expect(response.status).toBe(200);
     expect(response.headers.get('access-control-allow-origin')).toBe(HOSTED);
-    expect(await response.json()).toEqual({ ok: true, id: ATTEMPT, status: 'pending', deduped: false,
+    expect(await response.json()).toMatchObject({ ok: true, id: ATTEMPT, status: 'pending', deduped: false,
       dedupe_reason: '', application_status_token: '' });
     expect(createCalls).toHaveLength(1);
     expect(createCalls[0]).toMatchObject({ p_requested_participant_type_key: 'freelancer_driver',
@@ -210,7 +210,7 @@ describe('driver status sanitized failure diagnostics', () => {
       ? originalRpc(name, input)
       : { data: { ok: true, id: ID, status: 'pending', application_status_token: 'fixture-status-token' }, error: null };
     const response = await app.handler(request('driver-signup-intake'));
-    expect(await response.json()).toEqual({ ok: true, id: ID, status: 'pending', deduped: false,
+    expect(await response.json()).toMatchObject({ ok: true, id: ID, status: 'pending', deduped: false,
       dedupe_reason: '', application_status_token: 'fixture-status-token' });
   });
 
@@ -225,7 +225,7 @@ describe('driver status sanitized failure diagnostics', () => {
     app.serviceClient.rpc=async(name)=>name==='driver_application_rate_limit_v1'?{data:{ok:true},error:null}:rpcResult;
     const response=await app.handler(request('driver-application-status'));
     expect(response.status).toBe(status);
-    expect(await response.json()).toEqual({ok:false,error:{code:status===404?'request_not_found':'request_failed'}});
+    expect(await response.json()).toMatchObject({ok:false,error:{code:status===404?'request_not_found':'request_failed'}});
     expect(app.errorLogs).toHaveLength(1);
     expect(app.errorLogs[0]).not.toContain('PRIVATE');
     expect(app.errorLogs[0]).not.toContain(ID);
@@ -344,7 +344,13 @@ describe('tenant signup matches', () => {
     const response = await app.handler(request('tenant-signup-intake'));
     const fresh = await loadHandler('tenant-signup-intake', { createResult: { status: 'pending', id: ATTEMPT } })
       .handler(request('tenant-signup-intake'));
-    expect(await response.json()).toEqual(await fresh.json());
+    const responseBody = await response.json();
+    const freshBody = await fresh.json();
+    delete responseBody.correlation_id;
+    delete responseBody.trace_id;
+    delete freshBody.correlation_id;
+    delete freshBody.trace_id;
+    expect(responseBody).toEqual(freshBody);
   });
   test('a match still gets a reference while the database is on the prior release', async () => {
     const app = loadHandler('tenant-signup-intake', { createResult: { status: 'pending', deduped: true } });

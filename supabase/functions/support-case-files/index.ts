@@ -2,7 +2,7 @@
 // The database decides twice as the signed-in caller (may this person add this file, and where; then send it), and
 // this function stores the bytes in between with the service key, so no browser gets write access to storage.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, extractToken, readEnv } from "../_shared/mod.mjs";
+import { canonicalStorageKey, extractToken, readEnv, withEdgeResponseContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 
 type RecordValue = Record<string, unknown>;
@@ -63,7 +63,7 @@ async function readBounded(req: Request): Promise<Uint8Array | null> {
   return bytes;
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -149,4 +149,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch {
     return fail(502, "support_file_failed");
   }
-});
+}));

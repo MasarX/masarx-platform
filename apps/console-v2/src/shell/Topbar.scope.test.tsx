@@ -1,5 +1,5 @@
 // Topbar.scope.test.tsx: the top bar shows one scope control, whoever is signed in.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', async () => {
@@ -41,7 +41,7 @@ describe('Topbar scope control', () => {
     expect(screen.queryByRole('button', { name: /Test Logistics/ })).not.toBeInTheDocument();
   });
 
-  it('replaces an unreachable tenant logo with the deterministic brand mark', async () => {
+  it('uses the deterministic brand mark in seed mode without requesting an external logo', async () => {
     renderWithProviders(<Topbar />, {
       identity: {
         user: { access_scope_type: 'tenant', access_scope_id: null },
@@ -49,13 +49,6 @@ describe('Topbar scope control', () => {
         scope: { tenant: { id: 'org_rashed', label: 'Rashed Logistics', rank: 2 } },
       },
     });
-
-    const logo = await waitFor(() => {
-      const image = document.querySelector<HTMLImageElement>('.brand-mark img');
-      if (!image) throw new Error('tenant logo has not rendered');
-      return image;
-    });
-    fireEvent.error(logo);
 
     await waitFor(() => {
       expect(document.querySelector('.brand-mark img')).not.toBeInTheDocument();

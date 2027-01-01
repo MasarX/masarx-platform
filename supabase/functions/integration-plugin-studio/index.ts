@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { previewRuntimeMapping } from "./studio-mapping-preview.mjs";
 import { submitStudioTest } from "./studio-test-submit.mjs";
@@ -150,6 +151,12 @@ const isInvalidJwtMessage = (message: string): boolean => {
     normalized.includes("token") ||
     normalized.includes("expected 3 parts in jwt")
   );
+};
+
+const isSafePublicFailureMessage = (message: string): boolean => {
+  const normalized = message.trim();
+  if (!normalized || normalized.length > 160 || /[\u0000-\u001F\u007F]/.test(normalized)) return false;
+  return !/(?:exception|stack|traceback|database|postgres|supabase|sqlstate|token|jwt|bearer|password|credential|secret|private|raw|internal error|failed to fetch|cannot read)/i.test(normalized);
 };
 
 const createUserClient = (supabaseUrl: string, token: string) =>
@@ -1656,7 +1663,7 @@ const buildOperationReportPayload = (params: {
   };
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -2222,10 +2229,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       reportPersisted = reportOutcome.persisted;
     }
 
-    return studioResponse(status, buildErrorEnvelope({ status, code, message,
+    return studioResponse(status, buildErrorEnvelope({ status, code,
+      // Keep explicitly safe domain failures useful while suppressing raw
+      // transport and database diagnostics.
+      message: code === "edge.auth.invalid_token"
+        ? "Invalid authentication token"
+        : isSafePublicFailureMessage(message) ? message : "Studio request failed",
       correlationId, traceId: trace.trace_id ?? null,
       details: getHttpErrorDetails(error, { endpoint }),
     }), policyHeaders, correlationId, trace,
       reportPersisted === null ? undefined : { report_persisted: reportPersisted });
   }
-});
+}));

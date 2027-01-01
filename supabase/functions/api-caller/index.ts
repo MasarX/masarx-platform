@@ -1,3 +1,4 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { authorizeApiCallerOperation, authorizeEdgeRequest } from "./auth.mjs";
 import { clientSignatureHeaders } from "./client-signature.mjs";
@@ -480,8 +481,14 @@ const executeClaimedJob = async (
       };
     }
   } catch (err) {
+    // Never return exception text in the single-job 502 envelope or persist it
+    // as a job failure reason. Preserve only the documented policy reasons.
+    const reason = err instanceof Error ? err.message : "";
+    const safePolicyReason = /^(?:Egress policy violation:|Guarded egress proxy request failed|guarded proxy transport is unavailable|non-public address|only https)/i.test(reason)
+      ? reason
+      : "upstream_request_failed";
     dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
-      : err instanceof Error ? err.message : "Unknown error";
+      : safePolicyReason;
     callResult = {
       status: 0,
       completed: false,
@@ -671,7 +678,6 @@ const processBatch = async (batch: number, concurrency: number) => {
         await executeClaimedJobById(job.job_id, job.lease_token),
       ));
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown error";
       results.push(compactBatchJobResult({
         job_id: job.job_id,
         success: false,
@@ -679,7 +685,7 @@ const processBatch = async (batch: number, concurrency: number) => {
           status: 500,
           completed: false,
           latency_ms: 0,
-          error: message,
+          error: "internal_error",
         },
       }));
     }
@@ -688,9 +694,9 @@ const processBatch = async (batch: number, concurrency: number) => {
   return buildCompactBatchResponse(results);
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+    return new Response(JSON.stringify({ error: { code: "method_not_allowed" } }), {
       status: 405,
       headers: { "content-type": "application/json" },
     });
@@ -699,7 +705,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     const auth = await authorizeEdgeRequest(req);
     if (!auth.ok) {
-      return new Response(JSON.stringify({ error: auth.message }), {
+      return new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
         status: auth.status,
         headers: { "content-type": "application/json" },
       });
@@ -708,7 +714,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const invocation = validateInvocationPayload(await parseRequest(req));
     const operationAuth = authorizeApiCallerOperation(auth, invocation.operation);
     if (!operationAuth.ok) {
-      return new Response(JSON.stringify({ error: operationAuth.message }), {
+      return new Response(JSON.stringify({ error: { code: "operation_not_allowed" } }), {
         status: operationAuth.status,
         headers: { "content-type": "application/json" },
       });
@@ -740,7 +746,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     throw new InvocationValidationError("Missing job_id or batch");
   } catch (err) {
     if (err instanceof InvocationValidationError) {
-      return new Response(JSON.stringify({ error: err.message }), {
+      return new Response(JSON.stringify({ error: { code: "invalid_invocation" } }), {
         status: err.status,
         headers: { "content-type": "application/json" },
       });
@@ -751,11 +757,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: {},
       body: null,
       latency_ms: 0,
-      error: err instanceof Error ? err.message : "Unknown error",
+      error: "internal_error",
     };
     return new Response(JSON.stringify(response), {
       status: 500,
       headers: { "content-type": "application/json" },
     });
   }
-});
+}));

@@ -647,7 +647,16 @@ async function checkDisposableFailures(inChild = false) {
   const { dev_smoke: { [signer]: smoke, [renderer]: rendererSmoke } } = require('../../config/edge/functions.json');
   const { exclude } = loadLaneConfig();
   const signerPins = pins.filter(pin => pin.role !== 'mailpit');
-  const signerHealth = () => Response.json({ [smoke.field]: smoke.value }, { status: smoke.status });
+  const setDottedField = (field, value) => {
+    const output = {};
+    const parts = String(field).split('.').filter(Boolean);
+    if (!parts.length) return output;
+    let current = output;
+    parts.slice(0, -1).forEach(part => { current[part] = {}; current = current[part]; });
+    current[parts.at(-1)] = value;
+    return output;
+  };
+  const signerHealth = () => Response.json(setDottedField(smoke.field, smoke.value), { status: smoke.status });
   async function startWithEdge(args) {
     const observed = { prepared: [], guarded: [], config: [], starts: [], copied: [], health: [], database: [] };
     const startup = evaluate('disposable-backend.cjs', 'start', {
@@ -702,7 +711,7 @@ async function checkDisposableFailures(inChild = false) {
           assert(options.headers.apikey === values.SUPABASE_ANON_KEY);
           assert.equal(options.headers['x-masarx-renderer-token'], undefined);
           assert.equal(observed.connection, undefined);
-          return Response.json({ [rendererSmoke.field]: rendererSmoke.value }, { status: rendererSmoke.status });
+          return Response.json(setDottedField(rendererSmoke.field, rendererSmoke.value), { status: rendererSmoke.status });
         }
         if (url !== signerUrl) return fetchOk();
         assert.equal(options.method, smoke.method);
@@ -734,7 +743,7 @@ async function checkDisposableFailures(inChild = false) {
 
   for (const [response, cause] of [
     [() => new Response(hidden, { status: 502 }), 'HTTP 502'],
-    [() => Response.json({ [smoke.field]: hidden }, { status: smoke.status }), 'validation failed'],
+    [() => Response.json(setDottedField(smoke.field, hidden), { status: smoke.status }), 'validation failed'],
   ]) {
     await expectFailure('disposable-backend.cjs', 'start', [`start: download signer health failed: ${cause}`], {
       args: signerArgs, fetch: async url => url === signerUrl ? response() : fetchOk(),
@@ -781,7 +790,7 @@ async function checkDisposableFailures(inChild = false) {
     ['await-headers', undefined, timeout, 'timeout', true],
     ['check-status', undefined, () => ({ status: hidden }), 'validation failed'],
     ['check-status', 502, () => new Response(hidden, { status: 502 }), 'HTTP 502'],
-    ['check-body', rendererSmoke.status, () => Response.json({ [rendererSmoke.field]: hidden }, { status: rendererSmoke.status }), 'validation failed'],
+    ['check-body', rendererSmoke.status, () => Response.json(setDottedField(rendererSmoke.field, hidden), { status: rendererSmoke.status }), 'validation failed'],
   ]) {
     const order = [];
     const probes = [];

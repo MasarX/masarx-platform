@@ -1,10 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
 const { runInNewContext } = require('node:vm');
-const { transpileModule } = require('typescript');
+const { transpileModule, ModuleKind, ScriptTarget } = require('typescript');
 const yaml = require('yaml');
 const { loadRegistry, planDeploy } = require('../../../scripts/edge/functions-registry');
+const { expectEdgeEnvelope } = require('../edge/response-contract-helpers');
 
 const root = path.resolve(__dirname, '../../..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
@@ -180,37 +182,55 @@ test('maps fixed api-caller errors to count labels without projecting database e
   expect(script.split('SELECT count(*)')[1]).not.toContain('error_message');
 });
 
-const serve = jest.fn();
-runInNewContext(transpileModule(read('supabase/functions/' + targetName + '/index.ts'), {}).outputText, { Deno: { serve }, Response });
-const handler = serve.mock.calls[0][0];
+let handler;
+let shared;
+beforeAll(async () => {
+  shared = await import(pathToFileURL(path.join(root, 'supabase/functions/_shared/mod.mjs')).href);
+  const compiled = transpileModule(read('supabase/functions/' + targetName + '/index.ts'), {
+    compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 },
+  }).outputText;
+  runInNewContext(`(function(require, exports) {${compiled}\n})`, {
+    Deno: { serve: candidate => { handler = candidate; } }, Response,
+  })(specifier => {
+    if (specifier === './_shared/mod.mjs') return shared;
+    throw new Error('Unexpected import: ' + specifier);
+  }, {});
+});
 const requestUrl = 'https://' + ['probe', 'test'].join('.') + '/?query=fixture-query';
+const requestId = '6b4f7e20-8e4a-4d4c-9f9b-2a3f16c77d41';
 
 test('returns a fixed acknowledgement without reading the request body or reflecting request data', async () => {
   const req = new Request(requestUrl, {
-    method: 'POST', headers: { 'content-length': '4096', 'x-probe-header': 'fixture-header' }, body: 'fixture-body',
+    method: 'POST', headers: { 'content-length': '4096', 'x-probe-header': 'fixture-header', 'x-request-id': requestId }, body: 'fixture-body',
   });
-  const response = handler(req);
+  const response = await handler(req);
   expect(response.status).toBe(200);
-  expect([...response.headers]).toEqual([['content-type', 'application/json']]);
-  expect(await response.text()).toBe('{"ok":true}');
+  expect(response.headers.get('content-type')).toBe('application/json');
+  expect(response.headers.get('x-correlation-id')).toBe(requestId);
+  expect(response.headers.get('x-request-id')).toBe(requestId);
+  expectEdgeEnvelope(await response.json(), { ok: true });
   expect(req.bodyUsed).toBe(false);
 });
 
 test.each([
   ['POST', '4097'], ['POST', undefined], ['GET', '4097'], ['POST', '1, 2'], ['POST', '-1'],
-])('refuses %s with Content-Length %s without reading the body', (method, length) => {
+])('refuses %s with Content-Length %s without reading the body', async (method, length) => {
   const req = new Request(requestUrl, {
-    method, headers: length === undefined ? {} : { 'content-length': length },
+    method, headers: length === undefined ? { 'x-request-id': requestId } : { 'content-length': length, 'x-request-id': requestId },
     body: method === 'POST' ? 'fixture-body' : undefined,
   });
-  const response = handler(req);
+  const response = await handler(req);
   expect(response.status).toBe(413);
   expect(response.body).toBeNull();
   expect(req.bodyUsed).toBe(false);
 });
 
 test.each(['GET', 'HEAD', 'OPTIONS'])('accepts bodyless %s without Content-Length', async method => {
-  const response = handler(new Request(requestUrl, { method }));
+  const response = await handler(new Request(requestUrl, { method, headers: { 'x-request-id': requestId } }));
   expect(response.status).toBe(200);
-  expect(await response.text()).toBe(method === 'HEAD' ? '' : '{"ok":true}');
+  if (method === 'HEAD') {
+    expect(await response.text()).toBe('');
+  } else {
+    expectEdgeEnvelope(await response.json(), { ok: true });
+  }
 });

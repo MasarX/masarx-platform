@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -51,7 +52,7 @@ test('stores the bytes at the place the database gave and sends them as the call
   const app = start();
   const response = await app.send();
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ ok: true, replayed: false, support_message_id: message });
+  expectEdgeEnvelope(await response.json(), { ok: true, replayed: false, support_message_id: message });
   const args = { support_case_id: supportCase, idempotency_key: 'k1', body: 'see it', internal: false, file_name: 'photo.png',
     mime_type: 'image/png', size_bytes: png.length, sha256: createHash('sha256').update(png).digest('hex') };
   expect(app.rpc.mock.calls.map(([name, value]) => [name, { ...value.p_args }])).toEqual([
@@ -101,7 +102,7 @@ test('never stores outside the organization the database named', async () => {
 
 test('a repeat of a sent file stores and sends nothing', async () => {
   const app = start({ slotAnswer: { data: { ...slot, support_message_id: message } } });
-  expect(await (await app.send()).json()).toEqual({ ok: true, replayed: true, support_message_id: message });
+  expectEdgeEnvelope(await (await app.send()).json(), { ok: true, replayed: true, support_message_id: message });
   expect(app.upload).not.toHaveBeenCalled();
 });
 
