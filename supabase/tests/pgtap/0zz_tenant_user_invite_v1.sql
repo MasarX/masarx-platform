@@ -28,6 +28,7 @@ DECLARE
   v_template_key TEXT := 'invite-template-' || v_org::text;
   v_platform_role_key TEXT := 'invite-scoped-role-' || v_org::text;
   v_platform_template_key TEXT := 'invite-scoped-template-' || v_org::text;
+  v_peer UUID := gen_random_uuid(); v_peer_request UUID := gen_random_uuid(); v_resend_args JSONB;
   v_manual_user UUID := gen_random_uuid(); v_manual_id UUID := gen_random_uuid();
   v_node UUID; v_next_role UUID := gen_random_uuid(); v_stale UUID; v_sweep BOOLEAN; v_blocked UUID := gen_random_uuid();
   v_enrollment BOOLEAN := to_regclass('public.organization_memberships') IS NOT NULL;
@@ -59,6 +60,7 @@ BEGIN
     (v_peer_sender, v_client, 'Peer sender', 'Peer sender', TRUE, 'active'),
     (v_other_sender, v_peer_client, 'Other sender', 'Other sender', TRUE, 'active');
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id) VALUES
+    (v_peer, v_org, v_peer || '@example.test', 'Peer manager', 'ops_admin', 'active', 'tenant', NULL),
     (v_actor, v_org, v_actor || '@example.test', 'Manager', 'ops_admin', 'active', 'tenant', NULL),
     (v_client_actor, v_org, v_client_actor || '@example.test', 'Client manager', 'ops_admin', 'active', 'client', v_client),
     (v_sender_actor, v_org, v_sender_actor || '@example.test', 'Sender manager', 'ops_admin', 'active', 'sender', v_sender),
@@ -76,6 +78,7 @@ BEGIN
   INSERT INTO public.rbac_role_permissions(organization_id, role_id, permission_id) VALUES
     (v_org, v_role, v_permission), (v_org, v_escalating_role, v_write_permission);
   INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id) VALUES
+    (v_org, v_peer, v_role),
     (v_org, v_actor, v_role), (v_org, v_client_actor, v_role), (v_org, v_sender_actor, v_role);
   SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1('global', NULL, FALSE) LIMIT 1;
   v_policy := jsonb_set(v_policy, '{roles}', (SELECT jsonb_agg(CASE
@@ -750,7 +753,33 @@ BEGIN
   RETURN NEXT is(v_result->>'role_id',v_role::text,'explicit resend derives existing role instead of caller role');
   RETURN NEXT is(v_result->>'user_type','account_manager','resend cannot overwrite existing user type');
 
+  v_resend_args := jsonb_build_object('action','resend','target_user_id',v_target);
+  EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(v_peer); EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_prepare_v1(%L,%L)', v_peer_request, v_resend_args),
+    '55000', 'tenant_user_invite:provider_outcome_pending', 'second manager cannot displace a healthy reservation');
+  EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(v_actor);
+  UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now()
+    WHERE user_id = v_actor AND role_id = v_role;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_dispatch_v1(%L)', v_resend), '42501',
+    'tenant_user_invite:permission_escalation', 'original manager lost delegation permission before dispatch');
+  EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(v_peer); EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT is(api.tenant_user_invite_prepare_v1(v_peer_request, v_resend_args)->>'provider_state', 'ready',
+    'authorized peer replaces the undispatched resend with the same target and role');
   EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.rbac_user_role_assignments SET effective_to = NULL WHERE user_id = v_actor AND role_id = v_role;
+  UPDATE public.users SET status = 'suspended' WHERE id = v_peer;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_dispatch_v1(%L)', v_peer_request), '42501',
+    'tenant_user_invite:tenant_manager_required', 'suspended peer cannot dispatch');
+  EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(v_actor); EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT is(api.tenant_user_invite_dispatch_v1(v_resend)->>'should_dispatch', 'false', 'restored manager cannot send old request');
+  v_resend := gen_random_uuid();
+  RETURN NEXT is(api.tenant_user_invite_prepare_v1(v_resend, v_resend_args)->>'provider_state', 'ready',
+    'suspended peer cannot reserve an undispatched resend');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok((SELECT provider_state = 'failed' AND dispatched_at IS NULL FROM public.tenant_user_invite_requests
+    WHERE id = v_peer_request), 'retired peer receipt records no delivery attempt');
   UPDATE public.users SET status = 'suspended' WHERE id = v_target;
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_dispatch_v1(%L)', v_resend), '42501',
@@ -770,21 +799,19 @@ BEGIN
   UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 hour'
     WHERE user_id = v_target AND role_id = v_role;
   EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_prepare_v1(%L,%L)', gen_random_uuid(),
-    jsonb_build_object('action','resend','target_user_id',v_target)), '42501', 'tenant_user_invite:role_outside_tenant',
-    'no current role is available on resend');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_prepare_v1(%L,%L)', gen_random_uuid(), v_resend_args),
+    '42501', 'tenant_user_invite:role_outside_tenant', 'no current role is available on resend');
   RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_dispatch_v1(%L)', v_resend), '42501',
     'tenant_user_invite:resend_membership_changed', 'dispatch rechecks the prepared role');
   EXECUTE 'SET LOCAL ROLE postgres';
   INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id) VALUES(v_org, v_target, v_next_role);
   v_stale := v_resend; v_resend := gen_random_uuid();
   EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT is(api.tenant_user_invite_prepare_v1(v_resend, jsonb_build_object('action','resend','target_user_id',v_target))
+  RETURN NEXT is(api.tenant_user_invite_prepare_v1(v_resend, v_resend_args)
     ->>'role_id', v_next_role::text, 'a different eligible role supersedes only the stale undispatched request');
   RETURN NEXT is(api.tenant_user_invite_dispatch_v1(v_stale)->>'should_dispatch', 'false', 'old receipt cannot send');
-  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_prepare_v1(%L,%L)', gen_random_uuid(),
-    jsonb_build_object('action','resend','target_user_id',v_target)), '55000', 'tenant_user_invite:provider_outcome_pending',
-    'a healthy ready request remains reserved');
+  RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_prepare_v1(%L,%L)', gen_random_uuid(), v_resend_args),
+    '55000', 'tenant_user_invite:provider_outcome_pending', 'a healthy ready request remains reserved');
   RETURN NEXT is(api.tenant_user_invite_dispatch_v1(v_resend)->>'should_dispatch', 'true', 'eligible resend dispatches once');
   EXECUTE 'SET LOCAL ROLE postgres';
   UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 hour'

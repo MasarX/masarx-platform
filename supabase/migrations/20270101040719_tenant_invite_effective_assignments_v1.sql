@@ -56,23 +56,14 @@ REVOKE ALL ON FUNCTION public.tenant_user_invite_dispatchable_v1(public.tenant_u
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.tenant_user_invite_assert_role_subset_v1(p_actor public.users, p_organization_id uuid, p_user_type text, p_role_key text, p_role_id uuid, p_template_id uuid, p_scope_type text, p_scope_id uuid, p_target_user_id uuid)
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $function$
 DECLARE
   v_scope_type TEXT := CASE WHEN p_scope_type = 'platform' THEN 'global' ELSE p_scope_type END;
   v_scope_id UUID := CASE WHEN p_scope_type = 'tenant' THEN p_organization_id ELSE p_scope_id END;
-  v_target_org_id UUID := p_organization_id;
-  v_target_client_id UUID;
-  v_policy JSONB;
-  v_own_policy JSONB;
-  v_role_keys TEXT[];
-  v_actor_caps TEXT[];
-  v_pattern TEXT;
-  v_expanded TEXT[];
-  v_cap TEXT;
+  v_target_org_id UUID := p_organization_id; v_target_client_id UUID;
+  v_policy JSONB; v_own_policy JSONB;
+  v_role_keys TEXT[]; v_actor_caps TEXT[];
+  v_pattern TEXT; v_expanded TEXT[]; v_cap TEXT;
 BEGIN
   IF p_actor.access_scope_type IS DISTINCT FROM 'platform' AND (
     p_scope_type = 'platform'
@@ -211,8 +202,8 @@ DECLARE
   v_scope TEXT := p_args->>'access_scope_type';
   v_scope_id UUID := NULLIF(p_args->>'access_scope_id', '')::uuid;
   v_action TEXT := COALESCE(p_args->>'action', 'invite');
-  v_auth_id UUID;
-  v_org UUID;
+  v_auth_id UUID; v_org UUID;
+  v_inviter public.users; v_dispatchable BOOLEAN;
 BEGIN
   IF COALESCE(auth.role(), '') <> 'authenticated' OR auth.uid() IS NULL OR NOT EXISTS (
     SELECT 1 FROM public.users WHERE id = auth.uid() AND status = 'active' AND access_scope_type = 'tenant') THEN
@@ -261,8 +252,31 @@ BEGIN
     -- A rejected dispatch rolls back. Retire stale intent here under the same row lock as dispatch.
     FOR v_row IN SELECT * FROM public.tenant_user_invite_requests WHERE email = v_email AND organization_id = v_org
       AND provider_state IN ('ready', 'unknown') FOR UPDATE LOOP
-      IF v_row.provider_state <> 'ready' OR v_row.dispatched_at IS NOT NULL
-         OR public.tenant_user_invite_dispatchable_v1(v_row) THEN
+      IF v_row.provider_state <> 'ready' OR v_row.dispatched_at IS NOT NULL THEN
+        RAISE EXCEPTION 'tenant_user_invite:provider_outcome_pending' USING ERRCODE = '55000';
+      END IF;
+      v_dispatchable := public.tenant_user_invite_dispatchable_v1(v_row);
+      IF v_dispatchable THEN
+        -- Evaluate the original manager without changing the authenticated caller.
+        SELECT * INTO STRICT v_inviter FROM public.users WHERE id = v_row.actor_user_id FOR SHARE;
+        SELECT v_inviter.status = 'active' AND v_inviter.access_scope_type = 'tenant'
+          AND v_inviter.organization_id = v_org AND e.allowed INTO STRICT v_dispatchable
+          FROM public.resolve_access_control_policy_v1('tenant', v_org, FALSE) p
+          CROSS JOIN LATERAL public.access_eval_capability_v1(p.policy, 'users.manage', 'tenant', v_org,
+            v_inviter.id, v_inviter.user_type) e WHERE p.policy IS NOT NULL;
+        IF v_dispatchable THEN
+          BEGIN
+            PERFORM public.tenant_user_invite_assert_role_subset_v1(v_inviter, v_org, v_row.user_type,
+              (SELECT key FROM public.rbac_roles WHERE id = v_row.role_id), v_row.role_id, NULL,
+              v_row.access_scope_type, v_row.access_scope_id, NULL);
+          EXCEPTION WHEN insufficient_privilege THEN
+            IF SQLERRM NOT IN ('tenant_user_invite:permission_escalation', 'tenant_user_invite:capability_escalation')
+              THEN RAISE; END IF;
+            v_dispatchable := FALSE;
+          END;
+        END IF;
+      END IF;
+      IF v_dispatchable IS NOT FALSE THEN
         RAISE EXCEPTION 'tenant_user_invite:provider_outcome_pending' USING ERRCODE = '55000';
       END IF;
       UPDATE public.tenant_user_invite_requests SET provider_state = 'failed' WHERE id = v_row.id;
@@ -367,15 +381,12 @@ CREATE OR REPLACE FUNCTION public.tenant_user_invite_resend_assert_v1(p_args jso
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $function$
 DECLARE
   v_is_service BOOLEAN := public.request_role_is_service_v1();
-  v_actor_user_id UUID := CASE
-    WHEN public.request_role_is_service_v1() THEN COALESCE(NULLIF(p_args->>'actor_user_id', '')::uuid, auth.uid())
-    ELSE auth.uid()
-  END;
+  v_actor_user_id UUID := CASE WHEN v_is_service THEN COALESCE(NULLIF(p_args->>'actor_user_id', '')::uuid, auth.uid())
+    ELSE auth.uid() END;
   v_target_org_id UUID := NULLIF(p_args->>'organization_id', '')::uuid;
   v_target_user_id UUID := NULLIF(p_args->>'target_user_id', '')::uuid;
   v_email TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'email', '')), ''));
-  v_actor public.users;
-  v_target public.users;
+  v_actor public.users; v_target public.users;
   v_role_key TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'role_key', '')), ''));
 BEGIN
   IF v_actor_user_id IS NULL THEN
@@ -448,12 +459,9 @@ DECLARE
   v_is_service BOOLEAN := public.request_role_is_service_v1();
   v_actor_user_id UUID := COALESCE(NULLIF(p_args->>'actor_user_id', '')::uuid, auth.uid());
   v_actor public.users%ROWTYPE;
-  v_actor_scope_type TEXT;
-  v_actor_scope_id UUID;
-  v_actor_policy JSONB;
+  v_actor_scope_type TEXT; v_actor_scope_id UUID; v_actor_policy JSONB;
   v_client_team BOOLEAN := FALSE;
-  v_role public.rbac_roles%ROWTYPE;
-  v_template public.rbac_role_templates%ROWTYPE;
+  v_role public.rbac_roles%ROWTYPE; v_template public.rbac_role_templates%ROWTYPE;
   v_target_org_id UUID := NULLIF(p_args->>'organization_id', '')::uuid;
   v_email TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'email', '')), ''));
   v_full_name TEXT := NULLIF(btrim(COALESCE(p_args->>'full_name', '')), '');
@@ -465,16 +473,12 @@ DECLARE
   v_invite_email_requested BOOLEAN := COALESCE((p_args->>'send_invite_email_requested')::boolean, false);
   v_invite_redirect_to TEXT := NULLIF(btrim(COALESCE(p_args->>'invite_redirect_to', '')), '');
   v_preflight_only BOOLEAN := COALESCE((p_args->>'preflight_only')::boolean, false);
-  v_existing public.users%ROWTYPE;
-  v_target_user_id UUID;
+  v_existing public.users%ROWTYPE; v_target_user_id UUID;
   v_user_type TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'user_type', '')), ''));
   v_default_user_type TEXT;
-  v_role_id UUID;
-  v_slot RECORD;
+  v_role_id UUID; v_slot RECORD;
   v_resend BOOLEAN := COALESCE(p_args->>'action', 'invite') = 'resend';
-  v_event JSONB;
-  v_idempotent BOOLEAN := FALSE;
-  v_status TEXT;
+  v_event JSONB; v_idempotent BOOLEAN := FALSE; v_status TEXT;
   v_correlation_id UUID := gen_random_uuid();
   v_decision_id UUID := gen_random_uuid();
 BEGIN
@@ -544,31 +548,20 @@ BEGIN
     RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires role_key' USING ERRCODE = '23502';
   END IF;
 
-  SELECT lv.value INTO v_default_user_type
-    FROM public.lookup_definitions ld
+  SELECT lv.value INTO v_default_user_type FROM public.lookup_definitions ld
     JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
-   WHERE ld.category = 'user_type'
-     AND lv.status = 'active'
+   WHERE ld.category = 'user_type' AND lv.status = 'active'
    ORDER BY COALESCE(lv.is_default, FALSE) DESC, COALESCE(lv.sort_order, 0), lv.value
    LIMIT 1;
 
   IF v_user_type IS NULL THEN
-    SELECT lv.value INTO v_user_type
-      FROM public.lookup_definitions ld
+    SELECT lv.value INTO v_user_type FROM public.lookup_definitions ld
       JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
-     WHERE ld.category = 'user_type'
-       AND lv.status = 'active'
-       AND lv.value = v_role_key
-     LIMIT 1;
-
+     WHERE ld.category = 'user_type' AND lv.status = 'active' AND lv.value = v_role_key LIMIT 1;
     v_user_type := COALESCE(v_user_type, v_default_user_type);
   ELSIF NOT EXISTS (
-    SELECT 1
-      FROM public.lookup_definitions ld
-      JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
-     WHERE ld.category = 'user_type'
-       AND lv.status = 'active'
-       AND lv.value = v_user_type
+    SELECT 1 FROM public.lookup_definitions ld JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
+     WHERE ld.category = 'user_type' AND lv.status = 'active' AND lv.value = v_user_type
   ) THEN
     RAISE EXCEPTION 'tenant_user_invite_apply_v1 unsupported user_type %', v_user_type USING ERRCODE = '23514';
   END IF;
