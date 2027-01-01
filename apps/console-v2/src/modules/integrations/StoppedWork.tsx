@@ -21,13 +21,23 @@ import {
   type WorkActionResult,
 } from '@/lib/data-source/background-work';
 import { catalogLabel } from '@/lib/decision-labels';
-import { useI18n, type Translate } from '@/lib/i18n';
+import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { localizedLookupLabel } from '@/lib/lookup-label';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { eventName } from '@/modules/insights/_names';
 import { PagedList } from '@/modules/workflows/_shared/PagedList';
 import { CountTabs } from './CountTabs';
+import { isReadDenied, pageRows } from '@/lib/requests-jobs-queries';
+import {
+  canReplay,
+  deliveryKey,
+  deliveryRef,
+  enqueueClientDeliveryReplay,
+  REPLAY_LIMIT,
+  type DeliveryRef,
+} from '@/lib/data-source/client-delivery';
+import { ClientDeliveryInspector, ReplayProgress } from './ClientDeliveryInspector';
 
 const STATUS_TONE: Record<string, ChipKind> = {
   queued: 'info',
@@ -324,11 +334,93 @@ export function MessagesList({ shipmentId }: { shipmentId?: string }) {
 
 /** Events exchanged with connected systems, and what each side answered. */
 export function EventsList() {
+  const identity = useIdentity();
+  const scope = identity.currentScopeType();
+  const write = identity.hasCapability(CAP.WEBHOOKS_WRITE);
+  if (!identity.hasCapability(CAP.WEBHOOKS_READ)) {
+    return <StateView kind="denied" capability={CAP.WEBHOOKS_READ} />;
+  }
+  const scopeKey = JSON.stringify([
+    identity.user.id,
+    identity.currentTenantId(),
+    scope,
+    identity.currentScopeId(),
+    identity.scope.client?.id,
+    identity.supportSession?.id,
+    write,
+  ]);
+  return (
+    <ScopedEvents
+      key={scopeKey}
+      scopeKey={scopeKey}
+      allowReplay={write && (scope === 'tenant' || (scope === 'client' && !!identity.currentScopeId()))}
+    />
+  );
+}
+
+const K = 'backgroundWork.inspector';
+
+function ScopedEvents({ scopeKey, allowReplay }: { scopeKey: string; allowReplay: boolean }) {
   const { t, locale, fmtNumber } = useI18n();
+  const canInspect = useIdentity().currentScopeType() !== 'sender';
   const [direction, setDirection] = useState<EventDirection>('sent');
   const [view, setView] = useState<View>('all');
-  const [selected, setSelected] = useState<EventRow | null>(null);
+  const [selectedId, setSelected] = useState<string | null>(null);
   const query = useWorkList<EventRow>('events', { direction, view });
+  const current = pageRows(query.data?.pages);
+  const selected = current.find((row) => row.id === selectedId && row.direction === direction);
+  const [items, setItems] = useState<DeliveryRef[]>([]);
+  const [attempt, setAttempt] = useState<{ key: string; jobId?: string; error?: string } | null>(null);
+  const busy = !!attempt && !attempt.error;
+  const writable = allowReplay && !busy && !query.error && !query.isFetching;
+  const checked = new Set(items.map(deliveryKey));
+  const eligible = new Set(current.filter(canReplay).map((row) => deliveryKey(deliveryRef(row))));
+  const stale =
+    !query.isFetching &&
+    items.some(
+      (item) =>
+        item.direction === (direction === 'sent' ? 'outbound' : 'inbound') &&
+        !eligible.has(deliveryKey(item)),
+    );
+  const problem = stale ? K + '.stale' : attempt?.error;
+  const change = (next: DeliveryRef[]) => {
+    setAttempt(null);
+    setItems(next);
+  };
+  const submit = async (batch: DeliveryRef[]) => {
+    if (!writable || stale || !batch.length) return;
+    // An uncertain response must be retried with the same key and exact selection.
+    const key = attempt?.key ?? crypto.randomUUID();
+    setSelected(null);
+    setItems(batch);
+    setAttempt({ key });
+    try {
+      const jobId = await enqueueClientDeliveryReplay(batch, key);
+      setAttempt({ key, jobId });
+    } catch (error) {
+      setAttempt({ key, error: isReadDenied(error) ? 'backgroundWork.actionDenied' : K + '.replayFailed' });
+    }
+  };
+  const pick: DataTableColumn<EventRow> = {
+    key: 'replay',
+    label: t(K + '.select'),
+    phone: 'detail',
+    render: (_, row) => {
+      const item = deliveryRef(row);
+      const key = deliveryKey(item);
+      const picked = checked.has(key);
+      return canReplay(row) || picked ? (
+        <input
+          type="checkbox"
+          checked={picked}
+          aria-label={fill(t(K + '.pick'), { id: row.id })}
+          style={{ minWidth: 'var(--s-6)', minHeight: 'var(--s-6)' }}
+          disabled={!writable || (!picked && items.length >= REPLAY_LIMIT)}
+          onChange={() => change(picked ? items.filter((x) => deliveryKey(x) !== key) : [...items, item])}
+        />
+      ) : null;
+    },
+  };
   const common = useCommonColumns<EventRow>();
   const columns = useMemo<Array<DataTableColumn<EventRow>>>(() => {
     const event = (row: EventRow) =>
@@ -364,18 +456,46 @@ export function EventsList() {
     ];
   }, [t, locale, common, direction]);
 
+  if (isReadDenied(query.error)) {
+    return (
+      <StateView kind="denied" capability={CAP.WEBHOOKS_READ} hint={t('backgroundWork.events.denied')} />
+    );
+  }
   return (
     <>
       <CountTabs
         label={t('backgroundWork.events.direction')}
         value={direction}
-        onChange={setDirection}
+        onChange={(next) => {
+          if (stale && !busy) change([]);
+          setDirection(next);
+        }}
         tabs={[
           { id: 'sent', label: t('backgroundWork.events.sent') },
           { id: 'received', label: t('backgroundWork.events.received') },
         ]}
       />
       <FailedTabs value={view} onChange={setView} />
+      {attempt?.jobId ? (
+        <ReplayProgress scopeKey={scopeKey} items={items} jobId={attempt.jobId} onDone={() => change([])} />
+      ) : items.length ? (
+        <>
+          <div className="view-bar">
+            <span role="status">
+              {fill(t(K + '.selection'), { count: fmtNumber(items.length), limit: fmtNumber(REPLAY_LIMIT) })}
+            </span>
+            <Button
+              label={t(K + (busy ? '.replaying' : '.bulk'))}
+              kind="primary"
+              capability={CAP.WEBHOOKS_WRITE}
+              disabled={!writable || stale}
+              onClick={() => void submit(items)}
+            />
+            <Button label={t(K + '.clear')} kind="ghost" disabled={busy} onClick={() => change([])} />
+          </div>
+          {problem ? <p role="alert">{t(problem)}</p> : null}
+        </>
+      ) : null}
       <PagedList
         query={query}
         capability={CAP.WEBHOOKS_READ}
@@ -389,10 +509,10 @@ export function EventsList() {
       >
         {(rows) => (
           <DataTable<EventRow>
-            columns={columns}
+            columns={allowReplay ? [pick, ...columns] : columns}
             rows={rows}
             viewKey={`background_events_${direction}`}
-            onRowClick={setSelected}
+            onRowClick={(row) => setSelected(row.id)}
             getRowClass={rowClass}
             allowSelection={false}
           />
@@ -403,8 +523,8 @@ export function EventsList() {
           row={selected}
           title={columns[0].render?.(null, selected)}
           columns={columns.slice(1)}
-          details={
-            selected.latency_ms == null
+          details={[
+            ...(selected.latency_ms == null
               ? []
               : [
                   {
@@ -415,10 +535,35 @@ export function EventsList() {
                       fmtNumber(selected.latency_ms / 1000),
                     ),
                   },
+                ]),
+            ...(canInspect
+              ? [
+                  {
+                    key: 'inspector',
+                    label: t('backgroundWork.inspector.title'),
+                    value: (
+                      <ClientDeliveryInspector
+                        row={selected}
+                        scopeKey={scopeKey}
+                        onReplay={
+                          writable && !items.length && canReplay(selected)
+                            ? () => void submit([deliveryRef(selected)])
+                            : undefined
+                        }
+                      />
+                    ),
+                  },
                 ]
-          }
+              : []),
+          ]}
+          hint={catalogLabel(t, 'backgroundWork.refusal', selected.retry_block_reason) ?? undefined}
           action={
-            selected.can_retry
+            canInspect &&
+            selected.direction === 'sent' &&
+            canReplay(selected) &&
+            !items.length &&
+            !query.error &&
+            !query.isFetching
               ? {
                   label: t('backgroundWork.tryAgain'),
                   capability: CAP.WEBHOOKS_WRITE,
