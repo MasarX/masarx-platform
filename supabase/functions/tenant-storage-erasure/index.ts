@@ -56,8 +56,9 @@ function validLease(row: Lease): boolean {
   const { object_name: name, bucket_id: bucket, organization_id: org } = row;
   if (canonicalStorageKey(name, org, { write: true })) return true;
   const [namespace, id] = name.split("/", 2);
-  if (!id || normalizeUuid(id) !== id) return false;
-  if (!(bucket === "labels" && namespace === "bundles" && id === org) &&
+  // Compare UUID identity case-insensitively. Validate the original dashed
+  // segment below and preserve the exact case of the Storage key.
+  if (!(bucket === "labels" && namespace === "bundles" && id?.toLowerCase() === org) &&
     !(bucket === "fieldops-evidence" && namespace === "driver-applications")) return false;
   return !!canonicalStorageKey(name.slice(namespace.length + 1), id, { write: true });
 }

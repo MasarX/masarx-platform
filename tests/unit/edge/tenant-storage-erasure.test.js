@@ -12,8 +12,8 @@ const jwt = role => ["header", Buffer.from(JSON.stringify({ role })).toString("b
 const secret = Buffer.from("synthetic dedicated worker credential").toString("base64url");
 const serviceKey = jwt("service_role");
 const tokenHeader = "x-tenant-storage-erasure-token";
-const requestId = "00000000-0000-4000-8000-000000000011";
-const org = "00000000-0000-4000-8000-000000000012";
+const requestId = "cdef0000-0000-4000-8000-000000000011";
+const org = "abcd0000-0000-4000-8000-000000000012";
 const lease = n => ({
   id: "00000000-0000-4000-8000-00000000002" + n,
   organization_id: org,
@@ -149,13 +149,39 @@ test("empty or dead ledger work causes no removal", async () => {
 
 test.each([
   ["labels", "bundles/" + org + "/label.pdf"],
+  ["labels", "bundles/" + org.toUpperCase() + "/Label.PDF"],
   ["fieldops-evidence", "driver-applications/" + requestId + "/file.jpg"],
+  ["fieldops-evidence", "driver-applications/" + requestId.toUpperCase() + "/File.JPG"],
 ])("preserves the exact ledger-authorized legacy key in %s", async (bucket_id, object_name) => {
   const path = "/storage/v1/object/" + bucket_id;
   const app = load({ [claim]: [{ ...row, bucket_id, object_name }], [path]: [{ name: object_name, bucket_id }] });
   expect(await app.send()).toMatchObject({ status: 200, deleted: 1 });
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, path, record]);
   expect(app.calls[2].body).toEqual({ prefixes: [object_name] });
+});
+
+test("mixed-case legacy UUIDs leave adjacent canonical leases processable and all keys byte-exact", async () => {
+  const rows = [
+    row,
+    { ...lease(2), bucket_id: "labels", object_name: "bundles/" + org.replace("ab", "AB") + "/One/PDF.pdf" },
+    { ...lease(3), bucket_id: "fieldops-evidence", object_name: "driver-applications/" + requestId.toUpperCase() + "/Two.JPG" },
+    lease(4),
+  ];
+  const app = load({
+    [claim]: rows,
+    ...Object.fromEntries(rows.map(({ bucket_id }) => [
+      "/storage/v1/object/" + bucket_id, ({ prefixes: [name] }) => Response.json([{ bucket_id, name }]),
+    ])),
+  });
+  expect(await app.send()).toMatchObject({ status: 200, claimed: 4, deleted: 4, failed: 0, unconfirmed: 0 });
+  expect(app.calls.slice(1).map(({ path, body }) => [path, body])).toEqual(rows.flatMap(item => {
+    const leaseArgs = { p_id: item.id, p_lease_token: item.lease_token };
+    return [
+      [authorize, leaseArgs],
+      ["/storage/v1/object/" + item.bucket_id, { prefixes: [item.object_name] }],
+      [record, { ...leaseArgs, p_success: true, p_error: null }],
+    ];
+  }));
 });
 
 test.each([
@@ -165,6 +191,12 @@ test.each([
     { object_name: requestId + "/file" }, { object_name: "../file" }, { object_name: "test/%2f" },
     { object_name: "global/default.pdf" }, { object_name: "fonts/shared" }, { object_name: org + "/../file" },
     { bucket_id: "labels", object_name: "bundles/" + requestId + "/file" },
+    { bucket_id: "labels", object_name: "bundles/" + requestId.toUpperCase() + "/file" },
+    { bucket_id: "labels", object_name: "bundles/" + org.replaceAll("-", "") + "/file" },
+    { bucket_id: "labels", object_name: "bundles/" + org.toUpperCase() + "/../file" },
+    { bucket_id: "fieldops-evidence", object_name: "driver-applications/" + requestId.replaceAll("-", "") + "/file" },
+    { bucket_id: "fieldops-evidence", object_name: "driver-applications/" + requestId.toUpperCase() + " /file" },
+    { object_name: org.toUpperCase() + "/file" },
     { bucket_id: "fieldops-evidence", object_name: "driver-applications/not-a-request/file" },
     { object_name: "driver-applications/" + requestId + "/file" },
     { object_name: "a//b" }, { object_name: "file?query" }, { bucket_id: "external_url" },
