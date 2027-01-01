@@ -1,6 +1,7 @@
 // Pieces both billing pages use: names in the active language, prices, limits and the invoice.
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ENTITLEMENT_SUMMARY_RPC } from '@masarx/api/entitlements';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import type { DataTableColumn } from '@/components/DataTable';
@@ -55,7 +56,10 @@ export function useBillingAction<A>(run: (args: A) => Promise<unknown>, onDone?:
     onSuccess: async () => {
       pushToast(t('saved'), 'good');
       onDone?.();
-      await client.invalidateQueries({ queryKey: SAAS_BILLING_KEY });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: SAAS_BILLING_KEY }),
+        client.invalidateQueries({ queryKey: [ENTITLEMENT_SUMMARY_RPC] }),
+      ]);
     },
     onError: (error: Error) => pushToast(error.message, 'danger'),
   });

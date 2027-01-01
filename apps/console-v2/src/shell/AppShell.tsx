@@ -17,6 +17,7 @@ import { UserMenuDrawer, preloadUserMenu } from './UserMenuDrawer';
 import { preloadPalette } from '@/components/DeferredPalette';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { AppGuard } from './AppGuard';
+import { EntitlementGate } from './EntitlementGate';
 import { SupportBanner } from './SupportBanner';
 import { LegacyRecordDrawer } from './LegacyRecordDrawer';
 import { isConsoleAuthRoute } from '@/lib/auth';
@@ -547,7 +548,7 @@ export function AppShell({
         {/* Busy while a read with no data yet is in flight, so assistive tech waits for the loaded screen. */}
         <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite" aria-busy={firstLoads > 0}>
           <SupportBanner />
-          <div className="main__inner">
+          <EntitlementGate pathname={pathname}>
             {api.isScreenHidden(pathname) ? (
               <StateView
                 kind="empty"
@@ -578,7 +579,7 @@ export function AppShell({
                 }}
               />
             ) : null}
-          </div>
+          </EntitlementGate>
         </main>
 
         <Statusbar

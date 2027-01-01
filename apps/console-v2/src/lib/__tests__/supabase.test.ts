@@ -30,6 +30,7 @@ vi.mock('@supabase/supabase-js', () => {
 });
 
 import { createClient } from '@supabase/supabase-js';
+import { bindConsoleAccess, clearConsoleAccess } from '../entitlement-policy';
 import {
   __resetSupabaseClientForTests,
   getSupabaseClient,
@@ -42,6 +43,7 @@ describe('lib/supabase — getSupabaseClient swap-seam', () => {
   });
 
   afterEach(() => {
+    clearConsoleAccess();
     vi.unstubAllEnvs();
     __resetSupabaseClientForTests();
   });
@@ -176,7 +178,13 @@ describe('lib/supabase — getSupabaseClient swap-seam', () => {
       expect(network).not.toHaveBeenCalled();
       expect(client.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
 
-      await options.global.fetch(fnUrl, { method: 'POST', headers: { Authorization: 'Bearer signed-in-user-token' } });
+      const signedIn = { method: 'POST', headers: { Authorization: 'Bearer signed-in-user-token' } };
+      expect((await options.global.fetch(fnUrl, signedIn)).status).toBe(403);
+      expect(network).not.toHaveBeenCalled();
+      bindConsoleAccess({
+        organizationId: 'org', platformHome: false, operations: true, billingRead: false, billingWrite: false,
+      });
+      await options.global.fetch(fnUrl, signedIn);
       expect(network).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();

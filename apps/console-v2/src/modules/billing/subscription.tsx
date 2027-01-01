@@ -11,7 +11,7 @@ import { pushToast } from '@/components/toastStore';
 import { useDrawer } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { fill } from '@/lib/i18n';
-import { useCapability } from '@/lib/identity';
+import { useBillingAccess } from '@/lib/useBillingAccess';
 import * as billing from '@/lib/data-source/saas-billing';
 import type {
   BillingInterval,
@@ -46,9 +46,11 @@ function PlanChange({
   onDone: () => void;
 }) {
   const { t, named, price, day, fmtCurrency, fmtNumber } = useBillingText();
+  const { scope, canWrite } = useBillingAccess();
   const quote = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'quote', plan.plan_version_id, interval],
+    queryKey: [...SAAS_BILLING_KEY, 'quote', ...scope, plan.plan_version_id, interval],
     queryFn: () => billing.saas_plan_change_quote_v1(plan.plan_version_id, interval),
+    enabled: canWrite,
     staleTime: 0,
     retry: false,
   });
@@ -56,6 +58,7 @@ function PlanChange({
     (version: number) => billing.saas_change_plan_v1(plan.plan_version_id, interval, version),
     onDone,
   );
+  if (!canWrite) return <StateView kind="denied" />;
   if (quote.isPending) return <StateView kind="loading" />;
   if (quote.isError) return <StateView kind="error" title={t('change.cannot')} hint={quote.error.message} />;
   const q = quote.data;
@@ -112,7 +115,7 @@ function Plans({
   onPick: (plan: PlanVersion, interval: BillingInterval) => void;
 }) {
   const { t, named, price, fmtNumber } = useBillingText();
-  const canWrite = useCapability(CAP.SAAS_BILLING_WRITE);
+  const { canWrite } = useBillingAccess();
   const [interval, setInterval] = useState<BillingInterval>(data.subscription?.billing_interval ?? 'month');
   const running = data.subscription && data.subscription.status !== 'canceled' ? data.subscription : null;
   return (
@@ -183,7 +186,7 @@ function Plans({
 
 function Payment({ data }: { data: BillingOverview }) {
   const { t } = useBillingText();
-  const canWrite = useCapability(CAP.SAAS_BILLING_WRITE);
+  const { canWrite } = useBillingAccess();
   const [profile, setProfile] = useState<BillingProfile>(
     data.profile ?? {
       legal_name: '',
@@ -337,7 +340,7 @@ function Payment({ data }: { data: BillingOverview }) {
 
 function InvoicePanel({ invoice, onDone }: { invoice: SaasInvoice; onDone: () => void }) {
   const { t } = useBillingText();
-  const canWrite = useCapability(CAP.SAAS_BILLING_WRITE);
+  const { canWrite } = useBillingAccess();
   const report = useBillingAction(
     (reference: string) => billing.saas_report_payment_v1(invoice.id, reference),
     onDone,
@@ -363,13 +366,18 @@ function InvoicePanel({ invoice, onDone }: { invoice: SaasInvoice; onDone: () =>
 export function SubscriptionModule() {
   const text = useBillingText();
   const { t, named, price, day, fmtCurrency, fmtDateTime } = text;
-  const canRead = useCapability(CAP.SAAS_BILLING_READ);
-  const canWrite = useCapability(CAP.SAAS_BILLING_WRITE);
+  const { canRead, canWrite, scope, expectedOrg } = useBillingAccess();
   const drawer = useDrawer();
   const [tab, setTab] = useState<Tab>('overview');
   const query = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'own'],
-    queryFn: billing.saas_billing_overview_v1,
+    queryKey: [...SAAS_BILLING_KEY, 'own', ...scope],
+    queryFn: async () => {
+      const overview = await billing.saas_billing_overview_v1();
+      if (expectedOrg !== null && overview.organization_id !== expectedOrg)
+        throw new Error('billing_scope_mismatch');
+      return overview;
+    },
+    retry: false,
     enabled: canRead,
   });
   const keep = useBillingAction(() => billing.saas_set_cancellation_v1(false));
@@ -386,7 +394,7 @@ export function SubscriptionModule() {
       </div>
     );
   }
-  const data = query.data;
+  const data = query.isError ? undefined : query.data;
   if (!data) {
     return (
       <div className="page">
