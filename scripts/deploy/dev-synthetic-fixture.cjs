@@ -506,6 +506,6 @@ async function withDevFixture(env, options, use) {
 }
 
 module.exports = {
-  FixtureError, devConsoleFixture, devLabelFixture, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture,
-  request, sweepDevFixtures, verifyFixtureSession, withDevFixture,
+  FixtureError, cleanDatabase, devConsoleFixture, devLabelFixture, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture,
+  request, sweepDevFixtures, transaction, verifyFixtureSession, withDevFixture,
 };

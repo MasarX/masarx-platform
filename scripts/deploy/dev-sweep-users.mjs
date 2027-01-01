@@ -17,13 +17,14 @@ const recipientPins = [
 ];
 const roles = JSON.parse(readFileSync(new URL('sweep-roles.json', config), 'utf8'));
 const sweepMarker = 'dev_design_sweep';
+export const recipientName = 'Design sweep recipient';
 const ownerMarker = 'dev_owner_sandbox';
 const ownerRoles = {
   operator: { key: 'ops_admin', scope: 'tenant', fullName: 'Example Operator' },
   sender: { key: 'sender_user', ...roles.sender_user, fullName: 'Example Sender' },
 };
 const failure = Symbol('sweep failure');
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function requireSweep(condition, reason) {
   if (!condition) throw { [failure]: reason };
@@ -74,7 +75,7 @@ async function request(url, headers, reason, method = 'GET', body) {
   requireSweep(false, reason);
 }
 
-function ensureFixture(query, { slug, name, organizationKey, senderKey, recipient }, shipmentKey, bindSender) {
+function ensureFixture(query, { slug, name, organizationKey, senderKey, recipient, clientId }, shipmentKey, bindSender) {
   // The regular organization insert trigger bootstraps tenant settings.
   return query(`
     WITH inserted_org AS (
@@ -84,13 +85,13 @@ function ensureFixture(query, { slug, name, organizationKey, senderKey, recipien
       SELECT id FROM inserted_org
       UNION ALL SELECT id FROM public.organizations WHERE slug = $1 AND name = $2 AND id = $3::uuid
     ), inserted_client AS (
-      INSERT INTO public.clients (organization_id, slug, name)
-      SELECT id, $1, $2 FROM org
+      INSERT INTO public.clients (organization_id, slug, name, id)
+      SELECT id, $1, $2, COALESCE($10::uuid, gen_random_uuid()) FROM org
       ON CONFLICT (organization_id, slug) DO NOTHING RETURNING id
     ), client AS (
       SELECT id FROM inserted_client
       UNION ALL SELECT c.id FROM public.clients c JOIN org o ON c.organization_id = o.id
-        WHERE c.slug = $1 AND c.name = $2
+        WHERE c.slug = $1 AND c.name = $2 AND ($10::uuid IS NULL OR c.id = $10::uuid)
     ), inserted_sender AS (
       INSERT INTO public.senders (id, client_id, name)
       SELECT $4::uuid, id, $2 FROM client
@@ -116,7 +117,7 @@ function ensureFixture(query, { slug, name, organizationKey, senderKey, recipien
           AND ($8::uuid IS NULL OR e.recipient_id IS NULL OR e.recipient_id = $8::uuid)
         ))
     ), recipient_fixture AS (
-      SELECT $8::uuid AS id, organization_id, client_id, 'Design sweep recipient' AS name, $9::text AS phone_number
+      SELECT $8::uuid AS id, organization_id, client_id, '${recipientName}' AS name, $9::text AS phone_number
       FROM eligible_shipment WHERE $8::uuid IS NOT NULL
     ), inserted_recipient AS (
       INSERT INTO public.recipients (id, organization_id, client_id, name, phone_number)
@@ -150,7 +151,7 @@ function ensureFixture(query, { slug, name, organizationKey, senderKey, recipien
     SELECT org.id AS organization_id, sender.id AS sender_id, shipment.id AS shipment_id
     FROM org CROSS JOIN sender CROSS JOIN shipment`,
   [slug, name, organizationKey, senderKey, shipmentKey, shipmentKey.toUpperCase(), bindSender,
-    recipient?.key ?? null, recipient?.phone ?? null],
+    recipient?.key ?? null, recipient?.phone ?? null, clientId ?? null],
   'fixture_write');
 }
 
@@ -166,9 +167,9 @@ function ownerFixture(projectRef) {
 }
 
 async function provisionFixture(query, {
-  namespace, name, suffix, organizationKey, senderKey, shipmentKeys, bindSender = false, recipient,
+  namespace, name, suffix, organizationKey, senderKey, shipmentKeys, bindSender = false, recipient, clientId,
 }) {
-  const fixture = { slug: `${namespace}-${suffix}`, name: `${name} ${suffix}`, organizationKey, senderKey, recipient };
+  const fixture = { slug: `${namespace}-${suffix}`, name: `${name} ${suffix}`, organizationKey, senderKey, recipient, clientId };
   let ids;
   for (const shipmentKey of shipmentKeys) {
     const rows = await ensureFixture(query, fixture, shipmentKey, bindSender);
@@ -182,14 +183,18 @@ async function provisionFixture(query, {
   return { organizationId: ids.organization_id, senderId: ids.sender_id };
 }
 
-async function ensurePortalJourneyFixtures(query, organizationId, primarySenderId, accounts) {
-  const expected = Object.entries(accounts).filter(([, account]) => account.scopeId)
+export function portalFixtures(accounts) {
+  return Object.entries(accounts).filter(([, account]) => account.scopeId)
     .map(([key, { scopeId, shipment }]) => ({
       id: scopeId,
       name: 'Design sweep ' + key,
       shipment_id: shipment?.tracking_number,
       tracking_number: shipment?.tracking_number,
     }));
+}
+
+async function ensurePortalJourneyFixtures(query, organizationId, primarySenderId, accounts) {
+  const expected = portalFixtures(accounts);
   const rows = await query(`
     WITH target_client AS (
       SELECT c.id FROM public.clients c JOIN public.senders s ON s.client_id = c.id
@@ -243,7 +248,7 @@ async function ensurePortalJourneyFixtures(query, organizationId, primarySenderI
       row.shipment_id?.replaceAll('-', '').toUpperCase() === fixture.tracking_number)), 'portal_fixture_conflict');
 }
 
-async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId, required, optional }) {
+export async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId, required, optional }) {
   // Not read_only: the resolvers grant EXECUTE only to authenticated and service_role, so the read-only
   // principal gets 42501 (#790). p_log = false keeps the policy resolver free of writes.
   const [policy] = await query(`
@@ -271,7 +276,7 @@ async function checkRolePolicy(query, { id, organizationId, key, scope, scopeId,
   }
 }
 
-async function ensureMembership(query, { id, email, organizationId, key, scope, scopeId, fullName }) {
+export async function ensureMembership(query, { id, email, organizationId, key, scope, scopeId, fullName }) {
   // ui_me_v1 resolves this scoped user_type through access_control_policy.
   const rows = await query(`
     WITH inserted AS (
@@ -374,40 +379,54 @@ async function sweepContext(env, projectUrl) {
   return { authUsers, authHeaders, query, projectRef };
 }
 
-async function seedJourneyFixtures(projectRef, query, protectedAccounts) {
+export function journeyFixture(projectRef) {
   const { suffix, organizationKey, senderKey, shipmentKey } = sweepFixtureKeys(projectRef);
   const recipientKey = createHash('sha256').update(`dev-design-sweep-recipient:${shipmentKey}`).digest('hex').slice(0, 32);
   // NANPA reserves 555-0100 through 555-0199 as fictitious, non-working numbers.
   const lineNumber = 100 + Number.parseInt(recipientKey.slice(0, 8), 16) % 100;
   // Assembled from parts so no phone-shaped literal sits in the source.
   const fictitiousPrefix = ['+1', '202', '555', '0'].join('');
-  const { organizationId, senderId } = await provisionFixture(query, {
+  return {
     namespace: 'design-sweep', name: 'Design sweep', suffix, organizationKey, senderKey, shipmentKeys: [shipmentKey],
     recipient: { key: recipientKey, phone: `${fictitiousPrefix}${lineNumber}` },
-  });
-  if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
-  return { organizationId, senderId, reference: shipmentKey.toUpperCase(), phoneLast3: String(lineNumber) };
+    tracking: { reference: shipmentKey.toUpperCase(), phoneLast3: String(lineNumber) },
+  };
 }
 
-async function provisionJourneyIdentities(context, { organizationId, senderId }, accountKeys, protectedAccounts, createdOwners) {
-  const { query } = context;
-  const { suffix } = sweepFixtureKeys(context.projectRef);
-  const credentials = {};
-  for (const accountKey of accountKeys) {
+export async function seedJourneyFixtures(projectRef, query, protectedAccounts, clientId) {
+  const fixture = journeyFixture(projectRef);
+  const { organizationId, senderId } = await provisionFixture(query, { ...fixture, clientId, bindSender: Boolean(clientId) });
+  if (protectedAccounts) await ensurePortalJourneyFixtures(query, organizationId, senderId, protectedAccounts);
+  return { organizationId, senderId, ...fixture.tracking };
+}
+
+export function journeyIdentities(projectRef, { organizationId, senderId }, keys, protectedAccounts) {
+  const { suffix } = sweepFixtureKeys(projectRef);
+  return keys.map(accountKey => {
     const key = Object.hasOwn(roles, accountKey) ? accountKey : 'sender_user';
     const role = roles[key];
     const account = protectedAccounts?.[accountKey];
-    if (role.provisionTenantRole) {
-      // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
-      const previous = key === 'dispatcher' ? role.required.filter(cap => cap !== 'console_metadata.read') : null;
-      await ensureTenantRole(query, organizationId, key, role.required, previous);
-    }
-    const provisioned = await provisionIdentity(context, {
+    return {
       ...role, key, accountKey, organizationId, scopeId: role.scope === 'sender' ? account?.scopeId ?? senderId : null,
       email: account?.email ?? sweepEmail(accountKey, suffix), password: account?.password,
       fullName: `Design sweep ${key}`, marker: sweepMarker, rotatePassword: true,
-    }, createdOwners);
-    credentials[accountKey] = account ?? provisioned;
+    };
+  });
+}
+
+export async function ensureJourneyRole(query, { organizationId, key, required, provisionTenantRole }) {
+  if (!provisionTenantRole) return;
+  // Upgrade the old sweep dispatcher policy only if the role still matches its prior grants.
+  const previous = key === 'dispatcher' ? required.filter(cap => cap !== 'console_metadata.read') : null;
+  await ensureTenantRole(query, organizationId, key, required, previous);
+}
+
+async function provisionJourneyIdentities(context, fixture, keys, protectedAccounts, createdOwners) {
+  const credentials = {};
+  for (const identity of journeyIdentities(context.projectRef, fixture, keys, protectedAccounts)) {
+    await ensureJourneyRole(context.query, identity);
+    const provisioned = await provisionIdentity(context, identity, createdOwners);
+    credentials[identity.accountKey] = protectedAccounts?.[identity.accountKey] ?? provisioned;
   }
   return credentials;
 }
@@ -424,6 +443,20 @@ export async function provisionStagingJourneys(env) {
   const fixture = await seedJourneyFixtures(projectRef, context.query, accounts);
   await provisionJourneyIdentities(context, fixture, accountKeys, accounts, []);
   return { accounts, reference: fixture.reference, phoneLast3: fixture.phoneLast3 };
+}
+
+export function validateSweepRoles() {
+  const roleKeys = Object.keys(roles);
+  requireSweep(roleKeys.length > 0 && Object.entries(roles).every(([key, role]) =>
+    /^[a-z_]+$/.test(key) && !/admin|owner|service|platform/.test(key) &&
+    ['tenant', 'sender'].includes(role.scope) &&
+    (!role.provisionTenantRole || role.scope === 'tenant') &&
+    // shipments.create only adds shipments in the sweep sender's own scope; it cannot change one.
+    // customer_shipment_changes.request only opens a review case; it writes no shipment (#2133).
+    // support.write and pickups.request only open a case or a pickup for the sweep sender itself.
+    [...role.required, ...role.optional].every(cap =>
+      /^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request|support\.write|pickups\.request)$/.test(cap))), 'role_configuration');
+  return roleKeys;
 }
 
 export async function provisionSweep(env, recipientDirectory = fileURLToPath(config)) {
@@ -444,16 +477,7 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     requireSweep(certificate.fingerprint256 === env[pin], 'recipient_fingerprint');
     return path;
   });
-  const roleKeys = Object.keys(roles);
-  requireSweep(roleKeys.length > 0 && Object.entries(roles).every(([key, role]) =>
-    /^[a-z_]+$/.test(key) && !/admin|owner|service|platform/.test(key) &&
-    ['tenant', 'sender'].includes(role.scope) &&
-    (!role.provisionTenantRole || role.scope === 'tenant') &&
-    // shipments.create only adds shipments in the sweep sender's own scope; it cannot change one.
-    // customer_shipment_changes.request only opens a review case; it writes no shipment (#2133).
-    // support.write and pickups.request only open a case or a pickup for the sweep sender itself.
-    [...role.required, ...role.optional].every(cap =>
-      /^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request|support\.write|pickups\.request)$/.test(cap))), 'role_configuration');
+  const roleKeys = validateSweepRoles();
 
   const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
     ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)

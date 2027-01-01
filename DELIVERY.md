@@ -12,6 +12,27 @@
 - Synthetic DEV sweep roles live in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and are provisioned by `operation=dev-sweep-users` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
 - `operation=dev-sweep-capture` in the same workflow captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
 
+#### Enrolled synthetic DEV slots
+
+Run the [slot seed](scripts/deploy/dev-slot-journeys.mjs) inside the private operator process after a completed migration. Use the reviewed checkout with locked development dependencies. The operator must attest a synthetic DEV target from its own trusted inventory, including the canonical enrollment UUID, decimal database system identifier as a string, and full release commit. Never derive the expected values from the connection being checked.
+
+Supply a fresh, dedicated, connected `pg.Client` from this checkout using the existing private migration connection. Keep it bound to one authenticated server session, with a finite connection timeout and no query or parameter logging. The operator supplies `passwords` as a JSON string from its private secret store. Generate a separate random password once for each [journey account](scripts/deploy/dev-journey-accounts.cjs) and retain the same set across retries. Keep all inputs and results in memory, out of command arguments, logs, workflow outputs and artifacts.
+
+```js
+import { seedDevSlotJourneys } from './scripts/deploy/dev-slot-journeys.mjs';
+
+async function seedJourneys(db, enrollment, passwords) {
+  try {
+    const { environment, synthetic, slotId, systemIdentifier, release } = enrollment;
+    return await seedDevSlotJourneys(db, { environment, synthetic, slotId, systemIdentifier, release }, passwords);
+  } finally {
+    await db.end();
+  }
+}
+```
+
+Use the returned `organizationId`, `clientId`, `senderId`, tracking `reference` and `phoneLast3` only in private checks. For Console and Portal sign-in, call `journeyAccounts(slotId, passwords)` in the same process. The slot seed creates only the sweep tenant, its client, senders, tracking fixtures and scoped logins. Auth and application writes commit together. It never resets existing passwords or removes data. On a refusal, inspect the named stage and reconcile any drift before retrying. After a lost commit response, reconnect and repeat with the same inputs. FieldOps and owner accounts remain separate.
+
 ## Checks
 
 CI/CD has exactly three workflow files, one role each. `scripts/ci-hosted/selfcheck.cjs` refuses a fourth.

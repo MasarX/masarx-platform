@@ -1059,6 +1059,7 @@ barcode-detector | 3.2.1 | MIT
 bare-events | 2.10.3 | Apache-2.0
 base64-js | 1.5.1 | MIT
 baseline-browser-mapping | 2.11.38 | Apache-2.0
+bcryptjs | 3.0.3 | BSD-3-Clause
 better-opn | 3.0.2 | MIT
 bidi-js | 1.1.0 | MIT
 big-integer | 1.6.52 | Unlicense
