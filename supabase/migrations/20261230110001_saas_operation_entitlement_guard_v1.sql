@@ -340,6 +340,7 @@ DECLARE
   v_operation TEXT := TG_ARGV[0];
   v_time TIMESTAMPTZ;
   v_actor UUID;
+  v_key TEXT;
 BEGIN
   IF v_operation = 'routes.optimized' THEN
     IF NEW.status IS DISTINCT FROM 'solved' OR (TG_OP = 'UPDATE' AND OLD.status = 'solved') THEN
@@ -360,10 +361,16 @@ BEGIN
   IF TG_WHEN = 'BEFORE' THEN
     PERFORM public.assert_saas_operation_entitlement_v1(NEW.organization_id, v_operation, 1, v_time);
   ELSE
+    v_key := format('billing:%s:%s', v_operation, NEW.id);
+    IF v_operation IN ('scan_events.ingested', 'location_pings.ingested') THEN
+      -- Dedupe already scopes by organization. Complete the source PK with
+      -- the UTC microseconds of capture, independent of session time zone.
+      v_key := v_key || ':' || encode(pg_catalog.timestamptz_send(NEW.captured_at), 'hex');
+    END IF;
     PERFORM public.record_usage_event_v1(jsonb_build_object(
       'organization_id', NEW.organization_id, 'metric_key', v_operation, 'quantity', 1, 'unit', 'count',
       'subject_type', TG_TABLE_NAME, 'subject_id', NEW.id, 'actor_user_id', v_actor,
-      'idempotency_key', format('billing:%s:%s', v_operation, NEW.id), 'occurred_at', v_time,
+      'idempotency_key', v_key, 'occurred_at', v_time,
       'metadata', jsonb_build_object('source_table', TG_TABLE_NAME, 'source_trigger', TG_NAME)
     ));
   END IF;
@@ -371,16 +378,18 @@ BEGIN
 END;
 $function$;
 
+-- Check standing up front. The ledger checks quota atomically after dedupe
+-- so replaying a captured row at the limit does not require another slot.
 CREATE TRIGGER saas_guard_scan_events_ingested_v1
   BEFORE INSERT ON public.scan_events FOR EACH ROW
-  EXECUTE FUNCTION public.saas_meter_operation_row_v1('scan_events.ingested');
+  EXECUTE FUNCTION public.saas_guard_operation_row_v1('scan_events.ingested');
 CREATE TRIGGER saas_meter_scan_events_ingested_v1
   AFTER INSERT ON public.scan_events FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('scan_events.ingested');
 
 CREATE TRIGGER saas_guard_location_pings_ingested_v1
   BEFORE INSERT ON public.location_pings FOR EACH ROW
-  EXECUTE FUNCTION public.saas_meter_operation_row_v1('location_pings.ingested');
+  EXECUTE FUNCTION public.saas_guard_operation_row_v1('location_pings.ingested');
 CREATE TRIGGER saas_meter_location_pings_ingested_v1
   AFTER INSERT ON public.location_pings FOR EACH ROW
   EXECUTE FUNCTION public.saas_meter_operation_row_v1('location_pings.ingested');

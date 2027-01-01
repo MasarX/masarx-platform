@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL TIME ZONE 'UTC';
-SELECT plan(62);
+SELECT plan(73);
 
 DO $fixture$
 DECLARE
@@ -353,6 +353,74 @@ SELECT org, 'billing-test', 'proof-a' FROM route_periods WHERE TRUE ON CONFLICT 
 SELECT is((SELECT count(*) FROM public.usage_events CROSS JOIN route_periods
   WHERE organization_id = org AND metric_key = 'pod.artifacts.stored'), 1::bigint,
   'a skipped artifact insert has no second ledger event');
+SELECT is((SELECT idempotency_key FROM public.usage_events CROSS JOIN route_periods
+  WHERE organization_id = org AND metric_key = 'pod.artifacts.stored'),
+  (SELECT 'billing:pod.artifacts.stored:' || id FROM public.artifacts CROSS JOIN route_periods
+   WHERE organization_id = org AND storage_key = 'proof-a'), 'UUID-only billing keys stay unchanged');
+
+-- Reuse one id across both sources and tenants. Keep capture and billing
+-- on different UTC days within the current month's source partitions.
+CREATE TEMP TABLE captures AS
+SELECT '00000000-0000-4000-8000-00000000b150'::uuid AS id, org, n,
+       date_trunc('month', now()) + interval '2 days' + n * interval '1 microsecond' AS captured,
+       date_trunc('month', now()) + interval '3 days' AS billed
+FROM (VALUES ('00000000-0000-4000-8000-00000000b101'::uuid, 0),
+             ('00000000-0000-4000-8000-00000000b101'::uuid, 1),
+             ('00000000-0000-4000-8000-00000000b102'::uuid, 0)) AS fixture(org, n);
+SELECT * FROM public.upsert_settings_value_v1(
+  'saas_entitlements_policy', 'tenant', '00000000-0000-4000-8000-00000000b101',
+  '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[
+    {"metric_key":"scan_events.ingested","period":"day","max":2},
+    {"metric_key":"location_pings.ingested","period":"day","max":2}]}',
+  'pgtap:saas-operation-entitlement-guard', 1, 'capture identity at the daily limit');
+INSERT INTO public.scan_events(id, organization_id, scan_type, barcode, captured_at, created_at)
+SELECT id, org, 'pickup', 'BILL-SCAN', captured, billed FROM captures;
+INSERT INTO public.location_pings(id, organization_id, coordinates, captured_at, created_at)
+SELECT id, org, 'SRID=4326;POINT(1 1)'::geography, captured, billed FROM captures;
+
+-- Reinsert the first synthetic row so the AFTER trigger actually runs on
+-- replay. A skipped ON CONFLICT candidate alone would never test its key.
+DELETE FROM public.scan_events s USING captures c
+WHERE c.n = 0 AND (s.id, s.organization_id, s.captured_at) = (c.id, c.org, c.captured);
+DELETE FROM public.location_pings p USING captures c
+WHERE c.n = 0 AND (p.id, p.organization_id, p.captured_at) = (c.id, c.org, c.captured);
+SET LOCAL TIME ZONE 'Asia/Riyadh';
+SELECT lives_ok($$INSERT INTO public.scan_events(id, organization_id, scan_type, barcode, captured_at, created_at)
+  SELECT id, org, 'pickup', 'BILL-SCAN', captured, billed + interval '1 second' FROM captures WHERE n = 0$$,
+  'the same scan instant replays across time zones at the exact limit');
+SELECT lives_ok($$INSERT INTO public.location_pings(id, organization_id, coordinates, captured_at, created_at)
+  SELECT id, org, 'SRID=4326;POINT(1 1)'::geography, captured, billed + interval '1 second' FROM captures WHERE n = 0$$,
+  'the same ping instant replays across time zones at the exact limit');
+SET LOCAL TIME ZONE 'UTC';
+SELECT throws_ok($$INSERT INTO public.scan_events(id, organization_id, scan_type, barcode, captured_at, created_at)
+  SELECT id, org, 'pickup', 'BILL-SCAN', captured + interval '1 microsecond', billed FROM captures WHERE n = 1$$,
+  'P0001', 'billing_entitlement_denied', 'a third distinct scan exceeds the daily limit');
+SELECT throws_ok($$INSERT INTO public.location_pings(id, organization_id, coordinates, captured_at, created_at)
+  SELECT id, org, 'SRID=4326;POINT(1 1)'::geography, captured + interval '1 microsecond', billed FROM captures WHERE n = 1$$,
+  'P0001', 'billing_entitlement_denied', 'a third distinct ping exceeds the daily limit');
+SELECT results_eq(
+  $$SELECT organization_id, metric_key, count(*), count(DISTINCT idempotency_key), sum(quantity), min(occurred_at), max(occurred_at)
+    FROM public.usage_events WHERE subject_id = (SELECT id FROM captures LIMIT 1)
+    GROUP BY 1, 2 ORDER BY 1, 2$$,
+  $$SELECT org, metric, count(*), count(*), count(*)::numeric, min(billed), max(billed)
+    FROM captures CROSS JOIN (VALUES ('scan_events.ingested'), ('location_pings.ingested')) AS m(metric)
+    GROUP BY 1, 2 ORDER BY 1, 2$$,
+  'each tenant has one charge per capture microsecond and source, billed at original creation time');
+SELECT is((SELECT jsonb_object_agg(metric_key, quantity) FROM public.saas_usage_counters
+  WHERE organization_id = '00000000-0000-4000-8000-00000000b101' AND period = 'day'
+    AND period_start = (SELECT billed::date FROM captures LIMIT 1)
+    AND metric_key IN ('scan_events.ingested', 'location_pings.ingested')),
+  '{"scan_events.ingested":2,"location_pings.ingested":2}'::jsonb,
+  'both daily counters stay at two after replays and denials');
+SELECT is((SELECT count(*) FROM public.usage_event_dedupe d JOIN (SELECT DISTINCT id, org FROM captures) c
+  ON d.organization_id = c.org AND d.idempotency_key LIKE 'billing:%:' || c.id || ':%'),
+  6::bigint, 'denials leave no dedupe claims and the second tenant owns its two keys');
+SELECT results_eq(
+  $$SELECT organization_id, captured_at FROM public.scan_events WHERE id = (SELECT id FROM captures LIMIT 1)
+    UNION ALL SELECT organization_id, captured_at FROM public.location_pings WHERE id = (SELECT id FROM captures LIMIT 1)
+    ORDER BY 1, 2$$,
+  $$SELECT org, captured FROM captures CROSS JOIN generate_series(1, 2) ORDER BY 1, 2$$,
+  'only the accepted captures remain in both sources');
 
 -- Caller scope cannot be selected through the API, even by a second tenant
 -- while the first is suspended.
@@ -361,6 +429,12 @@ VALUES ('00000000-0000-4000-8000-00000000b140', '00000000-0000-4000-8000-0000000
         'billing-guard-b@example.test', 'Billing Guard B', 'ops_admin', 'active', 'tenant');
 UPDATE public.saas_subscriptions SET status = 'suspended'
 WHERE organization_id = '00000000-0000-4000-8000-00000000b101';
+SELECT throws_ok($$INSERT INTO public.scan_events(id, organization_id, scan_type, barcode, captured_at, created_at)
+  SELECT id, org, 'pickup', 'BILL-SCAN', captured, billed FROM captures WHERE n = 1 ON CONFLICT DO NOTHING$$,
+  'P0001', 'billing_entitlement_denied', 'suspended scan ingestion fails before conflict handling');
+SELECT throws_ok($$INSERT INTO public.location_pings(id, organization_id, coordinates, captured_at, created_at)
+  SELECT id, org, 'SRID=4326;POINT(1 1)'::geography, captured, billed FROM captures WHERE n = 1 ON CONFLICT DO NOTHING$$,
+  'P0001', 'billing_entitlement_denied', 'suspended ping ingestion fails before conflict handling');
 SELECT set_config('request.jwt.claim.sub', '', true);
 SELECT set_config('request.jwt.claims', '{}', true);
 SET LOCAL ROLE authenticated;
