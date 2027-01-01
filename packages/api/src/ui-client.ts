@@ -364,6 +364,8 @@ export function createUiClientFromSupabase(
         }),
     },
     me: () => rpc<UiMe>("ui_me_v1"),
+    tenantSupportAlert: () => rpc<{ active: boolean; session_id?: string; staff_name?: string; reason?: string; expires_at?: string }>("ui_tenant_support_alert_v1"),
+    revokeTenantSupport: (organizationId: string) => mutationRpc<{ ok: boolean; sessions_ended: number }>("support_access_revoke_v1", { p_organization_id: organizationId }),
     onboardingReadiness: (scopeType?: string | null, scopeId?: string | null) =>
       rpc<UiOnboardingReadiness>("ui_get_onboarding_readiness_v1", {
         p_scope_type: normalizeUiScopeType(scopeType),
