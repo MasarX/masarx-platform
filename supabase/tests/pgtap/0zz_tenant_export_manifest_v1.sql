@@ -32,10 +32,13 @@ SELECT ok(NOT has_table_privilege(role_name, 'public.tenant_export_registry_v1',
   AND NOT has_function_privilege(role_name, 'public.tenant_export_manifest_v1(uuid)', 'EXECUTE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_slice_v1(uuid,text,text,integer,boolean)', 'EXECUTE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_result_v1(uuid,text,text,integer,boolean)', 'EXECUTE')
-  AND NOT has_sequence_privilege(role_name, 'public.tenant_export_page_seq', 'USAGE,SELECT,UPDATE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_checksum_v1()', 'EXECUTE'),
   role_name || ' has no direct registry or helper access')
 FROM unnest(ARRAY['anon','authenticated','service_role']) role_name;
+SELECT ok(NOT has_table_privilege(r, 'public.tenant_export_counters', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+  r || ' cannot read or advance tenant counters') FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor']) r;
+SELECT ok(relrowsecurity AND NOT EXISTS (SELECT FROM public.tenant_export_registry_v1 WHERE source_table = relname),
+  'counter state is RLS protected and excluded from exports') FROM pg_class WHERE oid = 'public.tenant_export_counters'::regclass;
 SELECT is_empty($$
   SELECT c.relname FROM pg_class c
   JOIN pg_attribute i ON i.attrelid = c.oid AND i.attname = 'id' AND i.atttypid = 'uuid'::regtype

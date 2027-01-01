@@ -1,6 +1,4 @@
 -- Tenant portability export manifest v1.
--- Expand-only replacement for the legacy 12-dataset switch. The registry is internal,
--- while the authenticated API exposes only the current caller's manifest and rows.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -15,11 +13,16 @@ BEGIN
   IF to_regprocedure('public.ui_tenant_account_core_v1()') IS NULL THEN
     RAISE EXCEPTION 'tenant_export_requires_audit_support_attribution_v1';
   END IF;
-END;
-$check$;
+END; $check$;
 
-CREATE SEQUENCE public.tenant_export_page_seq AS bigint;
-REVOKE ALL ON SEQUENCE public.tenant_export_page_seq FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+-- Ledger evidence is tenant-visible. A global sequence would disclose other tenants' activity.
+CREATE TABLE public.tenant_export_counters (
+  organization_id uuid PRIMARY KEY REFERENCES public.organizations(id) ON DELETE CASCADE,
+  page_number bigint NOT NULL CHECK (page_number > 0)
+);
+ALTER TABLE public.tenant_export_counters ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_export_counters_internal ON public.tenant_export_counters
+  AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
 
 CREATE TABLE public.tenant_export_registry_v1 (
   dataset_key text PRIMARY KEY,
@@ -44,8 +47,8 @@ CREATE TABLE public.tenant_export_registry_v1 (
     OR scope_mode IN ('scope', 'workflow', 'outbound', 'request_org', 'storage_path')
   )
 );
-REVOKE ALL ON TABLE public.tenant_export_registry_v1 FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tenant_export_registry_v1 TO postgres;
+REVOKE ALL ON public.tenant_export_registry_v1, public.tenant_export_counters FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.tenant_export_registry_v1, public.tenant_export_counters TO postgres;
 ALTER TABLE public.tenant_export_registry_v1 ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_export_registry_v1_internal ON public.tenant_export_registry_v1
   AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
@@ -96,14 +99,11 @@ VALUES
 ON CONFLICT (dataset_key) DO UPDATE
 SET source_table = EXCLUDED.source_table, id_column = EXCLUDED.id_column,
     scope_mode = EXCLUDED.scope_mode, relation_table = EXCLUDED.relation_table,
-    relation_fk_column = EXCLUDED.relation_fk_column,
-    sort_order = EXCLUDED.sort_order;
+    relation_fk_column = EXCLUDED.relation_fk_column, sort_order = EXCLUDED.sort_order;
 
-UPDATE public.tenant_export_registry_v1
-SET transform = 'coordinates'
+UPDATE public.tenant_export_registry_v1 SET transform = 'coordinates'
 WHERE dataset_key IN ('addresses', 'scan_events') AND source_table IN ('addresses', 'scan_events');
-UPDATE public.tenant_export_registry_v1
-SET transform = 'storage', redacted_columns = ARRAY['owner', 'owner_id']::text[]
+UPDATE public.tenant_export_registry_v1 SET transform = 'storage', redacted_columns = ARRAY['owner', 'owner_id']::text[]
 WHERE dataset_key = 'storage_objects';
 
 -- The UUID alone need not be unique on partitioned tables. Preserve index order for the remaining key.
@@ -113,16 +113,13 @@ UPDATE public.tenant_export_registry_v1 r SET key_columns = ARRAY[r.id_column] |
   WHERE i.indrelid = format('%I.%I', r.source_schema, r.source_table)::regclass AND i.indisprimary
     AND k.pos <= i.indnkeyatts AND a.attname <> r.id_column ORDER BY k.pos);
 
--- Config and audit rows may carry secrets in JSONB. Redact whole credential-bearing columns
--- by name, while retaining integration, webhook, workflow and audit metadata.
-UPDATE public.tenant_export_registry_v1 r
-SET redacted_columns = (
+-- Omit credential columns entirely, then redact nested values in the page reader.
+UPDATE public.tenant_export_registry_v1 r SET redacted_columns = (
   SELECT COALESCE(array_agg(c.column_name ORDER BY c.ordinal_position), '{}'::text[])
   FROM information_schema.columns c
   WHERE c.table_schema = r.source_schema AND c.table_name = r.source_table
     AND c.column_name ~* '(secret|token|password|credential|private_key|access_key|api_key|hmac|authorization|code_hash|signed_url|signed_link)'
-)
-WHERE r.source_schema = 'public';
+) WHERE r.source_schema = 'public';
 
 -- Arbitrary HTTP headers and signed query parameters have no reliable credential key name.
 UPDATE public.tenant_export_registry_v1
@@ -130,8 +127,7 @@ SET redacted_columns = redacted_columns || ARRAY['headers', 'response_headers', 
 WHERE dataset_key = 'outbound_calls';
 
 CREATE INDEX tenant_export_registry_v1_order_idx
-  ON public.tenant_export_registry_v1 (manifest_version, sort_order, dataset_key)
-  WHERE enabled;
+  ON public.tenant_export_registry_v1 (manifest_version, sort_order, dataset_key) WHERE enabled;
 
 CREATE FUNCTION public.tenant_export_redact_jsonb_v1(p_value jsonb)
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path TO pg_catalog, public, pg_temp
@@ -289,14 +285,10 @@ DECLARE
   v_order text;
   v_rank text;
 BEGIN
-  IF p_organization_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_export_organization_required' USING ERRCODE = '22023';
-  END IF;
+  IF p_organization_id IS NULL THEN RAISE EXCEPTION 'tenant_export_organization_required' USING ERRCODE = '22023'; END IF;
   SELECT * INTO v_entry FROM public.tenant_export_registry_v1
    WHERE dataset_key = p_dataset AND enabled AND manifest_version = 1;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'export_dataset_unknown' USING ERRCODE = '22023';
-  END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'export_dataset_unknown' USING ERRCODE = '22023'; END IF;
   IF v_entry.transform = 'coordinates' THEN
     v_expr := '(public.tenant_export_redact_jsonb_v1(to_jsonb(t) - ''coordinates'' - $4::text[])) || jsonb_build_object(''latitude'', ST_Y(t.coordinates::geometry), ''longitude'', ST_X(t.coordinates::geometry))';
   ELSE
@@ -413,44 +405,41 @@ DECLARE
   v_last text;
   v_manifest_checksum text := public.tenant_export_checksum_v1();
   v_checksum text;
+  v_sequence bigint;
 BEGIN
   SELECT COALESCE(jsonb_agg(r.row_data ORDER BY r.ordinality), '[]'::jsonb), count(*)::integer,
          (array_agg(r.row_cursor ORDER BY r.ordinality DESC))[1]
     INTO v_rows, v_count, v_last
   FROM public.tenant_export_slice_v1(v_org, p_dataset, p_after, v_limit, p_legacy) WITH ORDINALITY r;
   v_checksum := encode(digest(v_rows::text, 'sha256'), 'hex');
+  IF p_dataset IN ('audit_events', 'decision_log') AND (p_after IS NULL OR v_count > 0) THEN
+    INSERT INTO public.tenant_export_counters AS c (organization_id, page_number) VALUES (v_org, 1)
+    ON CONFLICT (organization_id) DO UPDATE SET page_number = c.page_number + 1
+    RETURNING page_number INTO v_sequence;
+  END IF;
   PERFORM public.audit_tenant_export_page_v1(v_org, p_dataset, p_after IS NULL, v_limit, v_count,
     jsonb_build_object('manifest_version', 1, 'manifest_checksum', v_manifest_checksum, 'page_checksum', v_checksum,
-      'export_sequence', CASE WHEN p_dataset IN ('audit_events', 'decision_log') AND (p_after IS NULL OR v_count > 0)
-        THEN nextval('public.tenant_export_page_seq') END));
-  RETURN jsonb_build_object(
-    'rows', v_rows, 'next', CASE WHEN v_count >= v_limit THEN v_last END,
-    'cursor', CASE WHEN v_count >= v_limit THEN v_last END,
-    'manifest_version', 1,
-    'manifest_checksum', v_manifest_checksum, 'checksum', v_checksum);
+      'export_sequence', v_sequence));
+  IF v_count < v_limit THEN v_last := NULL; END IF;
+  RETURN jsonb_build_object('rows', v_rows, 'next', v_last, 'cursor', v_last,
+    'manifest_version', 1, 'manifest_checksum', v_manifest_checksum, 'checksum', v_checksum);
 END;
 $function$;
-
 REVOKE ALL ON FUNCTION public.tenant_export_result_v1(uuid, text, text, integer, boolean) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
-RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
-AS $function$
-  SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset,
-    p_after::text, p_limit, true);
-$function$;
-
-CREATE FUNCTION api.tenant_export_page_v2(p_dataset text, p_after text DEFAULT NULL, p_limit integer DEFAULT 500)
-RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
-AS $function$
-  SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset,
-    p_after, p_limit, false);
-$function$;
-REVOKE ALL ON FUNCTION api.tenant_export_page_v2(text, text, integer) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION api.tenant_export_page_v2(text, text, integer) TO authenticated;
-
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp AS $$
+  SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset, p_after::text, p_limit, true);
+$$;
 REVOKE ALL ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) TO authenticated;
+
+CREATE FUNCTION api.tenant_export_page_v2(p_dataset text, p_after text DEFAULT NULL, p_limit integer DEFAULT 500)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp AS $$
+  SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset, p_after, p_limit, false);
+$$;
+REVOKE ALL ON FUNCTION api.tenant_export_page_v2(text, text, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION api.tenant_export_page_v2(text, text, integer) TO authenticated;
 
 -- #3027 owns the VOLATILE public and API wrappers and the single read audit.
 CREATE OR REPLACE FUNCTION public.ui_tenant_account_core_v1()

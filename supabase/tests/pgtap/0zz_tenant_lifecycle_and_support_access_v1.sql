@@ -62,6 +62,7 @@ DECLARE
   events jsonb;
   summary jsonb;
   seq jsonb;
+  tenant_sequence bigint := 0;
   mapping uuid := gen_random_uuid();
   passes int := 0;
   token text := gen_random_uuid()::text;
@@ -380,15 +381,25 @@ BEGIN
         corr := gen_random_uuid();
         PERFORM set_config('request.correlation_id', corr::text, true);
         SET LOCAL ROLE authenticated;
+        -- Interleave another tenant between the first and second pages of each ledger.
+        IF page = 2 AND dataset IN ('decision_log','audit_events') THEN
+          PERFORM pg_temp.act_as(admin);
+          RETURN NEXT is(api.tenant_export_page_v2(dataset, NULL, 1) #>> '{rows,0,organization_id}', acme::text,
+            dataset || ' intervening disclosure belongs to the other tenant');
+          PERFORM pg_temp.act_as(other_admin);
+        END IF;
         result := CASE version WHEN 1 THEN api.tenant_export_page_v1(dataset, boundary::uuid, 1)
           ELSE api.tenant_export_page_v2(dataset, boundary, 1) END;
         RESET ROLE;
         SELECT COALESCE(jsonb_agg(e.metadata), '[]') INTO events FROM public.audit_events e
           WHERE e.correlation_id = corr AND e.action = 'security.sensitive_exported' AND e.actor_user_id = other_admin
             AND e.organization_id = other AND e.resource_id = dataset AND e.resource_type = 'tenant_dataset';
-        seq := events #> '{0,export_sequence}';
-        RETURN NEXT is(jsonb_typeof(seq), CASE WHEN dataset IN ('decision_log','audit_events') AND page <= cardinality(expected)
-          THEN 'number' END, dataset || ' only log disclosures carry a server sequence');
+        seq := NULL;
+        IF dataset IN ('decision_log','audit_events') AND page <= cardinality(expected) THEN
+          tenant_sequence := tenant_sequence + 1;
+          seq := to_jsonb(tenant_sequence);
+        END IF;
+        RETURN NEXT is(events #> '{0,export_sequence}', seq, dataset || ' numbering ignores other tenants and terminal pages');
         SELECT COALESCE(jsonb_agg(d.decision_inputs), '[]') INTO summary FROM public.decision_log d
           WHERE d.correlation_id = corr AND d.decision_category = 'tenant_export' AND d.organization_id = other;
         RETURN NEXT is(summary, CASE WHEN boundary IS NULL THEN jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
