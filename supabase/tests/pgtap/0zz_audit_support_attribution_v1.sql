@@ -1,7 +1,7 @@
 -- AUD-02: exercise the request hook, approval trigger and actual tenant projections together.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(50);
+SELECT plan(53);
 
 SELECT has_column('public', 'audit_events', 'on_behalf_of_user_id', 'audit events retain the represented tenant identity');
 SELECT has_column('public', 'audit_events', 'support_session_id', 'audit events retain the support visit');
@@ -46,8 +46,16 @@ END;
 $$;
 
 SET LOCAL ROLE authenticated;
-SELECT pg_temp.act_as(staff) FROM support_fx;
 SELECT set_config('request.method', '', true), set_config('request.path', '', true);
+SELECT pg_temp.act_as(other) FROM support_fx;
+SELECT throws_ok($$SELECT api.support_access_request_v1('{"organization_id":"bad"}')$$,
+  '42501', 'platform_staff_required: organizations.write', 'staff check precedes UUID parsing');
+SELECT throws_ok($$SELECT api.support_access_request_v1('{"minutes":"bad"}')$$,
+  '42501', 'platform_staff_required: organizations.write', 'staff check precedes duration parsing');
+SELECT pg_temp.act_as(staff) FROM support_fx;
+SELECT throws_ok($$SELECT api.support_access_request_v1(jsonb_build_object('organization_id', gen_random_uuid(),
+  'reason', 'Case 25', 'ticket_reference', 'T-25', 'resource_scopes', '["tenant.export"]'::jsonb))$$,
+  '42501', 'support_access_scope_denied', 'scope denial precedes tenant lookup');
 SELECT throws_ok($$SELECT api.support_access_start_v1(jsonb_build_object('organization_id', org,
   'reason', 'Case 27', 'minutes', 15)) FROM support_fx$$, '42501', 'support_access_request_not_approved',
   'direct SQL rejects an unapproved start');

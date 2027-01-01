@@ -165,24 +165,42 @@ CREATE TRIGGER audit_support_resource_capture AFTER INSERT OR UPDATE ON public.t
 CREATE TRIGGER audit_lifecycle_resource_capture AFTER INSERT OR UPDATE ON public.organization_lifecycle
   FOR EACH ROW EXECUTE FUNCTION public.audit_support_resource_capture_v1();
 
+-- Keep the JIT scope policy (also bound by OID to storage RLS). These POSTs can only read
+-- or audit a denial during a visit: assert_platform_staff_v1 rejects visitors before any mutation.
+ALTER FUNCTION request_guard.support_session_allows_v1(text, text) RENAME TO support_session_allows_core_v1;
+-- reconcile-function: 20270101033012_jit_support_access_runtime_v1.sql
+CREATE FUNCTION request_guard.support_session_allows_v1(p_method text, p_path text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT request_guard.support_session_allows_core_v1(CASE WHEN p_method = 'POST' AND p_path IN (
+    '/rpc/ui_tenant_account_v1', '/rpc/support_access_request_v1', '/rpc/support_access_approve_v1',
+    '/rpc/support_access_start_v1', '/rpc/support_access_start_approved_v1') THEN 'GET' ELSE p_method END, p_path)
+$$;
+REVOKE ALL ON FUNCTION request_guard.support_session_allows_v1(text, text) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION request_guard.support_session_allows_v1(text, text) TO authenticated;
+
 -- Called outside the failed subtransaction. PostgREST can return a non-2xx
 -- status without aborting the denial event. SQL callers keep their original exception.
 CREATE FUNCTION public.audit_support_denied_v1(
   p_org uuid, p_resource text, p_id uuid, p_reason text, p_code text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
+DECLARE
+  v_path text := current_setting('request.path', true);
+  v_http boolean := current_setting('request.method', true) = 'POST' AND v_path IN (
+    '/rpc/support_access_start_v1', '/rpc/support_access_request_v1', '/rpc/support_access_approve_v1',
+    '/rpc/support_access_start_approved_v1', '/rpc/support_access_end_v1', '/rpc/support_access_revoke_v1', '/rpc/tenant_lifecycle_change_v1');
 BEGIN
+  IF v_http AND p_reason = 'platform_staff_required: organizations.write'
+    AND NOT request_guard.support_session_allows_core_v1('POST', v_path) THEN
+    p_reason := 'support_access_view_only';
+    p_code := 'PT403';
+  END IF;
   RAISE LOG '%', jsonb_build_object('action', p_resource || '.denied', 'outcome', 'denied', 'reason_code', p_reason,
     'actor_user_id', public.signed_in_person_v1(), 'correlation_id', public.current_correlation_id());
-  IF current_setting('request.method', true) IS DISTINCT FROM 'POST'
-    OR COALESCE(current_setting('request.path', true), '') NOT IN ('/rpc/support_access_start_v1',
-      '/rpc/support_access_request_v1', '/rpc/support_access_approve_v1', '/rpc/support_access_start_approved_v1', '/rpc/support_access_end_v1',
-      '/rpc/support_access_revoke_v1', '/rpc/tenant_lifecycle_change_v1') THEN
-    RAISE EXCEPTION USING ERRCODE = p_code, MESSAGE = p_reason;
-  END IF;
+  IF v_http IS NOT TRUE THEN RAISE EXCEPTION USING ERRCODE = p_code, MESSAGE = p_reason; END IF;
   PERFORM public.audit_append_v1(COALESCE(p_org, public.current_user_org_id()), p_resource || '.denied', 'denied', p_resource, p_id::text,
     NULL, NULL, '{}'::jsonb, p_reason, NULL);
-  PERFORM set_config('response.status', CASE p_code WHEN '42501' THEN '403' WHEN 'P0002' THEN '404' ELSE '400' END, true);
+  PERFORM set_config('response.status', CASE WHEN p_code IN ('42501','PT403') THEN '403' WHEN p_code = 'P0002' THEN '404' ELSE '400' END, true);
   RETURN jsonb_build_object('ok', false, 'code', p_code, 'message', p_reason, 'details', NULL, 'hint', NULL);
 END;
 $function$;
@@ -321,18 +339,18 @@ CREATE OR REPLACE FUNCTION public.support_access_request_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
 DECLARE
-  v_verified_org uuid;
-  v_actor uuid;
-  v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
-  v_reason text := public.support_access_text_v1(p_args ->> 'reason');
-  v_ticket text := public.support_access_text_v1(p_args ->> 'ticket_reference');
-  v_case uuid := NULLIF(p_args ->> 'support_case_id', '')::uuid;
-  v_minutes integer := COALESCE((p_args ->> 'minutes')::integer, 60);
-  v_scopes jsonb;
-  v_id uuid;
-  v_member uuid;
+  v_actor uuid; v_org uuid; v_verified_org uuid;
+  v_case uuid; v_id uuid; v_member uuid;
+  v_minutes integer; v_scopes jsonb;
+  v_reason text; v_ticket text;
 BEGIN
   v_actor := public.assert_platform_staff_v1('organizations.write');
+  v_org := NULLIF(p_args ->> 'organization_id', '')::uuid;
+  v_reason := public.support_access_text_v1(p_args ->> 'reason');
+  v_ticket := public.support_access_text_v1(p_args ->> 'ticket_reference');
+  v_case := NULLIF(p_args ->> 'support_case_id', '')::uuid;
+  v_minutes := COALESCE((p_args ->> 'minutes')::integer, 60);
+  v_scopes := public.support_access_requested_scopes_v1(p_args -> 'resource_scopes');
   IF v_org IS NULL OR v_reason IS NULL OR jsonb_typeof(p_args -> 'reason') <> 'string'
      OR (p_args ? 'allow_changes' AND jsonb_typeof(p_args -> 'allow_changes') <> 'boolean') THEN
     RAISE EXCEPTION 'support_access_request_invalid' USING ERRCODE = '22023';
@@ -342,7 +360,6 @@ BEGIN
   END IF;
   PERFORM public.lock_support_tenant_v1(v_org);
   v_verified_org := v_org;
-  v_scopes := public.support_access_requested_scopes_v1(p_args -> 'resource_scopes');
   IF v_case IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.support_cases c WHERE c.id = v_case AND c.organization_id = v_org) THEN
     RAISE EXCEPTION 'support_access_case_not_found' USING ERRCODE = '42501';
   END IF;
@@ -373,6 +390,9 @@ EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value OR no_data_foun
   IF SQLERRM NOT IN ('on_behalf_of_user_not_in_tenant', 'support_access_scope_denied', 'support_access_case_not_found',
     'platform_staff_required: organizations.write', 'tenant_not_available', 'support_access_request_invalid',
     'support_access_ticket_required', 'support_access_length_not_allowed') THEN RAISE; END IF;
+  IF SQLERRM = 'support_access_scope_denied' AND v_verified_org IS NULL THEN
+    SELECT id INTO v_verified_org FROM public.organizations WHERE id = v_org;
+  END IF;
   RETURN public.audit_support_denied_v1(v_verified_org, 'tenant_support_access_requests', NULL, SQLERRM, SQLSTATE);
 END;
 $function$;
@@ -471,16 +491,15 @@ CREATE OR REPLACE FUNCTION public.support_access_start_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
 DECLARE
-  v_actor uuid;
-  v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
-  v_reason text := NULLIF(btrim(p_args ->> 'reason'), '');
-  v_minutes integer := (p_args ->> 'minutes')::integer;
-  v_changes boolean := COALESCE((p_args ->> 'allow_changes')::boolean, FALSE);
-  v_verified_org uuid;
-  v_on_behalf uuid;
+  v_actor uuid; v_org uuid; v_verified_org uuid; v_on_behalf uuid;
+  v_reason text; v_minutes integer; v_changes boolean;
   v_session public.tenant_support_sessions;
 BEGIN
   v_actor := public.assert_platform_staff_v1('organizations.write');
+  v_org := NULLIF(p_args ->> 'organization_id', '')::uuid;
+  v_reason := NULLIF(btrim(p_args ->> 'reason'), '');
+  v_minutes := (p_args ->> 'minutes')::integer;
+  v_changes := COALESCE((p_args ->> 'allow_changes')::boolean, FALSE);
   IF v_reason IS NULL THEN
     RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023';
   END IF;
@@ -587,36 +606,6 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.ui_platform_tenant_detail_v1(uuid) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.ui_platform_tenant_detail_v1(uuid) TO authenticated;
-
--- reconcile-function: 20270101033012_jit_support_access_runtime_v1.sql
-CREATE OR REPLACE FUNCTION request_guard.support_session_allows_v1(p_method text, p_path text)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
-AS $function$
-  WITH visit AS MATERIALIZED (
-    SELECT s.*, public.tenant_support_access_policy_v1('denied_resource_scopes') AS denied
-    FROM public.support_session_for_user_v1(auth.uid()) s WHERE s.id IS NOT NULL
-  )
-  SELECT COALESCE((SELECT CASE
-    WHEN p_path = '/rpc/support_access_end_v1' THEN TRUE
-    WHEN p_path ~* '(export|closure|cross[_-]?tenant|tenant_lifecycle_change)' THEN FALSE
-    WHEN support_access_request_id IS NULL OR jsonb_typeof(denied) IS DISTINCT FROM 'array'
-      OR NOT (requested_resource_scopes ? 'support.read') OR denied ? 'support.read' THEN FALSE
-    WHEN p_method IN ('GET', 'HEAD', 'OPTIONS') THEN TRUE
-    -- This read is VOLATILE solely because it appends its own audit event.
-    WHEN p_method = 'POST' AND p_path = '/rpc/ui_tenant_account_v1' THEN TRUE
-    WHEN allow_changes AND requested_resource_scopes ? 'support.write' AND NOT (denied ? 'support.write') THEN TRUE
-    WHEN p_path NOT LIKE '/rpc/%' THEN FALSE
-    WHEN substr(p_path, 6) = ANY (ARRAY[
-      'ui_me_v1', 'ui_list_resource_v1', 'ui_get_trace_v2', 'ui_get_tabular_import_run_v1',
-      'ui_get_workflow_run_output_status_v1', 'ui_label_renderer_readiness_v1',
-      'ui_list_tenant_invitable_roles_v1', 'ui_list_user_security_actions_v1', 'ui_list_user_sessions_v1',
-      'label_designer_get_field_catalog', 'label_designer_get_sample_payload', 'label_designer_list_drafts',
-      'list_delivery_slots_v1', 'resolve_access_control_policy_v2'
-    ]) THEN TRUE
-    ELSE COALESCE((SELECT bool_and(p.provolatile IN ('s', 'i')) FROM pg_proc p
-      WHERE p.pronamespace = 'api'::regnamespace AND p.proname = substr(p_path, 6)), FALSE)
-  END FROM visit), TRUE)
-$function$;
 
 ALTER FUNCTION public.ui_tenant_account_v1() RENAME TO ui_tenant_account_core_v1;
 REVOKE ALL ON FUNCTION public.ui_tenant_account_core_v1() FROM PUBLIC, anon, authenticated, service_role;

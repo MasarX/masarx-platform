@@ -37,20 +37,24 @@ test('each rejected support POST commits one scoped denial without changing the 
       (SELECT jsonb_agg(s ORDER BY id) FROM public.tenant_support_sessions s WHERE organization_id = $1) visits
   `, [org])).rows;
 
-  async function denied(actor, name, payload, scope, message, status = 403) {
+  async function denied(actor, name, payload, scope, message, status = 403, visit = null) {
     const before = await state();
     const trace = randomUUID();
     const error = await rpc(actor, name, payload, trace, status);
-    expect(error).toEqual({ ok: false, message, code: { 403: '42501', 400: '22023', 404: 'P0002' }[status],
+    expect(error).toEqual({ ok: false, message, code: message === 'support_access_view_only' ? 'PT403' : { 403: '42501', 400: '22023', 404: 'P0002' }[status],
       details: null, hint: null });
     // A separate connection can see only evidence committed by the HTTP transaction.
-    const { rows } = await pool.query(`SELECT actor_user_id, organization_id, reason FROM public.audit_events
+    const { rows } = await pool.query(`SELECT actor_user_id, organization_id, reason, support_session_id FROM public.audit_events
       WHERE correlation_id = $1 AND outcome = 'denied'`, [trace]);
-    expect(rows).toEqual([{ actor_user_id: actor, organization_id: scope, reason: message }]);
+    expect(rows).toEqual([{ actor_user_id: actor, organization_id: scope, reason: message, support_session_id: visit }]);
     expect(await state()).toEqual(before);
   }
 
   const missing = { ...args, organization_id: randomUUID() };
+  await denied(staff, 'support_access_request', { p_args: { ...missing, resource_scopes: ['tenant.export'] } }, home, 'support_access_scope_denied');
+  for (const malformed of [{ organization_id: 'bad' }, { minutes: 'bad' }]) {
+    await denied(admin, 'support_access_request', { p_args: malformed }, org, 'platform_staff_required: organizations.write');
+  }
   await denied(staff, 'support_access_start', { p_args: missing }, home, 'tenant_not_available', 404);
   await denied(staff, 'tenant_lifecycle_change', { p_args: missing }, home, 'tenant_not_found', 404);
   await denied(staff, 'support_access_start', { p_args: { ...args, reason: '' } }, home, 'reason_required', 400);
@@ -66,8 +70,11 @@ test('each rejected support POST commits one scoped denial without changing the 
   await denied(staff, 'support_access_approve', approval, org, 'support_access_request_not_pending');
   expect(await rpc(reviewer, 'support_access_approve', approval)).toMatchObject({ status: 'approved' });
   await denied(reviewer, 'support_access_start_approved', key, home, 'support_access_request_not_approved');
+  await denied(staff, 'support_access_start', { p_args: { ...grant, on_behalf_of_user_id: admin } },
+    org, 'support_identity_mismatch');
   const { session } = await rpc(staff, 'support_access_start_approved', key);
   expect(session).toMatchObject({ allow_changes: true, on_behalf_of_user_id: member });
+  expect(session.requested_resource_scopes).toEqual(grant.resource_scopes);
   await denied(admin, 'support_access_revoke', { p_organization_id: home }, org, 'support_access_revoke_denied');
   expect(await rpc(admin, 'support_access_revoke', { p_organization_id: org })).toMatchObject({ sessions_ended: 1 });
   const { rows } = await pool.query(`SELECT actor_user_id, authorization_mode, on_behalf_of_user_id, support_session_id, allow_changes
@@ -76,6 +83,17 @@ test('each rejected support POST commits one scoped denial without changing the 
   expect(rows).toEqual([{ actor_user_id: admin, authorization_mode: 'direct', on_behalf_of_user_id: null,
     support_session_id: null, allow_changes: false }]);
   await denied(staff, 'support_access_start_approved', key, org, 'support_access_request_not_approved');
+
+  const read = await rpc(staff, 'support_access_request', { p_args: args });
+  const readKey = { p_request_id: read.request_id };
+  await rpc(reviewer, 'support_access_approve', readKey);
+  const { session: visit } = await rpc(staff, 'support_access_start_approved', readKey);
+  expect(visit.requested_resource_scopes).toEqual(['support.read']);
+  for (const [name, payload] of [['start_approved', readKey], ['start', { p_args: args }],
+    ['request', { p_args: args }], ['approve', readKey]]) {
+    await denied(staff, 'support_access_' + name, payload, org, 'support_access_view_only', 403, visit.id);
+  }
+  await rpc(staff, 'support_access_end', { p_session_id: visit.id });
 
   // An approval expiring before consumption fails inside the nested start.
   const plain = await rpc(staff, 'support_access_request', { p_args: args });
