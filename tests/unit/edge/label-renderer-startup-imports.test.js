@@ -160,14 +160,27 @@ describe('label renderer CORS', () => {
   });
 
   test('returns a marked 500 when header evaluation and logging throw before dispatch', async () => {
-    const { handler, authorize, logStructured } = loadRenderer();
     const request = new Request(endpoint, { method: 'POST' });
-    jest.spyOn(request.headers, 'get').mockImplementation(() => {
-      throw new ReferenceError('fixture request detail');
-    });
+    const requestHeaders = request.headers;
+    const { handler, authorize, logStructured } = loadRenderer();
+    const nativeHeaders = globalThis.Headers;
+    // The shared wrapper clones immutable request headers. Make only that clone
+    // fail at header evaluation so the renderer catch path remains covered.
+    globalThis.Headers = function FailingRequestHeaders(init) {
+      const headers = new nativeHeaders(init);
+      if (init === requestHeaders) headers.get = () => {
+        throw new ReferenceError('fixture request detail');
+      };
+      return headers;
+    };
     logStructured.mockImplementationOnce(() => { throw new Error('fixture log detail'); });
 
-    const response = await handler(request);
+    let response;
+    try {
+      response = await handler(request);
+    } finally {
+      globalThis.Headers = nativeHeaders;
+    }
     expect(response.status).toBe(500);
     expect(response.headers.get('x-correlation-id')).toMatch(/^[0-9a-f-]{36}$/);
     expect(response.headers.get('x-masarx-renderer-transport')).toBe('1');

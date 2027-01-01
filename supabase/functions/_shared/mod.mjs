@@ -432,7 +432,7 @@ export const resolveCorrelationId = (req, fallback = "") => {
  */
 const passThroughResponses = new WeakSet();
 
-/** Mark a response as an upstream result whose bytes and body contract must be preserved. */
+/** Preserve exact domain receipts and upstream results while still attaching transport headers. */
 export const markEdgeResponsePassThrough = (response) => {
   if (response instanceof Response) passThroughResponses.add(response);
   return response;
@@ -515,6 +515,13 @@ const sanitizeErrorBody = (body, status) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: { code: `http_${status}` } };
   }
+  // The webhook parser has a public string error alongside its structured
+  // code. Rebuild that exact contract without forwarding parser diagnostics.
+  if (status === 400 && body.code === "invalid_json_payload" && typeof body.error === "string") {
+    const message = "Invalid JSON payload";
+    if (body.error === message) return { status, code: body.code, message, error: message };
+    return { status, code: body.code, error: { code: safeResponseCode(body.error, status) } };
+  }
   // Preserve safe, locally-authored messages while recursively removing
   // diagnostics and unsafe messages from every nested object.
   const source = sanitizeNestedErrorValue(body);
@@ -549,13 +556,22 @@ const setResponseIdentifiers = (source, edge, { preserveDomainIds = false } = {}
 
 const requestWithResponseContext = (req, edge) => {
   try {
-    if (!req?.headers || typeof req.headers.set !== "function") return null;
-    // Mutate headers in place to avoid teeing large request bodies.
-    req.headers.set("x-correlation-id", edge.correlationId);
-    req.headers.set("x-request-id", edge.requestId);
-    if (edge.trace.traceparent) req.headers.set("traceparent", edge.trace.traceparent);
-    if (edge.trace.tracestate) req.headers.set("tracestate", edge.trace.tracestate);
-    return req;
+    if (!req?.headers) return null;
+    // Deno.serve Request headers are immutable. Clone only the headers and
+    // proxy the original request so its body stream is never consumed or teed.
+    const headers = new Headers(req.headers);
+    headers.set("x-correlation-id", edge.correlationId);
+    headers.set("x-request-id", edge.requestId);
+    if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
+    if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
+
+    return new Proxy(req, {
+      get(target, property) {
+        if (property === "headers") return headers;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
   } catch {
     return null;
   }
