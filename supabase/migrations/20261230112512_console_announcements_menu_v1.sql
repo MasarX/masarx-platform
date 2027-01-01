@@ -30,7 +30,7 @@ BEGIN
     END IF;
     PERFORM public.upsert_settings_value_v1('ui_navigation', menu.scope_type, menu.scope_id,
       jsonb_set(menu.value, '{apps,console,sections}', sections),
-      'migration:20261230112502_console_announcements_menu_v1.sql', menu.schema_version,
+      'migration:20261230112512_console_announcements_menu_v1.sql', menu.schema_version,
       'Add announcements and maintenance to the Console menu');
   END LOOP;
   DELETE FROM public.settings_cache WHERE starts_with(cache_key, 'ui_navigation:');
