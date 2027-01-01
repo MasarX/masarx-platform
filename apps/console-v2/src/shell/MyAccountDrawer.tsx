@@ -79,7 +79,9 @@ function RecoveryCodes() {
     </div>
   ) : (
     <div className="field">
-      <Button disabled={pending} onClick={() => void issue()}>{t(`${ROOT}.${replace ? 'replaceCodes' : 'issueCodes'}`)}</Button>
+      <Button disabled={pending} onClick={() => void issue()}>
+        {t(`${ROOT}.${replace ? 'replaceCodes' : 'issueCodes'}`)}
+      </Button>
       {failed ? <p role="alert">{t(`${ROOT}.codesUnavailable`)}</p> : null}
     </div>
   );
