@@ -152,7 +152,7 @@ const overview: BillingOverview = {
       id: 'event-1',
       event_type: 'invoice.issued',
       created_at: at(-5),
-      actor_name: null,
+      actor_user_id: null,
       plan_name_en: starter.name_en,
       plan_name_ar: starter.name_ar,
     },
@@ -160,7 +160,7 @@ const overview: BillingOverview = {
       id: 'event-2',
       event_type: 'subscription.started',
       created_at: at(-35),
-      actor_name: 'Demo Admin',
+      actor_user_id: 'user-demo-admin',
       plan_name_en: starter.name_en,
       plan_name_ar: starter.name_ar,
     },
@@ -230,6 +230,7 @@ const admin: BillingAdminOverview = {
     invoice_prefix: 'MX',
     seller: { legal_name: 'MasarX', vat_number: '300000000000003' },
     bank_transfer: overview.bank_transfer,
+    fx_policy: { mode: 'same_currency', rates: {} },
   },
   enforced: false,
 };
@@ -256,6 +257,26 @@ function quote(args: Record<string, unknown>): PlanChangeQuote {
 
 export function seedBillingCall(rpc: string, args: Record<string, unknown>): unknown {
   if (rpc === 'saas_billing_overview_v1') return overview;
+  if (rpc === 'saas_invoices_json_v1') {
+    const requestedStatus = typeof args.p_status === 'string' ? args.p_status : null;
+    const requestedLimit =
+      typeof args.p_limit === 'number' && Number.isInteger(args.p_limit)
+        ? Math.max(1, Math.min(args.p_limit, 500))
+        : 50;
+    const rawCursor = typeof args.p_cursor === 'string' ? args.p_cursor : '';
+    const cursorOffset = rawCursor.startsWith('seed:')
+      ? Math.max(0, Number.parseInt(rawCursor.slice('seed:'.length), 10) || 0)
+      : 0;
+    const filtered = requestedStatus ? invoices.filter((item) => item.status === requestedStatus) : invoices;
+    const rows = filtered.slice(cursorOffset, cursorOffset + requestedLimit);
+    const nextOffset = cursorOffset + rows.length;
+    const hasMore = nextOffset < filtered.length;
+    return {
+      rows,
+      has_more: hasMore,
+      cursor: hasMore ? `seed:${nextOffset}` : null,
+    };
+  }
   if (rpc === 'saas_admin_overview_v1') return admin;
   if (rpc === 'saas_admin_organization_v1') {
     return args.p_organization_id === 'org-demo' ? { subscription, usage } : { subscription: null, usage };

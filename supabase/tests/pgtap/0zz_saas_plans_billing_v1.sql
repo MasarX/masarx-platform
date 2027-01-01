@@ -90,6 +90,90 @@ GRANT SELECT ON inv TO authenticated;
 SELECT pg_temp.act_as(pg_temp.uid(12));
 SELECT throws_ok($$ SELECT api.saas_report_payment_v1((SELECT id FROM inv WHERE n = 1), 'ref') $$, 'P0002', NULL, 'B cannot pay an invoice of A');
 
+SELECT throws_ok($$ SELECT api.saas_invoices_json_v1(pg_temp.uid(1)) $$, '42501', NULL,
+  'tenant invoice pagination rejects another organization');
+
+-- Keep FX renewals isolated from B, whose lack of a subscription is tested below.
+RESET ROLE;
+INSERT INTO organizations (id, name, slug) VALUES (pg_temp.uid(5), 'FX tenant', 'saas-fx');
+INSERT INTO users (id, organization_id, email, full_name, user_type, access_scope_type)
+VALUES (pg_temp.uid(16), pg_temp.uid(5), 'fx@example.test', 'FX Admin', 'ops_admin', 'tenant');
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set((api.saas_admin_overview_v1()->'billing_policy') - 'fx_policy', '{invoice_prefix}', '"FX"'), false) $$,
+  'a v1 billing settings payload is normalized to v2 without erasing fx defaults');
+RESET ROLE;
+SELECT is((SELECT schema_version FROM settings_versions
+  WHERE category = 'saas_billing_policy' AND scope_type = 'global' AND scope_id IS NULL
+  ORDER BY version DESC LIMIT 1), 2, 'billing settings writes use schema version 2');
+SELECT is(public.resolve_settings('saas_billing_policy', 'global', NULL)->'fx_policy'->>'mode', 'same_currency',
+  'omitting fx_policy preserves the active v2 default');
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set(api.saas_admin_overview_v1()->'billing_policy', '{fx_policy}',
+    '{"mode":"explicit_rates","rates":{"SAR_USD":0.01,"USD_SAR":100}}'::jsonb, false), false) $$,
+  'platform can enable explicit FX rates');
+CREATE TEMP TABLE fx_plan_ids AS
+SELECT (api.saas_save_plan_v1('{"plan_key":"t_fx_usd","name_en":"FX USD","name_ar":"FX USD","currency":"USD","price_month":1,"entitlements":{}}')->>'id')::uuid AS usd,
+       (api.saas_save_plan_v1('{"plan_key":"t_fx_sar_low","name_en":"FX SAR","name_ar":"FX SAR","currency":"SAR","price_month":1,"entitlements":{}}')->>'id')::uuid AS sar;
+SELECT lives_ok('SELECT api.saas_set_plan_state_v1(usd, ''publish'') FROM fx_plan_ids', 'the USD FX plan publishes');
+SELECT lives_ok('SELECT api.saas_set_plan_state_v1(sar, ''publish'') FROM fx_plan_ids', 'the SAR FX plan publishes');
+RESET ROLE;
+CREATE TEMP TABLE fx_versions AS
+SELECT (SELECT id FROM saas_plan_versions WHERE plan_id = usd) AS usd,
+       (SELECT id FROM saas_plan_versions WHERE plan_id = sar) AS sar
+FROM fx_plan_ids;
+GRANT SELECT ON fx_plan_ids, fx_versions TO authenticated;
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_assign_plan_v1(jsonb_build_object(
+  'organization_id', pg_temp.uid(5), 'plan_version_id', (SELECT small FROM ver), 'interval', 'month',
+  'custom_price', NULL, 'trial_days', 0, 'issue_invoice', true)) $$,
+  'platform assigns the FX test subscription');
+RESET ROLE;
+UPDATE saas_subscriptions SET period_anchor = now() - interval '30 days',
+  current_period_start = now() - interval '30 days', current_period_end = now() - interval '2 minutes'
+WHERE organization_id = pg_temp.uid(5);
+SELECT pg_temp.act_as(pg_temp.uid(16));
+SELECT is(api.saas_change_plan_v1((SELECT usd FROM fx_versions), 'month',
+  (api.saas_billing_overview_v1() #>> '{subscription,version}')::integer)->>'effect', 'at_period_end',
+  'a cross-currency change is scheduled while its rate is approved');
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set(api.saas_admin_overview_v1()->'billing_policy', '{fx_policy,rates}', '{}'::jsonb, false), false) $$,
+  'platform can remove an FX rate');
+RESET ROLE;
+SELECT is(saas_billing_run_v1(now())->>'failed', '1', 'execution fails closed after the scheduled FX rate is removed');
+SELECT is((SELECT scheduled_plan_version_id FROM saas_subscriptions WHERE organization_id = pg_temp.uid(5)),
+  (SELECT usd FROM fx_versions), 'failed FX execution keeps the scheduled plan');
+SELECT is((SELECT plan_version_id FROM saas_subscriptions WHERE organization_id = pg_temp.uid(5)),
+  (SELECT small FROM ver), 'failed FX execution keeps the current plan');
+SELECT is((SELECT count(*) FROM saas_invoices WHERE organization_id = pg_temp.uid(5)), 1::bigint,
+  'failed FX execution does not issue an invoice');
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set(api.saas_admin_overview_v1()->'billing_policy', '{fx_policy}',
+    '{"mode":"explicit_rates","rates":{"SAR_USD":0.01,"USD_SAR":100}}'::jsonb, false), false) $$,
+  'platform restores the approved FX rates');
+RESET ROLE;
+SELECT is(saas_billing_run_v1(now() + interval '10 minutes')->>'renewed', '1',
+  'a retry renews after the FX rate is restored');
+UPDATE saas_subscriptions SET period_anchor = now() - interval '30 days',
+  current_period_start = now() - interval '30 days', current_period_end = now() - interval '1 minute'
+WHERE organization_id = pg_temp.uid(5);
+SELECT pg_temp.act_as(pg_temp.uid(16));
+SELECT is(api.saas_change_plan_v1((SELECT sar FROM fx_versions), 'month',
+  (api.saas_billing_overview_v1() #>> '{subscription,version}')::integer)->>'effect', 'at_period_end',
+  'a second cross-currency change is scheduled under explicit rates');
+SELECT pg_temp.act_as(pg_temp.uid(13));
+SELECT lives_ok($$ SELECT api.saas_save_billing_settings_v1(
+  jsonb_set(api.saas_admin_overview_v1()->'billing_policy', '{fx_policy}',
+    '{"mode":"same_currency","rates":{}}'::jsonb, false), false) $$,
+  'platform can switch the FX policy to same currency');
+RESET ROLE;
+SELECT is(saas_billing_run_v1(now())->>'failed', '1', 'same_currency policy rejects a scheduled cross-currency renewal');
+SELECT is((SELECT scheduled_plan_version_id FROM saas_subscriptions WHERE organization_id = pg_temp.uid(5)),
+  (SELECT sar FROM fx_versions), 'same_currency failure keeps the scheduled plan');
+
 -- Renewal applies the scheduled plan
 RESET ROLE;
 SELECT is(saas_billing_run_v1(now() + interval '15 days 1 minute')->>'renewed', '1', 'the finished period renews');

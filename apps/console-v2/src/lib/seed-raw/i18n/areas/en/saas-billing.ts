@@ -4,6 +4,7 @@ const messages = {
   saasBilling: {
     eyebrow: 'Platform',
     title: 'Plan and billing',
+    actionFailed: 'Could not save billing changes. Try again.',
     saved: 'Saved',
     askUs: 'Agreed with MasarX',
     askUsHint: 'Contact MasarX to get this plan.',
@@ -78,6 +79,12 @@ const messages = {
       totalNow: 'Invoice now',
       overLimits: 'You already use more than this plan allows:',
       confirm: 'Confirm change',
+      errors: {
+        late_invoice: 'Pay the overdue invoice before changing your plan.',
+        currency_mismatch: 'This plan uses a different currency and no approved FX rate is configured.',
+        already_current: 'This is already your current plan.',
+        plan_unavailable: 'This plan is no longer available.',
+      },
       effect: {
         start: 'Now',
         start_trial: 'Now, free for {days} days',
