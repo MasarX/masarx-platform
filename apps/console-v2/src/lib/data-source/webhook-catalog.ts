@@ -87,6 +87,7 @@ export async function submitWebhookSample(destination: string, schema: WebhookSc
   const result = await rpc('send_webhook_test_event_v1', {
     p_destination_id: destination,
     p_event_key: schema.event,
+    p_expected_schema_version: schema.version,
     p_payload: schema.sample,
     p_idempotency_key: key,
   });

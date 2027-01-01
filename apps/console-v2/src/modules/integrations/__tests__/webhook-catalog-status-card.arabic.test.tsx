@@ -155,6 +155,22 @@ describe('WebhookCatalogStatusCard', () => {
     expect(screen.getByText(/Requires version/)).toBeInTheDocument();
   });
 
+  it('submits the displayed version and blocks retry after a subscription change', async () => {
+    const rows = [{ ...destination, schema_version: 1 }];
+    const rpc = setup(rows, [{ ...event, version: 1 }]);
+    renderWithProviders(<WebhookCatalogStatusCard />, { locale: 'en', identity });
+    await expand();
+    await choose();
+    rows[0] = destination;
+    fireEvent.click(screen.getByRole('button', { name: enCopy.testEvent }));
+    expect(await screen.findByText(/Requires version/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: enCopy.retry })).toBeDisabled();
+    expect(rpc).toHaveBeenCalledWith(
+      'send_webhook_test_event_v1',
+      expect.objectContaining({ p_expected_schema_version: 1 }),
+    );
+  });
+
   it('does not read for plugin-only capability', () => {
     const rpc = setup();
     renderWithProviders(<WebhookCatalogStatusCard />, { capabilities: ['integration_plugins.read'] });
@@ -208,6 +224,7 @@ describe('WebhookCatalogStatusCard', () => {
     expect(calls[0]?.[1]).toEqual({
       p_destination_id: 'dest',
       p_event_key: event.event_key,
+      p_expected_schema_version: event.version,
       p_payload: event.sample_payload,
       p_idempotency_key: expect.any(String),
     });

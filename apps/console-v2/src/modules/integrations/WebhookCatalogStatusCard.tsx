@@ -42,7 +42,7 @@ export function WebhookCatalogStatusCard() {
   };
   // Keep uncertain attempts through collapse, search and version changes.
   const submit: Submit = async (id, schema) => {
-    const attempt = JSON.stringify([scope, id, schema.id]);
+    const attempt = JSON.stringify([scope, id, schema.id, schema.version]);
     const key = keys.current.get(attempt) ?? crypto.randomUUID();
     keys.current.set(attempt, key);
     const receipt = await submitWebhookSample(id, schema, key);
