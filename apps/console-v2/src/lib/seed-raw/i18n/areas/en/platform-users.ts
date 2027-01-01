@@ -50,6 +50,10 @@ const messages = {
       recorded: 'recorded',
     },
     rolesTab: {
+      organizationScope: 'Entire organization',
+      nodeScope: 'Hierarchy node',
+      invalidScope: 'Select an active organization or node again to change roles.',
+      scopeConflict: 'Already assigned in another scope',
       activeRolesRoleLifecycle: 'Roles',
       noActiveRbacRoles: 'No active RBAC roles',
       tenantRoleCatalogMissing: 'Tenant role catalog missing',

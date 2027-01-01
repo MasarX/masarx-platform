@@ -52,6 +52,10 @@ const messages: CatalogShape<typeof English> = {
       recorded: 'مسجَّل',
     },
     rolesTab: {
+      organizationScope: 'المؤسسة بأكملها',
+      nodeScope: 'عقدة الهيكل التنظيمي',
+      invalidScope: 'أعد اختيار مؤسسة أو عقدة نشطة لتغيير الأدوار.',
+      scopeConflict: 'الدور ممنوح بالفعل في نطاق آخر',
       activeRolesRoleLifecycle: 'الأدوار',
       noActiveRbacRoles: 'لا توجد أدوار RBAC نشطة',
       tenantRoleCatalogMissing: 'كتالوج أدوار المستأجر غير موجود',

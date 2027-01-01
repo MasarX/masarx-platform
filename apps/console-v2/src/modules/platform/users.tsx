@@ -71,6 +71,8 @@ import { readAuthorizedTenantOrganizationOverride } from '@/lib/scope-url';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, fillNodes, useFmtFields, useI18n, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName } from '@masarx/config';
+import { useRoleScope, type RoleScope } from './use-role-scope';
+import { isRoleUuid } from '@/lib/role-scope';
 import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
 
@@ -106,7 +108,14 @@ export interface UserRow extends Record<string, unknown> {
 // role rollups, and tier flags in the drawer without inventing FE-only
 // fields. Production cutover is a single getSupabaseClient() branch
 // flip in `ui_list_resource_v1('user_directory')`.
+interface ActiveRoleAssignment {
+  id: string;
+  role_key: string;
+  scope_node_id: string | null;
+}
+
 export interface UserDirectoryRow extends Record<string, unknown> {
+  active_role_assignments?: ActiveRoleAssignment[];
   id: string;                                // SSOT: users.id
   organization_id: string | null;            // SSOT: users.organization_id
   email: string | null;                      // SSOT: users.email
@@ -733,6 +742,8 @@ function UserSecurityActions({ user }: { user: UserRow }) {
 
 function RolesTab({
   activeRoleKeys,
+  roleScope,
+  assignments,
   roleOptions,
   canManage,
   onGrant,
@@ -740,18 +751,32 @@ function RolesTab({
   pending,
 }: {
   activeRoleKeys: string[];
+  roleScope: RoleScope;
+  assignments?: ActiveRoleAssignment[];
   roleOptions: RoleOption[];
   canManage: boolean;
   onGrant: (role: RoleOption) => void;
-  onRevoke: (role: RoleOption) => void;
+  onRevoke: (role: RoleOption, assignmentId?: string) => void;
   pending: boolean;
 }) {
   const { t, fmtList, locale } = useI18n();
-  const effectiveActiveRoleKeys = activeRoleKeys;
+  const exact = new Map<string, string>();
+  const conflicts = new Set<string>();
+  if (!roleScope.valid || (roleScope.nodeId || assignments !== undefined) && !Array.isArray(assignments)) {
+    return <StateView kind="error" title={t('platformUsers.rolesTab.invalidScope')} />;
+  }
+  for (const row of assignments ?? []) {
+    if (!isRoleUuid(row?.id) || !row.role_key || (row.scope_node_id !== null && !isRoleUuid(row.scope_node_id))) {
+      return <StateView kind="error" title={t('platformUsers.rolesTab.invalidScope')} />;
+    }
+    if ((roleScope.nodeId ?? null) !== row.scope_node_id || exact.has(row.role_key)) conflicts.add(row.role_key);
+    else exact.set(row.role_key, row.id);
+  }
+  const effectiveActiveRoleKeys = assignments ? [...exact.keys()] : activeRoleKeys;
 
   return (
     <div data-testid="users-drawer-roles">
-      <div className="section-eyebrow">{t('platformUsers.rolesTab.activeRolesRoleLifecycle')}</div>
+      <div className="section-eyebrow"><bdi>{roleScope.label}</bdi></div>
       <p className="state__hint" style={{ padding: '4px 14px 8px', fontSize: 11.5 }}>
         {t('platformUsers.rolesTab.activeRoles')}{' '}
         <span data-testid="users-active-role-rollup">
@@ -794,7 +819,9 @@ function RolesTab({
                 <RoleName role={role} locale={locale} />
                 <span style={{ color: 'var(--ink-3)' }}> · <bdi>{roleKey}</bdi></span>
               </span>
-              {isActive ? (
+              {conflicts.has(roleKey) ? (
+                <span>{t('platformUsers.rolesTab.scopeConflict')}</span>
+              ) : isActive ? (
                 <Chip label={t('platformUsers.rolesTab.active')} kind="good" size="xs" />
               ) : (
                 <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
@@ -807,8 +834,8 @@ function RolesTab({
                   size="sm"
                   kind={isActive ? 'danger' : 'primary'}
                   capability={CAP.USERS_MANAGE}
-                  disabled={!canManage || pending}
-                  onClick={() => (isActive ? onRevoke(role) : onGrant(role))}
+                  disabled={!canManage || pending || conflicts.has(roleKey)}
+                  onClick={() => (isActive ? onRevoke(role, exact.get(roleKey)) : onGrant(role))}
                   ariaLabel={fill(t(isActive ? 'platformUsers.rolesTab.revokeRole' : 'platformUsers.rolesTab.grantRole'), { role: formatRoleName(role, locale) })}
                 />
               </div>
@@ -1434,6 +1461,7 @@ function InviteUserModalBody({
 //      plus the lifecycle action row (Suspend / Reactivate / Force-password-
 //      reset). All actions are gated on `users.manage`. ────────────────────
 interface UsersDrawerBodyProps {
+  roleScope: RoleScope;
   user: UserRow;
   directory?: UserDirectoryRow;
   roleOptions: RoleOption[];
@@ -1443,12 +1471,13 @@ interface UsersDrawerBodyProps {
   onForcePasswordReset: () => void;
   onResendInvite: () => void;
   onGrant: (role: RoleOption) => void;
-  onRevoke: (role: RoleOption) => void;
+  onRevoke: (role: RoleOption, assignmentId?: string) => void;
   pending: boolean;
   lifecycleReadback?: ReactNode;
 }
 
 function UsersDrawerBody({
+  roleScope,
   user,
   directory,
   roleOptions,
@@ -1494,6 +1523,8 @@ function UsersDrawerBody({
         {tab === 'profile' ? <ProfileTab user={user} directory={directory} /> : null}
         {tab === 'roles' ? (
           <RolesTab
+            roleScope={roleScope}
+            assignments={directory?.active_role_assignments}
             activeRoleKeys={directory?.active_role_keys ?? []}
             roleOptions={roleOptions}
             canManage={canManage}
@@ -1579,17 +1610,25 @@ function UsersDrawerBody({
 
 // ─── Top-level module ───────────────────────────────────────────────────
 export function UsersModule() {
+  const identity = useIdentity();
+  const requestedOrganizationId = readAuthorizedTenantOrganizationOverride(identity, useUrlSource());
+  const activeOrganizationId = requestedOrganizationId ?? identity.scope.tenant?.id ??
+    (identity.isTenantUser() ? identity.currentTenantId() : null);
+  const roleScope = useRoleScope(activeOrganizationId);
+  if (roleScope.loading) return <StateView kind="loading" />;
+  return <UsersSurface key={roleScope.owner} {...{ roleScope, activeOrganizationId, requestedOrganizationId }} />;
+}
+
+function UsersSurface({ roleScope, activeOrganizationId, requestedOrganizationId }: {
+  roleScope: RoleScope;
+  activeOrganizationId: string | null;
+  requestedOrganizationId: string | null;
+}) {
   const { t, tCount, fmtNumber, locale } = useI18n();
   const columns = useMemo(() => userColumns(t, locale), [t, locale]);
   const identity = useIdentity();
-  const { scope } = identity;
-  const tenantId = scope.tenant?.id;
-  const requestedOrganizationId = readAuthorizedTenantOrganizationOverride(identity);
   const urlSource = useUrlSource();
   const requestedFocus = readUrlParam('focus', urlSource)?.trim() || null;
-  const homeTenantOrganizationId =
-    identity.currentScopeType() === 'tenant' ? identity.currentTenantId() : null;
-  const activeOrganizationId = requestedOrganizationId ?? tenantId ?? homeTenantOrganizationId ?? null;
   const tenantListOpts = useMemo(
     () => (activeOrganizationId ? { filter: { organization_id: activeOrganizationId } } : undefined),
     [activeOrganizationId],
@@ -1737,8 +1776,13 @@ export function UsersModule() {
   ]);
 
   function handleGrantRole(user: UserRow, role: RoleOption) {
+    if (!canManage || !roleScope.valid || !activeOrganizationId || user.organization_id !== activeOrganizationId) return;
     grantMutation.mutate(
-      { target_user_id: user.id, role_key: role.key },
+      {
+        target_user_id: user.id,
+        role_key: role.key,
+        ...(roleScope.nodeId && { organization_id: activeOrganizationId, scope_node_id: roleScope.nodeId }),
+      },
       {
         onSuccess: () =>
           pushToast(fill(t('platformUsers.usersModule.roleGrantedToast'), { email: user.email, role: formatRoleName(role, locale) }), 'good'),
@@ -1748,9 +1792,16 @@ export function UsersModule() {
     );
   }
 
-  function handleRevokeRole(user: UserRow, role: RoleOption) {
+  function handleRevokeRole(user: UserRow, role: RoleOption, assignmentId?: string) {
+    if (!canManage || !roleScope.valid || !activeOrganizationId || user.organization_id !== activeOrganizationId ||
+      (roleScope.nodeId && !assignmentId)) return;
     revokeMutation.mutate(
-      { target_user_id: user.id, role_key: role.key },
+      {
+        target_user_id: user.id,
+        role_key: role.key,
+        ...(assignmentId && { assignment_id: assignmentId }),
+        ...(roleScope.nodeId && { organization_id: activeOrganizationId, scope_node_id: roleScope.nodeId }),
+      },
       {
         onSuccess: () =>
           pushToast(fill(t('platformUsers.usersModule.roleRevokedToast'), { email: user.email, role: formatRoleName(role, locale) }), 'warn'),
@@ -2171,12 +2222,13 @@ export function UsersModule() {
           onClose={closeUserDrawer}
         >
           <UsersDrawerBody
+            roleScope={roleScope}
             user={selectedUser}
             directory={selectedDirectory}
             roleOptions={roleOptions}
             canManage={canManage}
             onGrant={(role) => handleGrantRole(selectedUser, role)}
-            onRevoke={(role) => handleRevokeRole(selectedUser, role)}
+            onRevoke={(role, id) => handleRevokeRole(selectedUser, role, id)}
             onSuspend={() => handleSuspendUser(selectedUser)}
             onReactivate={() => handleReactivateUser(selectedUser)}
             onForcePasswordReset={() => handleForcePasswordReset(selectedUser)}

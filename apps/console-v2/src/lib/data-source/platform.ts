@@ -26,6 +26,8 @@ import {
   objectRecord,
   phaseC6Rpc,
   type RbacRoleMutationResult,
+  type RbacGrantArgs,
+  type RbacRevokeArgs,
   type RbacTemplateProvisionMutationResult,
   type RbacTemplateProvisionRoleResult,
   type RbacUserRoleAssignmentMutationResult,
@@ -50,6 +52,7 @@ import {
   type UserSessionRow,
   withRequiredLiveStringField,
 } from '../data-source';
+import { isRoleUuid } from '../role-scope';
 import { hostedInviteRedirect } from '../hosted-redirect';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
@@ -134,82 +137,133 @@ export async function rbac_delete_role_v1(
   }) as RbacRoleMutationResult;
 }
 
-export async function rbac_grant_role_v1(
-  args: Record<string, unknown>,
-): Promise<RbacUserRoleAssignmentMutationResult> {
-  const live = await livePArgsMutationResult('rbac_grant_role_v1', args, [
-    'rbac_user_role_assignment_id',
-    'assignment_id',
-    'id',
-  ]);
-  if (live) {
-    const result = withRequiredLiveStringField<RbacUserRoleAssignmentMutationResult>(
-      live,
-      ['rbac_user_role_assignment_id', 'assignment_id', 'id'],
-      'rbac_user_role_assignment_id',
-      'rbac_grant_role_v1 did not return role assignment evidence',
-    );
-    await requireLiveRbacAssignmentReadback('rbac_grant_role_v1', {
-      assignmentId: result.rbac_user_role_assignment_id,
-      targetUserId: asNonEmptyString(args.user_id) ?? asNonEmptyString(args.target_user_id),
-      roleId: asNonEmptyString(args.role_id),
-      expectedStatus: 'active',
-    });
-    return result;
+type RoleWrite = DataSourceGrantUserRoleArgs | DataSourceRevokeUserRoleArgs | RbacGrantArgs | RbacRevokeArgs;
+type RoleRpc = 'grant_user_role_v1' | 'revoke_user_role_v1' | 'rbac_grant_role_v1' | 'rbac_revoke_role_v1';
+
+// A legacy jsonb RPC can ignore unknown keys and mutate the whole organization.
+// Demand a positive reply from the scoped-write migration before dispatch.
+async function requireScopedRoleSupport(args: RoleWrite) {
+  const check = await liveRpc<Record<string, unknown>>('rbac_role_write_scope_v1', {
+    p_organization_id: args.organization_id,
+    p_scope_node_id: args.scope_node_id,
+  });
+  if (!check?.data || check.data.organization_id !== args.organization_id ||
+    check.data.scope_node_id !== args.scope_node_id) {
+    throw new Error('Scoped role writes are unavailable');
   }
-  await sleep(60);
-  return buildEnvelope({
-    rbac_user_role_assignment_id: nextResourceId('rbac_user_role_assignment'),
-    action: 'granted',
-    idempotent_no_op: false,
-  }) as RbacUserRoleAssignmentMutationResult;
 }
 
-export async function rbac_revoke_role_v1(
-  args: Record<string, unknown>,
-): Promise<RbacUserRoleAssignmentMutationResult> {
-  const live = await livePArgsMutationResult('rbac_revoke_role_v1', args, [
-    'rbac_user_role_assignment_id',
-    'assignment_id',
-    'id',
-    'target_user_id',
-    'role_id',
-    'role_key',
-    'action',
+async function writeRole(rpcName: RoleRpc, input: RoleWrite) {
+  // Snapshot before the asynchronous deployment check and preserve the selected scope through readback.
+  const args = { ...input };
+  const byKey = !rpcName.startsWith('rbac_');
+  const revoke = rpcName.includes('revoke');
+  const fields = new Set([
+    'organization_id', 'scope_node_id', 'reason', 'target_user_id',
+    ...(byKey ? ['role_key'] : ['role_id', 'user_id']),
+    ...(revoke ? ['assignment_id'] : ['effective_to']),
   ]);
-  if (live) {
-    requireLiveDomainEvidence(
-      live,
-      'rbac_revoke_role_v1',
-      ['rbac_user_role_assignment_id', 'assignment_id', 'id', 'target_user_id', 'role_id', 'role_key', 'action'],
-      'role assignment',
-    );
-    const assignmentId =
-      asNonEmptyString(live.rbac_user_role_assignment_id) ??
-      asNonEmptyString(live.assignment_id) ??
-      asNonEmptyString(live.id);
-    const result = {
-      ...live,
-      rbac_user_role_assignment_id: assignmentId ?? null,
-    } as RbacUserRoleAssignmentMutationResult;
-    await requireLiveRbacAssignmentReadback('rbac_revoke_role_v1', {
-      assignmentId,
-      targetUserId:
-        asNonEmptyString(live.target_user_id) ??
-        asNonEmptyString(args.target_user_id) ??
-        asNonEmptyString(args.user_id),
-      roleId: asNonEmptyString(live.role_id) ?? asNonEmptyString(args.role_id),
-      expectedStatus: 'revoked',
-    });
-    return result;
+  if (Object.keys(args).some((key) => !fields.has(key)) ||
+    (args.user_id !== undefined && args.target_user_id !== undefined && args.user_id !== args.target_user_id)) {
+    throw new Error(rpcName + ' conflicting or unsupported role arguments');
   }
-  await sleep(60);
-  return buildEnvelope({
-    rbac_user_role_assignment_id:
-      (args.assignment_id as string | undefined) ?? nextResourceId('rbac_user_role_assignment'),
-    action: 'revoked',
-    idempotent_no_op: false,
-  }) as RbacUserRoleAssignmentMutationResult;
+  const scope = args.scope_node_id ?? null;
+  if (('scope_node_id' in args && args.scope_node_id === undefined) ||
+      (scope !== null && (!isRoleUuid(scope) || !isRoleUuid(args.organization_id)))) {
+    throw new Error(rpcName + ' invalid role scope');
+  }
+  const userId = asNonEmptyString(args.target_user_id ?? args.user_id);
+  const roleId = asNonEmptyString(args.role_id);
+  const roleKey = asNonEmptyString(args.role_key);
+  const requestedId = asNonEmptyString(args.assignment_id);
+  if ((byKey && (!userId || !roleKey)) || (!byKey && !requestedId && (!roleId || !userId)) ||
+      (scope && [args.assignment_id, args.target_user_id, args.user_id, args.role_id]
+        .some((id) => id !== undefined && !isRoleUuid(id))) ||
+      ('assignment_id' in args && !requestedId)) throw new Error(rpcName + ' invalid role target');
+  if ('effective_to' in args && (!scope || typeof args.effective_to !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(args.effective_to) || !(Date.parse(args.effective_to) > Date.now()))) {
+    throw new Error(rpcName + ' invalid grant expiry');
+  }
+  if (scope !== null) await requireScopedRoleSupport(args);
+  const ids = ['rbac_user_role_assignment_id', 'user_role_assignment_id', 'assignment_id', 'id'];
+  const wire: Record<string, unknown> = { ...args };
+  if (!byKey && args.target_user_id !== undefined) {
+    wire.user_id = userId;
+    delete wire.target_user_id;
+  }
+  const live = await livePArgsMutationResult(rpcName, wire, ids);
+  if (!live) {
+    await sleep(60);
+    return buildEnvelope({
+      rbac_user_role_assignment_id: requestedId ?? nextResourceId('rbac_user_role_assignment'),
+      action: revoke ? 'revoked' : 'granted',
+      idempotent_no_op: false,
+    }) as RbacUserRoleAssignmentMutationResult;
+  }
+  const result = withRequiredLiveStringField<RbacUserRoleAssignmentMutationResult>(
+    live, ids, 'rbac_user_role_assignment_id', rpcName + ' did not return role assignment evidence',
+  );
+  const assignmentId = result.rbac_user_role_assignment_id;
+  for (const key of ids) {
+    if (key in live) assertReadbackValue(live[key], requestedId ?? assignmentId, key, rpcName);
+  }
+  assertReadbackValue(live.scope_node_id ?? null, scope, 'scope_node_id', rpcName);
+  for (const [key, expected] of Object.entries({
+    organization_id: args.organization_id, target_user_id: userId, user_id: userId, role_key: roleKey, role_id: roleId,
+  })) {
+    if (expected && key in live) assertReadbackValue(live[key], expected, key, rpcName);
+  }
+  if (scope && !revoke && live.effective_to != null && !(Date.parse(String(live.effective_to)) > Date.now())) {
+    throw new Error(rpcName + ' expired grant');
+  }
+  if (scope && (live.ok !== true || !isRoleUuid(live.role_id) ||
+      !isRoleUuid(byKey ? live.target_user_id : live.user_id) || (byKey && live.role_key !== roleKey) ||
+      ![revoke ? 'revoked' : 'granted', 'noop'].includes(String(live.action)) || !isRoleUuid(assignmentId) || !isRoleUuid(live.correlation_id) || !isRoleUuid(live.settings_resolution_id))) {
+    throw new Error(rpcName + ' missing scoped role audit evidence');
+  }
+  if (args.effective_to && Date.parse(String(live.effective_to)) !== Date.parse(String(args.effective_to))) {
+    throw new Error(rpcName + ' conflicting expiry evidence');
+  }
+  const lifecycle = byKey && userId ? await requireLiveUserLifecycleReadback(rpcName, userId) : null;
+  const directory = lifecycle?.directory;
+  // The Users reader does not require access_policy.read. Bind the exact directory
+  // row to the decision below, without relying on the cross-scope role-key rollup.
+  if (directory && (scope || 'active_role_assignments' in directory)) {
+    const rows = directory.active_role_assignments;
+    if (!Array.isArray(rows) || directory.id !== userId || lifecycle?.user?.id !== userId ||
+      (args.organization_id && directory.organization_id !== args.organization_id)) {
+      throw new Error(rpcName + ' invalid role directory readback');
+    }
+    const matches = rows.filter((row) => row.id === assignmentId ||
+      (row.role_key === roleKey && row.scope_node_id === scope));
+    if (revoke ? matches.length > 0 : matches.length !== 1 || matches[0].id !== assignmentId ||
+      matches[0].role_key !== roleKey || matches[0].scope_node_id !== scope) {
+      throw new Error(rpcName + ' conflicting role directory readback');
+    }
+  } else await requireLiveRbacAssignmentReadback(rpcName, {
+    assignmentId,
+    targetUserId: userId ?? asNonEmptyString(live.target_user_id ?? live.user_id),
+    roleId: roleId ?? asNonEmptyString(live.role_id),
+    roleKey,
+    expectedStatus: revoke ? 'revoked' : 'active',
+    scopeNodeId: scope,
+    effectiveTo: asNonEmptyString(live.effective_to),
+    organizationId: args.organization_id,
+  });
+  if (byKey && userId) {
+    await requireLiveUserSecurityActionReadback(rpcName, userId, rpcName, result, args.reason, {
+      roleKey, assignmentId, scopeNodeId: scope,
+    });
+  }
+  return result;
+}
+
+export function rbac_grant_role_v1(args: RbacGrantArgs) {
+  return writeRole('rbac_grant_role_v1', args);
+}
+
+export function rbac_revoke_role_v1(args: RbacRevokeArgs) {
+  return writeRole('rbac_revoke_role_v1', args);
 }
 
 async function requireLiveTenantSignupRequestReadback(
@@ -1055,6 +1109,7 @@ export async function requireLiveUserSecurityActionReadback(
   expected?: {
     roleKey?: string | null;
     assignmentId?: string | null;
+    scopeNodeId?: string | null;
     inviteEmail?: string | null;
     inviteEmailSent?: boolean | null;
     sendInviteEmailRequested?: boolean | null;
@@ -1134,6 +1189,16 @@ export async function requireLiveUserSecurityActionReadback(
         readbackAssignmentId === expectedAssignmentId ||
         (rowCarriesAssignmentResource && resourceId === expectedAssignmentId) ||
         (!readbackAssignmentId && !rowCarriesAssignmentResource);
+      if (expected?.scopeNodeId !== undefined) {
+        if ((inputs.scope_node_id ?? null) !== expected.scopeNodeId ||
+          (expected.scopeNodeId && ((inputs.effective_to ?? null) !== (result.effective_to ?? null) ||
+            row.decision_outcome !== result.action || inputs.role_id !== result.role_id ||
+            inputs.target_user_id !== targetUserId || inputs.role_key !== expectedRoleKey)) ||
+          ('scope_node_id' in row && row.scope_node_id !== expected.scopeNodeId) ||
+          (rowCarriesAssignmentResource && resourceId !== expectedAssignmentId) ||
+          (expected.scopeNodeId && !rowCarriesAssignmentResource && !readbackAssignmentId) ||
+          (readbackAssignmentId && readbackAssignmentId !== expectedAssignmentId)) return false;
+      }
       const roleMatches = !expectedRoleKey || roleKey === expectedRoleKey;
       const inviteEmail =
         asNonEmptyString(row.invite_email)?.toLowerCase() ??
@@ -1281,7 +1346,13 @@ async function requireLiveRbacAssignmentReadback(
     roleId,
     roleKey,
     expectedStatus,
+    scopeNodeId,
+    effectiveTo,
+    organizationId,
   }: {
+    scopeNodeId?: string | null;
+    effectiveTo?: string | null;
+    organizationId?: string;
     assignmentId?: string | null;
     targetUserId?: string | null;
     roleId?: string | null;
@@ -1309,17 +1380,27 @@ async function requireLiveRbacAssignmentReadback(
   }
 
   const scopedRows = assignmentRows.filter((row) => {
+    if (normalizedAssignmentId) assertReadbackValue(row.id, normalizedAssignmentId, 'assignment.id', rpcName);
+    if (scopeNodeId !== undefined) {
+      assertReadbackValue(row.scope_node_id ?? null, scopeNodeId, 'assignment.scope_node_id', rpcName);
+      if (organizationId) assertReadbackValue(row.organization_id, organizationId, 'assignment.organization_id', rpcName);
+    }
     const roleIdMatches = !normalizedRoleId || asNonEmptyString(row.role_id) === normalizedRoleId;
     const roleKeyMatches = !normalizedRoleKey || asNonEmptyString(row.role_key) === normalizedRoleKey;
     return roleIdMatches && roleKeyMatches;
   });
 
   if (expectedStatus === 'active') {
-    const active = scopedRows.find((row) => !asNonEmptyString(row.revoked_at));
+    const now = Date.now();
+    const active = scopedRows.find((row) => !asNonEmptyString(row.revoked_at) &&
+      (row.effective_from == null || Date.parse(String(row.effective_from)) <= now) &&
+      (row.effective_to == null || Date.parse(String(row.effective_to)) > now) &&
+      (!effectiveTo || Date.parse(String(row.effective_to)) === Date.parse(effectiveTo)));
     if (!active) {
       throw new Error(`${rpcName} backend readback missing active rbac assignment`);
     }
   } else if (expectedStatus === 'revoked') {
+    if (!scopedRows.length) throw new Error(rpcName + ' backend readback missing revoked rbac assignment');
     const active = scopedRows.find((row) => !asNonEmptyString(row.revoked_at));
     if (active) {
       throw new Error(`${rpcName} backend readback assignment ${active.id ?? normalizedAssignmentId ?? normalizedTargetUserId} is still active`);
@@ -1874,64 +1955,12 @@ export async function revoke_session_v1(
   };
 }
 
-export async function grant_user_role_v1(
-  args: DataSourceGrantUserRoleArgs,
-): Promise<Record<string, unknown>> {
-  const result = await phaseC6Rpc('grant_user_role_v1', args, 'user_role_assignment');
-  const { directory } = await requireLiveUserLifecycleReadback('grant_user_role_v1', args.target_user_id);
-  const assignmentId =
-    asNonEmptyString(result.rbac_user_role_assignment_id) ??
-    asNonEmptyString(result.user_role_assignment_id) ??
-    asNonEmptyString(result.assignment_id);
-  await requireLiveUserRoleAssignmentReadback(
-    'grant_user_role_v1',
-    args.target_user_id,
-    args.role_key,
-    assignmentId,
-    directory,
-    'active',
-  );
-  if (liveRpcTarget()) {
-    await requireLiveUserSecurityActionReadback(
-      'grant_user_role_v1',
-      args.target_user_id,
-      'grant_user_role_v1',
-      result,
-      args.reason,
-      { roleKey: args.role_key, assignmentId },
-    );
-  }
-  return { ok: true, target_user_id: args.target_user_id, role_key: args.role_key, ...result };
+export async function grant_user_role_v1(args: DataSourceGrantUserRoleArgs) {
+  return { target_user_id: args.target_user_id, role_key: args.role_key, ...await writeRole('grant_user_role_v1', args) };
 }
 
-export async function revoke_user_role_v1(
-  args: DataSourceRevokeUserRoleArgs,
-): Promise<Record<string, unknown>> {
-  const result = await phaseC6Rpc('revoke_user_role_v1', args, 'user_role_assignment');
-  const { directory } = await requireLiveUserLifecycleReadback('revoke_user_role_v1', args.target_user_id);
-  const assignmentId =
-    asNonEmptyString(result.rbac_user_role_assignment_id) ??
-    asNonEmptyString(result.user_role_assignment_id) ??
-    asNonEmptyString(result.assignment_id);
-  await requireLiveUserRoleAssignmentReadback(
-    'revoke_user_role_v1',
-    args.target_user_id,
-    args.role_key,
-    assignmentId,
-    directory,
-    'revoked',
-  );
-  if (liveRpcTarget()) {
-    await requireLiveUserSecurityActionReadback(
-      'revoke_user_role_v1',
-      args.target_user_id,
-      'revoke_user_role_v1',
-      result,
-      args.reason,
-      { roleKey: args.role_key, assignmentId },
-    );
-  }
-  return { ok: true, target_user_id: args.target_user_id, role_key: args.role_key, ...result };
+export async function revoke_user_role_v1(args: DataSourceRevokeUserRoleArgs) {
+  return { target_user_id: args.target_user_id, role_key: args.role_key, ...await writeRole('revoke_user_role_v1', args) };
 }
 
 export async function suspend_user_v1(

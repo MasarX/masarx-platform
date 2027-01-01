@@ -8511,6 +8511,7 @@ export interface RbacRoleMutationResult extends Record<string, unknown> {
 export interface RbacUserRoleAssignmentMutationResult extends Record<string, unknown> {
   ok: true;
   rbac_user_role_assignment_id: string | null;
+  scope_node_id?: string | null;
   action?: string;
   idempotent_no_op?: boolean;
   correlation_id: string;
@@ -9980,20 +9981,35 @@ export async function ui_list_user_sessions_v1(
 //     environment-only. The local `users` seed status mutation for suspend /
 //     reactivate keeps optimistic refresh consistent — same pattern as
 //     revoke_session_v1's user_sessions prune above.
-export interface DataSourceGrantUserRoleArgs extends Record<string, unknown> {
+interface RoleWriteArgs extends Record<string, unknown> {
+  organization_id?: string;
+  scope_node_id?: string | null;
+  reason?: string;
+}
+export interface DataSourceGrantUserRoleArgs extends RoleWriteArgs {
+  effective_to?: string;
   target_user_id: string;
   role_key: string;
-  reason?: string;
-  organization_id?: string;
+}
+export interface RbacGrantArgs extends RoleWriteArgs {
+  effective_to?: string;
+  role_id: string;
+  user_id?: string;
+  target_user_id?: string;
+}
+export interface RbacRevokeArgs extends RoleWriteArgs {
+  assignment_id?: string;
+  user_id?: string;
+  target_user_id?: string;
+  role_id?: string;
 }
 
 export const grant_user_role_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.grant_user_role_v1);
 
-export interface DataSourceRevokeUserRoleArgs extends Record<string, unknown> {
+export interface DataSourceRevokeUserRoleArgs extends RoleWriteArgs {
   target_user_id: string;
   role_key: string;
-  reason?: string;
-  organization_id?: string;
+  assignment_id?: string;
 }
 
 export const revoke_user_role_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.revoke_user_role_v1);

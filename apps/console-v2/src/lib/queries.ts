@@ -2034,7 +2034,7 @@ export function useDeleteRbacRole() {
 export function useGrantRbacRole() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: Record<string, unknown>) => api.rbac_grant_role_v1(args),
+    mutationFn: (args: api.RbacGrantArgs) => api.rbac_grant_role_v1(args),
     onSuccess: async () => {
       await refreshRbacRoleProjections(qc);
       await Promise.all([
@@ -2047,7 +2047,7 @@ export function useGrantRbacRole() {
 export function useRevokeRbacRole() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: Record<string, unknown>) => api.rbac_revoke_role_v1(args),
+    mutationFn: (args: api.RbacRevokeArgs) => api.rbac_revoke_role_v1(args),
     onSuccess: async () => {
       await refreshRbacRoleProjections(qc);
       await Promise.all([
@@ -3831,18 +3831,6 @@ interface UsersCommandArgs extends Record<string, unknown> {
   target_user_id: string;
 }
 
-interface UsersGrantRoleArgs extends UsersCommandArgs {
-  /** Canonical role key (super_admin / ops_admin / account_manager / ...). */
-  role_key: string;
-  /** Optional free-text rationale (audited in decision_log when shipped). */
-  reason?: string;
-}
-
-interface UsersRevokeRoleArgs extends UsersCommandArgs {
-  role_key: string;
-  reason?: string;
-}
-
 interface UsersSuspendArgs extends UsersCommandArgs {
   reason?: string;
 }
@@ -3896,7 +3884,7 @@ function reconcileCachedUserLifecycleStatus(
 export function useGrantUserRole() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: UsersGrantRoleArgs) => api.grant_user_role_v1(args),
+    mutationFn: (args: api.GrantUserRoleArgs) => api.grant_user_role_v1(args),
     onSuccess: async () => {
       await refreshListQueries(qc, ['users', 'user_directory', 'rbac_user_role_assignments']);
       await refreshCompleteListQueries(qc, ['users', 'user_directory']);
@@ -3914,7 +3902,7 @@ export function useGrantUserRole() {
 export function useRevokeUserRole() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: UsersRevokeRoleArgs) => api.revoke_user_role_v1(args),
+    mutationFn: (args: api.RevokeUserRoleArgs) => api.revoke_user_role_v1(args),
     onSuccess: async () => {
       await refreshListQueries(qc, ['users', 'user_directory', 'rbac_user_role_assignments']);
       await refreshCompleteListQueries(qc, ['users', 'user_directory']);

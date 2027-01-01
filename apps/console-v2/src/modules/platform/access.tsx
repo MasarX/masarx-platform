@@ -34,6 +34,8 @@ import { Icon } from '@/components/Icon';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { useModal, useDrawer } from '@/hooks/useOverlay';
+import { useRoleScope, type RoleScope } from './use-role-scope';
+import { useUrlSource } from '@/lib/url-params';
 import { useIdentity } from '@/lib/identity';
 import { catalogLabel } from '@/lib/decision-labels';
 import {
@@ -171,6 +173,7 @@ interface RbacRolePermissionRow extends Record<string, unknown> {
 }
 
 interface RbacUserRoleAssignmentRow extends Record<string, unknown> {
+  scope_node_id?: string | null;
   id: string;                                // SSOT: rbac_user_role_assignments.id
   organization_id: string;                   // SSOT: rbac_user_role_assignments.organization_id
   user_id: string;                           // SSOT: rbac_user_role_assignments.user_id
@@ -566,6 +569,21 @@ type AccessTabKey = 'matrix' | 'policy' | 'roles' | 'assignments' | 'templates' 
 // -----------------------------------------------------------------------------
 
 export function AccessModule() {
+  const identity = useIdentity();
+  const requestedScope = readAuthorizedConsoleScopeOverride(identity, useUrlSource());
+  const tenantId = requestedScope?.scopeType === 'tenant'
+    ? requestedScope.scopeId
+    : identity.scope.tenant?.id ?? (identity.isTenantUser() ? identity.user.organization_id : null);
+  const roleScope = useRoleScope(requestedScope && requestedScope.scopeType !== 'tenant' ? null : tenantId);
+  if (roleScope.loading) return <StateView kind="loading" />;
+  return <AccessSurface key={roleScope.owner} roleScope={roleScope} tenantId={tenantId} requestedScope={requestedScope} />;
+}
+
+function AccessSurface({ roleScope, tenantId, requestedScope }: {
+  roleScope: RoleScope;
+  tenantId: string | null;
+  requestedScope: ReturnType<typeof readAuthorizedConsoleScopeOverride>;
+}) {
   const fieldId = useId();
   const t = useT();
   const { locale, fmtDateTime } = useI18n();
@@ -579,14 +597,6 @@ export function AccessModule() {
   // CLAIM-PLATFORM-ACCESS / Phase C6 — canonical request_capability_grant_v1
   // RPC. Replaces the PREVIEW chip + synthetic toast.
   const requestGrantMutation = useRequestCapabilityGrant();
-  const requestedScope = useMemo(
-    () => readAuthorizedConsoleScopeOverride({ user }),
-    [user.access_scope_type],
-  );
-  const tenantId =
-    requestedScope?.scopeType === 'tenant'
-      ? requestedScope.scopeId
-      : scope.tenant?.id ?? (user.access_scope_type === 'tenant' ? user.organization_id : null);
   const effectiveAccessScopeType = requestedScope?.scopeType ?? user.access_scope_type;
   const effectiveAccessScopeId =
     requestedScope
@@ -636,6 +646,9 @@ export function AccessModule() {
     tenantFilter,
     accessReadQueryOptions,
   );
+  const assignments = (assignmentsQuery.data?.rows ?? []).filter((row) =>
+    roleScope.valid && row.organization_id === tenantId && (row.scope_node_id ?? null) === (roleScope.nodeId ?? null),
+  );
   const templatesQuery = useResourceList<RbacRoleTemplateRow>(
     'rbac_role_templates',
     undefined,
@@ -657,14 +670,14 @@ export function AccessModule() {
     [rolesQuery.data],
   );
   const canOpenGrantRole =
-    !!tenantId &&
+    roleScope.valid && !!tenantId && !assignmentsQuery.isLoading && !assignmentsQuery.error &&
     !usersQuery.isLoading &&
     !usersQuery.error &&
     userOptions.length > 0 &&
     !rolesQuery.isLoading &&
     !rolesQuery.error &&
     grantableRoleOptions.length > 0;
-  const grantRoleBlockedReason = usersQuery.error
+  const grantRoleBlockedReason = tenantId && !roleScope.valid ? roleScope.label : usersQuery.error
     ? accessQueryErrorHint(usersQuery.error, t('platformAccess.accessModule.couldNotLoadUsersForRoleGrants'))
     : rolesQuery.error
       ? accessQueryErrorHint(rolesQuery.error, t('platformAccess.accessModule.couldNotLoadRolesForRoleGrants'))
@@ -1023,7 +1036,7 @@ export function AccessModule() {
   const tabs: Array<ModuleTab<AccessTabKey>> = [
     { key: 'matrix', label: t('platformAccess.matrix.tab') },
     { key: 'roles', label: t('platformAccess.accessModule.roles'), count: loadedCount(rolesQuery) },
-    { key: 'assignments', label: t('platformAccess.accessModule.assignments'), count: loadedCount(assignmentsQuery) },
+    { key: 'assignments', label: t('platformAccess.accessModule.assignments'), count: assignmentsQuery.data ? assignments.length : undefined },
     { key: 'templates', label: t('platformAccess.accessModule.templates'), count: loadedCount(templatesQuery) },
     { key: 'requests', label: t('platformAccess.accessModule.requests'), count: loadedCount(grantRequestsQuery) },
     { key: 'policy', label: t('platformAccess.accessModule.policy'), count: access.data ? policyCaps.length : undefined },
@@ -1049,7 +1062,7 @@ export function AccessModule() {
             decision={decision}
             steps={scopePath}
             winner={winningScopeType}
-            holders={(assignmentsQuery.data?.rows ?? [])
+            holders={assignments
               .filter((assignment) => assignment.role_id === row?.id && !assignment.revoked_at)
               .map(
                 (assignment) =>
@@ -1198,6 +1211,7 @@ export function AccessModule() {
   };
 
   const openGrantRole = () => {
+    if (!canOpenGrantRole || !tenantId) return;
     let userId = userOptions[0]?.id ?? '';
     let roleId = grantableRoleOptions[0]?.id ?? '';
     const hasUsers = userOptions.length > 0;
@@ -1205,6 +1219,7 @@ export function AccessModule() {
       title: t('platformAccess.accessModule.grantRoleToUser'),
       body: (
         <div data-testid="rbac-grant-modal-body">
+          <bdi>{roleScope.label}</bdi>
           <p
             className="state__hint"
             style={{
@@ -1273,11 +1288,18 @@ export function AccessModule() {
             onClick={() => {
               const selectedUser = userOptions.find((u) => u.id === userId);
               const selectedRole = grantableRoleOptions.find((r) => r.id === roleId);
+              if (!selectedUser || !selectedRole || selectedRole.organization_id !== tenantId ||
+                selectedUser.organization_id !== tenantId) return;
+              const occupied = assignmentsQuery.data?.rows.some((row) => row.user_id === userId &&
+                row.role_id === roleId && !row.revoked_at &&
+                (row.scope_node_id ?? null) !== (roleScope.nodeId ?? null));
+              if (occupied) return pushToast(t('platformUsers.rolesTab.scopeConflict'), 'danger');
               grantRole.mutate(
                 {
                   organization_id: tenantId,
                   user_id: userId,
                   role_id: roleId,
+                  ...(roleScope.nodeId && { scope_node_id: roleScope.nodeId }),
                 },
                 {
                   onSuccess: async (result) => {
@@ -1305,6 +1327,7 @@ export function AccessModule() {
   };
 
   const openRevokeAssignment = (assignment: RbacUserRoleAssignmentRow) => {
+    if (!assignments.includes(assignment) || assignment.revoked_at) return;
     let reason = '';
     modal.open({
       title: fill(t('platformAccess.accessModule.revokeRole'), {
@@ -1312,6 +1335,7 @@ export function AccessModule() {
       }),
       body: (
         <div data-testid="rbac-revoke-modal-body">
+          <bdi>{roleScope.label}</bdi>
           <p
             className="state__hint"
             style={{
@@ -1351,6 +1375,9 @@ export function AccessModule() {
                 {
                   assignment_id: assignment.id,
                   organization_id: assignment.organization_id,
+                  user_id: assignment.user_id,
+                  role_id: assignment.role_id,
+                  ...(roleScope.nodeId && { scope_node_id: roleScope.nodeId }),
                   reason,
                 },
                 {
@@ -1458,7 +1485,7 @@ export function AccessModule() {
 
   const openRoleDrawer = (role: RbacRoleRow) => {
     const perms = (rolePermsQuery.data?.rows ?? []).filter((p) => p.role_id === role.id);
-    const assignees = (assignmentsQuery.data?.rows ?? []).filter(
+    const assignees = assignments.filter(
       (a) => a.role_id === role.id && !a.revoked_at,
     );
     // W23 — pull paired projection rollups for this role, if available.
@@ -1576,6 +1603,7 @@ export function AccessModule() {
             )}
           </ul>
           <div className="section-eyebrow" style={{ marginTop: 0 }}>{t('platformAccess.accessModule.activeAssignees')}</div>
+          <bdi>{roleScope.label}</bdi>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} data-testid="rbac-role-drawer-assignees">
             {assignees.length === 0 ? (
               <li style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
@@ -2199,6 +2227,7 @@ export function AccessModule() {
       {tab === 'assignments' ? (
         <div data-testid="access-assignments-pane">
           <div className="section-eyebrow">{t('platformAccess.accessModule.userRoleAssignments')}</div>
+          {roleScope.valid ? <bdi>{roleScope.label}</bdi> : null}
           {canApprove && grantRoleBlockedReason ? (
             <StateView
               kind={
@@ -2232,7 +2261,7 @@ export function AccessModule() {
           ) : (
             <DataTable<RbacUserRoleAssignmentRow>
               columns={ASSIGNMENT_COLUMNS}
-              rows={assignmentsQuery.data?.rows ?? []}
+              rows={assignments}
               viewKey="rbac_user_role_assignments"
               entityKind="rbac_user_role_assignments"
               rowActions={[
