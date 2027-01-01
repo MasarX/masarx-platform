@@ -67,6 +67,34 @@ CREATE TRIGGER guard_financial_retention_review BEFORE INSERT OR UPDATE ON publi
 CREATE TRIGGER guard_financial_retention_review BEFORE INSERT OR UPDATE ON public.marketplace_disputes
   FOR EACH ROW EXECUTE FUNCTION public.guard_financial_retention_review_v1();
 
+-- A writer queued behind the batch may already have resolved a UUID. Check
+-- both polymorphic roles in the actual insert, after any wait on the ledger,
+-- and keep the matching tenant account alive through commit.
+CREATE FUNCTION public.guard_bank_ledger_reference_v1()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_id uuid;
+BEGIN
+  FOR v_id IN
+    SELECT DISTINCT ref FROM (VALUES (NEW.account_type,NEW.account_id),
+                                    (NEW.subject_type,NEW.subject_id)) AS refs(kind,ref)
+    WHERE kind IN ('bank','bank_account') AND ref IS NOT NULL ORDER BY ref
+  LOOP
+    PERFORM FROM public.bank_accounts b
+      WHERE b.id = v_id AND b.organization_id = NEW.organization_id FOR KEY SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Missing bank account in ledger organization' USING ERRCODE = '23503';
+    END IF;
+  END LOOP;
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.guard_bank_ledger_reference_v1() FROM PUBLIC, anon, authenticated, service_role;
+CREATE TRIGGER guard_bank_ledger_reference BEFORE INSERT ON public.finance_events
+  FOR EACH ROW WHEN (NEW.account_type IN ('bank','bank_account') OR NEW.subject_type IN ('bank','bank_account'))
+  EXECUTE FUNCTION public.guard_bank_ledger_reference_v1();
+
 CREATE INDEX bank_accounts_retention_due_idx ON public.bank_accounts(retention_closed_at, id)
   WHERE retention_closed_at IS NOT NULL;
 CREATE INDEX marketplace_disputes_retention_due_idx ON public.marketplace_disputes(retention_closed_at, id)
@@ -83,7 +111,7 @@ AS $function$
   WITH roots AS (
     SELECT unnest(ARRAY['finance_events','decision_log','settlement_events','settlement_batches',
       'billing_invoices','billing_invoice_lines','billing_invoice_events','bank_recon_matches',
-      'marketplace_events','marketplace_reputation_events','domain_events','artifact_links']) AS name
+      'marketplace_events','marketplace_reputation_events','domain_events','artifact_links','tasks','task_events']) AS name
   )
   SELECT EXISTS (
     SELECT FROM roots r JOIN public.archiving_history h
@@ -95,6 +123,14 @@ AS $function$
     WHERE c.relkind IN ('r','p','f') AND (
       n.nspname = 'archive' OR (n.nspname = 'public' AND c.relname <> r.name
         AND r.name IN ('finance_events','decision_log') AND NOT c.relispartition))
+  ) OR EXISTS (
+    -- Detached legacy ledger copies may have lost both name and history.
+    SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+    WHERE n.nspname IN ('archive','public') AND c.relkind IN ('r','p','f')
+      AND c.oid <> 'public.finance_events'::regclass AND NOT c.relispartition
+      AND a.attname IN ('account_id','subject_id','occurred_at')
+    GROUP BY c.oid HAVING count(*) = 3
   );
 $function$;
 REVOKE ALL ON FUNCTION public.retention_finance_history_missing_v1() FROM PUBLIC, anon, authenticated, service_role;
@@ -137,6 +173,7 @@ AS $function$
         AND c.requester_organization_id IN (d.opened_by_organization_id, d.counterparty_organization_id)
         AND c.supplier_organization_id IN (d.opened_by_organization_id, d.counterparty_organization_id)
         AND c.requester_organization_id <> c.supplier_organization_id
+        AND w.materialization_state IN ('manual','materialized','pending')
         AND c.pending_change IS NULL AND c.settlement_reversed_at IS NULL AND w.settlement_reversed_at IS NULL
         AND NOT (c.metadata ? 'settlement' OR r.metadata ? 'settlement' OR w.metadata ? 'settlement')
         AND r.closed_at <= least(p_now, statement_timestamp())
@@ -161,12 +198,61 @@ REVOKE ALL ON FUNCTION public.retention_dispute_eligible_v1(public.marketplace_d
 
 -- Resolve all due IDs in one pass. In particular, join ledger references and parse
 -- each JSON payload once per batch rather than once per candidate. Candidate
--- tables are held stable through the physical delete by the batch runner.
+-- and evidence tables stay stable through deletion in both live and restore
+-- calls. Both callers lock holds first and verify physical identity at DELETE.
 CREATE FUNCTION public.retention_financial_candidates_v1(
   p_relation text, p_now timestamptz, p_days integer, p_months integer
 )
-RETURNS TABLE(id uuid) LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp
+RETURNS TABLE(id uuid) LANGUAGE plpgsql VOLATILE SET search_path TO pg_catalog, pg_temp
+SET timezone TO 'UTC'
 AS $function$
+DECLARE
+  v_fk record;
+  v_has_fk boolean := false;
+BEGIN
+  IF p_relation IS NULL OR p_relation NOT IN ('public.bank_accounts','public.marketplace_disputes') THEN
+    RETURN;
+  END IF;
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'Financial retention requires fresh dependency reads' USING ERRCODE = '25000';
+  END IF;
+  -- No native FK serializes polymorphic writers. Defer a busy batch without
+  -- waiting, then use a fresh snapshot after taking the writer barriers.
+  BEGIN
+    LOCK TABLE public.archiving_history, public.finance_events, public.bank_recon_matches,
+      public.settlement_batches, public.settlement_events, public.billing_invoices,
+      public.billing_invoice_lines, public.billing_invoice_events, public.artifact_links,
+      public.tasks, public.task_events, public.decision_log, public.domain_events, public.marketplace_events,
+      public.marketplace_reputation_events, public.workflow_runs IN SHARE MODE NOWAIT;
+    IF p_relation = 'public.bank_accounts' THEN
+      LOCK TABLE public.settings, public.organization_lifecycle IN SHARE MODE NOWAIT;
+      LOCK TABLE public.bank_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+    ELSE
+      LOCK TABLE public.marketplace_requests, public.marketplace_contracts,
+        public.marketplace_work_packages IN SHARE MODE NOWAIT;
+      LOCK TABLE public.marketplace_disputes IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+    END IF;
+    -- The shared FK check covers ID references. Refuse other keys and
+    -- serialize FK inserts before taking the candidate snapshot.
+    FOR v_fk IN
+      SELECT f.conrelid::regclass AS child, EXISTS (
+        SELECT FROM pg_attribute a WHERE a.attrelid = f.confrelid
+          AND a.attnum = ANY(f.confkey) AND a.attname = 'id') AS uses_id
+      FROM pg_constraint f WHERE f.contype = 'f' AND f.confrelid = p_relation::regclass
+      ORDER BY f.conrelid
+    LOOP
+      IF NOT v_fk.uses_id THEN
+        RAISE EXCEPTION 'Unsupported alternate-key dependency' USING ERRCODE = '55000';
+      END IF;
+      EXECUTE format('LOCK TABLE %s IN SHARE MODE NOWAIT', v_fk.child);
+      v_has_fk := true;
+    END LOOP;
+  EXCEPTION WHEN lock_not_available THEN
+    RAISE NOTICE 'Retention deferred: busy financial dependencies for %', p_relation;
+    RETURN;
+  END;
+  IF public.retention_finance_history_missing_v1() THEN RETURN; END IF;
+  RETURN QUERY
   WITH candidates AS MATERIALIZED (
     SELECT b.id, b.organization_id AS org, b.key, ARRAY[b.id] AS anchors
     FROM public.bank_accounts b
@@ -202,6 +288,7 @@ AS $function$
     UNION ALL SELECT organization_id, metadata FROM public.billing_invoices
     UNION ALL SELECT organization_id, payload FROM public.billing_invoice_events
     UNION ALL SELECT organization_id, metadata FROM public.tasks
+    UNION ALL SELECT organization_id, payload FROM public.task_events
     UNION ALL SELECT NULL, context FROM public.workflow_runs
     UNION ALL SELECT CASE WHEN scope_type = 'tenant' THEN scope_id END, cached_value
       FROM public.settings WHERE category = 'bank_reconciliation_policy' AND p_relation = 'public.bank_accounts'
@@ -225,7 +312,10 @@ AS $function$
     UNION ALL SELECT c.id FROM candidates c JOIN public.marketplace_events e ON e.resource_id = c.id
     UNION ALL SELECT c.id FROM candidates c JOIN public.marketplace_reputation_events e ON e.subject_resource_id = c.id
   )
-  SELECT c.id FROM candidates c WHERE NOT EXISTS (SELECT FROM blocked b WHERE b.id = c.id);
+  SELECT c.id FROM candidates c WHERE NOT EXISTS (SELECT FROM blocked b WHERE b.id = c.id)
+    -- The set-based ledger joins above already cover both bank aliases.
+    AND (NOT v_has_fk OR NOT public.retention_is_shared_v1(p_relation::regclass, c.id));
+END;
 $function$;
 REVOKE ALL ON FUNCTION public.retention_financial_candidates_v1(text, timestamptz, integer, integer)
   FROM PUBLIC, anon, authenticated, service_role;
@@ -282,7 +372,7 @@ BEGIN
   IF NOT FOUND THEN RETURN 0; END IF;
   -- Resolve the key and reference checks once per batch. The cache path has
   -- no tenant or incoming FKs and should never serialize the address payload.
-  SELECT c.relname, c.oid IN ('public.bank_accounts'::regclass, 'public.marketplace_disputes'::regclass) OR EXISTS (
+  SELECT c.relname, c.oid NOT IN ('public.bank_accounts'::regclass, 'public.marketplace_disputes'::regclass) AND EXISTS (
            SELECT FROM pg_constraint f WHERE f.contype = 'f' AND f.confrelid = c.oid),
          EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organization_id'),
          cardinality(pk.conkey) = 1
@@ -301,9 +391,6 @@ BEGIN
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
   v_financial := v_table IN ('bank_accounts','marketplace_disputes');
   IF v_financial THEN
-    IF current_setting('transaction_isolation') <> 'read committed' THEN
-      RAISE EXCEPTION 'Financial retention requires fresh dependency reads' USING ERRCODE = '25000';
-    END IF;
     v_now := least(v_now, statement_timestamp());
     -- Do not take any writer barriers when there is nothing due.
     IF v_table = 'bank_accounts' THEN
@@ -313,27 +400,6 @@ BEGIN
       WHERE retention_closed_at + make_interval(months => (r.config->>'retention_months')::integer) <= v_now) THEN
       RETURN 0;
     END IF;
-    -- No native FK serializes polymorphic writers. Defer a busy batch without
-    -- waiting, then use a fresh snapshot after taking the writer barriers.
-    BEGIN
-      LOCK TABLE public.archiving_history, public.finance_events, public.bank_recon_matches,
-        public.settlement_batches, public.settlement_events, public.billing_invoices,
-        public.billing_invoice_lines, public.billing_invoice_events, public.artifact_links,
-        public.tasks, public.decision_log, public.domain_events, public.marketplace_events,
-        public.marketplace_reputation_events, public.workflow_runs IN SHARE MODE NOWAIT;
-      IF v_table = 'bank_accounts' THEN
-        LOCK TABLE public.settings, public.organization_lifecycle IN SHARE MODE NOWAIT;
-        LOCK TABLE public.bank_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-      ELSE
-        LOCK TABLE public.marketplace_requests, public.marketplace_contracts,
-          public.marketplace_work_packages IN SHARE MODE NOWAIT;
-        LOCK TABLE public.marketplace_disputes IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-      END IF;
-    EXCEPTION WHEN lock_not_available THEN
-      RAISE NOTICE 'Retention deferred: busy financial dependencies for %', r.rule_key;
-      RETURN 0;
-    END;
-    IF public.retention_finance_history_missing_v1() THEN RETURN 0; END IF;
   END IF;
   EXECUTE format($sql$
     WITH doomed AS (

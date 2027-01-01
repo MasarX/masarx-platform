@@ -19,7 +19,7 @@ SELECT throws_ok($$INSERT INTO public.retention_policy_rules(rule_key,category,r
   retention_days,enabled) VALUES ('other_dispute','marketplace','public.marketplace_disputes',
   'created_at',0,true)$$, '23514', NULL, 'no generic dispute alias');
 SELECT ok(NOT EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
-  AND p.proname IN ('guard_financial_retention_review_v1','retention_bank_eligible_v1','retention_dispute_eligible_v1',
+  AND p.proname IN ('guard_financial_retention_review_v1','guard_bank_ledger_reference_v1','retention_bank_eligible_v1','retention_dispute_eligible_v1',
     'retention_financial_candidates_v1','retention_finance_history_missing_v1')
   AND (has_function_privilege('authenticated', p.oid, 'EXECUTE') OR has_function_privilege('anon', p.oid, 'EXECUTE')
        OR has_function_privilege('service_role', p.oid, 'EXECUTE'))), 'no direct access to internal eligibility helpers');
@@ -39,7 +39,7 @@ SELECT throws_ok($$INSERT INTO public.bank_accounts(organization_id,key,currency
 CREATE TEMP TABLE bank_cases AS
   SELECT gen_random_uuid() AS id, key, owner_id AS org FROM parties,
   unnest(ARRAY['due','fresh','active','disabled','held','unknown','vat','reopened','batch','invoice',
-               'artifact','linked','future','archive']) key
+               'artifact','linked','future','archive','task_only','task_uuid']) key
   UNION ALL SELECT gen_random_uuid(), 'due', other_id FROM parties;
 CREATE TEMP TABLE closed_tenants AS
   SELECT gen_random_uuid() AS tenant, key, CASE key
@@ -82,6 +82,19 @@ INSERT INTO public.retention_legal_holds(relation_name,record_id,organization_id
 INSERT INTO public.settlement_batches(organization_id,kind,scope_type,status,metadata)
   SELECT org,'payout','marketplace_contract','open',jsonb_build_object('source',
     jsonb_build_object('bank_account_key',upper(key))) FROM bank_cases WHERE key = 'batch';
+-- Reconciliation reads the latest task event, independently of tasks.metadata.
+WITH task_type AS (
+  INSERT INTO public.task_types(organization_id,key,name)
+    SELECT owner_id,'retention_deposit','Synthetic deposit' FROM parties
+    RETURNING id,organization_id,key
+), task AS (
+  INSERT INTO public.tasks(organization_id,task_type_id,task_type_key,status,priority)
+    SELECT organization_id,id,key,'open',1 FROM task_type RETURNING id,organization_id
+)
+INSERT INTO public.task_events(task_id,organization_id,event_type,payload,task_version)
+  SELECT t.id,t.organization_id,'created',
+    jsonb_build_object('bank_account_key',' TASK_ONLY ','details',jsonb_build_object('bank_account_id',x.id)),1
+  FROM task t JOIN bank_cases x ON x.org = t.organization_id AND x.key = 'task_uuid';
 INSERT INTO public.clients(id,organization_id,name,slug)
   SELECT gen_random_uuid(),owner_id,'Synthetic','retention-client' FROM parties;
 INSERT INTO public.billing_invoices(organization_id,client_id,currency,metadata)
@@ -106,7 +119,21 @@ DELETE FROM public.archiving_history WHERE partition_name = 'finance_events_synt
 CREATE TABLE archive.finance_events_untracked_retention (id uuid);
 SELECT is(public.retention_delete_batch_v1('bank_accounts',10,'2000-03-31 12:00Z'),0,
   'a detached unregistered ledger also blocks deletion');
-DROP TABLE archive.finance_events_untracked_retention;
+ALTER TABLE archive.finance_events_untracked_retention RENAME TO renamed_ledger;
+ALTER TABLE archive.renamed_ledger ADD COLUMN account_id uuid, ADD COLUMN subject_id uuid, ADD COLUMN occurred_at timestamptz;
+SELECT is(public.retention_delete_batch_v1('bank_accounts',10,'2000-03-31 12:00Z'),0,
+  'the ledger shape catches a renamed archive with no history');
+DROP TABLE archive.renamed_ledger;
+SAVEPOINT alternate_reference;
+CREATE TABLE public.retention_bank_key_fixture (
+  organization_id uuid, key text,
+  FOREIGN KEY (organization_id,key) REFERENCES public.bank_accounts(organization_id,key) ON DELETE CASCADE
+);
+INSERT INTO public.retention_bank_key_fixture SELECT tenant,key FROM closed_tenants WHERE key = 'due';
+SELECT throws_ok($$SELECT public.retention_delete_batch_v1('bank_accounts',10,'2000-03-31 12:00Z')$$,
+  '55000','Unsupported alternate-key dependency','a key-based FK cannot silently cascade');
+SELECT is((SELECT count(*) FROM public.retention_bank_key_fixture),1::bigint,'alternate-key child survives');
+ROLLBACK TO alternate_reference;
 INSERT INTO public.retention_legal_holds(relation_name,record_id,reason)
   SELECT 'public.bank_accounts',id,'Current global hold' FROM bank_cases WHERE key = 'archive';
 SELECT is(public.retention_delete_batch_v1('bank_accounts',1,'2000-03-31 11:59:59.999999Z'),0,
@@ -119,6 +146,8 @@ RESET ROLE;
 SELECT results_eq($$SELECT x.id FROM bank_cases x LEFT JOIN public.bank_accounts b ON b.id = x.id WHERE b.id IS NULL$$,
   $$SELECT x.id FROM bank_cases x JOIN closed_tenants c ON x.org = c.tenant WHERE x.key = 'due'$$,
   'exact expiry preserves fresh, reconcilable, VAT, held, active, reactivated and other-tenant details');
+SELECT is((SELECT count(*) FROM public.bank_accounts b JOIN bank_cases x USING(id)
+  WHERE x.key IN ('task_only','task_uuid')),2::bigint,'task event key and nested UUID both protect accounts');
 SELECT is((SELECT count(*) FROM public.retention_bank_reference_fixture),1::bigint,'no cascaded loss');
 SELECT is((SELECT count(*) FROM public.retention_erasure_replay e JOIN bank_cases x ON x.id = e.record_id
   WHERE e.organization_id = x.org AND e.root_relation_name = 'public.bank_accounts'
@@ -127,6 +156,30 @@ SELECT is(public.retention_delete_batch_v1('bank_accounts',10,'infinity'),1,
   'a future cutoff can expire fresh historical data but cannot bypass the current ninety-day floor');
 SELECT ok(EXISTS (SELECT FROM public.bank_accounts b JOIN bank_cases x USING (id) WHERE x.key = 'future'),
   'a caller cannot erase a just-closed account');
+
+-- Exercise the insert boundary after deletion, as a waiting writer would.
+-- A failure must roll back both its decision and its idempotency claim.
+SELECT throws_ok($$SELECT public.record_bank_statement_event_v1(jsonb_build_object(
+  'organization_id',x.org,'bank_account_id',x.id,'amount',1,'currency','SAR',
+  'direction','in','idempotency_key','synthetic-late-statement'))
+  FROM bank_cases x JOIN closed_tenants c ON c.tenant = x.org WHERE x.key = 'due'$$,
+  '23503','Missing bank account in ledger organization','the statement RPC cannot write to an erased UUID');
+SELECT ok(NOT EXISTS (SELECT FROM public.finance_event_dedupe f JOIN closed_tenants c ON c.tenant = f.organization_id
+  WHERE f.idempotency_key = 'synthetic-late-statement') AND NOT EXISTS (
+    SELECT FROM public.decision_log d JOIN bank_cases x ON d.resource_id = x.id WHERE x.key = 'due'),
+  'failed statement leaves no decision or dedupe claim');
+SELECT throws_ok($$INSERT INTO public.finance_events(organization_id,event_type,direction,amount,currency,
+  account_type,subject_type,subject_id)
+  SELECT p.other_id,'bank_statement','in',1,'SAR','external','bank',x.id
+  FROM bank_cases x, parties p WHERE x.key = 'active'$$,
+  '23503','Missing bank account in ledger organization','legacy subject references require the same tenant');
+SELECT lives_ok($$SELECT public.record_bank_statement_event_v1(jsonb_build_object(
+  'organization_id',org,'bank_account_id',id,'amount',1,'currency','SAR',
+  'direction','in','idempotency_key','synthetic-current-statement'))
+  FROM bank_cases WHERE key = 'active'$$,'an existing account still accepts a statement');
+SELECT is((SELECT count(*) FROM public.finance_events f JOIN bank_cases x ON f.account_id = x.id
+  WHERE x.key = 'active' AND f.subject_id = x.id AND f.organization_id = x.org),1::bigint,
+  'valid statement has both bank references and the right tenant');
 
 -- Completed manual work is independent of the disposition of the dispute.
 -- Use separate contracts so that one unresolved sibling cannot mask any other test.
@@ -137,7 +190,7 @@ CREATE TEMP TABLE cases AS
       WHEN 'fresh' THEN '1999-03-01 12:00:00.000001Z'::timestamptz
       WHEN 'due' THEN '1999-03-01 12:00Z'::timestamptz ELSE '1999-02-01Z'::timestamptz END AS ended
   FROM unnest(ARRAY['due','leap','fresh','held','parent_hold','event','reputation','unknown','open',
-    'reopened','unreviewed','sibling','cross_tenant','settlement','reversed','active','artifact']) kind;
+    'reopened','unreviewed','sibling','cross_tenant','settlement','reversed','active','artifact','failed']) kind;
 INSERT INTO public.marketplace_requests(id,requester_organization_id,request_kind_key,title,status,closed_at)
   SELECT req,owner_id,'capacity_block','Synthetic','completed','1999-01-01Z' FROM cases,parties;
 INSERT INTO public.marketplace_offers(id,request_id,supplier_participant_profile_id,supplier_organization_id,pricing)
@@ -150,8 +203,9 @@ INSERT INTO public.marketplace_contracts(id,request_id,award_id,requester_organi
   SELECT contract,req,award,owner_id,supplier,profile,CASE kind WHEN 'active' THEN 'active' ELSE 'completed' END,
     '1999-01-01Z',CASE WHEN kind = 'reversed' THEN '1999-01-02Z'::timestamptz END FROM cases,parties;
 INSERT INTO public.marketplace_work_packages(id,contract_id,request_id,award_id,requester_organization_id,
-  supplier_organization_id,supplier_participant_profile_id,status,completed_at)
-  SELECT work,contract,req,award,owner_id,supplier,profile,'completed','1999-01-01Z' FROM cases,parties;
+  supplier_organization_id,supplier_participant_profile_id,status,completed_at,materialization_state)
+  SELECT work,contract,req,award,owner_id,supplier,profile,'completed','1999-01-01Z',
+    CASE kind WHEN 'failed' THEN 'failed' ELSE 'manual' END FROM cases,parties;
 INSERT INTO public.marketplace_disputes(id,request_id,contract_id,work_package_id,opened_by_organization_id,
   counterparty_organization_id,status,title,resolved_by_user_id,resolved_at,created_at,updated_at,metadata)
   SELECT dispute,req,contract,work,CASE WHEN kind = 'leap' THEN supplier ELSE owner_id END,
@@ -191,6 +245,25 @@ INSERT INTO public.settlement_batches(organization_id,kind,scope_type,subject_ty
   SELECT supplier,'payout','marketplace_contract','marketplace_contract',contract,'open'
   FROM cases,parties WHERE kind = 'settlement';
 
+-- The restore worker uses the same pre-delete candidate set, before combining
+-- it with its own record and physical-table holds and immutable event keys.
+SAVEPOINT party_review;
+INSERT INTO public.retention_legal_holds(relation_name,record_id,organization_id,reason,starts_at)
+  SELECT 'public.organizations',supplier,supplier,'Counterparty review','1999-01-01Z' FROM parties;
+SELECT is((SELECT count(*) FROM public.retention_financial_candidates_v1(
+  'public.marketplace_disputes','2000-03-01 12:00Z',0,12)),0::bigint,
+  'counterparty organization hold excludes the due row from live and restore eligibility');
+UPDATE public.retention_legal_holds SET record_id = owner_id,organization_id = owner_id
+  FROM parties WHERE reason = 'Counterparty review';
+SELECT is((SELECT count(*) FROM public.retention_financial_candidates_v1(
+  'public.marketplace_disputes','2000-03-01 12:00Z',0,12)),0::bigint,
+  'opener organization hold also excludes the due row from both paths');
+ROLLBACK TO party_review;
+SELECT results_eq($$SELECT x.kind FROM public.retention_financial_candidates_v1(
+  'public.marketplace_disputes','2000-03-01 12:00Z',0,12) c JOIN cases x ON x.dispute = c.id ORDER BY 1$$,
+  $$VALUES ('due'::text),('held')$$,
+  'shared custody excludes retained events, active work, contract holds, failed materialization and settlement links');
+
 SET LOCAL ROLE service_role;
 SELECT is(public.retention_delete_batch_v1('marketplace_disputes',1,'2000-02-29 12:00Z'),0,
   '365 days does not complete twelve calendar months across February 29');
@@ -224,6 +297,8 @@ SELECT throws_ok($$UPDATE public.retention_erasure_replay
   WHERE root_relation_name = 'public.marketplace_disputes'$$,
   '42501',NULL,'batch operators cannot rewrite dispute provenance');
 RESET ROLE;
+SELECT ok(EXISTS (SELECT FROM public.marketplace_disputes d JOIN cases x ON x.dispute = d.id
+  WHERE x.kind = 'failed'),'failed materialization blocks expiry despite completed status');
 SELECT is((SELECT count(*) FROM cases x JOIN public.marketplace_disputes d ON d.id = x.dispute
   JOIN public.marketplace_events e ON e.resource_id = d.id
   WHERE x.kind = 'event' AND e.resource_type = 'marketplace_dispute' AND e.event_type = 'dispute.opened'),
