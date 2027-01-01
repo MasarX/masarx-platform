@@ -189,7 +189,7 @@ BEGIN
     'signed_artifact_invalid%', 'a worker cannot set more than a day of availability');
   RETURN NEXT throws_like(format(complete_job, artifact), 'export_artifact_unavailable%', 'a missing file cannot be published');
   PERFORM set_config('request.method', 'POST', true);
-  IF to_regprocedure('api.platform_export_begin_upload_v1(uuid)') IS NOT NULL THEN
+  IF to_regprocedure('public.platform_export_scope_intact_v1(uuid)') IS NOT NULL THEN
     RETURN NEXT ok(api.platform_export_begin_upload_v1(redaction_job), 'the worker reserves the upload');
   END IF;
   INSERT INTO storage.objects (bucket_id, name, owner, owner_id) VALUES ('platform-exports', export_key, staff, staff::text);
