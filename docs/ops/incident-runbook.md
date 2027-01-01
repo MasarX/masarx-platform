@@ -94,7 +94,11 @@ node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE"
 
 Inspect the associated export jobs through the database owner. Keep object keys, signed links, tenant lists and payloads out of logs. The export worker alone removes mixed files through Storage. A hold on any participating tenant blocks that deletion. Verify the hold was released by the responsible authority and let the next sweep retry. Never delete Storage metadata, remove a job or reassign its key to force progress.
 
-A reservation with no object ID can indicate an interrupted upload. A timeout cannot prove that Storage stopped writing. Keep erasure blocked and reconcile the request, including uncommitted backing versions, with the Storage operator. Escalate missing scope, hold or deletion evidence. After deletion, erasure also waits for the original signing deadline of each authorized download.
+When `upload_reserved_at` is set and `upload_object_id` is empty, leave erasure blocked. An HTTP timeout or a missing metadata row cannot prove that Storage stopped writing. Collect the following evidence in a restricted incident record before requesting reconciliation.
+
+1. Match the job ID, reservation time and worker invocation to the Storage request. Confirm the worker stopped, the job is terminal and every matching request finished or was aborted, including any retries.
+2. Have the Storage operator confirm the canonical private object is absent from both the API and backing store, including pending multipart uploads, uncommitted versions and queued writes. If bytes remain, preserve them until the full scope and all legal holds are verified.
+3. Record the operator, UTC timestamps and evidence references. Escalate any missing evidence. The reservation has no automatic timeout. Keep it intact pending a reviewed reconciliation. After a normal deletion, erasure also waits for the original signing deadline of each authorized download.
 
 ## Outbound relay and egress proxy
 

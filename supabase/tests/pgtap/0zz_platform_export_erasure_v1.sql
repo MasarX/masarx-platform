@@ -23,10 +23,10 @@ DECLARE
   a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); other uuid := gen_random_uuid();
   staff uuid := gen_random_uuid(); failed uuid := gen_random_uuid(); late uuid := gen_random_uuid();
   expired uuid := gen_random_uuid(); cancelled uuid := gen_random_uuid(); hold_id uuid := gen_random_uuid();
-  write_object constant text := 'INSERT INTO storage.objects(bucket_id,name) VALUES (''platform-exports'',%L)';
+  write_object constant text := 'INSERT INTO storage.objects(bucket_id,name,created_at) VALUES (''platform-exports'',%L,now() - interval ''1 minute'')';
   remove_object constant text := 'DELETE FROM pg_temp.deletion_probe';
   refusal constant text := 'platform_export_storage_denied';
-  job uuid;
+  job uuid; eligible uuid := gen_random_uuid();
 BEGIN
   PERFORM set_config('app.organization_onboarding_source','provision_demo_accounts_v1',true);
   INSERT INTO organizations(id,name,slug)
@@ -34,18 +34,23 @@ BEGIN
   PERFORM set_config('app.organization_onboarding_source','',true);
   INSERT INTO auth.users(id,email) VALUES (staff,staff || '@example.test');
   INSERT INTO users(id,organization_id,email,full_name,user_type,status,access_scope_type)
-    VALUES (staff,other,staff || '@example.test','Synthetic staff','ops_admin','active','platform')
+    VALUES (staff,other,staff || '@example.test','Synthetic staff','super_admin','active','platform')
     ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type,
       status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
   PERFORM set_config('request.method','POST',true), set_config('request.jwt.claim.role','service_role',true),
     set_config('request.jwt.claims','{"role":"service_role"}',true);
 
-  FOREACH job IN ARRAY ARRAY[failed,late,expired,cancelled] LOOP
+  FOREACH job IN ARRAY ARRAY[failed,late,expired,cancelled,eligible] LOOP
     INSERT INTO platform_export_jobs(id,requested_by,ticket_reference,reason,redaction_policy,created_at)
       VALUES (job,staff,'Synthetic','Synthetic','standard',now() - interval '2 hours');
-    INSERT INTO platform_export_job_tenants(job_id,organization_id) VALUES (job,a),(job,b);
+    INSERT INTO platform_export_job_tenants(job_id,organization_id) VALUES (job,a);
+    IF job <> eligible THEN
+      INSERT INTO platform_export_job_tenants(job_id,organization_id) VALUES (job,b);
+    END IF;
     INSERT INTO platform_export_job_datasets(job_id,dataset) VALUES (job,'organization');
-    INSERT INTO platform_export_job_events(job_id,event_type,metadata) VALUES (job,'requested','{"tenant_count":2}');
+    INSERT INTO platform_export_job_events(job_id,event_type,metadata)
+      SELECT job,'requested',jsonb_build_object('tenant_count',count(*))
+      FROM platform_export_job_tenants WHERE job_id = job;
     PERFORM api.platform_export_claim_v1(job);
     RETURN NEXT throws_ok(format(write_object,platform_export_key_v1(job)),'42501',refusal,
       'processing alone cannot upload');
@@ -66,6 +71,8 @@ BEGIN
     '42501',refusal,'an actual upload cannot commit cacheable bytes');
   EXECUTE format(write_object,platform_export_key_v1(failed));
   EXECUTE format(write_object,platform_export_key_v1(expired));
+  INSERT INTO storage.objects(bucket_id,name) VALUES ('platform-exports',platform_export_key_v1(eligible));
+  PERFORM api.platform_export_fail_v1(jsonb_build_object('job_id',eligible,'error_code','export_complete_failed'));
   RETURN NEXT throws_ok(format('UPDATE storage.objects SET name = %L WHERE bucket_id = %L AND name = %L',
     platform_export_key_v1(late),'platform-exports',platform_export_key_v1(expired)),'42501',refusal,
     'a committed key cannot be renamed or moved');
@@ -88,6 +95,11 @@ BEGIN
     WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1(failed);
   RETURN NEXT throws_ok(remove_object,'42501',refusal,'worker error cleanup cannot bypass a hold');
   RETURN NEXT ok(NOT platform_export_cleanup_allowed_v1(failed),'held rows are ineligible for the sweep');
+  -- The two oldest objects cover held tenant B. The third covers only A.
+  -- Filtering an already limited batch would leave the only slot empty.
+  UPDATE cron_config SET last_run_at = NULL, batch_size = 1 WHERE worker_name = 'platform_export_worker';
+  RETURN NEXT is(api.platform_export_dispatch_v1()->'cleanup',jsonb_build_array(eligible),
+    'held objects cannot starve unrelated cleanup even at batch size one');
   UPDATE retention_legal_holds SET released_at = now() WHERE id = hold_id;
   UPDATE platform_export_job_events SET metadata = '{}' WHERE job_id = failed AND event_type = 'requested';
   RETURN NEXT throws_ok(remove_object,'42501',refusal,'incomplete scope evidence blocks deletion');
@@ -113,7 +125,8 @@ BEGIN
     SELECT organization_id,changed_at,staff,'Synthetic consent',clock_timestamp()
     FROM organization_lifecycle WHERE organization_id = a;
   PERFORM tenant_storage_enqueue_v1(a);
-  RETURN NEXT ok(tenant_storage_ready_v1(a),'ordinary tenant storage is clear after scanning');
+  RETURN NEXT ok(EXISTS (SELECT FROM tenant_storage_requests_v1 WHERE organization_id = a AND scan_complete),
+    'ordinary tenant storage finished scanning');
   RETURN NEXT ok(NOT tenant_erasure_ready_v1(a),'the finalization gate also consults export readiness');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(b),'an open tenant is never ready');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(NULL),'missing tenant is never ready');

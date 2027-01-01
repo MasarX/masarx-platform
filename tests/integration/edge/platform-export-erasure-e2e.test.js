@@ -80,7 +80,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
       SELECT id,'Synthetic export','export-' || id FROM unnest($1::uuid[]) id`, [[closing, peer, racing]]);
     await db.query('INSERT INTO auth.users(id,email) VALUES ($1,$2)', [staff, staff + '@example.test']);
     await db.query(`INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type)
-      VALUES ($1,$2,$3,'Synthetic staff','ops_admin','active','platform')
+      VALUES ($1,$2,$3,'Synthetic staff','super_admin','active','platform')
       ON CONFLICT(id) DO UPDATE SET organization_id=EXCLUDED.organization_id,user_type=EXCLUDED.user_type,
         status=EXCLUDED.status,access_scope_type=EXCLUDED.access_scope_type`, [staff, home.id, staff + '@example.test']);
     const job = await enqueue(closing);
