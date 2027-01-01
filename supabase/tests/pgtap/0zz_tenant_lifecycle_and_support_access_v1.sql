@@ -54,6 +54,14 @@ DECLARE
   result jsonb;
   manifest jsonb;
   next_page jsonb;
+  dataset text;
+  boundary text;
+  expected uuid[];
+  seen uuid[];
+  corr uuid;
+  events jsonb;
+  summary jsonb;
+  seq jsonb;
   mapping uuid := gen_random_uuid();
   passes int := 0;
   token text := gen_random_uuid()::text;
@@ -303,7 +311,7 @@ BEGIN
   RETURN NEXT is(next_page ->> 'manifest_checksum', result ->> 'manifest_checksum', 'the audit write leaves the registry checksum stable');
   RESET ROLE;
   RETURN NEXT is(result ->> 'checksum', encode(digest((result -> 'rows')::text, 'sha256'), 'hex'), 'page checksum covers returned rows');
-  RETURN NEXT is(pg_temp.export_audits(acme, admin, 'recipients'), 1::bigint, 'one sensitive export audit across both pages');
+  RETURN NEXT is(pg_temp.export_audits(acme, admin, 'recipients'), 2::bigint, 'both disclosed pages have sensitive export events');
   RETURN NEXT is((SELECT count(*) FROM public.decision_log d WHERE d.organization_id = acme
     AND d.decision_category = 'tenant_export' AND d.decision_point = 'recipients'),
     1::bigint, 'one export decision across both pages');
@@ -315,12 +323,10 @@ BEGIN
     WHERE r->>'id' IN (acme_run::text, old_run::text)), 2::bigint, 'direct and legacy runs export through the API');
   RETURN NEXT is((SELECT count(*) FROM jsonb_array_elements(api.tenant_export_page_v1('workflow_run_steps')->'rows') r
     WHERE r->>'id' IN (acme_run_step::text, old_run_step::text)), 2::bigint, 'steps follow both forms of run ownership');
-  RETURN NEXT ok(api.tenant_export_page_v1('outbound_calls')->'rows' @> jsonb_build_array(jsonb_build_object('id', acme_call))
-    AND api.tenant_export_page_v1('comms_attempts')->'rows' @> jsonb_build_array(jsonb_build_object('outbound_call_id', acme_call)),
-    'a shipment identifies both the outbound call and its attempts');
-  RETURN NEXT ok(api.tenant_export_page_v1('outbound_calls')->'rows' @> jsonb_build_array(jsonb_build_object('id', alert_call))
-    AND api.tenant_export_page_v1('comms_attempts')->'rows' @> jsonb_build_array(jsonb_build_object('outbound_call_id', alert_call)),
-    'the alert identifies the call and attempt when the run has no owner');
+  RETURN NEXT ok(api.tenant_export_page_v1('outbound_calls')->'rows' @> jsonb_build_array(
+    jsonb_build_object('id', acme_call), jsonb_build_object('id', alert_call)), 'shipment and alert identify calls on unowned runs');
+  RETURN NEXT ok(api.tenant_export_page_v1('comms_attempts')->'rows' @> jsonb_build_array(
+    jsonb_build_object('outbound_call_id', acme_call), jsonb_build_object('outbound_call_id', alert_call)), 'both attempts follow their calls');
   result := api.tenant_export_page_v2('user_phone_codes')->'rows';
   RETURN NEXT ok(jsonb_array_length(result) = 1 AND NOT (result->0 ? 'code_hash'), 'one-time code hashes never reach the client');
   result := api.tenant_export_page_v1('storage_objects')->'rows';
@@ -347,19 +353,69 @@ BEGIN
     ARRAY[least(other_client, shadow_client), greatest(other_client, shadow_client)], 'each composite shipment key appears exactly once');
   RETURN NEXT is(api.tenant_export_page_v2('shipments', next_page->>'cursor', 1)->'rows', '[]'::jsonb, 'the final cursor is exhausted');
   RESET ROLE;
-  RETURN NEXT is(pg_temp.export_audits(other, other_admin, 'shipments'), 1::bigint, 'continuation and empty pages emit no further event');
+  RETURN NEXT is(pg_temp.export_audits(other, other_admin, 'shipments'), 2::bigint, 'one further event for the continuation, none for the empty page');
   SET LOCAL ROLE authenticated;
   RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1('shipments', NULL, 1)->'rows'), 2, 'legacy UUID pages keep ties together');
   RETURN NEXT throws_ok(format('SELECT api.tenant_export_page_v2(''shipments'', %L, 1)', jsonb_build_object('id', shared_id)),
     '22023', 'export_cursor_invalid', 'a partial composite key cannot skip records');
+  RESET ROLE;
+  -- A low UUID forces random self-writes past a naive UUID-only boundary.
+  INSERT INTO public.audit_events (id, organization_id, category, action, outcome, actor_type, resource_type, metadata)
+    VALUES ('00000000-0000-0000-0000-000000000000', other, 'security', 'security.sensitive_exported', 'success', 'system', 'tenant_dataset', '{"token":"private"}');
+  INSERT INTO public.decision_log (id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_inputs)
+    VALUES ('00000000-0000-0000-0000-000000000000', other, 'tenant_export', 'organization', other, 'decision_log', 'exported', '{"token":"private"}');
+  FOR version IN 1..2 LOOP
+    FOREACH dataset IN ARRAY ARRAY['organization','user_phone_codes','decision_log','audit_events'] LOOP
+      boundary := CASE WHEN dataset = 'organization' THEN '00000000-0000-0000-0000-000000000000' END;
+      expected := CASE WHEN boundary IS NOT NULL THEN ARRAY[other] ELSE ARRAY[]::uuid[] END;
+      IF dataset IN ('decision_log','audit_events') THEN
+        EXECUTE format('SELECT array_agg(id ORDER BY id) FROM public.%I WHERE organization_id = $1', dataset) INTO expected USING other;
+        RETURN NEXT ok(cardinality(expected) > 1, dataset || ' has prior history');
+      END IF;
+      manifest := public.tenant_export_manifest_v1(other);
+      RETURN NEXT is((SELECT (d->>'rows')::int FROM jsonb_array_elements(manifest->'datasets') d WHERE d->>'key' = dataset),
+        cardinality(expected), dataset || ' counts all existing rows');
+      seen := '{}';
+      FOR page IN 1..cardinality(expected) + 1 LOOP
+        corr := gen_random_uuid();
+        PERFORM set_config('request.correlation_id', corr::text, true);
+        SET LOCAL ROLE authenticated;
+        result := CASE version WHEN 1 THEN api.tenant_export_page_v1(dataset, boundary::uuid, 1)
+          ELSE api.tenant_export_page_v2(dataset, boundary, 1) END;
+        RESET ROLE;
+        SELECT COALESCE(jsonb_agg(e.metadata), '[]') INTO events FROM public.audit_events e
+          WHERE e.correlation_id = corr AND e.action = 'security.sensitive_exported' AND e.actor_user_id = other_admin
+            AND e.organization_id = other AND e.resource_id = dataset AND e.resource_type = 'tenant_dataset';
+        seq := events #> '{0,export_sequence}';
+        RETURN NEXT is(jsonb_typeof(seq), CASE WHEN dataset IN ('decision_log','audit_events') AND page <= cardinality(expected)
+          THEN 'number' END, dataset || ' only log disclosures carry a server sequence');
+        SELECT COALESCE(jsonb_agg(d.decision_inputs), '[]') INTO summary FROM public.decision_log d
+          WHERE d.correlation_id = corr AND d.decision_category = 'tenant_export' AND d.organization_id = other;
+        RETURN NEXT is(summary, CASE WHEN boundary IS NULL THEN jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+          'actor_user_id', other_admin, 'manifest_version', 1, 'manifest_checksum', manifest->>'manifest_checksum',
+          'page_checksum', result->>'checksum', 'export_sequence', seq))) ELSE '[]'::jsonb END, dataset || ' first summary only');
+        RETURN NEXT is(events, CASE WHEN boundary IS NULL OR page <= cardinality(expected) THEN jsonb_build_array(
+          jsonb_strip_nulls(jsonb_build_object('dataset', dataset, 'page_size', 1, 'row_count', jsonb_array_length(result->'rows'),
+            'first_page', boundary IS NULL, 'correlation_id', corr, 'access_kind', 'export', 'export_sequence', seq)))
+          ELSE '[]'::jsonb END, dataset || ' exact safe event per first or disclosed page');
+        RETURN NEXT ok(result->>'manifest_checksum' = manifest->>'manifest_checksum' AND result::text NOT LIKE '%"private"%'
+          AND (result#>'{rows,0}' ? 'export_rank') IS NOT TRUE, dataset || ' stable manifest and redacted rows');
+        RETURN NEXT is(jsonb_array_length(result->'rows'), (page <= cardinality(expected))::int, dataset || ' page size one');
+        boundary := result->>'next';
+        EXIT WHEN boundary IS NULL;
+        seen := array_append(seen, (result#>>'{rows,0,id}')::uuid);
+      END LOOP;
+      RETURN NEXT is(ARRAY(SELECT unnest(seen) ORDER BY 1), expected, dataset || ' every prior row exactly once');
+      RETURN NEXT ok(boundary IS NULL AND result->'rows' = '[]', dataset || ' terminates with an empty page');
+    END LOOP;
+  END LOOP;
+  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(admin);
   -- Every first page appends to the audit and decision datasets. Recount those two just before reading.
   FOR result IN SELECT * FROM jsonb_array_elements(api.ui_tenant_account_v1() -> 'datasets') LOOP
+    manifest := result;
     IF result ->> 'key' IN ('audit_events', 'decision_log') THEN
-      SELECT d INTO manifest FROM jsonb_array_elements(api.tenant_export_manifest_v1() -> 'datasets') d
-        WHERE d ->> 'key' = result ->> 'key';
-    ELSE
-      manifest := result;
+      SELECT d INTO manifest FROM jsonb_array_elements(api.tenant_export_manifest_v1() -> 'datasets') d WHERE d ->> 'key' = result ->> 'key';
     END IF;
     RETURN NEXT is(jsonb_array_length(api.tenant_export_page_v1(result ->> 'key', NULL, 1000) -> 'rows'),
       (manifest ->> 'rows')::int, 'export and count agree for ' || (result ->> 'key'));

@@ -18,25 +18,21 @@ SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) 
   'manifest covers more than the legacy twelve datasets');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE scope_mode = 'storage_path') = 1,
   'manifest includes tenant-owned Storage objects');
-SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1
-  WHERE dataset_key IN ('settings', 'workflow_templates', 'integration_connections', 'webhook_sources', 'audit_events')) = 5,
-  'manifest includes configuration, integration and audit surfaces');
-SELECT ok((SELECT scope_mode FROM public.tenant_export_registry_v1 WHERE dataset_key = 'provider_auth_configs') = 'relation',
-  'provider credentials follow owner organization or provider organization scope');
+SELECT ok(EXISTS (SELECT FROM public.tenant_export_registry_v1 WHERE dataset_key = k AND enabled), k || ' is registered')
+FROM unnest(ARRAY['settings','workflow_templates','integration_connections','webhook_sources','audit_events','decision_log',
+  'mapping_configs','rate_limits','provider_pricing','provider_health_metrics','circuit_breaker_state']) k;
+SELECT is((SELECT scope_mode FROM public.tenant_export_registry_v1 WHERE dataset_key = k), 'relation', k || ' follows provider ownership')
+FROM unnest(ARRAY['provider_auth_configs','operation_templates']) k;
 SELECT ok((SELECT 'runtime_auth_config_id' <> ALL(redacted_columns)
   FROM public.tenant_export_registry_v1 WHERE dataset_key = 'integration_connections'),
   'integration connection credential references remain in the export graph');
-SELECT ok((SELECT scope_mode FROM public.tenant_export_registry_v1 WHERE dataset_key = 'operation_templates') = 'relation',
-  'operation templates are registered through provider ownership');
-SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1
-  WHERE dataset_key IN ('mapping_configs', 'rate_limits', 'provider_pricing', 'provider_health_metrics', 'circuit_breaker_state')) = 5,
-  'provider-owned configuration and runtime tables are registered');
 
 SELECT ok(NOT has_table_privilege(role_name, 'public.tenant_export_registry_v1', 'SELECT,INSERT,UPDATE,DELETE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_rows_v1(uuid,text,uuid,integer)', 'EXECUTE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_manifest_v1(uuid)', 'EXECUTE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_slice_v1(uuid,text,text,integer,boolean)', 'EXECUTE')
-  AND NOT has_function_privilege(role_name, 'public.tenant_export_result_v1(uuid,text,text,integer,boolean,text)', 'EXECUTE')
+  AND NOT has_function_privilege(role_name, 'public.tenant_export_result_v1(uuid,text,text,integer,boolean)', 'EXECUTE')
+  AND NOT has_sequence_privilege(role_name, 'public.tenant_export_page_seq', 'USAGE,SELECT,UPDATE')
   AND NOT has_function_privilege(role_name, 'public.tenant_export_checksum_v1()', 'EXECUTE'),
   role_name || ' has no direct registry or helper access')
 FROM unnest(ARRAY['anon','authenticated','service_role']) role_name;
@@ -62,21 +58,10 @@ SELECT client_id, id, 'Export Client', 'export-' || client_id, 'active' FROM exp
 INSERT INTO public.senders (id, client_id, name, status)
 SELECT sender_id, client_id, 'Export Sender', 'active' FROM export_orgs;
 
-CREATE TEMP TABLE export_provider_rows (
-  organization_id uuid,
-  provider_id uuid,
-  auth_id uuid,
-  foreign_auth_id uuid,
-  mapping_id uuid,
-  unreferenced_mapping_id uuid,
-  rate_limit_id uuid,
-  pricing_id uuid,
-  health_id uuid,
-  breaker_id uuid
-);
-INSERT INTO export_provider_rows
-SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid()
-FROM export_orgs;
+CREATE TEMP TABLE export_provider_rows AS
+SELECT id organization_id, gen_random_uuid() provider_id, gen_random_uuid() auth_id, gen_random_uuid() foreign_auth_id,
+  gen_random_uuid() mapping_id, gen_random_uuid() unreferenced_mapping_id, gen_random_uuid() rate_limit_id,
+  gen_random_uuid() pricing_id, gen_random_uuid() health_id, gen_random_uuid() breaker_id FROM export_orgs;
 INSERT INTO public.providers (id, organization_id, name, provider_type, metadata)
 SELECT provider_id, organization_id, 'Export Provider ' || provider_id, 'delivery',
   '{"nested":{"api_key":"provider-secret","keep":true}}'::jsonb

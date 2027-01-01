@@ -9,7 +9,7 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 -- CREATE OR REPLACE must never create a new account core with default EXECUTE grants.
 DO $check$
 BEGIN
-  IF to_regprocedure('public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)') IS NULL THEN
+  IF to_regprocedure('public.audit_tenant_export_page_v1(uuid,text,boolean,integer,integer,jsonb)') IS NULL THEN
     RAISE EXCEPTION 'tenant_export_requires_domain_write_audit_v1';
   END IF;
   IF to_regprocedure('public.ui_tenant_account_core_v1()') IS NULL THEN
@@ -17,6 +17,9 @@ BEGIN
   END IF;
 END;
 $check$;
+
+CREATE SEQUENCE public.tenant_export_page_seq AS bigint;
+REVOKE ALL ON SEQUENCE public.tenant_export_page_seq FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
 CREATE TABLE public.tenant_export_registry_v1 (
   dataset_key text PRIMARY KEY,
@@ -38,10 +41,7 @@ CREATE TABLE public.tenant_export_registry_v1 (
   CONSTRAINT tenant_export_registry_v1_scope_columns CHECK (
     (scope_mode = 'direct' AND tenant_column IS NOT NULL)
     OR (scope_mode = 'relation' AND relation_table IS NOT NULL AND relation_fk_column IS NOT NULL)
-    OR (scope_mode = 'scope')
-    OR (scope_mode IN ('workflow', 'outbound'))
-    OR (scope_mode = 'request_org')
-    OR (scope_mode = 'storage_path')
+    OR scope_mode IN ('scope', 'workflow', 'outbound', 'request_org', 'storage_path')
   )
 );
 REVOKE ALL ON TABLE public.tenant_export_registry_v1 FROM PUBLIC, anon, authenticated, service_role;
@@ -286,6 +286,8 @@ DECLARE
   v_cols text;
   v_after_cols text;
   v_cursor text;
+  v_order text;
+  v_rank text;
 BEGIN
   IF p_organization_id IS NULL THEN
     RAISE EXCEPTION 'tenant_export_organization_required' USING ERRCODE = '22023';
@@ -316,16 +318,37 @@ BEGIN
       RAISE EXCEPTION 'export_cursor_invalid' USING ERRCODE = '22023';
     END IF;
   END IF;
+  v_order := CASE WHEN p_legacy THEN 't.id' ELSE v_cols END;
+  IF p_legacy THEN v_after_cols := 'c.id'; END IF;
+  -- New self-audits sort before the boundary, even within one statement. Recover the
+  -- rank from the tenant's row so neither cursor format needs to carry a sequence.
+  v_rank := CASE p_dataset
+    WHEN 'audit_events' THEN $sql$CASE WHEN t.action = 'security.sensitive_exported' AND t.resource_type = 'tenant_dataset'
+      AND t.resource_id = 'audit_events' THEN t.metadata END$sql$
+    WHEN 'decision_log' THEN $sql$CASE WHEN t.decision_category = 'tenant_export' AND t.decision_point = 'decision_log'
+      THEN t.decision_inputs END$sql$ END;
+  IF v_rank IS NOT NULL THEN
+    v_rank := format($sql$CASE WHEN jsonb_typeof(%1$s->'export_sequence') = 'number'
+      THEN -(%1$s->>'export_sequence')::numeric ELSE 0 END$sql$, v_rank);
+    IF p_legacy AND cardinality(v_entry.key_columns) > 1 THEN
+      v_rank := format('min(%s) OVER (PARTITION BY t.id)', v_rank);
+    END IF;
+    v_after_cols := format('COALESCE((SELECT min(t.export_rank) FROM scoped t WHERE ROW(%s) = ROW(%s)), 0), %s',
+      v_order, v_after_cols, v_after_cols);
+    v_order := 't.export_rank, ' || v_order;
+    v_cols := 't.export_rank, ' || v_cols;
+    v_entry.redacted_columns := array_append(v_entry.redacted_columns, 'export_rank');
+  END IF;
   -- Compare native primary-key types. UUID-only clients must finish the whole boundary group.
   v_sql := format($sql$
+    WITH scoped AS NOT MATERIALIZED (SELECT t.*%9$s FROM %3$I.%4$I t WHERE %6$s)
     SELECT t.id, %1$s, %2$s FROM (SELECT * FROM (
-      SELECT t.* FROM %3$I.%4$I t CROSS JOIN jsonb_populate_record(NULL::%3$I.%4$I, COALESCE($2, '{}'::jsonb)) c
-      WHERE ($2 IS NULL OR %5$s) AND (%6$s)
+      SELECT t.* FROM scoped t CROSS JOIN jsonb_populate_record(NULL::%3$I.%4$I, COALESCE($2, '{}'::jsonb)) c
+      WHERE $2 IS NULL OR ROW(%7$s) > ROW(%5$s)
       ORDER BY %7$s FETCH FIRST $3 ROWS WITH TIES
     ) page LIMIT 1001) t ORDER BY %8$s$sql$,
     v_expr, v_cursor, v_entry.source_schema, v_entry.source_table,
-    CASE WHEN p_legacy THEN 't.id > c.id' ELSE format('ROW(%s) > ROW(%s)', v_cols, v_after_cols) END,
-    public.tenant_export_scope_sql_v1(v_entry, 't'), CASE WHEN p_legacy THEN 't.id' ELSE v_cols END, v_cols);
+    v_after_cols, public.tenant_export_scope_sql_v1(v_entry, 't'), v_order, v_cols, ', ' || v_rank || ' AS export_rank');
   RETURN QUERY EXECUTE v_sql USING p_organization_id, v_key, v_limit, v_entry.redacted_columns;
   GET DIAGNOSTICS v_limit = ROW_COUNT;
   IF v_limit > 1000 THEN RAISE EXCEPTION 'export_full_cursor_required' USING ERRCODE = '22023'; END IF;
@@ -380,7 +403,7 @@ $function$;
 REVOKE ALL ON FUNCTION public.tenant_export_manifest_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_export_manifest_v1(uuid) TO postgres;
 
-CREATE FUNCTION public.tenant_export_result_v1(v_org uuid, p_dataset text, p_after text, p_limit integer, p_legacy boolean, p_action text)
+CREATE FUNCTION public.tenant_export_result_v1(v_org uuid, p_dataset text, p_after text, p_limit integer, p_legacy boolean)
 RETURNS jsonb LANGUAGE plpgsql SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
@@ -396,14 +419,10 @@ BEGIN
     INTO v_rows, v_count, v_last
   FROM public.tenant_export_slice_v1(v_org, p_dataset, p_after, v_limit, p_legacy) WITH ORDINALITY r;
   v_checksum := encode(digest(v_rows::text, 'sha256'), 'hex');
-  IF p_after IS NULL THEN
-    PERFORM public.log_decision(v_org, 'tenant_export', 'organization', v_org, p_dataset, 'exported',
-      'tenant_export_page_v1', public.current_correlation_id(), jsonb_build_object(
-        'actor_user_id', auth.uid(), 'manifest_version', 1,
-        'manifest_checksum', v_manifest_checksum, 'page_checksum', v_checksum));
-    PERFORM public.audit_sensitive_access_v1(p_action, 'tenant_dataset', p_dataset,
-      jsonb_build_object('dataset', p_dataset, 'page_size', v_limit), v_org);
-  END IF;
+  PERFORM public.audit_tenant_export_page_v1(v_org, p_dataset, p_after IS NULL, v_limit, v_count,
+    jsonb_build_object('manifest_version', 1, 'manifest_checksum', v_manifest_checksum, 'page_checksum', v_checksum,
+      'export_sequence', CASE WHEN p_dataset IN ('audit_events', 'decision_log') AND (p_after IS NULL OR v_count > 0)
+        THEN nextval('public.tenant_export_page_seq') END));
   RETURN jsonb_build_object(
     'rows', v_rows, 'next', CASE WHEN v_count >= v_limit THEN v_last END,
     'cursor', CASE WHEN v_count >= v_limit THEN v_last END,
@@ -412,20 +431,20 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.tenant_export_result_v1(uuid, text, text, integer, boolean, text) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.tenant_export_result_v1(uuid, text, text, integer, boolean) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.tenant_export_page_v1(p_dataset text, p_after uuid DEFAULT NULL, p_limit integer DEFAULT 500)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
   SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset,
-    p_after::text, p_limit, true, 'security.sensitive_exported');
+    p_after::text, p_limit, true);
 $function$;
 
 CREATE FUNCTION api.tenant_export_page_v2(p_dataset text, p_after text DEFAULT NULL, p_limit integer DEFAULT 500)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
   SELECT public.tenant_export_result_v1(public.assert_own_tenant_v1('organizations.write'), p_dataset,
-    p_after, p_limit, false, 'security.sensitive_exported');
+    p_after, p_limit, false);
 $function$;
 REVOKE ALL ON FUNCTION api.tenant_export_page_v2(text, text, integer) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION api.tenant_export_page_v2(text, text, integer) TO authenticated;
