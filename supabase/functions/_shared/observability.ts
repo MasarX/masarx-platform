@@ -58,12 +58,20 @@ function randomHex(bytes: number) {
   return Array.from(values, v => v.toString(16).padStart(2, "0")).join("");
 }
 
+// A transmitted traceparent identifies the sending span itself. Only receivers create a child.
+export function transmittedTraceContext(traceparent: unknown, rate = 1): Context | undefined {
+  const match = typeof traceparent === "string" && TRACEPARENT.exec(traceparent);
+  if (!match) return undefined;
+  const traceId = match[1]!;
+  return { traceId, spanId: match[2]!, sampled: !!(parseInt(match[3]!, 16) & 1) && shouldSample(traceId, rate) };
+}
+
 export function newTraceContext(correlationId?: string, traceparent?: string, rate = 1): Context {
-  const parent = traceparent?.match(TRACEPARENT);
+  const parent = transmittedTraceContext(traceparent, rate);
   const uuid = correlationId && UUID.test(correlationId) ? correlationId.replace(/-/g, "").toLowerCase() : "";
-  const traceId = parent?.[1] || (uuid && !/^0+$/.test(uuid) ? uuid : randomHex(16));
-  const sampled = (!parent || !!(parseInt(parent[3]!, 16) & 1)) && shouldSample(traceId, rate);
-  return { traceId, spanId: randomHex(8), parentSpanId: parent?.[2], sampled };
+  const traceId = parent?.traceId || (uuid && !/^0+$/.test(uuid) ? uuid : randomHex(16));
+  const sampled = parent?.sampled ?? shouldSample(traceId, rate);
+  return { traceId, spanId: randomHex(8), parentSpanId: parent?.spanId, sampled };
 }
 
 export function formatTraceparent(context: Context) {

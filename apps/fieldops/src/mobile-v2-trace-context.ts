@@ -22,7 +22,9 @@
 // Android via Hermes).
 
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
-import { createOtlpExporter, newTraceContext, resolveObservabilityConfig } from "../../../supabase/functions/_shared/observability";
+import {
+  createOtlpExporter, newTraceContext, resolveObservabilityConfig, shouldSample, transmittedTraceContext,
+} from "../../../supabase/functions/_shared/observability";
 
 /** RFC 4122 UUID v4 string. */
 export type MobileV2Uuid = string;
@@ -84,7 +86,7 @@ export function newMobileV2TraceContext(): MobileV2TraceContext {
   const correlationId = newMobileV2Uuid();
   const traceId = uuidToTraceId(correlationId);
   const parentId = newSpanId();
-  const flags = "01"; // sampled
+  const flags = config?.enabled && !shouldSample(traceId, config.sampleRate) ? "00" : "01";
   return Object.freeze({
     correlationId,
     traceId,
@@ -133,7 +135,8 @@ export function emitMobileV2TraceEvent(
     const safeFields = sanitizeMobileLogRecord(fields as Record<string, unknown>, { depth: 2 });
     if (exportRpc && (step === "rpc.end" || step === "rpc.error") && typeof fields.durationMs === "number") {
       const correlationId = typeof fields.correlationId === "string" ? fields.correlationId : undefined;
-      const context = newTraceContext(correlationId, undefined, config?.sampleRate);
+      const context = transmittedTraceContext(fields.traceparent, config?.sampleRate)
+        ?? newTraceContext(correlationId, undefined, config?.sampleRate);
       void exportRpc("mobile.rpc", context, {
         failed: step === "rpc.error", durationMs: fields.durationMs, correlationId,
       });

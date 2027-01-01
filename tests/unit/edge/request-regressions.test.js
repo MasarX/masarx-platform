@@ -20,8 +20,8 @@ function loadHandler(name, { env = {}, createClient = jest.fn(), fetch = jest.fn
   });
   const load = (filename) => {
     if (loaded.has(filename)) return loaded.get(filename).exports;
-    const module = { exports: {} };
-    loaded.set(filename, module);
+    const handlerModule = { exports: {} };
+    loaded.set(filename, handlerModule);
     if (!compiledModules.has(filename)) {
       compiledModules.set(filename, ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
         fileName: `${filename}.ts`,
@@ -38,8 +38,8 @@ function loadHandler(name, { env = {}, createClient = jest.fn(), fetch = jest.fn
       throw new Error(`Unexpected edge import: ${specifier}`);
     };
     const execute = new vm.Script(`(function(require, module, exports) {\n${compiledModules.get(filename)}\n})`, { filename });
-    execute.runInContext(context)(localRequire, module, module.exports);
-    return module.exports;
+    execute.runInContext(context)(localRequire, handlerModule, handlerModule.exports);
+    return handlerModule.exports;
   };
   load(path.join(functionsRoot, name, 'index.ts'));
   return handler;
@@ -141,6 +141,8 @@ describe('organization profile branding authority and compensation', () => {
     const span = sent['https://collector.example.test/v1/traces'].resourceSpans[0].scopeSpans[0].spans[0];
     expect(span).toMatchObject({ traceId, parentSpanId: parent, status: { code: denied ? 2 : 1 } });
     expect(response.headers.get('traceparent')).toBe('00-' + traceId + '-' + span.spanId + '-01');
+    const log = sent['https://collector.example.test/v1/logs'].resourceLogs[0].scopeLogs[0].logRecords[0];
+    expect(log).toMatchObject({ traceId, spanId: span.spanId });
     const metric = sent['https://api.example.test/rest/v1/rpc/record_edge_invocation_metric_v1'];
     expect(metric).toMatchObject({ p_service: 'organization-profile', p_operation: 'POST', p_status_code: status,
       p_organization_id: denied ? null : org, p_correlation_id: response.headers.get('x-correlation-id'),
