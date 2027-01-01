@@ -3,7 +3,11 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { createUiClient } from "@masarx/api";
+import {
+  openKeySession,
+  type KeySession,
+  type KeyOwner,
+} from "./api-key-session";
 import { CopyFieldButton } from "@masarx/ui/client";
 import {
   ActionButton,
@@ -23,6 +27,7 @@ import { AccountDenied, AccountHead, API_KEYS } from "./account-head";
 import { useRefusal } from "./refusal";
 
 type ApiKey = {
+  client_id: string;
   id: string;
   name: string;
   prefix: string;
@@ -49,7 +54,6 @@ type KeyList = {
 type Secret = { name: string; value: string; replaces?: string };
 type Made = { secret: string; key: ApiKey };
 
-const KEY = ["portal-api-keys"];
 const SHOWN = 200;
 const OVERLAPS = ["0", "1", "24", "168"];
 const ADDRESS = `${(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "")}/functions/v1/api-gateway/api/v1/shipments`;
@@ -57,12 +61,68 @@ const ADDRESS = `${(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, 
 const rightKey = (right: string) => `rightNames.${right.replace(".", "_")}`;
 
 /** The keys one client's own system uses to create shipments and read their status. */
-export function ApiKeys() {
-  const { can } = usePortal();
-  return can(API_KEYS) ? <Keys /> : <AccountDenied current="keys" />;
+export function ApiKeys({ sessionId }: { sessionId: string | null }) {
+  const { can, userId, organization, scopeType, scopeId } = usePortal();
+  const organizationId = organization?.id;
+  const owner = React.useMemo(
+    () =>
+      sessionId && userId && organizationId && scopeType === "client" && scopeId
+        ? { sessionId, userId, organizationId, clientId: scopeId }
+        : null,
+    [sessionId, userId, organizationId, scopeType, scopeId],
+  );
+  if (!can(API_KEYS)) return <AccountDenied current="keys" />;
+  return owner ? (
+    <SessionKeys key={JSON.stringify(owner)} owner={owner} />
+  ) : (
+    <SessionEnded />
+  );
 }
 
-function Keys() {
+function SessionEnded() {
+  const t = useTranslations("portal.account");
+  return (
+    <Screen data-testid="portal-keys-session-ended">
+      <AccountHead current="keys" />
+      <Notice
+        tone="warning"
+        role="alert"
+        actions={
+          <ActionButton size="sm" onClick={() => window.location.reload()}>
+            {t("retry")}
+          </ActionButton>
+        }
+      >
+        {t("keys.sessionEnded")}
+      </Notice>
+    </Screen>
+  );
+}
+
+function SessionKeys({ owner }: { owner: KeyOwner }) {
+  const queries = useQueryClient();
+  const all = useTranslations("portal.account");
+  const [session, setSession] = React.useState<KeySession | null>();
+  const ended = session === null;
+  React.useEffect(() => {
+    if (ended) return;
+    const current = openKeySession(owner, API_KEYS, setSession);
+    return () => {
+      current.close();
+      queries.removeQueries({ queryKey: current.queryKey, exact: true });
+    };
+  }, [owner, queries, ended]);
+  if (session === null) return <SessionEnded />;
+  if (!session)
+    return (
+      <Card aria-busy="true" aria-label={all("loading")}>
+        <LoadingRows rows={5} />
+      </Card>
+    );
+  return <Keys session={session} />;
+}
+
+function Keys({ session }: { session: KeySession }) {
   const t = useTranslations("portal.account.keys");
   const all = useTranslations("portal.account");
   const refusal = useRefusal();
@@ -71,11 +131,15 @@ function Keys() {
   const [secret, setSecret] = React.useState<Secret | null>(null);
   const [stopped, setStopped] = React.useState<string | null>(null);
   const keys = useQuery({
-    queryKey: KEY,
-    queryFn: () =>
-      createUiClient().rpc<KeyList>("client_api_keys_list_v1", {
-        p_args: { limit: SHOWN },
-      }),
+    queryKey: session.queryKey,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const list = await session.rpc<KeyList>("list", { limit: SHOWN });
+      if (!list.items.every((row) => row.client_id === session.clientId))
+        throw new Error("client_api_keys:not_allowed");
+      return list;
+    },
   });
   const data = keys.data;
   const canMake = Boolean(data?.enabled && data.rights.length);
@@ -146,6 +210,7 @@ function Keys() {
           )}
           {adding && canMake ? (
             <CreateForm
+              session={session}
               rights={data.rights}
               senders={data.senders}
               onClose={(made) => {
@@ -214,6 +279,7 @@ function Keys() {
               ]}
               panel={(row) => (
                 <KeyPanel
+                  session={session}
                   key={row.id}
                   row={row}
                   rights={rights(row)}
@@ -272,10 +338,12 @@ function OnceOnly({ secret, onDone }: { secret: Secret; onDone: () => void }) {
 }
 
 function CreateForm({
+  session,
   rights,
   senders,
   onClose,
 }: {
+  session: KeySession;
   rights: string[];
   senders: KeyList["senders"];
   onClose: (made: Secret | null) => void;
@@ -299,24 +367,24 @@ function CreateForm({
     setError(null);
     try {
       // Not retried: a second try could make a second key that nobody has seen.
-      const made = await createUiClient().rpc<Made>(
-        "client_api_keys_create_v1",
-        {
-          p_args: {
-            name: name.trim(),
-            rights: chosen,
-            sender_id: sender || null,
-            end_date: endDate || null,
-          },
-        },
-        { retries: 0 },
-      );
+      const made = await session.rpc<Made>("create", {
+        name: name.trim(),
+        rights: chosen,
+        sender_id: sender || null,
+        end_date: endDate || null,
+      });
+      if (made.key.client_id !== session.clientId)
+        throw new Error("client_api_keys:not_allowed");
       onClose({ name: made.key.name, value: made.secret });
     } catch (cause) {
       setError(refusal(cause, t("failed")));
       setBusy(false);
     } finally {
-      await queries.invalidateQueries({ queryKey: KEY });
+      if (!session.signal.aborted)
+        await queries.invalidateQueries({
+          queryKey: session.queryKey,
+          exact: true,
+        });
     }
   };
 
@@ -414,12 +482,14 @@ function CreateForm({
 }
 
 function KeyPanel({
+  session,
   row,
   rights,
   onReplaced,
   onStopped,
   notice,
 }: {
+  session: KeySession;
   row: ApiKey;
   rights: string;
   onReplaced: (made: Secret) => void;
@@ -443,22 +513,20 @@ function KeyPanel({
     setBusy(true);
     setError(null);
     try {
-      const client = createUiClient();
       if (action === "replace") {
-        const made = await client.rpc<Made>(
-          "client_api_keys_replace_v1",
-          { p_args: { key_id: row.id, overlap_hours: Number(overlap) } },
-          { retries: 0 },
-        );
+        const made = await session.rpc<Made>("replace", {
+          key_id: row.id,
+          overlap_hours: Number(overlap),
+        });
+        if (made.key.client_id !== session.clientId)
+          throw new Error("client_api_keys:not_allowed");
         onReplaced({
           name: made.key.name,
           value: made.secret,
           replaces: row.id,
         });
       } else {
-        await client.rpc("client_api_keys_stop_v1", {
-          p_args: { key_id: row.id },
-        });
+        await session.rpc("stop", { key_id: row.id });
         onStopped(row.name);
       }
       setAsking(null);
@@ -466,7 +534,11 @@ function KeyPanel({
       setError(refusal(cause, t("failed")));
     } finally {
       setBusy(false);
-      await queries.invalidateQueries({ queryKey: KEY });
+      if (!session.signal.aborted)
+        await queries.invalidateQueries({
+          queryKey: session.queryKey,
+          exact: true,
+        });
     }
   };
 
