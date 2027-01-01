@@ -7076,6 +7076,7 @@ export async function listAuditLog(filters: { limit?: number } = {}): Promise<Re
 export const listAuditEvents = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.listAuditEvents);
 export const auditEventOptions = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.auditEventOptions);
 export const exportAuditEvents = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.exportAuditEvents);
+export const getAuditExport = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.getAuditExport);
 export const verifyAuditTrail = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.verifyAuditTrail);
 export async function listUiEventLog(filters: { limit?: number } = {}): Promise<Record<string, unknown>[]> {
   const { listUiEventLog } = await loadInsightsAdapter();
@@ -10809,7 +10810,7 @@ export const api = {
   user_capability_eval_v1,
   // Logs
   listDecisionLog, listResolutionLog, listAuditLog, listUiEventLog, streamEvidence,
-  listAuditEvents, auditEventOptions, exportAuditEvents, verifyAuditTrail,
+  listAuditEvents, auditEventOptions, exportAuditEvents, getAuditExport, verifyAuditTrail,
   // Tasks
   listTasks, transition_task_v1, resolve_manual_review_task_v1, ui_request_warehouse_scan_correction_v1,
   // Shipments

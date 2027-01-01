@@ -140,6 +140,7 @@ done
 
 ## Security
 
+- Before enabling audit exports, provision a separate random 32-byte key per environment in Supabase Vault as `audit_export_signing_key` (64 hexadecimal digits). If the key is missing or malformed, jobs fail with `signing_unavailable` and produce no artifact. After fixing configuration, request a new export.
 - Report vulnerabilities per [SECURITY.md](SECURITY.md). Never commit secrets, real customer data, or `.env` files.
 - Keep `NPM_CONFIG_IGNORE_SCRIPTS=true` in workflows and pin GitHub Actions to commit SHAs.
 - See [docs/guides/DATA_SAFETY.md](docs/guides/DATA_SAFETY.md) and [docs/security/role-access-matrix.md](docs/security/role-access-matrix.md).

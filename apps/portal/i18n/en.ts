@@ -22,6 +22,7 @@ import * as reviewsArea from "../messages/areas/en/reviews.json";
 import * as templatesArea from "../messages/areas/en/templates.json";
 import * as runsArea from "../messages/areas/en/runs.json";
 import * as settingsArea from "../messages/areas/en/settings.json";
+import * as auditExportArea from "../messages/areas/en/audit-export.json";
 import * as mappingArea from "../messages/areas/en/mapping.json";
 import * as designerArea from "../messages/areas/en/designer.json";
 import * as traceArea from "../messages/areas/en/trace.json";
@@ -56,6 +57,7 @@ export const messages = portalMessages("en", app, {
   templates: templatesArea,
   runs: runsArea,
   settings: settingsArea,
+  auditExport: auditExportArea,
   mapping: mappingArea,
   designer: designerArea,
   trace: traceArea,

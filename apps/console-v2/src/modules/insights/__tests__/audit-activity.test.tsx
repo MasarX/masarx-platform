@@ -1,13 +1,15 @@
 // The audit trail tab: readable entries, server-side filters and search, the entry panel, export and the check.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import userEvent from '@testing-library/user-event';
 import type { AuditEvent } from '@/lib/api';
+import * as source from '@/lib/data-source';
 import * as insights from '@/lib/data-source/insights';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
-import { auditCsv, auditFieldChanges } from '../_audit-words';
+import { auditCsv } from '@/lib/audit-csv';
+import { auditFieldChanges } from '../_audit-words';
 import { AuditModule } from '../audit';
 
 const event = (more: Partial<AuditEvent>): AuditEvent => ({
@@ -50,18 +52,29 @@ describe('audit entries', () => {
     const csv = auditCsv([event({ resource_label: '=HYPERLINK("x")', reason: 'one, two' })]);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(csv).toContain('"one, two"');
-    expect(csv.split('\r\n')[1]).toMatch(/"7","ab12"$/);
+    expect(csv.split('\r\n')[1]).toMatch(/,7,ab12$/);
+  });
+
+  it('guards formulas after whitespace and controls while preserving signed numbers', () => {
+    const csv = auditCsv([
+      event({ resource_label: ' \u00a0\u001f=1', reason: '\n@cmd' }),
+      event({ resource_label: '-.5e+2', reason: '+12' }),
+    ]);
+    expect(csv).toContain(`,' \u00a0\u001f=1,"'\n@cmd",`);
+    expect(csv).toContain(',-.5e+2,+12,');
   });
 });
 
 describe('AuditActivity', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
-  const open = (locale: 'en' | 'ar' = 'en', address = '/') => {
+  const open = async (locale: 'en' | 'ar' = 'en', address = '/') => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     const router = createRouter({
       routeTree: createRootRoute({ component: AuditModule }),
       history: createMemoryHistory({ initialEntries: [address] }),
     });
+    await router.load();
     renderWithProviders(<RouterProvider router={router as never} />, { locale, capabilities: ['all'] });
     return router;
   };
@@ -69,7 +82,7 @@ describe('AuditActivity', () => {
   const cell = (text: string) => screen.queryByText(text, { selector: 'bdi' });
 
   it('says who did what to which record, and whether it was allowed', async () => {
-    open();
+    await open();
     const row = (await screen.findByText('Role changed')).closest('tr')!;
     expect(within(row).getByText('Rashed Al-Otaibi')).toBeInTheDocument();
     expect(within(row).getByText('Dispatcher')).toBeInTheDocument();
@@ -81,7 +94,7 @@ describe('AuditActivity', () => {
   it('filters and searches on the server', async () => {
     const list = vi.spyOn(insights, 'listAuditEvents');
     const user = userEvent.setup();
-    const router = open();
+    const router = await open();
     await waitFor(() => expect(cell('Role changed')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Filters' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Area' }), 'billing');
@@ -100,7 +113,7 @@ describe('AuditActivity', () => {
 
   it('opens a shared link on the same filters', async () => {
     const list = vi.spyOn(insights, 'listAuditEvents');
-    open('en', '/?range=90d&outcome=denied');
+    await open('en', '/?range=90d&outcome=denied');
     await waitFor(() => expect(cell('Role changed')).toBeInTheDocument());
     expect(cell('Invoice changed')).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Time' })).toHaveValue('90d');
@@ -109,7 +122,7 @@ describe('AuditActivity', () => {
 
   it('opens an entry with before and after, and never shows a private value', async () => {
     const user = userEvent.setup();
-    open();
+    await open();
     await user.click(await screen.findByText('Webhook changed'));
     const entry = await screen.findByTestId('audit-entry');
     expect(within(entry).getByText('Requests per hour').closest('tr')).toHaveTextContent('6001,200');
@@ -123,7 +136,7 @@ describe('AuditActivity', () => {
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const user = userEvent.setup();
-    open();
+    await open();
     await screen.findByText('Role changed');
     await user.click(screen.getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
@@ -140,6 +153,43 @@ describe('AuditActivity', () => {
     expect(await screen.findByText(/altered at entry 12/)).toBeInTheDocument();
   });
 
+  it('polls the queued JSONL job for the same organization before downloading', async () => {
+    vi.spyOn(source, 'getCurrentScope').mockReturnValue({ tenant: { id: 'org_1' } });
+    URL.createObjectURL = vi.fn(() => 'blob:audit-jsonl');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const user = userEvent.setup();
+    await open();
+    await screen.findByText('Role changed');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Format' }), 'jsonl');
+    const job = { id: 'export_1', format: 'jsonl' };
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce({ data: { ...job, status: 'queued' } })
+      .mockResolvedValueOnce({ data: { ...job, status: 'ready', content: '{"seq":7}' } });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      await vi.dynamicImportSettled();
+      expect(rpc).toHaveBeenCalledWith(
+        'ui_create_audit_export_v1',
+        expect.objectContaining({ p_format: 'jsonl', p_organization_id: 'org_1' }),
+      );
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        await vi.dynamicImportSettled();
+      });
+      expect(rpc).toHaveBeenLastCalledWith('ui_get_audit_export_v1', {
+        p_id: job.id,
+        p_organization_id: 'org_1',
+      });
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('loads the next page', async () => {
     vi.spyOn(insights, 'listAuditEvents').mockImplementation(async (_filters, cursor) =>
       cursor
@@ -147,7 +197,7 @@ describe('AuditActivity', () => {
         : { rows: [event({})], next_cursor: { created_at: '2026-12-25T07:00:00Z', id: 'aev_1' } },
     );
     const user = userEvent.setup();
-    open();
+    await open();
     await user.click(await screen.findByRole('button', { name: 'Load more' }));
     expect(await screen.findByText('Older client')).toBeInTheDocument();
     expect(screen.getByText('Example Parcel')).toBeInTheDocument();
@@ -156,7 +206,7 @@ describe('AuditActivity', () => {
 
   it('reads in Arabic', async () => {
     const user = userEvent.setup();
-    open('ar');
+    await open('ar');
     await user.click(await screen.findByText('تغيير الويب هوك'));
     expect(findUntranslated(await screen.findByTestId('audit-entry'))).toEqual([]);
     expect(findUntranslated(screen.getByTestId('audit-filter-bar'))).toEqual([]);

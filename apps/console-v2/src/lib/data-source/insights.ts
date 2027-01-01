@@ -1,3 +1,4 @@
+import { auditCsv } from '../audit-csv';
 import { fill, readConsoleLocale, resolveIntlLocale, translateAdapterMessage } from '../i18n-catalog';
 import { CAP } from '../capabilities';
 import {
@@ -509,6 +510,24 @@ export interface AuditTrailCheck {
   last_hash: string | null;
 }
 
+export type AuditExportFormat = 'csv' | 'jsonl';
+export type AuditExportStatus = 'queued' | 'running' | 'ready' | 'failed' | 'expired';
+export interface AuditExportJob {
+  id: string;
+  organization_id: string;
+  format: AuditExportFormat;
+  status: AuditExportStatus;
+  row_count: number;
+  filters_snapshot: AuditEventFilters;
+  checksum_sha256: string | null;
+  manifest: Record<string, unknown> | null;
+  content: string | null;
+  error_code: string | null;
+  expires_at: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
 function seededAuditEvents(filters: AuditEventFilters): AuditEvent[] {
   assertAuditRead();
   const q = filters.q?.toLowerCase();
@@ -568,21 +587,52 @@ export async function auditEventOptions(organizationId?: string | null): Promise
   };
 }
 
-/** Up to 10,000 entries. The server records the export in the trail. */
+/** Queues a bounded audit export. The worker renders the artifact asynchronously. */
 export async function exportAuditEvents(
   filters: AuditEventFilters,
   organizationId?: string | null,
-): Promise<{ rows: AuditEvent[]; truncated: boolean }> {
-  const live = await liveRpc<{ rows: AuditEvent[]; truncated: boolean }>('ui_export_audit_events_v1', {
+  format: AuditExportFormat = 'csv',
+): Promise<AuditExportJob> {
+  const live = await liveRpc<AuditExportJob>('ui_create_audit_export_v1', {
     p_filters: filters,
+    p_format: format,
     p_organization_id: organizationId || null,
+    p_expires_in_hours: 24,
   });
   if (live) {
-    if (!Array.isArray(live.data?.rows)) throw new Error('ui_export_audit_events_v1 returned no rows');
+    if (!live.data?.id || !live.data?.status) throw new Error('ui_create_audit_export_v1 returned no job');
     return live.data;
   }
   await sleep(20);
-  return { rows: seededAuditEvents(filters), truncated: false };
+  const rows = seededAuditEvents(filters);
+  const content = format === 'csv' ? auditCsv(rows) : rows.map((row) => JSON.stringify(row)).join('\n');
+  return {
+    id: `demo-export-${Date.now()}`,
+    organization_id: organizationId ?? 'demo',
+    format,
+    status: 'ready',
+    row_count: rows.length,
+    filters_snapshot: filters,
+    checksum_sha256: null,
+    manifest: null,
+    content,
+    error_code: null,
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    created_at: new Date().toISOString(),
+    completed_at: new Date().toISOString(),
+  };
+}
+
+export async function getAuditExport(jobId: string, organizationId?: string | null): Promise<AuditExportJob> {
+  const live = await liveRpc<AuditExportJob>('ui_get_audit_export_v1', {
+    p_id: jobId,
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (!live.data?.id || !live.data?.status) throw new Error('ui_get_audit_export_v1 returned no job');
+    return live.data;
+  }
+  throw new Error('Audit export is unavailable in demo mode');
 }
 
 export async function verifyAuditTrail(organizationId?: string | null): Promise<AuditTrailCheck> {

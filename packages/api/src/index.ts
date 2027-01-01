@@ -32,6 +32,24 @@ export type {
   UiResourceFeedPageRequest,
 } from "./pagination";
 
+export type AuditExportFormat = "csv" | "jsonl";
+export type AuditExportStatus = "queued" | "running" | "ready" | "failed" | "expired";
+export type AuditExportJob = {
+  id: string;
+  organization_id: string;
+  format: AuditExportFormat;
+  status: AuditExportStatus;
+  row_count: number;
+  filters_snapshot: Record<string, unknown>;
+  checksum_sha256: string | null;
+  manifest: Record<string, unknown> | null;
+  content: string | null;
+  error_code: string | null;
+  expires_at: string;
+  created_at: string;
+  completed_at: string | null;
+};
+
 export type UiScope = {
   scope_type: string;
   scope_id: string | null;
