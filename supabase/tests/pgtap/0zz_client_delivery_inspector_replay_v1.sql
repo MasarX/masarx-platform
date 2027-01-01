@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(81);
+SELECT plan(104);
 
 SELECT has_table('public', 'client_delivery_replay_jobs', 'replay jobs table exists');
 SELECT has_table('public', 'client_delivery_replay_job_items', 'replay item table exists');
@@ -33,8 +33,13 @@ SELECT is(public.client_delivery_redact_json_v1(input::jsonb), expected::jsonb, 
    '"Authorization: [redacted] api_key=[redacted] password=[redacted]"','embedded credential values'),
   ('{"idempotency_key":"raw-replay-secret","safe":"ok"}','{"idempotency_key":"[redacted]","safe":"ok"}','idempotency keys')
 ) cases(input,expected,description);
-SELECT ok(def ~ 'redact_sensitive_url' AND def ~* 'client_secret' AND def ~* 'x-api-key','URL projection uses canonical redaction')
+SELECT ok(def ~ 'outbound_url_origin_v1', 'URL projection uses the canonical origin parser')
 FROM pg_get_viewdef('public.v_client_delivery_detail_v1'::regclass, true) def;
+SELECT ok(NOT has_table_privilege('authenticated','public.client_delivery_inbound_v1','SELECT'),
+  'raw inbox owner view stays private');
+SELECT is(public.client_delivery_redact_json_v1(
+  '{"safe":["https://user:pass@example.test/key","redirect https%3A%2F%2Fexample.test%2Fkey","//example.test/key"],"callback":"relative/key"}'),
+  '{"safe":["[redacted]","[redacted]","[redacted]"],"callback":"[redacted]"}'::jsonb,'urls in arbitrary fields and arrays stay hidden');
 SELECT ok(NOT has_function_privilege('authenticated','public.client_delivery_replay_process_v1(uuid,integer)','execute')
   AND has_function_privilege('service_role','public.client_delivery_replay_process_v1(uuid,integer)','execute'), 'only trusted workers may process');
 SELECT ok(NOT has_function_privilege('anon','api.client_delivery_replay_enqueue_v1(jsonb)','execute'), 'anonymous enqueue denied');
@@ -61,11 +66,21 @@ FROM (VALUES (21,1,'super_admin','client',2),(22,1,'super_admin','client',3),(23
              (24,1,'driver','tenant',NULL),(25,1,'super_admin','tenant',NULL),(26,1,'client_admin','client',2)) t(n,org,kind,scope,client);
 INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, status, context, headers)
 SELECT pg_temp.i(n), 'client_webhook','client',pg_temp.i(client),'POST',
- 'https://client.example.test/hook?API_KEY=api-secret&safe=keep&Access-Token=access-secret&Password=password-secret&client%5Fsecret=client-secret&x%2Dapi%2Dkey=x-api-secret#token=hidden',
+ 'https://client.example.test/operator-path-key?API_KEY=api-secret&safe=keep&Access-Token=access-secret&Password=password-secret&client%5Fsecret=client-secret&x%2Dapi%2Dkey=x-api-secret#token=hidden',
  status, jsonb_build_object('operation_template_id',pg_temp.i(90)), '{"Idempotency-Key":"sensitive","Accept":"application/json"}'
 FROM (VALUES (11,2,'permanently_failed'),(12,2,'pending'),(13,2,'completed'),(14,3,'pending'),(15,4,'pending'),
              (16,2,'pending'),(17,2,'pending')) t(n,client,status);
 
+UPDATE public.outbound_calls SET
+  body='{"nested":{"data":["https://operator.example.test/hidden-path?client%5Fsecret=hidden-value"]}}',
+  response_body='{"diagnostic":"see https://partner.example.test/hidden-path?x-api-key=hidden-value"}',
+  response_headers='{"X-Request-Id":"https://hidden.example.test/hidden-path"}',
+  context=context || '{"trace_id":"https://partner.example.test/hidden-trace"}'::jsonb
+WHERE id=pg_temp.i(11);
+CREATE FUNCTION pg_temp.tick() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active);
+END $$;
 CREATE FUNCTION pg_temp.actor(n integer) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE jwt_role text := CASE WHEN n IS NULL THEN 'service_role' ELSE 'authenticated' END;
 BEGIN
@@ -88,8 +103,10 @@ SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1(pg_temp.args(11))$$,'42501',NULL,'read-only client cannot enqueue');
 SELECT pg_temp.actor(21);
 SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))#>>'{delivery,request_url}',
-  'https://client.example.test/hook?API_KEY=REDACTED&safe=keep&Access-Token=REDACTED&Password=REDACTED&client%5Fsecret=REDACTED&x%2Dapi%2Dkey=REDACTED',
-  'authenticated inspector preserves safe query values while masking credential variants');
+  'https://client.example.test:443','client sees the origin without operator path, query credentials or fragment');
+SELECT ok(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))::text
+  !~ 'operator-path-key|hidden-|api-secret|access-secret|password-secret|client-secret|x-api-secret|token=hidden',
+  'client detail hides operator paths and credential URLs in requests, responses, headers and trace fields');
 SELECT is(api.ui_get_client_delivery_detail_v1(jsonb_build_object('delivery_id',pg_temp.i(11)))#>'{delivery,request_headers}',
   '{"Accept":"application/json"}'::jsonb, 'idempotency header stays private');
 SELECT throws_ok($$SELECT api.client_delivery_replay_enqueue_v1('{"idempotency_key":"missing"}')$$,'22023',NULL,'missing items denied');
@@ -134,7 +151,7 @@ SELECT throws_ok($$UPDATE public.client_delivery_replay_job_items SET outcome='i
 UPDATE public.outbound_calls SET target_id=pg_temp.i(3) WHERE id=pg_temp.i(16);
 SELECT is((public.client_delivery_replay_process_v1(pg_temp.job(),2)->>'processed')::int,2,'worker respects bounded batch');
 SELECT is((SELECT processed_items FROM public.client_delivery_replay_jobs WHERE id=pg_temp.job()),2,'two items remain');
-DO $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active); END $$;
+SELECT pg_temp.tick();
 SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(11)),'pending','canonical retry requeues failed delivery');
 SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(13)),'completed','terminal delivery stays untouched');
 SELECT is((SELECT count(*)::int FROM public.decision_log WHERE decision_category='client_delivery_replay'
@@ -155,13 +172,17 @@ SELECT pg_temp.actor(NULL);
 INSERT INTO public.workflow_templates(id,name,version,status,scope_type,scope_id)
 SELECT pg_temp.i(n),'Inspector route '||n,1,status,'tenant',pg_temp.i(org)
 FROM (VALUES (40,1,'active'),(41,1,'draft'),(42,5,'active')) t(n,org);
-INSERT INTO public.senders(id,client_id,name,status) VALUES (pg_temp.i(30),pg_temp.i(2),'Inspector sender','active');
+INSERT INTO public.senders(id,client_id,name,status) VALUES
+  (pg_temp.i(30),pg_temp.i(2),'Inspector sender','active'),
+  (pg_temp.i(36),pg_temp.i(3),'Peer sender','active'),
+  (pg_temp.i(38),pg_temp.i(2),'Alternate sender','active');
 INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
 VALUES (pg_temp.i(31),'provider_response','inspector_'||pg_temp.i(31),'{"success_path":"$.ok","field_mappings":{}}',1);
 INSERT INTO public.webhook_sources(id,organization_id,source_identifier,name,provider_type,mapping_config_id,auth_token_hash,sender_id)
 VALUES (pg_temp.i(32),pg_temp.i(1),'inspector-'||pg_temp.i(32),'Inspector shop','shopify',pg_temp.i(31),md5(random()::text),pg_temp.i(30));
 INSERT INTO public.webhook_inbox(id,webhook_source_id,provider_type,event_type,raw_payload,processing_status,correlation_id,organization_id,error_message)
-SELECT pg_temp.i(n),pg_temp.i(32),'shopify',event,'{"secret":"sensitive"}','failed',gen_random_uuid(),pg_temp.i(1),reason
+SELECT pg_temp.i(n),pg_temp.i(32),'shopify',event,'{"secret":"sensitive","message":["https://hooks.example.test/hidden-path"]}',
+  'failed',gen_random_uuid(),pg_temp.i(1),reason
 FROM (VALUES (33,'order.created','timeout'),(34,'order.created','timeout'),(35,'shipment.create','missing required context')) t(n,event,reason);
 CREATE FUNCTION pg_temp.route(n integer) RETURNS uuid LANGUAGE sql AS $$
   SELECT public.upsert_tenant_domain_event_policy(pg_temp.i(1), CASE WHEN n IS NULL THEN '{}'::jsonb ELSE
@@ -191,6 +212,52 @@ SELECT ok(pg_temp.rejected('unmapped',NULL),'missing policy rolls back replay');
 SELECT ok(pg_temp.rejected('disabled',41),'inactive template rolls back replay');
 SELECT ok(pg_temp.rejected('foreign',42),'foreign tenant template rolls back replay');
 SELECT pg_temp.route(40);
+-- Legacy or unbound receipts cannot acquire a new owner by association.
+SELECT pg_temp.actor(NULL);
+UPDATE public.webhook_sources SET sender_id=NULL WHERE id=pg_temp.i(32);
+INSERT INTO public.webhook_inbox(id,webhook_source_id,organization_id,provider_type,raw_payload,processing_status,correlation_id,received_client_id)
+VALUES (pg_temp.i(37),pg_temp.i(32),pg_temp.i(1),'shopify','{}','failed',gen_random_uuid(),pg_temp.i(2));
+UPDATE public.webhook_sources SET sender_id=pg_temp.i(30) WHERE id=pg_temp.i(32);
+SELECT is((SELECT received_client_id FROM public.webhook_inbox WHERE id=pg_temp.i(37)),NULL::uuid,
+  'receipt cannot supply a client when no sender was bound');
+SELECT throws_ok($$UPDATE public.webhook_inbox SET received_client_id=pg_temp.i(3) WHERE id=pg_temp.i(33)$$,
+  '23514',NULL,'the original client cannot be changed');
+CREATE FUNCTION pg_temp.inspect_inbox(n integer) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT api.ui_get_client_delivery_detail_v1(jsonb_build_object('direction','inbound','delivery_id',pg_temp.i(n)))->'delivery'
+$$;
+SELECT pg_temp.actor(21);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$SELECT pg_temp.inspect_inbox(37)$$,'P0002',NULL,'no detail without a receipt owner');
+SELECT throws_ok($$SELECT pg_temp.inbound('unbound',37)$$,'42501',NULL,'no replay without a receipt owner');
+SELECT is(pg_temp.inspect_inbox(33)#>>'{request_body,message,0}','[redacted]','original client sees only redacted inbound detail');
+SELECT set_config('test.replay_job',pg_temp.inbound('before-transfer',33)::text,true);
+RESET ROLE;
+SELECT pg_temp.actor(NULL);
+UPDATE public.webhook_sources SET sender_id=pg_temp.i(36) WHERE id=pg_temp.i(32);
+SELECT pg_temp.actor(22);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$SELECT pg_temp.inspect_inbox(33)$$,'P0002',NULL,'the new client cannot read a prior delivery');
+SELECT throws_ok($$SELECT pg_temp.inbound('after-transfer',33)$$,'42501',NULL,'the new client cannot replay a prior delivery');
+SELECT pg_temp.actor(21);
+SELECT throws_ok($$SELECT pg_temp.inbound('former',33)$$,'42501',NULL,'the original client cannot replay through a reassigned source');
+RESET ROLE;
+SELECT pg_temp.actor(NULL);
+SELECT pg_temp.tick();
+SELECT is((SELECT outcome_code FROM public.client_delivery_replay_job_items WHERE job_id=pg_temp.job()),
+  'unavailable','scheduled replay rechecks the binding after reassignment');
+SELECT is_empty($$SELECT id FROM public.webhook_inbox_replays WHERE webhook_inbox_id=pg_temp.i(33)$$,
+  'no inbound retry is emitted under the new binding');
+UPDATE public.webhook_sources SET sender_id=pg_temp.i(30) WHERE id=pg_temp.i(32);
+-- A job/client comparison alone would miss this change of sender.
+SELECT pg_temp.actor(21);
+SELECT set_config('test.replay_job',pg_temp.inbound('second-transfer',33)::text,true);
+SELECT pg_temp.actor(NULL);
+UPDATE public.webhook_sources SET sender_id=pg_temp.i(38) WHERE id=pg_temp.i(32);
+SELECT pg_temp.tick();
+SELECT is((SELECT outcome_code FROM public.client_delivery_replay_job_items WHERE job_id=pg_temp.job()),
+  'unavailable','a different sender of the same client cannot receive the replay');
+UPDATE public.webhook_sources SET sender_id=pg_temp.i(30) WHERE id=pg_temp.i(32);
+SELECT pg_temp.actor(25);
 -- Break just one event in a mixed batch to exercise the post-write correlation check.
 CREATE FUNCTION pg_temp.mismatch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN NEW.correlation_id := gen_random_uuid(); RETURN NEW; END $$;
@@ -203,7 +270,7 @@ SELECT set_config('test.replay_job',pg_temp.inbound('inbound',33,34,35)::text,tr
 SELECT is(pg_temp.read_job()->>'status','queued','tenant can enqueue inbound items');
 RESET ROLE;
 SELECT pg_temp.actor(24);
-DO $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname='client_delivery_replay_tick' AND active); END $$;
+SELECT pg_temp.tick();
 SELECT is(auth.uid(),pg_temp.i(24),'worker restores caller claims');
 SELECT is((SELECT processing_status FROM public.webhook_inbox WHERE id=pg_temp.i(33)),'pending','scheduled worker requeues inbound item');
 SELECT is((SELECT count(*)::int FROM public.domain_events e JOIN public.webhook_inbox_replays r
@@ -228,5 +295,56 @@ RESET ROLE;
 SELECT is((SELECT r.workflow_template_id FROM public.domain_events e JOIN public.workflow_runs r ON r.id=e.workflow_run_id
   WHERE e.resource_id=pg_temp.i(33) AND e.status='processing' AND r.context->>'organization_id'=pg_temp.i(1)::text),
   pg_temp.i(40),'service worker claims the event for the configured tenant workflow');
+-- The client chooses a new destination while an operator's partner retries are queued.
+INSERT INTO public.shipments (id,organization_id,client_id,sender_id,service_type,box_count,tracking_number,status)
+VALUES (pg_temp.i(50),pg_temp.i(1),pg_temp.i(2),pg_temp.i(30),'delivery',1,'INSPECTOR-50','created');
+INSERT INTO public.outbound_calls(id,call_type,target_type,target_id,method,url,body,status,shipment_id,context)
+SELECT pg_temp.i(n),'client_webhook','client',pg_temp.i(2),'POST','https://operator.example.test/old',
+  '{"partner_private":"do-not-forward"}','permanently_failed',pg_temp.i(shipment),
+  '{"canonical_status":"in_transit","edge_dispatch":{"body":{"partner_private":"stale"}}}'
+FROM (VALUES (51,50),(52,NULL),(53,50),(54,50)) t(n,shipment);
+INSERT INTO public.ops_quarantine(organization_id,resource_type,resource_id,status)
+VALUES (pg_temp.i(1),'outbound_call',pg_temp.i(51),'open'), (pg_temp.i(5),'outbound_call',pg_temp.i(54),'open');
+SELECT public.upsert_settings_value_v1('client_webhook_policy','client',pg_temp.i(2),
+  '{"version":1,"enabled":true,"url":"https://operator.example.test/old","payload":{"mode":"passthrough_raw"}}',
+  'test',1,'Operator delivery fixture');
+SELECT pg_temp.actor(25);
+SET LOCAL ROLE authenticated;
+SELECT is(api.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id',pg_temp.i(54)))->>'status',
+  'waiting','an unchanged operator destination still accepts its original format');
+SELECT set_config('test.replay_job',api.client_delivery_replay_enqueue_v1(
+  pg_temp.args(51,52) || '{"idempotency_key":"new-address"}'::jsonb)->>'job_id',true);
+SELECT pg_temp.actor(26);
+SELECT api.client_updates_save_v1('{"enabled":true,"url":"https://client.example.test/new"}');
+RESET ROLE;
+SELECT pg_temp.actor(NULL);
+SELECT pg_temp.tick();
+SELECT is((SELECT body FROM public.outbound_calls WHERE id=pg_temp.i(54)),
+  '{"partner_private":"do-not-forward"}'::jsonb,'the original operator retry preserves the approved partner format');
+SELECT is((SELECT jsonb_object_agg(resource_id,status) FROM public.ops_quarantine
+  WHERE resource_type='outbound_call' AND resource_id IN (pg_temp.i(51),pg_temp.i(54))),
+  jsonb_build_object(pg_temp.i(51),'replayed',pg_temp.i(54),'open'),'only the owning tenant quarantine changes');
+SELECT is((SELECT jsonb_build_array(status,url,body->>'event',body#>>'{shipment,status}',body#>>'{shipment,tracking_number}',
+    context->'shipment_fields',body ? 'partner_private',context ? 'edge_dispatch') FROM public.outbound_calls WHERE id=pg_temp.i(51)),
+  '["pending","https://client.example.test/new","shipment.status_changed","in_transit","INSPECTOR-50",true,false,false]'::jsonb,
+  'scheduled retry sends named fields to the new address without the original body or stale edge dispatch');
+SELECT is((SELECT jsonb_build_array(status,url) FROM public.outbound_calls WHERE id=pg_temp.i(52)),
+  '["permanently_failed","https://operator.example.test/old"]'::jsonb,'no address change without a verified shipment');
+SELECT is((SELECT jsonb_object_agg(delivery_id,outcome) FROM public.client_delivery_replay_job_items WHERE job_id=pg_temp.job()),
+  jsonb_build_object(pg_temp.i(51),'success',pg_temp.i(52),'skipped'),'the unsafe retry is refused independently');
+SELECT is_empty($$SELECT id FROM public.outbound_calls WHERE target_id=pg_temp.i(2) AND url='https://client.example.test/new'
+  AND (body::text LIKE '%do-not-forward%' OR context::text LIKE '%stale%')$$,'no partner payload travels to the new destination');
+SELECT pg_temp.actor(25);
+SET LOCAL ROLE authenticated;
+SELECT set_config('test.replay_job',api.client_delivery_replay_enqueue_v1(
+  pg_temp.args(53) || '{"idempotency_key":"revoked"}'::jsonb)->>'job_id',true);
+RESET ROLE;
+SELECT pg_temp.actor(NULL);
+UPDATE public.users SET user_type='driver' WHERE id=pg_temp.i(25);
+SELECT pg_temp.tick();
+SELECT is((SELECT outcome_code FROM public.client_delivery_replay_job_items WHERE job_id=pg_temp.job()),
+  'unavailable','scheduled replay cannot borrow service rights after requester revocation');
+SELECT is((SELECT status FROM public.outbound_calls WHERE id=pg_temp.i(53)),
+  'permanently_failed','revoked requester causes no delivery');
 SELECT * FROM finish();
 ROLLBACK;

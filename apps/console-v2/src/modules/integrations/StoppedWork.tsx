@@ -28,7 +28,6 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { eventName } from '@/modules/insights/_names';
 import { PagedList } from '@/modules/workflows/_shared/PagedList';
 import { CountTabs } from './CountTabs';
-import { ClientDeliveryInspector } from './ClientDeliveryInspector';
 
 const STATUS_TONE: Record<string, ChipKind> = {
   queued: 'info',
@@ -404,8 +403,8 @@ export function EventsList() {
           row={selected}
           title={columns[0].render?.(null, selected)}
           columns={columns.slice(1)}
-          details={[
-            ...(selected.latency_ms == null
+          details={
+            selected.latency_ms == null
               ? []
               : [
                   {
@@ -416,18 +415,8 @@ export function EventsList() {
                       fmtNumber(selected.latency_ms / 1000),
                     ),
                   },
-                ]),
-            {
-              key: 'inspector',
-              label: t('backgroundWork.inspector.title'),
-              value: (
-                <ClientDeliveryInspector
-                  deliveryId={selected.id}
-                  direction={selected.direction === 'sent' ? 'outbound' : 'inbound'}
-                />
-              ),
-            },
-          ]}
+                ]
+          }
           action={
             selected.can_retry
               ? {

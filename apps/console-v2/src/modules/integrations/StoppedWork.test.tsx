@@ -151,35 +151,6 @@ describe('events, labels and driver actions', () => {
     expect(go).toHaveBeenCalledWith('/integrations/intake?inbox_id=w1');
   });
 
-  it('authorizes replay and gives each separate gesture its own key', async () => {
-    vi.spyOn(work, 'listWork').mockResolvedValue(
-      rows({ id: 'd1', direction: 'sent', name: 'Shop', status: 'failed' }),
-    );
-    const call = vi
-      .spyOn(source, 'liveRpc')
-      .mockResolvedValue({ data: { delivery: { status: 'failed' }, job_id: 'job' } });
-    const inspect = async (caps: string[]) => {
-      show('events', caps);
-      await userEvent.click(await screen.findByText('Shop'));
-      await userEvent.click(await screen.findByText('Inspect delivery'));
-      return screen.findByRole('button', { name: /Replay delivery/ });
-    };
-    expect(await inspect(READ)).toBeDisabled();
-    cleanup();
-    const replay = await inspect([...READ, CAP.WEBHOOKS_WRITE]);
-    await userEvent.click(replay);
-    expect(await screen.findByText('Replay job job queued.')).toBeInTheDocument();
-    await userEvent.click(replay);
-    const requests = call.mock.calls.filter(([rpc]) => rpc === 'client_delivery_replay_enqueue_v1');
-    expect(requests).toHaveLength(2);
-    const [first, second] = requests.map(([, args]) => args?.p_args as { idempotency_key: string });
-    expect(first).toEqual({
-      items: [{ delivery_id: 'd1', direction: 'outbound' }],
-      idempotency_key: expect.any(String),
-    });
-    expect(second.idempotency_key).not.toBe(first.idempotency_key);
-  });
-
   it('restarts a stopped label', async () => {
     const retry = vi.spyOn(work, 'retryLabel').mockResolvedValue({ ok: true, status: 'waiting' });
     vi.spyOn(work, 'listWork').mockResolvedValue(
