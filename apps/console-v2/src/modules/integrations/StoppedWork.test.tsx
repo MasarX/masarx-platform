@@ -374,68 +374,75 @@ describe('SystemWork controls', () => {
     ).rejects.toThrow('systemWorkAction requires idempotency_key');
   });
 
-  it('binds DLQ actions to the canonical source row', async () => {
-    vi.spyOn(work, 'readBackgroundWork').mockResolvedValue({
-      scope: 'platform',
-      checked_at: '2026-04-25T10:00:00Z',
-      queues: [],
-      jobs: [],
-      dlq: [
-        {
-          id: 'projection-1',
-          queue_key: 'events_received',
-          worker_name: 'webhook_processor_worker',
-          status: 'dlq',
-          attempts: 2,
-          reason_code: 'webhook_dead_letter',
-          created_at: '2026-04-25T09:00:00Z',
-          updated_at: '2026-04-25T09:01:00Z',
-          source_kind: 'webhook_inbox',
-          organization_id: 'org_a',
-          source_id: 'canonical-1',
-        },
-      ],
-      workers: [],
-      policies: [],
-    });
-    const act = vi.spyOn(work, 'systemWorkAction').mockResolvedValue({ ok: true, status: 'retry_applied' });
-    vi.spyOn(window, 'prompt').mockReturnValue('operator retry');
-    show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
-    await userEvent.click(await screen.findByRole('button', { name: /row actions/i }));
-    await userEvent.click(screen.getByRole('option', { name: /^Retry\b/ }));
-    await waitFor(() =>
-      expect(act).toHaveBeenCalledWith(
-        'retry',
-        expect.objectContaining({
-          item_id: 'projection-1',
-          source_kind: 'webhook_inbox',
-          organization_id: 'org_a',
-          source_id: 'canonical-1',
-        }),
-      ),
-    );
+  const [webhook, queued] = source.seed.background_work.dlq as work.DlqRow[];
+  it('returns queued domain events only when requested', async () => {
+    expect((await work.readBackgroundWork()).dlq).toEqual([webhook]);
+    expect((await work.readBackgroundWork({ status: 'queued' })).dlq).toEqual([queued]);
   });
+  const openActions = async () =>
+    userEvent.click(await screen.findByRole('button', { name: /row actions/i }));
+
+  it.each([undefined, false, true])(
+    'requires explicit outbound retry eligibility (%s)',
+    async (can_retry) => {
+      const provider = {
+        ...webhook,
+        source_kind: 'outbound_call',
+        queue_key: 'messages_and_calls',
+        worker_name: 'outbound_worker',
+        can_retry,
+      };
+      vi.spyOn(source, 'liveRpc').mockResolvedValue({ data: { ...summary, dlq: [provider] } });
+      show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+      await openActions();
+      expect(screen.getByRole('option', { name: /^Retry\b/ })).toHaveAttribute(
+        'aria-disabled',
+        String(can_retry !== true),
+      );
+    },
+  );
+
+  it.each(['retry', 'cancel'] as const)(
+    'binds %s to the canonical source returned by the read RPC',
+    async (action) => {
+      const row = action === 'cancel' ? queued : webhook;
+      const rpc = vi.spyOn(source, 'liveRpc').mockImplementation(async (name, args) => {
+        if (name === 'ui_system_work_action_v1') return { data: { ok: true, status: action + '_applied' } };
+        if (name !== 'ui_system_work_v1') return null;
+        const status = (args?.p_args as work.QueueFilter).status;
+        return { data: { ...summary, dlq: action === 'retry' || status === 'queued' ? [row] : [] } };
+      });
+      vi.spyOn(window, 'prompt').mockReturnValue('operator reason');
+      show('system', [...READ, CAP.SYSTEM_WRITE], 'platform');
+      if (action === 'cancel') {
+        await userEvent.selectOptions(await screen.findByLabelText('Status'), 'queued');
+        expect(rpc).toHaveBeenCalledWith('ui_system_work_v1', { p_args: { status: 'queued' } });
+        await screen.findByRole('region', { name: 'Queued requests' });
+      }
+      await openActions();
+      await userEvent.click(
+        screen.getByRole('option', { name: action === 'cancel' ? /^Cancel\b/ : /^Retry\b/ }),
+      );
+      expect(rpc).toHaveBeenCalledWith('ui_system_work_action_v1', {
+        p_args: {
+          action,
+          item_id: row.id,
+          source_id: row.source_id,
+          source_kind: row.source_kind,
+          organization_id: row.organization_id,
+          queue_key: row.queue_key,
+          reason: 'operator reason',
+          idempotency_key: expect.any(String),
+        },
+      });
+    },
+  );
 
   it('shows the redacted DLQ projection and captures a worker pause reason', async () => {
     vi.spyOn(work, 'readBackgroundWork').mockResolvedValue({
-      scope: 'platform',
-      checked_at: '2026-04-25T10:00:00Z',
-      queues: [],
-      jobs: [],
-      dlq: [
-        {
-          id: 'dlq-1',
-          queue_key: 'events',
-          worker_name: 'events_worker',
-          status: 'dlq',
-          attempts: 4,
-          reason_code: 'receiver_error',
-          created_at: '2026-04-25T09:00:00Z',
-          updated_at: '2026-04-25T09:01:00Z',
-        },
-      ],
+      ...summary,
+      dlq: [webhook],
       workers: [{ worker_name: 'events_worker', paused: false, reason: null }],
-      policies: [],
     });
     const act = vi
       .spyOn(work, 'systemWorkAction')

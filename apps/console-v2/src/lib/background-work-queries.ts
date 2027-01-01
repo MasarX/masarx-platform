@@ -58,7 +58,7 @@ export function useRefreshWork() {
 }
 
 /** Runs an action, says in words what the server answered, and reads the lists again. */
-export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: () => void) {
+export function useWorkAction<T = void>(action: (args: T) => Promise<WorkActionResult>, onDone?: () => void) {
   const { t } = useI18n();
   const client = useQueryClient();
   return useMutation({
@@ -75,7 +75,6 @@ export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: (
         catalogLabel(t, 'backgroundWork.outcome', result.status) ?? t('backgroundWork.actionDone'),
         'good',
       );
-      onDone();
     },
     onError: (error) =>
       pushToast(
@@ -83,35 +82,19 @@ export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: (
         'danger',
       ),
     // Another person may have acted first, so a refusal reads the lists again too.
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: [ROOT_KEY] });
+    onSettled: async (result) => {
       void client.invalidateQueries({ queryKey: ['requests'] });
+      await client.invalidateQueries({ queryKey: [ROOT_KEY] });
+      if (result?.ok) onDone?.();
     },
   });
 }
 
 export function useRunSystemWorkAction(onDone?: () => void) {
-  const { t } = useI18n();
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ action, args }: { action: SystemWorkAction; args: SystemWorkArgs }) =>
-      systemWorkAction(action, args),
-    onSuccess: async (result) => {
-      await client.invalidateQueries({ queryKey: [ROOT_KEY] });
-      if (!result.ok) {
-        pushToast(t('backgroundWork.actionRefused'), 'warn');
-        return;
-      }
-      pushToast(t('backgroundWork.actionDone'), 'good');
-      onDone?.();
-    },
-    onError: (error) => {
-      pushToast(
-        t(isReadDenied(error) ? 'backgroundWork.actionDenied' : 'backgroundWork.actionFailed'),
-        'danger',
-      );
-    },
-  });
+  return useWorkAction(
+    ({ action, args }: { action: SystemWorkAction; args: SystemWorkArgs }) => systemWorkAction(action, args),
+    onDone,
+  );
 }
 
 let actionIntentSequence = 0;

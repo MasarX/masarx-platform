@@ -93,6 +93,7 @@ export interface DlqRow extends Record<string, unknown> {
   created_at: string;
   updated_at?: string;
   organization_id?: string | null;
+  can_retry?: boolean;
   source_kind?: string | null;
   source_id?: string | null;
 }
@@ -171,7 +172,7 @@ export async function readBackgroundWork(filter: QueueFilter = {}): Promise<Back
       (row) =>
         (!organization_id || row.organization_id === organization_id) &&
         (!queue_key || row.queue_key === queue_key) &&
-        (!status || row.status === status),
+        (status ? row.status === status : row.status !== 'queued'),
     );
     const queues = work.queues.flatMap((row) => {
       if (
@@ -182,7 +183,7 @@ export async function readBackgroundWork(filter: QueueFilter = {}): Promise<Back
       if (!status) return [row];
       const waiting = status === 'queued' ? row.waiting : 0;
       const failed = status === 'failed' ? row.failed : 0;
-      const set_aside = dlq.filter((item) => item.queue_key === row.key && item.status !== 'failed').length;
+      const set_aside = status === 'dlq' ? row.set_aside : 0;
       return waiting || failed || set_aside
         ? [{ ...row, waiting, failed, set_aside, oldest_waiting_at: waiting ? row.oldest_waiting_at : null }]
         : [];
@@ -278,7 +279,12 @@ export const systemWorkAction = async (action: SystemWorkAction, args: SystemWor
   if (!args.idempotency_key?.trim()) throw new Error('systemWorkAction requires idempotency_key');
   return runAction('ui_system_work_action_v1', { ...args, action }, () => {
     const work = demoWork();
-    if (action === 'policy_upsert' && 'max_inflight' in args) {
+    if (action === 'cancel' && 'item_id' in args) {
+      const item = work.dlq?.find((row) => row.id === args.item_id && row.status === 'queued');
+      if (!item) return { ok: false, code: 'request_not_waiting' };
+      work.dlq = work.dlq?.filter((row) => row !== item);
+      work.queues = work.queues.map((q) => (q.key === item.queue_key ? { ...q, waiting: q.waiting - 1 } : q));
+    } else if (action === 'policy_upsert' && 'max_inflight' in args) {
       const { scope_type, scope_id, queue_key, max_inflight, max_per_minute, enabled } = args;
       const policies = work.policies ?? [];
       work.policies = [

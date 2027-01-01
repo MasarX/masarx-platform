@@ -80,7 +80,9 @@ test('Arabic queue filters and tenant limits survive a fresh read in RTL', async
   const edit = main.getByRole('button', { name: 'حدود قائمة الانتظار' });
   await edit.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('تطبيق الحدود على')).toHaveValue('org_rashed');
+  const scope = dialog.getByLabel('تطبيق الحدود على');
+  await expect(scope).toHaveValue('org_rashed');
+  await expect(scope.locator('option')).toHaveCount(2);
   const concurrent = dialog.getByLabel('أقصى عدد للمهام المتزامنة');
   await concurrent.fill('9');
   await dialog.getByLabel('أقصى عدد للمهام في الدقيقة').fill('30');

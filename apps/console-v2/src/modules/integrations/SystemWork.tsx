@@ -224,6 +224,9 @@ export function SystemWork() {
     );
   }
   const { queues, jobs } = query.data;
+  const itemsTitle = t(
+    filter.status === 'queued' ? 'backgroundWork.system.queued' : 'backgroundWork.system.dlq',
+  );
   return (
     <>
       {controls}
@@ -250,8 +253,8 @@ export function SystemWork() {
         </section>
       ) : null}
       {(query.data.dlq?.length ?? 0) > 0 ? (
-        <section aria-label={t('backgroundWork.system.dlq')} style={{ marginBlockStart: 'var(--s-6)' }}>
-          <h2 className="eyebrow">{t('backgroundWork.system.dlq')}</h2>
+        <section aria-label={itemsTitle} style={{ marginBlockStart: 'var(--s-6)' }}>
+          <h2 className="eyebrow">{itemsTitle}</h2>
           <p className="state__hint">{t('backgroundWork.system.redacted')}</p>
           <DataTable<DlqRow>
             columns={[
@@ -289,7 +292,10 @@ export function SystemWork() {
               {
                 label: t('backgroundWork.system.retry'),
                 capability: CAP.SYSTEM_WRITE,
-                disabled: (row) => unavailable(row) || !['failed', 'dlq', 'quarantined'].includes(row.status),
+                disabled: (row) =>
+                  unavailable(row) ||
+                  !['failed', 'dlq', 'quarantined'].includes(row.status) ||
+                  (row.source_kind === 'outbound_call' && row.can_retry !== true),
                 onClick: (row) => requestAction('retry', row),
               },
               {
@@ -297,7 +303,10 @@ export function SystemWork() {
                 capability: CAP.SYSTEM_WRITE,
                 kind: 'danger',
                 disabled: (row) =>
-                  action.isPending || row.source_kind !== 'domain_event' || row.status !== 'queued',
+                  action.isPending ||
+                  filter.status !== 'queued' ||
+                  row.source_kind !== 'domain_event' ||
+                  row.status !== 'queued',
                 onClick: (row) => requestAction('cancel', row),
               },
               {

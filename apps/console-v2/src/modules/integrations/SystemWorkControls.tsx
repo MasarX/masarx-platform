@@ -15,17 +15,13 @@ import type { OrganizationRow } from '@/shell/TenantPicker';
 
 const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--s-3)' } as const;
 
-function Choice({
-  label,
-  value,
-  change,
-  children,
-}: {
+function Choice(props: {
   label: string;
   value?: string;
   change: (value: string) => void;
   children: ReactNode;
 }) {
+  const { label, value, change, children } = props;
   return (
     <label className="field" style={{ minWidth: 0, flex: '1 1 12rem' }}>
       <span className="field__label">{label}</span>
@@ -36,14 +32,7 @@ function Choice({
   );
 }
 
-export function SystemWorkControls({
-  filter,
-  change,
-  canChooseTenant,
-  canEdit,
-  queueKeys,
-  data,
-}: {
+export function SystemWorkControls(props: {
   filter: QueueFilter;
   change: (next: QueueFilter) => void;
   canChooseTenant: boolean;
@@ -51,6 +40,7 @@ export function SystemWorkControls({
   queueKeys: string[];
   data?: BackgroundWork;
 }) {
+  const { filter, change, canChooseTenant, canEdit, queueKeys, data } = props;
   const t = useT();
   const [editing, setEditing] = useState(false);
   const orgs = useCompleteResourceList<OrganizationRow>(
@@ -58,13 +48,16 @@ export function SystemWorkControls({
     { sort: { key: 'name', dir: 'asc' } },
     { enabled: canChooseTenant },
   );
-  const tenants = canChooseTenant
-    ? orgs.data?.rows.map((org) => (
-        <option key={org.id} value={org.id} dir="auto">
-          {org.name}
-        </option>
-      ))
-    : null;
+  const tenants = (scope?: string) =>
+    canChooseTenant
+      ? orgs.data?.rows
+          .filter((org) => !scope || org.id === scope)
+          .map((org) => (
+            <option key={org.id} value={org.id} dir="auto">
+              {org.name}
+            </option>
+          ))
+      : null;
   const queues = queueKeys.map((key) => (
     <option key={key} value={key}>
       {catalogLabel(t, 'backgroundWork.queue', key) ?? key}
@@ -81,7 +74,7 @@ export function SystemWorkControls({
           change={(id) => change({ ...filter, organization_id: id || undefined })}
         >
           {all}
-          {tenants}
+          {tenants()}
         </Choice>
       )}
       {canChooseTenant && orgs.isError && (
@@ -119,7 +112,8 @@ export function SystemWorkControls({
           {editing && (
             <PolicyEditor
               key={String(canChooseTenant)}
-              {...{ title, tenants, queues, filter }}
+              {...{ title, queues, filter }}
+              tenants={tenants(filter.organization_id)}
               policies={data.policies}
               close={() => setEditing(false)}
             />
@@ -130,14 +124,7 @@ export function SystemWorkControls({
   );
 }
 
-function PolicyEditor({
-  title,
-  tenants,
-  queues,
-  filter,
-  policies,
-  close,
-}: {
+function PolicyEditor(props: {
   title: string;
   tenants: ReactNode;
   queues: ReactNode;
@@ -145,6 +132,7 @@ function PolicyEditor({
   policies: NeighborPolicy[];
   close: () => void;
 }) {
+  const { title, tenants, queues, filter, policies, close } = props;
   const t = useT();
   const [tenant, setTenant] = useState(filter.organization_id ?? '');
   const [queue, setQueue] = useState(filter.queue_key ?? '');

@@ -83,6 +83,7 @@ const messages = {
       no: 'Not yet',
     },
     system: {
+      queued: 'Queued requests',
       limits: 'Queue limits',
       scope: 'Apply limits to',
       system: 'System default',
