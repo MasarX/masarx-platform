@@ -112,6 +112,9 @@ jobs:
           node scripts/ci-hosted/selfcheck.cjs
           node scripts/ci-hosted/deploy-branch-refs.cjs
 
+      - name: Check public API catalog and SDK drift
+        run: npm run api:public:drift
+
       # Budgets pin exact lines in test files, so any test edit can move them.
       - name: Check test budgets
         run: node scripts/ci-hosted/test-budgets.cjs

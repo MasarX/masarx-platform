@@ -83,6 +83,9 @@
     "lint:docs:ssot": "node scripts/tooling/docs-ssot-lint.js",
     "docs:openapi:generate": "node scripts/docs/generate-public-openapi.js",
     "docs:openapi:check": "node scripts/docs/generate-public-openapi.js --check",
+    "docs:api:generate": "node scripts/docs/generate-public-api-catalog.js",
+    "docs:api:check": "node scripts/docs/generate-public-api-catalog.js --check",
+    "api:public:drift": "npm run docs:api:check && npm run api:sdk:check",
     "lint:ingress-worker": "node scripts/tooling/validate-api-ingress-worker.js",
     "migrations:classify:fixtures": "node scripts/ops/migrations/classify-fixture-migrations.js",
     "ops:prega-reset:rollout": "node scripts/ops/prega-reset-rollout.js --all",
@@ -155,7 +158,9 @@
     "dev:console:legacy": "npm --prefix apps/console run dev --",
     "runtime:registry:reconcile": "node scripts/ops/workspace/runtime-registry-reconcile.js",
     "local:proof-auth": "node scripts/ops/workspace/local-proof-auth.js",
-    "ci:upgrade-hygiene:rehearsal": "node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static"
+    "ci:upgrade-hygiene:rehearsal": "node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static",
+    "api:sdk:generate": "node scripts/api/generate-sdk.cjs",
+    "api:sdk:check": "node scripts/api/generate-sdk.cjs --check"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

@@ -1,0 +1,34 @@
+# MasarX Public API
+
+> Machine-readable API context for AI assistants and SDK tooling.
+
+## Canonical references
+- OpenAPI 3.1: [openapi.json](./openapi.json)
+- Operation manifest: [operation-manifest.json](./operation-manifest.json)
+- Versioning and sunset policy: [versioning.md](./versioning.md)
+
+## Boundaries
+- Use the `/v1` contract for new integrations. Compatibility operations are provider adapters and can be sunset with the policy above.
+- Every tenant-scoped request is authorized on the server. Do not infer access from a client-provided tenant or organization identifier.
+- Browser-only and platform-internal operations are intentionally absent from this public catalog.
+- Arabic and English clients use the same JSON shapes. Set the preferred locale through the existing request or account settings contract.
+
+## Published operations
+- POST /v1/webhook — postWebhook (public)
+- POST /api/v1/shipments — client_api_create_shipment (public)
+- GET /api/v1/shipments/{reference} — client_api_read_shipment (public)
+- POST /functions/v1/webhook-receiver — edge_webhook_receiver_post (public)
+- POST /functions/v1/webhook-receiver/{token} — edge_webhook_receiver_legacy_token_post (public)
+- POST /functions/v1/marketing-lead-intake — edge_marketing_lead_intake_post (public)
+- GET /functions/v1/marketing-lead-intake/clients — edge_marketing_lead_intake_clients_get (public)
+- POST /functions/v1/driver-signup-intake — edge_driver_signup_intake_post (public)
+- POST /functions/v1/driver-application-documents — edge_driver_application_documents_post (public)
+- GET /functions/v1/driver-application-status — edge_driver_application_status_get (public)
+- POST /functions/v1/driver-application-status — edge_driver_application_status_post (public)
+- POST /functions/v1/public-shipment-tracking/{action} — edge_public_shipment_tracking_post (public)
+- POST /functions/v1/public-shipment-tracking/proof — edge_public_shipment_tracking_proof_post (public)
+- POST /functions/v1/public-shipment-tracking/proof/file — edge_public_shipment_tracking_proof_file_post (public)
+- POST /functions/v1/tenant-signup-intake — edge_tenant_signup_intake_post (public)
+
+## العربية
+استخدم عقد `/v1` للتكاملات الجديدة. تحافظ المنصة على عزل المستأجر والصلاحيات على الخادم، وتدعم العربية والإنجليزية بنفس أشكال JSON.

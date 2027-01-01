@@ -1,0 +1,413 @@
+{
+  "manifest_version": "1.2",
+  "generated_from": "docs/api/openapi.json",
+  "visibility": "public",
+  "versioning": {
+    "strategy": "URL path prefix",
+    "current": "v1",
+    "compatibility": "Existing v1 operations remain available during the published sunset window.",
+    "deprecation_headers": [
+      "Deprecation",
+      "Sunset",
+      "Link; rel=\"deprecation\""
+    ],
+    "policy": "docs/api/versioning.md"
+  },
+  "operations": [
+    {
+      "operation_id": "postWebhook",
+      "edge_function": null,
+      "method": "POST",
+      "path": "/v1/webhook",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "202",
+        "400",
+        "401",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "WebhookBearer": []
+        },
+        {
+          "WebhookHeader": []
+        },
+        {
+          "WebhookQueryToken": []
+        }
+      ],
+      "auth_mode": null,
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "client_api_create_shipment",
+      "edge_function": null,
+      "method": "POST",
+      "path": "/api/v1/shipments",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "201",
+        "400",
+        "401",
+        "403",
+        "404",
+        "409",
+        "413",
+        "422",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "ClientApiKey": []
+        }
+      ],
+      "auth_mode": null,
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "client_api_read_shipment",
+      "edge_function": null,
+      "method": "GET",
+      "path": "/api/v1/shipments/{reference}",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "404",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "ClientApiKey": []
+        }
+      ],
+      "auth_mode": null,
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_webhook_receiver_post",
+      "edge_function": "webhook-receiver",
+      "method": "POST",
+      "path": "/functions/v1/webhook-receiver",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "202",
+        "400",
+        "401",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "WebhookBearer": []
+        },
+        {
+          "WebhookHeader": []
+        },
+        {
+          "WebhookQueryToken": []
+        }
+      ],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": "webhook",
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_webhook_receiver_legacy_token_post",
+      "edge_function": "webhook-receiver",
+      "method": "POST",
+      "path": "/functions/v1/webhook-receiver/{token}",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "202",
+        "400",
+        "401",
+        "429",
+        "500"
+      ],
+      "security": [
+        {
+          "WebhookBearer": []
+        },
+        {
+          "WebhookHeader": []
+        },
+        {
+          "WebhookQueryToken": []
+        },
+        {}
+      ],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": "webhook",
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_marketing_lead_intake_post",
+      "edge_function": "marketing-lead-intake",
+      "method": "POST",
+      "path": "/functions/v1/marketing-lead-intake",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_marketing_lead_intake_clients_get",
+      "edge_function": "marketing-lead-intake",
+      "method": "GET",
+      "path": "/functions/v1/marketing-lead-intake/clients",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_driver_signup_intake_post",
+      "edge_function": "driver-signup-intake",
+      "method": "POST",
+      "path": "/functions/v1/driver-signup-intake",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_driver_application_documents_post",
+      "edge_function": "driver-application-documents",
+      "method": "POST",
+      "path": "/functions/v1/driver-application-documents",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_driver_application_status_get",
+      "edge_function": "driver-application-status",
+      "method": "GET",
+      "path": "/functions/v1/driver-application-status",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_driver_application_status_post",
+      "edge_function": "driver-application-status",
+      "method": "POST",
+      "path": "/functions/v1/driver-application-status",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_public_shipment_tracking_post",
+      "edge_function": "public-shipment-tracking",
+      "method": "POST",
+      "path": "/functions/v1/public-shipment-tracking/{action}",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_public_shipment_tracking_proof_post",
+      "edge_function": "public-shipment-tracking",
+      "method": "POST",
+      "path": "/functions/v1/public-shipment-tracking/proof",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_public_shipment_tracking_proof_file_post",
+      "edge_function": "public-shipment-tracking",
+      "method": "POST",
+      "path": "/functions/v1/public-shipment-tracking/proof/file",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    },
+    {
+      "operation_id": "edge_tenant_signup_intake_post",
+      "edge_function": "tenant-signup-intake",
+      "method": "POST",
+      "path": "/functions/v1/tenant-signup-intake",
+      "version": "v1",
+      "surface": "public",
+      "published": true,
+      "response_statuses": [
+        "200",
+        "400",
+        "401",
+        "403",
+        "429"
+      ],
+      "security": [],
+      "auth_mode": "public_no_jwt",
+      "auth_scheme": null,
+      "tenant_boundary": "tenant-and-role-scoped",
+      "deprecated": false,
+      "sunset": null,
+      "deprecation_link": null
+    }
+  ]
+}

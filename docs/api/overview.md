@@ -6,6 +6,10 @@ This folder contains the public API contract for partners/clients.
   - webhook intake (`POST /v1/webhook`, async event ingestion only)
   - client API keys (`POST /api/v1/shipments`, `GET /api/v1/shipments/{reference}`)
   - compatibility mirror routes (`/api/...`, DB-driven via `api_route_packs` + `api_routes`)
+- `operation-manifest.json` - machine-readable inventory of public OpenAPI operations and response codes, including canonical and published Edge routes.
+- `llms.txt` - concise AI and documentation context with links to the canonical contracts.
+- `public-surface.md` - generated English and Arabic classification of published Edge routes. Browser-only and internal entries remain in the private audit artifact at `../../config/edge/public-surface-audit.json`.
+- `../../config/api/sdk-generation.json` - typed TypeScript SDK generation inputs and security constraints.
 - `index.html` - lightweight API reference viewer (loads `openapi.json` via Scalar).
 
 Notes:
@@ -25,4 +29,6 @@ Notes:
 - `/api/...` route responses are decided per route policy (`proxy` or `accepted_async`); shipment-creating routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.
 - `/api/v1/shipments` accepts only the keys a client administrator makes in the Portal (Account, API keys). They are off until the delivery company turns them on. A key works for one client, or one of its senders, and is accepted only from the `Authorization: Bearer` or `x-webhook-token` header. Every key that cannot be used gets the same HTTP 401 `invalid_token`. Sending the same `client_reference_number` again returns the existing shipment with HTTP 200, so a create can be repeated safely.
 - Regenerate the OpenAPI artifact from SSOT (DB route packs) with: `node scripts/docs/generate-public-openapi.js`.
+- Run `npm run docs:api:generate` and then `npm run api:sdk:generate` to refresh the public contract and SDK. CI runs `npm run api:public:drift` and rejects a registry or generated-artifact mismatch.
+- API versioning, deprecation headers, and sunset behavior are defined in [versioning.md](versioning.md).
 - Legacy URL-token support remains accepted for onboarding compatibility, but header auth is preferred. `?token=<token>` is migration-only and deprecated; `/t/<token>/...` is compatibility-only and also treated as legacy posture.

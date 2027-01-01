@@ -1,0 +1,415 @@
+{
+  "audit_version": "1.0",
+  "generated_from": "config/edge/functions.json",
+  "visibility": "private",
+  "entries": [
+    {
+      "edge_function": "api-caller",
+      "surface": "compatibility",
+      "enabled": true,
+      "route": "/functions/v1/api-caller",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "supabase_jwt"
+    },
+    {
+      "edge_function": "outbound-wake",
+      "surface": "internal",
+      "enabled": true,
+      "route": "/functions/v1/outbound-wake",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "webhook-receiver",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/webhook-receiver",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "webhook-receiver",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/webhook-receiver/{token}",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "label-renderer",
+      "surface": "internal",
+      "enabled": true,
+      "route": "/functions/v1/label-renderer",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "supabase_jwt"
+    },
+    {
+      "edge_function": "label-designer-assets",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/label-designer-assets",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "organization-profile",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/organization-profile",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "support-case-files",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/support-case-files",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "ui-resource-download",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/ui-resource-download",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "metrics-echo-test",
+      "surface": "internal",
+      "enabled": true,
+      "route": "/functions/v1/metrics-echo-test",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "supabase_jwt"
+    },
+    {
+      "edge_function": "outbound-probe-ack",
+      "surface": "internal",
+      "enabled": true,
+      "route": "/functions/v1/outbound-probe-ack",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "api-gateway",
+      "surface": "compatibility",
+      "enabled": true,
+      "route": "/functions/v1/api-gateway",
+      "methods": [
+        "GET",
+        "HEAD",
+        "DELETE"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "api-gateway",
+      "surface": "compatibility",
+      "enabled": true,
+      "route": "/functions/v1/api-gateway/{upstream_path}",
+      "methods": [
+        "GET",
+        "HEAD",
+        "DELETE"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "api-gateway",
+      "surface": "compatibility",
+      "enabled": true,
+      "route": "/functions/v1/api-gateway/{gateway_token}/{upstream_path}",
+      "methods": [
+        "GET",
+        "HEAD",
+        "DELETE"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "api-gateway",
+      "surface": "compatibility",
+      "enabled": true,
+      "route": "/functions/v1/api-gateway/t/{gateway_token}/{upstream_path}",
+      "methods": [
+        "GET",
+        "HEAD",
+        "DELETE"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "marketing-lead-intake",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/marketing-lead-intake",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "marketing-lead-intake",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/marketing-lead-intake/clients",
+      "methods": [
+        "GET"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "driver-signup-intake",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/driver-signup-intake",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "driver-application-documents",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/driver-application-documents",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "driver-application-status",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/driver-application-status",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "marketplace-participant-review",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/marketplace-participant-review",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "public-shipment-tracking",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/public-shipment-tracking/{action}",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "public-shipment-tracking",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/public-shipment-tracking/proof",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "public-shipment-tracking",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/public-shipment-tracking/proof/file",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "resource-import-studio",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/resource-import-studio",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "tenant-signup-intake",
+      "surface": "public",
+      "enabled": true,
+      "route": "/functions/v1/tenant-signup-intake",
+      "methods": [
+        "POST"
+      ],
+      "published": true,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "tenant-signup-review",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/tenant-signup-review",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "fieldops-reassignment-request",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/fieldops-reassignment-request",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "fieldops-android-integrity-submit",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/fieldops-android-integrity-submit",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "fieldops-android-integrity-verify",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/fieldops-android-integrity-verify",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "contactless-pod-intake",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/contactless-pod-intake",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "tenant-signup-console-request",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/tenant-signup-console-request",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "tenant-user-invite",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/tenant-user-invite",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "user-password-reset",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/user-password-reset",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "public_no_jwt"
+    },
+    {
+      "edge_function": "integration-plugin-studio",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/integration-plugin-studio",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "supabase_jwt"
+    },
+    {
+      "edge_function": "integration-connection-oauth",
+      "surface": "browser-only",
+      "enabled": true,
+      "route": "/functions/v1/integration-connection-oauth",
+      "methods": [
+        "POST"
+      ],
+      "published": false,
+      "auth_mode": "supabase_jwt"
+    }
+  ]
+}
