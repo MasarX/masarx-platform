@@ -82,7 +82,12 @@ function authorized(req: Request): boolean {
   return timingSafeEqual(encoder.encode(token), encoder.encode(supplied));
 }
 
-async function removeObject(row: Lease, url: string, key: string, signal: AbortSignal) {
+// Only a trusted Storage receipt bound to this lease, key and physical version
+// can confirm removal of both the payload and any resumable upload metadata.
+type VerifyErasure = (row: Readonly<Lease>, headers: Headers) => boolean;
+type Verifiers = Partial<Record<"file" | "s3-unversioned", VerifyErasure>>;
+
+async function removeObject(row: Lease, url: string, key: string, signal: AbortSignal, verify: VerifyErasure) {
   // Storage v1.70.3 awaits a single backend delete inside the transaction.
   // Multi-delete can return names despite per-key S3 errors. validLease has
   // already rejected escaping, empty and relative path segments.
@@ -107,12 +112,12 @@ async function removeObject(row: Lease, url: string, key: string, signal: AbortS
   if (response.status === 404 && result?.code === "NoSuchKey") return "missing_object";
   if (response.status !== 200 || result?.message !== "Successfully deleted" ||
     Object.keys(result).length !== 1) return "storage_delete_failed";
-  return null;
+  return verify(row, response.headers) === true ? null : "storage_delete_failed";
 }
 
 const refusal = (status: number, code: string) => Response.json({ ok: false, error: { code } }, { status });
 
-Deno.serve(withEdgeResponseContext(async (req: Request) => {
+export async function handleErasure(req: Request, verifiers: Verifiers) {
   const end = performance.now() + runtimeMs;
   if (req.method !== "POST") return refusal(405, "method_not_allowed");
   if (!authorized(req)) return refusal(401, "authorization_failed");
@@ -120,6 +125,8 @@ Deno.serve(withEdgeResponseContext(async (req: Request) => {
   // buckets can acknowledge a delete marker while retaining prior bytes.
   const backend = Deno.env.get("TENANT_STORAGE_ERASURE_BACKEND");
   if (backend !== "file" && backend !== "s3-unversioned") return refusal(503, "worker_unconfigured");
+  const verify = Object.hasOwn(verifiers, backend) && verifiers[backend];
+  if (typeof verify !== "function") return refusal(503, "worker_unconfigured");
   const key = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", ["SUPABASE_SERVICE_ROLE_KEY"]);
   const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL"]).replace(/\/+$/, "");
   const origin = URL.parse(url);
@@ -177,7 +184,7 @@ Deno.serve(withEdgeResponseContext(async (req: Request) => {
 
       let failure;
       try {
-        failure = await bounded(end, signal => removeObject(row, url, key, signal));
+        failure = await bounded(end, signal => removeObject(row, url, key, signal, verify));
       } catch (error) {
         failure = error === timeout ? "timeout" : "storage_delete_failed";
       }
@@ -197,4 +204,8 @@ Deno.serve(withEdgeResponseContext(async (req: Request) => {
   const ok = counts.failed + counts.missing + counts.unconfirmed === 0;
   return Response.json({ ...counts, ok, ...(!ok && { error: { code: "erasure_incomplete" } }) },
     { status: ok ? 200 : 502 });
-}));
+}
+
+// Storage v1.70.3 only acknowledges the payload. Neither file (.json) nor
+// S3 (.info) has a companion-aware receipt. Refuse before consuming a lease.
+Deno.serve(withEdgeResponseContext((req: Request) => handleErasure(req, {})));

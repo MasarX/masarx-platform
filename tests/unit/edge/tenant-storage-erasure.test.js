@@ -42,7 +42,12 @@ beforeAll(async () => {
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
-function load(overrides = {}, env = {}) {
+// A synthetic verifier exercises the lease loop while the deployed worker is disabled.
+function loadWithVerifier(overrides = {}, env = {}, verify = () => true) {
+  return load(overrides, env, { file: verify, "s3-unversioned": verify });
+}
+
+function load(overrides = {}, env = {}, verifiers) {
   const settings = { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: serviceKey, TENANT_STORAGE_ERASURE_TOKEN: secret,
     TENANT_STORAGE_ERASURE_BACKEND: "file", ...env };
   const answers = { [claim]: [row], [authorize]: true, [remove]: removed, [record]: true, ...overrides };
@@ -61,6 +66,7 @@ function load(overrides = {}, env = {}) {
     Deno: deno, URL, Request, Response, TextEncoder, AbortController, setTimeout, clearTimeout,
     performance, fetch: transport, atob,
   };
+  const entrypoint = {};
   vm.runInNewContext(`(function(require,exports){${source}\n})`, context)(name => {
     if (name === "./_shared/mod.mjs") {
       // The shared environment reader runs in its own realm.
@@ -72,7 +78,8 @@ function load(overrides = {}, env = {}) {
     if (name === "node:crypto") return require("node:crypto");
     if (name === "npm:@supabase/supabase-js@" + require("@supabase/supabase-js/package.json").version) return sdk;
     throw new Error("Unexpected module " + name);
-  }, {});
+  }, entrypoint);
+  if (verifiers) handler = shared.withEdgeResponseContext(req => entrypoint.handleErasure(req, verifiers));
   async function send({ method = "POST", headers, query = "", body } = {}) {
     const response = await handler(new Request(endpoint + query, {
       method, body, duplex: "half",
@@ -91,8 +98,50 @@ function load(overrides = {}, env = {}) {
 }
 
 test("registered behind native JWT admission with a non-mutating DEV smoke", () => {
-  expect(registry.functions).toContainEqual({ name: worker, enabled: true, auth_mode: "supabase_jwt" });
+  expect(registry.functions.filter(entry => entry.name === worker)).toEqual([{
+    name: worker, enabled: true, auth_mode: "supabase_jwt", surface: "internal",
+    route: {
+      path: new URL(endpoint).pathname, methods: ["POST"], version: "v1", auth: "supabase_jwt",
+      deprecated: false, sunset: null, description: expect.stringMatching(/\S/),
+    },
+  }]);
+  expect(registry.public_api_catalog?.some(entry => entry.name === worker)).toBeFalsy();
   expect(registry.dev_smoke[worker]).toMatchObject({ method: "GET", status: 405 });
+});
+
+test.each(["file", "s3-unversioned"])("pinned %s lacks companion proof and must not even claim", async backend => {
+  const app = load({ [remove]: removed }, { TENANT_STORAGE_ERASURE_BACKEND: backend });
+  expect(await app.send()).toMatchObject({ status: 503, ok: false, error: { code: "worker_unconfigured" } });
+  expect(app.calls).toEqual([]);
+});
+
+test.each(["file", "s3-unversioned"])("a payload-only 200 cannot credit a %s companion", async backend => {
+  const verify = jest.fn(() => false);
+  const app = loadWithVerifier({ [remove]: removed }, { TENANT_STORAGE_ERASURE_BACKEND: backend }, verify);
+  expect(await app.send()).toMatchObject({ status: 502, ok: false, failed: 1, deleted: 0 });
+  expect(verify).toHaveBeenCalledWith(row, expect.any(Headers));
+  expect(app.calls.map(call => call.path)).toEqual([claim, authorize, remove, record]);
+  expect(app.calls.at(-1).body).toEqual({ ...fence, p_success: false, p_error: "storage_delete_failed" });
+});
+
+test.each([() => "true", () => null, () => { throw new Error("sensitive detail"); }])(
+  "ambiguous or unavailable companion verification fails closed (%#)", async verify => {
+    const app = loadWithVerifier({}, {}, verify);
+    expect(await app.send()).toMatchObject({ status: 502, ok: false, failed: 1, deleted: 0 });
+    expect(app.calls.at(-1).body).toEqual({ ...fence, p_success: false, p_error: "storage_delete_failed" });
+  },
+);
+
+test("only the exact lease with verified companion removal receives credit", async () => {
+  const next = lease(2);
+  const app = loadWithVerifier({
+    [claim]: [row, next], [storagePath(next)]: removed,
+  }, {}, item => item.lease_token === next.lease_token);
+  expect(await app.send()).toMatchObject({ status: 502, ok: false, failed: 1, deleted: 1 });
+  expect(app.calls.filter(call => call.path === record).map(call => call.body)).toEqual([
+    { ...fence, p_success: false, p_error: "storage_delete_failed" },
+    { p_id: next.id, p_lease_token: next.lease_token, p_success: true, p_error: null },
+  ]);
 });
 
 test.each([
@@ -106,6 +155,13 @@ test.each([
   [{}, { TENANT_STORAGE_ERASURE_TOKEN: "" }, 401],
   [{}, { SUPABASE_ANON_KEY: secret }, 401],
   [{ headers: { [tokenHeader]: "short" } }, { TENANT_STORAGE_ERASURE_TOKEN: "short" }, 401],
+])("rejects invalid methods and credentials on the registered handler (%#)", async (request, env, status) => {
+  const app = load({}, env);
+  expect(await app.send(request)).toMatchObject({ ok: false, status });
+  expect(app.calls).toEqual([]);
+});
+
+test.each([
   [{}, { SUPABASE_SERVICE_ROLE_KEY: "" }, 503],
   [{}, { SUPABASE_SERVICE_ROLE_KEY: secret }, 503],
   [{}, { TENANT_STORAGE_ERASURE_BACKEND: undefined }, 503],
@@ -122,14 +178,14 @@ test.each([
   [{ body: "{" }, {}, 400],
   [{ body: " ".repeat(65) }, {}, 400],
 ])("denies unsupported input or missing credentials before any RPC (%#)", async (request, env, status) => {
-  const app = load({}, env);
+  const app = loadWithVerifier({}, env);
   expect(await app.send(request)).toMatchObject({ ok: false, status });
   expect(app.calls).toEqual([]);
 });
 
 test("a bulk 200 naming the exact key cannot mask a failed single-object backend delete", async () => {
   const path = "/storage/v1/object/" + row.bucket_id + "/" + row.object_name;
-  const app = load({
+  const app = loadWithVerifier({
     ["/storage/v1/object/" + row.bucket_id]: [{ name: row.object_name }],
     [path]: () => Response.json({ message: "sensitive detail" }, { status: 500 }),
   }, { TENANT_STORAGE_ERASURE_BACKEND: "s3-unversioned" });
@@ -138,8 +194,8 @@ test("a bulk 200 naming the exact key cannot mask a failed single-object backend
   expect(app.calls.at(-1).body).toEqual({ ...fence, p_success: false, p_error: "storage_delete_failed" });
 });
 
-test.each(["file", "s3-unversioned"])("one exact Storage DELETE between api fences on %s", async backend => {
-  const app = load({}, { EDGE_SUPABASE_URL: url, SUPABASE_URL: "", EDGE_SUPABASE_SERVICE_ROLE_KEY: serviceKey,
+test.each(["file", "s3-unversioned"])("one exact Storage DELETE between api fences with verified %s cleanup", async backend => {
+  const app = loadWithVerifier({}, { EDGE_SUPABASE_URL: url, SUPABASE_URL: "", EDGE_SUPABASE_SERVICE_ROLE_KEY: serviceKey,
     SUPABASE_SERVICE_ROLE_KEY: "", EDGE_ENVIRONMENT: "prod", TENANT_STORAGE_ERASURE_BACKEND: backend });
   expect(await app.send({ body: "{}", headers: { [leaseHeader]: lease(2).lease_token } }))
     .toMatchObject({ status: 200, ok: true, claimed: 1, deleted: 1, failed: 0 });
@@ -162,13 +218,13 @@ test.each(["file", "s3-unversioned"])("one exact Storage DELETE between api fenc
 });
 
 test("empty or dead ledger work causes no removal", async () => {
-  const app = load({ [claim]: [] });
+  const app = loadWithVerifier({ [claim]: [] });
   expect(await app.send()).toMatchObject({ ok: true, claimed: 0, deleted: 0 });
   expect(app.calls.map(call => call.path)).toEqual([claim]);
 });
 
 test("a caller-supplied lease cannot override a revoked legacy application authorization", async () => {
-  const app = load({
+  const app = loadWithVerifier({
     [claim]: [{ ...row, bucket_id: "fieldops-evidence", object_name: "driver-applications/" + requestId.toUpperCase() + "/photo.jpg" }],
     [authorize]: false,
   });
@@ -179,7 +235,7 @@ test("a caller-supplied lease cannot override a revoked legacy application autho
 });
 
 test("a Storage lease rejection records only a safe failure and does not retry the DELETE", async () => {
-  const app = load({ [remove]: () => Response.json({ message: row.lease_token }, { status: 403 }) });
+  const app = loadWithVerifier({ [remove]: () => Response.json({ message: row.lease_token }, { status: 403 }) });
   expect(await app.send()).toMatchObject({ status: 502, failed: 1, deleted: 0 });
   expect(app.calls.map(call => [call.path, call.headers.get(leaseHeader)])).toEqual([
     [claim, null], [authorize, null], [remove, row.lease_token], [record, null],
@@ -194,7 +250,7 @@ test.each([
   ["fieldops-evidence", "driver-applications/" + requestId.toUpperCase() + "/File.JPG"],
 ])("preserves the exact ledger-authorized legacy key in %s", async (bucket_id, object_name) => {
   const path = "/storage/v1/object/" + bucket_id + "/" + object_name;
-  const app = load({ [claim]: [{ ...row, bucket_id, object_name }], [path]: removed });
+  const app = loadWithVerifier({ [claim]: [{ ...row, bucket_id, object_name }], [path]: removed });
   expect(await app.send()).toMatchObject({ status: 200, deleted: 1 });
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, path, record]);
   expect(app.calls[2].url).toBe(url + path);
@@ -208,7 +264,7 @@ test("mixed-case legacy UUIDs leave adjacent canonical leases processable and al
     { ...lease(3), bucket_id: "fieldops-evidence", object_name: "driver-applications/" + requestId.toUpperCase() + "/Two.JPG" },
     lease(4),
   ];
-  const app = load({
+  const app = loadWithVerifier({
     [claim]: rows,
     ...Object.fromEntries(rows.map(item => [storagePath(item), removed])),
   });
@@ -241,7 +297,7 @@ test.each([
     { object_name: "a//b" }, { object_name: "file?query" }, { bucket_id: "external_url" },
     { bucket_id: "../other" }].map(change => [row, { ...lease(2), ...change }]),
 ].map(value => [value]))("refuses a malformed or duplicate batch before any mutation (%#)", async value => {
-  const app = load({ [claim]: value });
+  const app = loadWithVerifier({ [claim]: value });
   expect(await app.send()).toMatchObject({ status: 502, ok: false, error: { code: "invalid_claim" } });
   expect(app.calls.map(call => call.path)).toEqual([claim]);
 });
@@ -250,14 +306,14 @@ const unavailable = () => Response.json({ message: "sensitive detail" }, { statu
 const disconnected = () => { throw new Error("sensitive detail"); };
 
 test.each([disconnected, unavailable, () => Response.json([], { status: 404 })])("never retries an ambiguous claim (%#)", async answer => {
-  const app = load({ [claim]: answer });
+  const app = loadWithVerifier({ [claim]: answer });
   expect(await app.send()).toMatchObject({ status: 502, ok: false, error: { code: "claim_failed" } });
   expect(app.calls.map(call => call.path)).toEqual([claim]);
 });
 
 test.each([false, null, "true", 1, { allowed: true }, unavailable, disconnected])(
   "only literal true authorizes deletion after claim (%#)", async answer => {
-    const app = load({ [authorize]: answer });
+    const app = loadWithVerifier({ [authorize]: answer });
     expect(await app.send()).toMatchObject(answer === false
       ? { status: 200, skipped: 1, deleted: 0 }
       : { status: 502, ok: false, unconfirmed: 1, deleted: 0 });
@@ -286,7 +342,7 @@ test.each([
   [unavailable, "storage_delete_failed"],
   [disconnected, "storage_delete_failed"],
 ])("records a safe durable failure on unconfirmed removal (%#)", async (answer, reason) => {
-  const app = load({ [remove]: answer });
+  const app = loadWithVerifier({ [remove]: answer });
   expect(await app.send()).toMatchObject({ status: 502, ok: false, deleted: 0, unconfirmed: 0,
     failed: Number(reason !== "missing_object"), missing: Number(reason === "missing_object") });
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, remove, record]);
@@ -294,13 +350,13 @@ test.each([
 });
 
 test.each([false, "true", null, unavailable, disconnected])("a lost or rejected record never credits success (%#)", async answer => {
-  const app = load({ [record]: answer });
+  const app = loadWithVerifier({ [record]: answer });
   expect(await app.send()).toMatchObject({ status: 502, deleted: 0, unconfirmed: 1 });
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, remove, record]);
 });
 
 test("a replay after a lost ACK needs fresh DB approval and cannot credit unverified absence", async () => {
-  const app = load({
+  const app = loadWithVerifier({
     [claim]: jest.fn().mockReturnValueOnce(Response.json([row])).mockReturnValueOnce(Response.json([{ ...row,
       attempts: 2, lease_token: lease(2).lease_token }])),
     [authorize]: jest.fn().mockReturnValueOnce(Response.json(true)).mockReturnValueOnce(Response.json(false)),
@@ -313,7 +369,7 @@ test("a replay after a lost ACK needs fresh DB approval and cannot credit unveri
 });
 
 test("revoked, failed, and healthy leases are isolated in the same batch", async () => {
-  const app = load({
+  const app = loadWithVerifier({
     [claim]: [row, lease(2), lease(3)],
     [authorize]: ({ p_id }) => Response.json(p_id !== row.id),
     [storagePath(lease(2))]: unavailable,
@@ -335,7 +391,7 @@ const hang = () => new Promise(() => {});
 const stalledBody = () => new Response(new ReadableStream({ start() {} }));
 test.each([claim, authorize, remove, record].flatMap(path => [[path, hang], [path, stalledBody]]))(
   "caps %s at headers and body, even when cancellation is ignored (%#)", async (path, stall) => {
-    const app = load({ [path]: stall });
+    const app = loadWithVerifier({ [path]: stall });
     const pending = app.send();
     await jest.advanceTimersByTimeAsync(2000);
     expect(await pending).toMatchObject({ ok: false, status: path === claim ? 504 : 502 });
@@ -348,7 +404,7 @@ test.each([claim, authorize, remove, record].flatMap(path => [[path, hang], [pat
 
 test("late authorization cannot launch a detached DELETE", async () => {
   let resume;
-  const app = load({ [authorize]: () => new Promise(resolve => { resume = resolve; }) });
+  const app = loadWithVerifier({ [authorize]: () => new Promise(resolve => { resume = resolve; }) });
   const pending = app.send();
   await jest.advanceTimersByTimeAsync(2000);
   expect(await pending).toMatchObject({ status: 502, unconfirmed: 1 });
@@ -358,7 +414,7 @@ test("late authorization cannot launch a detached DELETE", async () => {
 });
 
 test("a stalled request body times out before claim", async () => {
-  const app = load();
+  const app = loadWithVerifier();
   const pending = app.send({ body: stalledBody().body });
   await jest.advanceTimersByTimeAsync(2000);
   expect(await pending).toMatchObject({ status: 408 });
@@ -373,7 +429,7 @@ test("a full slow batch stays within the total budget and isolates independent l
     replies.push(reply);
     return reply.promise;
   };
-  const app = load({
+  const app = loadWithVerifier({
     [claim]: defer, [authorize]: defer, [record]: defer,
     ...Object.fromEntries(rows.map(item => [storagePath(item), hang])),
   });
