@@ -1030,6 +1030,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_navigation_v1(text)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_platform_tenant_detail_v1(uuid)', '{authenticated}', 'reviewed: caller check assert_platform_staff_v1', 'postgres'),
   ('public.ui_platform_tenants_v1()', '{authenticated}', 'reviewed: caller check assert_platform_staff_v1', 'postgres'),
+  ('public.ui_create_portal_audit_export_v1(jsonb,text)', '{authenticated}', 'active client and client_audit.read required to queue', 'postgres'),
+  ('public.ui_get_portal_audit_export_v1(uuid)', '{authenticated}', 'current active client, requester and client_audit.read required', 'postgres'),
   ('public.ui_export_portal_client_audit_v1(jsonb)', '{authenticated}', 'client audit export; client_audit.read and organization and client scope checked', 'postgres'),
   ('public.ui_portal_client_audit_options_v1()', '{authenticated}', 'client audit filters; client_audit.read and organization and client scope checked', 'postgres'),
   ('public.ui_portal_client_audit_v1(jsonb,integer,jsonb)', '{authenticated}', 'client audit list; client_audit.read and organization and client scope checked', 'postgres'),

@@ -31,6 +31,11 @@
   "noReason": "No reason recorded.",
   "empty": "No audit events match these filters.",
   "next": "Next page",
+  "queued": "Export queued. Keep this page open for the download.",
+  "running": "Preparing your download…",
+  "downloaded": "Download started.",
+  "expired": "This export expired. Request a new export.",
+  "deniedExport": "You no longer have access to this export.",
   "narrowFilters": "Too many events to export. Narrow the date range or add filters and try again.",
   "exportFailed": "Could not export audit events. Try again.",
   "loadFailed": "Could not load audit events. Check your filters and try again."
