@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(90);
+SELECT plan(92);
 SELECT has_table('public', 'system_work_queue_items', 'queue projection exists');
 SELECT has_table('public', 'system_work_action_log', 'append-only action ledger exists');
 SELECT has_function('public', 'ui_system_work_v1', ARRAY['jsonb'], 'redacted projection function exists');
@@ -8,8 +8,8 @@ SELECT has_function('public', 'ui_system_work_action_v1', ARRAY['jsonb'], 'idemp
 SELECT has_function('public', 'check_throttle', ARRAY['text'], 'worker eligibility gate exists');
 SELECT has_function('public', 'system_work_live_queue_v1', ARRAY['uuid','text','uuid'], 'canonical queue projection exists');
 SELECT has_function('public', 'system_work_apply_source_action_v1', ARRAY['text', 'uuid', 'text', 'text'], 'canonical queue action helper exists');
-SELECT function_privs_are('public', 'ui_system_work_v1', ARRAY['jsonb'], 'authenticated', ARRAY['EXECUTE'], 'read is callable');
-SELECT function_privs_are('public', 'ui_system_work_action_v1', ARRAY['jsonb'], 'authenticated', ARRAY['EXECUTE'], 'control is callable');
+SELECT function_privs_are(ns::name, fn::name, ARRAY['jsonb'], 'authenticated', ARRAY['EXECUTE'], ns || '.' || fn || ' is callable')
+FROM unnest(ARRAY['public','api']) ns CROSS JOIN unnest(ARRAY['ui_system_work_v1','ui_system_work_action_v1']) fn;
 SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_queue_items', 'SELECT'), 'authenticated cannot read raw queue rows');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_worker_state', 'SELECT'), 'authenticated cannot read global worker state');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.system_work_action_log', 'SELECT'), 'authenticated cannot read action log details');
@@ -27,11 +27,9 @@ SELECT ok(position('system_work_worker_state' in pg_get_functiondef('public.chec
 SELECT ok(position('Worker paused by SystemWork operator' in pg_get_functiondef('public.check_throttle(text)'::regprocedure)) > 0, 'paused workers are ineligible');
 SELECT ok(position('app.force_worker' in pg_get_functiondef('public.check_throttle(text)'::regprocedure)) > 0, 'worker cadence force override remains present');
 SELECT ok(position('source_kind' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'projection rows carry canonical source binding');
-SELECT ok(position('domain_events' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'requests are projected from domain_events');
-SELECT ok(position('webhook_inbox' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'received events are projected from webhook_inbox');
-SELECT ok(position('outbound_calls' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'messages are projected from outbound_calls');
-SELECT ok(position('label_jobs' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'labels are projected from label_jobs');
-SELECT ok(position('workflow_trigger_fires' in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0, 'linked runs are projected from workflow_trigger_fires');
+SELECT ok(position(source_table in pg_get_functiondef('public.system_work_live_queue_v1(uuid,text,uuid)'::regprocedure)) > 0,
+  'live projection reads ' || source_table)
+FROM unnest(ARRAY['domain_events','webhook_inbox','outbound_calls','label_jobs','workflow_trigger_fires']) source_table;
 SELECT ok(position('enqueue_ops_quarantine' in pg_get_functiondef('public.system_work_apply_source_action_v1(text, uuid, uuid, text, text)'::regprocedure)) > 0, 'quarantine uses canonical quarantine ledger');
 SELECT ok(position('organization_id' in pg_get_functiondef('public.system_work_apply_source_action_v1(text, uuid, text, text)'::regprocedure)) > 0, 'canonical action helper resolves tenant ownership');
 SELECT is((SELECT provolatile::text FROM pg_proc WHERE oid = 'public.ui_system_work_v1(jsonb)'::regprocedure),
@@ -53,26 +51,14 @@ SELECT ok(position('organization_id = p_organization_id' in pg_get_functiondef('
 SELECT ok(position('''jobs'', v_jobs' in pg_get_functiondef('public.ui_system_work_v1(jsonb)'::regprocedure)) > 0,
   'platform reads preserve scheduled-job data');
 
-SELECT function_privs_are('api', 'ui_system_work_v1', ARRAY['jsonb'], 'authenticated', ARRAY['EXECUTE'], 'read wrapper is callable');
-SELECT function_privs_are('api', 'ui_system_work_action_v1', ARRAY['jsonb'], 'authenticated', ARRAY['EXECUTE'], 'action wrapper is callable');
-
-CREATE TEMP TABLE system_work_collision_ids (
-  organization_a UUID NOT NULL,
-  organization_b UUID NOT NULL,
-  source_id UUID NOT NULL
-) ON COMMIT DROP;
-INSERT INTO system_work_collision_ids
-VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid());
+CREATE TEMP TABLE system_work_collision_ids ON COMMIT DROP AS
+SELECT gen_random_uuid() AS organization_a, gen_random_uuid() AS organization_b, gen_random_uuid() AS source_id;
 SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1';
-INSERT INTO public.organizations (id, name, slug)
-SELECT organization_a, 'SystemWork collision A', 'system-work-collision-a-' || left(organization_a::text, 8)
-FROM system_work_collision_ids
-UNION ALL
-SELECT organization_b, 'SystemWork collision B', 'system-work-collision-b-' || left(organization_b::text, 8)
-FROM system_work_collision_ids;
 CREATE TEMP TABLE label_fixtures AS
 SELECT org, gen_random_uuid() AS client, gen_random_uuid() AS shipment, gen_random_uuid() AS template, source_id
 FROM system_work_collision_ids CROSS JOIN LATERAL unnest(ARRAY[organization_a, organization_b]) org;
+INSERT INTO public.organizations (id, name, slug)
+SELECT org, 'SystemWork collision ' || org, 'system-work-' || left(org::text, 8) FROM label_fixtures;
 INSERT INTO public.clients (id, organization_id, name, slug, status)
 SELECT client, org, 'Synthetic', 'sw-' || client, 'active' FROM label_fixtures;
 INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
@@ -127,10 +113,9 @@ SELECT throws_ok($$SELECT api.ui_system_work_action_v1('{"action":"pause_worker"
   "reason":"test","idempotency_key":"pause"}')$$, '42501', NULL, 'tenant cannot pause a worker');
 SELECT throws_ok('SELECT * FROM public.system_work_queue_items', '42501', NULL, 'raw reads fail');
 SELECT is(api.ui_system_work_v1('{}')->'workers', '[]'::jsonb, 'tenant cannot read global worker state');
-SELECT throws_ok(format('SELECT api.ui_system_work_v1(%L)', jsonb_build_object('organization_id', organization_b)),
-  '42501', NULL, 'tenant cannot read another organization by filter') FROM system_work_collision_ids;
-SELECT throws_ok(format('SELECT api.ui_system_work_v1(%L)', jsonb_build_object('organization_id', organization_a)),
-  '42501', NULL, 'the filter is platform-only even for an own-organization UUID') FROM system_work_collision_ids;
+SELECT throws_ok(format('SELECT api.ui_system_work_v1(%L)', jsonb_build_object('organization_id', org)),
+  '42501', NULL, 'tenant cannot select ' || CASE WHEN org = organization_a THEN 'its own' ELSE 'another' END || ' organization')
+FROM system_work_collision_ids CROSS JOIN LATERAL unnest(ARRAY[organization_a, organization_b]) org;
 SELECT is(jsonb_array_length(api.ui_system_work_v1('{"queue_key":"labels"}')->'dlq'), 1,
   'tenant sees only its own matching label');
 SELECT throws_ok(format('SELECT api.ui_system_work_action_v1(%L)', jsonb_build_object('source_kind', 'label_job',
@@ -187,6 +172,10 @@ SELECT is(api.ui_system_work_action_v1('{"action":"resume_worker","worker_name":
 SELECT is(api.ui_system_work_action_v1(jsonb_build_object('action','policy_upsert','scope_id',organization_a,
   'queue_key','requests','max_inflight',7,'reason','test','idempotency_key','policy'))->>'status',
   'policy_upsert_applied', 'policy defaults to tenant scope') FROM system_work_collision_ids;
+SELECT ok(api.ui_system_work_v1(jsonb_build_object('organization_id', organization_a, 'queue_key', 'requests',
+  'status', 'dlq'))->'policies' @> jsonb_build_array(jsonb_build_object('scope_type','tenant','scope_id',organization_a,
+  'queue_key','requests','max_inflight',7,'max_per_minute',600,'enabled',true)), 'editing survives an empty status filter')
+FROM system_work_collision_ids;
 SELECT ok(NOT EXISTS (SELECT FROM jsonb_array_elements(api.ui_system_work_v1(jsonb_build_object('organization_id',
   organization_b))->'policies') p WHERE p->>'scope_id' = organization_a::text), 'filter excludes other tenant policies') FROM system_work_collision_ids;
 RESET ROLE;
@@ -195,6 +184,17 @@ SELECT is((public.system_work_resolve_policy_v1('requests',organization_a)).max_
   'resolver returns the tenant limit') FROM system_work_collision_ids;
 SELECT public.run_domain_events_worker();
 SELECT isnt((SELECT status FROM public.domain_events WHERE id = auth.uid()), 'pending', 'dispatch resumes');
+-- The newer failure in A must not displace any of B's rows.
+UPDATE public.domain_events SET status = 'failed' WHERE id = auth.uid();
+INSERT INTO public.domain_events (organization_id,event_type,status,created_at)
+SELECT organization_b, 'shipment.page', 'failed', now() - n * interval '1 second'
+FROM system_work_collision_ids CROSS JOIN generate_series(1,1001) n;
+SET LOCAL ROLE authenticated;
+SELECT is(jsonb_build_array(jsonb_array_length(r->'dlq'), r #> '{queues,0,failed}', r #> '{dlq,0,organization_id}'),
+  jsonb_build_array(1000, 1001, organization_b), 'scope precedes the page limit and counts include the entire selected queue')
+FROM system_work_collision_ids, api.ui_system_work_v1(jsonb_build_object('organization_id', organization_b,
+  'queue_key', 'requests', 'status', 'failed')) r;
+RESET ROLE;
 UPDATE public.domain_events SET status = 'completed' WHERE id = auth.uid();
 UPDATE public.users SET access_scope_type = 'tenant' WHERE id = auth.uid();
 SET LOCAL ROLE authenticated;
