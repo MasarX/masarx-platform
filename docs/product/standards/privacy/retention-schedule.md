@@ -14,6 +14,12 @@ Use the [production backup controls] for the database and separately backed-up S
 
 Restore into isolation with application access and outbound jobs disabled. Apply current cutoff rules and replay completed erasures from a restricted record kept outside the restored snapshot. Use minimal identifiers and keep the replay record only while a recoverable copy can reintroduce the data, subject to applicable law. Recheck rows, objects, indexes, caches and access paths before reconnecting the restored environment. Prove the gate by restoring a synthetic snapshot that predates an erasure and confirming the removed data stays absent after replay.
 
+### Raw audit evidence
+
+The [raw audit retention guard](../../../../supabase/migrations/20270101040104_audit_raw_retention_v1.sql) pauses deletion on the parent and its partitions until a trusted purge can remove a contiguous prefix. The hourly purge can still process other logs. Keep the pause in place until restore can verify and apply raw audit events in chain order. Never enable the generic retention policy for this table.
+
+Each permitted deletion checks holds on the audit record, physical partition, organisation and captured source identity. The same transaction records the physical and root relations, organisation and complete UTC primary key in `retention_erasure_replay`. The event contains no row snapshots. During recovery, keep the system isolated if any required event cannot be applied and verified.
+
 ## Schedule
 
 | Personal-data category | Retention period | Reason | Existing mechanism and enforcement gap | Attached objects | Backup expiry and restored copies | Deletion test |
