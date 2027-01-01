@@ -8,9 +8,14 @@ import { AuthMfa } from '@masarx/ui/auth-mfa';
 const code = String(1200 * 132 + 90);
 const factorId = 'test-factor';
 
-function renderMfa(hasFactor: boolean) {
+function renderMfa(hasFactor: boolean, locale = 'en', resistant = false, recovery = true) {
+  const rpc = vi.fn().mockResolvedValue({ data: {
+    required_aal: 2, require_phishing_resistant: resistant, recovery_codes_enabled: recovery, webauthn_ready: true,
+  } });
+  const verify = vi.fn().mockResolvedValue({ error: null });
+  const authenticate = vi.fn().mockResolvedValue({ error: null });
   const listFactors = vi.fn().mockResolvedValue({
-    data: { totp: hasFactor ? [{ id: factorId }] : [], all: [] },
+    data: { totp: hasFactor ? [{ id: factorId }] : [], webauthn: hasFactor ? [{ id: "key" }] : [], recovery_code: [{ id: "codes" }], all: [] },
     error: null,
   });
   const enroll = vi.fn().mockResolvedValue({
@@ -19,33 +24,14 @@ function renderMfa(hasFactor: boolean) {
   });
   const challengeAndVerify = vi.fn().mockResolvedValue({ data: {}, error: null });
   const onVerified = vi.fn();
-  const mfa = { listFactors, enroll, challengeAndVerify } as unknown as ComponentProps<typeof AuthMfa>['mfa'];
+  const mfa = { listFactors, enroll, challengeAndVerify, webauthn: { authenticate }, recoveryCodes: { verify } };
+  const client = { auth: { mfa }, rpc } as unknown as ComponentProps<typeof AuthMfa>['client'];
   render(
-    <NextIntlClientProvider locale="en">
-      <AuthMfa mfa={mfa} onVerified={onVerified} onSignOut={vi.fn()} />
+    <NextIntlClientProvider locale={locale}>
+      <AuthMfa client={client} onVerified={onVerified} onSignOut={vi.fn()} />
     </NextIntlClientProvider>,
   );
-  return { enroll, challengeAndVerify, onVerified };
-}
-
-function renderRecoveryMfa() {
-  const listFactors = vi.fn().mockResolvedValue({ data: { totp: [{ id: factorId }], all: [] }, error: null });
-  const challengeAndVerify = vi.fn().mockResolvedValue({ data: {}, error: null });
-  const verifyRecovery = vi.fn().mockResolvedValue(true);
-  const verifyPasskey = vi.fn().mockResolvedValue(undefined);
-  const mfa = { listFactors, challengeAndVerify } as unknown as ComponentProps<typeof AuthMfa>['mfa'];
-  render(
-    <NextIntlClientProvider locale="en">
-      <AuthMfa
-        mfa={mfa}
-        onVerified={vi.fn()}
-        onSignOut={vi.fn()}
-        recoveryCode={{ verify: verifyRecovery }}
-        passkey={{ verify: verifyPasskey }}
-      />
-    </NextIntlClientProvider>,
-  );
-  return { verifyRecovery, verifyPasskey };
+  return { enroll, challengeAndVerify, onVerified, verify, authenticate, rpc };
 }
 
 describe('authenticator verification', () => {
@@ -80,17 +66,44 @@ describe('authenticator verification', () => {
     expect(onVerified).not.toHaveBeenCalled();
   });
 
-  it('supports a single-use recovery code and a phishing-resistant passkey step-up', async () => {
+  it.each([
+    ['en', 'Continue', 'Recovery code', 'Single-use recovery code', 'Use recovery code'],
+    ['ar', 'متابعة', 'رمز الاسترداد', 'رمز استرداد يُستخدم مرة واحدة', 'استخدام رمز الاسترداد'],
+  ])('requires Auth verification for recovery in %s', async (locale, next, method, label, submit) => {
     const user = userEvent.setup();
-    const { verifyRecovery, verifyPasskey } = renderRecoveryMfa();
+    const { verify, rpc, onVerified } = renderMfa(true, locale);
+    await user.click(screen.getByRole('button', { name: next }));
+    expect(rpc).toHaveBeenCalledWith('mfa_policy_for_user_v1');
+    await user.click(await screen.findByRole('button', { name: method }));
+    const input = screen.getByLabelText(label);
+    expect(input).toHaveAttribute('dir', 'ltr');
+    verify.mockResolvedValueOnce({ error: new Error('rejected') });
+    await user.type(input, code);
+    await user.click(screen.getByRole('button', { name: submit }));
+    expect(onVerified).not.toHaveBeenCalled();
+    expect(input).toHaveValue('');
+    await user.type(input, code);
+    await user.click(screen.getByRole('button', { name: submit }));
+    expect(verify).toHaveBeenCalledWith({ code });
+    expect(onVerified).toHaveBeenCalledOnce();
+  });
 
+  it('restricts a phishing-resistant challenge to WebAuthn', async () => {
+    const user = userEvent.setup();
+    const { authenticate, onVerified } = renderMfa(true, 'en', true);
     await user.click(screen.getByRole('button', { name: 'Continue' }));
-    await user.click(screen.getByRole('button', { name: 'Recovery code' }));
-    await user.type(screen.getByLabelText('Single-use recovery code'), 'ABCD1234');
-    await user.click(screen.getByRole('button', { name: 'Use recovery code' }));
-    expect(verifyRecovery).toHaveBeenCalledWith('ABCD1234');
+    await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    expect(authenticate).toHaveBeenCalledWith({ factorId: 'key' });
+    expect(onVerified).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText('Recovery code')).toBeNull();
+  });
 
-    await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
-    expect(verifyPasskey).toHaveBeenCalledOnce();
+  it('hides disabled recovery even with an enrolled recovery factor', async () => {
+    const user = userEvent.setup();
+    renderMfa(true, 'en', false, false);
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByLabelText('Six-digit authenticator code')).toBeInTheDocument();
+    expect(screen.queryByText('Recovery code')).toBeNull();
   });
 });

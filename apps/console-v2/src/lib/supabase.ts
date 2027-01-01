@@ -51,6 +51,7 @@ export function getSupabaseClient(): ConsoleSupabaseClient | null {
   const client: ConsoleSupabaseClient = createClient(url, key, {
     db: { schema: 'api' },
     auth: {
+      experimental: { recoveryCodes: true },
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,

@@ -1,6 +1,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(9);
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+SELECT no_plan();
 
 SELECT has_function(
   'request_guard', 'mfa_policy_allows_v1', ARRAY[]::text[],
@@ -20,27 +21,91 @@ SELECT ok(
   AND NOT has_function_privilege('anon', 'request_guard.mfa_policy_allows_v1()', 'EXECUTE'),
   'anonymous and public callers cannot execute the MFA policy predicate'
 );
-SELECT ok(
-  position('public.mfa_policy_for_user_v1()' IN pg_get_functiondef('request_guard.mfa_policy_allows_v1()'::regprocedure)) > 0,
-  'the request predicate uses the tenant and role policy resolver'
-);
-SELECT ok(
-  position('EXCEPTION WHEN OTHERS' IN pg_get_functiondef('request_guard.mfa_policy_allows_v1()'::regprocedure)) > 0,
-  'malformed claims and resolver failures fail closed'
-);
-SELECT ok(
-  position('request_guard.mfa_policy_allows_v1()' IN pg_get_functiondef('request_guard.privileged_session_allowed_v1()'::regprocedure)) > 0,
-  'privileged session checks include tenant MFA governance'
-);
-SELECT ok(
-  position('/rpc/mfa_webauthn_readiness_v1' IN pg_get_functiondef('request_guard.enforce_privileged_session_v1()'::regprocedure)) > 0
-  AND position('/rpc/mfa_consume_recovery_code_v1' IN pg_get_functiondef('request_guard.enforce_privileged_session_v1()'::regprocedure)) > 0,
-  'aal1 MFA ceremony permits only the readiness read and recovery-code consume RPCs'
-);
-SELECT ok(
-  position('MFA break-glass permission denied' IN pg_get_functiondef('public.mfa_request_break_glass_v1(uuid,text)'::regprocedure)) > 0,
-  'enforcement repair preserves the break-glass permission boundary'
-);
 
+CREATE FUNCTION pg_temp.sign_in(person uuid, assurance text, method text DEFAULT 'totp')
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', person::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', person, 'role', 'authenticated',
+    'aal', assurance, 'amr', jsonb_build_array(jsonb_build_object('method', method)))::text, true);
+END;
+$$;
+
+CREATE FUNCTION pg_temp.check_mfa() RETURNS SETOF text LANGUAGE plpgsql AS $$
+DECLARE
+  org uuid := gen_random_uuid();
+  member uuid := gen_random_uuid();
+  admin_id uuid := gen_random_uuid();
+  first_id uuid := gen_random_uuid();
+  second_id uuid := gen_random_uuid();
+  request_id uuid;
+  secret text;
+  role_id uuid;
+BEGIN
+  INSERT INTO public.organizations(id, name, slug) VALUES (org, 'MFA test', 'mfa-' || org);
+  INSERT INTO public.users(id, organization_id, email, full_name, user_type, access_scope_type, status)
+    SELECT id, org, id || '@example.test', 'MFA test', 'super_admin', 'platform', 'active'
+    FROM unnest(ARRAY[admin_id, first_id, second_id]) id;
+  INSERT INTO public.users(id, organization_id, email, full_name, user_type, access_scope_type, status)
+    VALUES (member, org, member || '@example.test', 'MFA member', 'ops_admin', 'tenant', 'active');
+  PERFORM public.provision_rbac_roles_from_templates_v1(org, ARRAY['finance'], member);
+  SELECT id INTO STRICT role_id FROM public.rbac_roles WHERE organization_id = org AND key = 'finance';
+  INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id)
+    VALUES (org, member, role_id, member) ON CONFLICT DO NOTHING;
+
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.sign_in(admin_id, 'aal2');
+  PERFORM api.mfa_upsert_requirement_policy_v1('tenant', NULL, 2::smallint);
+  PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 1::smallint);
+  PERFORM pg_temp.sign_in(member, 'aal1');
+  RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
+    'weaker role cannot relax tenant AAL');
+  PERFORM set_config('request.path', '/rpc/mfa_policy_for_user_v1', true);
+  PERFORM set_config('request.method', 'POST', true);
+  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'AAL1 can discover the required factors');
+  PERFORM set_config('request.path', '/rpc/mfa_issue_recovery_codes_v1', true);
+  RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
+    'AAL1 cannot issue codes during the ceremony');
+  PERFORM pg_temp.sign_in(member, 'aal2');
+  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'tenant AAL2 is accepted');
+  SELECT code INTO STRICT secret FROM api.mfa_issue_recovery_codes_v1(member, 1);
+  PERFORM pg_temp.sign_in(admin_id, 'aal2');
+  request_id := api.mfa_request_break_glass_v1(member, 'Synthetic recovery');
+  PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 2::smallint, true, false, false);
+  RETURN NEXT throws_ok(format('SELECT api.mfa_request_break_glass_v1(%L, %L)', member, 'Synthetic recovery'),
+    '42501', 'Break-glass disabled', 'target role denies requests from an otherwise authorized admin');
+  PERFORM pg_temp.sign_in(first_id, 'aal2');
+  RETURN NEXT throws_ok(format('SELECT api.mfa_approve_break_glass_v1(%L)', request_id),
+    '42501', 'Break-glass disabled', 'changed target policy blocks a pending approval');
+  PERFORM pg_temp.sign_in(member, 'aal2');
+  RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'mfa_required',
+    'TOTP cannot satisfy phishing resistance');
+  PERFORM pg_temp.sign_in(member, 'aal2', 'mfa/webauthn');
+  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'verified WebAuthn is accepted');
+  RETURN NEXT throws_ok('SELECT * FROM api.mfa_issue_recovery_codes_v1()', '42501', 'Recovery codes disabled',
+    'disabled recovery cannot rotate codes');
+  RETURN NEXT ok(NOT api.mfa_consume_recovery_code_v1(secret), 'disabled recovery cannot consume an issued code');
+  PERFORM pg_temp.sign_in(admin_id, 'aal2');
+  PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id);
+  PERFORM pg_temp.sign_in(member, 'aal2');
+  RETURN NEXT ok(api.mfa_consume_recovery_code_v1(secret), 're-enabled code still works');
+  RETURN NEXT ok(NOT api.mfa_consume_recovery_code_v1(secret), 'used code cannot be replayed');
+  PERFORM pg_temp.sign_in(first_id, 'aal2');
+  RETURN NEXT is(api.mfa_approve_break_glass_v1(request_id), 1, 'first approval recorded');
+  RETURN NEXT is(api.mfa_approve_break_glass_v1(request_id), 1, 'one approver cannot vote twice');
+  PERFORM pg_temp.sign_in(second_id, 'aal2');
+  RETURN NEXT is(api.mfa_approve_break_glass_v1(request_id), 2, 'independent approval recorded');
+  PERFORM api.mfa_upsert_requirement_policy_v1('tenant', NULL, 2::smallint, false, false, false);
+  RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(request_id), 'tenant disablement blocks completion');
+  PERFORM pg_temp.sign_in(member, 'aal2', 'mfa/recovery_code');
+  RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'disabled native recovery cannot satisfy AAL2');
+  PERFORM pg_temp.sign_in(second_id, 'aal2');
+  PERFORM api.mfa_upsert_requirement_policy_v1('tenant');
+  RETURN NEXT ok(api.mfa_complete_break_glass_v1(request_id), 'enabled dual-approved request completes once');
+  RETURN NEXT ok(NOT api.mfa_complete_break_glass_v1(request_id), 'completed request cannot be replayed');
+  RESET ROLE;
+END;
+$$;
+SELECT * FROM pg_temp.check_mfa();
 SELECT * FROM finish();
 ROLLBACK;

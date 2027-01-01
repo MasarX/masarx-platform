@@ -17,6 +17,7 @@ test("MFA step-up presents an accessible authenticator challenge", async ({
   const challenge = page.getByTestId("auth-mfa");
   await expect(challenge).toBeVisible();
   await expect(challenge.getByRole("heading", { level: 1 })).toBeVisible();
+  await challenge.getByRole("button", { name: "Continue" }).click();
   await expect(
     challenge.getByLabel("Six-digit authenticator code"),
   ).toHaveAttribute("inputmode", "numeric");

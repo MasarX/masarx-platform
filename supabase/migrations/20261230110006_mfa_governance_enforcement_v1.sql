@@ -14,49 +14,19 @@ AS $function$
 DECLARE
   v_claims jsonb;
   v_policy jsonb;
-  v_required_aal integer;
-  v_current_aal integer;
-  v_phishing_resistant boolean;
+  v_aal integer;
+  v_methods text[];
 BEGIN
   v_claims := nullif(current_setting('request.jwt.claims', true), '')::jsonb;
-  IF COALESCE(v_claims->>'role', '') = 'service_role' THEN
-    RETURN true;
-  END IF;
-  IF NULLIF(v_claims->>'sub', '') IS NULL THEN
-    RETURN false;
-  END IF;
-
   v_policy := public.mfa_policy_for_user_v1();
-  v_required_aal := COALESCE((v_policy->>'required_aal')::integer, 1);
-  v_current_aal := CASE v_claims->>'aal'
-    WHEN 'aal3' THEN 3
-    WHEN 'aal2' THEN 2
-    WHEN 'aal1' THEN 1
-    ELSE 1
-  END;
-  IF v_current_aal < v_required_aal THEN
-    RETURN false;
-  END IF;
-
-  IF COALESCE((v_policy->>'require_phishing_resistant')::boolean, false) THEN
-    v_phishing_resistant := v_current_aal >= 3
-      OR EXISTS (
-        SELECT 1
-        FROM jsonb_array_elements(CASE
-          WHEN jsonb_typeof(v_claims->'amr') = 'array' THEN v_claims->'amr'
-          ELSE '[]'::jsonb
-        END) AS method
-        WHERE lower(COALESCE(method->>'method', method #>> '{}')) IN
-          ('webauthn', 'passkey', 'fido2', 'security_key', 'hardware_key')
-      );
-    IF NOT v_phishing_resistant THEN
-      RETURN false;
-    END IF;
-  END IF;
-
-  RETURN true;
+  v_aal := CASE v_claims->>'aal' WHEN 'aal3' THEN 3 WHEN 'aal2' THEN 2 ELSE 1 END;
+  SELECT coalesce(array_agg(lower(coalesce(m->>'method', m #>> '{}'))), '{}')
+    INTO v_methods FROM jsonb_array_elements(coalesce(v_claims->'amr', '[]')) AS m;
+  RETURN coalesce(v_aal >= (v_policy->>'required_aal')::int
+    AND ((v_policy->>'recovery_codes_enabled')::boolean OR NOT (v_methods && ARRAY['mfa/recovery_code', 'recovery_code']))
+    AND (NOT (v_policy->>'require_phishing_resistant')::boolean
+      OR v_aal = 3 OR (v_aal >= 2 AND v_methods && ARRAY['mfa/webauthn', 'webauthn', 'passkey', 'fido2', 'security_key', 'hardware_key'])), false);
 EXCEPTION WHEN OTHERS THEN
-  -- A policy lookup or malformed assurance claim must never open a session.
   RETURN false;
 END;
 $function$;
@@ -119,15 +89,12 @@ BEGIN
   END IF;
   -- These self-service RPCs are the only database calls made while the
   -- session is still at aal1 during the MFA ceremony.
-  IF v_method = 'POST' AND v_path IN (
-    '/rpc/tenant_user_invite_accept_v1',
+  IF v_method = 'POST' AND v_path = '/rpc/tenant_user_invite_accept_v1' THEN RETURN; END IF;
+  IF (v_method = 'POST' AND v_path IN (
     '/rpc/mfa_policy_for_user_v1',
     '/rpc/mfa_webauthn_readiness_v1',
     '/rpc/mfa_consume_recovery_code_v1'
-  ) THEN
-    RETURN;
-  END IF;
-  IF NOT request_guard.privileged_session_allowed_v1() THEN
+  )) IS NOT TRUE AND NOT request_guard.privileged_session_allowed_v1() THEN
     RAISE EXCEPTION 'mfa_required' USING ERRCODE = 'PT403';
   END IF;
   IF NOT request_guard.support_session_allows_v1(
@@ -137,10 +104,5 @@ BEGIN
 END;
 $function$;
 
--- The policy resolver is needed while an aal1 session is completing MFA. The
--- request hook allowlist above is restricted to these self-service reads and
--- recovery-code consumption. Existing MFA RPC definitions stay intact so this
--- enforcement repair cannot weaken their permission and tenant checks.
-
-NOTIFY pgrst, 'reload config';
+NOTIFY pgrst, 'reload schema';
 COMMIT;

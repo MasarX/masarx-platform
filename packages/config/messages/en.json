@@ -532,8 +532,8 @@
         }
       },
       "mfa": {
-        "title": "Authenticator verification",
-        "description": "Use an authenticator app to continue.",
+        "title": "Verify your identity",
+        "description": "Continue to choose a verification method.",
         "continue": "Continue",
         "setupInstructions": "Scan this QR code in your authenticator app, then enter the code it generates.",
         "qrLabel": "Authenticator setup QR code",
@@ -541,7 +541,8 @@
         "factorLabel": "Authenticator",
         "codeLabel": "Six-digit authenticator code",
         "verify": "Verify",
-        "methodLabel": "Verification method",
+        "passkeyName": "Passkey",
+        "registerPasskey": "Set up a passkey",
         "authenticatorMethod": "Authenticator app",
         "recoveryMethod": "Recovery code",
         "recoveryCodeLabel": "Single-use recovery code",

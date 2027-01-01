@@ -93,7 +93,7 @@ export function SetPassword({ email }: { email: string }) {
     return (
       <main className="page" data-testid="set-password" style={{ padding: 24 }}>
         <AuthMfa
-          mfa={client.auth.mfa}
+          client={client}
           onVerified={() => setStep('form')}
           onSignOut={async () => {
             await signOutConsole();

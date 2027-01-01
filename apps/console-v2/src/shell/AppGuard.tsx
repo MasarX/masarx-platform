@@ -124,7 +124,7 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
         <DeferredView load={loadAuthMfa}>
           {({ AuthMfa }) => (
             <AuthMfa
-              mfa={authClient.auth.mfa}
+              client={authClient}
               onVerified={refreshSession}
               onSignOut={signOutConsole}
             />

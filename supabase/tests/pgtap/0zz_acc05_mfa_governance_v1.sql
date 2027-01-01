@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(33);
+SELECT plan(35);
 
 SELECT has_table('public', 'mfa_requirement_policies', 'tenant and role MFA policy rows exist');
 SELECT has_table('public', 'mfa_recovery_codes', 'recovery code inventory exists');

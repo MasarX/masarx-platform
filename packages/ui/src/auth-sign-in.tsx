@@ -60,7 +60,7 @@ export function AuthMfaSignIn() {
   const supabase = React.useMemo(() => createBrowserClient(), []);
   return (
     <AuthMfa
-      mfa={supabase.auth.mfa}
+      client={supabase}
       onVerified={() => router.refresh()}
       onSignOut={async () => {
         const { error } = await supabase.auth.signOut();
