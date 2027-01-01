@@ -120,7 +120,8 @@ BEGIN
   PERFORM set_config('app.workflow_run_id', COALESCE(v_step.workflow_run_id::text, ''), true), set_config('app.workflow_run_step_id', COALESCE(v_step.id::text, ''), true);
   INSERT INTO outbound_calls(workflow_run_step_id, call_type, target_type, target_id, method, url, body, status, response_status_code, response_body, context)
   VALUES (v_step.id,
-    'provider_api', 'provider', pg_temp.i('provider_a'), 'POST', 'https://example.com/ok', v_gateway->'request_body', 'completed', 200, jsonb_build_object('id', 'N' || p_request, 'barcode', 'N' || p_request),
+    'provider_api', 'provider', pg_temp.i(CASE WHEN p_customer THEN 'provider_b' ELSE 'provider_a' END),
+    'POST', 'https://example.com/ok', v_gateway->'request_body', 'completed', 200, jsonb_build_object('id', 'N' || p_request, 'barcode', 'N' || p_request),
     jsonb_build_object('organization_id', pg_temp.i(CASE WHEN p_customer THEN 'org_b' ELSE 'org_a' END), 'api_gateway_request_id', v_gateway->'api_gateway_request_id', 'api_gateway_route_id', v_gateway->'route_id', 'api_gateway_path_params', v_gateway->'path_params'))
   RETURNING id INTO v_call;
   v_result := public.orchestrate_api_response_processing(v_call)->'processed_metadata';

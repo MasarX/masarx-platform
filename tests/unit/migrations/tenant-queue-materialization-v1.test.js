@@ -26,15 +26,28 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain('FROM public.recipients r');
     expect(sql).toContain('FROM public.shipments s');
     expect(sql).toContain('FROM public.webhook_sources ws');
-    expect(sql).toContain('v_shipment_org <> v_target_org');
+    expect(sql).toContain('s.id = NEW.shipment_id AND s.organization_id = v_target_org');
+    expect(sql).toContain('s.id = c.shipment_id AND s.organization_id = c.target_org');
+    expect(sql).not.toMatch(/JOIN public\.shipments|INTO v_shipment_org/i);
     expect(sql).toContain('v_context_org <> v_target_org');
     expect(sql).toContain("USING ERRCODE = '23514'");
     expect(sql).toContain("USING ERRCODE = '23503'");
     expect(sql).toContain("USING ERRCODE = '22023'");
   });
 
+  test('resolves provider ownership from a linked run before checking provider access', () => {
+    expect(sql).toContain('public.resolve_workflow_context_org_id(wr.context, wr.workflow_template_id)');
+    expect(sql).toContain("wr.metadata->>'legacy_auto_attach' IS DISTINCT FROM 'true'");
+    expect(sql).toContain('NOT public.outbound_provider_in_organization_v1(p.id, NULL)');
+    expect(sql).toContain('public.outbound_provider_in_organization_v1(NEW.target_id, v_target_org)');
+    expect(sql).toContain('public.outbound_provider_in_organization_v1(target_id, target_org)');
+    expect(sql).toContain('CREATE TRIGGER trg_outbound_calls_tenant');
+  });
+
   test('preserves unresolved historical rows while validating future writes', () => {
-    expect(sql).toContain('c.organization_id IS NULL AND c.resolved');
+    expect(sql).toContain('c.organization_id IS NULL AND c.target_org IS NOT NULL');
+    expect(sql).toContain('AND c.consistent AND c.shipment_matches');
+    expect(sql).toContain('NOT shipment_matches AND EXISTS');
     expect(sql).toContain('organization_id IS DISTINCT FROM target_org');
     expect(sql).toContain('wi.organization_id IS DISTINCT FROM ws.organization_id');
     expect(sql.match(/TG_OP = 'UPDATE' AND OLD.organization_id IS NULL/g)).toHaveLength(2);

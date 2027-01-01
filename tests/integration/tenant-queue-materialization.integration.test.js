@@ -22,7 +22,7 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
   await db.connect();
   try {
     await db.query('BEGIN');
-    await db.query('DROP TRIGGER a000_materialize_organization_id ON public.outbound_calls');
+    await db.query('DROP TRIGGER trg_outbound_calls_tenant ON public.outbound_calls');
     await db.query('DROP TRIGGER a000_materialize_organization_id ON public.webhook_inbox');
     const org = randomUUID(), other = randomUUID(), source = randomUUID();
     const call = randomUUID(), inbox = randomUUID(), deleted = randomUUID(), scoped = randomUUID();
@@ -45,6 +45,56 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
              ($3, 'provider_api', 'provider', gen_random_uuid(), 'GET', 'https://example.test/history')`,
     [call, org, deleted]);
     await db.query('SET CONSTRAINTS ALL IMMEDIATE');
+    const shared = randomUUID(), privateB = randomUUID(), duplicate = randomUUID(), foreign = randomUUID();
+    const missing = randomUUID(), unverified = randomUUID();
+    await db.query(`INSERT INTO public.providers(id, organization_id, name, provider_type)
+      VALUES ($1::uuid, '00000000-0000-0000-0000-000000000000', 'Shared ' || $1::text, 'http'),
+             ($2, $3, 'Private B', 'http')`, [shared, privateB, other]);
+    const direct = async (id, targetType, targetId, shipment) => {
+      await db.query("SELECT set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true)");
+      return db.query(`INSERT INTO public.outbound_calls
+        (id, call_type, target_type, target_id, method, url, shipment_id, context)
+        VALUES ($1, 'provider_api', $2, $3, 'GET', 'https://example.test/direct', $4,
+          jsonb_build_object('organization_id', $5::uuid))`, [id, targetType, targetId, shipment, org]);
+    };
+    await direct(missing, 'organization', org, randomUUID());
+    await direct(unverified, 'provider', shared, null);
+
+    // Recreate a pre-uniqueness shipment pair and two independently scoped runs.
+    const jobs = [];
+    for (const owner of [other, org]) {
+      const client = randomUUID(), template = randomUUID();
+      await db.query(`INSERT INTO public.clients(id, organization_id, name, slug, status)
+        VALUES ($1::uuid, $2, 'Queue client', 'qc-' || $1::text, 'active')`, [client, owner]);
+      if (owner === org) await db.query('ALTER TABLE public.shipments DISABLE TRIGGER trg_zz_shipments_keep_id_unique');
+      await db.query(`INSERT INTO public.shipments(id, organization_id, client_id, service_type, tracking_number, status)
+        VALUES ($1, $2, $3, 'delivery', $4, 'pending')`, [duplicate, owner, client, randomUUID()]);
+      if (owner === org) await db.query('ALTER TABLE public.shipments ENABLE TRIGGER trg_zz_shipments_keep_id_unique');
+      if (owner === other) {
+        await db.query(`INSERT INTO public.shipments(id, organization_id, client_id, service_type, tracking_number, status)
+          VALUES ($1, $2, $3, 'delivery', $4, 'pending')`, [foreign, owner, client, randomUUID()]);
+      }
+      await db.query(`INSERT INTO public.workflow_templates(id, name, status, scope_type, scope_id)
+        VALUES ($1::uuid, 'queue_' || $1::text, 'active', 'tenant', $2)`, [template, owner]);
+      await db.query(`INSERT INTO public.workflow_template_steps
+        (workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, metadata)
+        VALUES ($1, 1, 'call_supplier_api', 'success', 'outbound_http', '{}')`, [template]);
+      const run = (await db.query(`SELECT public.start_workflow_run($1,
+        jsonb_build_object('organization_id', $2::uuid)) AS id`, [template, owner])).rows[0].id;
+      const steps = await db.query('SELECT id FROM public.workflow_run_steps WHERE workflow_run_id = $1', [run]);
+      expect(steps.rows).toHaveLength(1);
+      const step = steps.rows[0].id;
+      const enqueue = async (provider, shipment, context = {}) => {
+        await db.query("SELECT set_config('app.workflow_run_id', $1, true), set_config('app.workflow_run_step_id', $2, true)", [run, step]);
+        return db.query(`INSERT INTO public.outbound_calls
+          (call_type, target_type, target_id, method, url, workflow_run_step_id, shipment_id, context)
+          VALUES ('provider_api', 'provider', $1, 'GET', 'https://example.test/shared', $2, $3, $4)
+          RETURNING id, organization_id`, [provider, step, shipment, context]);
+      };
+      const [{ id, organization_id }] = (await enqueue(shared, duplicate)).rows;
+      expect(organization_id).toBeNull();
+      jobs.push({ owner, id, enqueue });
+    }
     const owners = async () => (await db.query(`SELECT
       (SELECT organization_id FROM public.webhook_inbox WHERE id = $1) AS inbox,
       (SELECT organization_id FROM public.outbound_calls WHERE id = $2) AS outbound,
@@ -54,13 +104,19 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
     [inbox, call, deleted, scoped])).rows[0];
 
     expect(await owners()).toEqual({ inbox: null, outbound: null, deleted: null, calls: 2, scoped: org });
-    for (const [table, id, change] of [
+    const jobA = jobs.find(job => job.owner === org);
+    for (const [table, id, change, value = other] of [
       ['webhook_inbox', inbox, 'organization_id = $1'],
       ['outbound_calls', call, 'organization_id = $1'],
       ['outbound_calls', call, "context = jsonb_build_object('organization_id', $1::uuid)"],
+      ['outbound_calls', jobA.id, 'shipment_id = $1', foreign],
+      ['outbound_calls', jobA.id, 'target_id = $1', privateB],
+      ['outbound_calls', jobA.id, 'organization_id = $1'],
+      ['outbound_calls', jobA.id, "context = jsonb_build_object('organization_id', $1::uuid)"],
+      ['outbound_calls', missing, 'organization_id = $1', org],
     ]) {
       await db.query('SAVEPOINT healthy');
-      const changed = await db.query(`UPDATE public.${table} SET ${change} WHERE id = $2`, [other, id]);
+      const changed = await db.query(`UPDATE public.${table} SET ${change} WHERE id = $2`, [value, id]);
       expect(changed.rowCount).toBe(1);
       const before = await owners();
       await db.query('SAVEPOINT prior_to_upgrade');
@@ -79,6 +135,37 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
       .toEqual([{ organization_id: org }]);
     expect((await db.query(`UPDATE public.outbound_calls SET lease_expires_at = now()
       WHERE id = $1 RETURNING organization_id`, [call])).rows).toEqual([{ organization_id: org }]);
+
+    const lease = id => db.query(`UPDATE public.outbound_calls SET lease_expires_at = now() + interval '1 minute'
+      WHERE id = $1 RETURNING organization_id, lease_expires_at > now() AS leased`, [id]);
+    const refused = async (write, code) => {
+      await db.query('SAVEPOINT guarded');
+      await expect(write()).rejects.toMatchObject({ code });
+      await db.query('ROLLBACK TO guarded');
+    };
+    for (const id of [missing, unverified]) {
+      await refused(() => lease(id), '23503');
+      expect((await db.query('SELECT organization_id, lease_expires_at FROM public.outbound_calls WHERE id = $1', [id])).rows)
+        .toEqual([{ organization_id: null, lease_expires_at: null }]);
+    }
+    await refused(() => direct(randomUUID(), 'provider', shared, null), '23503');
+    await refused(() => jobA.enqueue(privateB, null), '23514');
+    await refused(() => jobA.enqueue(shared, foreign), '23514');
+    await refused(() => jobA.enqueue(shared, null, { organization_id: other }), '23514');
+    for (const [column, value] of [['shipment_id', foreign], ['organization_id', other], ['target_id', privateB]]) {
+      await db.query('SAVEPOINT valid_pair');
+      await db.query('ALTER TABLE public.outbound_calls DISABLE TRIGGER trg_outbound_calls_tenant');
+      await db.query(`UPDATE public.outbound_calls SET ${column} = $1 WHERE id = $2`, [value, jobA.id]);
+      await db.query('ALTER TABLE public.outbound_calls ENABLE TRIGGER trg_outbound_calls_tenant');
+      await refused(() => lease(jobA.id), '23514');
+      await db.query('ROLLBACK TO valid_pair');
+    }
+    for (const { owner, id, enqueue } of jobs) {
+      expect((await lease(id)).rows).toEqual([{ organization_id: owner, leased: true }]);
+      const [fresh] = (await enqueue(shared, null, { organization_id: owner })).rows;
+      expect(fresh.organization_id).toBe(owner);
+      expect((await lease(fresh.id)).rows).toEqual([{ organization_id: owner, leased: true }]);
+    }
   } finally {
     await db.query('ROLLBACK');
     await db.end();

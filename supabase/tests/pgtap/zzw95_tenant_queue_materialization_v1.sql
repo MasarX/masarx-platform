@@ -2,7 +2,7 @@
 SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
-SELECT plan(21);
+SELECT plan(22);
 
 SELECT has_column('public', 'outbound_calls', 'organization_id', 'outbound_calls has materialized organization_id');
 SELECT has_column('public', 'webhook_inbox', 'organization_id', 'webhook_inbox has materialized organization_id');
@@ -42,7 +42,10 @@ SELECT ok(
     FROM public.outbound_calls oc
     JOIN public.organizations organization_target
       ON organization_target.id = oc.target_id
-    WHERE oc.target_type = 'organization' AND oc.organization_id IS DISTINCT FROM organization_target.id
+    WHERE oc.target_type = 'organization' AND oc.organization_id IS DISTINCT FROM
+      CASE WHEN oc.shipment_id IS NULL OR EXISTS (
+        SELECT FROM public.shipments s WHERE s.id = oc.shipment_id AND s.organization_id = organization_target.id
+      ) THEN organization_target.id END
   ),
   'resolvable organization-target rows were backfilled while unresolved history was preserved'
 );
@@ -176,12 +179,12 @@ SELECT ok((SELECT processing_status = 'processing' AND lease_expires_at = now() 
            FROM public.webhook_inbox WHERE id = '00000000-0000-0000-0000-00000095b007'),
           'a valid webhook lease and processing transition succeed');
 
-ALTER TABLE public.outbound_calls DISABLE TRIGGER a000_materialize_organization_id;
+ALTER TABLE public.outbound_calls DISABLE TRIGGER trg_outbound_calls_tenant;
 UPDATE public.outbound_calls SET organization_id = '00000000-0000-0000-0000-00000095b002', lease_expires_at = NULL
 WHERE id = '00000000-0000-0000-0000-00000095b006';
 UPDATE public.outbound_calls SET organization_id = NULL, target_id = gen_random_uuid()
 WHERE id = '00000000-0000-0000-0000-00000095b008';
-ALTER TABLE public.outbound_calls ENABLE TRIGGER a000_materialize_organization_id;
+ALTER TABLE public.outbound_calls ENABLE TRIGGER trg_outbound_calls_tenant;
 ALTER TABLE public.webhook_inbox DISABLE TRIGGER a000_materialize_organization_id;
 UPDATE public.webhook_inbox SET organization_id = '00000000-0000-0000-0000-00000095b002',
   lease_expires_at = NULL, processing_status = 'pending'
@@ -230,5 +233,11 @@ SELECT ok(
   ),
   'webhook queue migration does not add a foreign key constraint'
 );
+SELECT ok(
+  has_function_privilege('service_role', fn, 'EXECUTE')
+  AND NOT has_function_privilege('anon', fn, 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', fn, 'EXECUTE'),
+  'only the worker role of the three API roles may resolve a provider job owner'
+) FROM (VALUES ('public.outbound_queue_provider_organization_v1(uuid,uuid)'::text)) AS helper(fn);
 SELECT * FROM finish();
 ROLLBACK;

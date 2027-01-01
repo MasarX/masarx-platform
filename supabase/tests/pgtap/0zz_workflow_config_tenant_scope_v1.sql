@@ -288,6 +288,8 @@ SELECT is((SELECT string_agg(k.label, ',' ORDER BY k.label) FROM wcs_run k JOIN 
 RESET ROLE;
 
 SELECT set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', '', true);
+INSERT INTO providers(id, organization_id, name, provider_type)
+VALUES (pg_temp.i('trace'), pg_temp.i('org_a'), 'Workflow trace provider', 'http');
 INSERT INTO outbound_calls(call_type, target_type, target_id, method, url, context)
 VALUES ('provider_api', 'provider', pg_temp.i('trace'), 'POST', 'https://example.test/', jsonb_build_object('organization_id', pg_temp.i('org_a'), 'client_id', pg_temp.i('client_a')));
 SELECT is((SELECT concat_ws(' ', r.context->>'organization_id', r.context->>'client_id')
