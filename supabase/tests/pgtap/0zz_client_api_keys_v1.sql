@@ -304,6 +304,11 @@ BEGIN
   v_result := api.client_api_keys_create_v1(jsonb_build_object('name','Sandbox','rights',v_all,
     'environment','sandbox','allowed_cidrs',jsonb_build_array('203.0.113.0/24'),'quota_per_hour',20,'quota_per_day',30));
   v_sandbox := v_result->>'secret'; v_sandbox_id := (v_result#>>'{key,id}')::uuid;
+  RETURN NEXT ok(v_result->'key' @> '{"environment":"sandbox","allowed_cidrs":["203.0.113.0/24"],
+    "allowlist_count":1,"quota_per_hour":20,"quota_per_day":30}'::jsonb, 'client sees the stored network and quotas');
+  RETURN NEXT ok((api.client_api_keys_list_v1()->'scopes') @> (SELECT jsonb_agg(jsonb_build_object(
+    'key',scope_key,'label_en',label_en,'label_ar',label_ar)) FROM public.client_api_key_scopes WHERE enabled),
+    'the client receives current bilingual scope labels');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_peer_key,'POST','/api/v1/shipments',pg_temp.order_body('PEER-LIVE'))),
     '201 PEER-LIVE','the same client has a live shipment');
   v_first := pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers);
@@ -312,11 +317,18 @@ BEGIN
   v_retry := pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers);
   IF to_regclass('public.client_api_idempotency_ledger') IS NOT NULL THEN
     RETURN NEXT is(v_retry,v_first,'the ledger replays the exact sandbox response');
+    RETURN NEXT is((SELECT sum(request_count)::bigint FROM public.api_gateway_rate_limits WHERE source_id=v_sandbox_id),
+      1::bigint,'an exact replay does not debit the underlying source a second time');
     RETURN NEXT is(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('CHANGED'),v_headers)#>>'{body,code}',
       'idempotency_key_mismatch','a changed request cannot reuse the ledger entry');
   ELSE
     RETURN NEXT is(pg_temp.answer(v_retry),'200 PEER-SANDBOX','without a ledger the reference is still idempotent');
   END IF;
+  v_result := api.client_api_keys_usage_v1(jsonb_build_object('key_id',v_sandbox_id,'limit',1));
+  RETURN NEXT is(v_result#>>'{projection,hour_used}',CASE WHEN to_regclass('public.client_api_idempotency_ledger') IS NULL
+    THEN '2' ELSE '3' END,'all key requests count, including retries and fingerprint conflicts');
+  RETURN NEXT ok(v_result#>>'{items,0,scope_key}'='shipments.create' AND v_result#>>'{items,0,environment}'='sandbox'
+    AND v_result#>>'{items,0,request_count}'=v_result#>>'{projection,day_used}', 'client usage history matches the quota projection');
   RETURN NEXT is((SELECT count(*)::int FROM public.shipments WHERE client_id=v_peer_client AND environment='sandbox'
     AND client_reference_number='PEER-SANDBOX'),1,'only one sandbox mutation is applied');
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'GET','/api/v1/shipments/PEER-LIVE','{}',v_headers)),

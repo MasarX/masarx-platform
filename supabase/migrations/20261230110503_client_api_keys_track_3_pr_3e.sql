@@ -413,7 +413,7 @@ BEGIN
 END;
 $compose$;
 
--- reconcile-function: 20261230101813_api_gateway_idempotency_ledger_v1.sql
+-- reconcile-function: 20261230102013_api_gateway_idempotency_ledger_v1.sql
 CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_v1(p_token TEXT, p_method TEXT, p_path TEXT, p_headers JSONB, p_body JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
@@ -456,26 +456,25 @@ BEGIN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,FALSE,403);
     RETURN jsonb_build_object('action','error','status',403,'body',jsonb_build_object('error','right_not_held','right',v_scope),'correlation_id',v_corr);
   END IF;
-  v_answer := public.consume_webhook_source_rate_limit_v1(v_source.id,'api_gateway_intake','api_gateway',v_corr,jsonb_build_object('method',left(v_method,10),'client_api_key',TRUE));
-  IF v_answer IS NOT NULL THEN
-    PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,FALSE,429);
-    RETURN v_answer || jsonb_build_object('action','error','correlation_id',v_corr);
-  END IF;
-  UPDATE public.client_api_keys SET last_used_at=clock_timestamp() WHERE source_id=v_source.id AND (last_used_at IS NULL OR last_used_at < clock_timestamp()-interval '1 minute');
   p_headers := COALESCE(p_headers, '{}'::jsonb) || jsonb_build_object('x-correlation-id', v_corr);
   IF to_regclass('public.client_api_idempotency_ledger') IS NOT NULL AND v_method = 'POST' THEN
     v_answer := public.client_api_gateway_idempotent_v1(p_token, p_method, p_path, p_headers, p_body);
   ELSE
     v_answer := public.client_api_gateway_intake_without_idempotency_v1(p_token, p_method, p_path, p_headers, p_body);
   END IF;
-  PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,TRUE,(v_answer->>'status')::int);
+  IF (v_answer->>'status')::int <> 429 THEN
+    UPDATE public.client_api_keys SET last_used_at=clock_timestamp() WHERE source_id=v_source.id
+      AND (last_used_at IS NULL OR last_used_at < clock_timestamp()-interval '1 minute');
+  END IF;
+  PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,v_scope,v_ip,
+    (v_answer->>'status')::int NOT IN (401,403,429),(v_answer->>'status')::int);
   RETURN v_answer;
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.client_api_gateway_intake_v1(TEXT,TEXT,TEXT,JSONB,JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Only the guarded intake and the optional ledger call this owner-only handler.
--- reconcile-function: 20261230101813_api_gateway_idempotency_ledger_v1.sql
+-- reconcile-function: 20261230102013_api_gateway_idempotency_ledger_v1.sql
 CREATE OR REPLACE FUNCTION public.client_api_gateway_intake_without_idempotency_v1(
   p_token TEXT, p_method TEXT, p_path TEXT, p_headers JSONB, p_body JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
@@ -484,6 +483,7 @@ DECLARE
   v_path TEXT := public.normalize_api_path(p_path);
   v_scope TEXT := public.client_api_keys_scope_v1(p_method, v_path);
   v_corr UUID := (p_headers->>'x-correlation-id')::uuid;
+  v_limited JSONB;
   v_reference TEXT; v_status INTEGER; v_error TEXT; v_created JSONB; v_shipment public.shipments; v_body JSONB := COALESCE(p_body,'{}'::jsonb); v_sender TEXT;
   v_previous_environment TEXT := COALESCE(current_setting('request.client_api_key_environment',TRUE),'');
   v_claims TEXT := COALESCE(current_setting('request.jwt.claims',TRUE),''); v_claim_sub TEXT := COALESCE(current_setting('request.jwt.claim.sub',TRUE),''); v_claim_role TEXT := COALESCE(current_setting('request.jwt.claim.role',TRUE),'');
@@ -491,6 +491,13 @@ BEGIN
   SELECT ws.* INTO STRICT v_source FROM public.webhook_sources ws
     WHERE ws.auth_token_digest=encode(extensions.digest(p_token,'sha256'),'hex') AND ws.managed_by='client_api_key';
   SELECT k.* INTO STRICT v_key FROM public.client_api_keys k WHERE k.source_id=v_source.id;
+  -- Every request spends key quota, but an exact ledger replay never executes
+  -- this handler and must not charge the source for another operation.
+  v_limited := public.consume_webhook_source_rate_limit_v1(v_source.id,'api_gateway_intake','api_gateway',v_corr,
+    jsonb_build_object('method',left(upper(p_method),10),'client_api_key',TRUE));
+  IF v_limited IS NOT NULL THEN
+    RETURN v_limited || jsonb_build_object('action','error','correlation_id',v_corr);
+  END IF;
   IF v_scope = 'shipments.read' THEN
     BEGIN SELECT NULLIF(btrim(convert_from(decode(string_agg(COALESCE(m[1],encode(convert_to(m[2],'UTF8'),'hex')),'' ORDER BY ord),'hex'),'UTF8')),'') INTO v_reference
       FROM regexp_matches(split_part(v_path,'/',5),'%([0-9A-Fa-f]{2})|(.)','gs') WITH ORDINALITY AS part(m,ord);
