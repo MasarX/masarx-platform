@@ -354,6 +354,28 @@ describe('gateway full entrypoint auth composition', () => {
       expect(JSON.stringify(app.logs) + text).not.toContain(key);
     });
 
+    test.each([
+      ['hour', '7', '3599'],
+      ['day', '81', '74021'],
+    ])('preserves the %s key quota headers and strips diagnostics', async (quota, limit, reset) => {
+      const key = clientKey();
+      const headers = {
+        'RateLimit-Limit': limit, 'RateLimit-Remaining': '0', 'RateLimit-Reset': reset, 'retry-after': reset,
+      };
+      const app = gateway(() => json({
+        action: 'error', status: 429, headers,
+        body: { error: 'quota_exceeded', code: 'quota_exceeded', quota, details: { raw: 'private quota diagnostic' } },
+      }));
+      const response = await app.handler(call('/api/v1/shipments/ORDER-1', { authorization: 'Bearer ' + key }));
+      expect(response.status).toBe(429);
+      for (const [name, value] of Object.entries(headers)) expect(response.headers.get(name)).toBe(value);
+      expect(app.calls.map(entry => new URL(entry.url).pathname)).toEqual([intake]);
+      const body = await response.json();
+      expect(body).toMatchObject({ code: 'quota_exceeded', error: { code: 'quota_exceeded' } });
+      expect(JSON.stringify([body, app.logs])).not.toContain('private quota diagnostic');
+      expect(JSON.stringify([body, app.logs])).not.toContain(key);
+    });
+
     test('forwards the selected key environment to the database gateway', async () => {
       const key = clientKey();
       const app = gateway(() => json({ action: 'error', status: 403, body: { error: 'environment_not_allowed' } }));

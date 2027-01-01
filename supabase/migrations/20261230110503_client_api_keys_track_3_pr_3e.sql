@@ -224,8 +224,9 @@ BEGIN
     INTO v_hour_used, v_day_used
     FROM public.client_api_key_usage_aggregates a
    WHERE a.key_id = p_key.source_id AND a.bucket_start >= date_trunc('day', v_now, 'UTC');
-  IF p_key.quota_per_hour IS NOT NULL AND v_hour_used >= p_key.quota_per_hour THEN RETURN 'hour'; END IF;
+  -- When both windows are exhausted, an hourly reset alone cannot admit the next request.
   IF p_key.quota_per_day IS NOT NULL AND v_day_used >= p_key.quota_per_day THEN RETURN 'day'; END IF;
+  IF p_key.quota_per_hour IS NOT NULL AND v_hour_used >= p_key.quota_per_hour THEN RETURN 'hour'; END IF;
   RETURN NULL;
 END;
 $function$;
@@ -421,6 +422,7 @@ DECLARE
   v_corr UUID := COALESCE(public.mapping_studio_try_uuid_v1(COALESCE(NULLIF(p_headers->>'x-correlation-id',''),NULLIF(p_headers->>'x-request-id',''))),public.current_correlation_id(),gen_random_uuid());
   v_method TEXT := upper(COALESCE(p_method,'')); v_path TEXT := public.normalize_api_path(p_path); v_scope TEXT; v_capability TEXT;
   v_environment TEXT := lower(COALESCE(NULLIF(btrim(p_headers->>'x-masarx-environment'),''),'live')); v_ip INET; v_quota TEXT; v_answer JSONB;
+  v_reset_seconds INTEGER; v_limit INTEGER;
 BEGIN
   IF p_token IS NULL OR p_token !~ '^mxk_[0-9a-f]{64}$' THEN RETURN NULL; END IF;
   SELECT ws.* INTO v_source FROM public.webhook_sources ws WHERE ws.auth_token_digest=encode(extensions.digest(p_token,'sha256'),'hex') AND ws.managed_by='client_api_key';
@@ -440,7 +442,16 @@ BEGIN
   v_quota := public.client_api_keys_quota_problem_v1(v_key);
   IF v_quota IS NOT NULL THEN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,'*',v_ip,FALSE,429);
-    RETURN jsonb_build_object('action','error','status',429,'body',jsonb_build_object('error','quota_exceeded','quota',v_quota),'correlation_id',v_corr);
+    v_limit := CASE WHEN v_quota='day' THEN v_key.quota_per_day ELSE v_key.quota_per_hour END;
+    -- Use elapsed hours even across a session time zone's daylight-saving transition.
+    v_reset_seconds := GREATEST(1, CEIL(EXTRACT(EPOCH FROM
+      date_trunc(v_quota,statement_timestamp(),'UTC')
+      + CASE WHEN v_quota='day' THEN INTERVAL '24 hours' ELSE INTERVAL '1 hour' END
+      - statement_timestamp())))::INTEGER;
+    RETURN jsonb_build_object('action','error','status',429,'correlation_id',v_corr,
+      'headers',jsonb_build_object('RateLimit-Limit',v_limit::text,'RateLimit-Remaining','0',
+        'RateLimit-Reset',v_reset_seconds::text,'retry-after',v_reset_seconds::text),
+      'body',jsonb_build_object('error','quota_exceeded','code','quota_exceeded','quota',v_quota));
   END IF;
   v_scope := public.client_api_keys_scope_v1(v_method,v_path);
   IF v_scope IS NULL THEN

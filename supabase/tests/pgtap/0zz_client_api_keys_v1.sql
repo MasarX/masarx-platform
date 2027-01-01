@@ -59,7 +59,7 @@ DECLARE
   v_sender UUID := gen_random_uuid(); v_sender_b UUID := gen_random_uuid(); v_peer_sender UUID := gen_random_uuid();
   v_admin UUID := gen_random_uuid(); v_second UUID := gen_random_uuid(); v_peer UUID := gen_random_uuid(); v_far UUID := gen_random_uuid();
   v_member UUID := gen_random_uuid(); v_staff UUID := gen_random_uuid(); v_far_staff UUID := gen_random_uuid(); v_reader UUID := gen_random_uuid();
-  v_sandbox TEXT; v_sandbox_id UUID; v_first JSONB; v_retry JSONB;
+  v_sandbox TEXT; v_sandbox_id UUID; v_first JSONB; v_retry JSONB; v_expected_reset TEXT;
   v_headers JSONB := '{"x-masarx-environment":"sandbox","x-masarx-server-client-ip":"203.0.113.42","idempotency-key":"sandbox-order"}';
   v_all JSONB := '["shipments.create","shipments.read"]';
   v_result JSONB; v_key TEXT; v_id UUID; v_bound TEXT; v_bound_id UUID; v_read_only TEXT; v_new TEXT; v_new_id UUID; v_third TEXT; v_peer_key TEXT;
@@ -346,12 +346,30 @@ BEGIN
   UPDATE public.client_api_keys SET rights=ARRAY['shipments.read'] WHERE source_id=v_sandbox_id;
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)),
     '403 right_not_held','revoking scope stops a retry');
-  UPDATE public.client_api_keys SET rights=ARRAY['shipments.create','shipments.read'],quota_per_hour=1 WHERE source_id=v_sandbox_id;
-  RETURN NEXT is(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)#>>'{body,quota}',
-    'hour','a replay cannot exceed its hourly quota');
-  UPDATE public.client_api_keys SET quota_per_hour=20,quota_per_day=1 WHERE source_id=v_sandbox_id;
-  RETURN NEXT is(pg_temp.call(v_sandbox,'GET','/api/v1/shipments/PEER-SANDBOX','{}',v_headers)#>>'{body,quota}',
-    'day','a second scope shares the daily quota');
+  -- A fractional UTC offset catches both hour and day resets calculated in session time.
+  v_before := current_setting('TimeZone');
+  PERFORM set_config('TimeZone','Asia/Kathmandu',TRUE);
+  SELECT sum(request_count) INTO v_count FROM public.api_gateway_rate_limits WHERE source_id=v_sandbox_id;
+  FOR v_case IN SELECT * FROM (VALUES
+    (1,30,'hour',1,3600,'a replay cannot exceed its hourly quota'),
+    (20,2,'day',2,86400,'a second scope shares the daily quota'),
+    (1,2,'day',2,86400,'the daily reset wins when both quotas are exhausted')
+  ) c(hourly,daily,window_name,expected_limit,seconds,label) LOOP
+    UPDATE public.client_api_keys SET rights=ARRAY['shipments.create','shipments.read'],
+      quota_per_hour=v_case.hourly,quota_per_day=v_case.daily WHERE source_id=v_sandbox_id;
+    v_result := CASE WHEN v_case.hourly=1 THEN
+      pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)
+      ELSE pg_temp.call(v_sandbox,'GET','/api/v1/shipments/PEER-SANDBOX','{}',v_headers) END;
+    RETURN NEXT is(pg_temp.answer(v_result),'429 quota_exceeded',v_case.label);
+    RETURN NEXT is(v_result#>>'{body,quota}',v_case.window_name,'the applicable quota is identified');
+    -- Epoch arithmetic is independent of the gateway's date_trunc calculation.
+    v_expected_reset := (v_case.seconds - mod(floor(extract(epoch FROM statement_timestamp()))::bigint,v_case.seconds))::text;
+    RETURN NEXT is(v_result->'headers',jsonb_build_object('RateLimit-Limit',v_case.expected_limit::text,
+      'RateLimit-Remaining','0','RateLimit-Reset',v_expected_reset,'retry-after',v_expected_reset),'quota headers use the exact UTC reset');
+  END LOOP;
+  PERFORM set_config('TimeZone',v_before,TRUE);
+  RETURN NEXT is((SELECT sum(request_count)::int FROM public.api_gateway_rate_limits WHERE source_id=v_sandbox_id),
+    v_count,'key quota refusals never debit the source operation limit');
   RETURN NEXT is(api.client_api_keys_usage_v1(jsonb_build_object('key_id',v_sandbox_id))->>'environment','sandbox','the owning client sees usage');
   FOR v_case IN SELECT * FROM (VALUES (v_admin,'another client'),(v_member,'a sender'),(v_far_staff,'another tenant')) c(who,label) LOOP
     PERFORM pg_temp.act_as(v_case.who);

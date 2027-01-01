@@ -81,10 +81,10 @@
   },
   {
     "file": "20261230110503_client_api_keys_track_3_pr_3e.sql",
-    "sha256": "75c47013f6a2de6577c46ce267f1647da1b68ac8aed78bd362d3dfe15300b40d",
+    "sha256": "8ea2bfed0dcd856aa6c300a33dd5838b39ff5814008191f72be8550d3792e1fd",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T02:40:01Z",
+    "approvedAt": "2027-01-01T03:40:43Z",
     "reason": "When the idempotency ledger is installed, renames the internal gateway function to keep its exact replay behavior behind current key, network, environment, scope and quota checks. Reinstates the original signature in the same transaction. No existing table, column or row is removed."
   },
   {
