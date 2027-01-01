@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL timezone TO 'UTC';
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(58);
+SELECT plan(59);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
@@ -273,7 +273,12 @@ SELECT throws_ok($$UPDATE public.retention_policy_rules SET config = '{"preserve
 UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'bank_accounts';
 INSERT INTO public.bank_accounts(organization_id, key, currency, is_active, created_at, updated_at)
   SELECT due, key, 'sar', key = 'active', '2000-01-01Z', '2000-02-01Z' FROM tenant_pair
-  CROSS JOIN unnest(ARRAY['account','subject','legacy','reconciled','active','unused']) key;
+  CROSS JOIN unnest(ARRAY['account','subject','legacy','reconciled','active','unused','closed']) key;
+INSERT INTO public.organization_lifecycle(organization_id,status,changed_at)
+  SELECT due,'closed','2000-02-01Z' FROM tenant_pair
+  ON CONFLICT (organization_id) DO UPDATE SET status = EXCLUDED.status, changed_at = EXCLUDED.changed_at;
+UPDATE public.bank_accounts SET retention_closed_at = '2000-02-01Z'
+WHERE organization_id = (SELECT due FROM tenant_pair) AND NOT is_active AND key <> 'unused';
 INSERT INTO public.finance_events(organization_id,event_type,direction,amount,currency,
   account_type,account_id,subject_type,subject_id,occurred_at)
   SELECT b.organization_id, 'bank_statement', 'in', 1, 'sar',
@@ -288,9 +293,12 @@ INSERT INTO public.bank_recon_matches(organization_id,bank_statement_event_id,ba
   FROM public.bank_accounts b JOIN public.finance_events_retention_jan f ON f.organization_id = b.organization_id
   WHERE b.key = 'reconciled' AND f.account_type = 'bank';
 SELECT is(public.retention_delete_batch_v1('bank_accounts', 10, '2001-04-15Z'), 1,
-  'only the unreferenced inactive account is eligible');
+  'only the unreferenced account with confirmed closure is eligible');
+SELECT is((SELECT b.key FROM public.bank_accounts b JOIN tenant_pair p ON b.organization_id = p.due
+  WHERE NOT b.is_active AND b.retention_closed_at IS NULL), 'unused',
+  'a disabled-only account survives even after tenant closure');
 SELECT is((SELECT array_agg(b.key ORDER BY b.key) FROM public.bank_accounts b JOIN tenant_pair p ON b.organization_id = p.due),
-  ARRAY['account','active','legacy','reconciled','subject'], 'account, subject, reconciliation and active records survive');
+  ARRAY['account','active','legacy','reconciled','subject','unused'], 'account, subject, reconciliation and active records survive');
 
 SELECT * FROM finish();
 ROLLBACK;
