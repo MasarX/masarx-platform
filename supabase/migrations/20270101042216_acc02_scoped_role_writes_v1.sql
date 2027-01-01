@@ -207,11 +207,15 @@ BEGIN
     END IF;
   END IF;
 
-  -- Only disclose conflicts after authorization, including after a lock wait.
+  -- After a lock wait, conceal inaccessible rows before conflicts, expiry and
+  -- audit. An explicit ID must still fail, while a tuple sees an empty slot.
+  IF NOT v_grant AND NOT v_platform AND v_row.scope_node_id IS NOT NULL
+     AND v_row.scope_node_id IS DISTINCT FROM v_node
+     AND public.rbac_assignment_visible_v1(v_org, v_row.scope_node_id) IS NOT TRUE THEN
+    v_row := NULL;
+  END IF;
   IF v_requested IS NOT NULL THEN
-    IF v_denial IS NOT NULL OR v_row.id IS NULL OR
-       (NOT v_platform AND v_row.scope_node_id IS NOT NULL AND v_row.scope_node_id IS DISTINCT FROM v_node
-        AND public.rbac_assignment_visible_v1(v_org, v_row.scope_node_id) IS NOT TRUE) THEN
+    IF v_denial IS NOT NULL OR v_row.id IS NULL THEN
       RAISE EXCEPTION 'role assignment not found' USING ERRCODE = '23503';
     END IF;
     IF v_row.id <> v_requested THEN

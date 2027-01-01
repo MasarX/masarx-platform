@@ -56,7 +56,7 @@ DECLARE
   window_end timestamptz := now() + interval '2 hours';
   original uuid; renewed uuid; moved uuid; tenant_id uuid; exact jsonb;
   result jsonb; replay jsonb; item record; bad jsonb; bad_node uuid;
-  probe_id uuid; probe jsonb;
+  probe_id uuid; probe jsonb; expected jsonb;
   before_decisions bigint; before_events bigint;
 BEGIN
   INSERT INTO public.organizations (id,name,slug)
@@ -211,7 +211,8 @@ BEGIN
   LOOP
     FOREACH bad IN ARRAY ARRAY[at_sibling,'{}'::jsonb,'{"scope_node_id":null}'::jsonb] LOOP
       RETURN NEXT throws_ok(format('SELECT api.%I(%L::jsonb)',item.rpc,item.args || bad),
-        '42501',NULL,item.rpc || ' cannot silently change a node assignment: ' || bad::text);
+        '42501',CASE WHEN item.rpc LIKE '%revoke%' THEN 'role assignment belongs to another scope' END,
+        item.rpc || ' cannot silently change a node assignment: ' || bad::text);
     END LOOP;
   END LOOP;
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact - 'scope_node_id'),
@@ -272,16 +273,43 @@ BEGIN
     ('rbac_grant_role_v1',by_id),('rbac_revoke_role_v1',by_id),
     ('grant_user_role_v1',by_key),('revoke_user_role_v1',by_key)) calls(rpc,args)
   LOOP
-    FOREACH bad_node IN ARRAY ARRAY[first_node,hidden] LOOP
-      FOREACH probe IN ARRAY ARRAY[item.args, item.args || CASE WHEN item.args ? 'role_id'
-        THEN jsonb_build_object('role_id',role_id_2) ELSE '{"role_key":"acc02_other"}'::jsonb END] LOOP
+    FOREACH probe IN ARRAY ARRAY[item.args, item.args || CASE WHEN item.args ? 'role_id'
+      THEN jsonb_build_object('role_id',role_id_2) ELSE '{"role_key":"acc02_other"}'::jsonb END] LOOP
+      FOREACH bad_node IN ARRAY ARRAY[first_node,hidden] LOOP
         RETURN NEXT throws_ok(format('SELECT api.%I(%L,%L)',item.rpc,
           probe || jsonb_build_object('scope_node_id',bad_node),bad_node),
           '42501','role scope is unavailable',item.rpc || ' denies hidden nodes equally for occupied and free slots');
       END LOOP;
+      IF item.rpc IN ('rbac_grant_role_v1','grant_user_role_v1') THEN
+        IF probe = item.args THEN
+          RETURN NEXT throws_ok(format('SELECT api.%I(%L,%L)',item.rpc,probe || at_sibling,sibling),
+            '42501','role assignment belongs to another scope',item.rpc || ' cannot replace a hidden grant');
+        END IF;
+        CONTINUE;
+      END IF;
+      FOREACH bad IN ARRAY ARRAY['{}'::jsonb,at_sibling] LOOP
+        EXECUTE format('SELECT api.%I($1%s)',item.rpc,CASE WHEN bad = at_sibling THEN ', $2' ELSE '' END)
+          INTO result USING probe || bad, sibling;
+        RESET ROLE;
+        expected := probe || jsonb_build_object('role_id', CASE WHEN probe = item.args THEN role_id_1 ELSE role_id_2 END,
+          'scope_node_id',bad->'scope_node_id','idempotent_no_op',true);
+        RETURN NEXT ok(result - 'correlation_id' - 'settings_resolution_id' = expected ||
+          '{"ok":true,"action":"noop","rbac_user_role_assignment_id":null}'::jsonb AND EXISTS (
+          SELECT FROM public.decision_log d JOIN public.domain_events e ON e.correlation_id = d.correlation_id
+           WHERE d.id = (result->>'settings_resolution_id')::uuid AND d.correlation_id = (result->>'correlation_id')::uuid
+             AND d.organization_id = home AND e.organization_id = home AND d.decision_point = item.rpc
+             AND d.decision_category = CASE WHEN probe ? 'role_id' THEN 'access_policy.rbac_revoke_role' ELSE 'users.revoke_role' END
+             AND e.event_type = CASE WHEN probe ? 'role_id' THEN 'rbac_user_role_assignment.noop' ELSE 'users.role_noop' END
+             AND d.decision_outcome = 'noop' AND d.resource_type = 'user' AND e.resource_type = 'user'
+             AND d.resource_id = target AND e.resource_id = target AND d.decision_inputs = expected AND e.payload = expected
+        ), item.rpc || ' returns and audits only the requested tuple for hidden and empty slots: ' || bad::text);
+        SET LOCAL ROLE authenticated;
+      END LOOP;
     END LOOP;
   END LOOP;
   RESET ROLE;
+  RETURN NEXT ok((SELECT revoked_at IS NULL AND scope_node_id = first_node AND effective_to = window_end
+    FROM public.rbac_user_role_assignments WHERE id = original), 'tuple no-ops preserve the hidden assignment and window');
   UPDATE public.hierarchy_edges SET is_active = TRUE WHERE parent_node_id = first_node AND child_node_id = admin_node;
   UPDATE public.organizations SET billing_status = 'suspended' WHERE id = home;
   SET LOCAL ROLE authenticated;
