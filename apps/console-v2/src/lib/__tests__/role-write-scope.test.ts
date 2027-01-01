@@ -39,7 +39,7 @@ function backend(name: string, scope_node_id: string | null, proof: Evidence = {
   const rows: Record<string, unknown> = {
     users: person,
     user_directory: { ...person, active_role_assignments: revoke ? [] : [row], ...proof.directory },
-    rbac_user_role_assignments: row,
+    rbac_user_role_assignments: { ...window, ...row },
     rbac_roles: roleRow,
     rbac_role_summary: roleRow,
   };
@@ -95,10 +95,8 @@ it.each([null, node])('preserves exact p_args through all four write RPCs for %s
 it.each([null, node])('proves absence on both tuple revokes at %s', async (scope_node_id) => {
   backend('revoke_user_role_v1', scope_node_id, { result: absent });
   await expect(api.revoke_user_role_v1({ ...byKey, scope_node_id })).resolves.toMatchObject(absent);
-  expect(rpc).toHaveBeenCalledWith('ui_list_user_security_actions_v1', {
-    p_target_user_id: user,
-    p_limit: 5,
-  });
+  const query = { p_target_user_id: user, p_limit: 5 };
+  expect(rpc).toHaveBeenCalledWith('ui_list_user_security_actions_v1', query);
   const history = { ...byId, id: assignment, scope_node_id, revoked_at: '2026-12-01T12:00:00Z' };
   backend('rbac_revoke_role_v1', scope_node_id, { result: absent, items: scope_node_id ? [history] : [] });
   await expect(api.rbac_revoke_role_v1({ ...byId, scope_node_id })).resolves.toMatchObject(absent);
@@ -191,6 +189,8 @@ it('keeps the requested expiry and rejects unscoped or zone-less windows', async
   ).rejects.toThrow();
   expect(rpc).not.toHaveBeenCalled();
   await api.rbac_grant_role_v1(args);
+  backend('rbac_grant_role_v1', node, { row: { effective_from: null } });
+  await expect(api.rbac_grant_role_v1({ ...byId, scope_node_id: node })).rejects.toThrow();
   expect(rpc).toHaveBeenCalledWith('rbac_grant_role_v1', { p_args: args, p_scope_node_id: node });
 });
 
@@ -212,6 +212,9 @@ it.each([
   { row: { id: sibling } },
   { row: { scope_node_id: sibling } },
   { row: { role_id: sibling } },
+  { result: { effective_from: undefined } },
+  { row: { effective_from: '2001-01-01T00:00:00Z' } },
+  { row: { effective_to: '2099-01-01T00:00:00Z' } },
   { result: { rbac_user_role_assignment_id: sibling }, row: { id: sibling } },
 ])('rejects unrelated revocation %j', async (proof) => {
   backend('rbac_revoke_role_v1', null, proof);

@@ -242,7 +242,7 @@ async function writeRole(rpcName: RoleRpc, args: RoleWrite) {
     roleKey,
     expectedStatus: revoke ? 'revoked' : 'active',
     scopeNodeId: scope,
-    effectiveTo: asNonEmptyString(live.effective_to),
+    receipt: live,
     organizationId: args.organization_id,
   });
   if (byKey && userId) {
@@ -1375,11 +1375,11 @@ async function requireLiveRbacAssignmentReadback(
     roleKey,
     expectedStatus,
     scopeNodeId,
-    effectiveTo,
+    receipt,
     organizationId,
   }: {
     scopeNodeId?: string | null;
-    effectiveTo?: string | null;
+    receipt?: ResourceRow;
     organizationId?: string;
     assignmentId?: string | null;
     targetUserId?: string | null;
@@ -1412,6 +1412,11 @@ async function requireLiveRbacAssignmentReadback(
     if (scopeNodeId !== undefined) {
       assertReadbackValue(row.scope_node_id ?? null, scopeNodeId, 'assignment.scope_node_id', rpcName);
       if (organizationId) assertReadbackValue(row.organization_id, organizationId, 'assignment.organization_id', rpcName);
+      if (receipt && ('scope_node_id' in receipt || 'effective_from' in receipt || 'effective_to' in receipt) &&
+          (typeof receipt.effective_from !== 'string' || !Number.isFinite(Date.parse(receipt.effective_from)) ||
+           row.effective_from !== receipt.effective_from || (row.effective_to ?? null) !== (receipt.effective_to ?? null))) {
+        throw new Error(rpcName + ' conflicting assignment window');
+      }
       if (scopeNodeId && (expectedStatus === 'active' ? row.revoked_at !== null :
         !Number.isFinite(Date.parse(String(row.revoked_at))))) throw new Error(rpcName + ' invalid assignment state');
     }
@@ -1422,9 +1427,7 @@ async function requireLiveRbacAssignmentReadback(
 
   if (expectedStatus === 'active') {
     const now = Date.now();
-    const active = scopedRows.find((row) => !asNonEmptyString(row.revoked_at) &&
-      inRoleWindow(row, now) &&
-      (!effectiveTo || Date.parse(String(row.effective_to)) === Date.parse(effectiveTo)));
+    const active = scopedRows.find((row) => !asNonEmptyString(row.revoked_at) && inRoleWindow(row, now));
     if (!active) {
       throw new Error(`${rpcName} backend readback missing active rbac assignment`);
     }
