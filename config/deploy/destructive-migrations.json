@@ -96,11 +96,11 @@
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
   },
   {
-    "file": "20261230102616_acc02_scoped_rbac_v1.sql",
-    "sha256": "242b6a13a9da87089db310086e021deb8fd3965b445fd1bff630d6535d365362",
+    "file": "20261230102546_acc02_scoped_rbac_v1.sql",
+    "sha256": "c76f11a9d2ef71bde5b70a8506e2f29f1336e8b11e7308f5af33c4833051e777",
     "issue": 3005,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T14:30:30Z",
-    "reason": "Adds hierarchy-scoped RBAC assignment validation, projection and RLS policy replacements for ACC-01 part 2 and ACC-02. The migration is append-only for assignments and tenant data, deletes no tables, columns or rows, and its new scope foreign key and policy changes are approved as a controlled destructive schema change."
+    "reason": "Add a scope foreign key and optional access windows, isolate tenant-wide RBAC from node grants, preserve branch write checks and extend the executor receipt only for approved policy dependencies. No table, column or tenant row is removed."
   }
 ]

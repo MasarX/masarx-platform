@@ -14,6 +14,8 @@ CREATE TEMP TABLE definer_execute_allowlist (
 
 -- A role reachable through PUBLIC or role membership is an EXECUTE grant here.
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('public.rbac_assignment_visible_v1(uuid,uuid)', '{authenticated}', 'Assignment RLS binds active membership and hierarchy access to the caller', 'postgres'),
+  ('public.rbac_branch_visible_v1(uuid)', '{authenticated}', 'Branch RLS returns only the caller scope for an active branch node', 'postgres'),
   ('public.user_has_scoped_permission_v1(text,uuid,uuid)', '{authenticated}', 'Scoped RBAC predicate requires active tenant membership and hierarchy reachability before resolving role permissions', 'postgres'),
   ('public.user_has_scoped_role_v1(text,uuid,uuid)', '{authenticated}', 'Scoped RBAC role-key predicate resolves only the caller role through the hierarchy projection', 'postgres'),
   ('public.user_has_permission_v1(text,uuid,uuid)', '{authenticated}', 'Scoped overload delegates the canonical permission check to the hierarchy-aware predicate', 'postgres'),
@@ -1132,7 +1134,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.user_capability_eval_v1(text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.user_capability_eval_v2(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.user_has_capability_v1(text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.user_has_permission_v1(text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.user_has_permission_v1(text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.user_has_resource_capability_v1(text,text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.validate_scope_ladder_edge()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.validate_settings_scope()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),

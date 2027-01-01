@@ -1,7 +1,8 @@
 -- ACC-01 part 2 / ACC-02: hierarchical scope and canonical scoped RBAC.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(20);
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
+SELECT plan(36);
 
 SELECT ok(to_regclass('public.rbac_scoped_assignments_v1') IS NOT NULL,
           'canonical scoped RBAC projection exists');
@@ -11,10 +12,18 @@ SELECT ok(to_regprocedure('public.user_has_scoped_role_v1(text,uuid,uuid)') IS N
           'scoped role-key predicate exists');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.branch_memberships'::regclass),
           'branch memberships retain RLS');
-SELECT ok(has_column('public', 'rbac_user_role_assignments', 'scope_node_id'),
+SELECT has_column('public', 'rbac_user_role_assignments', 'scope_node_id',
           'RBAC assignments carry a hierarchy scope');
 SELECT ok(NOT has_table_privilege('anon', 'public.rbac_user_role_assignments', 'SELECT'),
           'anonymous users cannot read RBAC assignments');
+
+SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.is_in_scope_v1(uuid)'::regprocedure)
+          AND NOT has_function_privilege('authenticated', 'public.organization_membership_is_active_v1(uuid,uuid)', 'EXECUTE')
+          AND NOT has_function_privilege('ui_rpc_executor', 'public.is_in_scope_v1(uuid,uuid)', 'EXECUTE'),
+          'hierarchy wrapper stays invoker and private probes stay private');
+SELECT ok(NOT has_function_privilege('anon', 'public.user_has_permission_v1(text,uuid)', 'EXECUTE')
+          AND NOT has_table_privilege('authenticated', 'public.rbac_effective_assignments_v1', 'SELECT'),
+          'the tenant permission helper and internal projection have no anonymous or direct read path');
 
 DO $fixture$
 DECLARE
@@ -30,6 +39,7 @@ DECLARE
   v_other_org UUID := '8a7b1c0d-4400-4440-8440-000000000010';
   v_other_node UUID := '8a7b1c0d-4400-4440-8440-000000000011';
   v_org_role UUID := '8a7b1c0d-4400-4440-8440-000000000012';
+  v_sibling UUID := '8a7b1c0d-4400-4440-8440-000000000013';
   v_branch UUID := '8a7b1c0d-4400-4440-8440-000000000009';
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
@@ -54,12 +64,14 @@ BEGIN
     (v_org_node, v_org, 'org', 'acc02-org', 'ACC02 Org', 'منظمة ACC02', 'organizations', v_org),
     (v_region_node, v_org, 'region', 'acc02-region', 'ACC02 Region', 'منطقة ACC02', NULL, NULL),
     (v_branch_node, v_org, 'branch', 'acc02-branch', 'ACC02 Branch', 'فرع ACC02', 'branches', v_branch),
+    (v_sibling, v_org, 'branch', 'acc02-sibling', 'Other branch', 'فرع آخر', NULL, NULL),
     (v_user_node, v_org, 'user', v_user::text, 'ACC02 User', 'مستخدم ACC02', 'users', v_user)
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)
-  VALUES (v_org_node, v_region_node), (v_region_node, v_branch_node), (v_branch_node, v_user_node)
+  VALUES (v_org_node, v_region_node), (v_region_node, v_branch_node), (v_branch_node, v_user_node),
+         (v_org_node, v_sibling), (v_sibling, v_user_node)
   ON CONFLICT DO NOTHING;
-  PERFORM public.hierarchy_rebuild_closure_v1();
+
 
   INSERT INTO public.rbac_roles (id, organization_id, key, name)
   VALUES (v_role, v_org, 'acc02_scoped_operator', 'ACC02 Scoped Operator')
@@ -74,7 +86,12 @@ BEGIN
    LIMIT 1;
   IF v_permission IS NULL THEN RAISE EXCEPTION 'shipments.read seed is required'; END IF;
   INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
-  VALUES (v_org, v_role, v_permission), (v_org, v_org_role, v_permission)
+  VALUES (v_org, v_role, v_permission)
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT v_org, v_org_role, lv.id FROM public.lookup_values lv
+    JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
+   WHERE ld.category = 'rbac_permission' AND lv.value = 'shipments.write'
   ON CONFLICT DO NOTHING;
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, scope_node_id)
   VALUES (v_org, v_user, v_role, v_region_node) ON CONFLICT DO NOTHING;
@@ -82,7 +99,7 @@ BEGIN
   VALUES (v_org, v_user, v_org_role, NULL) ON CONFLICT DO NOTHING;
 
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key)
-  VALUES (v_branch, v_user, 'acc02_scoped_operator') ON CONFLICT DO NOTHING;
+  VALUES (v_branch, v_user, 'acc02_branch_member') ON CONFLICT DO NOTHING;
 END;
 $fixture$;
 
@@ -90,6 +107,7 @@ SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000007'::uuid,
                                '8a7b1c0d-4400-4440-8440-000000000002'::uuid) IS FALSE,
           'subject substitution is denied without a caller identity');
 SELECT set_config('request.jwt.claim.sub', '8a7b1c0d-4400-4440-8440-000000000002', true);
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"8a7b1c0d-4400-4440-8440-000000000002"}', true);
 SET LOCAL ROLE authenticated;
 SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000006'::uuid),
           'active member reaches an ancestor region scope');
@@ -97,7 +115,7 @@ SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000007'::uuid),
           'active member reaches the branch scope');
 SELECT ok(public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007'::uuid),
           'ancestor-scoped RBAC grants permission to a descendant branch');
-SELECT ok(public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000007'::uuid),
+SELECT ok(public.user_has_scoped_role_v1('acc02_branch_member', '8a7b1c0d-4400-4440-8440-000000000007'::uuid),
           'canonical role-key projection includes branch_memberships.role_key');
 SELECT ok(public.user_has_scoped_role_v1('acc02_org_operator', '8a7b1c0d-4400-4440-8440-000000000005'::uuid),
           'same-tenant organization-wide assignment applies at the organization scope');
@@ -107,16 +125,82 @@ SELECT ok(NOT public.user_has_scoped_role_v1('acc02_org_operator', '8a7b1c0d-440
           'an organization-wide role cannot cross the requested tenant boundary');
 SELECT ok(NOT public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000005'::uuid),
           'scope checks fail closed for an org node without an org-scoped assignment');
+SELECT ok(public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001',
+                                       '8a7b1c0d-4400-4440-8440-000000000007'),
+          'the explicit overload accepts the descendant');
+SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001')
+          AND NOT public.user_has_permission_v1('shipments.read'),
+          'a node role cannot grant a tenant permission with explicit or inferred organization');
+SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000013'),
+          'the caller independently reaches the sibling branch');
+SELECT ok(NOT public.user_has_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000001',
+                                            '8a7b1c0d-4400-4440-8440-000000000013')
+          AND NOT public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000013'),
+          'a reachable sibling cannot inherit the region role or permission');
+SELECT ok(public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000001')
+          AND public.user_has_scoped_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000013'),
+          'the separate tenant role authorizes tenant and descendant access');
+SELECT ok(NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000010')
+          AND NOT public.user_has_permission_v1('shipments.write', '8a7b1c0d-4400-4440-8440-000000000010',
+                                                '8a7b1c0d-4400-4440-8440-000000000007'),
+          'a mismatched tenant is denied on both predicates');
+SELECT is((SELECT count(*) FROM public.rbac_user_role_assignments
+            WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
+              AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012')),
+          2::bigint, 'assignment RLS allows the current member without granting the private probe');
+SELECT is((SELECT count(*) FROM public.branch_memberships WHERE branch_id = '8a7b1c0d-4400-4440-8440-000000000009'),
+          1::bigint, 'a reachable branch is readable under RLS');
+SELECT throws_ok(
+  $$INSERT INTO public.branch_memberships (branch_id, user_id, role_key)
+    VALUES ('8a7b1c0d-4400-4440-8440-000000000009', '8a7b1c0d-4400-4440-8440-000000000002', 'acc02_other')$$,
+  '42501', NULL, 'branch visibility alone cannot authorize a write');
+RESET ROLE;
+
+UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 microsecond'
+ WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
+   AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012');
+SET LOCAL ROLE authenticated;
+SELECT ok(NOT public.user_has_permission_v1('shipments.write')
+          AND NOT public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007')
+          AND NOT public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000007'),
+          'future assignments cannot grant tenant or scoped access');
+RESET ROLE;
+UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_to = now() + interval '1 microsecond'
+ WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
+   AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012');
+SET LOCAL ROLE authenticated;
+SELECT ok(public.user_has_permission_v1('shipments.write')
+          AND public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007'),
+          'the start is inclusive and the instant before expiry remains authorized');
+RESET ROLE;
+UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now()
+ WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'
+   AND role_id IN ('8a7b1c0d-4400-4440-8440-000000000004', '8a7b1c0d-4400-4440-8440-000000000012');
+SET LOCAL ROLE authenticated;
+SELECT ok(NOT public.user_has_permission_v1('shipments.write')
+          AND NOT public.user_has_scoped_permission_v1('shipments.read', '8a7b1c0d-4400-4440-8440-000000000007')
+          AND NOT public.user_has_scoped_role_v1('acc02_scoped_operator', '8a7b1c0d-4400-4440-8440-000000000007'),
+          'expiry is exclusive before the revocation sweep');
+RESET ROLE;
+UPDATE public.organization_memberships SET is_active = FALSE
+ WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002';
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT count(*) FROM public.rbac_user_role_assignments
+            WHERE user_id = '8a7b1c0d-4400-4440-8440-000000000002'), 0::bigint,
+          'inactive membership removes assignment visibility immediately');
+SELECT ok(NOT public.user_has_scoped_role_v1('acc02_branch_member', '8a7b1c0d-4400-4440-8440-000000000007'),
+          'inactive membership blocks even an unexpired branch role');
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '8a7b1c0d-4400-4440-8440-000000000003', true);
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"8a7b1c0d-4400-4440-8440-000000000003"}', true);
 SET LOCAL ROLE authenticated;
 SELECT ok(NOT public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000007'::uuid),
-          'a different tenant user cannot enter the branch scope');
+          'a user in the same organization without a hierarchy path cannot enter the branch scope');
 RESET ROLE;
 
 SELECT is((SELECT count(*) FROM public.rbac_scoped_assignments_v1
             WHERE organization_id = '8a7b1c0d-4400-4440-8440-000000000001'::uuid
-              AND role_key = 'acc02_scoped_operator'), 2::bigint,
+              AND role_key IN ('acc02_scoped_operator', 'acc02_branch_member')), 2::bigint,
           'canonical projection returns RBAC and branch role-key rows');
 SELECT throws_ok(
   $$INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, scope_node_id)
