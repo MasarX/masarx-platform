@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(27);
+SELECT plan(44);
 
 -- Insert a sibling between the single-job lookup and the final job write.
 -- This also exercises the batch recheck just before workflow progression.
@@ -48,6 +48,19 @@ DECLARE
   steps_before jsonb;
   artifact_before jsonb;
   signature text;
+  client_a uuid := gen_random_uuid();
+  client_b uuid := gen_random_uuid();
+  client_c uuid := gen_random_uuid();
+  actor uuid := gen_random_uuid();
+  foreign_shipment uuid := gen_random_uuid();
+  shared_shipment uuid := gen_random_uuid();
+  own_shipment uuid := gen_random_uuid();
+  foreign_job uuid := gen_random_uuid();
+  shared_job uuid := gen_random_uuid();
+  own_job uuid := gen_random_uuid();
+  bad_box_job uuid := gen_random_uuid();
+  own_box uuid;
+  denied text;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (org_a, 'Renderer A', 'renderer-' || org_a), (org_b, 'Renderer B', 'renderer-' || org_b);
@@ -158,7 +171,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', '{"role":"authenticated"}', true);
   RETURN NEXT throws_ok(format('SELECT public.complete_label_job(%L, %L, NULL, NULL)', healthy, 'failed'),
-    'P0001', format('Access denied for label job %s', healthy), 'An unscoped request cannot inherit the definer tenant');
+    '42501', format('Access denied for label job %s', healthy), 'An unscoped request cannot inherit the definer tenant');
   PERFORM set_config('request.jwt.claims', '{"role":"edge_label_renderer_role"}', true);
   SET LOCAL ROLE edge_label_renderer_role;
   PERFORM api.complete_label_jobs(jsonb_build_object('leased_results_v1', batch - 1));
@@ -178,6 +191,88 @@ BEGIN
   PERFORM set_config('app.workflow_run_id', org_a::text, true);
   PERFORM set_config('app.workflow_run_step_id', org_a::text, true);
   PERFORM set_config('platform.workflow_run_step_id', org_a::text, true);
+  -- The FK uses (shipment_id, client_id) and is skipped for a NULL client.
+  INSERT INTO public.clients (id, organization_id, name, slug, status)
+  SELECT c, CASE WHEN c = client_c THEN org_b ELSE org_a END, 'Renderer client', 'renderer-' || c, 'active'
+  FROM unnest(ARRAY[client_a, client_b, client_c]) c;
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+  VALUES (actor, org_a, actor || '@example.invalid', 'Renderer client admin', 'client_admin', 'active', 'client', client_b);
+  INSERT INTO public.shipments (id, organization_id, client_id, service_type, tracking_number, status, box_count)
+  VALUES (foreign_shipment, org_b, client_c, 'delivery', 'FOREIGN-' || left(client_c::text, 8), 'pending', 1),
+         (shared_shipment, org_a, client_a, 'delivery', 'FIRST-' || left(client_a::text, 8), 'pending', 1),
+         (shared_shipment, org_a, client_b, 'delivery', 'SECOND-' || left(client_b::text, 8), 'pending', 1),
+         (own_shipment, org_a, client_a, 'delivery', 'OWN-' || left(client_a::text, 8), 'pending', 1);
+  INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, label_type, template_id,
+    template_version, template_snapshot, status, attempts, idempotency_key, requested_source, workflow_run_step_id)
+  SELECT job, org_a, customer, shipment, 'shipping', org_a, 1, '{}', 'in_progress', 1, job::text, 'renderer_fixture', org_a
+  FROM (VALUES (foreign_job, NULL::uuid, foreign_shipment), (shared_job, client_a, shared_shipment),
+               (own_job, client_a, own_shipment)) f(job, customer, shipment);
+
+  RETURN NEXT throws_ok(format('SELECT public.compose_label_payload(%L)', foreign_job),
+    '42501', 'Label shipment identity mismatch', 'A null client cannot materialize another tenant''s boxes');
+  RETURN NEXT throws_ok(format('SELECT * FROM public.compose_label_payloads(%L)', ARRAY[shared_job]),
+    '21000', NULL, 'Composition rejects the same shipment UUID owned by two clients of one tenant');
+  RETURN NEXT throws_ok(format('SELECT * FROM public.ensure_shipment_boxes(%L)', shared_shipment),
+    '21000', NULL, 'Box readiness independently rejects an ambiguous shipment');
+  FOREACH signature IN ARRAY ARRAY['complete_label_job', 'complete_label_job_shipment_v1',
+                                    'complete_label_job_shipment_base_v1'] LOOP
+    RETURN NEXT throws_ok(format('SELECT public.%I(%L, %L, %L, 12)', signature, foreign_job, 'succeeded', 'synthetic/foreign.pdf'),
+      '42501', 'Label shipment identity mismatch', signature || ' refuses the foreign shipment before readiness');
+    RETURN NEXT throws_ok(format('SELECT public.%I(%L, %L, %L, 12)', signature, shared_job, 'succeeded', 'synthetic/shared.pdf'),
+      '21000', NULL, signature || ' rejects an ambiguous shipment before completion');
+  END LOOP;
+  RETURN NEXT throws_ok(format('SELECT public.complete_label_jobs(%L::jsonb)', jsonb_build_array(
+    jsonb_build_object('job_id', own_job, 'status', 'failed'),
+    jsonb_build_object('job_id', shared_job, 'status', 'failed'))), '21000', NULL,
+    'An ambiguous shipment rolls back a mixed batch even for retries');
+
+  SELECT to_jsonb(j) INTO STRICT jobs_before FROM public.label_jobs j WHERE id = own_job;
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', actor)::text, true);
+  PERFORM set_config('request.jwt.claim.sub', actor::text, true);
+  SET LOCAL ROLE authenticated;
+  IF public.current_user_org_id() IS DISTINCT FROM org_a OR public.current_user_client_id() IS DISTINCT FROM client_b THEN
+    RAISE EXCEPTION 'Expected an authenticated sibling client in the same tenant';
+  END IF;
+  BEGIN
+    PERFORM public.complete_label_job(own_job, 'failed', NULL, NULL, NULL, 'forbidden_retry');
+  EXCEPTION WHEN insufficient_privilege THEN
+    denied := SQLERRM;
+  END;
+  RESET ROLE;
+  RETURN NEXT is(denied, format('Access denied for label job %s', own_job),
+    'A sibling client with the same organization cannot complete a job');
+  RETURN NEXT throws_ok(format('SELECT public.compose_label_payload(%L)', own_job),
+    '42501', 'Label job outside caller scope', 'The sibling cannot compose the payload either');
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claims', '{}', true);
+  RETURN NEXT is((SELECT to_jsonb(j) FROM public.label_jobs j WHERE id = own_job), jobs_before,
+    'An unauthorized completion leaves the entire job untouched');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM public.shipment_boxes WHERE shipment_id IN (foreign_shipment, shared_shipment, own_shipment))
+    AND NOT EXISTS (SELECT FROM public.labels WHERE shipment_id IN (foreign_shipment, shared_shipment, own_shipment))
+    AND NOT EXISTS (SELECT FROM public.label_jobs WHERE id IN (foreign_job, shared_job) AND status <> 'in_progress'),
+    'Rejected calls create no boxes or labels and persist no job change');
+
+  SET LOCAL ROLE edge_label_renderer_role;
+  payload := public.compose_label_payload(own_job);
+  PERFORM public.complete_label_job(own_job, 'succeeded', 'synthetic/own.pdf', 12);
+  RESET ROLE;
+  own_box := (payload #>> '{payload,shipment_box_id}')::uuid;
+  RETURN NEXT ok(payload #>> '{payload,client_id}' = client_a::text AND EXISTS (
+    SELECT FROM public.shipment_boxes b JOIN public.labels l ON l.shipment_id = b.shipment_id AND l.barcode = b.barcode
+    WHERE b.id = own_box AND b.client_id = client_a AND b.organization_id = org_a AND l.client_id = client_a
+      AND l.organization_id = org_a AND l.file_url = 'synthetic/own.pdf'),
+    'Authorized direct completion preserves the unique client, shipment and canonical box');
+
+  INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, shipment_box_id, label_type, template_id,
+    template_version, template_snapshot, status, idempotency_key, requested_source, workflow_run_step_id)
+  VALUES (bad_box_job, org_a, client_a, own_shipment, own_box, 'shipping', org_a,
+    1, '{}', 'in_progress', bad_box_job::text, 'renderer_fixture', org_a);
+  UPDATE public.label_jobs SET target_box_id = gen_random_uuid() WHERE id = bad_box_job;
+  RETURN NEXT throws_ok(format('SELECT public.compose_label_payload(%L)', bad_box_job),
+    '42501', 'Label shipment box mismatch', 'A conflicting target box never selects a fallback payload');
+  RETURN NEXT throws_ok(format('SELECT public.complete_label_job(%L, %L, %L, 12)', bad_box_job, 'succeeded', 'synthetic/wrong.pdf'),
+    '42501', 'Label shipment box mismatch', 'Completion cannot repair a conflicting box by guessing');
+
   INSERT INTO public.label_jobs (
     id, organization_id, template_id, template_version, template_snapshot, label_type,
     target_type, target_id, idempotency_key, requested_source, status, workflow_run_step_id
@@ -222,9 +317,11 @@ SELECT ok(bool_and(has_function_privilege('edge_label_renderer_role', p.oid, 'EX
   'Both batch RPCs retain the renderer and service grants only among application roles')
 FROM pg_proc p WHERE p.oid IN ('public.compose_label_payloads(uuid[])'::regprocedure,
   'public.complete_label_jobs(jsonb)'::regprocedure);
-SELECT ok(bool_and(NOT has_function_privilege(caller,
-  'public.complete_label_job_shipment_base_v1(uuid,text,text,integer,jsonb,text)', 'EXECUTE')),
-  'The shipment implementation remains private')
-FROM unnest(ARRAY['anon','authenticated','service_role','edge_label_renderer_role','label_renderer_role']) caller;
+SELECT ok(bool_and(NOT has_function_privilege(caller, fn, 'EXECUTE')),
+  'The underlying implementations are private, including the preserved legacy bodies')
+FROM unnest(ARRAY['anon','authenticated','service_role','edge_label_renderer_role','label_renderer_role']) caller
+CROSS JOIN unnest(ARRAY['public.complete_label_job_shipment_base_v1(uuid,text,text,integer,jsonb,text)',
+  'public.compose_label_payload_body_v1(uuid)', 'public.normalize_label_shipment_result_v1(uuid,text,text,integer,jsonb,text)',
+  'public.apply_label_shipment_result_v1(uuid,text,text,integer,jsonb,text)']) fn;
 SELECT * FROM finish();
 ROLLBACK;

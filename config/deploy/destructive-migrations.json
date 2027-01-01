@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20270101041512_label_renderer_tenant_identity_v1.sql",
+    "sha256": "020d30d1cae4d450fb4faccc7a9168eef49767867efe850cae78c5005f784b96",
+    "issue": 3001,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T04:10:06Z",
+    "reason": "Rename the label composer and two shipment completion functions to private implementations and restore their RPC signatures behind tenant and caller checks in the same transaction. No tables, columns or stored data are removed."
   }
 ]

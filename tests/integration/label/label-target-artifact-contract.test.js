@@ -176,6 +176,93 @@ describe('target-neutral label artifact contract', () => {
     };
   }
 
+  test('moving a step to another tenant during the run lock wait aborts before any nudge', async () => {
+    const owner = randomUUID();
+    const foreign = randomUUID();
+    const job = randomUUID();
+    const nextRun = randomUUID();
+    const worker = await pool.connect();
+    let run;
+    let completion;
+    try {
+      await worker.query('BEGIN');
+      await worker.query(
+        `INSERT INTO public.organizations (id, name, slug)
+         SELECT id, 'Renderer lock test', 'renderer-' || id FROM unnest($1::uuid[]) id`, [[owner, foreign]],
+      );
+      await worker.query(
+        `INSERT INTO public.label_template_specs
+           (id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs)
+         VALUES ($1, $1, 'renderer_lock', 1, 'tenant', $1, '{}', '[]')`, [owner],
+      );
+      ({ rows: [run] } = await worker.query(
+        'SELECT * FROM public.ensure_label_job_workflow_context($1)', [{ organization_id: owner }],
+      ));
+      expect(run.created_wrapper).toBe(true);
+      await worker.query(
+        `INSERT INTO public.workflow_runs
+           (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+         SELECT $1, workflow_template_id, workflow_template_version, entry_point, 'pending',
+                jsonb_build_object('organization_id', $2::uuid)
+         FROM public.workflow_runs WHERE id = $3`, [nextRun, foreign, run.workflow_run_id],
+      );
+      await worker.query(
+        `INSERT INTO public.label_jobs (id, organization_id, template_id, template_version, template_snapshot,
+           label_type, target_type, target_id, idempotency_key, requested_source, status, workflow_run_step_id)
+         VALUES ($1, $2, $2, 1, '{}', public.default_label_type_for_target_type('route_run'),
+           'route_run', gen_random_uuid(), $1::uuid::text, 'renderer_lock', 'in_progress', $3)`,
+        [job, owner, run.workflow_run_step_id],
+      );
+      await worker.query('COMMIT');
+      await worker.query('BEGIN');
+      await worker.query('SELECT id FROM public.workflow_runs WHERE id = $1 FOR UPDATE', [run.workflow_run_id]);
+      const { rows: [{ pid }] } = await client.query('SELECT pg_backend_pid() AS pid');
+      const snapshot = async (db) => (await db.query(
+        `SELECT to_jsonb(j) AS job, to_jsonb(r) AS run, to_jsonb(s) AS step
+         FROM public.label_jobs j JOIN public.workflow_run_steps s ON s.id = j.workflow_run_step_id
+         JOIN public.workflow_runs r ON r.id = s.workflow_run_id WHERE j.id = $1`, [job],
+      )).rows;
+      await client.query('SAVEPOINT before_completion');
+      completion = Promise.allSettled([client.query('SELECT public.complete_label_jobs($1)', [
+        JSON.stringify([{ job_id: job, status: 'succeeded', file_url: 'synthetic/locked.pdf', renderer_metadata: { barcode: job } }]),
+      ])]);
+      const deadline = Date.now() + 5000;
+      let blocked = false;
+      while (!blocked && Date.now() < deadline) {
+        const { rows: [lock] } = await worker.query(
+          'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked', [pid],
+        );
+        blocked = lock.blocked;
+      }
+      expect(blocked).toBe(true);
+      await worker.query(
+        "UPDATE public.workflow_run_steps SET workflow_run_id = $1, step_status = 'pending' WHERE id = $2",
+        [nextRun, run.workflow_run_step_id],
+      );
+      const moved = await snapshot(worker);
+      expect(moved).toMatchObject([{ job: { status: 'in_progress' }, run: { id: nextRun }, step: { step_status: 'pending' } }]);
+      await worker.query('COMMIT');
+      expect(await completion).toMatchObject([{ status: 'rejected', reason: { code: '40001' } }]);
+      await client.query('ROLLBACK TO SAVEPOINT before_completion');
+      expect(await snapshot(client)).toEqual(moved);
+      expect((await client.query('SELECT FROM public.label_artifacts WHERE source_label_job_id = $1', [job])).rowCount).toBe(0);
+    } finally {
+      try {
+        await worker.query('ROLLBACK');
+        await completion;
+        await client.query('ROLLBACK');
+        await worker.query('DELETE FROM public.label_jobs WHERE id = $1 AND organization_id = $2', [job, owner]);
+        if (run?.created_wrapper) {
+          await worker.query('DELETE FROM public.workflow_run_steps WHERE id = $1', [run.workflow_run_step_id]);
+          await worker.query('DELETE FROM public.workflow_runs WHERE id = ANY($1)', [[run.workflow_run_id, nextRun]]);
+        }
+        await worker.query('DELETE FROM public.organizations WHERE id = ANY($1)', [[owner, foreign]]);
+      } finally {
+        worker.release();
+      }
+    }
+  });
+
   test('a locked terminal sibling committed after lease makes both renderer paths fail closed', async () => {
     const { organizationId, routeRunId } = await seedTargetNeutralLabelFixture();
     const { rows: [{ id }] } = await client.query(
