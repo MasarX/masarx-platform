@@ -62,7 +62,7 @@ DECLARE
   acme_run_step uuid := gen_random_uuid();
   old_run uuid := gen_random_uuid();
   old_run_step uuid := gen_random_uuid();
-  args jsonb := jsonb_build_object('organization_id', acme, 'reason', 'Case 17', 'minutes', 15);
+  args jsonb := jsonb_build_object('organization_id', acme, 'reason', 'Case 17', 'minutes', 15, 'ticket_reference', 'T-17');
   request_id uuid;
   checkpoint_sql text := format('UPDATE public.organization_lifecycle SET erase_after = gen_random_uuid(), erase_step = erase_step + 1 WHERE organization_id = %L', other);
   plan_version uuid;
@@ -275,10 +275,8 @@ BEGIN
     '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[]}', 'pgtap', 1, 'Enforce subscription suspension');
   SET LOCAL ROLE authenticated;
 
-  -- The two support entry points share the same approval and tenant fixtures.
   RETURN NEXT throws_ok(format('SELECT api.support_access_start_v1(%L)', args), '42501', 'support_access_request_not_approved', 'direct start cannot bypass approval');
-  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args), '22023', 'support_access_ticket_required', 'ticket required');
-  args := args || '{"ticket_reference":"T-17"}';
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args - 'ticket_reference'), '22023', 'support_access_ticket_required', 'ticket required');
   RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('ticket_reference', E'\t')),
     '22023', 'support_access_ticket_required', 'a tab is not a ticket');
   RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', args || jsonb_build_object('reason', E' \r\n\u00a0')),
@@ -303,8 +301,8 @@ BEGIN
   RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'visiting staff cannot impersonate tenant');
   RESET ROLE;
   UPDATE public.saas_subscriptions SET status = 'suspended' WHERE organization_id = acme;
-  INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason)
-  VALUES ('public.tenant_support_access_requests', request_id, acme, 'Preserve ticket');
+  INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason, released_at)
+  VALUES ('public.tenant_support_access_requests', request_id, acme, 'Preserve ticket', statement_timestamp() + interval '1 day');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(other_admin);
   RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'no alert in a different tenant');
@@ -315,17 +313,18 @@ BEGIN
   RETURN NEXT is(api.ui_tenant_support_alert_v1() ->> 'staff_name', 'Staff One', 'own tenant sees the operator');
   RETURN NEXT is(api.support_access_revoke_v1(acme) ->> 'sessions_ended', '1', 'revoked immediately');
   RETURN NEXT is(api.ui_tenant_support_alert_v1(), '{"active":false}'::jsonb, 'alert disappears');
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT is(public.current_user_org_id(), home, 'tenant access ends immediately while held');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_start_approved_v1(%L)', request_id), '42501', 'support_access_request_not_approved', 'cannot replay revoked approval');
   RESET ROLE;
   RETURN NEXT ok(EXISTS (SELECT FROM public.tenant_support_access_requests r
     JOIN public.tenant_support_sessions s ON s.support_access_request_id = r.id AND s.organization_id = r.organization_id
-    WHERE r.id = request_id AND r.organization_id = acme AND r.status = 'revoked' AND r.ticket_reference = 'T-17'
+    WHERE r.id = request_id AND r.organization_id = acme AND r.status = 'revoked' AND r.ticket_reference = 'T-17' AND r.reason = 'Case 17'
+      AND public.retention_is_held_v1('public.tenant_support_access_requests', r.id, acme, statement_timestamp())
       AND r.revoked_at IS NOT NULL AND s.id = (result->>'id')::uuid AND s.ended_at >= r.revoked_at AND s.ended_by = admin),
-    'tenant revocation preserves the held ticket and ends the linked visit during suspension');
+    'revocation preserves the held ticket and reason and ends the linked visit during billing suspension');
   UPDATE public.retention_legal_holds SET released_at = now() WHERE organization_id = acme AND record_id = request_id;
   SET LOCAL ROLE authenticated;
-  PERFORM pg_temp.act_as(staff);
-  RETURN NEXT is(public.current_user_org_id(), home, 'tenant access ends immediately');
-  RETURN NEXT throws_ok(format('SELECT api.support_access_start_approved_v1(%L)', request_id), '42501', 'support_access_request_not_approved', 'cannot replay revoked approval');
   args := args || '{"allow_changes":true,"resource_scopes":["support.read","support.write"]}'::jsonb;
   request_id := (api.support_access_request_v1(args) ->> 'request_id')::uuid;
   PERFORM pg_temp.act_as(staff2);
@@ -479,8 +478,9 @@ BEGIN
     WHERE l.organization_id = other AND r.id = request_id AND r.ticket_reference = 'T-99' AND r.reason = 'Private'
       AND d.decision_inputs = '{"ticket_reference":"T-99"}' AND d.decision_reason = 'Private' AND NOT l.support_scrubbed
       AND l.erase_step = 9999 AND l.erase_after = '00000000-0000-0000-0000-000000000000'), 'evidence, marker and cursor stay intact');
-  ALTER TABLE public.holds_fixture RENAME TO retention_legal_holds;
   ALTER FUNCTION public.preflight_fixture_v1(uuid) RENAME TO tenant_assert_erasure_unheld_v1;
+  RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_preflight_unavailable', 'missing hold storage alone blocks the checkpoint');
+  ALTER TABLE public.holds_fixture RENAME TO retention_legal_holds;
   INSERT INTO public.retention_legal_holds (relation_name, record_id, organization_id, reason, released_at)
   VALUES ('public.tenant_support_access_requests', request_id, other, 'Synthetic', statement_timestamp() + interval '1 day');
   RETURN NEXT throws_ok(checkpoint_sql, '55000', 'tenant_erasure_legal_hold', 'the support trigger independently checks the hold');
