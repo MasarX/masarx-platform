@@ -65,17 +65,13 @@ edge_image="$(node -e '
 
 created="$(docker network create --internal "dev-container-images-$MASARX_SLOT_ID")"
 network="$created"
-psql_args=(sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -XAtq -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "$1"' sh)
+psql_args=(sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U supabase_admin -d postgres -c "$1"' sh)
 db_query() {
   docker exec "$db" "${psql_args[@]}" "$1"
 }
 start_database() {
   local created
-  local mount=()
-  if [[ -n "$data" ]]; then
-    mount=(--mount "type=volume,source=$data,target=/var/lib/postgresql/data,volume-nocopy")
-  fi
-  created="$(docker create --network "$network" --network-alias db "${mount[@]}" \
+  created="$(docker create --network "$network" --network-alias db "$@" \
     -e POSTGRES_PASSWORD -e JWT_SECRET "$database_image" postgres -c config_file=/etc/postgresql/postgresql.conf)"
   db="$created"
   docker start "$db" >/dev/null
@@ -92,8 +88,14 @@ start_database() {
 migration_args=(--network "$network" -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGPASSWORD \
   -e MASARX_DEPLOY_TARGET -e MASARX_RELEASE_SHA -e EDGE_FUNCTIONS_SHA256)
 new_volume bundles
-if [[ -n "$rehearsal" ]]; then new_volume data; fi
-start_database
+if [[ -n "$rehearsal" ]]; then
+  source config/ops/images/dev-runtime/rehearse-recovery.sh
+  new_volume data
+  new_volume db_config
+  start_rehearsal_database initialize
+else
+  start_database
+fi
 export MASARX_PG_SYSTEM_IDENTIFIER="$identifier"
 if docker run "${common[@]}" "$image"; then
   printf '%s\n' 'An unenrolled database accepted release writes.' >&2
@@ -214,7 +216,6 @@ smoke_edge
 if [[ -n "$rehearsal" ]]; then
   docker rm -f -v "$edge" >/dev/null
   edge=
-  source config/ops/images/dev-runtime/rehearse-recovery.sh
   rehearse_recovery
   recovery_stage='restored Edge smoke'
   smoke_edge

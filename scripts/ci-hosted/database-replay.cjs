@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
 const http = require('node:http');
+const { ClassifiedFailure } = require('./diagnostics.cjs');
 
 const archiveName = 'postgres.tar.gz';
 const manifestName = 'manifest.json';
@@ -149,7 +150,10 @@ async function requireSafeReplayInventory(admin) {
         ELSE TRUE END
       ))`));
   const unsafe = ['auth.users', 'storage.objects', 'vault.secrets'].filter(table => inventory?.[table] !== false);
-  if (unsafe.length) throw new Error(`Replay artifact has unsafe inventory: ${unsafe.join(', ')}`);
+  if (unsafe.length) {
+    const tables = unsafe.join(', ');
+    throw new ClassifiedFailure(`Replay artifact has unsafe inventory: ${tables}`, `unsafe ${tables}`);
+  }
 }
 
 async function verifyReplayInventoryGuard(admin) {
@@ -176,10 +180,12 @@ async function verifyReplayInventoryGuard(admin) {
 async function checkedReplayData(admin) {
   const dataDirectory = (await admin('SHOW data_directory')).trim();
   if (dataDirectory !== dataMount && !dataDirectory.startsWith(dataMount + '/')) {
-    throw new Error('PostgreSQL data directory is outside the disposable volume');
+    throw new ClassifiedFailure('PostgreSQL data directory is outside the disposable volume', 'outside disposable volume');
   }
   const relativeData = dataDirectory.slice(dataMount.length);
-  if (!/^(\/[a-zA-Z0-9_-]+)*$/.test(relativeData)) throw new Error('Unexpected PostgreSQL data directory');
+  if (!/^(\/[a-zA-Z0-9_-]+)*$/.test(relativeData)) {
+    throw new ClassifiedFailure('Unexpected PostgreSQL data directory', 'invalid relative directory');
+  }
   await requireSafeReplayInventory(admin);
   return relativeData;
 }

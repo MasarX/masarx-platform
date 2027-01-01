@@ -1,13 +1,30 @@
 #!/usr/bin/env bash
 # Sourced by smoke-migrate.sh only. Keep the stopped source pair private and read-only.
+# PG17 generates the Vault key in postgresql-custom, outside PGDATA. Let Docker
+# populate the image defaults once, then keep this run's configuration immutable.
+start_rehearsal_database() {
+  local config_mount="type=volume,source=$db_config,target=/etc/postgresql-custom"
+  owns_volume "$db_config"
+  if [[ "$1" != initialize ]]; then config_mount+=,volume-nocopy,readonly; fi
+  start_database --mount "type=volume,source=$data,target=/var/lib/postgresql/data,volume-nocopy" \
+    --mount "$config_mount"
+}
+
 replay_preflight() {
   node - "$db" "${psql_args[@]}" <<'JS'
 const { execFileSync } = require('node:child_process');
 const { checkedReplayData } = require('./scripts/ci-hosted/database-replay.cjs');
-const admin = sql => execFileSync('docker', ['exec', ...process.argv.slice(2), sql],
-  { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
-checkedReplayData(admin).then(relative => process.stdout.write(relative)).catch(() => {
-  console.error('Refused unsafe database directory or synthetic inventory');
+const { failureClass } = require('./scripts/ci-hosted/diagnostics.cjs');
+let stage;
+const admin = sql => {
+  stage = sql === 'SHOW data_directory' ? 'directory' : 'inventory';
+  return execFileSync('docker', ['exec', ...process.argv.slice(2), sql],
+    { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+};
+checkedReplayData(admin).then(relative => process.stdout.write(relative)).catch(error => {
+  const state = /^(?:ERROR|FATAL|PANIC):[ \t]+([A-Z0-9]{5})$/m.exec(error.stderr)?.[1];
+  const reason = state ? 'SQLSTATE ' + state : failureClass(error);
+  console.error(`Replay preflight refused at ${stage} (${reason})`);
   process.exitCode = 1;
 });
 JS
@@ -29,7 +46,7 @@ restore_pair() {
       cp -a /database/. /restore/
       cp -a /bundle/. /releases/
     ' recovery "$relative_data"
-  start_database
+  start_rehearsal_database restore
   [[ "$identifier" == "$MASARX_PG_SYSTEM_IDENTIFIER" ]]
   restored_directory="$(replay_preflight)"
   [[ "$restored_directory" == "$relative_data" ]]
