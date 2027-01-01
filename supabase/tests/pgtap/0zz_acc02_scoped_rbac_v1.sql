@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(49);
+SELECT plan(63);
 
 SELECT ok(to_regclass('public.rbac_scoped_assignments_v1') IS NOT NULL,
           'canonical scoped RBAC projection exists');
@@ -41,6 +41,9 @@ DECLARE
   v_org_role UUID := '8a7b1c0d-4400-4440-8440-000000000012';
   v_sibling UUID := '8a7b1c0d-4400-4440-8440-000000000013';
   v_branch UUID := '8a7b1c0d-4400-4440-8440-000000000009';
+  v_hidden_branch UUID := '8a7b1c0d-4400-4440-8440-000000000014';
+  v_hidden_node UUID := '8a7b1c0d-4400-4440-8440-000000000015';
+  v_hidden_role UUID := '8a7b1c0d-4400-4440-8440-000000000016';
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'ACC02 Scoped Org', 'acc02-scoped-org') ON CONFLICT (id) DO NOTHING;
@@ -58,18 +61,20 @@ BEGIN
   VALUES (v_other_node, v_other_org, 'org', 'acc02-other-org', 'Other Org', 'منظمة أخرى', 'organizations', v_other_org)
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.branches (id, organization_id, name, code)
-  VALUES (v_branch, v_org, 'ACC02 Branch', 'acc02-branch') ON CONFLICT (id) DO NOTHING;
+  VALUES (v_branch, v_org, 'ACC02 Branch', 'acc02-branch'),
+         (v_hidden_branch, v_org, 'ACC02 Hidden Branch', 'acc02-hidden');
   INSERT INTO public.hierarchy_nodes (id, organization_id, node_type, node_key, label_en, label_ar, source_table, source_id)
   VALUES
     (v_org_node, v_org, 'org', 'acc02-org', 'ACC02 Org', 'منظمة ACC02', 'organizations', v_org),
     (v_region_node, v_org, 'region', 'acc02-region', 'ACC02 Region', 'منطقة ACC02', NULL, NULL),
     (v_branch_node, v_org, 'branch', 'acc02-branch', 'ACC02 Branch', 'فرع ACC02', 'branches', v_branch),
     (v_sibling, v_org, 'branch', 'acc02-sibling', 'Other branch', 'فرع آخر', NULL, NULL),
+    (v_hidden_node, v_org, 'branch', 'acc02-hidden', 'Hidden branch', 'فرع مخفي', 'branches', v_hidden_branch),
     (v_user_node, v_org, 'user', v_user::text, 'ACC02 User', 'مستخدم ACC02', 'users', v_user)
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id)
   VALUES (v_org_node, v_region_node), (v_region_node, v_branch_node), (v_branch_node, v_user_node),
-         (v_org_node, v_sibling), (v_sibling, v_user_node)
+         (v_org_node, v_sibling), (v_sibling, v_user_node), (v_org_node, v_hidden_node)
   ON CONFLICT DO NOTHING;
 
 
@@ -100,6 +105,14 @@ BEGIN
 
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key)
   VALUES (v_branch, v_user, 'acc02_branch_member') ON CONFLICT DO NOTHING;
+
+  -- Same caller and tenant, but no hierarchy path from this sibling to the user.
+  INSERT INTO public.rbac_roles (id, organization_id, key, name)
+  VALUES (v_hidden_role, v_org, 'acc02_hidden_operator', 'ACC02 Hidden Operator');
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, scope_node_id)
+  VALUES (v_org, v_user, v_hidden_role, v_hidden_node);
+  INSERT INTO public.branch_memberships (branch_id, user_id, role_key)
+  VALUES (v_hidden_branch, v_user, 'acc02_hidden_member');
 END;
 $fixture$;
 
@@ -107,8 +120,13 @@ SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000007'::uuid,
                                '8a7b1c0d-4400-4440-8440-000000000002'::uuid) IS FALSE,
           'subject substitution is denied without a caller identity');
 SELECT set_config('request.jwt.claim.sub', '8a7b1c0d-4400-4440-8440-000000000002', true);
+SELECT set_config('request.jwt.claim.role', 'authenticated', true);
 SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"8a7b1c0d-4400-4440-8440-000000000002"}', true);
 SET LOCAL ROLE authenticated;
+SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000005'::uuid),
+          'the caller reaches the organization root through the user node');
+SELECT ok(NOT public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000015'::uuid),
+          'a branch membership alone does not create a hierarchy path to the hidden sibling');
 SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000006'::uuid),
           'active member reaches an ancestor region scope');
 SELECT ok(public.is_in_scope_v1('8a7b1c0d-4400-4440-8440-000000000007'::uuid),
@@ -158,6 +176,59 @@ SELECT throws_ok(
     VALUES ('8a7b1c0d-4400-4440-8440-000000000009', '8a7b1c0d-4400-4440-8440-000000000002', 'acc02_other')$$,
   '42501', NULL, 'branch visibility alone cannot authorize a write');
 RESET ROLE;
+
+-- Only the test runner can switch roles. The grant rolls back with the fixture.
+GRANT ui_rpc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
+
+-- One statement keeps statement_timestamp() fixed for the membership update
+-- and both policy reads. The underlying role grants are still open-ended.
+CREATE FUNCTION pg_temp.acc02_membership_reads() RETURNS SETOF text LANGUAGE plpgsql AS $test$
+DECLARE
+  v_user CONSTANT uuid := '8a7b1c0d-4400-4440-8440-000000000002';
+  v_region CONSTANT uuid := '8a7b1c0d-4400-4440-8440-000000000006';
+  v_branch CONSTANT uuid := '8a7b1c0d-4400-4440-8440-000000000009';
+  v_at CONSTANT timestamptz := statement_timestamp();
+  v_window record;
+  v_reader text;
+  v_scopes uuid[];
+  v_branches uuid[];
+BEGIN
+  FOR v_window IN
+    SELECT * FROM (VALUES
+      ('before valid_from', v_at + interval '1 microsecond', NULL, FALSE),
+      ('at valid_from', v_at, v_at + interval '1 microsecond', TRUE),
+      ('at valid_to', v_at - interval '1 hour', v_at, FALSE)
+    ) AS windows(label, starts_at, ends_at, visible)
+  LOOP
+    UPDATE public.organization_memberships
+       SET valid_from = v_window.starts_at, valid_to = v_window.ends_at
+     WHERE user_id = v_user AND organization_id = '8a7b1c0d-4400-4440-8440-000000000001'
+       AND is_active;
+    IF NOT FOUND THEN RAISE EXCEPTION 'ACC02 requires an active membership'; END IF;
+
+    FOREACH v_reader IN ARRAY ARRAY['authenticated', 'ui_rpc_executor'] LOOP
+      IF v_reader = 'ui_rpc_executor' THEN
+        SET LOCAL ROLE ui_rpc_executor;
+      ELSE
+        SET LOCAL ROLE authenticated;
+      END IF;
+      SELECT ARRAY(SELECT scope_node_id FROM public.rbac_user_role_assignments
+                    WHERE user_id = v_user ORDER BY scope_node_id NULLS LAST) INTO v_scopes;
+      SELECT ARRAY(SELECT branch_id FROM public.branch_memberships
+                    WHERE user_id = v_user ORDER BY branch_id) INTO v_branches;
+      RESET ROLE;
+
+      RETURN NEXT is(v_scopes, CASE WHEN v_window.visible THEN ARRAY[v_region, NULL] ELSE '{}'::uuid[] END,
+                     format('%s %s sees only eligible region and NULL-scope assignments', v_reader, v_window.label));
+      RETURN NEXT is(v_branches, CASE WHEN v_window.visible THEN ARRAY[v_branch] ELSE '{}'::uuid[] END,
+                     format('%s %s sees only eligible branches and never the hidden sibling', v_reader, v_window.label));
+    END LOOP;
+  END LOOP;
+  UPDATE public.organization_memberships SET valid_from = now(), valid_to = NULL
+   WHERE user_id = v_user AND organization_id = '8a7b1c0d-4400-4440-8440-000000000001';
+END;
+$test$;
+SELECT * FROM pg_temp.acc02_membership_reads();
 
 -- now() is fixed for this transaction. Move both grant windows around that instant.
 UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 microsecond'
