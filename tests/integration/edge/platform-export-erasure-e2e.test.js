@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { promisify } = require('node:util');
 const { Client } = require('pg');
 const { createClient } = require('@supabase/supabase-js');
-const { DISPOSABLE_VOLUME_PATTERN } = require('../../../scripts/ci-hosted/db-ephemeral.cjs');
+const { assertDisposableCiDatabaseTarget, DISPOSABLE_VOLUME_PATTERN } = require('../../../scripts/ci-hosted/db-ephemeral.cjs');
 const { assertLoopbackOnly } = require('../../../scripts/ops/ci/cloud-pool-db-local');
 const { createAuthenticatedAal2FixtureToken } = require('../helpers/authenticated-aal2-fixture');
 const { getIntegrationFixtureProfile } = require('../helpers/integration-fixtures');
@@ -14,12 +14,9 @@ const run = promisify(execFile);
 
 // In the disposable CLI stack only, give the actual file adapter ENOTDIR
 // when it removes this version. Keep the original bytes and xattrs intact.
-function storageFile(job, version) {
-  const { WORKSPACE_NAME: project, TEST_FIXTURE_MUTATION_MODE: mode } = process.env;
+function storageFile(project, job, version) {
   const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-  if (process.env.DOCKER_HOST && !process.env.DOCKER_HOST.startsWith('unix://')) throw new Error('Local Docker required');
-  if (mode !== 'local' || !project?.startsWith('hosted-') || !DISPOSABLE_VOLUME_PATTERN.test('supabase_db_' + project)
-    || !uuid.test(job) || !uuid.test(version)) throw new Error('Expected an isolated hosted Storage version');
+  if (!uuid.test(job) || !uuid.test(version)) throw new Error('Expected an isolated hosted Storage version');
   return action => run('docker', ['exec', 'supabase_storage_' + project, 'node', '-e', `
     const fs = require('node:fs');
     const assert = require('node:assert/strict');
@@ -66,6 +63,10 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     throw new Error('An isolated database, Edge worker, signer and Storage are required');
   }
   assertLoopbackOnly({ DATABASE_URL, SUPABASE_URL }, 'mixed export fixture');
+  assertDisposableCiDatabaseTarget(DATABASE_URL, Number(new URL(DATABASE_URL).port));
+  const { WORKSPACE_NAME: project, TEST_FIXTURE_MUTATION_MODE: mode, DOCKER_HOST } = process.env;
+  if (mode !== 'local' || !project?.startsWith('hosted-') || !DISPOSABLE_VOLUME_PATTERN.test('supabase_db_' + project)
+    || (DOCKER_HOST && !DOCKER_HOST.startsWith('unix://'))) throw new Error('Disposable hosted Storage required');
   const db = new Client({ connectionString: DATABASE_URL });
   const staff = randomUUID();
   const token = createAuthenticatedAal2FixtureToken({ userId: staff });
@@ -84,11 +85,11 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
       method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(5000),
       headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, authorization: 'Bearer ' + SUPABASE_SERVICE_ROLE_KEY },
     });
-    await response.body?.cancel();
-    return response.ok;
+    const { message } = await response.json();
+    return { status: response.status, message };
   };
   const sweep = async (expected = 204) => {
-    await db.query("UPDATE public.cron_config SET enabled = true, last_run_at = NULL WHERE worker_name = 'platform_export_worker'");
+    await db.query("UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'platform_export_worker'");
     const response = await edge('platform-export-worker', API_CALLER_DB_JWT, {});
     await response.body?.cancel();
     expect(response.status).toBe(expected);
@@ -126,8 +127,13 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     // Serialize the disposable worker configuration with its dispatch fixture.
     await db.query("SELECT pg_advisory_lock(hashtext('platform_export_worker_fixture'))");
     await db.query('BEGIN');
-    ({ rows: [previous] } = await db.query("SELECT enabled,last_run_at FROM public.cron_config WHERE worker_name = 'platform_export_worker'"));
+    ({ rows: [previous] } = await db.query(`SELECT c.enabled,c.last_run_at,w.is_active
+      FROM public.cron_config c JOIN public.worker_registry w USING (worker_name)
+      WHERE worker_name = 'platform_export_worker' FOR UPDATE`));
     expect(previous.enabled).toBe(false);
+    await db.query("UPDATE public.worker_registry SET is_active = true WHERE worker_name = 'platform_export_worker'");
+    await db.query("UPDATE public.cron_config SET enabled = true WHERE worker_name = 'platform_export_worker'");
+    expect((await db.query('SELECT public.platform_export_worker_enabled_v1() AS enabled')).rows).toEqual([{ enabled: true }]);
     const { rows: [home] } = await db.query('SELECT id FROM public.organizations WHERE slug=$1',
       [getIntegrationFixtureProfile().organizations.alpha.slug]);
     await db.query("SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1'");
@@ -176,7 +182,9 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     await db.query(`INSERT INTO public.retention_legal_holds(id,relation_name,record_id,organization_id,reason)
       VALUES ($1,'public.organizations',$2,$2,'Synthetic hold after selection')`, [hold, peer]);
     // A previously selected DELETE must fail inside Storage's transaction.
-    expect(await removeOne(key)).toBe(false);
+    const refused = await removeOne(key);
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.message).toBe('platform_export_storage_denied');
     await sweep();
     expect(await present(key)).toBe(1);
     expect((await db.query('SELECT storage_deleted_at FROM public.platform_export_jobs WHERE id=$1', [job])).rows[0].storage_deleted_at).toBeNull();
@@ -188,7 +196,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     [job, bucket, key])).rows;
     const before = await evidence();
     expect(before).toEqual([{ id: expect.any(String), version: expect.any(String), storage_deleted_at: null, eligible: true }]);
-    const file = storageFile(job, before[0].version);
+    const file = storageFile(project, job, before[0].version);
     await file('block');
     try {
       await sweep(502);
@@ -273,15 +281,21 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
   } finally {
     try {
       await db.query('ROLLBACK');
-      if (previous) await db.query("UPDATE public.cron_config SET enabled=$1,last_run_at=$2 WHERE worker_name='platform_export_worker'",
-        [previous.enabled, previous.last_run_at]);
+      if (previous) {
+        await db.query(`WITH restored AS (
+          UPDATE public.cron_config SET enabled=$1,last_run_at=$2 WHERE worker_name='platform_export_worker' RETURNING worker_name
+        ) UPDATE public.worker_registry SET is_active=$3 WHERE worker_name IN (SELECT worker_name FROM restored)`,
+        [previous.enabled, previous.last_run_at, previous.is_active]);
+      }
       if (runningUpload) await runningUpload;
       await db.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);
       const { rows } = await db.query(`UPDATE public.platform_export_jobs SET status='cancelled'
         WHERE requested_by=$1 RETURNING id`, [staff]);
       for (const { id } of rows) {
         const key = keyFor(id);
-        if (await present(key) && (!await removeOne(key) || await present(key))) throw new Error('Storage fixture cleanup failed');
+        if (!await present(key)) continue;
+        expect(await removeOne(key)).toEqual({ status: 200, message: 'Successfully deleted' });
+        expect(await present(key)).toBe(0);
       }
       // Only the synthetic, failed request and the fixture's signing horizon
       // are outstanding. Tear down after joining the HTTP request and DELETE.

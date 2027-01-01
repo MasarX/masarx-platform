@@ -122,9 +122,14 @@ BEGIN
   RETURN NEXT ok(NOT platform_export_cleanup_allowed_v1(failed),'held rows are ineligible for the sweep');
   -- The two oldest objects cover held tenant B. The third covers only A.
   -- Filtering an already limited batch would leave the only slot empty.
+  PERFORM set_config('request.method','POST',true), set_config('storage.operation','',true);
+  UPDATE worker_registry SET is_active = false WHERE worker_name = 'platform_export_worker';
   UPDATE cron_config SET enabled = true, last_run_at = NULL, batch_size = 1 WHERE worker_name = 'platform_export_worker';
+  RETURN NEXT is(api.platform_export_dispatch_v1(),'{}'::jsonb,'cron alone cannot enable a disabled registry entry');
+  UPDATE worker_registry SET is_active = true WHERE worker_name = 'platform_export_worker';
   RETURN NEXT ok(public.platform_export_worker_enabled_v1(),'the transaction has all worker prerequisites');
   sweep := api.platform_export_dispatch_v1();
+  PERFORM set_config('request.method','DELETE',true), set_config('storage.operation','storage.object.delete',true);
   RETURN NEXT is(sweep->'cleanup',jsonb_build_array(eligible),
     'held objects cannot starve terminal cleanup during public drift even at batch size one');
   RETURN NEXT ok(sweep @> '{"bucket_blocked":true}' AND sweep->>'job' IS NULL AND (SELECT status = 'queued' FROM platform_export_jobs WHERE id = queued),
@@ -169,7 +174,7 @@ BEGIN
     'even a deletion receipt cannot override a real object');
 
   INSERT INTO organization_lifecycle(organization_id,status) VALUES (a,'closed'),(other,'closed');
-  PERFORM set_config('request.method','POST',true);
+  PERFORM set_config('request.method','POST',true), set_config('storage.operation','',true);
   RETURN NEXT is((SELECT status FROM platform_export_jobs WHERE id = late),'cancelled','closure stops a reserved job');
   RETURN NEXT ok(NOT platform_export_erasure_ready_v1(other),'public drift blocks finalization even without an object');
   UPDATE storage.buckets SET public = false WHERE id = 'platform-exports';
