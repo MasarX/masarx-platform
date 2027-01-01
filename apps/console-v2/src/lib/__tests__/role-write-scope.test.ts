@@ -108,6 +108,16 @@ describe('exact role writes through the live API adapter', () => {
     }
   });
 
+  it('binds assignment-only revoke replays and rejects missing assignment evidence', async () => {
+    const args = { organization_id: org, scope_node_id: node, assignment_id: assignment };
+    const result = { action: 'noop', idempotent_no_op: true };
+    backend('rbac_revoke_role_v1', node, { result });
+    await expect(api.rbac_revoke_role_v1(args)).resolves.toMatchObject(result);
+    expect(rpc).toHaveBeenCalledWith('rbac_revoke_role_v1', { p_args: args });
+    backend('rbac_revoke_role_v1', node, { result: { ...result, rbac_user_role_assignment_id: null } });
+    await expect(api.rbac_revoke_role_v1(args)).rejects.toThrow();
+  });
+
   it('does not send a scoped write to an old server or a stale selection', async () => {
     for (const data of [null, { organization_id: org, scope_node_id: sibling }]) {
       rpc.mockResolvedValueOnce({ data });
