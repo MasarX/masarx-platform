@@ -3,6 +3,11 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
+-- Reject an incomplete deployment before replacing any production workers.
+SELECT 'public.system_work_try_lock_v1(text,uuid)'::regprocedure,
+       'public.system_work_capacity_v1(text,uuid,integer,integer)'::regprocedure,
+       'public.system_work_charge_v1(text,uuid,integer)'::regprocedure;
+
 -- start_workflow_run defaults entry_point to webhook even for ordinary jobs.
 -- A claimed webhook identity must never fall through to the unrestricted lane.
 CREATE FUNCTION public.workflow_is_ordinary_v1(p_run public.workflow_runs)
@@ -85,6 +90,32 @@ REVOKE ALL ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID) TO service_role;
 
+-- Walk persisted parent links back to this inbox. UNION terminates cycles.
+-- Nested starts must be confirmed by the completed parent step, not a
+-- workflow id copied through user-supplied context.
+CREATE FUNCTION public.webhook_run_belongs_v1(p_run uuid, p_inbox public.webhook_inbox)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $$
+  WITH RECURSIVE lineage(id) AS (
+    SELECT r.id FROM public.workflow_runs r WHERE r.id = p_run
+      AND r.context->>'webhook_id' = p_inbox.id::text
+      AND r.context->>'organization_id' = p_inbox.organization_id::text
+    UNION
+    SELECT parent.id FROM lineage l JOIN public.workflow_runs child ON child.id = l.id
+    JOIN public.workflow_runs parent ON parent.id = public.mapping_studio_try_uuid_v1(child.metadata->>'started_by_run_id')
+    WHERE child.id <> p_inbox.workflow_run_id
+      AND parent.context->>'webhook_id' = p_inbox.id::text
+      AND parent.context->>'organization_id' = p_inbox.organization_id::text
+      AND ((parent.id = p_inbox.workflow_run_id AND parent.context->>'followup_workflow_run_id' = child.id::text)
+        OR EXISTS (SELECT FROM public.workflow_run_steps s WHERE s.workflow_run_id = parent.id
+          AND s.workflow_template_step_id::text = child.metadata->>'started_by_step_id'
+          AND s.handler_key = 'start_workflow' AND s.step_status = 'completed'
+          AND s.operation_result->>'child_workflow_run_id' = child.id::text))
+  )
+  SELECT EXISTS (SELECT FROM lineage WHERE id = p_inbox.workflow_run_id);
+$$;
+REVOKE ALL ON FUNCTION public.webhook_run_belongs_v1(uuid, public.webhook_inbox)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 -- Both scheduled workers share the raw queue's tenant clock, policy, leases
 -- and token account. A failed step that raises leaves its reservation to
 -- expire. A successful fenced progression clears it in the same transaction.
@@ -99,6 +130,8 @@ DECLARE
   account public.async_queue_fairness_state%ROWTYPE;
   claim jsonb;
   skipped uuid[] := '{}';
+  active_leases integer;
+  due_step uuid;
   reset_window boolean;
   claimed integer := 0;
 BEGIN
@@ -122,14 +155,7 @@ BEGIN
         AND (i.lease_expires_at IS NULL OR i.lease_expires_at <= now())
         AND (i.queue_lease_expires_at IS NULL OR i.queue_lease_expires_at <= now())
         AND (p_paused IS NULL OR (i.organization_id::text = ANY(p_paused)) IS NOT TRUE)
-        AND r.context->>'webhook_id' = i.id::text
-        AND r.context->>'organization_id' = i.organization_id::text
-        AND entry.context->>'organization_id' = i.organization_id::text
-        AND entry.context->>'webhook_id' = i.id::text
-        AND (r.id = entry.id OR (
-          r.metadata->>'started_by_run_id' = entry.id::text
-          AND entry.context->>'followup_workflow_run_id' = r.id::text
-        ))
+        AND public.webhook_run_belongs_v1(r.id, i)
         -- Match progress_workflow_run_base's sequence gate. A later step
         -- may already be due behind a deferred first step. Never charge polls.
         AND NOT EXISTS (SELECT FROM public.workflow_run_steps s WHERE s.workflow_run_id = r.id
@@ -142,26 +168,29 @@ BEGIN
     ), tenants AS MATERIALIZED (
       SELECT org, public.async_queue_policy_v1(org, 'webhook_inbox') AS policy
       FROM (SELECT DISTINCT org FROM ready) t
-    ), turns AS (
-      SELECT r.*, t.policy, s.last_claimed_at,
-             COALESCE(s.virtual_finish, 0) + (row_number() OVER (
-               PARTITION BY r.org ORDER BY r.created_at, r.inbox_id, r.child, r.run_created, r.id
-             ) - 1) / (t.policy->>'weight')::numeric AS turn
-      FROM ready r JOIN tenants t USING (org)
-      LEFT JOIN public.async_queue_fairness_state s
-        ON s.organization_id = r.org AND s.queue_name = 'webhook_inbox'
+    ), clocks AS (
+      -- A returning tenant gets at most one service quantum of catch-up.
+      SELECT t.*, s.last_claimed_at, COALESCE(s.virtual_finish, 0) AS finish,
+             COALESCE(max(s.virtual_finish) OVER (), 0) - min(1 / (t.policy->>'weight')::numeric) OVER () AS floor
+      FROM tenants t LEFT JOIN public.async_queue_fairness_state s
+        ON s.organization_id = t.org AND s.queue_name = 'webhook_inbox'
       WHERE t.policy IS NOT NULL
+    ), turns AS (
+      SELECT r.*, c.policy, c.last_claimed_at, c.floor,
+             greatest(c.finish, c.floor) + (row_number() OVER (
+               PARTITION BY r.org ORDER BY r.created_at, r.inbox_id, r.child, r.run_created, r.id
+             ) - 1) / (c.policy->>'weight')::numeric AS turn
+      FROM ready r JOIN clocks c USING (org)
     )
     SELECT * FROM turns ORDER BY turn, last_claimed_at NULLS FIRST, org
   LOOP
     CONTINUE WHEN candidate.org = ANY(skipped);
-    -- Avoid waiting for another worker's first uncommitted account insert.
+    IF public.system_work_try_lock_v1('events_received', candidate.org) IS NOT TRUE THEN
+      skipped := array_append(skipped, candidate.org);
+      CONTINUE;
+    END IF;
     IF NOT EXISTS (SELECT FROM public.async_queue_fairness_state
                    WHERE organization_id = candidate.org AND queue_name = 'webhook_inbox') THEN
-      IF NOT pg_try_advisory_xact_lock(hashtextextended('webhook_inbox:' || candidate.org, 0)) THEN
-        skipped := array_append(skipped, candidate.org);
-        CONTINUE;
-      END IF;
       INSERT INTO public.async_queue_fairness_state (organization_id, queue_name)
       VALUES (candidate.org, 'webhook_inbox') ON CONFLICT DO NOTHING;
     END IF;
@@ -173,11 +202,13 @@ BEGIN
       CONTINUE;
     END IF;
 
+    -- A new statement after the lock sees reservations committed by the prior holder.
+    SELECT public.async_queue_active_count_v1('webhook_inbox', candidate.org) INTO active_leases;
     reset_window := now() >= account.window_started_at
       + make_interval(secs => (candidate.policy->>'window_seconds')::integer);
     IF (NOT reset_window AND account.tokens_used >= (candidate.policy->>'tokens')::integer)
-       OR public.async_queue_active_count_v1('webhook_inbox', candidate.org)
-          >= (candidate.policy->>'max_concurrency')::integer THEN
+       OR active_leases >= (candidate.policy->>'max_concurrency')::integer
+       OR public.system_work_capacity_v1('events_received', candidate.org, active_leases, 1) IS DISTINCT FROM 1 THEN
       skipped := array_append(skipped, candidate.org);
       CONTINUE;
     END IF;
@@ -195,6 +226,18 @@ BEGIN
     FOR UPDATE OF r, i, entry SKIP LOCKED FOR SHARE OF src SKIP LOCKED;
     IF NOT FOUND THEN CONTINUE; END IF;
 
+    -- Lock exactly the canonical first step. SKIP LOCKED on the ordered
+    -- query itself could select a later step and then block on the first.
+    IF EXISTS (SELECT FROM public.workflow_run_steps s WHERE s.workflow_run_id = candidate.id
+               AND s.step_status = 'in_progress' AND s.operation_completed_at IS NULL) THEN CONTINUE; END IF;
+    SELECT s.id INTO due_step FROM public.workflow_run_steps s
+    WHERE s.workflow_run_id = candidate.id AND s.step_status = 'pending' ORDER BY s.sequence_order LIMIT 1;
+    IF FOUND THEN
+      PERFORM 1 FROM public.workflow_run_steps s WHERE s.id = due_step AND s.step_status = 'pending'
+        AND s.run_at <= now() FOR UPDATE SKIP LOCKED;
+      IF NOT FOUND THEN CONTINUE; END IF;
+    ELSIF p_engine THEN CONTINUE;
+    END IF;
     UPDATE public.webhook_inbox i
     SET queue_lease_token = gen_random_uuid(), queue_claimed_by = 'workflow:' || candidate.id,
         queue_lease_expires_at = clock_timestamp() + interval '30 seconds'
@@ -204,8 +247,9 @@ BEGIN
       'webhook_source_id', i.webhook_source_id, 'lease_token', i.queue_lease_token
     ) INTO STRICT claim;
 
+    PERFORM public.system_work_charge_v1('events_received', candidate.org, 1);
     UPDATE public.async_queue_fairness_state
-    SET virtual_finish = virtual_finish + 1 / (candidate.policy->>'weight')::numeric,
+    SET virtual_finish = greatest(virtual_finish, candidate.floor) + 1 / (candidate.policy->>'weight')::numeric,
         window_started_at = CASE WHEN reset_window THEN now() ELSE window_started_at END,
         tokens_used = CASE WHEN reset_window THEN 1 ELSE tokens_used + 1 END,
         last_claimed_at = now(), updated_at = now()
@@ -231,8 +275,6 @@ BEGIN
   SELECT i.id INTO inbox
   FROM public.webhook_inbox i
   JOIN public.webhook_sources src ON src.id = i.webhook_source_id AND src.organization_id = i.organization_id
-  JOIN public.workflow_runs entry ON entry.id = i.workflow_run_id
-  JOIN public.workflow_runs r ON r.id = p_run
   WHERE i.id = (p_claim->>'webhook_id')::uuid
     AND i.organization_id = (p_claim->>'organization_id')::uuid
     AND i.webhook_source_id = (p_claim->>'webhook_source_id')::uuid
@@ -241,14 +283,7 @@ BEGIN
     AND i.queue_lease_expires_at > clock_timestamp()
     AND (i.lease_expires_at IS NULL OR i.lease_expires_at <= now())
     AND p_run = (p_claim->>'workflow_run_id')::uuid
-    AND r.context->>'webhook_id' = i.id::text
-    AND r.context->>'organization_id' = i.organization_id::text
-    AND entry.context->>'webhook_id' = i.id::text
-    AND entry.context->>'organization_id' = i.organization_id::text
-    AND (r.id = entry.id OR (
-      r.metadata->>'started_by_run_id' = entry.id::text
-      AND entry.context->>'followup_workflow_run_id' = r.id::text
-    ))
+    AND public.webhook_run_belongs_v1(p_run, i)
   FOR UPDATE OF i;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'webhook workflow lease lost' USING ERRCODE = '55000';
@@ -267,173 +302,146 @@ $function$;
 REVOKE ALL ON FUNCTION public.webhook_workflow_lease_v1(jsonb, uuid, boolean)
   FROM PUBLIC, anon, authenticated, service_role;
 
--- Keep replay and HTTP response handling intact, replacing only the inline
--- fast path. No available budget means the durable child remains scheduled.
-CREATE OR REPLACE FUNCTION public.workflow_intake_webhook(p_token text, p_headers jsonb, p_raw_body text, p_payload jsonb DEFAULT NULL::jsonb)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+-- Outbound completion has already persisted the response. Its passive kick
+-- must leave the next webhook step to a worker with a fresh reservation.
+CREATE OR REPLACE FUNCTION public.progress_workflow_run(p_workflow_run_id uuid, p_operation_result jsonb DEFAULT '{}'::jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER
+SET search_path TO public, workflow_handlers, extensions, pg_temp AS $$
 DECLARE
-  v_result JSONB;
-  v_followup_run_id UUID := NULL;
-  v_source_id UUID := NULL;
-  v_policy_row RECORD;
-  v_policy_body JSONB := '{}'::jsonb;
-  v_launch_mode TEXT := 'in_background';
-  v_response_correlation_id TEXT := NULL;
-  v_webhook_id UUID := NULL;
-  v_organization_id UUID := NULL;
-  v_replayed_webhook_id UUID := NULL;
-  v_original_workflow_run_id UUID := NULL;
-  v_terminal_shipment_id UUID := NULL;
-  v_terminal_tracking_number TEXT := NULL;
-  v_response_body JSONB := NULL;
+  step_id uuid;
+  operation text;
+  poll_seconds integer;
+  started timestamptz := clock_timestamp();
+  passive boolean := COALESCE(p_operation_result, '{}') = '{}'::jsonb;
 BEGIN
-  v_result := public.workflow_intake_webhook_core_v1(
-    p_token,
-    p_headers,
-    p_raw_body,
-    p_payload
-  );
-
-  IF COALESCE(v_result->>'webhook_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
-    v_webhook_id := (v_result->>'webhook_id')::UUID;
+  IF passive AND public.workflow_run_paused_v1(p_workflow_run_id) THEN
+    RETURN jsonb_build_object('workflow_run_id', p_workflow_run_id, 'status', 'blocked', 'reason', 'organization_paused');
   END IF;
-
-  IF NULLIF(v_result->>'workflow_run_id', '') IS NULL
-     AND COALESCE(v_result->>'ack_outcome', '') = 'ack_replayed'
-     AND v_webhook_id IS NOT NULL THEN
-    v_replayed_webhook_id := v_webhook_id;
-
-    SELECT wi.workflow_run_id
-      INTO v_original_workflow_run_id
-      FROM public.webhook_inbox wi
-     WHERE wi.id = v_replayed_webhook_id;
-
-    IF v_original_workflow_run_id IS NOT NULL THEN
-      v_result := jsonb_set(
-        v_result,
-        '{workflow_run_id}',
-        to_jsonb(v_original_workflow_run_id::TEXT),
-        TRUE
-      );
+  SELECT s.id, s.operation_name INTO step_id, operation FROM public.workflow_run_steps s
+  WHERE s.workflow_run_id = p_workflow_run_id AND s.step_status = 'in_progress' AND s.operation_completed_at IS NULL
+  ORDER BY s.sequence_order LIMIT 1;
+  IF FOUND THEN
+    BEGIN
+      poll_seconds := (public.resolve_settings('workflow_defaults', 'global', NULL)->>'poll_seconds')::integer;
+    EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range THEN poll_seconds := 60;
+    END;
+    RETURN jsonb_strip_nulls(jsonb_build_object('workflow_run_id', p_workflow_run_id, 'status', 'waiting',
+      'reason', 'step_in_progress', 'in_progress_step_id', step_id, 'in_progress_operation', operation,
+      'next_run_at', started + make_interval(secs => least(greatest(COALESCE(poll_seconds, 60), 15), 300))));
+  END IF;
+  IF EXISTS (SELECT FROM public.workflow_run_steps s WHERE s.workflow_run_id = p_workflow_run_id AND s.step_status = 'pending') THEN
+    IF EXISTS (SELECT FROM public.workflow_runs WHERE id = p_workflow_run_id AND workflow_status = 'completed') THEN
+      UPDATE public.workflow_runs SET workflow_status = 'in_progress', completed_at = NULL, updated_at = started
+      WHERE id = p_workflow_run_id AND workflow_status = 'completed';
+    END IF;
+    IF passive AND EXISTS (
+      SELECT FROM public.workflow_runs r JOIN public.workflow_run_steps s ON s.workflow_run_id = r.id
+      WHERE r.id = p_workflow_run_id AND r.workflow_status IN ('pending','in_progress','waiting')
+        AND NULLIF(r.context->>'webhook_id','') IS NOT NULL
+        AND s.operation_completed_at IS NOT NULL AND s.operation_result ?| ARRAY['outbound_call_id','response_status_code']
+    ) THEN
+      RETURN jsonb_build_object('workflow_run_id', p_workflow_run_id, 'status', 'waiting', 'reason', 'webhook_queue');
     END IF;
   END IF;
+  RETURN public.progress_workflow_run_base(p_workflow_run_id, p_operation_result);
+END;
+$$;
 
-  BEGIN
-    v_followup_run_id := NULLIF(v_result->>'followup_workflow_run_id', '')::UUID;
-  EXCEPTION
-    WHEN others THEN
-      v_followup_run_id := NULL;
-  END;
-
-  IF v_followup_run_id IS NOT NULL THEN
-    SELECT id
-      INTO v_source_id
-      FROM public.get_webhook_source_by_token(p_token)
-      LIMIT 1;
+-- Only the owner can consume a lease. Claiming already excluded polls, future
+-- retries and terminal runs. Check pause and fencing again before dispatch.
+CREATE FUNCTION public.progress_webhook_claim_v1(claim jsonb, run_id uuid, inline_ack boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE result jsonb;
+BEGIN
+  PERFORM public.webhook_workflow_lease_v1(claim, run_id, false);
+  IF public.workflow_run_paused_v1(run_id) OR EXISTS (SELECT FROM public.workflow_run_steps s
+      WHERE s.workflow_run_id = run_id AND s.step_status = 'in_progress' AND s.operation_completed_at IS NULL)
+  THEN RAISE EXCEPTION 'webhook workflow no longer ready'; END IF;
+  result := public.progress_workflow_run_base(run_id, '{}');
+  IF inline_ack AND NOT EXISTS (SELECT FROM public.workflow_run_steps s
+    WHERE s.workflow_run_id = run_id AND (s.step_status = 'pending'
+      OR (s.step_status = 'in_progress' AND s.operation_completed_at IS NULL))) THEN
+    PERFORM public.webhook_workflow_lease_v1(claim, run_id, false);
+    PERFORM public.progress_workflow_run_base(run_id, '{}');
   END IF;
+  PERFORM public.webhook_workflow_lease_v1(claim, run_id, true);
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.progress_webhook_claim_v1(jsonb, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;
 
-  IF v_followup_run_id IS NOT NULL AND v_source_id IS NOT NULL THEN
+-- Preserve replay and HTTP readback. The claim lives outside the handler
+-- exception block so a lost fence cannot refund its debit or release its lock.
+CREATE OR REPLACE FUNCTION public.workflow_intake_webhook(p_token text, p_headers jsonb, p_raw_body text, p_payload jsonb DEFAULT NULL::jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $$
+DECLARE
+  v_result jsonb := public.workflow_intake_webhook_core_v1(p_token, p_headers, p_raw_body, p_payload);
+  v_webhook_id uuid := public.mapping_studio_try_uuid_v1(v_result->>'webhook_id');
+  v_followup_run_id uuid := public.mapping_studio_try_uuid_v1(v_result->>'followup_workflow_run_id');
+  v_source_id uuid;
+  v_original_workflow_run_id uuid;
+  v_response_correlation_id text;
+  v_organization_id uuid;
+  v_terminal_shipment_id uuid;
+  v_terminal_tracking_number text;
+  v_response_body jsonb;
+  claim jsonb;
+BEGIN
+  IF NULLIF(v_result->>'workflow_run_id', '') IS NULL AND v_result->>'ack_outcome' = 'ack_replayed' THEN
+    SELECT workflow_run_id INTO v_original_workflow_run_id FROM public.webhook_inbox WHERE id = v_webhook_id;
+    IF v_original_workflow_run_id IS NOT NULL THEN
+      v_result := v_result || jsonb_build_object('workflow_run_id', v_original_workflow_run_id);
+    END IF;
+  END IF;
+  IF v_followup_run_id IS NOT NULL THEN
+    SELECT id INTO v_source_id FROM public.get_webhook_source_by_token(p_token) LIMIT 1;
     BEGIN
-      SELECT *
-        INTO v_policy_row
-        FROM public.resolve_webhook_ingest_policy(p_webhook_source_id := v_source_id)
-       LIMIT 1;
-
-      v_policy_body := COALESCE(v_policy_row.policy, '{}'::jsonb);
-      v_launch_mode := COALESCE(
-        NULLIF(v_policy_body#>>'{workflow,launch_mode}', ''),
-        'in_background'
-      );
-
-      IF v_launch_mode = 'sync_only' THEN
-        DECLARE
-          claim jsonb;
-        BEGIN
-          SELECT q INTO claim FROM public.claim_webhook_workflows_v1(
-            1, public.paused_organization_ids_v1(), false, v_followup_run_id, '{}') q;
-          IF claim IS NULL THEN
-            v_result := jsonb_set(v_result, '{followup_sync}', 'false'::jsonb, TRUE);
-          ELSE
+      IF v_source_id IS NOT NULL AND (SELECT policy#>>'{workflow,launch_mode}'
+          FROM public.resolve_webhook_ingest_policy(v_source_id) LIMIT 1) = 'sync_only' THEN
+        SELECT q INTO claim FROM public.claim_webhook_workflows_v1(
+          1, public.paused_organization_ids_v1(), false, v_followup_run_id, '{}') q;
+        v_result := v_result || jsonb_build_object('followup_sync', false);
+        IF claim IS NOT NULL THEN
+          BEGIN
             IF (claim->>'webhook_id')::uuid IS DISTINCT FROM v_webhook_id
                OR (claim->>'webhook_source_id')::uuid IS DISTINCT FROM v_source_id THEN
               RAISE EXCEPTION 'webhook follow-up ownership mismatch';
             END IF;
-            PERFORM public.webhook_workflow_lease_v1(claim, v_followup_run_id, false);
-            PERFORM public.progress_workflow_run(v_followup_run_id);
-            IF NOT EXISTS (SELECT FROM public.workflow_run_steps s
-                           WHERE s.workflow_run_id = v_followup_run_id AND s.step_status = 'pending') THEN
-              PERFORM public.webhook_workflow_lease_v1(claim, v_followup_run_id, false);
-              PERFORM public.progress_workflow_run(v_followup_run_id);
-            END IF;
-            PERFORM public.webhook_workflow_lease_v1(claim, v_followup_run_id, true);
-            v_result := jsonb_set(v_result, '{followup_sync}', 'true'::jsonb, TRUE);
-          END IF;
-        END;
+            PERFORM public.progress_webhook_claim_v1(claim, v_followup_run_id, true);
+            v_result := v_result || jsonb_build_object('followup_sync', true);
+          EXCEPTION WHEN others THEN
+            v_result := v_result || jsonb_build_object('followup_sync_error', SQLERRM);
+          END;
+        END IF;
       END IF;
-    EXCEPTION
-      WHEN others THEN
-        v_result := jsonb_set(v_result, '{followup_sync_error}', to_jsonb(SQLERRM), TRUE);
+    EXCEPTION WHEN others THEN
+      v_result := v_result || jsonb_build_object('followup_sync_error', SQLERRM);
     END;
   END IF;
-
-  IF v_webhook_id IS NOT NULL THEN
-    SELECT wi.correlation_id, wi.organization_id
-      INTO v_response_correlation_id, v_organization_id
-      FROM public.webhook_inbox wi
-     WHERE wi.id = v_webhook_id;
-  END IF;
-
-  v_response_correlation_id := COALESCE(
-    NULLIF(v_response_correlation_id, ''),
-    NULLIF(v_result->>'correlation_id', ''),
-    NULLIF(v_result->'body'->>'correlation_id', ''),
-    NULLIF(v_result->'body'->'webhook'->>'correlation_id', '')
-  );
-
+  SELECT wi.correlation_id, wi.organization_id INTO v_response_correlation_id, v_organization_id
+  FROM public.webhook_inbox wi WHERE wi.id = v_webhook_id;
+  v_response_correlation_id := COALESCE(NULLIF(v_response_correlation_id, ''), NULLIF(v_result->>'correlation_id', ''),
+    NULLIF(v_result#>>'{body,correlation_id}', ''), NULLIF(v_result#>>'{body,webhook,correlation_id}', ''));
   IF v_response_correlation_id IS NOT NULL THEN
-    v_result := jsonb_set(v_result, '{correlation_id}', to_jsonb(v_response_correlation_id), TRUE);
-
+    v_result := v_result || jsonb_build_object('correlation_id', v_response_correlation_id);
     IF jsonb_typeof(v_result->'body') = 'object' THEN
-      v_result := jsonb_set(v_result, '{body,correlation_id}', to_jsonb(v_response_correlation_id), TRUE);
+      v_result := jsonb_set(v_result, '{body,correlation_id}', to_jsonb(v_response_correlation_id));
     END IF;
-
     IF jsonb_typeof(v_result#>'{body,webhook}') = 'object' THEN
-      v_result := jsonb_set(v_result, '{body,webhook,correlation_id}', to_jsonb(v_response_correlation_id), TRUE);
+      v_result := jsonb_set(v_result, '{body,webhook,correlation_id}', to_jsonb(v_response_correlation_id));
     END IF;
   END IF;
-
   IF v_webhook_id IS NOT NULL AND jsonb_typeof(v_result->'body') = 'object' THEN
-    SELECT wid.shipment_id, wid.tracking_number
-      INTO v_terminal_shipment_id, v_terminal_tracking_number
-      FROM public.v_webhook_inbox_directory wid
-     WHERE wid.id = v_webhook_id
-       AND wid.is_terminal IS TRUE
-       AND wid.shipment_id IS NOT NULL
-     LIMIT 1;
-
+    SELECT wid.shipment_id, wid.tracking_number INTO v_terminal_shipment_id, v_terminal_tracking_number
+    FROM public.v_webhook_inbox_directory wid WHERE wid.id = v_webhook_id AND wid.is_terminal IS TRUE AND wid.shipment_id IS NOT NULL LIMIT 1;
     IF v_terminal_shipment_id IS NOT NULL THEN
       v_response_body := (v_result->'body') - 'planned_resource';
-      v_response_body := jsonb_set(
-        v_response_body,
-        '{resource}',
-        jsonb_strip_nulls(jsonb_build_object(
-          'type', 'shipment',
-          'id', v_terminal_shipment_id,
-          'tracking_number', v_terminal_tracking_number
-        )),
-        TRUE
-      );
-      v_result := jsonb_set(v_result, '{body}', v_response_body, TRUE);
-    ELSIF jsonb_typeof(v_result#>'{body,resource}') = 'object'
-       AND COALESCE(v_result->'body'->>'status', '') IN ('accepted', 'accepted_async') THEN
-      v_result := jsonb_set(v_result, '{body,planned_resource}', v_result#>'{body,resource}', TRUE);
-      v_result := jsonb_set(v_result, '{body}', (v_result->'body') - 'resource', TRUE);
+      v_result := jsonb_set(v_result, '{body}', v_response_body || jsonb_build_object('resource', jsonb_strip_nulls(
+        jsonb_build_object('type','shipment','id',v_terminal_shipment_id,'tracking_number',v_terminal_tracking_number))));
+    ELSIF jsonb_typeof(v_result#>'{body,resource}') = 'object' AND v_result#>>'{body,status}' IN ('accepted','accepted_async') THEN
+      v_result := jsonb_set(v_result, '{body,planned_resource}', v_result#>'{body,resource}');
+      v_result := v_result #- '{body,resource}';
     END IF;
-
     UPDATE public.webhook_inbox
        SET ack_body = v_result->'body'
      WHERE id = v_webhook_id
@@ -447,42 +455,21 @@ BEGIN
        AND COALESCE(decision_inputs->'body', 'null'::jsonb) IS DISTINCT FROM v_result->'body';
   END IF;
 
-  IF v_webhook_id IS NOT NULL AND v_followup_run_id IS NOT NULL THEN
-    IF NOT EXISTS (
-      SELECT 1
-        FROM public.decision_log dl
-       WHERE dl.resource_type = 'webhook_inbox'
-         AND dl.resource_id = v_webhook_id
-         AND dl.decision_outcome = 'workflow_enqueued'
-         AND COALESCE(dl.decision_inputs->>'followup_workflow_run_id', dl.decision_inputs->>'workflow_run_id') = v_followup_run_id::TEXT
-    ) THEN
-      PERFORM public.log_decision(
-        p_organization_id := v_organization_id,
-        p_decision_category := 'webhook_processing',
-        p_resource_type := 'webhook_inbox',
-        p_resource_id := v_webhook_id,
-        p_decision_point := 'workflow_start',
-        p_decision_outcome := 'workflow_enqueued',
-        p_performed_by_system := 'workflow_intake_webhook',
-        p_correlation_id := NULLIF(v_response_correlation_id, '')::UUID,
-        p_decision_inputs := jsonb_build_object(
-          'workflow_run_id', v_followup_run_id,
-          'followup_workflow_run_id', v_followup_run_id,
-          'entry_workflow_run_id', NULLIF(v_result->>'workflow_run_id', ''),
-          'source', 'workflow_intake_webhook_wrapper'
-        ),
-        p_decision_reason := NULL
-      );
-    END IF;
+  IF v_webhook_id IS NOT NULL AND v_followup_run_id IS NOT NULL AND NOT EXISTS (
+    SELECT FROM public.decision_log dl WHERE dl.resource_type = 'webhook_inbox' AND dl.resource_id = v_webhook_id
+      AND dl.decision_outcome = 'workflow_enqueued'
+      AND COALESCE(dl.decision_inputs->>'followup_workflow_run_id', dl.decision_inputs->>'workflow_run_id') = v_followup_run_id::text
+  ) THEN
+    PERFORM public.log_decision(p_organization_id := v_organization_id, p_decision_category := 'webhook_processing',
+      p_resource_type := 'webhook_inbox', p_resource_id := v_webhook_id, p_decision_point := 'workflow_start',
+      p_decision_outcome := 'workflow_enqueued', p_performed_by_system := 'workflow_intake_webhook',
+      p_correlation_id := NULLIF(v_response_correlation_id, '')::uuid, p_decision_reason := NULL,
+      p_decision_inputs := jsonb_build_object('workflow_run_id', v_followup_run_id, 'followup_workflow_run_id', v_followup_run_id,
+        'entry_workflow_run_id', NULLIF(v_result->>'workflow_run_id', ''), 'source', 'workflow_intake_webhook_wrapper'));
   END IF;
-
   RETURN v_result;
 END;
-$function$;
-
-COMMENT ON FUNCTION public.workflow_intake_webhook(TEXT, JSONB, TEXT, JSONB)
-  IS 'Webhook intake wrapper: returns body.resource only after terminal canonical shipment readback; otherwise exposes planned_resource for async acceptance.';
-
+$$;
 REVOKE EXECUTE ON FUNCTION public.workflow_intake_webhook(TEXT, JSONB, TEXT, JSONB) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.workflow_intake_webhook(TEXT, JSONB, TEXT, JSONB) TO edge_webhook_role;
 GRANT EXECUTE ON FUNCTION public.workflow_intake_webhook(TEXT, JSONB, TEXT, JSONB) TO service_role;
@@ -541,9 +528,9 @@ BEGIN
   FOREACH v_claim IN ARRAY v_batch LOOP
     v_run := (v_claim->>'workflow_run_id')::uuid;
     BEGIN
-      IF v_claim ? 'lease_token' THEN PERFORM public.webhook_workflow_lease_v1(v_claim, v_run, false); END IF;
-      PERFORM public.progress_workflow_run(v_run);
-      IF v_claim ? 'lease_token' THEN PERFORM public.webhook_workflow_lease_v1(v_claim, v_run, true); END IF;
+      IF v_claim ? 'lease_token' THEN PERFORM public.progress_webhook_claim_v1(v_claim, v_run, false);
+      ELSE PERFORM public.progress_workflow_run(v_run);
+      END IF;
       v_items_processed := v_items_processed + 1;
     EXCEPTION WHEN OTHERS THEN
       v_error := true;
@@ -604,35 +591,18 @@ BEGIN
     v_run_id := (v_claim->>'workflow_run_id')::uuid;
   END IF;
   IF v_run_id IS NULL THEN
-    RETURN jsonb_build_object(
-      'status', 'idle',
-      'items_processed', 0,
-      'error_occurred', false
-    );
+    RETURN jsonb_build_object('status', 'idle', 'items_processed', 0, 'error_occurred', false);
   END IF;
-
   BEGIN
-    IF v_claim IS NOT NULL THEN PERFORM public.webhook_workflow_lease_v1(v_claim, v_run_id, false); END IF;
-    v_progress := public.progress_workflow_run(v_run_id);
-    IF v_claim IS NOT NULL THEN PERFORM public.webhook_workflow_lease_v1(v_claim, v_run_id, true); END IF;
-  EXCEPTION
-    WHEN OTHERS THEN
-      RETURN jsonb_build_object(
-        'status', 'error',
-        'workflow_run_id', v_run_id,
-        'items_processed', 0,
-        'error_occurred', true,
-        'error', SQLERRM
-      );
+    v_progress := CASE WHEN v_claim IS NULL THEN public.progress_workflow_run(v_run_id)
+                       ELSE public.progress_webhook_claim_v1(v_claim, v_run_id, false) END;
+  EXCEPTION WHEN OTHERS THEN
+    RETURN jsonb_build_object('status', 'error', 'workflow_run_id', v_run_id,
+      'items_processed', 0, 'error_occurred', true, 'error', SQLERRM);
   END;
-
-  RETURN jsonb_build_object(
-    'status', 'completed',
-    'workflow_run_id', v_run_id,
+  RETURN jsonb_build_object('status', 'completed', 'workflow_run_id', v_run_id,
     'items_processed', CASE WHEN v_progress ? 'step_id' THEN 1 ELSE 0 END,
-    'error_occurred', false,
-    'progress', COALESCE(v_progress, '{}'::jsonb)
-  );
+    'error_occurred', false, 'progress', COALESCE(v_progress, '{}'::jsonb));
 END;
 $function$;
 

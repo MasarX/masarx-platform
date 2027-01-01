@@ -68,6 +68,11 @@ test('concurrent workers skip an occupied tenant and resume once after rollback'
       const runFirst = await prepareDelivery(first, slug);
       const runSecond = await prepareDelivery(second, slug);
       expect(await runFirst()).toMatchObject({ items_processed: 1, progress: { status: 'completed' } });
+      const { rows } = await second.query(
+        "SELECT public.system_work_try_lock_v1('events_received', id) AS available FROM public.organizations WHERE slug = $1",
+        [slug],
+      );
+      expect(rows).toEqual([{ available: false }]);
       expect(await runSecond()).toMatchObject({ status: 'idle', items_processed: 0 });
       await first.query('ROLLBACK');
       expect(await runSecond()).toMatchObject({ items_processed: 1, progress: { status: 'completed' } });
