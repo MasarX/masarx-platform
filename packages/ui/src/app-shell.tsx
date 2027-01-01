@@ -224,7 +224,7 @@ function AppShellLayout({
         )}
       >
         {/* Keep a single measurable identity at every width, even with the sidebar collapsed. */}
-        <div className="ui-chrome-surface flex items-center justify-between gap-3 rounded-lg px-3 py-1 lg:absolute lg:start-0 lg:top-0 lg:z-10 lg:h-14 lg:w-72 lg:rounded-none lg:border-b lg:border-e lg:border-ui-border/70 lg:px-4">
+        <header className="ui-chrome-surface flex items-center justify-between gap-3 rounded-lg px-3 py-1 lg:absolute lg:start-0 lg:top-0 lg:z-10 lg:h-14 lg:w-72 lg:rounded-none lg:border-b lg:border-e lg:border-ui-border/70 lg:px-4">
           <div id={`${testIdPrefix}-app-shell-name`} className="min-w-0 text-sm font-semibold text-ui-ink">
             <ShellBrand appName={appName} branding={branding} />
           </div>
@@ -239,7 +239,7 @@ function AppShellLayout({
           >
             {navT("openMobileLabel")}
           </button>
-        </div>
+        </header>
         <aside
           aria-labelledby={`${testIdPrefix}-app-shell-name`}
           className={cn(

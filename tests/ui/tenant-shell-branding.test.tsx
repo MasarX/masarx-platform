@@ -98,11 +98,14 @@ async function shell(
   );
 }
 
-test("Console keeps one masked session brand across the phone header, desktop sidebar and drawer", async () => {
+test("Console keeps one banner with the masked session brand across sidebar and drawer changes", async () => {
   render(await shell("console", "a", ["console_metadata.read", "shipments.read"]));
   const assertSingleBrand = () => {
+    const banner = screen.getByRole("banner");
+    expect(banner).toContainElement(document.getElementById("console-app-shell-name"));
     const labels = document.querySelectorAll('[data-evidence-mask="context-identity"]');
     expect(labels).toHaveLength(1);
+    expect(banner).toContainElement(labels[0]);
     expect(labels[0]).toHaveTextContent("Session a");
     expect(screen.getAllByText("Session a")).toHaveLength(1);
     expect(labels[0].closest(".hidden, .lg\\:hidden, [aria-hidden=true]")).toBeNull();
@@ -112,8 +115,11 @@ test("Console keeps one masked session brand across the phone header, desktop si
   fireEvent.click(toggle);
   expect(screen.getByTestId("console-app-shell-sidebar")).toHaveAttribute("aria-hidden", "true");
   assertSingleBrand();
+  const banner = screen.getByRole("banner");
   fireEvent.click(screen.getByTestId("console-app-shell-mobile-open"));
   expect(await screen.findByTestId("console-app-shell-mobile-close")).toBeVisible();
+  // The modal drawer hides the rest of the page from assistive technology.
+  expect(screen.getByRole("banner", { hidden: true })).toBe(banner);
   expect(screen.getAllByText("Session a")).toHaveLength(1);
   fireEvent.click(screen.getByTestId("console-app-shell-mobile-close"));
   await waitFor(() => expect(screen.queryByTestId("console-app-shell-mobile-close")).toBeNull());
