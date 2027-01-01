@@ -4,10 +4,11 @@ import {
   createServerClient,
   getVerifiedAccessToken,
 } from "@masarx/auth/server";
-import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
+import { createRpc, listUiLookupValues, readUiSettingValue, type RpcRequestOptions } from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
 import { buildListResourceArgs, type UiListResourceOptions } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
+import { entitlementSummaryReader } from "./entitlements";
 import {
   requestAccessPolicyChangeWithCompat,
   requestSettingsChangeWithCompat,
@@ -77,7 +78,7 @@ const getUiServerClient = cache(() => {
   })
     .then((result) => result.accessToken ?? null)
     .catch(() => null);
-  const rpc = async <T>(fn: string, args?: Record<string, unknown>, options?: { retries?: 0; reportUnconfirmed?: true }) => {
+  const rpc = async <T>(fn: string, args?: Record<string, unknown>, options?: RpcRequestOptions) => {
     const accessToken = await accessTokenPromise;
     const client = accessToken
       ? createServerClient({ allowCookieSet: false, accessToken })
@@ -330,6 +331,7 @@ const getUiServerClient = cache(() => {
     listLookupValues: (category: string) => listUiLookupValues(rpc, category),
     settingValue: (category: string) => readUiSettingValue(rpc, category),
     me,
+    entitlementSummary: entitlementSummaryReader(rpc),
     onboardingReadiness,
     navigation,
     accessPolicy,

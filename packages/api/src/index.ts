@@ -1,6 +1,7 @@
 import { createBrowserClient } from "@masarx/auth/browser";
 import { getPublicConfig } from "@masarx/config";
 import { createUiClientFromSupabase } from "./ui-client";
+export { canWriteOperations, parseEntitlementSummary, type EntitlementState, type EntitlementSummary } from "./entitlements";
 
 export { normalizeUiScopeType } from "./scope-normalize";
 export { normalizeUiScope } from "./scope-normalize";

@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import * as ds from './data-source';
+import { clearConsoleAccess } from './entitlement-policy';
 import {
   getConsoleAuthClient,
   hydrateConsoleIdentity,
@@ -265,6 +266,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       if (previous === next) return;
       cacheOwner.current = next;
       if (previous === null) return;
+      clearConsoleAccess();
       void queryClient.cancelQueries();
       queryClient.clear();
       ds.resetConsoleLiveMetadata();

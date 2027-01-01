@@ -11,6 +11,7 @@
 // swap-seam pattern.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { allowConsoleRequest } from './entitlement-policy';
 import { trimTrailingSlashes } from './trim-trailing-slashes';
 
 type ConsoleSupabaseClient = SupabaseClient<any, any, any>;
@@ -47,6 +48,7 @@ export function getSupabaseClient(): ConsoleSupabaseClient | null {
     return null;
   }
   const functionsUrl = new URL('functions/v1/', `${trimTrailingSlashes(url)}/`).href;
+  const storageUrl = new URL('storage/v1/', `${trimTrailingSlashes(url)}/`).href;
   const restUrl = new URL('rest/v1/', `${trimTrailingSlashes(url)}/`).href;
   const client: ConsoleSupabaseClient = createClient(url, key, {
     db: { schema: 'api' },
@@ -73,6 +75,20 @@ export function getSupabaseClient(): ConsoleSupabaseClient | null {
             if (!error && !data.session) void client.auth.signOut({ scope: 'local' }).catch(() => undefined);
             throw new Error('Console session ended; sign in again');
           });
+        }
+        const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+        if (
+          !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) &&
+          (target.startsWith(restUrl) || target.startsWith(functionsUrl) || target.startsWith(storageUrl))
+        ) {
+          const prefix = `${restUrl}rpc/`;
+          const rpc = target.startsWith(prefix) ? target.slice(prefix.length).split('?')[0] : '';
+          if (!allowConsoleRequest(rpc, init?.body)) {
+            return Promise.resolve(Response.json(
+              { code: '42501', message: 'tenant_entitlement_read_only' },
+              { status: 403 },
+            ));
+          }
         }
         const response = fetch(input, init);
         if (target.startsWith(restUrl)) {

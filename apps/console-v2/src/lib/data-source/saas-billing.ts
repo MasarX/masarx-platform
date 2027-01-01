@@ -1,6 +1,7 @@
 // What an organization pays MasarX: plans, subscriptions, limits, invoices and payments.
 // Each call is one api.saas_* function in supabase/migrations/20261225140200_saas_billing_api_v1.sql.
 import { liveBackendUnavailableError, liveRpc } from '../data-source';
+import { translateAdapterMessage } from '../i18n-catalog';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 
 export type BillingInterval = 'month' | 'year';
@@ -171,9 +172,11 @@ export interface BillingAdminOverview {
 }
 
 async function call<T>(rpc: string, args?: Record<string, unknown>): Promise<T> {
-  const live = await liveRpc<T>(rpc, args);
+  const live = await liveRpc<T>(rpc, args).catch(() => {
+    throw new Error(translateAdapterMessage('states.genericActionError'));
+  });
   if (live) {
-    if (live.data == null) throw new Error(`${rpc} returned nothing`);
+    if (live.data == null) throw new Error(translateAdapterMessage('states.genericActionError'));
     return live.data;
   }
   if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError(`RPC ${rpc}`);

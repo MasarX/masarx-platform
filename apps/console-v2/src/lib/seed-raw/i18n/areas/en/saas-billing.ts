@@ -2,6 +2,18 @@
 
 const messages = {
   saasBilling: {
+    access: {
+      loading: 'Checking plan status…',
+      unavailable: 'Plan status unavailable. Changes are paused.',
+      trial: 'Your trial is active.',
+      soft_limit: 'Plan limit exceeded. You can still make changes.',
+      hard_limit: 'Plan limit reached. Operations are read-only.',
+      past_due: 'Payment overdue. Operations are read-only.',
+      suspended: 'Subscription suspended. Operations are read-only.',
+      unknown: 'Plan status unknown. Operations are read-only.',
+      review: 'Review billing',
+      contact: 'Contact your administrator for help.',
+    },
     eyebrow: 'Platform',
     title: 'Plan and billing',
     saved: 'Saved',
