@@ -7,6 +7,32 @@ export declare function toResponseBody(response: Response): Promise<unknown>;
 export declare function redactLogValue(value: unknown, maxDepth?: number): unknown;
 export declare function normalizeUuid(value: unknown): string | null;
 export declare function resolveCorrelationId(req?: Request, fallback?: string): string;
+export declare function markEdgeResponsePassThrough(response: Response): Response;
+export declare function createEdgeResponseContext(
+  req: Request,
+  options?: { baseHeaders?: HeadersInit },
+): {
+  correlationId: string;
+  requestId: string;
+  trace: { traceparent?: string | null; tracestate?: string | null; trace_id?: string | null; span_id?: string | null };
+  headers: Headers;
+  json: (status: number, body?: unknown) => Response;
+  error: (status: number, code: string) => Response;
+  empty: (status: number) => Response;
+};
+export declare function withEdgeResponseContext(
+  handler: (req: Request) => Promise<Response> | Response,
+  options?: { baseHeaders?: HeadersInit },
+): (req: Request) => Promise<Response>;
+export declare function createEdgeRateLimiter(options?: {
+  limit?: number;
+  windowMs?: number;
+  maxEntries?: number;
+}): {
+  check: (req: Request, now?: number) => { allowed: boolean; retryAfterSeconds: number };
+  size: () => number;
+  reset: () => void;
+};
 export declare function classifyError(error: unknown): string;
 export declare function buildStructuredLogRecord(
   level: "debug" | "info" | "warn" | "error",

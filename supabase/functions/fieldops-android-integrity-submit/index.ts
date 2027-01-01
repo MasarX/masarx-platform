@@ -1,4 +1,4 @@
-import { readEnv } from "./_shared/mod.mjs";
+import { readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { handleAndroidIntegrityIngress, integrityFetch, integrityReply } from "./_shared/android-integrity-request.mjs";
 
 const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
@@ -6,7 +6,7 @@ const anonKey = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
 const serviceKey = readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SECRET_KEY"]) ||
   readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", ["SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY"]);
 
-Deno.serve((req: Request) => handleAndroidIntegrityIngress(req, async (token: string) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))((req: Request) => handleAndroidIntegrityIngress(req, async (token: string) => {
   if (!url || !anonKey || !serviceKey) throw new Error("Android integrity service unavailable");
   const headers = { apikey: anonKey, Authorization: `Bearer ${token}` };
   const [user, session] = await Promise.all([
@@ -31,4 +31,4 @@ Deno.serve((req: Request) => handleAndroidIntegrityIngress(req, async (token: st
   if (response.status === 429) return integrityReply(429, "verification_rate_limited");
   if (response.status === 403) return integrityReply(403, "verification_refused");
   return integrityReply(503, "verification_unavailable");
-}));
+})));

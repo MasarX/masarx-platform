@@ -1468,3 +1468,13 @@ export async function requestUiWorkflowRunOutputDownload(params: {
 export type StudioTestSubmission = { ok?: boolean; accepted?: boolean; pending?: boolean; source_id?: string; external_id?: string };
 export type StudioTestStatus = { ok?: boolean; state: "pending" | "failed" | "succeeded"; source_id: string; external_id: string;
   inbox_id?: string | null; shipment_id?: string | null; workflow_run_id?: string | null; workflow_run_step_id?: string | null; decision_log_ids?: string[] };
+
+export {
+  canSendWebhook,
+  decideWebhookCircuit,
+  normalizeWebhookCatalogSearch,
+  webhookCircuitLabelKey,
+  type WebhookCircuitDecision,
+  type WebhookCircuitInput,
+  type WebhookCircuitState,
+} from './webhook-catalog';

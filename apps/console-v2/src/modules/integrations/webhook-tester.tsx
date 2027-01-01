@@ -63,6 +63,7 @@ import {
   peekExternalIntakeSourceToken,
 } from '@/lib/external-intake-token-handoff';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
+import { WebhookCatalogStatusCard } from './WebhookCatalogStatusCard';
 import { IntakeTabs } from './IntakeTabs';
 import { readUrlParam } from '@/lib/url-params';
 import { fill, useI18n } from '@/lib/i18n';
@@ -1143,6 +1144,7 @@ export function WebhookTesterModule() {
         ]}
       />
       <ExternalIntakeWorkspaceToolbar activePath="/integrations/webhook-tester" />
+      <WebhookCatalogStatusCard />
       {liveBackendUnavailable ? (
         <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
           <StateView

@@ -57,9 +57,45 @@ describe('ingress persisted header and query redaction migration', () => {
   ];
 
   function parseRegistry(sql) {
-    const match = sql.match(/SELECT \$registry\$([\s\S]*?)\$registry\$::jsonb;/);
+    const functionMatch = sql.match(
+      /CREATE OR REPLACE FUNCTION public\.ingress_durable_surface_registry_v1\(\)[\s\S]*?AS \$function\$([\s\S]*?)\$function\$;/,
+    );
+    if (!functionMatch) throw new Error('durable-surface registry SQL wrapper is missing');
+    if (/CREATE OR REPLACE FUNCTION public\./.test(functionMatch[1])) {
+      throw new Error('durable-surface registry SQL wrapper is missing');
+    }
+    const match = functionMatch[1].match(/SELECT \$registry\$([\s\S]*?)\$registry\$::jsonb;/);
     if (!match) throw new Error('durable-surface registry literal is missing');
     return JSON.parse(match[1]);
+  }
+
+  function validateRegistryEntries(registry) {
+    for (const item of registry) {
+      if (Object.keys(item).sort().join(',') !== requiredRegistryKeys.slice().sort().join(',')) {
+        throw new Error('durable-surface registry entry keys are incomplete');
+      }
+      if (item.version !== 2) throw new Error('durable-surface registry entry version is invalid');
+    }
+  }
+
+  // The original registry migration is immutable. Later migrations may add
+  // durable ingress tables, so they publish a validated registry extension in
+  // the same machine-readable format instead of editing that migration.
+  function parseRegistryExtensions(sql) {
+    const functionBlocks = [...sql.matchAll(
+      /CREATE OR REPLACE FUNCTION [^;]+?AS \$([a-z0-9_]+)\$([\s\S]*?)\$\1\$;/gi,
+    )];
+    return [...sql.matchAll(/\$(registry_[a-z0-9_]+)\$([\s\S]*?)\$\1\$::jsonb;/gi)]
+      .flatMap((match) => {
+        if (!functionBlocks.some((block) => block[0].includes(match[0])
+          && !/CREATE OR REPLACE FUNCTION public\./.test(block[2]))) {
+          throw new Error(`${match[1]} is missing a closed CREATE OR REPLACE FUNCTION wrapper`);
+        }
+        const entries = JSON.parse(match[2]);
+        if (!Array.isArray(entries)) throw new Error(`${match[1]} must be an array`);
+        validateRegistryEntries(entries);
+        return entries;
+      });
   }
 
   function discoverDirectPersistenceWrites(sql) {
@@ -104,6 +140,7 @@ describe('ingress persisted header and query redaction migration', () => {
         expect(String(item[key]).trim()).not.toBe('');
       }
     }
+    validateRegistryEntries(registry);
 
     const physical = new Set(registry.map((item) => `${item.table}.${item.column}`));
     for (const write of discoverDirectPersistenceWrites(sql)) {
@@ -232,6 +269,35 @@ describe('ingress persisted header and query redaction migration', () => {
     assertClosedRegistryContract(readMigration());
   });
 
+  test('rejects malformed outer wrappers and registry entries', () => {
+    const sql = readMigration();
+    expect(() => parseRegistry(sql.replace('$function$;\n\nCOMMENT ON FUNCTION public.ingress_durable_surface_registry_v1()', ';\n\nCOMMENT ON FUNCTION public.ingress_durable_surface_registry_v1()'))).toThrow(
+      'durable-surface registry SQL wrapper is missing',
+    );
+    const registry = parseRegistry(sql);
+    expect(() => validateRegistryEntries(registry.map((item) => ({ ...item, version: 1 })))).toThrow(
+      'durable-surface registry entry version is invalid',
+    );
+    expect(() => validateRegistryEntries(registry.map(({ writer, ...item }) => item))).toThrow(
+      'durable-surface registry entry keys are incomplete',
+    );
+
+    const extensionPath = path.join(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '20261230101313_webhook_destination_catalog_v1.sql',
+    );
+    const extensionSql = fs.readFileSync(extensionPath, 'utf8');
+    expect(parseRegistryExtensions(extensionSql)).toHaveLength(2);
+    expect(() => parseRegistryExtensions(extensionSql.replace('$registry_extension$;', ';'))).toThrow(
+      'registry_json is missing a closed CREATE OR REPLACE FUNCTION wrapper',
+    );
+    expect(() => parseRegistryExtensions(extensionSql.replace('"version":2', '"version":1'))).toThrow(
+      'durable-surface registry entry version is invalid',
+    );
+  });
+
   test('mutation discovery rejects an unregistered physical writer or nested path', () => {
     const sql = readMigration();
     const relationKinds = new Map();
@@ -259,7 +325,10 @@ describe('ingress persisted header and query redaction migration', () => {
     const schemaMutation = `${sql}\nCREATE TABLE public.api_gateway_replay_log (\n  replay_query TEXT\n);`;
     const discoverWithExpandedSensitiveNames = (candidate, options = {}) => {
       const { preParsedRegistry = null } = options;
-      const registry = preParsedRegistry || parseRegistry(candidate);
+      const registry = [
+        ...(preParsedRegistry || parseRegistry(candidate)),
+        ...parseRegistryExtensions(candidate),
+      ];
       const physical = new Set(registry.map((item) => `${item.table}.${item.column}`));
       const unregistered = [];
       const canonicalTable = (value) => value.replaceAll('"', '').toLowerCase();

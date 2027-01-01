@@ -345,10 +345,18 @@ const sanitizeTracestate = (value) => {
   return trimmed.length > 512 ? trimmed.slice(0, 512) : trimmed;
 };
 
+const readRequestHeader = (req, name) => {
+  try {
+    return req?.headers?.get?.(name) || "";
+  } catch {
+    return "";
+  }
+};
+
 export const resolveTraceContext = (req, correlationId) => {
-  const incomingTraceparent = trimToNull(req?.headers?.get?.("traceparent"));
+  const incomingTraceparent = trimToNull(readRequestHeader(req, "traceparent"));
   const parsed = parseTraceparent(incomingTraceparent);
-  const tracestate = sanitizeTracestate(req?.headers?.get?.("tracestate"));
+  const tracestate = sanitizeTracestate(readRequestHeader(req, "tracestate"));
 
   if (parsed) {
     const spanId = generateSpanId();
@@ -394,16 +402,16 @@ export const deriveChildTraceparent = (traceparent) => {
 };
 
 export const resolveCorrelationId = (req, fallback = "") => {
-  const fromCorrelationHeader = normalizeUuid(req?.headers?.get?.("x-correlation-id"));
+  const fromCorrelationHeader = normalizeUuid(readRequestHeader(req, "x-correlation-id"));
   if (fromCorrelationHeader) return fromCorrelationHeader;
 
-  const fromTraceparent = parseTraceparent(req?.headers?.get?.("traceparent"));
+  const fromTraceparent = parseTraceparent(readRequestHeader(req, "traceparent"));
   if (fromTraceparent) {
     const asUuid = traceIdToUuid(fromTraceparent.traceId);
     if (asUuid) return asUuid;
   }
 
-  const fromRequestId = normalizeUuid(req?.headers?.get?.("x-request-id"));
+  const fromRequestId = normalizeUuid(readRequestHeader(req, "x-request-id"));
   if (fromRequestId) return fromRequestId;
 
   const fallbackValue = normalizeUuid(fallback);
@@ -414,6 +422,284 @@ export const resolveCorrelationId = (req, fallback = "") => {
   }
 
   return generateUuidV4Fallback();
+};
+
+/**
+ * Builds the common response envelope used by Edge Functions.
+ * Correlation and request IDs are returned in both headers and JSON so browser,
+ * API, and structured-log callers can join the same request without trusting
+ * an arbitrary caller supplied value.
+ */
+const passThroughResponses = new WeakSet();
+
+/** Mark a response as an upstream result whose bytes and body contract must be preserved. */
+export const markEdgeResponsePassThrough = (response) => {
+  if (response instanceof Response) passThroughResponses.add(response);
+  return response;
+};
+
+export const createEdgeResponseContext = (req, { baseHeaders = {} } = {}) => {
+  const correlationId = resolveCorrelationId(req);
+  // A single validated transport identifier joins correlation, request, and trace
+  // headers. Domain payload identifiers are preserved by the response normalizer.
+  const requestId = correlationId;
+  const trace = resolveTraceContext(req, correlationId);
+  const headers = new Headers(baseHeaders);
+  headers.set("content-type", headers.get("content-type") || "application/json");
+  headers.set("cache-control", headers.get("cache-control") || "no-store");
+  headers.set("x-correlation-id", correlationId);
+  headers.set("x-request-id", requestId);
+  if (trace.traceparent) headers.set("traceparent", trace.traceparent);
+  if (trace.tracestate) headers.set("tracestate", trace.tracestate);
+
+  const json = (status, body = {}) => {
+    const source = body && typeof body === "object" && !Array.isArray(body) ? body : { data: body };
+    const envelope = {
+      ...source,
+    };
+    // Preserve validated domain identifiers while keeping transport headers
+    // canonical. Invalid or missing payload identifiers fall back to transport.
+    setResponseIdentifiers(envelope, { correlationId, requestId, trace }, { preserveDomainIds: true });
+    return new Response(JSON.stringify(envelope), { status, headers: new Headers(headers) });
+  };
+  const error = (status, code) => json(status, { ok: false, error: { code: safeResponseCode(code, status) } });
+  const empty = (status) => new Response(null, { status, headers: new Headers(headers) });
+
+  return { correlationId, requestId, trace, headers, json, error, empty };
+};
+
+const safeResponseCode = (value, status) => {
+  const candidate = typeof value === "string" ? value.trim().toLowerCase() : "";
+  // Only preserve an already-coded reason. Human-readable messages and
+  // arbitrary upstream values must never become public error codes.
+  if (candidate && candidate.length <= 96 && /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(candidate)) {
+    return normalizeErrorCode(candidate, `http_${status}`);
+  }
+  return `http_${status}`;
+};
+
+const safeErrorResponse = (status, edge, code = `http_${status}`, headers = edge.headers) => {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("content-type", "application/json");
+  return new Response(JSON.stringify({
+    ok: false,
+    error: { code: safeResponseCode(code, status) },
+    correlation_id: edge.correlationId,
+    request_id: edge.requestId,
+    trace_id: edge.trace.trace_id || null,
+  }), { status, headers: responseHeaders });
+};
+
+const isStableReasonCode = (value) =>
+  typeof value === "string" && value.trim().length <= 96 && /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i.test(value.trim());
+
+const isUnsafeErrorMessage = (value) => {
+  if (typeof value !== "string") return true;
+  return /(?:exception|stack|traceback|private|raw|database|postgres|supabase|sqlstate|unauthori[sz]ed|authentication|authorization|token|jwt|bearer|password|credential|secret|internal error|failed to fetch|cannot read|undefined|null)/i.test(value);
+};
+
+const sanitizeNestedErrorValue = (value) => {
+  if (Array.isArray(value)) return value.map(sanitizeNestedErrorValue);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const [key, nestedValue] of Object.entries(value)) {
+    const lowerKey = String(key).toLowerCase();
+    if (["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
+    if (lowerKey === "message" && isUnsafeErrorMessage(nestedValue)) continue;
+    out[key] = sanitizeNestedErrorValue(nestedValue);
+  }
+  return out;
+};
+
+const sanitizeErrorBody = (body, status) => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: { code: `http_${status}` } };
+  }
+  // Preserve safe, locally-authored messages while recursively removing
+  // diagnostics and unsafe messages from every nested object.
+  const source = sanitizeNestedErrorValue(body);
+  if (!source.code) source.ok = false;
+  if (typeof source.error === "string") {
+    source.error = { code: safeResponseCode(source.error, status) };
+  } else if (source.error && typeof source.error === "object" && !Array.isArray(source.error)) {
+    const code = safeResponseCode(source.error.code, status);
+    const safeError = { code };
+    for (const [key, value] of Object.entries(source.error)) {
+      const lowerKey = String(key).toLowerCase();
+      if (lowerKey === "code" || ["details", "hint", "raw", "stack", "cause"].includes(lowerKey)) continue;
+      safeError[key] = sanitizeNestedErrorValue(value);
+    }
+    source.error = safeError;
+  } else if (!source.code) {
+    source.error = { code: `http_${status}` };
+  }
+  if (Object.prototype.hasOwnProperty.call(source, "code")) source.code = safeResponseCode(source.code, status);
+  if (Array.isArray(source.error)) source.error = { code: `http_${status}` };
+  return source;
+};
+
+const setResponseIdentifiers = (source, edge, { preserveDomainIds = false } = {}) => {
+  const domainCorrelationId = preserveDomainIds ? normalizeUuid(source.correlation_id) : null;
+  const domainRequestId = preserveDomainIds ? normalizeUuid(source.request_id) : null;
+  source.correlation_id = domainCorrelationId || edge.correlationId;
+  source.request_id = domainRequestId || edge.requestId;
+  source.trace_id = edge.trace.trace_id || null;
+  return source;
+};
+
+const requestWithResponseContext = (req, edge) => {
+  try {
+    if (!req?.headers) return null;
+    // Deno.serve Request headers are immutable. Clone only the headers and
+    // proxy the original request so its body stream is never consumed or teed.
+    const headers = new Headers(req.headers);
+    headers.set("x-correlation-id", edge.correlationId);
+    headers.set("x-request-id", edge.requestId);
+    if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
+    if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
+
+    return new Proxy(req, {
+      get(target, property) {
+        if (property === "headers") return headers;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  } catch {
+    return null;
+  }
+};
+
+const withResponseContext = async (response, edge, { preserveJsonBody = false } = {}) => {
+  if (!(response instanceof Response)) {
+    return safeErrorResponse(500, edge, "invalid_edge_response");
+  }
+
+  const headers = new Headers(response.headers);
+  const responseCorrelationId = normalizeUuid(response.headers.get("x-correlation-id"));
+  const responseRequestId = normalizeUuid(response.headers.get("x-request-id"));
+  headers.set("x-correlation-id", responseCorrelationId || edge.correlationId);
+  headers.set("x-request-id", responseRequestId || edge.requestId);
+  if (edge.trace.traceparent) headers.set("traceparent", edge.trace.traceparent);
+  if (edge.trace.tracestate) headers.set("tracestate", edge.trace.tracestate);
+
+  if (response.status === 204 || !response.body) {
+    return new Response(null, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  if (passThroughResponses.has(response)) {
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  const contentType = response.headers.get("content-type") || "";
+  const isJson = /application\/(?:json|problem\+json)/i.test(contentType);
+  if (!isJson) {
+    // Textual error bodies are locally-owned ingress failures and must not
+    // expose arbitrary upstream diagnostics. Binary payloads remain byte
+    // stable because they cannot be safely reserialized here.
+    if (response.status >= 400 && /^(?:text\/|application\/(?:xml|html))/i.test(contentType)) {
+      return safeErrorResponse(response.status, edge, "edge.response.invalid_body", headers);
+    }
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  try {
+    const body = await response.clone().json();
+    if (response.status >= 400) {
+      const source = sanitizeErrorBody(body, response.status);
+      setResponseIdentifiers(source, edge);
+      if (responseCorrelationId) source.correlation_id = responseCorrelationId;
+      if (responseRequestId) source.request_id = responseRequestId;
+      headers.delete("content-length");
+      return new Response(JSON.stringify(source), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    }
+    if (Array.isArray(body)) {
+      // Reuse the original stream so an existing content-length remains true
+      // and array-shaped domain payloads are not rewritten.
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    if (preserveJsonBody) {
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    const source = body && typeof body === "object" ? body : { data: body };
+    setResponseIdentifiers(source, edge, { preserveDomainIds: true });
+    headers.delete("content-length");
+    return new Response(JSON.stringify(source), { status: response.status, statusText: response.statusText, headers });
+  } catch {
+    if (response.status < 400) {
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+    return safeErrorResponse(
+      response.status >= 400 ? response.status : 502,
+      edge,
+      "edge.response.invalid_json",
+      headers,
+    );
+  }
+};
+
+// Apply the shared transport envelope around legacy handlers while preserving their domain payloads.
+export const withEdgeResponseContext = (handler, options = {}) => async (req) => {
+  const edge = createEdgeResponseContext(req, options);
+  try {
+    const contextualRequest = requestWithResponseContext(req, edge);
+    if (!contextualRequest) return safeErrorResponse(500, edge, "request_context_failed");
+    return await withResponseContext(await handler(contextualRequest), edge, options);
+  } catch {
+    return safeErrorResponse(500, edge, "internal_error");
+  }
+};
+
+/**
+ * Process-local, bounded fixed-window limiter for public Edge ingress.
+ * The key includes the validated client IP and Origin so one browser origin
+ * cannot consume another origin's budget. The database/token guard remains the
+ * authoritative limit for contactless signing attempts.
+ */
+export const createEdgeRateLimiter = ({ limit = 30, windowMs = 60_000, maxEntries = 4096 } = {}) => {
+  const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 30;
+  const safeWindowMs = Number.isInteger(windowMs) && windowMs > 0 ? windowMs : 60_000;
+  const safeMaxEntries = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : 4096;
+  const buckets = new Map();
+
+  const keyFor = (req) => {
+    const origin = trimToNull(req?.headers?.get?.("origin")) || "(none)";
+    const ip = readClientIp(req) || "(unknown)";
+    return `${ip}|${origin}`;
+  };
+  const prune = (now, protectedKey) => {
+    for (const [key, bucket] of buckets) {
+      if (key !== protectedKey && bucket.resetAt <= now) buckets.delete(key);
+    }
+    while (buckets.size >= safeMaxEntries) {
+      const oldest = [...buckets.keys()].find((key) => key !== protectedKey);
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
+  };
+
+  return {
+    check(req, now = Date.now()) {
+      const key = keyFor(req);
+      prune(now, key);
+      let bucket = buckets.get(key);
+      if (!bucket || bucket.resetAt <= now) {
+        bucket = { count: 0, resetAt: now + safeWindowMs };
+        buckets.set(key, bucket);
+      }
+      if (bucket.count >= safeLimit) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+      }
+      bucket.count += 1;
+      return { allowed: true, retryAfterSeconds: 0 };
+    },
+    size() { return buckets.size; },
+    reset() { buckets.clear(); },
+  };
 };
 
 const normalizeErrorCode = (value, fallback = "edge.request.failed") => {

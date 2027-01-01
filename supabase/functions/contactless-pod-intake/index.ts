@@ -1,7 +1,19 @@
+import { createEdgeRateLimiter, createEdgeResponseContext, withEdgeResponseContext } from "./_shared/mod.mjs";
+
 const maxSignatureBytes = 1024 * 1024;
 const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
 const pngEnd = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
 const evidenceBucket = "fieldops-evidence";
+const boundedEnvInteger = (name: string, fallback: number, minimum: number, maximum: number): number => {
+  const raw = globalThis.Deno?.env?.get(name) ?? "";
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : fallback;
+};
+const intakeRateLimiter = createEdgeRateLimiter({
+  limit: boundedEnvInteger("CONTACTLESS_POD_RATE_LIMIT_PER_MINUTE", 30, 1, 600),
+  windowMs: boundedEnvInteger("CONTACTLESS_POD_RATE_LIMIT_WINDOW_MS", 60_000, 1_000, 3_600_000),
+  maxEntries: boundedEnvInteger("CONTACTLESS_POD_RATE_LIMIT_MAX_ENTRIES", 4096, 128, 65_536),
+});
 
 async function readSignature(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
   if (request.headers.get("Content-Type") !== "image/png" || !request.body) return null;
@@ -55,27 +67,38 @@ function signingOrigin(): string | null {
   }
 }
 
-Deno.serve(async (request) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (request) => {
   const origin = signingOrigin();
-  if (!origin || request.headers.get("Origin") !== origin) return new Response(null, { status: 403 });
-  const headers = new Headers({
-    "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Signing-Token",
-    "Cache-Control": "no-store",
-    Vary: "Origin",
-  });
-  const respond = (status: number) => new Response(null, { status, headers });
-  if (request.method === "OPTIONS") return respond(204);
-  if (request.method !== "POST") return respond(405);
+  const requestOrigin = request.headers.get("Origin");
+  const corsHeaders = origin && requestOrigin === origin
+    ? {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-Signing-Token, X-Correlation-Id, X-Request-Id",
+      Vary: "Origin",
+    }
+    : { Vary: "Origin" };
+  const edge = createEdgeResponseContext(request, { baseHeaders: corsHeaders });
+  const respond = (status: number, code: string) => edge.error(status, code);
+  if (!origin) return respond(503, "signing_origin_unavailable");
+  if (requestOrigin !== origin) return respond(403, "origin_not_allowed");
+  if (request.method === "OPTIONS") return edge.empty(204);
+  if (request.method !== "POST") return respond(405, "method_not_allowed");
+
+  const rate = intakeRateLimiter.check(request);
+  if (!rate.allowed) {
+    const response = respond(429, "rate_limited");
+    response.headers.set("retry-after", String(rate.retryAfterSeconds));
+    return response;
+  }
 
   const token = request.headers.get("X-Signing-Token") ?? "";
-  if (!/^[0-9a-f]{64}$/.test(token)) return respond(400);
+  if (!/^[0-9a-f]{64}$/.test(token)) return respond(400, "invalid_signing_token");
   const url = Deno.env.get("EDGE_SUPABASE_URL") || Deno.env.get("SUPABASE_URL");
   const apiKey = Deno.env.get("SUPABASE_ANON_KEY");
   const intakeJwt = Deno.env.get("CONTACTLESS_POD_DB_JWT");
   const storageKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !apiKey || !intakeJwt || !storageKey) return respond(503);
+  if (!url || !apiKey || !intakeJwt || !storageKey) return respond(503, "server_misconfigured");
 
   const rpc = async (name: string, args: Record<string, string | number | null>) => {
     const response = await fetch(`${url}/rest/v1/rpc/${name}`, {
@@ -92,7 +115,7 @@ Deno.serve(async (request) => {
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error("Signing intake unavailable.");
+      throw new Error("signing_intake_unavailable");
     }
     return response.json();
   };
@@ -123,16 +146,16 @@ Deno.serve(async (request) => {
 
   try {
     const attempt = await rpc("begin_contactless_pod_attempt_v1", {});
-    if (!attempt) return respond(409);
-    if (typeof attempt.attempt_id !== "string" || typeof attempt.storage_key !== "string") return respond(503);
+    if (!attempt) return respond(409, "signing_attempt_unavailable");
+    if (typeof attempt.attempt_id !== "string" || typeof attempt.storage_key !== "string") return respond(503, "signing_attempt_invalid");
     const storagePath = /^([a-f0-9-]{36})\/([a-f0-9-]{36})\/customer-signature-([a-f0-9-]{36})\.png$/.exec(attempt.storage_key);
-    if (storagePath?.[3] !== attempt.attempt_id) return respond(503);
+    if (storagePath?.[3] !== attempt.attempt_id) return respond(503, "signing_attempt_invalid");
     attemptId = attempt.attempt_id;
     objectKey = attempt.storage_key;
     const signature = await readSignature(request);
     if (!signature) {
       await discard();
-      return respond(400);
+      return respond(400, "invalid_signature");
     }
     const hash = await crypto.subtle.digest("SHA-256", signature);
     const digest = Array.from(new Uint8Array(hash), (value) => value.toString(16).padStart(2, "0")).join("");
@@ -147,7 +170,7 @@ Deno.serve(async (request) => {
     await upload.body?.cancel();
     if (!upload.ok) {
       await discard();
-      return respond(503);
+      return respond(503, "signature_upload_unavailable");
     }
     submitted = true;
     const accepted = await rpc("submit_contactless_pod_v1", {
@@ -155,13 +178,13 @@ Deno.serve(async (request) => {
       p_signature_sha256: digest,
       p_signature_length: signature.length,
     });
-    if (accepted === true) return respond(204);
-    if (accepted !== false) return respond(503);
+    if (accepted === true) return edge.empty(204);
+    if (accepted !== false) return respond(503, "signing_submission_unconfirmed");
     await discard();
-    return respond(409);
+    return respond(409, "signing_submission_rejected");
   } catch {
     // A lost finalize response may follow a committed proof. Preserve that object.
     if (!submitted) await discard();
-    return respond(503);
+    return respond(503, "signing_intake_unavailable");
   }
-});
+}));

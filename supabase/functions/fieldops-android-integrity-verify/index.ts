@@ -1,4 +1,4 @@
-import { readEnv } from "./_shared/mod.mjs";
+import { readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   integrityFetch, integrityReply, matchesIntegrityServiceKey, readIntegrityRequest,
 } from "./_shared/android-integrity-request.mjs";
@@ -24,7 +24,7 @@ async function rpc(name: string, input: Record<string, unknown>) {
   return response.json();
 }
 
-Deno.serve(async (req: Request) => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
   if (req.method !== "POST") return integrityReply(405, "method_not_allowed");
   if (!matchesIntegrityServiceKey(req, serviceKey)) return integrityReply(401, "authentication_required");
   const body = await readIntegrityRequest(req);
@@ -35,4 +35,4 @@ Deno.serve(async (req: Request) => {
   if (status === 403) return integrityReply(403, "verification_refused");
   if (status === 429) return integrityReply(429, "verification_rate_limited");
   return integrityReply(503, "verification_unavailable");
-});
+}));

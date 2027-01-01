@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -124,7 +125,8 @@ test('completes the callback once through the guarded proxy and keeps tokens ser
   const h = setup();
   const state = (await h.start()).searchParams.get('state');
   const done = await h.call({ action: 'callback', state, code: 'one-use-code' });
-  expect(done).toEqual({ status: 200, body: { ok: true, connection_id: CONNECTION, status: 'connected' } });
+  expect(done.status).toBe(200);
+  expectEdgeEnvelope(done.body, { ok: true, connection_id: CONNECTION, status: 'connected' });
   const [target, init] = h.fetch.mock.calls[0];
   expect(target).toBe(approved.token_url);
   expect(init).toMatchObject({ method: 'POST', redirect: 'manual', client: { options: { proxy: { url: 'https://egress.example.test' } } } });
@@ -143,7 +145,7 @@ test('completes the callback once through the guarded proxy and keeps tokens ser
 
 test('refresh keeps the old refresh token when the provider returns none', async () => {
   const h = setup({ provided: () => Response.json({ ...tokens, refresh_token: undefined }) });
-  expect((await h.call({ action: 'refresh', connection_id: CONNECTION })).body).toEqual({ ok: true, connection_id: CONNECTION, status: 'refreshed' });
+  expectEdgeEnvelope((await h.call({ action: 'refresh', connection_id: CONNECTION })).body, { ok: true, connection_id: CONNECTION, status: 'refreshed' });
   expect(h.store.finished[0].p_secret_payload.refresh_token).toBe('old-refresh');
 });
 
@@ -152,7 +154,7 @@ test.each([['ready', 'unchanged'], ['draft', 'reauth_required']])('a refusal at 
   const h = setup();
   h.store.status = before;
   const state = (await h.start()).searchParams.get('state');
-  expect((await h.call({ action: 'callback', state, denied: true })).body).toEqual({ ok: false, connection_id: CONNECTION, status });
+  expectEdgeEnvelope((await h.call({ action: 'callback', state, denied: true })).body, { ok: false, connection_id: CONNECTION, status });
   expect(h.fetch).not.toHaveBeenCalled();
   expect(h.store.finished[0]).toMatchObject({ p_status: 'reauth_required', p_secret_payload: null, p_status_reason: 'authorization_denied' });
 });
@@ -168,14 +170,14 @@ test.each([
   ['private address', { dns: ['10.0.0.5'] }],
 ])('%s keeps the working connection and is never retried', async (_name, options) => {
   const h = setup(options);
-  expect((await h.call({ action: 'refresh', connection_id: CONNECTION })).body).toEqual({ ok: false, connection_id: CONNECTION, status: 'unchanged' });
+  expectEdgeEnvelope((await h.call({ action: 'refresh', connection_id: CONNECTION })).body, { ok: false, connection_id: CONNECTION, status: 'unchanged' });
   expect(h.fetch.mock.calls.length).toBeLessThanOrEqual(1);
   expect(h.store.finished).toEqual([expect.objectContaining({ p_status_reason: 'token_exchange_failed', p_secret_payload: null })]);
 });
 
 test.each([400, 401])('only a refused grant (%s invalid_grant) asks for a new sign-in after a renewal', async (status) => {
   const h = setup({ provided: () => Response.json({ error: 'invalid_grant', error_description: 'private-detail' }, { status }) });
-  expect((await h.call({ action: 'refresh', connection_id: CONNECTION })).body).toEqual({ ok: false, connection_id: CONNECTION, status: 'reauth_required' });
+  expectEdgeEnvelope((await h.call({ action: 'refresh', connection_id: CONNECTION })).body, { ok: false, connection_id: CONNECTION, status: 'reauth_required' });
   expect(h.store.finished).toEqual([expect.objectContaining({ p_status_reason: 'invalid_grant', p_secret_payload: null })]);
 });
 
@@ -190,8 +192,9 @@ test('a callback from another session is refused before any token request', asyn
   const h = setup();
   const state = (await h.start()).searchParams.get('state');
   const other = jwt({ sub: USER, session_id: '66666666-6666-4666-8666-666666666666' });
-  expect(await h.call({ action: 'callback', state, code: 'one-use-code' }, { authorization: `Bearer ${other}` }))
-    .toEqual({ status: 409, body: { ok: false, error: { code: 'oauth_attempt_unconfirmed' } } });
+  const refused = await h.call({ action: 'callback', state, code: 'one-use-code' }, { authorization: `Bearer ${other}` });
+  expect(refused.status).toBe(409);
+  expectEdgeError(refused.body, 'oauth_attempt_unconfirmed');
   expect(h.fetch).not.toHaveBeenCalled();
 });
 
@@ -247,6 +250,8 @@ test.each([
 ])('%s stops before an attempt starts', async (_name, env, configured) => {
   const h = setup({ env });
   h.store.configured = configured;
-  expect(await h.call({ action: 'refresh', connection_id: CONNECTION })).toEqual({ status: 503, body: { ok: false, error: { code: 'oauth_not_configured' } } });
+  const refused = await h.call({ action: 'refresh', connection_id: CONNECTION });
+  expect(refused.status).toBe(503);
+  expectEdgeError(refused.body, 'oauth_not_configured');
   expect(h.store.attempts.size).toBe(0);
 });
