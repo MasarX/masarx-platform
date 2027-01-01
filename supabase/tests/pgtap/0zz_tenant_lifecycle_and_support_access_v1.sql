@@ -351,9 +351,12 @@ BEGIN
   FOR lease IN SELECT * FROM api.tenant_storage_claim_deletions_v1(100) LOOP
     RETURN NEXT ok(lease.organization_id = acme AND api.tenant_storage_authorize_deletion_v1(lease.id,lease.lease_token),
       'worker needs a permit for the requested tenant');
+    PERFORM set_config('request.method','DELETE',true), set_config('request.jwt.claim.role','service_role',true),
+      set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',lease.lease_token)::text,true);
     DELETE FROM storage.objects WHERE (bucket_id,name) = (lease.bucket_id,lease.object_name);
     RETURN NEXT ok(api.tenant_storage_record_deletion_v1(lease.id,lease.lease_token,true),'worker records confirmed absence');
   END LOOP;
+  PERFORM set_config('request.headers','{}',true), set_config('request.method','',true);
   UPDATE tenant_erasure_worker_v1 SET last_claim_at = '-infinity';
   PERFORM public.tenant_erasure_tick_v1();
   RETURN NEXT ok(EXISTS (SELECT FROM auth.users WHERE id = admin),'stale dispatcher blocks even an empty queue');

@@ -10,7 +10,7 @@ BEGIN
     CREATE FUNCTION public.retention_is_held_v1(text,uuid,uuid,timestamptz)
     RETURNS boolean LANGUAGE sql AS $fn$
       SELECT EXISTS (SELECT FROM public.retention_legal_holds WHERE relation_name = $1 AND record_id = $2
-        AND (organization_id IS NULL OR organization_id = $3) AND (released_at IS NULL OR released_at > $4));
+        AND (organization_id IS NULL OR organization_id = $3) AND (released_at IS NULL OR released_at > $4 OR released_at > statement_timestamp()));
     $fn$;
   END IF;
   IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN

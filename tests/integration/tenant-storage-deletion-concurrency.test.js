@@ -11,6 +11,10 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
   const org = randomUUID();
   const id = randomUUID();
   const key = org + '/race';
+  const hold = randomUUID();
+  const heldKey = org + '/held';
+  const objectId = randomUUID();
+  let hasRetention = false;
   const original = randomUUID();
   const replacement = randomUUID();
   const authorize = token => worker.query(
@@ -31,6 +35,9 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await writer.query("SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1'");
     await writer.query("INSERT INTO public.organizations(id,name,slug) VALUES ($1,'Storage race',$2)", [org, 'race-' + org]);
     await writer.query("INSERT INTO public.organization_lifecycle(organization_id,status) VALUES ($1,'closed')", [org]);
+    await writer.query(
+      "SELECT public.register_storage_object_ownership_v1('labels',$1,$2,'artifacts',$3)", [heldKey, org, objectId],
+    );
     await writer.query('COMMIT');
 
     // A first registration racing the very first enqueue must see the
@@ -40,6 +47,56 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await expect(register()).rejects.toMatchObject({ code: '55P03' });
     await writer.query('COMMIT');
     await expect(register()).rejects.toMatchObject({ code: '42501', message: 'storage_path_reserved_for_erasure' });
+
+    // Simulate the authorized handoff in a second session, without deleting
+    // any Storage metadata. OPS-01 may be absent on the isolated stack.
+    hasRetention = (await writer.query(
+      "SELECT to_regclass('public.retention_legal_holds') IS NOT NULL AS present",
+    )).rows[0].present;
+    await writer.query(
+      `INSERT INTO public.tenant_storage_deletion_ledger_v1
+        (organization_id,bucket_id,object_name,object_id,status,attempts,lease_token,lease_until,next_attempt_at,delete_authorized_at)
+       VALUES ($1,'labels',$2,$3,'processing',1,$4,'infinity','infinity',clock_timestamp())
+       ON CONFLICT (bucket_id,object_name) DO UPDATE SET
+         object_id=$3,status='processing',attempts=1,lease_token=$4,lease_until='infinity',
+         next_attempt_at='infinity',delete_authorized_at=clock_timestamp(),deleted_at=NULL`,
+      [org, heldKey, objectId, hold],
+    );
+    await worker.query('CREATE TEMP TABLE deletion_probe(id uuid, bucket_id text, name text)');
+    await worker.query(
+      'CREATE TRIGGER guard BEFORE DELETE ON deletion_probe FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1()',
+    );
+    await worker.query("INSERT INTO deletion_probe VALUES ($1,'labels',$2)", [objectId, heldKey]);
+    await worker.query(
+      `SELECT set_config('request.headers',$1,false), set_config('request.method','DELETE',false),
+              set_config('request.jwt.claim.role','service_role',false)`,
+      [JSON.stringify({ 'x-tenant-storage-lease': hold })],
+    );
+    const attempt = () => worker.query('DELETE FROM pg_temp.deletion_probe');
+    if (!hasRetention) {
+      await expect(attempt()).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
+    } else {
+      await writer.query("SET lock_timeout = '200ms'");
+      await writer.query('BEGIN');
+      await writer.query(
+        `INSERT INTO public.retention_legal_holds(id,relation_name,record_id,organization_id,reason,released_at)
+         VALUES ($1,'storage.objects',$2,$3,'synthetic concurrent hold',clock_timestamp()+interval '1 day')`,
+        [hold, objectId, org],
+      );
+      await expect(attempt()).rejects.toMatchObject({ code: '55P03' });
+      await writer.query('COMMIT');
+      await expect(attempt()).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
+      await writer.query('UPDATE public.retention_legal_holds SET released_at=statement_timestamp() WHERE id=$1', [hold]);
+      await worker.query('BEGIN');
+      expect((await attempt()).rowCount).toBe(1);
+      await expect(writer.query(
+        'UPDATE public.retention_legal_holds SET released_at=NULL WHERE id=$1', [hold],
+      )).rejects.toMatchObject({ code: '55P03' });
+      await worker.query('COMMIT');
+      expect((await writer.query(
+        'UPDATE public.retention_legal_holds SET released_at=NULL WHERE id=$1', [hold],
+      )).rowCount).toBe(1);
+    }
 
     // Seed the post-Storage boundary without issuing any Storage request.
     // The transaction replacing the lease is held open across both RPCs.
@@ -77,8 +134,10 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     )).rows).toEqual([{ status: 'dead', lease_token: null, last_error: 'ambiguous' }]);
   } finally {
     try {
+      await worker.query('ROLLBACK');
       await writer.query('ROLLBACK');
-      await writer.query('DELETE FROM public.tenant_storage_deletion_ledger_v1 WHERE id=$1', [id]);
+      if (hasRetention) await writer.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);
+      await writer.query('DELETE FROM public.tenant_storage_deletion_ledger_v1 WHERE organization_id=$1', [org]);
       await writer.query('DELETE FROM public.tenant_storage_requests_v1 WHERE organization_id=$1', [org]);
       await writer.query('DELETE FROM public.organizations WHERE id=$1', [org]);
     } finally {
