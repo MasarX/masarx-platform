@@ -17,12 +17,12 @@ beforeAll(async () => {
 });
 
 function evaluate(source, bindings) {
-  const module = { exports: {} };
+  const sandboxModule = { exports: {} };
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, console, ...shared, ...bindings });
-  return module.exports;
+  vm.runInNewContext(code, { module: sandboxModule, exports: sandboxModule.exports, console, ...shared, ...bindings });
+  return sandboxModule.exports;
 }
 
 function functions(name, names, bindings) {
@@ -45,11 +45,16 @@ function handler(name, rpc, from) {
     EDGE_SUPABASE_SERVICE_ROLE_KEY: 'service',
   };
   evaluate(fs.readFileSync(path.join(root, name, 'index.ts'), 'utf8'), {
-    URL, Request, Response, Headers,
+    URL, Request, Response, Headers, Date,
     Deno: { serve: fn => { serve = fn; } },
     require(specifier) {
       if (specifier === 'npm:@supabase/supabase-js@2.119.0') {
-        return { createClient: () => ({ rpc, storage: { from } }) };
+        return { createClient: (_url, key, options) => {
+          if (name !== 'ui-resource-download') return { rpc, storage: { from } };
+          if (key === mockEnv.EDGE_SUPABASE_SERVICE_ROLE_KEY) return { storage: { from } };
+          expect(options.global.headers.Authorization).toBe('Bearer fixture');
+          return { rpc };
+        } };
       }
       if (specifier.endsWith('/mod.mjs')) return { ...shared, readEnv: key => mockEnv[key] || '' };
       if (specifier.endsWith('/cors.mjs')) return cors;
@@ -249,6 +254,87 @@ test('UI resource download signs a support file for two minutes at most', async 
   expect(response.status).toBe(200);
   expect(rpc).toHaveBeenCalledWith('ui_get_support_case_file_v1', { p_message_id: 'message' });
   expect(createSignedUrls).toHaveBeenCalledWith([key], 120);
+});
+
+describe('platform export downloads', () => {
+  const now = Date.UTC(2026, 11, 30);
+  const id = randomUUID();
+  const bucket = 'platform-exports';
+  const key = `${bucket}/${id}/archive.jsonl`;
+  const deadline = seconds => new Date(now + seconds * 1000).toISOString();
+  const record = { job_id: id, bucket, key, expires_at: deadline(16.5) };
+
+  const rpc = jest.fn();
+  const createSignedUrls = jest.fn();
+  const from = jest.fn(() => ({ createSignedUrls }));
+  let serve;
+  beforeAll(() => { serve = handler('ui-resource-download', rpc, from); });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Date, 'now').mockReturnValue(now);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  async function download(data, signedSeconds = 16, requestId = id) {
+    const payload = Buffer.from(JSON.stringify({ exp: now / 1000 + signedSeconds })).toString('base64url');
+    const token = signedSeconds === null ? 'invalid' : ['fixture', payload, 'signature'].join('.');
+    const signedUrl = `https://storage.example.test/storage/v1/object/sign/${bucket}/${key}?token=${token}`;
+    createSignedUrls.mockResolvedValue({ data: [{ signedUrl }] });
+    rpc.mockResolvedValue({ data, error: data ? null : { message: 'denied' } });
+    const response = await serve(
+      new Request('https://example.test/download?expires_seconds=86400', {
+        method: 'POST',
+        headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          resource: 'platform_export', id: requestId, expires_seconds: 999999,
+          expires_at: deadline(86400), bucket: 'labels', key: foreignKey,
+        }),
+      }),
+    );
+    return { response, signedUrl };
+  }
+
+  test.each([[16.5, 16], [3600, 120]])('bounds the signed lifetime with %s seconds left', async (left, ttl) => {
+    const { response, signedUrl } = await download({ ...record, expires_at: deadline(left) }, ttl);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      url: signedUrl, expires_at: deadline(ttl),
+      correlation_id: expect.any(String), request_id: expect.any(String), trace_id: expect.any(String),
+    });
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(rpc).toHaveBeenCalledWith('platform_export_download_v1', { p_job_id: id });
+    expect(from).toHaveBeenCalledWith(bucket);
+    expect(createSignedUrls).toHaveBeenCalledWith([key], ttl);
+  });
+
+  test.each([
+    ['denied', null],
+    ['wrong job', { ...record, job_id: randomUUID() }],
+    ['another bucket', { ...record, bucket: 'labels' }],
+    ['another job folder', { ...record, key: `${bucket}/${foreignKey}` }],
+    ['traversal', { ...record, key: `${bucket}/${id}/../file` }],
+    ['encoded traversal', { ...record, key: `${bucket}/${id}/%2e%2e/file` }],
+    ['expired', { ...record, expires_at: deadline(0) }],
+    ['less than a second left', { ...record, expires_at: deadline(0.9) }],
+    ['missing deadline', { ...record, expires_at: null }],
+  ])('never signs a file with %s', async (_case, data) => {
+    const { response } = await download(data);
+    expect(response.status).toBe(404);
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  test('rejects a malformed job UUID before authorization', async () => {
+    const { response } = await download(record, 16, 'invalid');
+    expect(response.status).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  test.each([17, 0, null])('withholds a late, expired or malformed Storage token (%s)', async seconds => {
+    const { response, signedUrl } = await download(record, seconds);
+    expect(response.status).toBe(502);
+    expect(await response.text()).not.toContain(signedUrl);
+  });
 });
 
 describe.each([

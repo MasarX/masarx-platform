@@ -21,3 +21,10 @@ test('each new migration source names the file that writes it', () => {
   }
   expect(mismatches).toEqual([]);
 });
+
+test('the restamped cross-tenant export worker keeps its source marker current', () => {
+  const file = '20261230112812_platform_cross_tenant_export_worker_v1.sql';
+  const sql = fs.readFileSync(path.join(migrations, file), 'utf8');
+
+  expect(sql).toContain(`'migration:${file}'`);
+});
