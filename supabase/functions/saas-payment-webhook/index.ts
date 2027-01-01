@@ -21,6 +21,9 @@ const reply = (status: number, body: JsonRecord) =>
     },
   });
 
+const fail = (status: number, code: string) =>
+  reply(status, { ok: false, error: { code } });
+
 async function readRawBody(req: Request): Promise<string> {
   if (!req.body) throw new Error("invalid_body");
   const reader = req.body.getReader();
@@ -62,34 +65,21 @@ function objectValue(value: unknown): JsonRecord | null {
 }
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
-  if (req.method !== "POST")
-    return reply(405, { ok: false, error: { code: "method_not_allowed" } });
+  if (req.method !== "POST") return fail(405, "method_not_allowed");
   const provider = (req.headers.get("x-payment-provider") || "")
     .trim()
     .toLowerCase();
   const signature = req.headers.get("x-payment-signature") || "";
   const eventHeader = (req.headers.get("x-payment-event-id") || "").trim();
   if (!provider || !signature)
-    return reply(401, {
-      ok: false,
-      error: { code: "payment_signature_required" },
-    });
+    return fail(401, "payment_signature_required");
   let rawBody: string;
   try {
     rawBody = await readRawBody(req);
   } catch (error) {
-    return reply(
-      error instanceof Error && error.message === "body_too_large" ? 413 : 400,
-      {
-        ok: false,
-        error: {
-          code:
-            error instanceof Error && error.message === "body_too_large"
-              ? "payment_body_too_large"
-              : "payment_body_invalid",
-        },
-      },
-    );
+    return error instanceof Error && error.message === "body_too_large"
+      ? fail(413, "payment_body_too_large")
+      : fail(400, "payment_body_invalid");
   }
   let payload: JsonRecord;
   try {
@@ -98,10 +88,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       throw new Error("invalid_payload");
     payload = parsed as JsonRecord;
   } catch {
-    return reply(400, {
-      ok: false,
-      error: { code: "payment_payload_invalid" },
-    });
+    return fail(400, "payment_payload_invalid");
   }
   try {
     const config = objectValue(
@@ -117,23 +104,13 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       !secret ||
       !(await verifyWebhookSignature(rawBody, signature, secret))
     ) {
-      return reply(401, {
-        ok: false,
-        error: { code: "payment_signature_invalid" },
-      });
+      return fail(401, "payment_signature_invalid");
     }
     const payloadEventId =
       typeof payload.event_id === "string" ? payload.event_id.trim() : "";
-    if (!payloadEventId)
-      return reply(400, {
-        ok: false,
-        error: { code: "payment_event_id_required" },
-      });
+    if (!payloadEventId) return fail(400, "payment_event_id_required");
     if (eventHeader && eventHeader !== payloadEventId)
-      return reply(400, {
-        ok: false,
-        error: { code: "payment_event_id_mismatch" },
-      });
+      return fail(400, "payment_event_id_mismatch");
     const result = objectValue(
       await callRpc("saas_payment_ingest_webhook_v1", {
         p_provider: provider,
@@ -142,10 +119,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       }),
     );
     if (!result)
-      return reply(502, {
-        ok: false,
-        error: { code: "payment_reconciliation_unavailable" },
-      });
+      return fail(502, "payment_reconciliation_unavailable");
     return reply(result.accepted === false ? 422 : 200, {
       ok: result.accepted !== false,
       ...result,
@@ -160,9 +134,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     console.warn(
       JSON.stringify({ event: "saas_payment_webhook_failed", provider, code }),
     );
-    return reply(code === "payment_webhook_misconfigured" ? 503 : 502, {
-      ok: false,
-      error: { code },
-    });
+    return fail(code === "payment_webhook_misconfigured" ? 503 : 502, code);
   }
 }));

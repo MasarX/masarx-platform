@@ -97,10 +97,10 @@
   },
   {
     "file": "20261230123011_saas_payment_adapters_dunning_v1.sql",
-    "sha256": "c979bf630d6a5fee31bb8c887bbbfe6a2fd332b71bd0c9f5d54ee369e4f5ad3c",
+    "sha256": "fd509ed05099b59c73590126789d44cba6ee70558ca91fd7e2c469b14193920d",
     "issue": 3000,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:26:07Z",
-    "reason": "Adds payment adapter, checkout, reconciliation and retry tables with restricted grants, registers hourly dunning and updates standing to respect provider grace. No existing tables, columns or rows are removed."
+    "approvedAt": "2027-01-01T04:05:42Z",
+    "reason": "Adds restricted payment, checkout, reconciliation and retry tables and an internal retry policy view. Schedules hourly dunning and enforces provider or invoice grace in standing. No existing tables, columns or rows are removed."
   }
 ]

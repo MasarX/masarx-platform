@@ -369,8 +369,15 @@ BEGIN
 END;
 $function$;
 
--- Renewal, manual review and webhooks use the same standing decision. Invoices
--- without an adapter retain the original billing policy and strict grace boundary.
+-- Only executable steps defer ordinary invoice grace. Standing and the worker
+-- must agree even if a provider is disabled or its schedule changes mid-retry.
+CREATE VIEW public.saas_payment_retry_steps_v1 WITH (security_invoker = true) AS
+SELECT p.provider_key, p.attempt_no, p.delay_seconds, p.grace_seconds,
+  CASE WHEN p.attempt_no = a.max_retries THEN 'grace' ELSE p.next_state END AS next_state
+FROM public.saas_payment_retry_policies p JOIN public.saas_payment_adapters a USING (provider_key)
+WHERE a.enabled AND p.attempt_no <= a.max_retries;
+REVOKE ALL ON public.saas_payment_retry_steps_v1 FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.saas_refresh_standing_v1(p_org UUID, p_now TIMESTAMPTZ)
 RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
@@ -383,11 +390,15 @@ BEGIN
       AND i.status <> 'open' AND d.state <> 'resolved';
   SELECT * INTO v_sub FROM public.saas_subscriptions WHERE organization_id = p_org FOR UPDATE;
   IF NOT FOUND OR v_sub.status IN ('trialing', 'canceled') THEN RETURN; END IF;
-  SELECT CASE WHEN bool_or(CASE WHEN d.invoice_id IS NULL THEN i.due_at + make_interval(days => v_grace) < p_now
-                                ELSE d.state = 'suspended' END) THEN 'suspended'
-              WHEN count(*) > 0 THEN 'past_due' ELSE 'active' END INTO v_next
+  SELECT CASE WHEN bool_or(d.state = 'suspended' OR CASE
+      WHEN d.grace_until IS NOT NULL THEN d.grace_until <= p_now
+      WHEN p.attempt_no IS NULL THEN i.due_at + make_interval(days => v_grace) < p_now
+      ELSE false END) THEN 'suspended'
+    WHEN count(*) > 0 THEN 'past_due' ELSE 'active' END INTO v_next
   FROM public.saas_invoices i LEFT JOIN public.saas_payment_dunning d
     ON d.invoice_id = i.id AND d.organization_id = i.organization_id
+  LEFT JOIN public.saas_payment_retry_steps_v1 p ON d.state IN ('due','retrying')
+    AND p.provider_key = d.provider_key AND p.attempt_no = d.attempt_no + 1
   WHERE i.organization_id = p_org AND i.status = 'open' AND i.due_at < p_now;
   IF v_next <> v_sub.status THEN
     UPDATE public.saas_subscriptions SET status = v_next, version = version + 1 WHERE organization_id = p_org;
@@ -402,24 +413,25 @@ DECLARE
   v_count INTEGER;
   v_orgs UUID[];
   v_org UUID;
+  v_grace INTEGER := (public.resolve_settings('saas_billing_policy', 'global', NULL)->>'grace_days')::integer;
 BEGIN
   WITH due AS (
-    SELECT d.invoice_id, p.attempt_no, p.delay_seconds, p.grace_seconds,
-      CASE WHEN p.attempt_no >= a.max_retries THEN 'grace' ELSE p.next_state END AS next_state
+    SELECT d.invoice_id, p.attempt_no, p.delay_seconds, p.grace_seconds, p.next_state
     FROM public.saas_payment_dunning d
     JOIN public.saas_invoices i ON i.id = d.invoice_id AND i.organization_id = d.organization_id
-    JOIN public.saas_payment_adapters a ON a.provider_key = d.provider_key AND a.enabled
-    LEFT JOIN public.saas_payment_retry_policies p ON p.provider_key = d.provider_key AND p.attempt_no = d.attempt_no + 1
-    WHERE i.status = 'open' AND i.due_at <= p_now AND (
-      (d.state IN ('due','retrying') AND COALESCE(d.next_attempt_at, i.due_at) <= p_now AND p.attempt_no IS NOT NULL)
-      OR (d.state = 'grace' AND d.grace_until <= p_now))
+    LEFT JOIN public.saas_payment_retry_steps_v1 p ON d.state IN ('due','retrying') AND d.grace_until IS NULL
+      AND p.provider_key = d.provider_key AND p.attempt_no = d.attempt_no + 1
+    WHERE i.status = 'open' AND i.due_at <= p_now AND d.state IN ('due','retrying','grace')
+      AND CASE WHEN d.grace_until IS NOT NULL THEN d.grace_until <= p_now
+               WHEN p.attempt_no IS NULL THEN i.due_at + make_interval(days => v_grace) < p_now
+               ELSE COALESCE(d.next_attempt_at, i.due_at) <= p_now END
     FOR UPDATE OF i, d SKIP LOCKED
   ), changed AS (
     UPDATE public.saas_payment_dunning d
-    SET attempt_no = CASE WHEN d.state = 'grace' THEN d.attempt_no ELSE p.attempt_no END,
-        state = CASE WHEN d.state = 'grace' THEN 'suspended' ELSE p.next_state END,
-        next_attempt_at = CASE WHEN d.state <> 'grace' AND p.next_state = 'retrying' THEN p_now + make_interval(secs => p.delay_seconds) END,
-        grace_until = CASE WHEN d.state = 'grace' THEN d.grace_until WHEN p.next_state = 'grace' THEN p_now + make_interval(secs => p.grace_seconds) END
+    SET attempt_no = COALESCE(p.attempt_no, d.attempt_no),
+        state = CASE WHEN p.next_state = 'grace' AND p.grace_seconds = 0 THEN 'suspended' ELSE COALESCE(p.next_state, 'suspended') END,
+        next_attempt_at = CASE WHEN p.next_state = 'retrying' THEN p_now + make_interval(secs => p.delay_seconds) END,
+        grace_until = CASE WHEN p.next_state = 'grace' THEN p_now + make_interval(secs => p.grace_seconds) ELSE d.grace_until END
     FROM due p WHERE p.invoice_id = d.invoice_id
     RETURNING d.organization_id, d.state
   )

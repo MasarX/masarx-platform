@@ -53,14 +53,19 @@ SELECT ok((SELECT attempt_no = 2 AND next_attempt_at = now() + interval '7 hours
 SELECT is(saas_payment_dunning_tick_v1(now() + interval '7 hours'), 1, 'enters grace once');
 SELECT ok((SELECT state = 'grace' AND attempt_no = 3 AND next_attempt_at IS NULL AND grace_until = now() + interval '343 hours' FROM retry), 'full grace window');
 SELECT is(pg_temp.event('another-decline', 'payment.failed')->>'accepted', 'false', 'new decline does not restart grace');
+UPDATE saas_payment_adapters SET enabled = false WHERE provider_key = 'synthetic';
 SELECT saas_refresh_standing_v1(pg_temp.uid(1), now() + interval '342 hours');
 SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(1)), 'past_due', 'ordinary standing refresh respects grace');
 SELECT is(saas_payment_dunning_tick_v1(now() + interval '342 hours'), 0, 'no early suspension');
+SELECT saas_refresh_standing_v1(pg_temp.uid(1), now() + interval '343 hours');
+SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(1)), 'suspended', 'standing enforces grace even if the tick was skipped');
 SELECT is(saas_payment_dunning_tick_v1(now() + interval '343 hours'), 1, 'suspends at expiry');
 SELECT is(saas_payment_dunning_tick_v1(now() + interval '343 hours'), 0, 'same tick is idempotent');
 SELECT is((SELECT state FROM retry), 'suspended', 'dunning reached suspension');
 SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(1)), 'suspended', 'subscription suspended');
 SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(2)), 'active', 'other tenant untouched');
+SELECT ok((SELECT attempt_no = 3 AND grace_until = now() + interval '343 hours' FROM retry), 'disabled provider preserves deadline and attempt');
+UPDATE saas_payment_adapters SET enabled = true WHERE provider_key = 'synthetic';
 SELECT is(pg_temp.event('settle', 'payment.succeeded')->>'accepted', 'true', 'synthetic settlement succeeds');
 SELECT is(pg_temp.event('settle', 'payment.failed')->>'code', 'payment_event_conflict', 'conflicting payload cannot overwrite receipt');
 SELECT is(pg_temp.event('settle', 'payment.succeeded')->>'accepted', 'true', 'original receipt still succeeds');
@@ -70,9 +75,37 @@ SELECT is(saas_payment_dunning_tick_v1(now() + interval '400 hours'), 0, 'paid i
 SELECT ok((SELECT state = 'resolved' AND grace_until IS NULL AND next_attempt_at IS NULL FROM retry), 'payment clears timers');
 SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(1)), 'active', 'standing restored');
 SELECT is((SELECT count(*) FROM saas_payments WHERE invoice_id = (SELECT id FROM checkout) AND status = 'confirmed'), 1::bigint, 'one confirmed payment');
+-- A stalled collection falls back to the invoice policy, never a fresh window from the tick.
+CREATE TEMP VIEW stalled AS SELECT d.*, i.due_at + make_interval(days =>
+  (resolve_settings('saas_billing_policy', 'global', NULL)->>'grace_days')::int) AS deadline
+  FROM saas_payment_dunning d JOIN saas_invoices i ON i.id = d.invoice_id WHERE d.organization_id = pg_temp.uid(2);
+INSERT INTO saas_payment_dunning (invoice_id, organization_id, provider_key)
+SELECT id, organization_id, 'bank_transfer' FROM bills WHERE organization_id = pg_temp.uid(2);
+SELECT is(saas_payment_dunning_tick_v1(now()), 1, 'enabled bank transfer enters grace');
+SELECT is(saas_payment_dunning_tick_v1(grace_until), 1, 'enabled adapter expires at its deadline') FROM stalled;
+SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(2)), 'suspended', 'tick refreshes standing without a billing run');
+UPDATE saas_payment_dunning SET state = 'due', attempt_no = 0, grace_until = NULL WHERE organization_id = pg_temp.uid(2);
+UPDATE saas_payment_retry_policies SET grace_seconds = 0 WHERE provider_key = 'bank_transfer' AND attempt_no = 1;
+SELECT is(saas_payment_dunning_tick_v1(now()), 1, 'zero grace takes effect immediately');
+SELECT ok((SELECT state = 'suspended' AND attempt_no = 1 AND grace_until = now() FROM stalled), 'zero grace expires on the final attempt');
+SELECT is(saas_payment_dunning_tick_v1(now()), 0, 'zero grace does not require another transition');
+UPDATE saas_payment_dunning SET state = 'due', attempt_no = 0, grace_until = NULL WHERE organization_id = pg_temp.uid(2);
+UPDATE saas_payment_adapters SET enabled = false WHERE provider_key = 'bank_transfer';
+SELECT is(saas_payment_dunning_tick_v1(deadline), 0, 'disabled adapter respects ordinary grace boundary') FROM stalled;
+SELECT is(saas_payment_dunning_tick_v1(deadline + interval '1 hour'), 1, 'disabled due invoice expires') FROM stalled;
+SELECT ok((SELECT state = 'suspended' AND attempt_no = 0 FROM stalled), 'no disabled attempt');
+UPDATE saas_payment_adapters SET enabled = true WHERE provider_key = 'bank_transfer';
+UPDATE saas_payment_dunning SET state = 'retrying', attempt_no = 1 WHERE organization_id = pg_temp.uid(2);
+SELECT saas_refresh_standing_v1(organization_id, deadline) FROM stalled;
+SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(2)), 'past_due', 'missing second step retains invoice grace');
+SELECT is(saas_payment_dunning_tick_v1(deadline), 0, 'no early fallback suspension') FROM stalled;
+SELECT saas_refresh_standing_v1(organization_id, deadline + interval '1 hour') FROM stalled;
+SELECT is((SELECT status FROM saas_subscriptions WHERE organization_id = pg_temp.uid(2)), 'suspended', 'skipped tick cannot strand retry');
+SELECT is(saas_payment_dunning_tick_v1(deadline + interval '1 day'), 1, 'late tick catches missing step') FROM stalled;
+SELECT is(saas_payment_dunning_tick_v1(deadline + interval '1 day'), 0, 'missing step expires once') FROM stalled;
+SELECT ok((SELECT state = 'suspended' AND attempt_no = 1 FROM stalled), 'missing policy cannot advance attempt');
 -- Manual review uses the same standing refresh after closing an invoice.
-INSERT INTO saas_payment_dunning (invoice_id, organization_id, provider_key, state, next_attempt_at)
-SELECT id, organization_id, 'bank_transfer', 'due', now() + interval '1 hour' FROM bills WHERE organization_id = pg_temp.uid(2);
+UPDATE saas_payment_dunning SET state = 'due', attempt_no = 0, next_attempt_at = now() + interval '1 hour' WHERE organization_id = pg_temp.uid(2);
 SELECT is(saas_payment_dunning_tick_v1(now()), 0, 'explicit future due date is respected');
 UPDATE saas_invoices SET status = 'paid', paid_at = now() WHERE id IN (SELECT id FROM bills WHERE organization_id = pg_temp.uid(2));
 SELECT saas_refresh_standing_v1(pg_temp.uid(2), now());
