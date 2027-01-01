@@ -479,14 +479,17 @@ BEGIN
   END IF;
 
   IF v_platform THEN
+    v_org := NULLIF(btrim(p_args->>'organization_id'), '')::uuid;
     v_jobs := public.ui_background_work_v1()->'jobs';
+  ELSIF NULLIF(btrim(p_args->>'organization_id'), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'Only platform operators may filter organizations' USING ERRCODE = '42501';
   END IF;
 
   WITH visible AS MATERIALIZED (
     SELECT q.id, q.organization_id, q.queue_key, q.worker_name, q.status, q.reason_code,
       q.attempts, q.created_at, q.updated_at, q.source_kind, q.source_id
-    FROM public.system_work_live_queue_v1(CASE WHEN v_platform THEN NULL ELSE v_org END) q
-    WHERE (v_platform OR q.organization_id = v_org)
+    FROM public.system_work_live_queue_v1(v_org) q
+    WHERE (v_org IS NULL OR q.organization_id = v_org)
       AND (v_queue IS NULL OR q.queue_key = v_queue)
       AND (v_status IS NULL OR q.status = v_status)
   ), recent AS (
@@ -522,7 +525,7 @@ BEGIN
       'max_inflight', max_inflight, 'max_per_minute', max_per_minute, 'enabled', enabled)
       ORDER BY scope_type, queue_key) AS rows
     FROM public.system_work_noisy_neighbor_policy
-    WHERE v_platform OR (scope_type = 'tenant' AND scope_id = v_org) OR scope_type = 'system'
+    WHERE scope_type = 'system' OR v_org IS NULL OR scope_id = v_org
   )
   SELECT jsonb_build_object('scope', CASE WHEN v_platform THEN 'platform' ELSE 'organization' END,
     'checked_at', now(), 'queues', COALESCE((SELECT rows FROM queues), '[]'::jsonb),

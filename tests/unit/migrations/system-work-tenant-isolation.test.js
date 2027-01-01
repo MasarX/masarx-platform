@@ -23,12 +23,8 @@ describe('SystemWork tenant isolation', () => {
   });
 
   test('projection upserts and source bindings are organization-scoped', () => {
-    expect(migration).toContain(
-      'ON CONFLICT (organization_id, source_kind, source_id) DO NOTHING',
-    );
-    expect(migration).toContain(
-      'ON public.system_work_queue_items (organization_id, source_kind, source_id)',
-    );
+    expect(migration).toContain('ON CONFLICT (organization_id, source_kind, source_id) DO NOTHING');
+    expect(migration).toContain('ON public.system_work_queue_items (organization_id, source_kind, source_id)');
     expect(migration).toContain(
       'CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(\n  p_source_kind TEXT,\n  p_source_id UUID,\n  p_organization_id UUID,',
     );

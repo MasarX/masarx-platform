@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(85);
+SELECT plan(90);
 SELECT has_table('public', 'system_work_queue_items', 'queue projection exists');
 SELECT has_table('public', 'system_work_action_log', 'append-only action ledger exists');
 SELECT has_function('public', 'ui_system_work_v1', ARRAY['jsonb'], 'redacted projection function exists');
@@ -127,6 +127,10 @@ SELECT throws_ok($$SELECT api.ui_system_work_action_v1('{"action":"pause_worker"
   "reason":"test","idempotency_key":"pause"}')$$, '42501', NULL, 'tenant cannot pause a worker');
 SELECT throws_ok('SELECT * FROM public.system_work_queue_items', '42501', NULL, 'raw reads fail');
 SELECT is(api.ui_system_work_v1('{}')->'workers', '[]'::jsonb, 'tenant cannot read global worker state');
+SELECT throws_ok(format('SELECT api.ui_system_work_v1(%L)', jsonb_build_object('organization_id', organization_b)),
+  '42501', NULL, 'tenant cannot read another organization by filter') FROM system_work_collision_ids;
+SELECT throws_ok(format('SELECT api.ui_system_work_v1(%L)', jsonb_build_object('organization_id', organization_a)),
+  '42501', NULL, 'the filter is platform-only even for an own-organization UUID') FROM system_work_collision_ids;
 SELECT is(jsonb_array_length(api.ui_system_work_v1('{"queue_key":"labels"}')->'dlq'), 1,
   'tenant sees only its own matching label');
 SELECT throws_ok(format('SELECT api.ui_system_work_action_v1(%L)', jsonb_build_object('source_kind', 'label_job',
@@ -163,6 +167,10 @@ SELECT is((SELECT status FROM public.label_jobs WHERE id = source_id AND organiz
 SELECT is(api.ui_system_work_v1('{"queue_key":"requests"}') #>> '{queues,0,waiting}', '1', 'retry is visible immediately');
 UPDATE public.users SET access_scope_type = 'platform' WHERE id = auth.uid();
 SET LOCAL ROLE authenticated;
+SELECT is(api.ui_system_work_v1(jsonb_build_object('organization_id', organization_b, 'queue_key', 'labels',
+  'status', 'failed')) #>> '{dlq,0,organization_id}', organization_b::text, 'platform can select the other tenant') FROM system_work_collision_ids;
+SELECT is(api.ui_system_work_v1(jsonb_build_object('organization_id', organization_a, 'queue_key', 'labels',
+  'status', 'failed'))->'queues', '[]'::jsonb, 'neither a foreign failure nor an own running label counts') FROM system_work_collision_ids;
 SELECT is(jsonb_typeof(api.ui_system_work_v1('{}')->'jobs'), 'array', 'platform reads include scheduled jobs');
 SELECT throws_ok($$SELECT api.ui_system_work_action_v1('{"action":"pause_worker","worker_name":"label_job_renderer",
   "reason":"test","idempotency_key":"invalid"}')$$, '22023', NULL, 'unsupported renderer pauses are refused');
@@ -179,6 +187,8 @@ SELECT is(api.ui_system_work_action_v1('{"action":"resume_worker","worker_name":
 SELECT is(api.ui_system_work_action_v1(jsonb_build_object('action','policy_upsert','scope_id',organization_a,
   'queue_key','requests','max_inflight',7,'reason','test','idempotency_key','policy'))->>'status',
   'policy_upsert_applied', 'policy defaults to tenant scope') FROM system_work_collision_ids;
+SELECT ok(NOT EXISTS (SELECT FROM jsonb_array_elements(api.ui_system_work_v1(jsonb_build_object('organization_id',
+  organization_b))->'policies') p WHERE p->>'scope_id' = organization_a::text), 'filter excludes other tenant policies') FROM system_work_collision_ids;
 RESET ROLE;
 SELECT is((SELECT reason FROM public.check_throttle('domain_events_worker')), 'forced', 'resume restores force');
 SELECT is((public.system_work_resolve_policy_v1('requests',organization_a)).max_inflight, 7,

@@ -19,6 +19,7 @@ describe('SystemWork read side-effect boundary', () => {
     expect(migration).toContain(
       'REVOKE ALL ON FUNCTION public.system_work_live_queue_v1(uuid,text,uuid) FROM PUBLIC, anon, authenticated, service_role;',
     );
-    expect(migration).toContain('public.system_work_live_queue_v1(CASE WHEN v_platform THEN NULL ELSE v_org END)');
+    expect(migration).toMatch(/IF v_platform THEN\s+v_org := NULLIF\(btrim\(p_args->>'organization_id'/);
+    expect(migration).toContain('FROM public.system_work_live_queue_v1(v_org) q');
   });
 });
