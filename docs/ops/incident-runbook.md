@@ -137,7 +137,7 @@ The scheduled `outbound-wake` invokes `platform-export-worker` with the internal
 
 Each sweep fails claims older than five minutes and prioritizes cleanup. For eligible failed, cancelled and expired jobs, Storage rechecks scope, object identity and holds on each single-object DELETE. Verify `storage_deleted_at` and object absence. Preserve held files, ambiguous reservations and files without a provable job scope for authorized reconciliation. A cleanup sweep never publishes work.
 
-Otherwise one queued request can produce a private JSON artifact with a `pages` array of selected tenants, datasets, redacted rows and cursors. Artifacts expire after one hour. Requests exceeding 8 MiB, 1,000 pages or 55 seconds fail without publishing partial results. Request a smaller selection if needed.
+Otherwise one queued request can produce a private JSON artifact with a `pages` array of selected tenants, datasets and redacted rows. The worker requires `api.platform_export_read_page_v2` and the shared tenant export registry. Keep full primary-key cursors private between the database and worker. Never log them or retry a refused page with the UUID-only reader. Artifacts expire after one hour. The 8 MiB limit applies to the complete JSON artifact, including delimiters. Escaping can make the worker response larger. Exports exceeding the artifact limit, 1,000 pages or 55 seconds fail without publishing partial results. Request a smaller selection if needed.
 
 ## Label renderer
 

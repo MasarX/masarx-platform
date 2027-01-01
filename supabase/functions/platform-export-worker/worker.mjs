@@ -6,6 +6,10 @@ import {
 
 const BUCKET = "platform-exports";
 const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_CURSOR_BYTES = 512;
+// PostgreSQL JSON text already escapes control characters. Wrapping a page or
+// cursor as a JSON string can at most double it, plus the envelope's keys and punctuation.
+const MAX_ENVELOPE_OVERHEAD = 2 * MAX_CURSOR_BYTES + 32;
 const MAX_PAGES = 1000;
 const PAGE_SIZE = 200;
 const encoder = new TextEncoder();
@@ -38,7 +42,8 @@ function transport(origin, serviceKey, fetchImpl) {
 
   return {
     async rpc(name, args, signal, limit = 128 * 1024) {
-      const response = await send(`/rest/v1/rpc/platform_export_${name}_v1`, JSON.stringify(args), {
+      const version = name === "read_page" ? "v2" : "v1";
+      const response = await send(`/rest/v1/rpc/platform_export_${name}_${version}`, JSON.stringify(args), {
         "content-profile": "api", "content-type": "application/json",
       }, signal);
       return readRequestText(response, limit);
@@ -76,20 +81,68 @@ function selection(items, max, valid) {
     new Set(items).size === items.length && items.every(valid);
 }
 
-function validatePage(page, tenant, dataset, after) {
-  if (page?.tenant_id !== tenant || page.dataset !== dataset || Object.keys(page).length !== 4 ||
+// The shared slice emits UTC timestamptz values with zero to six fractional
+// digits. Pad fractions before comparing, including across whole seconds.
+function scanTime(value) {
+  const match = typeof value === "string" &&
+    /^(\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,6}))?\+00:00$/.exec(value);
+  if (!match) throw new Error("export_scan_time_invalid");
+  const [, second, month, day, fraction = ""] = match;
+  const year = Number(second.slice(0, 4));
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  if (!year || Number(day) > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][Number(month) - 1]) {
+    throw new Error("export_scan_time_invalid");
+  }
+  return second + fraction.padEnd(6, "0");
+}
+
+function keyParts(row, tenant, dataset) {
+  if (!uuid(row?.id)) throw new Error("export_row_invalid");
+  if (dataset === "addresses" || dataset === "shipments") {
+    if (!uuid(row.client_id)) throw new Error("export_client_invalid");
+    return [row.id, row.client_id];
+  }
+  if (dataset === "scan_events") {
+    if (row.organization_id !== tenant) throw new Error("export_scan_scope_invalid");
+    return [row.id, tenant, scanTime(row.captured_at)];
+  }
+  return [row.id];
+}
+
+function cursorParts(text, tenant, dataset) {
+  if (typeof text !== "string" || encoder.encode(text).length > MAX_CURSOR_BYTES) throw new Error("export_cursor_invalid");
+  const key = uuid(text) ? { id: text } : JSON.parse(text);
+  const parts = keyParts(key, tenant, dataset);
+  if (Object.keys(key).length !== parts.length || (parts.length === 1 && key.id !== text)) {
+    throw new Error("export_cursor_invalid");
+  }
+  return parts;
+}
+
+function validatePage(envelope, tenant, dataset, after) {
+  if (typeof envelope?.page !== "string" || Object.keys(envelope).length !== 2) throw new Error("export_page_invalid");
+  const page = JSON.parse(envelope.page);
+  if (page?.tenant_id !== tenant || page.dataset !== dataset || Object.keys(page).length !== 3 ||
     !Array.isArray(page.rows) || page.rows.length > PAGE_SIZE) throw new Error("export_page_invalid");
-  let last = after;
+  let last = after === null ? null : cursorParts(after, tenant, dataset);
   for (const row of page.rows) {
+    const parts = keyParts(row, tenant, dataset);
     // Sender tenancy is established by the SQL join through clients.
-    const scope = dataset === "organization" ? row?.id : row?.organization_id;
-    if (!uuid(row?.id) || (last && row.id <= last) ||
-      (scope !== tenant && !(dataset === "senders" && scope === undefined && uuid(row.client_id)))) {
+    const scope = dataset === "organization" ? row.id : row.organization_id;
+    if ("row_cursor" in row || (scope !== tenant && !(dataset === "senders" && scope === undefined && uuid(row.client_id)))) {
       throw new Error("export_row_invalid");
     }
-    last = row.id;
+    if (last) {
+      const changed = parts.findIndex((part, index) => part !== last[index]);
+      if (changed < 0 || parts[changed] < last[changed]) throw new Error("export_order_invalid");
+    }
+    last = parts;
   }
-  if (page.next !== (page.rows.length === PAGE_SIZE ? last : null)) throw new Error("export_cursor_invalid");
+  if (page.rows.length === PAGE_SIZE) {
+    const next = cursorParts(envelope.next, tenant, dataset);
+    if (next.some((part, index) => part !== last[index])) throw new Error("export_cursor_invalid");
+  } else if (envelope.next !== null) throw new Error("export_cursor_invalid");
+  return page.rows.length;
 }
 
 async function collect(job, api, signal) {
@@ -115,15 +168,14 @@ async function collect(job, api, signal) {
         }
         const text = await api.rpc("read_page", {
           p_job_id: job.id, p_organization_id: tenant, p_dataset: dataset, p_after: after, p_limit: PAGE_SIZE,
-        }, signal, remaining);
-        const page = JSON.parse(text);
-        validatePage(page, tenant, dataset, after);
-        const bytes = encoder.encode(text);
+        }, signal, remaining * 2 + MAX_ENVELOPE_OVERHEAD);
+        const envelope = JSON.parse(text);
+        count += validatePage(envelope, tenant, dataset, after);
+        const bytes = encoder.encode(envelope.page);
         remaining -= bytes.length;
         if (remaining < 0) throw new Error("export_size_limit");
         parts.push(bytes);
-        count += page.rows.length;
-        after = page.next;
+        after = envelope.next;
       } while (after);
     }
   }
