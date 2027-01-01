@@ -23,6 +23,11 @@ const routes: ApiContract[] = [
     allowedMethods: ["POST"],
   },
   {
+    routeLabel: "portal: /api/tenant-signup-status",
+    modulePath: "../../apps/portal/app/api/tenant-signup-status/route",
+    allowedMethods: ["POST", "OPTIONS"],
+  },
+  {
     routeLabel: "portal: /api/ui-event",
     modulePath: "../../apps/portal/app/api/ui-event/route",
     allowedMethods: ["POST"],

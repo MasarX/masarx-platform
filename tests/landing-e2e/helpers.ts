@@ -19,6 +19,7 @@ export type SelectOptionSnapshot = {
 };
 
 type RuntimePatchOptions = {
+  portalUrl?: string;
   appUrl?: string;
   clientsEndpoint?: string;
   contactEndpoint?: string;
@@ -35,6 +36,7 @@ type RuntimePatchOptions = {
 type RuntimePatchMap = Record<string, string | number>;
 
 function buildRuntimePatch({
+  portalUrl,
   appUrl,
   clientsEndpoint,
   contactEndpoint,
@@ -50,6 +52,7 @@ function buildRuntimePatch({
   const runtimePatch: RuntimePatchMap = {};
   if (typeof driverSignupEntryKey === "string") runtimePatch.driverSignupEntryKey = driverSignupEntryKey;
 
+  if (typeof portalUrl === "string") runtimePatch.portalUrl = portalUrl;
   if (typeof appUrl === "string") runtimePatch.appUrl = appUrl;
   if (typeof clientsEndpoint === "string") runtimePatch.clientsEndpoint = clientsEndpoint;
   if (typeof contactEndpoint === "string") runtimePatch.contactEndpoint = contactEndpoint;
@@ -106,6 +109,7 @@ export function mergeRuntimeConfig(
 }
 
 export async function patchRuntimeConfig(page: Page, {
+  portalUrl,
   appUrl,
   clientsEndpoint,
   contactEndpoint,
@@ -119,6 +123,7 @@ export async function patchRuntimeConfig(page: Page, {
   publicRequestTimeoutMs,
 }: RuntimePatchOptions = {}): Promise<void> {
   const runtimePatch = buildRuntimePatch({
+    portalUrl,
     appUrl,
     clientsEndpoint,
     contactEndpoint,
@@ -164,6 +169,18 @@ export async function patchRuntimeConfig(page: Page, {
       },
     });
   }, runtimePatch);
+}
+
+export async function fillTenantSignupForm(page: Page, email = "ops@example.com") {
+  const form = page.locator("[data-contact-form]");
+  await expect(form).toBeVisible();
+  await form.locator('input[name="full_name"]').fill("Tenant Reviewer");
+  await form.locator('input[name="email"]').fill(email);
+  await form.locator('input[name="organization_name"]').fill("MasarX Tenant Co");
+  await form.locator('input[name="website_url"]').fill("https://tenant.example.com");
+  await form.locator('select[name="volume"]').selectOption("10k-60k");
+  await form.locator('input[name="role"]').fill("Operations");
+  await form.locator('textarea[name="notes"]').fill("Needs tenant onboarding with API intake.");
 }
 
 export async function mockTurnstile(page: Page, fixedToken = ""): Promise<void> {
@@ -305,7 +322,7 @@ export async function readSelectOptions(
   page: Page,
   selector: string,
 ): Promise<SelectOptionSnapshot[]> {
-  return page.locator(selector).locator("option").evaluateAll((options) =>
+  return page.locator(selector).locator("option").evaluateAll((options: HTMLOptionElement[]) =>
     options.map((option) => ({
       value: option.value,
       label: option.textContent?.trim() ?? "",

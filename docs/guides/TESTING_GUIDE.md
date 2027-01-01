@@ -564,8 +564,14 @@ customer opens the proof. Labels come from each app's own message files, so a
 wording change does not break it. It runs in Arabic on the `fieldops` leg and
 in English on the `console` leg.
 
-To run it on your machine, start a disposable backend that also serves
-`public-shipment-tracking`, with `PUBLIC_EDGE_LOCAL_QA_ENABLED=1` and
+The [signup journey](../../tests/journey-e2e/tenant-signup.spec.ts) uses the same
+builds. The disposable fixture enables automatic approval for generated accounts
+and disables invitation email. The test checks public and signed-in status after
+approval, exhausts an unrelated account's status allowance through the same
+Portal server, and verifies the owner can still refresh before receipt expiry.
+
+To run these journeys on your machine, start a disposable backend that also serves
+`public-shipment-tracking` and `tenant-signup-intake`, with `PUBLIC_EDGE_LOCAL_QA_ENABLED=1` and
 `PUBLIC_EDGE_LOCAL_CORS_ALLOW_ORIGINS` set to the landing address in
 [apps.ts](../../tests/journey-e2e/apps.ts). Build the Portal in the language
 you want, Console V2 with `VITE_USE_SEED=false`, and the FieldOps web export.

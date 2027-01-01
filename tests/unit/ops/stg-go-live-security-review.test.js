@@ -156,7 +156,9 @@ describe('public intake source-call contract independence', () => {
     invokeRpcWithAuthFallback("marketing_landing_clients_list_v1", {});
     invokeRpcWithAuthFallback("marketing_lead_request_create_v1", {}, { serviceOnly: true });
   `;
-  const tenant = 'serviceClient.rpc("tenant_signup_request_create_v1", {});';
+  const statusRpcs = ['tenant_signup_status_issue_v1', 'tenant_signup_status_v1'];
+  const tenantCall = (rpc) => `serviceClient.rpc("${rpc}", {});`;
+  const tenant = ['tenant_signup_request_create_v1', ...statusRpcs].map(tenantCall).join('\n');
   const findingsFor = (m = marketing, t = tenant) => buildStaticFindings({
     repoRoot: root,
     fileMap: Object.fromEntries([
@@ -199,6 +201,18 @@ describe('public intake source-call contract independence', () => {
       && finding.status === 'unverified')).toBe(true);
     expect(deriveDecision({ findings: result, workflowResults: [], commandResults: [] })
       .recommendation).toBe('GO WITH EXCEPTIONS');
+  });
+
+  test.each(statusRpcs)('%s is required only on the tenant service client', (rpc) => {
+    const call = tenantCall(rpc);
+    for (const replacement of ['', call.replace('serviceClient', 'otherClient'), call.replace(`"${rpc}"`, 'rpcName')]) {
+      expect(findingsFor(marketing, tenant.replace(call, replacement))).toMatchObject([
+        { id: 'public-intake-tenant-signup-intake-coverage', status: 'unverified' },
+      ]);
+    }
+    expect(findingsFor(marketing + call, tenant)).toMatchObject([
+      { id: 'public-intake-marketing-lead-intake-contract', status: 'confirmed' },
+    ]);
   });
 
   test('missing endpoint never hides a violation in the other endpoint', () => {

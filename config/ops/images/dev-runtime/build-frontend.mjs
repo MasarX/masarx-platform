@@ -24,6 +24,7 @@ switch (service) {
   case 'console':
   case 'portal':
     env.NEXT_OUTPUT_STANDALONE = '1';
+    if (service === 'portal') env.NEXT_PUBLIC_LANDING_ORIGIN = origins.landing;
     if (service === 'console') {
       env.CONSOLE_V2_LEGACY_REDIRECTS = 'true';
       env.CONSOLE_V2_ORIGIN = origins['console-v2'];
@@ -59,6 +60,7 @@ switch (service) {
     Object.assign(env, {
       LANDING_SITE_URL: origins.landing,
       LANDING_APP_URL: origins.console,
+      LANDING_PORTAL_URL: origins.portal,
       LANDING_TURNSTILE_SITE_KEY: siteKey,
       ...Object.fromEntries(Object.entries(functions).map(([name, fn]) => [name, `${origins.kong}/functions/v1/${fn}`])),
     });

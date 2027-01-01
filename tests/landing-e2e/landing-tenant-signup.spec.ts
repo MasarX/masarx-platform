@@ -1,28 +1,74 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import {
   LANDING_CONTACT_ENDPOINT_MOCK,
   LANDING_CONTACT_ROUTE,
   LANDING_TENANT_SIGNUP_ENDPOINT_MOCK,
   LANDING_TENANT_SIGNUP_ROUTE,
   LANDING_TURNSTILE_DUMMY_TOKEN,
+  fillTenantSignupForm,
   mockTurnstile,
   patchRuntimeConfig,
   routePayload,
 } from "./helpers";
 
-async function fillTenantSignupForm(page: Page) {
-  const form = page.locator("[data-contact-form]");
-  await expect(form).toBeVisible();
-  await form.locator('input[name="full_name"]').fill("Tenant Reviewer");
-  await form.locator('input[name="email"]').fill("ops@example.com");
-  await form.locator('input[name="organization_name"]').fill("MasarX Tenant Co");
-  await form.locator('input[name="website_url"]').fill("https://tenant.example.com");
-  await form.locator('select[name="volume"]').selectOption("10k-60k");
-  await form.locator('input[name="role"]').fill("Operations");
-  await form.locator('textarea[name="notes"]').fill("Needs tenant onboarding with API intake.");
-}
-
 test.describe("landing tenant signup intake", () => {
+  for (const lang of ["en", "ar"]) {
+    test(`follows a pending organization signup through approval and Portal setup in ${lang}`, async ({ page }) => {
+      const arabic = lang === "ar";
+      if (arabic) await page.setViewportSize({ width: 390, height: 844 });
+      const portalUrl = "https://portal.example.test";
+      const request_id = crypto.randomUUID();
+      const status_token = [crypto.randomUUID(), crypto.randomUUID()].join(".");
+      const status = "pending";
+      let reads = 0;
+      await patchRuntimeConfig(page, { portalUrl, turnstileSiteKey: "" });
+      await page.route(LANDING_TENANT_SIGNUP_ROUTE, async (route) => {
+        const payload = route.request().postDataJSON();
+        if (payload.action === "status") {
+          expect(payload).toEqual({ action: "status", token: status_token, request_id });
+          reads += 1;
+          return route.fulfill({ json: { ok: true, request_id, status } });
+        }
+        expect(payload).toMatchObject({ locale: lang, include_status_token: true });
+        return route.fulfill({ json: { ok: true, request_id, status, status_token } });
+      });
+      await page.goto(arabic ? "/ar/?motion=off" : "/?motion=off");
+      await fillTenantSignupForm(page);
+      await page.locator("[data-tenant-signup-submit]").click();
+      const badge = page.locator("[data-tenant-status-badge]");
+      await expect(badge).toHaveText(arabic ? "قيد المراجعة" : "Under review");
+      await expect.poll(() => reads).toBe(1);
+      await expect(page.locator("[data-tenant-activation-actions]")).toBeHidden();
+      await page.reload();
+      await expect(badge).toHaveText(arabic ? "قيد المراجعة" : "Under review");
+      expect(reads).toBe(2);
+      await expect(page.locator("[data-tenant-sign-in]")).toHaveAttribute("href", portalUrl + "/");
+      await page.route(portalUrl + "/api/tenant-signup-status", async (route) => {
+        expect(route.request().postDataJSON()).toEqual({ action: "status", token: status_token, request_id });
+        return route.fulfill({ headers: {
+          "Access-Control-Allow-Origin": new URL(page.url()).origin, "Access-Control-Allow-Credentials": "true",
+        }, json: { ok: true, request_id, status: "approved" } });
+      });
+      await page.getByRole("button", { name: arabic ? "تحديث الحالة" : "Refresh status" }).click();
+      await expect(badge).toHaveText(arabic ? "تمت الموافقة" : "Approved");
+      await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
+      await expect(page.locator('[data-tenant-step="team"]')).toHaveAttribute("data-state", "current");
+      for (const [path, en, ar] of [
+        ["/account/team", "Invite your team", "ادعُ فريقك"],
+        ["/account/keys", "Manage API keys", "أدر مفاتيح واجهة برمجة التطبيقات"],
+        ["/resources/webhook_sources", "Set up a webhook", "أعدّ إشعارات الربط"],
+        ["/resources/shipments/new", "Create first shipment", "أنشئ أول شحنة"],
+        ["/settings/readiness", "Check readiness", "تحقق من الجاهزية"],
+      ]) {
+        const link = page.getByRole("link", { name: arabic ? ar : en, exact: true });
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute("href", portalUrl + path);
+      }
+      expect(page.url()).not.toContain(status_token);
+      await expect(page.locator("[data-tenant-activation]")).not.toContainText(status_token);
+    });
+  }
+
   test("uses local Turnstile dummy token for loopback tenant signup browser QA", async ({ page }) => {
     await patchRuntimeConfig(page, {
       tenantSignupEndpoint: LANDING_TENANT_SIGNUP_ENDPOINT_MOCK,

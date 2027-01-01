@@ -111,7 +111,7 @@ function validateHostedLandingConfig(env) {
     // classification, then refuse the generic alias for hosted artifacts.
     validatePublicBuildConfig(
       { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: fallbackKey },
-      { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] },
+      { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL", "LANDING_PORTAL_URL"] },
     );
     throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY is required; SUPABASE_ANON_KEY is local/CI-only.");
   }
@@ -121,7 +121,7 @@ function validateHostedLandingConfig(env) {
     !isHostedRelease(env) || explicitEnvFile
       ? { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY }
       : env,
-    { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] },
+    { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL", "LANDING_PORTAL_URL"] },
   );
   if (!isHostedRelease(env)) return;
   const siteUrlProblem = hostedUrlProblem(env.LANDING_SITE_URL);
@@ -498,6 +498,7 @@ function validateLandingMapTileUrl(value, label) {
 
 function buildHeaders({
   isDev,
+  portalUrl,
   contactEndpoint,
   tenantSignupEndpoint,
   tenantSignupStatusEndpoint,
@@ -510,6 +511,7 @@ function buildHeaders({
 }) {
   const connectOrigins = new Set(["'self'", "https://challenges.cloudflare.com"]);
   const connectCandidates = [
+    portalUrl,
     contactEndpoint,
     tenantSignupEndpoint,
     tenantSignupStatusEndpoint,
@@ -753,9 +755,16 @@ function main() {
   const tenantSignupEndpoint = normalizeContactEndpoint(
     intakeEndpoints.LANDING_TENANT_SIGNUP_ENDPOINT
   );
-  const tenantSignupStatusEndpoint = normalizeContactEndpoint(
-    intakeEndpoints.LANDING_TENANT_SIGNUP_STATUS_ENDPOINT
-  );
+  const tenantSignupStatusEndpoint = tenantSignupEndpoint;
+  const statusOverride = intakeEndpoints.LANDING_TENANT_SIGNUP_STATUS_ENDPOINT?.trim();
+  if (statusOverride && statusOverride !== tenantSignupEndpoint) {
+    throw new Error("LANDING_TENANT_SIGNUP_STATUS_ENDPOINT must match LANDING_TENANT_SIGNUP_ENDPOINT.");
+  }
+  const portalUrl = String(process.env.LANDING_PORTAL_URL || "").trim().replace(/\/+$/, "");
+  if (portalUrl && (httpOrigin(portalUrl) !== portalUrl ||
+      (!portalUrl.startsWith("https://") && !isLocalSiteUrl(portalUrl)))) {
+    throw new Error("LANDING_PORTAL_URL must be an HTTPS origin or a local preview origin.");
+  }
   const driverSignupEntryKey = String(process.env.LANDING_DRIVER_SIGNUP_ENTRY_ID || "").trim();
   const driverSignupEndpoint = normalizeContactEndpoint(
     intakeEndpoints.LANDING_DRIVER_SIGNUP_ENDPOINT
@@ -852,7 +861,7 @@ function main() {
       siteUrl,
       docsUrl,
       appUrl,
-      portalUrl: normalizeAbsoluteUrl(process.env.LANDING_PORTAL_URL),
+      portalUrl,
       contactEndpoint,
       tenantSignupEndpoint,
       tenantSignupStatusEndpoint,
@@ -932,6 +941,7 @@ function main() {
     path.join(outDir, "_headers"),
     buildHeaders({
       isDev,
+      portalUrl,
       contactEndpoint,
       tenantSignupEndpoint,
       tenantSignupStatusEndpoint,
