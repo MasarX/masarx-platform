@@ -2,7 +2,7 @@ import type { AppFrame } from "../../../shared/app-layout";
 import { SkipLink } from "@masarx/ui";
 import { resolvePortalAppName } from "./app-name";
 import { Frame } from "./frame";
-import { BrandMark } from "./brand";
+import { BrandMark } from "../../../../packages/ui/src/brand-mark";
 import { LanguageSwitch } from "./language-switch";
 import { ThemeMenu } from "./theme-menu";
 
@@ -70,6 +70,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
         details,
       }}
       skipLink={skipLink}
+      branding={context.tenantBranding}
     >
       {children}
     </Frame>

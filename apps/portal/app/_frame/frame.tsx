@@ -21,7 +21,7 @@ import { useReadRegistry } from "../../../../packages/ui/src/read-registry-clien
 import { useHydrated } from "../../../../packages/ui/src/hooks/use-hydrated";
 import { Icon, isIconName } from "../_kit";
 import { AccountMenu, useScopeName, type Account } from "./account-menu";
-import { BrandMark } from "./brand";
+import { ShellBrand, type ShellBranding } from "../../../../packages/ui/src/shell-brand";
 import { activeItemId, hasGroups, splitMenu, type MenuSection } from "./menu";
 import { barButton, ThemeMenu } from "./theme-menu";
 import { NotificationCenter, type Notification } from "../../../../packages/ui/src/notification-center";
@@ -33,6 +33,7 @@ const { navigation: defaults, layout } = getUiDefaults();
 
 export type FrameProps = {
   appName: string;
+  branding?: ShellBranding;
   locale: string;
   basePath: string;
   sections: UiNavigationSection[];
@@ -63,7 +64,7 @@ export function Frame(props: FrameProps) {
   );
 }
 
-function FrameBody({ appName, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
+function FrameBody({ appName, branding, locale, basePath, sections, capabilities, organizationId, account, skipLink, children }: FrameProps) {
   const t = useTranslations("portal.frame");
   const pathname = usePathname() ?? "/";
   const router = useRouter();
@@ -145,7 +146,10 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
   }, [pathname]);
 
   const where = scopeName(account.scopeType, account.scopeName) || account.organization;
-  const place = account.scopeName ?? account.organization ?? where;
+  // Tenant scope already names the organization. Keep a distinct sender or client visible.
+  const place = branding
+    ? account.scopeType === "tenant" ? null : account.scopeName
+    : account.scopeName ?? account.organization ?? where;
   const menuProps = {
     menu,
     active,
@@ -163,8 +167,7 @@ function FrameBody({ appName, locale, basePath, sections, capabilities, organiza
           <Icon name="menu" size={20} />
         </button>
         <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-1 text-[15px] font-semibold text-ui-ink no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent">
-          <BrandMark />
-          <bdi className={cn("truncate", place && "max-lg:hidden")}>{appName}</bdi>
+          <ShellBrand appName={appName} branding={branding} compact={Boolean(place)} />
           {place ? (
             // One element for every width: a hidden copy of the name could not be checked and masked in screenshots.
             <bdi className="truncate lg:ms-1 lg:min-w-0 lg:border-s lg:border-ui-border lg:ps-3 lg:text-[13px] lg:font-normal lg:text-ui-muted" title={where ?? undefined} data-evidence-mask="context-identity">
