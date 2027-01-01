@@ -52,9 +52,10 @@ test.each([
 });
 
 test('DEV browser report fails closed and depends on both deploy jobs on main', () => {
-  expect(job.needs).toEqual(['admit', 'console', 'portal']);
+  expect(job.needs).toEqual(['admit', 'select-dev-target', 'console', 'portal']);
   expect(job['continue-on-error']).toBeUndefined();
-  expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.console.result == 'success' && needs.portal.result == 'success' }}");
+  expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && "
+    + "needs.select-dev-target.result == 'success' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt) && needs.console.result == 'success' && needs.portal.result == 'success' }}");
   expect(job.steps[0].with).toMatchObject({
     ref: '${{ github.sha }}',
     'persist-credentials': false,
@@ -95,7 +96,9 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
   expect(credentialSteps.map(step => step.name)).toEqual([
     'Require scoped DEV preview access', 'Verify and open the two DEV preview sessions',
   ]);
-  for (const name of job.needs.filter(need => need !== 'admit')) {
+  expect(workflow.jobs['select-dev-target'].outputs).toEqual({ route: '${{ steps.select.outputs.route }}' });
+  for (const name of ['console', 'portal']) {
+    expect(job.needs).toContain(name);
     expect(workflow.jobs[name].outputs.served_build_marker).toBe('${{ steps.deploy.outputs.served_build_marker }}');
     expect(workflow.jobs[name].outputs.preview_origin).toBe('${{ steps.deploy.outputs.preview_origin }}');
     const deploy = workflow.jobs[name].steps.find(step => step.id === 'deploy');
