@@ -9,6 +9,7 @@ const { dispatcher } = require('../../../config/dev/sweep-roles.json');
 const { additionalReadCapabilities } = require('../../../config/dev/console-v2-readout.json');
 const { FixtureError } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
 const { sweepEmail, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
+const { mainWorkflow: stagingWorkflow, shellLines } = require('./public-ci-workflow.fixture');
 
 const origin = 'https://console.example.test';
 const placeholder = 'nonce-placeholder';
@@ -1015,7 +1016,6 @@ test.each([
   }
 });
 
-const stagingWorkflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
 const stagingReadoutEnv = {
   ...readoutEnv,
   DEPLOY_ENV: 'stg',
@@ -1024,6 +1024,24 @@ const stagingReadoutEnv = {
   GITHUB_REF: 'refs/heads/main',
   STG_RELEASE_REF_PATTERN: stagingWorkflow.jobs['console-v2-stg'].env.STG_RELEASE_REF_PATTERN,
 };
+
+test('the immutable Console V2 build requires its own HTTPS runtime marker and matching allowlist', () => {
+  const { env: inputs, run } = stagingWorkflow.jobs['build-bundle'].steps.find(step => step.id === 'bundle');
+  const command = shellLines(run).find(line => line.endsWith('node scripts/deploy/console-v2-dev.mjs build'));
+  const build = { ...inputs, DEPLOY_ENV: command.match(/\bDEPLOY_ENV=(\w+)/)[1] };
+  const marker = 'https://console-v2-build.runtime.invalid';
+  expect(build.DEPLOY_ENV).toBe('build');
+  expect(targetOrigin(build)).toBe(marker);
+  expect(build.CORS_ALLOW_ORIGIN).toBe(marker);
+  expect(build).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
+  expect(command).not.toMatch(/\b(?:CONSOLE_V2_\w+_ORIGIN|CORS_ALLOW_ORIGIN)=/);
+
+  const devOnly = { ...build, CONSOLE_V2_BUILD_ORIGIN: undefined, CONSOLE_V2_DEV_ORIGIN: marker };
+  expect(() => targetOrigin(devOnly)).toThrow('Set CONSOLE_V2_BUILD_ORIGIN');
+  const insecure = { ...build, CONSOLE_V2_BUILD_ORIGIN: 'http://localhost', CORS_ALLOW_ORIGIN: 'http://localhost' };
+  expect(() => targetOrigin(insecure)).toThrow('verified HTTPS origin');
+  expect(() => targetOrigin({ ...build, CORS_ALLOW_ORIGIN: origin })).toThrow('allowlist');
+});
 
 test('staging uses only the configured staging Console V2 origin and allowlist', () => {
   const staging = {
