@@ -35,6 +35,9 @@ DECLARE
   binding uuid;
   stamp timestamptz;
   source_run uuid;
+  shared_resource uuid := gen_random_uuid();
+  original uuid;
+  replay uuid;
   n int;
   k text;
 BEGIN
@@ -153,6 +156,51 @@ BEGIN
   FOREACH k IN ARRAY ARRAY['requests', 'linked_runs'] LOOP
     RETURN NEXT is(public.system_work_capacity_v1(k, capped, 0, 3), 1, k || ' failed starts do not spend a unit');
   END LOOP;
+
+  -- Pre-policy runs stopped without finalizing the event. None should occupy the new limit.
+  PERFORM public.workflow_mark_run_stopped(workflow_run_id, 'pre-policy stop') FROM public.domain_events
+    WHERE organization_id = healthy AND event_type = 'limits.synthetic';
+  PERFORM public.workflow_mark_run_stopped(target_workflow_run_id, 'pre-policy stop')
+    FROM public.workflow_trigger_fires WHERE organization_id = healthy;
+  INSERT INTO public.system_work_noisy_neighbor_policy (scope_type, scope_id, queue_key, max_inflight, max_per_minute)
+    VALUES ('tenant', healthy, 'requests', 2, 3), ('tenant', healthy, 'linked_runs', 1, 1);
+  RETURN NEXT is(public.system_work_request_capacity_v1(healthy, 3), 2, 'preexisting stopped requests leave both slots free');
+
+  -- A replay can hit a live run in the same transaction. The third event still gets the second slot.
+  INSERT INTO public.domain_events (organization_id, event_type, resource_type, resource_id, created_at)
+    SELECT healthy, 'limits.synthetic', 'shipment', CASE WHEN i < 3 THEN shared_resource ELSE gen_random_uuid() END,
+      stamp + make_interval(secs => i) FROM generate_series(1, 3) i;
+  SELECT id INTO replay FROM public.workflow_trigger_fires WHERE organization_id = healthy ORDER BY created_at LIMIT 1;
+  UPDATE public.workflow_trigger_fires SET fire_status = 'pending', target_workflow_run_id = NULL WHERE id = replay;
+  source_run := public.start_workflow_run(src, jsonb_build_object('organization_id', healthy));
+  UPDATE public.workflow_runs SET workflow_status = 'completed', completed_at = stamp WHERE id = source_run;
+  INSERT INTO public.workflow_trigger_fires (organization_id, workflow_run_trigger_id, source_workflow_run_id, created_at)
+    VALUES (healthy, binding, source_run, stamp + interval '1 second');
+  PERFORM pg_temp.dispatch_tick();
+  SELECT workflow_run_id INTO STRICT original FROM public.domain_events
+    WHERE resource_id = shared_resource AND status = 'processing';
+  RETURN NEXT is((SELECT workflow_run_id FROM public.domain_events WHERE resource_id = shared_resource AND status = 'skipped'),
+    original, 'active duplicate points at the original without waiting for another completion');
+  RETURN NEXT is((SELECT count(*)::int FROM public.domain_events WHERE organization_id = healthy
+    AND resource_id IS NOT NULL AND event_type = 'limits.synthetic' AND status = 'processing'), 2, 'distinct request started');
+  RETURN NEXT is(public.system_work_capacity_v1('requests', healthy, 0, 3), 1, 'the live replay did not spend credit');
+  RETURN NEXT is((SELECT fire_status FROM public.workflow_trigger_fires WHERE id = replay), 'skipped', 'fire replay is skipped');
+  RETURN NEXT is((SELECT fire_status FROM public.workflow_trigger_fires WHERE source_workflow_run_id = source_run),
+    'started', 'the distinct fire uses the only minute credit');
+  RETURN NEXT is(public.system_work_capacity_v1('linked_runs', healthy, 0, 1), 0, 'one fresh fire charged');
+
+  PERFORM public.workflow_mark_run_stopped(original, 'new stop');
+  RETURN NEXT is(public.system_work_request_capacity_v1(healthy, 2), 1, 'stop frees concurrency without refunding credit');
+  INSERT INTO public.domain_events (organization_id, event_type, resource_type, resource_id, created_at)
+    VALUES (healthy, 'limits.synthetic', 'shipment', shared_resource, stamp),
+           (healthy, 'limits.synthetic', 'shipment', gen_random_uuid(), stamp + interval '1 second');
+  PERFORM pg_temp.dispatch_tick();
+  RETURN NEXT is((SELECT count(*)::int FROM public.domain_events WHERE resource_id = shared_resource
+    AND status = 'skipped' AND workflow_run_id = original), 2, 'terminal replay never occupies a processing slot');
+  RETURN NEXT is((SELECT count(*)::int FROM public.domain_events WHERE organization_id = healthy
+    AND event_type = 'limits.synthetic' AND resource_id <> shared_resource AND status = 'processing'), 2,
+    'the next independent request uses the released slot');
+  RETURN NEXT is(public.system_work_capacity_v1('requests', healthy, 0, 2), 0, 'three distinct leases spent the full minute');
 END;
 $$;
 SELECT * FROM pg_temp.test_dispatch();

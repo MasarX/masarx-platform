@@ -11,6 +11,12 @@ CREATE INDEX IF NOT EXISTS workflow_trigger_fires_started_target_v1
   ON public.workflow_trigger_fires (organization_id, target_workflow_run_id)
   WHERE fire_status = 'started';
 
+-- Match close_workflow_run, including stops which never fire the event finalizer.
+CREATE FUNCTION public.system_work_terminal_v1(p_status text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $function$
+  SELECT p_status IN ('completed', 'failed', 'cancelled', 'canceled', 'succeeded', 'timeout', 'timed_out', 'stopped', 'skipped');
+$function$;
+
 -- Inline approvals and queued events share exactly the same lock and count.
 CREATE FUNCTION public.system_work_request_capacity_v1(p_org uuid, p_requested integer)
 RETURNS integer LANGUAGE plpgsql VOLATILE SET search_path TO pg_catalog, pg_temp AS $function$
@@ -18,14 +24,36 @@ DECLARE
   active_count integer;
 BEGIN
   IF public.system_work_try_lock_v1('requests', p_org) IS NOT TRUE THEN RETURN 0; END IF;
-  SELECT count(*) INTO active_count FROM public.domain_events
-  WHERE organization_id = p_org AND status = 'processing';
+  -- Count a shared run only once. Unverified links still occupy a slot.
+  SELECT count(DISTINCT r.id) + count(*) FILTER (WHERE r.id IS NULL) INTO active_count
+  FROM public.domain_events e LEFT JOIN public.workflow_runs r ON r.id = e.workflow_run_id
+    AND public.workflow_run_organization_v1(r.context, r.workflow_template_id) = p_org::text
+  WHERE e.organization_id = p_org AND e.status = 'processing'
+    AND public.system_work_terminal_v1(r.workflow_status) IS NOT TRUE;
   RETURN public.system_work_capacity_v1('requests', p_org, active_count, p_requested);
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.system_work_request_capacity_v1(uuid, integer)
+
+-- The engine can return an existing run even after losing a concurrent insert.
+-- Only the winning insert persists this attempt ID. Never infer creation from
+-- timestamps, a preflight lookup, or the event ID (which survives a retry).
+CREATE FUNCTION public.system_work_start_v1(p_template uuid, p_context jsonb, OUT run_id uuid, OUT leased boolean)
+LANGUAGE plpgsql SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE
+  attempt uuid := gen_random_uuid();
+BEGIN
+  run_id := public.start_workflow_run(p_template, p_context || jsonb_build_object('system_work_claim_id', attempt));
+  SELECT COALESCE(r.context->>'system_work_claim_id' = attempt::text, false)
+         AND NOT public.system_work_terminal_v1(r.workflow_status) INTO STRICT leased
+  FROM public.workflow_runs r WHERE r.id = run_id AND r.workflow_template_id = p_template
+    AND public.workflow_run_organization_v1(r.context, r.workflow_template_id) = p_context->>'organization_id';
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.system_work_request_capacity_v1(uuid, integer),
+  public.system_work_terminal_v1(text), public.system_work_start_v1(uuid, jsonb)
   FROM PUBLIC, anon, authenticated, service_role, edge_api_caller_role, ui_rpc_executor;
-GRANT EXECUTE ON FUNCTION public.system_work_request_capacity_v1(uuid, integer) TO postgres;
+GRANT EXECUTE ON FUNCTION public.system_work_request_capacity_v1(uuid, integer),
+  public.system_work_terminal_v1(text), public.system_work_start_v1(uuid, jsonb) TO postgres;
 
 CREATE OR REPLACE FUNCTION public.run_domain_events_worker()
  RETURNS json
@@ -42,7 +70,8 @@ DECLARE
     v_event RECORD;
     v_policy JSONB;
     v_template UUID;
-    v_context_patch JSONB;
+    v_inputs jsonb;
+    v_leased boolean;
     v_workflow_context JSONB;
     v_run UUID;
     v_org UUID;
@@ -128,110 +157,41 @@ BEGIN
             END IF;
             v_left := v_left - 1;
             BEGIN
+                v_inputs := jsonb_build_object('event_type', v_event.event_type,
+                    'resource_type', v_event.resource_type, 'resource_id', v_event.resource_id);
                 v_policy := public.resolve_domain_event_policy(v_org, v_event.event_type);
                 v_template := NULLIF(v_policy->>'workflow_template_id', '')::UUID;
-                v_context_patch := COALESCE(v_policy->'context_patch', '{}'::jsonb);
-
                 IF v_template IS NULL THEN
-                    UPDATE public.domain_events
-                    SET status = 'skipped',
-                        error_reason = 'policy_not_found',
-                        processed_at = now(),
-                        updated_at = now()
-                    WHERE id = v_event.id;
-
-                    PERFORM public.log_decision(
-                        p_organization_id := v_org,
-                        p_decision_category := 'domain_event',
-                        p_resource_type := 'domain_event',
-                        p_resource_id := v_event.id,
-                        p_decision_point := 'dispatch',
-                        p_decision_outcome := 'skipped',
-                        p_performed_by_system := 'domain_events_worker',
-                        p_correlation_id := v_event.correlation_id,
-                        p_decision_inputs := jsonb_build_object(
-                            'event_type', v_event.event_type,
-                            'resource_type', v_event.resource_type,
-                            'resource_id', v_event.resource_id,
-                            'reason', 'policy_not_found'
-                        ),
-                        p_decision_reason := NULL
-                    );
-
+                    UPDATE public.domain_events SET status = 'skipped', error_reason = 'policy_not_found',
+                        processed_at = now(), updated_at = now() WHERE id = v_event.id;
+                    PERFORM public.log_decision(v_org, 'domain_event', 'domain_event', v_event.id,
+                        'dispatch', 'skipped', 'domain_events_worker', v_event.correlation_id,
+                        v_inputs || jsonb_build_object('reason', 'policy_not_found'), NULL);
                     CONTINUE;
                 END IF;
 
-                v_workflow_context := jsonb_strip_nulls(
-                    jsonb_build_object(
-                        'organization_id', v_org,
-                        'domain_event_id', v_event.id,
-                        'event_type', v_event.event_type,
-                        'resource_type', v_event.resource_type,
-                        'resource_id', v_event.resource_id,
-                        'payload', v_event.payload,
-                        'trigger_source', 'domain_event',
-                        'correlation_id', v_event.correlation_id
-                    )
-                ) || jsonb_strip_nulls(COALESCE(v_context_patch, '{}'::jsonb) - 'organization_id');
-
-                v_run := public.start_workflow_run(v_template, v_workflow_context);
-
-                UPDATE public.domain_events
-                SET status = 'processing',
-                    workflow_run_id = v_run,
-                    processed_at = now(),
-                    updated_at = now()
-                WHERE id = v_event.id;
-
-                PERFORM public.log_decision(
-                    p_organization_id := v_org,
-                    p_decision_category := 'domain_event',
-                    p_resource_type := 'domain_event',
-                    p_resource_id := v_event.id,
-                    p_decision_point := 'dispatch',
-                    p_decision_outcome := 'enqueued',
-                    p_performed_by_system := 'domain_events_worker',
-                    p_correlation_id := v_event.correlation_id,
-                    p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
-                        'workflow_run_id', v_run,
-                        'workflow_template_id', v_template,
-                        'event_type', v_event.event_type,
-                        'resource_type', v_event.resource_type,
-                        'resource_id', v_event.resource_id
-                    )),
-                    p_decision_reason := NULL
-                );
-
+                v_workflow_context := jsonb_strip_nulls(v_inputs || jsonb_build_object(
+                    'organization_id', v_org, 'domain_event_id', v_event.id, 'payload', v_event.payload,
+                    'trigger_source', 'domain_event', 'correlation_id', v_event.correlation_id
+                )) || jsonb_strip_nulls(COALESCE(v_policy->'context_patch', '{}'::jsonb) - 'organization_id');
+                SELECT run_id, leased INTO v_run, v_leased FROM public.system_work_start_v1(v_template, v_workflow_context);
+                UPDATE public.domain_events SET status = CASE WHEN v_leased THEN 'processing' ELSE 'skipped' END,
+                    error_reason = CASE WHEN NOT v_leased THEN 'workflow_run_reused' END,
+                    workflow_run_id = v_run, processed_at = now(), updated_at = now() WHERE id = v_event.id;
+                PERFORM public.log_decision(v_org, 'domain_event', 'domain_event', v_event.id,
+                    'dispatch', CASE WHEN v_leased THEN 'enqueued' ELSE 'skipped' END,
+                    'domain_events_worker', v_event.correlation_id, jsonb_strip_nulls(v_inputs || jsonb_build_object(
+                        'workflow_run_id', v_run, 'workflow_template_id', v_template)),
+                    CASE WHEN NOT v_leased THEN 'workflow_run_reused' END);
+                IF NOT v_leased THEN CONTINUE; END IF;
                 v_processed := v_processed + 1;
-            EXCEPTION
-                WHEN OTHERS THEN
-                    v_error := TRUE;
-                    UPDATE public.domain_events
-                    SET status = 'failed',
-                        error_reason = SQLERRM,
-                        processed_at = now(),
-                        updated_at = now()
-                    WHERE id = v_event.id;
-
-                    IF v_org IS NOT NULL THEN
-                        PERFORM public.log_decision(
-                            p_organization_id := v_org,
-                            p_decision_category := 'domain_event',
-                            p_resource_type := 'domain_event',
-                            p_resource_id := v_event.id,
-                            p_decision_point := 'dispatch',
-                            p_decision_outcome := 'error',
-                            p_performed_by_system := 'domain_events_worker',
-                            p_correlation_id := v_event.correlation_id,
-                            p_decision_reason := SQLERRM,
-                            p_decision_inputs := jsonb_build_object(
-                                'event_type', v_event.event_type,
-                                'resource_type', v_event.resource_type,
-                                'resource_id', v_event.resource_id
-                            )
-                        );
-                    END IF;
-                    CONTINUE;
+            EXCEPTION WHEN OTHERS THEN
+                v_error := TRUE;
+                UPDATE public.domain_events SET status = 'failed', error_reason = SQLERRM,
+                    processed_at = now(), updated_at = now() WHERE id = v_event.id;
+                PERFORM public.log_decision(v_org, 'domain_event', 'domain_event', v_event.id, 'dispatch', 'error',
+                    'domain_events_worker', v_event.correlation_id, v_inputs, SQLERRM);
+                CONTINUE;
             END;
             v_started := jsonb_set(v_started, ARRAY[v_org::text], to_jsonb(v_count + 1));
         END LOOP;
@@ -283,6 +243,7 @@ DECLARE
   v_max_completed_at TIMESTAMPTZ;
   v_context_payload JSONB;
   v_target_run_id UUID;
+  v_leased boolean;
   v_out_of_scope CONSTANT TEXT := 'source run is outside the trigger scope';
 BEGIN
   SELECT * INTO v_throttle FROM public.check_throttle('workflow_run_triggers_worker');
@@ -368,8 +329,7 @@ BEGIN
             + (SELECT count(*) FROM public.workflow_trigger_fires f
                 JOIN public.workflow_runs r ON r.id = f.target_workflow_run_id
                 WHERE f.organization_id = v_org AND f.fire_status = 'started'
-                  AND r.workflow_status NOT IN ('completed', 'failed', 'cancelled', 'canceled', 'succeeded',
-                                                'timeout', 'timed_out', 'stopped', 'skipped')
+                  AND NOT public.system_work_terminal_v1(r.workflow_status)
                   AND public.workflow_run_organization_v1(r.context, r.workflow_template_id) = v_org::text)
           INTO v_active;
           v_allow := public.system_work_capacity_v1('linked_runs', v_org, v_active, v_left);
@@ -455,25 +415,25 @@ BEGIN
           'source_context', COALESCE(v_source_run.context, '{}'::jsonb)
         );
 
-        v_target_run_id := public.start_workflow_run(v_trigger.target_workflow_template_id, v_context_payload);
-
+        SELECT run_id, leased INTO v_target_run_id, v_leased
+          FROM public.system_work_start_v1(v_trigger.target_workflow_template_id, v_context_payload);
         UPDATE public.workflow_trigger_fires
-        SET
-          fire_status = 'started',
-          target_workflow_run_id = v_target_run_id,
-          updated_at = now()
+        SET fire_status = CASE WHEN v_leased THEN 'started' ELSE 'skipped' END,
+            last_error = CASE WHEN NOT v_leased THEN 'workflow_run_reused' END,
+            target_workflow_run_id = v_target_run_id, updated_at = now()
         WHERE id = v_fire.id;
 
         PERFORM public.log_decision(
           v_trigger.organization_id, 'workflow_trigger', 'workflow_trigger_fire', v_fire.id,
-          'fire', 'started', 'workflow_run_triggers_worker', v_context,
+          'fire', CASE WHEN v_leased THEN 'started' ELSE 'skipped' END, 'workflow_run_triggers_worker', v_context,
           jsonb_build_object(
             'workflow_run_trigger_id', v_trigger.id,
             'source_workflow_run_id', v_fire.source_workflow_run_id,
             'target_workflow_run_id', v_target_run_id
           ),
-          NULL
+          CASE WHEN NOT v_leased THEN 'workflow_run_reused' END
         );
+        IF NOT v_leased THEN CONTINUE; END IF;
       EXCEPTION
         WHEN others THEN
           v_error := TRUE;
@@ -531,6 +491,7 @@ DECLARE
   v_resolved_org uuid;
   v_existing_run uuid;
   v_existing_org uuid;
+  v_leased boolean;
 BEGIN
   IF TG_OP <> 'INSERT' OR NEW.event_type <> 'settings_change.requested'
      OR NEW.status IS DISTINCT FROM 'pending' THEN
@@ -568,7 +529,10 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF public.system_work_request_capacity_v1(v_org, 1) IS DISTINCT FROM 1 THEN
+  -- Inline approval has no cron interval, but both administrative pauses apply.
+  IF v_org::text = ANY (public.paused_organization_ids_v1())
+     OR EXISTS (SELECT FROM public.system_work_worker_state WHERE worker_name = 'domain_events_worker' AND paused)
+     OR public.system_work_request_capacity_v1(v_org, 1) IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'system_work_requests_busy' USING ERRCODE = 'PT429', HINT = 'Retry the settings request later.';
   END IF;
   v_policy := public.resolve_domain_event_policy(v_org, NEW.event_type);
@@ -577,11 +541,13 @@ BEGIN
     RAISE EXCEPTION 'settings_change.requested missing workflow_template_id policy';
   END IF;
 
-  v_run_id := public.start_workflow_run(v_template, jsonb_strip_nulls(jsonb_build_object(
+  SELECT run_id, leased INTO v_run_id, v_leased FROM public.system_work_start_v1(v_template, jsonb_strip_nulls(jsonb_build_object(
     'organization_id', v_org, 'domain_event_id', NEW.id, 'event_type', NEW.event_type,
     'resource_type', NEW.resource_type, 'resource_id', NEW.resource_id, 'payload', NEW.payload,
     'trigger_source', 'domain_event', 'correlation_id', NEW.correlation_id
   )) || jsonb_strip_nulls(COALESCE(v_policy->'context_patch', '{}'::jsonb) - 'organization_id'));
+  -- A policy key collision must never advance or link a different approval.
+  IF NOT v_leased THEN RAISE EXCEPTION 'settings_approval_workflow_reused' USING ERRCODE = '23505'; END IF;
   UPDATE public.domain_events SET status = 'processing', organization_id = v_org,
     workflow_run_id = v_run_id, processed_at = now(), updated_at = now() WHERE id = NEW.id;
   PERFORM public.system_work_charge_v1('requests', v_org, 1);
