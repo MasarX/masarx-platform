@@ -1,7 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { gotoSurfaceBySidebar } from './fixtures';
+import { gotoSurfaceBySidebar, isLiveConsoleE2E } from './fixtures';
 
 test('closed tenant stays pending after staff submit and reopen the drawer', async ({ page }) => {
+  expect(isLiveConsoleE2E()).toBe(false);
+  // Seed-only journey. Refuse any real lifecycle write even if the URL is misconfigured.
+  await page.route('**/rest/v1/rpc/tenant_lifecycle_change_v1*', (route) => route.abort());
   const deletes: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'DELETE') deletes.push(request.url());

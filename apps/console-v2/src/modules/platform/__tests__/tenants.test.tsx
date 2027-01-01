@@ -151,6 +151,32 @@ describe('TenantsModule', () => {
     expect(within(panel).queryByRole('button', { name: 'Erase personal data' })).toBeNull();
   });
 
+  it('does not repeat a legacy response or announce completion when the queue receipt is missing', async () => {
+    const organization_id = 'org_seed_paused';
+    await tenants.tenant_lifecycle_change_v1({ organization_id, action: 'close', reason: 'x' });
+    const legacy = {
+      ok: true,
+      organization_id,
+      action: 'erase' as const,
+      lifecycle_status: 'closed' as const,
+      closure_scheduled_for: null,
+      done: false,
+      files: [{ bucket: 'labels', name: 'private-example.pdf' }],
+    };
+    const change = vi.spyOn(tenants, 'tenant_lifecycle_change_v1').mockResolvedValueOnce(legacy);
+    renderWithProviders(<TenantsModule />, { identity: staff });
+    const { user, panel } = await openTenant('Najd Couriers');
+    await user.click(within(panel).getByRole('button', { name: 'Erase personal data' }));
+    const form = await screen.findByTestId('tenant-form-erase');
+    await user.type(within(form).getByLabelText('Reason'), 'Requested');
+    await user.type(within(form).getByLabelText('Type Najd Couriers to confirm'), 'Najd Couriers');
+    await user.click(within(form).getByRole('button', { name: 'Erase personal data' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Could not confirm the request');
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/private-example/)).toBeNull();
+    expect(within(panel).queryByText('Erasure pending')).toBeNull();
+  });
+
   it('uses a distinct request action so older databases cannot start a browser erasure', async () => {
     const args = {
       organization_id: 'org_seed_paused',
