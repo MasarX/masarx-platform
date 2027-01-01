@@ -25,7 +25,8 @@ BEGIN
     CREATE FUNCTION public.tenant_assert_erasure_unheld_v1(uuid)
     RETURNS void LANGUAGE plpgsql AS $fn$
     BEGIN
-      IF public.tenant_storage_clear_v1($1) IS NOT TRUE THEN
+      IF EXISTS (SELECT FROM public.retention_legal_holds h WHERE h.relation_name = 'public.organizations'
+          AND h.record_id = $1 AND public.retention_is_held_v1(h.relation_name,$1,h.organization_id,clock_timestamp())) THEN
         RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
       END IF;
     END;

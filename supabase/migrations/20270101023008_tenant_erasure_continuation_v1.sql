@@ -1,22 +1,24 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
--- Keep the queue and the authorization on the same closure. An existing
--- enqueue, a closure, or an old erase cursor alone never grants permission.
+-- Claims (before LIMIT), permits and Storage itself all require scan_complete.
+-- Only a confirmed request may pass that gate, including after an upgrade.
+UPDATE public.tenant_storage_requests_v1 SET scan_complete = false WHERE scan_complete;
 ALTER TABLE public.tenant_storage_requests_v1
   ADD COLUMN requested_by uuid,
   ADD COLUMN request_reason text,
   ADD COLUMN next_run_at timestamptz,
   ADD COLUMN last_failure text,
+  ADD COLUMN failure_count integer NOT NULL DEFAULT 0,
   ADD CONSTRAINT tenant_erasure_request_pair CHECK (
-    (requested_by IS NULL AND request_reason IS NULL AND next_run_at IS NULL)
-    OR (requested_by IS NOT NULL AND NULLIF(btrim(request_reason),'') IS NOT NULL)
+    (requested_by IS NULL AND request_reason IS NULL AND next_run_at IS NULL AND NOT scan_complete)
+    OR (requested_by IS NOT NULL AND request_reason IS NOT NULL AND request_reason ~ '[^[:space:]]'
+      AND (next_run_at IS NOT NULL OR NOT scan_complete))
   );
 CREATE INDEX tenant_erasure_due_v1 ON public.tenant_storage_requests_v1(next_run_at,organization_id)
   WHERE next_run_at IS NOT NULL;
 
--- A valid, authenticated Edge claim proves the dispatcher reached this
--- project. It says nothing about deletion or whether a tenant is ready.
+-- Authenticated claims establish worker liveness only.
 CREATE TABLE public.tenant_erasure_worker_v1 (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   last_claim_at timestamptz NOT NULL
@@ -46,24 +48,8 @@ RETURNS boolean LANGUAGE sql VOLATILE SET search_path TO pg_catalog, pg_temp AS 
       WHERE last_claim_at BETWEEN clock_timestamp() - interval '2 minutes' AND clock_timestamp());
 $$;
 
--- The relational migration can replay separately. Resolve its private
--- guard only after proving the dependencies exist, including on resumes.
-CREATE FUNCTION public.tenant_erasure_preflight_v1(p_org uuid)
-RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
-BEGIN
-  IF public.tenant_erasure_available_v1() IS NOT TRUE THEN
-    RAISE EXCEPTION 'tenant_erasure_unavailable' USING ERRCODE = '55000';
-  END IF;
-  IF public.tenant_storage_clear_v1(p_org) IS NOT TRUE THEN
-    RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
-  END IF;
-  EXECUTE 'SELECT public.tenant_assert_erasure_unheld_v1($1)' USING p_org;
-END;
-$$;
-
--- Only the scheduler and the staff RPC may enqueue. The worker can only
--- claim, request a one-use permit and acknowledge it through the api schema.
-REVOKE ALL ON FUNCTION public.tenant_storage_enqueue_v1(uuid,integer),
+-- Only the scheduler and the staff RPC may enqueue.
+REVOKE ALL ON FUNCTION public.tenant_storage_enqueue_v1(uuid,integer), public.tenant_storage_orphan_scan_v1(uuid,integer),
   public.tenant_storage_claim_deletions_v1(integer), public.tenant_storage_authorize_deletion_v1(uuid,uuid)
   FROM service_role;
 CREATE OR REPLACE FUNCTION api.tenant_storage_claim_deletions_v1(p_limit integer DEFAULT 100)
@@ -78,41 +64,22 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION api.tenant_storage_authorize_deletion_v1(p_id uuid,p_lease_token uuid)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-DECLARE v_org uuid;
-BEGIN
-  -- Check the lease under the queue's normal lock order first. No permit
-  -- crosses the service boundary unless the original request is still live.
-  IF public.tenant_storage_authorize_deletion_v1(p_id,p_lease_token) IS NOT TRUE THEN RETURN false; END IF;
-  SELECT d.organization_id INTO v_org FROM public.tenant_storage_deletion_ledger_v1 d
-    JOIN public.tenant_storage_requests_v1 r USING (organization_id)
-    WHERE d.id = p_id AND r.requested_by IS NOT NULL AND r.next_run_at IS NOT NULL;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'tenant_erasure_not_authorized' USING ERRCODE = '42501';
-  END IF;
-  PERFORM public.tenant_erasure_preflight_v1(v_org);
-  RETURN true;
-END;
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT CASE WHEN public.tenant_erasure_available_v1() THEN public.tenant_storage_authorize_deletion_v1(p_id,p_lease_token) ELSE false END;
 $$;
 
--- No file list survives in the browser contract. The old policy predicate
--- stays callable by restrictive policies during rollout but can never match.
+-- Restrictive policies still call this until the following migration.
 CREATE OR REPLACE FUNCTION public.tenant_files_to_erase_v1()
-RETURNS jsonb LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT NULL::jsonb;
-$$;
+RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $$ SELECT NULL::jsonb $$;
 
 CREATE OR REPLACE FUNCTION public.tenant_lifecycle_change_v1(p_args jsonb)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE
   v_actor uuid := auth.uid();
   v_action text := p_args ->> 'action';
   v_org uuid := NULLIF(p_args ->> 'organization_id', '')::uuid;
-  v_reason text := NULLIF(btrim(p_args ->> 'reason'), '');
+  v_reason text := CASE WHEN jsonb_typeof(p_args->'reason') = 'string' AND p_args->>'reason' ~ '[^[:space:]]'
+    THEN btrim(p_args->>'reason') END;
   v_staff boolean := COALESCE(public.is_platform_user(), FALSE);
   v_name text;
   v_before public.organization_lifecycle;
@@ -125,25 +92,17 @@ BEGIN
     IF v_org IS NOT DISTINCT FROM public.current_user_org_id() THEN
       RAISE EXCEPTION 'own_organization' USING ERRCODE = '22023';
     END IF;
-  ELSE
-    -- A customer may only plan or withdraw the closure of its own organization.
-    IF public.assert_own_tenant_v1('organizations.write') IS DISTINCT FROM v_org
-       OR COALESCE(v_action, '') NOT IN ('schedule_closure', 'cancel_closure') THEN
-      PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'platform_staff_required: organizations.write', 'organization_lifecycle.denied');
-      RAISE EXCEPTION 'platform_staff_required: organizations.write' USING ERRCODE = '42501';
-    END IF;
+  ELSIF public.assert_own_tenant_v1('organizations.write') IS DISTINCT FROM v_org
+     OR COALESCE(v_action, '') NOT IN ('schedule_closure', 'cancel_closure') THEN
+    PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'platform_staff_required: organizations.write', 'organization_lifecycle.denied');
+    RAISE EXCEPTION 'platform_staff_required: organizations.write' USING ERRCODE = '42501';
   END IF;
 
-  -- An old client would keep resubmitting 'erase' while done=false.
-  -- The new action also fails closed on pre-upgrade databases.
-  IF v_action = 'erase' THEN
-    RAISE EXCEPTION 'tenant_erasure_client_upgrade_required' USING ERRCODE = '22023';
-  END IF;
+  -- Distinct actions keep mixed-version clients from resubmitting indefinitely.
+  IF v_action = 'erase' THEN RAISE EXCEPTION 'tenant_erasure_client_upgrade_required' USING ERRCODE = '22023'; END IF;
   IF v_action = 'request_erase' THEN v_action := 'erase'; END IF;
 
-  -- The organization row serializes changes, also before a lifecycle row exists.
-  SELECT o.name INTO v_name FROM public.organizations o
-  WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' FOR UPDATE;
+  SELECT o.name INTO v_name FROM public.organizations o WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' FOR UPDATE;
   IF v_name IS NULL THEN
     PERFORM public.audit_support_denied_v1(v_org, 'organization_lifecycle', v_org, 'tenant_not_found', 'organization_lifecycle.denied');
     RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
@@ -179,12 +138,19 @@ BEGIN
       v_status := CASE WHEN v_status = 'suspended' THEN v_status ELSE 'active' END;
     WHEN 'close' THEN v_status := 'closed';
     WHEN 'erase' THEN
-      PERFORM public.tenant_erasure_preflight_v1(v_org);
+      IF public.tenant_erasure_available_v1() IS NOT TRUE THEN RAISE EXCEPTION 'tenant_erasure_unavailable' USING ERRCODE = '55000'; END IF;
+      IF public.tenant_storage_clear_v1(v_org) IS NOT TRUE THEN RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000'; END IF;
       SELECT * INTO v_request FROM public.tenant_storage_requests_v1 WHERE organization_id = v_org;
       IF v_request.requested_by IS NULL THEN
+        INSERT INTO public.tenant_storage_requests_v1(organization_id, closed_at, requested_by, request_reason, next_run_at)
+          VALUES (v_org, v_before.changed_at, v_actor, v_reason, clock_timestamp())
+          ON CONFLICT (organization_id) DO UPDATE SET requested_by = v_actor, request_reason = v_reason,
+            requested_at = EXCLUDED.requested_at, next_run_at = EXCLUDED.next_run_at;
+        -- All prior scans were invalidated on upgrade. Retire their leases before rescanning.
+        UPDATE public.tenant_storage_deletion_ledger_v1 SET status = 'pending', attempts = 0, lease_token = NULL,
+          lease_until = NULL, delete_authorized_at = NULL, next_attempt_at = clock_timestamp()
+          WHERE organization_id = v_org AND status = 'processing';
         PERFORM public.tenant_storage_enqueue_v1(v_org,500);
-        UPDATE public.tenant_storage_requests_v1 SET requested_by = v_actor, request_reason = v_reason,
-          requested_at = clock_timestamp(), next_run_at = clock_timestamp() WHERE organization_id = v_org;
         UPDATE public.organization_lifecycle SET erase_files = NULL WHERE organization_id = v_org;
         PERFORM public.log_decision(v_org,'tenant_lifecycle','organization',v_org,'request_erase','queued',
           'tenant_lifecycle_change_v1',public.current_correlation_id(),
@@ -283,62 +249,66 @@ BEGIN
 END;
 $function$;
 
--- Process one request per transaction. Rotate even a blocked or broken
--- tenant behind its peers. The original batch owns step zero (including
--- credential erasure), the saved cursor and all relational/audit steps.
+CREATE FUNCTION public.tenant_erasure_ready_v1(p_org uuid)
+RETURNS boolean LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF public.tenant_storage_ready_v1(p_org) IS NOT TRUE THEN RETURN false; END IF;
+  IF to_regclass('public.platform_export_job_tenants') IS NULL THEN RETURN true; END IF;
+  IF to_regprocedure('public.platform_export_erasure_ready_v1(uuid)') IS NULL THEN RETURN false; END IF;
+  RETURN public.platform_export_erasure_ready_v1(p_org) IS TRUE;
+END;
+$$;
+
+-- Process one request per transaction and rotate blocked tenants behind peers.
 CREATE FUNCTION public.tenant_erasure_tick_v1()
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
 SET lock_timeout TO '2s' AS $$
 DECLARE
   r public.tenant_storage_requests_v1;
-  v_org uuid;
   v_scheduled timestamptz;
-  v_now timestamptz := clock_timestamp();
 BEGIN
   IF public.tenant_erasure_available_v1() IS NOT TRUE THEN RETURN; END IF;
   SELECT q.* INTO r FROM public.tenant_storage_requests_v1 q
     JOIN public.organizations o ON o.id = q.organization_id
-    WHERE q.next_run_at <= v_now AND q.requested_by IS NOT NULL
+    WHERE q.next_run_at <= clock_timestamp() AND q.requested_by IS NOT NULL
     ORDER BY q.next_run_at,q.organization_id LIMIT 1 FOR UPDATE OF o,q SKIP LOCKED;
   IF NOT FOUND THEN RETURN; END IF;
-  v_org := r.organization_id;
-  UPDATE public.tenant_storage_requests_v1 SET next_run_at = clock_timestamp(), last_failure = NULL
-    WHERE organization_id = v_org;
+  UPDATE public.tenant_storage_requests_v1 SET next_run_at = clock_timestamp()
+    WHERE organization_id = r.organization_id;
   BEGIN
     SELECT closure_scheduled_for INTO v_scheduled FROM public.organization_lifecycle
-      WHERE organization_id = v_org AND status = 'closed' AND changed_at = r.closed_at FOR UPDATE;
+      WHERE organization_id = r.organization_id AND status = 'closed' AND changed_at = r.closed_at FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'storage_closure_changed' USING ERRCODE = '22023'; END IF;
-    IF public.tenant_storage_clear_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    PERFORM public.tenant_erasure_preflight_v1(v_org);
-    PERFORM public.tenant_storage_enqueue_v1(v_org,500);
-    IF public.tenant_storage_ready_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    IF public.tenant_erase_batch_v1(v_org,500) IS NOT TRUE THEN RETURN; END IF;
-    IF public.tenant_storage_ready_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    PERFORM public.tenant_erasure_preflight_v1(v_org);
-    IF public.tenant_erase_logs_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    IF public.tenant_storage_ready_v1(v_org) IS NOT TRUE THEN RETURN; END IF;
-    PERFORM public.tenant_erasure_preflight_v1(v_org);
+    IF public.tenant_storage_clear_v1(r.organization_id) IS NOT TRUE THEN RETURN; END IF;
+    UPDATE public.tenant_storage_requests_v1 SET failure_count = 0, last_failure = NULL WHERE organization_id = r.organization_id;
+    PERFORM public.tenant_storage_enqueue_v1(r.organization_id,500);
+    IF public.tenant_erasure_ready_v1(r.organization_id) IS NOT TRUE THEN RETURN; END IF;
+    IF public.tenant_erase_batch_v1(r.organization_id,500) IS NOT TRUE THEN RETURN; END IF;
+    IF public.tenant_erasure_ready_v1(r.organization_id) IS NOT TRUE THEN RETURN; END IF;
+    IF public.tenant_erase_logs_v1(r.organization_id) IS NOT TRUE THEN RETURN; END IF;
+    IF public.tenant_erasure_ready_v1(r.organization_id) IS NOT TRUE THEN RETURN; END IF;
     UPDATE public.organization_lifecycle SET status = 'erased', changed_at = statement_timestamp(),
       reason = r.request_reason, changed_by = r.requested_by, erase_files = NULL
-      WHERE organization_id = v_org AND status = 'closed' AND changed_at = r.closed_at;
+      WHERE organization_id = r.organization_id AND status = 'closed' AND changed_at = r.closed_at;
     IF NOT FOUND THEN RAISE EXCEPTION 'storage_closure_changed' USING ERRCODE = '22023'; END IF;
-    UPDATE public.tenant_storage_requests_v1 SET next_run_at = NULL WHERE organization_id = v_org;
-    PERFORM public.log_decision(v_org,'tenant_lifecycle','organization',v_org,'erase','erased',
+    UPDATE public.tenant_storage_requests_v1 SET next_run_at = NULL, scan_complete = false WHERE organization_id = r.organization_id;
+    PERFORM public.log_decision(r.organization_id,'tenant_lifecycle','organization',r.organization_id,'erase','erased',
       'tenant_erasure_tick_v1',public.current_correlation_id(),
       jsonb_build_object('actor_user_id',r.requested_by,'from','closed','closure_scheduled_for',v_scheduled),
       r.request_reason);
   EXCEPTION WHEN OTHERS THEN
-    UPDATE public.tenant_storage_requests_v1 SET last_failure = SQLSTATE,
-      next_run_at = clock_timestamp() + interval '5 minutes' WHERE organization_id = v_org;
-    RAISE WARNING 'tenant_erasure_tick_failed organization_id=% sqlstate=%', v_org, SQLSTATE;
+    UPDATE public.tenant_storage_requests_v1 SET last_failure = SQLSTATE, failure_count = r.failure_count + 1, scan_complete = false,
+      next_run_at = CASE WHEN r.failure_count < 2 THEN clock_timestamp() + interval '5 minutes' END
+      WHERE organization_id = r.organization_id;
+    RAISE WARNING 'tenant_erasure_tick_failed organization_id=% sqlstate=%', r.organization_id, SQLSTATE;
   END;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.tenant_erasure_enabled_v1(), public.tenant_erasure_available_v1(),
-  public.tenant_erasure_preflight_v1(uuid), public.tenant_erasure_tick_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+  public.tenant_erasure_ready_v1(uuid), public.tenant_erasure_tick_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
 GRANT EXECUTE ON FUNCTION public.tenant_erasure_enabled_v1(), public.tenant_erasure_available_v1(),
-  public.tenant_erasure_preflight_v1(uuid), public.tenant_erasure_tick_v1() TO postgres;
+  public.tenant_erasure_ready_v1(uuid), public.tenant_erasure_tick_v1() TO postgres;
 REVOKE ALL ON FUNCTION api.tenant_storage_claim_deletions_v1(integer),
   api.tenant_storage_authorize_deletion_v1(uuid,uuid), public.platform_tenant_status_rows_v1(uuid),
   public.ui_platform_tenants_v1(), public.ui_platform_tenant_detail_v1(uuid), public.tenant_lifecycle_change_v1(jsonb)

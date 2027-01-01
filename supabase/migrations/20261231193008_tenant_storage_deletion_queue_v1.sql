@@ -127,13 +127,15 @@ CREATE FUNCTION public.tenant_storage_guard_write_v1()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
   v_org UUID; v_name TEXT; v_owner UUID; v_subject UUID;
-  v_source TEXT; v_source_id UUID;
+  v_source TEXT; v_source_id UUID; v_old_org UUID; v_old_owner UUID; v_old_bucket TEXT; v_old_name TEXT;
 BEGIN
   IF TG_TABLE_SCHEMA = 'storage' THEN
-    IF TG_OP = 'UPDATE' AND (OLD.bucket_id,OLD.name) IS DISTINCT FROM (NEW.bucket_id,NEW.name)
-       AND EXISTS (SELECT FROM public.tenant_storage_deletion_ledger_v1
-                   WHERE (bucket_id,object_name) = (OLD.bucket_id,OLD.name)) THEN
-      RAISE EXCEPTION 'storage_path_reserved_for_erasure' USING ERRCODE = '42501';
+    IF TG_OP = 'UPDATE' AND (OLD.bucket_id,OLD.name) IS DISTINCT FROM (NEW.bucket_id,NEW.name) THEN
+      v_old_bucket := OLD.bucket_id;
+      v_old_name := OLD.name;
+      v_old_org := public.storage_path_tenant_v1(v_old_bucket,v_old_name);
+      SELECT organization_id INTO v_old_owner FROM public.storage_object_ownership_v1
+       WHERE (bucket_id,object_name) = (v_old_bucket,v_old_name);
     END IF;
     v_name := NEW.name;
   ELSE
@@ -148,7 +150,7 @@ BEGIN
     SELECT organization_id INTO v_owner FROM public.storage_object_ownership_v1
       WHERE bucket_id = NEW.bucket_id AND object_name = v_name;
   END IF;
-  PERFORM FROM public.organization_lifecycle WHERE organization_id IN (v_owner, v_org, v_subject)
+  PERFORM FROM public.organization_lifecycle WHERE organization_id IN (v_owner,v_org,v_subject,v_old_org,v_old_owner)
     ORDER BY organization_id FOR SHARE;
   IF TG_TABLE_NAME = 'storage_object_ambiguity_v1' THEN
     UPDATE public.tenant_storage_deletion_ledger_v1
@@ -158,8 +160,9 @@ BEGIN
     RETURN NEW;
   END IF;
   IF EXISTS (SELECT FROM public.tenant_storage_deletion_ledger_v1
-             WHERE bucket_id = NEW.bucket_id AND object_name = v_name)
-     OR (EXISTS (SELECT FROM public.tenant_storage_requests_v1 WHERE organization_id IN (v_owner, v_org))
+             WHERE (bucket_id,object_name) IN ((NEW.bucket_id,v_name),(v_old_bucket,v_old_name)))
+     OR (EXISTS (SELECT FROM public.tenant_storage_requests_v1
+                  WHERE organization_id IN (v_owner,v_org,v_old_owner,v_old_org))
          AND (TG_TABLE_SCHEMA = 'storage' OR TG_OP = 'UPDATE'
            OR v_source IS DISTINCT FROM 'storage.objects'
            OR NOT EXISTS (SELECT FROM storage.objects s WHERE (s.bucket_id,s.name) = (NEW.bucket_id,v_name)
@@ -231,12 +234,22 @@ $$;
 CREATE FUNCTION public.tenant_storage_clear_v1(p_org UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
-  IF to_regclass('public.retention_legal_holds') IS NULL OR
+  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL OR
+     to_regclass('public.retention_legal_holds') IS NULL OR
      to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NULL THEN RETURN FALSE; END IF;
   -- Checks after a lock wait need a current snapshot, including holds
   -- committed while this worker waited for the lease.
   IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN RETURN FALSE; END IF;
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
+  -- Relational ownership, archived copies and outstanding reconciliation
+  -- are decided by the same preflight as the later erasure steps.
+  BEGIN
+    PERFORM public.tenant_assert_erasure_unheld_v1(p_org);
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    IF SQLERRM IN ('tenant_erasure_legal_hold','tenant_address_reconciliation_required',
+                   'tenant_erasure_requires_current_snapshot') THEN RETURN FALSE; END IF;
+    RAISE;
+  END;
   RETURN NOT EXISTS (
     SELECT FROM public.retention_legal_holds h
     WHERE (h.organization_id IS NULL OR h.organization_id = p_org)
@@ -248,7 +261,7 @@ $$;
 
 CREATE FUNCTION public.tenant_storage_enqueue_v1(p_organization_id UUID, p_limit INTEGER DEFAULT 500)
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-DECLARE v_closed TIMESTAMPTZ; v_count INTEGER;
+DECLARE v_closed TIMESTAMPTZ; v_count INTEGER; v_clear BOOLEAN;
 BEGIN
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 5000 THEN
     RAISE EXCEPTION 'invalid_storage_limit' USING ERRCODE = '22023';
@@ -257,19 +270,22 @@ BEGIN
    WHERE organization_id = p_organization_id AND status = 'closed'
      AND organization_id NOT IN (public.marketplace_system_org_id_v1(),'00000000-0000-0000-0000-000000000000') FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'tenant_not_closed' USING ERRCODE = '22023'; END IF;
+  -- Preserve the request (and both sides of the move fence) during a
+  -- hold or dependency outage, but create no deletion work until cleared.
+  v_clear := public.tenant_storage_clear_v1(p_organization_id);
   INSERT INTO public.tenant_storage_requests_v1(organization_id,closed_at) VALUES (p_organization_id,v_closed)
     ON CONFLICT DO NOTHING;
   IF NOT EXISTS (SELECT FROM public.tenant_storage_requests_v1
                  WHERE organization_id = p_organization_id AND closed_at = v_closed) THEN
     RAISE EXCEPTION 'storage_closure_changed' USING ERRCODE = '22023';
   END IF;
+  IF v_clear IS NOT TRUE THEN RETURN 0; END IF;
   PERFORM public.tenant_storage_orphan_scan_v1(p_organization_id,p_limit);
-  IF NOT public.tenant_storage_clear_v1(p_organization_id) THEN RETURN 0; END IF;
   INSERT INTO public.tenant_storage_deletion_ledger_v1
-    (organization_id,bucket_id,object_name,object_id,status,deleted_at)
+    (organization_id,bucket_id,object_name,object_id,status,last_error)
   SELECT o.organization_id,o.bucket_id,o.object_name,s.id,
-         CASE WHEN s.id IS NULL THEN 'deleted' ELSE 'pending' END,
-         CASE WHEN s.id IS NULL THEN clock_timestamp() END
+         CASE WHEN s.id IS NULL THEN 'dead' ELSE 'pending' END,
+         CASE WHEN s.id IS NULL THEN 'unverified_absence' END
     FROM public.storage_object_ownership_v1 o
     LEFT JOIN storage.objects s ON (s.bucket_id,s.name) = (o.bucket_id,o.object_name)
    WHERE o.organization_id = p_organization_id
@@ -353,10 +369,10 @@ DECLARE d public.tenant_storage_deletion_ledger_v1;
 BEGIN
   d := public.tenant_storage_lease_v1(p_id,p_lease_token);
   IF d.id IS NULL OR d.delete_authorized_at IS NOT NULL THEN RETURN FALSE; END IF;
-  -- A previous worker may have crashed after the API succeeded.
+  -- Missing metadata cannot prove the backing store removed the bytes.
   IF NOT EXISTS (SELECT FROM storage.objects s WHERE (s.bucket_id,s.name) = (d.bucket_id,d.object_name)) THEN
-    UPDATE public.tenant_storage_deletion_ledger_v1 SET status = 'deleted', deleted_at = clock_timestamp(),
-      lease_until = NULL, lease_token = NULL, last_error = NULL
+    UPDATE public.tenant_storage_deletion_ledger_v1 SET status = 'dead', last_error = 'unverified_absence',
+      lease_until = NULL, lease_token = NULL
       WHERE id = p_id AND lease_until > clock_timestamp();
     RETURN FALSE;
   END IF;

@@ -310,7 +310,8 @@ BEGIN
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_ok(format(change, request || '{"action":"erase"}'), '22023',
     'tenant_erasure_client_upgrade_required','old clients cannot start a blind loop');
-  RETURN NEXT throws_ok(format(change, request || '{"reason":""}'), '22023','reason_required','erase requires a reason');
+  RETURN QUERY SELECT throws_ok(format(change, request || jsonb_build_object('reason',v)), '22023',
+    'reason_required','erase requires nonblank text') FROM jsonb_array_elements('["","\t\n ",false,{},42]') v;
   RETURN NEXT throws_ok(format(change, request || '{"confirm_name":"Other"}'), '22023',
     'confirm_name_mismatch','erase requires the exact name');
   PERFORM pg_temp.act_as(other_admin);
@@ -333,7 +334,17 @@ BEGIN
   RETURN NEXT throws_ok(format(change,request),'55000','tenant_erasure_legal_hold','hold blocks request');
   RESET ROLE;
   UPDATE retention_legal_holds SET released_at = now() WHERE record_id = acme;
+  PERFORM public.tenant_storage_orphan_scan_v1(acme);
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at)
+    SELECT acme,changed_at FROM organization_lifecycle WHERE organization_id = acme;
+  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id,status,lease_token,lease_until,delete_authorized_at)
+    SELECT acme,bucket_id,name,id,'processing',gen_random_uuid(),'infinity',now() FROM storage.objects WHERE name = acme || '/pod/photo.jpg'
+    RETURNING * INTO STRICT lease;
+  PERFORM set_config('storage.allow_delete_query','true',true),set_config('request.method','DELETE',true),
+    set_config('request.jwt.claim.role','service_role',true),set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',lease.lease_token)::text,true);
+  RETURN NEXT throws_ok(format('DELETE FROM storage.objects WHERE id=%L',lease.object_id),'42501','storage_delete_permit_invalid','legacy permit cannot spend an unconfirmed scan');
   SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(staff);
   result := api.tenant_lifecycle_change_v1(request);
   RETURN NEXT ok(result @> '{"done":false,"erase_pending":true,"lifecycle_status":"closed"}'
     AND NOT result ? 'files', 'one request queues work and returns no object paths');
@@ -359,13 +370,26 @@ BEGIN
   RETURN NEXT is(passes,0,'staff cannot delete tenant objects');
   RESET ROLE;
   PERFORM pg_temp.act_as(NULL);
+  PERFORM set_config('request.jwt.claim.role','service_role',true);
+  RETURN NEXT throws_ok(format('DELETE FROM storage.objects WHERE id=%L',lease.object_id),'42501','storage_delete_permit_invalid','confirmation does not revive an old permit');
   RETURN NEXT is((SELECT count(*) FROM decision_log WHERE organization_id = acme AND decision_point = 'request_erase'
     AND decision_outcome = 'queued' AND decision_inputs->>'actor_user_id' = staff::text AND decision_reason = 'Requested'),
     1::bigint,'queue decision preserves original authority');
   RETURN NEXT is((SELECT count(*) FROM tenant_storage_deletion_ledger_v1 WHERE organization_id = acme
     AND object_name IN (acme || '/pod/photo.jpg','bundles/' || acme || '/labels.pdf',acme || '/lc-import-' || acme || '.csv',
       'driver-applications/' || acme_application || '/licence.jpg')),4::bigint,'includes legacy and canonical objects');
+  INSERT INTO tenant_storage_requests_v1(organization_id,closed_at,requested_by,request_reason,next_run_at)
+    VALUES (other,now(),staff,'Synthetic stale closure','-infinity');
+  FOR n IN 1..3 LOOP
+    PERFORM public.tenant_erasure_tick_v1();
+    UPDATE tenant_storage_requests_v1 SET next_run_at = '-infinity' WHERE organization_id = other AND next_run_at IS NOT NULL;
+  END LOOP;
+  RETURN NEXT ok((SELECT next_run_at IS NULL AND failure_count = 3 AND last_failure = '22023'
+    FROM tenant_storage_requests_v1 WHERE organization_id = other),'permanent closure mismatch stops after three attempts');
+  UPDATE tenant_storage_requests_v1 SET failure_count = 2, last_failure = '55P03' WHERE organization_id = acme;
   PERFORM public.tenant_erasure_tick_v1();
+  RETURN NEXT ok((SELECT failure_count = 0 AND last_failure IS NULL FROM tenant_storage_requests_v1
+    WHERE organization_id = acme),'healthy neighbor progresses and clears transient failures');
   RETURN NEXT ok(EXISTS (SELECT FROM auth.users WHERE id = admin) AND EXISTS (
     SELECT FROM organization_lifecycle WHERE organization_id = acme AND status = 'closed' AND erase_step = 0),
     'pending work blocks relational changes');
