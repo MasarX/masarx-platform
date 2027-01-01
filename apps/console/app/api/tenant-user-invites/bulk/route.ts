@@ -86,7 +86,7 @@ export async function POST(request: Request) {
 
   try {
     // The session RPC derives the tenant and actor, and checks the role subset and
-    // scope for each row atomically. Never echo its private per-recipient receipts.
+    // scope for each row. Return only the validation receipt for this request.
     const batchId = crypto.randomUUID();
     const { data, error } = await verified.client.rpc("tenant_user_invite_bulk_prepare_v1", {
       p_batch_id: batchId, p_rows: rows,
@@ -98,7 +98,7 @@ export async function POST(request: Request) {
       return failure(503, "invite_batch_unavailable");
     }
     if (data?.batch_id !== batchId || data.count !== rows.length) return failure(502, "invalid_receipt");
-    return response(202, { ok: true, batch_id: batchId, result: { count: rows.length } });
+    return response(200, { batch_id: batchId, count: rows.length });
   } catch {
     return failure(503, "invite_batch_unavailable");
   }

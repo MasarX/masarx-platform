@@ -70,7 +70,7 @@ test.each([
   expect(inviteForm).not.toHaveBeenCalled();
 });
 
-test("bulk preparation uses the configured endpoint only with authorized options", async () => {
+test("bulk validation uses the configured endpoint only with authorized options", async () => {
   bulkForm.mockImplementation(() => createElement("form"));
   const html = renderToStaticMarkup(await BulkPage({}));
   expect(html).toContain('data-testid="console-tenant-user-bulk-invite-ready"');

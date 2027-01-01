@@ -26,12 +26,13 @@ export function BulkTenantUserInviteForm({ endpoint }: { endpoint: string }) {
         redirect: "error",
       });
       const body = await result.json();
-      const count = body?.result?.count;
-      if (result.status === 202 && body?.ok === true && typeof body.batch_id === "string" && body.batch_id.length === 36
+      const count = body?.count;
+      if (result.status === 200 && typeof body?.batch_id === "string"
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.batch_id)
         && Number.isInteger(count) && count > 0 && count <= MAX_ROWS) {
         form.reset();
         setFile(null);
-        setMessage(t("bulkPrepared", { count }));
+        setMessage(t("bulkValidated", { count }));
       } else if (result.status === 400 || result.status === 413) {
         setInvalid(true);
         setMessage(body?.code === "invalid_row" && Number.isInteger(body.row)
@@ -74,7 +75,7 @@ export function BulkTenantUserInviteForm({ endpoint }: { endpoint: string }) {
           }} />
       </label>
       <Button type="submit" disabled={!file || invalid || pending} aria-busy={pending}>
-        {pending ? t("working") : t("bulkPrepare")}
+        {pending ? t("working") : t("bulkValidate")}
       </Button>
       <div id="bulk-status" role="status" className="text-sm">{message}</div>
     </form>

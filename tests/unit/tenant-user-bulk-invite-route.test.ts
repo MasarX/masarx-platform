@@ -26,19 +26,22 @@ beforeEach(() => {
   jest.resetAllMocks();
   getVerifiedAccessToken.mockResolvedValue({ user: { id: "actor" }, accessToken: "verified", client: { rpc } });
   rpc.mockImplementation(async (_, { p_batch_id, p_rows }) => ({
-    data: { batch_id: p_batch_id, count: p_rows.length, rows: [{ email: row.email, receipt: { provider_state: "ready" } }] },
+    data: { batch_id: p_batch_id, count: p_rows.length },
     error: null,
   }));
 });
 
-test("prepares one authenticated CSV batch and exposes no row or provider details", async () => {
+test("validates one authenticated CSV batch and exposes no row or provider details", async () => {
+  rpc.mockImplementationOnce(async (_, { p_batch_id, p_rows }) => ({
+    data: { batch_id: p_batch_id, count: p_rows.length, rows: [{ email: row.email, receipt: { provider_state: "ready" } }] },
+  }));
   const res = await POST(request(`\ufeff${header},access_scope_type,access_scope_id\r\n` +
     ` ONE@example.test ,"مثال, ""أ""",manager,${role},,\r\n` +
     `two@example.test,Two,client_admin,${role},client,${scope}\r\n`, "text/csv; charset=UTF-8"));
-  expect(res.status).toBe(202);
+  expect(res.status).toBe(200);
   expect(res.headers.get("cache-control")).toBe("no-store");
   const receipt = await res.json();
-  expect(receipt).toEqual({ ok: true, batch_id: expect.stringMatching(/^[a-f0-9-]{36}$/), result: { count: 2 } });
+  expect(receipt).toEqual({ batch_id: expect.stringMatching(/^[a-f0-9-]{36}$/), count: 2 });
   expect(getVerifiedAccessToken).toHaveBeenCalledWith({ allowCookieSet: false });
   expect(rpc).toHaveBeenCalledTimes(1);
   expect(rpc).toHaveBeenCalledWith("tenant_user_invite_bulk_prepare_v1", {
@@ -54,8 +57,8 @@ test("prepares one authenticated CSV batch and exposes no row or provider detail
 test("accepts 500 distinct JSON rows in one RPC and rejects the next row", async () => {
   const rows = Array.from({ length: 500 }, (_, index) => ({ ...row, email: `person${index}@example.test` }));
   const response = await POST(json(rows));
-  expect(response.status).toBe(202);
-  expect(await response.json()).toMatchObject({ result: { count: 500 } });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ batch_id: rpc.mock.calls[0][1].p_batch_id, count: 500 });
   expect(rpc.mock.calls[0][1].p_rows).toHaveLength(500);
   expect((await POST(json([...rows, row]))).status).toBe(400);
   expect(rpc).toHaveBeenCalledTimes(1);
@@ -69,7 +72,7 @@ test.each([
   { ...second, access_scope_id: scope }, { ...second, access_scope_type: "sender" },
   { ...second, organization_id: scope }, { ...second, actor_user_id: role }, { ...second, action: "resend" },
 ].map((item) => ({ item })))("refuses the whole batch on invalid JSON row %#", async ({ item }) => {
-  const res = await POST(json([row, item]));
+  const res = await POST(json([row, item, { ...row, email: "three@example.test" }]));
   expect(res.status).toBe(400);
   expect(await res.json()).toEqual({ ok: false, code: "invalid_row", row: 2 });
   expect(rpc).not.toHaveBeenCalled();

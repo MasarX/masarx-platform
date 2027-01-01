@@ -36,10 +36,10 @@ function show(locale = "en") {
   return { input, choose, button: screen.getByRole("button"), status: screen.getByRole("status") };
 }
 
-test.each([["en", "2 invitations prepared. No emails were sent."], ["ar", "تم تجهيز دعوتين. لم تُرسل أي رسائل بريد إلكتروني."]])(
-  "prepares a CSV once, isolates headers and clears a completed submission in %s", async (locale, expected) => {
-    upload.mockResolvedValue({ status: 202, json: async () => ({
-      ok: true, batch_id: "ea53ab2d-c6b5-4142-ad93-1c90660a6846", result: { count: 2 },
+test.each([["en", "2 rows passed validation. No invitations were sent."], ["ar", "اجتاز صفّان التحقق. لم تُرسل أي دعوات."]])(
+  "validates a CSV once, isolates headers and clears a completed submission in %s", async (locale, expected) => {
+    upload.mockResolvedValue({ status: 200, json: async () => ({
+      batch_id: "ea53ab2d-c6b5-4142-ad93-1c90660a6846", count: 2,
     }) });
     const { input, choose, button, status } = show(locale);
     expect(button).toBeDisabled();
@@ -81,8 +81,9 @@ test("rejects empty files locally and identifies the invalid data row without ec
 test.each([
   [401, en.ui.tenantUsers.authRequired],
   [403, en.ui.tenantUsers.bulkDenied],
+  [200, en.ui.tenantUsers.bulkFailed],
   [202, en.ui.tenantUsers.bulkFailed],
-])("never claims preparation on denied or incomplete responses (%s)", async (code, message) => {
+])("never claims validation on denied or incomplete responses (%s)", async (code, message) => {
   upload.mockResolvedValue({ status: code, json: async () => ({ ok: true, result: { count: 2 } }) });
   const { choose, button, status } = show();
   await choose(file);
