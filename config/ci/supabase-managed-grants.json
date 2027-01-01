@@ -315,8 +315,8 @@
       "reason": "Policies on storage.objects only, for authenticated. Drops the three label designer write policies and limits direct fieldops-evidence uploads to tenant and platform accounts. No role grants, ownership or managed schema change."
     },
     {
-      "file": "supabase/migrations/20270101035002_platform_export_erasure_v1.sql",
-      "sha256": "f10949c721d1546290e7ea36d422bbbb4ca62698f3f0593ed4665c2d001ff97c",
+      "file": "supabase/migrations/20270101050002_platform_export_erasure_v1.sql",
+      "sha256": "69e0ae32e3dce0244daabf9d4002c03f00c7dd8a26ad0ca896ded9f1c4893eda",
       "reason": "Three scoped triggers on storage.objects fence private platform exports and enforce tenant holds inside the Storage delete transaction. No managed grants, ownership changes or direct metadata deletes."
     },
     {

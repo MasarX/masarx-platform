@@ -104,10 +104,13 @@ BEGIN
     set_config('request.jwt.claims','{"role":"service_role"}',true);
   INSERT INTO pg_temp.deletion_probe SELECT id,bucket_id,name FROM storage.objects
     WHERE bucket_id = 'platform-exports' AND name = platform_export_key_v1(expired);
-  PERFORM set_config('request.method','DELETE',true), set_config('storage.operation','storage.object.delete_many',true);
+  PERFORM set_config('request.method','DELETE',true), set_config('storage.operation','storage.object.delete',true);
   RETURN NEXT throws_ok(remove_object,'42501',refusal,'live unexpired objects cannot be reaped');
   UPDATE platform_export_jobs SET artifact_expires_at = now() - interval '1 hour' WHERE id = expired;
   RETURN NEXT ok(platform_export_cleanup_allowed_v1(expired),'expiry makes the job eligible');
+  PERFORM set_config('storage.operation','storage.object.delete_many',true);
+  RETURN NEXT throws_ok(remove_object,'42501',refusal,'bulk deletion cannot attest individual removal');
+  PERFORM set_config('storage.operation','storage.object.delete',true);
   RETURN NEXT ok(platform_export_cleanup_allowed_v1(failed),'an uploaded failed job is retryable');
   INSERT INTO retention_legal_holds(id,relation_name,record_id,organization_id,reason)
     VALUES (hold_id,'public.organizations',b,b,'Synthetic hold after dispatch');
@@ -119,11 +122,12 @@ BEGIN
   RETURN NEXT ok(NOT platform_export_cleanup_allowed_v1(failed),'held rows are ineligible for the sweep');
   -- The two oldest objects cover held tenant B. The third covers only A.
   -- Filtering an already limited batch would leave the only slot empty.
-  UPDATE cron_config SET last_run_at = NULL, batch_size = 1 WHERE worker_name = 'platform_export_worker';
+  UPDATE cron_config SET enabled = true, last_run_at = NULL, batch_size = 1 WHERE worker_name = 'platform_export_worker';
+  RETURN NEXT ok(public.platform_export_worker_enabled_v1(),'the transaction has all worker prerequisites');
   sweep := api.platform_export_dispatch_v1();
   RETURN NEXT is(sweep->'cleanup',jsonb_build_array(eligible),
     'held objects cannot starve terminal cleanup during public drift even at batch size one');
-  RETURN NEXT ok(sweep->>'job' IS NULL AND (SELECT status = 'queued' FROM platform_export_jobs WHERE id = queued),
+  RETURN NEXT ok(sweep @> '{"bucket_blocked":true}' AND sweep->>'job' IS NULL AND (SELECT status = 'queued' FROM platform_export_jobs WHERE id = queued),
     'public drift leaves queued work unclaimed without aborting cleanup');
   UPDATE retention_legal_holds SET released_at = now() WHERE id = hold_id;
   UPDATE platform_export_job_events SET metadata = '{}' WHERE job_id = failed AND event_type = 'requested';

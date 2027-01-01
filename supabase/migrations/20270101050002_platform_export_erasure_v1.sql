@@ -109,10 +109,10 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Storage v1.70.3 removes metadata before deleting bytes, inside one
-  -- transaction. A backend failure rolls back this receipt with the row.
+  -- Single-object DELETE waits for the backing store in this transaction.
+  -- A bulk response can hide per-key errors, so it cannot authorize a receipt.
   IF TG_OP = 'DELETE' AND current_setting('request.method',true) = 'DELETE'
-     AND current_setting('storage.operation',true) = 'storage.object.delete_many'
+     AND current_setting('storage.operation',true) = 'storage.object.delete'
      AND OLD.id = v_job.upload_object_id AND public.platform_export_cleanup_allowed_v1(v_job.id) THEN
     UPDATE public.platform_export_jobs SET storage_deleted_at = clock_timestamp() WHERE id = v_job.id;
     RETURN OLD;

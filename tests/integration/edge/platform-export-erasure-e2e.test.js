@@ -35,8 +35,16 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000), body: JSON.stringify(args),
     headers: { apikey: SUPABASE_ANON_KEY, authorization: 'Bearer ' + credential, 'content-type': 'application/json' },
   });
+  const removeOne = async key => {
+    const response = await fetch(new URL('/storage/v1/object/' + bucket + '/' + key, SUPABASE_URL), {
+      method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, authorization: 'Bearer ' + SUPABASE_SERVICE_ROLE_KEY },
+    });
+    await response.body?.cancel();
+    return response.ok;
+  };
   const sweep = async () => {
-    await db.query("UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'platform_export_worker'");
+    await db.query("UPDATE public.cron_config SET enabled = true, last_run_at = NULL WHERE worker_name = 'platform_export_worker'");
     const response = await edge('platform-export-worker', API_CALLER_DB_JWT, {});
     await response.body?.cancel();
     expect(response.status).toBe(204);
@@ -71,8 +79,11 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
   let runningUpload;
   await db.connect();
   try {
+    // Serialize the disposable worker configuration with its dispatch fixture.
+    await db.query("SELECT pg_advisory_lock(hashtext('platform_export_worker_fixture'))");
     await db.query('BEGIN');
-    ({ rows: [previous] } = await db.query("SELECT last_run_at FROM public.cron_config WHERE worker_name = 'platform_export_worker'"));
+    ({ rows: [previous] } = await db.query("SELECT enabled,last_run_at FROM public.cron_config WHERE worker_name = 'platform_export_worker'"));
+    expect(previous.enabled).toBe(false);
     const { rows: [home] } = await db.query('SELECT id FROM public.organizations WHERE slug=$1',
       [getIntegrationFixtureProfile().organizations.alpha.slug]);
     await db.query("SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1'");
@@ -85,6 +96,8 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
         status=EXCLUDED.status,access_scope_type=EXCLUDED.access_scope_type`, [staff, home.id, staff + '@example.test']);
     const job = await enqueue(closing);
     const key = keyFor(job);
+    expect((await db.query(`SELECT metadata->'tenant_count' AS tenants FROM public.platform_export_job_events
+      WHERE job_id=$1 AND event_type='requested'`, [job])).rows).toEqual([{ tenants: 2 }]);
     await db.query('COMMIT');
     await sweep();
     expect(await present(key)).toBe(1);
@@ -119,7 +132,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     await db.query(`INSERT INTO public.retention_legal_holds(id,relation_name,record_id,organization_id,reason)
       VALUES ($1,'public.organizations',$2,$2,'Synthetic hold after selection')`, [hold, peer]);
     // A previously selected DELETE must fail inside Storage's transaction.
-    expect((await files.remove([key])).error).toBeTruthy();
+    expect(await removeOne(key)).toBe(false);
     await sweep();
     expect(await present(key)).toBe(1);
     expect((await db.query('SELECT storage_deleted_at FROM public.platform_export_jobs WHERE id=$1', [job])).rows[0].storage_deleted_at).toBeNull();
@@ -127,6 +140,8 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     await db.query('UPDATE public.retention_legal_holds SET released_at=statement_timestamp() WHERE id=$1', [hold]);
     await sweep();
     expect(await present(key)).toBe(0);
+    expect((await db.query('SELECT storage_deleted_at IS NOT NULL AS deleted FROM public.platform_export_jobs WHERE id=$1',
+      [job])).rows).toEqual([{ deleted: true }]);
     expect((await files.download(key)).data).toBeNull();
     expect((await files.upload(key, '{}', { upsert: true })).error).toBeTruthy();
     expect((await replay()).ok).toBe(false);
@@ -171,7 +186,7 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     await db.query("SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claims',$1,true)",
       [JSON.stringify({ role: 'service_role' })]);
     await db.query('SELECT api.platform_export_claim_v1($1)', [late]);
-    expect((await db.query('SELECT api.platform_export_begin_upload_v1($1) AS reserved', [late])).rows[0].reserved).toBe(true);
+    expect((await db.query('SELECT api.platform_export_reserve_v1($1) AS reserved', [late])).rows[0].reserved).toBe(true);
     await db.query('COMMIT');
     const lateKey = keyFor(late);
     await db.query('BEGIN');
@@ -197,11 +212,16 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
   } finally {
     try {
       await db.query('ROLLBACK');
+      if (previous) await db.query("UPDATE public.cron_config SET enabled=$1,last_run_at=$2 WHERE worker_name='platform_export_worker'",
+        [previous.enabled, previous.last_run_at]);
       if (runningUpload) await runningUpload;
       await db.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);
       const { rows } = await db.query(`UPDATE public.platform_export_jobs SET status='cancelled'
         WHERE requested_by=$1 RETURNING id`, [staff]);
-      if (rows.length && (await files.remove(rows.map(row => keyFor(row.id)))).error) throw new Error('Storage fixture cleanup failed');
+      for (const { id } of rows) {
+        const key = keyFor(id);
+        if (await present(key) && (!await removeOne(key) || await present(key))) throw new Error('Storage fixture cleanup failed');
+      }
       // Only the synthetic, failed request and the fixture's signing horizon
       // are outstanding. Tear down after joining the HTTP request and DELETE.
       await db.query(`UPDATE public.platform_export_jobs SET upload_reserved_at=NULL
@@ -213,7 +233,6 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
       await db.query('DELETE FROM public.organizations WHERE id=ANY($1::uuid[])', [[closing, peer, racing]]);
       await db.query('DELETE FROM public.users WHERE id=$1', [staff]);
       await db.query('DELETE FROM auth.users WHERE id=$1', [staff]);
-      if (previous) await db.query("UPDATE public.cron_config SET last_run_at=$1 WHERE worker_name='platform_export_worker'", [previous.last_run_at]);
     } finally {
       await db.end();
     }
