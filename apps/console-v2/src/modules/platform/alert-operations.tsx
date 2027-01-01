@@ -1,6 +1,4 @@
 import { useState } from 'react';
-import { CAP } from '@/lib/capabilities';
-import { useCapability } from '@/lib/identity';
 import { useCompleteResourceList } from '@/lib/queries';
 import { useI18n } from '@/lib/i18n';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -20,13 +18,6 @@ const tone = (status: string): ChipKind =>
         : 'neutral';
 
 export function AlertOperations() {
-  const { t } = useI18n();
-  const canRead = useCapability(CAP.ALERTS_READ);
-  if (!canRead) return <StateView kind="denied" title={t('platformAlerts.alertOperations.readDenied')} />;
-  return <OperationsContent />;
-}
-
-function OperationsContent() {
   const { t, fmtDateTime, fmtNumber } = useI18n();
   const [selected, setSelected] = useState<string>();
   const steps = useCompleteResourceList<Row>('alert_escalation_steps');
@@ -36,21 +27,7 @@ function OperationsContent() {
   const slo = useCompleteResourceList<Row>('alert_delivery_slo');
   const deadLetters = useCompleteResourceList<Row>('alert_delivery_dead_letter');
   const incidents = useCompleteResourceList<Row>('incident_aggregate');
-  const timeline = useCompleteResourceList<Row>('incident_timeline');
-  const links = useCompleteResourceList<Row>('alert_incident_links');
-  const postmortems = useCompleteResourceList<Row>('postmortems');
-  const queries = [
-    steps,
-    silences,
-    maintenance,
-    escalation,
-    slo,
-    deadLetters,
-    incidents,
-    timeline,
-    links,
-    postmortems,
-  ];
+  const queries = [steps, silences, maintenance, escalation, slo, deadLetters, incidents];
   const loading = queries.some((query) => query.isLoading);
   const failed = queries.find((query) => query.isError);
   const windows = [...asRows(silences.data), ...asRows(maintenance.data)].filter(
@@ -58,9 +35,6 @@ function OperationsContent() {
   );
   const incidentRows = asRows(incidents.data);
   const incident = incidentRows.find((row) => row.id === selected);
-  const belongs = (row: Row) =>
-    incident && row.incident_id === incident.id && row.organization_id === incident.organization_id;
-  const report = asRows(postmortems.data).find(belongs);
   const deliveryRows = asRows(slo.data);
   const duration = (seconds: unknown) =>
     fmtNumber(Number(seconds) / 60, { style: 'unit', unit: 'minute', unitDisplay: 'short' });
@@ -68,12 +42,13 @@ function OperationsContent() {
   if (failed) return <StateView kind="error" onRetry={() => void failed.refetch()} />;
 
   const date = (row: Row, key: string) => (row[key] ? fmtDateTime(String(row[key])) : '—');
-  const labelValue = (value: unknown) => {
-    const key = String(value ?? '—');
-    return t(`platformAlerts.alertOperations.values.${key}`, key);
-  };
+  const channel = (value: unknown) => t(`platformAlerts.codes.channel.${String(value)}`, String(value));
   const statusChip = (value: unknown) => (
-    <Chip label={labelValue(value)} kind={tone(String(value ?? ''))} size="xs" />
+    <Chip
+      label={t(`platformAlerts.alertOperations.values.${String(value)}`, String(value ?? '—'))}
+      kind={tone(String(value ?? ''))}
+      size="xs"
+    />
   );
   const suppressionColumns: Array<DataTableColumn<Row>> = [
     { key: 'reason', label: t('platformAlerts.alertOperations.reason'), sortable: true, filterable: true },
@@ -107,7 +82,7 @@ function OperationsContent() {
       sortable: true,
       filterable: true,
     },
-    { key: 'title', label: t('platformAlerts.alertOperations.title2'), sortable: true, filterable: true },
+    { key: 'title', label: t('platformAlerts.alertOperations.title'), sortable: true, filterable: true },
     {
       key: 'status',
       label: t('platformAlerts.alertOperations.status'),
@@ -133,7 +108,7 @@ function OperationsContent() {
       label: t('platformAlerts.alertOperations.channel'),
       sortable: true,
       filterable: true,
-      render: (v) => labelValue(v),
+      render: (v) => channel(v),
     },
     { key: 'error_code', label: t('platformAlerts.alertOperations.error'), sortable: true, filterable: true },
     { key: 'attempt_count', label: t('platformAlerts.alertOperations.attempts'), sortable: true },
@@ -149,7 +124,7 @@ function OperationsContent() {
     <div className="page" data-testid="alert-operations">
       <div className="kpi-strip">
         <KPICard
-          label={t('platformAlerts.alertOperations.suppressed')}
+          label={t('platformAlerts.alertOperations.suppression')}
           value={fmtNumber(windows.length)}
           tone="warn"
         />
@@ -167,7 +142,7 @@ function OperationsContent() {
         />
         <KPICard
           label={t('platformAlerts.alertOperations.postmortems')}
-          value={fmtNumber(asRows(postmortems.data).length)}
+          value={fmtNumber(incidentRows.filter((row) => row.postmortem_status).length)}
           tone="neutral"
         />
       </div>
@@ -191,7 +166,7 @@ function OperationsContent() {
           {deliveryRows.map((row) => (
             <KPICard
               key={String(row.organization_id) + String(row.channel)}
-              label={labelValue(row.channel)}
+              label={channel(row.channel)}
               value={
                 row.p95_latency_ms == null
                   ? '—'
@@ -228,37 +203,7 @@ function OperationsContent() {
           allowSelection={false}
           emptyText={t('platformAlerts.alertOperations.noIncidents')}
         />
-        {incident && (
-          <div aria-live="polite">
-            <h3>
-              <bdi>{String(incident.incident_key)}</bdi>
-            </h3>
-            <ol>
-              {asRows(timeline.data)
-                .filter(belongs)
-                .sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)))
-                .map((event) => (
-                  <li key={String(event.id)}>
-                    {date(event, 'occurred_at')} · <bdi>{String(event.summary)}</bdi>
-                  </li>
-                ))}
-            </ol>
-            {asRows(links.data)
-              .filter(belongs)
-              .map((link) => (
-                <div key={String(link.id)}>
-                  {[link.ops_alert_id, link.alert_trigger_id].filter(Boolean).map((id) => (
-                    <bdi key={String(id)}>{String(id)}</bdi>
-                  ))}
-                </div>
-              ))}
-            {report && (
-              <p>
-                <bdi>{String(report.summary ?? '—')}</bdi>
-              </p>
-            )}
-          </div>
-        )}
+        {incident && <IncidentDetails incident={incident} />}
       </section>
       <section aria-labelledby="alert-operations-escalation" className="tool-section">
         <h2 id="alert-operations-escalation" className="section-eyebrow">
@@ -271,7 +216,11 @@ function OperationsContent() {
               <div className="kvgrid__row" key={String(row.id)}>
                 <span className="kvgrid__key">{String(row.name)}</span>
                 <span className="kvgrid__val">
-                  {statusChip(row.severity)} · {duration(row.repeat_after_seconds)}
+                  <Chip
+                    label={t(`platformAlerts.codes.severity.${String(row.severity)}`, String(row.severity))}
+                    size="xs"
+                  />{' '}
+                  · {duration(row.repeat_after_seconds)}
                   {asRows(steps.data)
                     .filter(
                       (step) => step.policy_id === row.id && step.organization_id === row.organization_id,
@@ -280,7 +229,7 @@ function OperationsContent() {
                     .map((step) => (
                       <span key={String(step.id)}>
                         {' '}
-                        · {labelValue(step.channel)} ({duration(step.after_seconds)})
+                        · {channel(step.channel)} ({duration(step.after_seconds)})
                       </span>
                     ))}
                 </span>
@@ -288,6 +237,52 @@ function OperationsContent() {
             ))}
         </div>
       </section>
+    </div>
+  );
+}
+
+function IncidentDetails({ incident }: { incident: Row }) {
+  const { fmtDateTime } = useI18n();
+  const opts = { filter: { incident_id: incident.id } };
+  const timeline = useCompleteResourceList<Row>('incident_timeline', opts);
+  const links = useCompleteResourceList<Row>('alert_incident_links', opts);
+  const postmortems = useCompleteResourceList<Row>('postmortems', opts);
+  const queries = [timeline, links, postmortems];
+  const failed = queries.find((query) => query.isError);
+  if (failed) return <StateView kind="error" onRetry={() => void failed.refetch()} />;
+  if (queries.some((query) => query.isLoading)) return <StateView kind="loading" />;
+  const belongs = (row: Row) =>
+    row.incident_id === incident.id && row.organization_id === incident.organization_id;
+  const report = asRows(postmortems.data).find(belongs);
+  return (
+    <div aria-live="polite">
+      <h3>
+        <bdi>{String(incident.incident_key)}</bdi>
+      </h3>
+      <ol>
+        {asRows(timeline.data)
+          .filter(belongs)
+          .sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)))
+          .map((event) => (
+            <li key={String(event.id)}>
+              {fmtDateTime(String(event.occurred_at))} · <bdi>{String(event.summary)}</bdi>
+            </li>
+          ))}
+      </ol>
+      {asRows(links.data)
+        .filter(belongs)
+        .map((link) => (
+          <div key={String(link.id)}>
+            {[link.ops_alert_id, link.alert_trigger_id].filter(Boolean).map((id) => (
+              <bdi key={String(id)}>{String(id)} </bdi>
+            ))}
+          </div>
+        ))}
+      {report && (
+        <p>
+          <bdi>{String(report.summary ?? '—')}</bdi>
+        </p>
+      )}
     </div>
   );
 }

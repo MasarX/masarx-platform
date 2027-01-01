@@ -67,7 +67,6 @@ CREATE TABLE public.alert_delivery_events (
   CHECK (status <> 'delivered' OR (delivered_at IS NOT NULL AND delivered_at >= queued_at)),
   attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
   error_code text,
-  error_message text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS alert_delivery_events_slo_idx ON public.alert_delivery_events (organization_id, channel, queued_at DESC);
@@ -99,7 +98,7 @@ CREATE TABLE public.incident_timeline (
   event_type text NOT NULL,
   summary text NOT NULL,
   occurred_at timestamptz NOT NULL DEFAULT now(),
-  actor_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
+  actor_user_id uuid, -- retain the actor identifier even after account removal
   metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -119,6 +118,26 @@ CREATE TABLE public.alert_incident_links (
   UNIQUE NULLS NOT DISTINCT (incident_id, ops_alert_id, alert_trigger_id)
 );
 CREATE INDEX IF NOT EXISTS alert_incident_links_alert_idx ON public.alert_incident_links (organization_id, ops_alert_id);
+
+-- Source alerts can age out independently. Check the tenant at link time without pinning retained partitions.
+CREATE FUNCTION public.validate_alert_origin_v1() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW.alert_trigger_id IS NOT NULL AND NOT EXISTS (
+    SELECT FROM public.alert_triggers WHERE id = NEW.alert_trigger_id AND organization_id = NEW.organization_id
+  ) THEN RAISE EXCEPTION 'Invalid alert trigger' USING ERRCODE = '23503'; END IF;
+  IF TG_TABLE_NAME = 'alert_incident_links' THEN
+    IF NEW.ops_alert_id IS NOT NULL AND NOT EXISTS (
+      SELECT FROM public.ops_alerts WHERE id = NEW.ops_alert_id AND organization_id = NEW.organization_id
+    ) THEN RAISE EXCEPTION 'Invalid operations alert' USING ERRCODE = '23503'; END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.validate_alert_origin_v1() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER validate_alert_origin BEFORE INSERT OR UPDATE OF organization_id, alert_trigger_id, ops_alert_id
+  ON public.alert_incident_links FOR EACH ROW EXECUTE FUNCTION public.validate_alert_origin_v1();
+CREATE TRIGGER validate_alert_origin BEFORE INSERT OR UPDATE OF organization_id, alert_trigger_id
+  ON public.alert_delivery_events FOR EACH ROW EXECUTE FUNCTION public.validate_alert_origin_v1();
 
 CREATE TABLE public.postmortems (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -151,15 +170,17 @@ GRANT EXECUTE ON FUNCTION public.alert_access_v1(boolean) TO authenticated, serv
 
 REVOKE ALL ON public.alert_silences, public.alert_maintenance_windows, public.alert_escalation_policies,
   public.alert_escalation_steps, public.alert_delivery_events, public.incidents,
-  public.incident_timeline, public.alert_incident_links, public.postmortems FROM PUBLIC, anon, authenticated;
+  public.incident_timeline, public.alert_incident_links, public.postmortems FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.alert_silences, public.alert_maintenance_windows, public.alert_escalation_policies,
-  public.alert_escalation_steps, public.alert_delivery_events, public.incidents,
-  public.incident_timeline, public.alert_incident_links, public.postmortems TO authenticated;
+  public.alert_delivery_events, public.incidents, public.alert_incident_links, public.postmortems TO authenticated;
+GRANT SELECT (id, organization_id, policy_id, step_order, after_seconds, channel, created_at) ON public.alert_escalation_steps TO authenticated;
+GRANT SELECT (id, organization_id, incident_id, event_type, summary, occurred_at, created_at) ON public.incident_timeline TO authenticated;
 GRANT INSERT, UPDATE ON public.alert_silences, public.alert_maintenance_windows, public.alert_escalation_policies,
   public.alert_escalation_steps, public.incidents, public.postmortems TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.alert_silences, public.alert_maintenance_windows, public.alert_escalation_policies,
   public.alert_escalation_steps, public.alert_delivery_events, public.incidents,
-  public.incident_timeline, public.alert_incident_links, public.postmortems TO service_role;
+  public.alert_incident_links, public.postmortems TO service_role;
+GRANT SELECT, INSERT ON public.incident_timeline TO service_role;
 ALTER TABLE public.alert_silences ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_read ON public.alert_silences FOR SELECT TO authenticated USING (organization_id = (SELECT public.alert_access_v1(false)) OR (SELECT public.is_platform_user() AND public.user_has_capability_v1('alerts.read')));
 CREATE POLICY tenant_write ON public.alert_silences FOR ALL TO authenticated USING (organization_id = (SELECT public.alert_access_v1(true))) WITH CHECK (organization_id = (SELECT public.alert_access_v1(true)));
@@ -201,15 +222,17 @@ INSERT INTO public.table_contracts (table_schema, table_name, created_at_require
   ('public','alert_escalation_steps',true,false,true,'Alert lifecycle'),
   ('public','alert_delivery_events',true,false,false,'Alert lifecycle'),
   ('public','incidents',true,true,true,'Alert lifecycle'),
-  ('public','incident_timeline',true,false,false,'Alert lifecycle'),
   ('public','alert_incident_links',true,false,false,'Alert lifecycle'),
   ('public','postmortems',true,true,true,'Alert lifecycle');
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, mutation_policy, notes)
+VALUES ('public','incident_timeline',true,false,false,'append_only','Incident history');
 SELECT * FROM public.apply_table_contracts('public');
+SELECT * FROM public.apply_append_only_table_contracts_v1('public');
 SELECT * FROM public.ensure_audit_triggers();
 
 CREATE OR REPLACE FUNCTION public.alert_is_suppressed_v1(p_organization_id uuid, p_labels jsonb DEFAULT '{}'::jsonb, p_at timestamptz DEFAULT now())
 RETURNS TABLE (suppressed boolean, source text, record_id uuid)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
   SELECT matched.id IS NOT NULL, matched.source, matched.id
   FROM (VALUES (1)) AS anchor(n) LEFT JOIN LATERAL (
     SELECT source, id FROM (

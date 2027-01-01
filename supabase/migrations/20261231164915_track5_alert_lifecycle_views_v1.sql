@@ -36,7 +36,7 @@ COMMENT ON VIEW public.v_incident_aggregate IS 'First-class incident aggregate w
 REVOKE ALL ON public.v_alert_delivery_slo, public.v_alert_delivery_dead_letter, public.v_incident_aggregate FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.v_alert_delivery_slo, public.v_alert_delivery_dead_letter, public.v_incident_aggregate TO authenticated, service_role;
 -- Only these projections are exposed to the Console. Invoker RLS applies to every branch.
-CREATE FUNCTION api.list_alert_operations_v1(p_resource text, p_limit integer, p_offset integer)
+CREATE FUNCTION api.list_alert_operations_v1(p_resource text, p_limit integer, p_offset integer, p_incident_id uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
 BEGIN
   IF public.alert_access_v1(false) IS NULL AND NOT coalesce(public.is_platform_user() AND public.user_has_capability_v1('alerts.read'), false) THEN
@@ -50,13 +50,15 @@ BEGIN
       SELECT to_jsonb(s) AS item FROM public.alert_silences s WHERE p_resource='alert_silences' AND revoked_at IS NULL
       UNION ALL SELECT to_jsonb(w) FROM public.alert_maintenance_windows w WHERE p_resource='alert_maintenance_windows' AND cancelled_at IS NULL
       UNION ALL SELECT to_jsonb(p) FROM public.alert_escalation_policies p WHERE p_resource='alert_escalation_policies' AND enabled
-      UNION ALL SELECT to_jsonb(s) - 'recipient_config' FROM public.alert_escalation_steps s WHERE p_resource='alert_escalation_steps'
+      UNION ALL SELECT to_jsonb(s) FROM (SELECT id,organization_id,policy_id,step_order,after_seconds,channel,created_at
+        FROM public.alert_escalation_steps WHERE p_resource='alert_escalation_steps') s
       UNION ALL SELECT to_jsonb(d) FROM public.v_alert_delivery_slo d WHERE p_resource='alert_delivery_slo'
       UNION ALL SELECT to_jsonb(d) FROM public.v_alert_delivery_dead_letter d WHERE p_resource='alert_delivery_dead_letter'
       UNION ALL SELECT to_jsonb(i) FROM public.v_incident_aggregate i WHERE p_resource='incident_aggregate'
-      UNION ALL SELECT to_jsonb(t) - 'metadata' FROM public.incident_timeline t WHERE p_resource='incident_timeline'
-      UNION ALL SELECT to_jsonb(l) FROM public.alert_incident_links l WHERE p_resource='alert_incident_links'
-      UNION ALL SELECT to_jsonb(p) FROM public.postmortems p WHERE p_resource='postmortems'
+      UNION ALL SELECT to_jsonb(t) FROM (SELECT id,organization_id,incident_id,event_type,summary,occurred_at,created_at
+        FROM public.incident_timeline WHERE p_resource='incident_timeline' AND incident_id=p_incident_id) t
+      UNION ALL SELECT to_jsonb(l) FROM public.alert_incident_links l WHERE p_resource='alert_incident_links' AND l.incident_id=p_incident_id
+      UNION ALL SELECT to_jsonb(p) FROM public.postmortems p WHERE p_resource='postmortems' AND p.incident_id=p_incident_id
     ), page AS (
       SELECT item FROM records ORDER BY item->>'created_at' DESC, item->>'organization_id', coalesce(item->>'id',item->>'channel')
       LIMIT p_limit OFFSET p_offset
@@ -64,6 +66,6 @@ BEGIN
     SELECT jsonb_build_object('rows', coalesce((SELECT jsonb_agg(item) FROM page),'[]'::jsonb), 'total', (SELECT count(*) FROM records))
   );
 END $$;
-REVOKE ALL ON FUNCTION api.list_alert_operations_v1(text,integer,integer) FROM PUBLIC, anon, service_role;
-GRANT EXECUTE ON FUNCTION api.list_alert_operations_v1(text,integer,integer) TO authenticated;
+REVOKE ALL ON FUNCTION api.list_alert_operations_v1(text,integer,integer,uuid) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION api.list_alert_operations_v1(text,integer,integer,uuid) TO authenticated;
 COMMIT;

@@ -51,6 +51,17 @@ describe('AlertsModule in Arabic', () => {
     expect(screen.queryByText('critical')).not.toBeInTheDocument();
   });
 
+  it('shows operations, policy channels and the selected postmortem in Arabic', async () => {
+    renderWithProviders(<AlertsModule />, { locale: 'ar', capabilities: ['alerts.read'] });
+    const { alertOperations, codes } = ar.platformAlerts;
+    fireEvent.click(await screen.findByRole('tab', { name: alertOperations.tab }));
+    expect(await screen.findByText(alertOperations.values.investigating)).toBeVisible();
+    expect(screen.getByRole('region', { name: alertOperations.escalation })).toHaveTextContent(codes.channel.pagerduty);
+    fireEvent.click(screen.getByText('INC-2026-0426-01'));
+    expect(await screen.findByText('opa_002')).toBeVisible();
+    expect(screen.getByText(alertOperations.values.draft)).toBeVisible();
+  });
+
   it('shows the denied state in Arabic', async () => {
     renderWithProviders(<AlertsModule />, { locale: 'ar', capabilities: [] });
     expect(await screen.findByText(ar.platformAlerts.alertsModule.alertsManagementRequiresThe)).toBeInTheDocument();

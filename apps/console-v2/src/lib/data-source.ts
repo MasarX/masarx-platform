@@ -6599,7 +6599,9 @@ export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: Li
   const page_size = opts.page_size || 100;
   const page = opts.page || 0;
   const live = alertOperationResources.has(key)
-    ? await liveRpc('list_alert_operations_v1', { p_resource: key, p_limit: page_size, p_offset: page * page_size })
+    ? await liveRpc('list_alert_operations_v1', {
+        p_resource: key, p_limit: page_size, p_offset: page * page_size, p_incident_id: opts.filter?.incident_id ?? null,
+      })
     : await liveRpc('ui_list_resource_v1', {
     p_resource: key === 'workflow_templates' ? 'workflow_templates_console' : key,
     p_filters: opts.filter ?? {},

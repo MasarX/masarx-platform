@@ -924,8 +924,10 @@ export const handlers = [
     HttpResponse.json(seedData.ui_read_registry ?? {}),
   ),
   http.post('*/rest/v1/rpc/list_alert_operations_v1', async ({ request }) => {
-    const { p_resource, p_limit, p_offset } = await request.json() as { p_resource: string; p_limit: number; p_offset: number };
-    const rows = observabilityList(p_resource) ?? [];
+    const { p_resource, p_limit, p_offset, p_incident_id } = await request.json() as {
+      p_resource: string; p_limit: number; p_offset: number; p_incident_id: string | null;
+    };
+    const rows = observabilityList(p_resource, p_incident_id ? { incident_id: p_incident_id } : {}) ?? [];
     return HttpResponse.json({ rows: rows.slice(p_offset, p_offset + p_limit), total: rows.length });
   }),
   http.post('*/rest/v1/rpc/ui_list_resource_v1', async ({ request }) => {

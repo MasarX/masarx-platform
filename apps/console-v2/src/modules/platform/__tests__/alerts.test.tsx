@@ -112,6 +112,7 @@ describe('AlertsModule', () => {
 
   it('shows scoped alert operations and resolves the selected incident for readers', async () => {
     renderWithProviders(<AlertsModule />, { capabilities: ['alerts.read'] });
+    const read = vi.spyOn(api, 'ui_list_resource_complete');
     fireEvent.click(await screen.findByRole('tab', { name: 'Operations' }));
     const tab = within(await screen.findByTestId('alert-operations'));
     expect(tab.getByText('Planned route solver upgrade')).toBeVisible();
@@ -123,8 +124,10 @@ describe('AlertsModule', () => {
     expect(policies).toHaveTextContent('PagerDuty (5 min)');
     expect(policies).toHaveTextContent('Slack (15 min)');
     expect(tab.queryByText('On-call acknowledged the alert')).toBeNull();
+    expect(read.mock.calls.some(([resource]) => resource === 'incident_timeline')).toBe(false);
     fireEvent.click(tab.getByText('INC-2026-0426-01'));
-    expect(tab.getByText('On-call acknowledged the alert')).toBeVisible();
+    expect(await tab.findByText('On-call acknowledged the alert')).toBeVisible();
+    expect(read).toHaveBeenCalledWith('incident_timeline', { filter: { incident_id: 'inc_001' } });
     expect(tab.getByText('opa_002')).toBeVisible();
     expect(tab.getByText('Draft')).toBeVisible();
     expect(tab.getByText('Capture the API ingress failure timeline and follow-up actions.')).toBeVisible();
