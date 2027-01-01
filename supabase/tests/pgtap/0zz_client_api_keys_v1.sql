@@ -7,7 +7,7 @@ SELECT no_plan();
 
 SELECT ok(has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE')
   AND NOT has_function_privilege('service_role', f, 'EXECUTE'), f || ' is for signed-in people only')
-  FROM unnest(ARRAY['list', 'create', 'replace', 'stop', 'switch']) n,
+  FROM unnest(ARRAY['list', 'create', 'replace', 'stop', 'switch', 'usage']) n,
        LATERAL (VALUES ('api.client_api_keys_' || n || '_v1(jsonb)'), ('public.client_api_keys_' || n || '_v1(jsonb)')) x(f);
 SELECT ok(NOT has_function_privilege(r, f::regprocedure, 'EXECUTE'), r || ' cannot run ' || f::regprocedure)
   FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'edge_api_gateway_role', 'edge_webhook_role']) r,
@@ -299,6 +299,8 @@ BEGIN
 
   -- Exercise the same guarded boundary with or without the optional replay ledger.
   PERFORM pg_temp.act_as(v_peer);
+  RETURN NEXT throws_ok($$SELECT api.client_api_keys_create_v1('{"name":"Bad network","rights":["shipments.read"],"allowed_cidrs":[null]}')$$,
+    '22023','client_api_keys:cidr_invalid','a null network cannot become an allowlist entry');
   v_result := api.client_api_keys_create_v1(jsonb_build_object('name','Sandbox','rights',v_all,
     'environment','sandbox','allowed_cidrs',jsonb_build_array('203.0.113.0/24'),'quota_per_hour',20,'quota_per_day',30));
   v_sandbox := v_result->>'secret'; v_sandbox_id := (v_result#>>'{key,id}')::uuid;
@@ -326,6 +328,9 @@ BEGIN
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),
     (v_headers - 'x-masarx-server-client-ip') || '{"x-forwarded-for":"203.0.113.42, 198.51.100.1"}'::jsonb)),
     '403 ip_not_allowed','a forged first hop cannot replay a response');
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),
+    v_headers || '{"x-masarx-server-client-ip":"198.51.100.5","x-forwarded-for":"203.0.113.42"}'::jsonb)),
+    '403 ip_not_allowed','an address outside the CIDR cannot replay even with an allowed forwarding header');
   UPDATE public.client_api_keys SET rights=ARRAY['shipments.read'] WHERE source_id=v_sandbox_id;
   RETURN NEXT is(pg_temp.answer(pg_temp.call(v_sandbox,'POST','/api/v1/shipments',pg_temp.order_body('PEER-SANDBOX'),v_headers)),
     '403 right_not_held','revoking scope stops a retry');

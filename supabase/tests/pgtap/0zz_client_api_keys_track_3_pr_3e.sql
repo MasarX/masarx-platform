@@ -4,6 +4,20 @@ SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT no_plan();
 
+SELECT results_eq($$SELECT environment FROM public.client_api_environments ORDER BY environment$$,
+  $$VALUES ('live'::text), ('sandbox'::text)$$, 'live and sandbox share one registry');
+SELECT ok(EXISTS (SELECT 1 FROM public.lookup_column_contracts WHERE table_schema='public'
+  AND table_name='client_api_key_scopes' AND column_name='http_method' AND lookup_category='http_method'
+  AND NOT allow_inactive), 'scope methods require active HTTP lookup values');
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.security_rls_user_facing WHERE tablename=t)
+  AND to_regclass('api.' || t) IS NULL AND EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename=t AND cmd='ALL'
+    AND permissive='RESTRICTIVE' AND 'service_role'=ANY(roles) AND qual='false' AND with_check='false'
+  ), t || ' stays private behind RPCs')
+  FROM unnest(ARRAY['client_api_environments','client_api_key_scopes','client_api_key_usage_aggregates']) t;
+SELECT ok(EXISTS (SELECT 1 FROM public.table_contracts WHERE table_schema='public' AND table_name=t
+  AND audit_enabled AND updated_at_required), t || ' has an audited configuration contract')
+  FROM unnest(ARRAY['client_api_environments','client_api_key_scopes']) t;
 SELECT has_table('public', 'client_api_key_scopes', 'the API scope registry exists');
 SELECT has_table('public', 'client_api_key_usage_aggregates', 'historical key usage aggregates exist');
 SELECT has_column('public', 'client_api_keys', 'environment', 'keys bind to an environment');
@@ -37,6 +51,10 @@ SELECT is(public.client_api_keys_request_ip_v1('{"x-masarx-server-client-ip":"19
   'only the edge server-derived address is parsed');
 SELECT is(public.client_api_keys_request_ip_v1('{"x-masarx-server-client-ip":"not-an-ip"}'::jsonb), NULL::inet,
   'malformed server-derived addresses fail closed');
+SELECT is(public.client_api_keys_request_ip_v1('{"x-masarx-server-client-ip":"203.0.113.0/24"}'::jsonb), NULL::inet,
+  'a network is not a server connection address');
+SELECT is(public.client_api_keys_request_ip_v1('{"x-masarx-server-client-ip":"2001:db8::42"}'::jsonb), '2001:db8::42'::inet,
+  'IPv6 connection addresses remain usable');
 SELECT is(public.client_api_keys_usage_projection_v1('00000000-0000-0000-0000-000000000000'::uuid)->>'hour_used', '0',
   'a key with no history has a zero hourly projection');
 SELECT ok(NOT has_function_privilege(r, f::regprocedure, 'EXECUTE'), r || ' cannot bypass policy via ' || f::regprocedure)

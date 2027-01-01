@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS public.client_api_key_scopes (
   scope_key TEXT PRIMARY KEY CHECK (scope_key ~ '^[a-z][a-z0-9_.-]{2,80}$'),
   label_en TEXT NOT NULL,
   label_ar TEXT NOT NULL,
-  http_method TEXT NOT NULL CHECK (public.is_active_lookup_value_v1('http_method', http_method, TRUE)),
+  http_method TEXT NOT NULL,
   path_pattern TEXT NOT NULL,
   required_capability TEXT NOT NULL,
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -32,6 +32,11 @@ ALTER TABLE public.client_api_key_scopes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.client_api_key_scopes FROM PUBLIC, anon, authenticated, service_role;
 CREATE POLICY client_api_key_scopes_internal ON public.client_api_key_scopes
   AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+INSERT INTO public.lookup_column_contracts(table_schema, table_name, column_name, lookup_category)
+VALUES ('public', 'client_api_key_scopes', 'http_method', 'http_method');
+-- Match apply_lookup_column_contracts without taking locks on unrelated tables.
+CREATE TRIGGER trg_lookup_contract_0471e8394d7c BEFORE INSERT OR UPDATE OF http_method ON public.client_api_key_scopes
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
 INSERT INTO public.client_api_key_scopes(scope_key, label_en, label_ar, http_method, path_pattern, required_capability)
 VALUES
   ('shipments.create', 'Create shipments', 'إنشاء الشحنات', 'POST', '^/api/v1/shipments$', 'shipments.create'),
@@ -54,9 +59,9 @@ ALTER TABLE public.client_api_keys
 ALTER TABLE public.shipments
   ADD COLUMN IF NOT EXISTS environment TEXT NOT NULL DEFAULT 'live'
     REFERENCES public.client_api_environments(environment);
-CREATE INDEX IF NOT EXISTS idx_shipments_client_environment_reference
-  ON public.shipments (client_id, environment, client_reference_upper)
-  WHERE client_reference_upper IS NOT NULL;
+CREATE INDEX idx_client_api_keys_environment ON public.client_api_keys (environment);
+CREATE INDEX idx_shipments_environment_client_reference
+  ON public.shipments (environment, client_id, client_reference_upper);
 
 CREATE OR REPLACE FUNCTION public.shipments_apply_client_api_environment_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
@@ -155,6 +160,7 @@ CREATE TABLE IF NOT EXISTS public.client_api_key_usage_aggregates (
   PRIMARY KEY (key_id, bucket_start, environment, scope_key),
   FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE CASCADE
 );
+CREATE INDEX idx_client_api_key_usage_environment ON public.client_api_key_usage_aggregates (environment);
 CREATE INDEX IF NOT EXISTS idx_client_api_key_usage_aggregates_org_time
   ON public.client_api_key_usage_aggregates (organization_id, bucket_start DESC, key_id);
 ALTER TABLE public.client_api_key_usage_aggregates ENABLE ROW LEVEL SECURITY;
@@ -162,13 +168,24 @@ REVOKE ALL ON public.client_api_key_usage_aggregates FROM PUBLIC, anon, authenti
 CREATE POLICY client_api_key_usage_aggregates_internal ON public.client_api_key_usage_aggregates
   AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
 INSERT INTO public.table_contracts(table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
-SELECT 'public', v.table_name, TRUE, TRUE, FALSE, v.notes
-FROM (VALUES
-  ('client_api_environments', 'API environment identifiers shared by keys, shipments and usage.'),
-  ('client_api_key_scopes', 'Validated route scope registry for client API keys.'),
-  ('client_api_key_usage_aggregates', 'Hourly historical usage aggregates used for quota enforcement and projections.')
-) v(table_name, notes)
-WHERE NOT EXISTS (SELECT 1 FROM public.table_contracts c WHERE c.table_schema = 'public' AND c.table_name = v.table_name);
+VALUES
+  ('public', 'client_api_environments', TRUE, TRUE, TRUE, 'Environments shared by keys, shipments and usage.'),
+  ('public', 'client_api_key_scopes', TRUE, TRUE, TRUE, 'Validated route scope registry for client API keys.'),
+  ('public', 'client_api_key_usage_aggregates', TRUE, TRUE, FALSE, 'Hourly counters, not an audit event per request.');
+CREATE TRIGGER trg_client_api_environments_set_updated_at BEFORE UPDATE ON public.client_api_environments
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE TRIGGER trg_client_api_key_scopes_set_updated_at BEFORE UPDATE ON public.client_api_key_scopes
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE TRIGGER trg_client_api_key_usage_aggregates_set_updated_at BEFORE UPDATE ON public.client_api_key_usage_aggregates
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE TRIGGER audit_row_change BEFORE INSERT OR UPDATE OR DELETE ON public.client_api_environments
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.client_api_environments
+  FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_row_change BEFORE INSERT OR UPDATE OR DELETE ON public.client_api_key_scopes
+  FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+CREATE TRIGGER audit_truncate_change AFTER TRUNCATE ON public.client_api_key_scopes
+  FOR EACH STATEMENT EXECUTE FUNCTION public.audit_capture_row_change();
 
 CREATE OR REPLACE FUNCTION public.client_api_keys_scope_v1(p_method TEXT, p_path TEXT)
 RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
@@ -192,7 +209,7 @@ RETURNS INET LANGUAGE plpgsql IMMUTABLE SET search_path TO public, extensions, p
 DECLARE v_value TEXT;
 BEGIN
   v_value := NULLIF(btrim(p_headers->>'x-masarx-server-client-ip'), '');
-  IF v_value IS NULL OR NOT pg_input_is_valid(v_value, 'inet') THEN RETURN NULL; END IF;
+  IF v_value IS NULL OR v_value LIKE '%/%' OR NOT pg_input_is_valid(v_value, 'inet') THEN RETURN NULL; END IF;
   RETURN v_value::inet;
 END;
 $function$;
@@ -260,7 +277,7 @@ BEGIN
   END IF;
   PERFORM public.client_api_keys_client_v1(v_key.client_id, 'api_gateway.read');
   IF public.current_user_scope_type() = 'client' AND EXISTS (SELECT 1 FROM unnest(v_key.rights) r
-      WHERE public.client_api_keys_person_may_v1(auth.uid(), v_key.client_id, r) IS NOT TRUE) THEN
+      WHERE public.client_api_keys_person_may_v1(auth.uid(), v_key.client_id, public.client_api_keys_scope_capability_v1(r)) IS NOT TRUE) THEN
     RAISE EXCEPTION 'client_api_keys:not_allowed' USING ERRCODE = '42501';
   END IF;
   RETURN jsonb_build_object('key_id', v_key.source_id, 'environment', v_key.environment,
@@ -346,7 +363,8 @@ BEGIN
     (SELECT 1 FROM public.client_api_key_scopes s WHERE s.scope_key = r AND s.enabled)) THEN
     RAISE EXCEPTION 'client_api_keys:rights_invalid' USING ERRCODE='22023';
   END IF;
-  IF EXISTS (SELECT 1 FROM unnest(v_rights) r WHERE NOT public.client_api_keys_person_may_v1(auth.uid(), v_client.id, r)) THEN
+  IF EXISTS (SELECT 1 FROM unnest(v_rights) r WHERE public.client_api_keys_person_may_v1(
+    auth.uid(), v_client.id, public.client_api_keys_scope_capability_v1(r)) IS NOT TRUE) THEN
     RAISE EXCEPTION 'client_api_keys:right_not_held' USING ERRCODE='42501'; END IF;
   IF v_sender IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.senders s WHERE s.id = v_sender AND s.client_id = v_client.id AND s.status = 'active') THEN
     RAISE EXCEPTION 'client_api_keys:sender_not_found' USING ERRCODE='42501'; END IF;
@@ -355,6 +373,7 @@ BEGIN
   BEGIN
     SELECT array_agg(x::cidr ORDER BY x::cidr) INTO v_cidrs FROM jsonb_array_elements_text(COALESCE(p_args->'allowed_cidrs','[]'::jsonb)) x;
   EXCEPTION WHEN invalid_text_representation THEN RAISE EXCEPTION 'client_api_keys:cidr_invalid' USING ERRCODE='22023'; END;
+  IF array_position(v_cidrs, NULL) IS NOT NULL THEN RAISE EXCEPTION 'client_api_keys:cidr_invalid' USING ERRCODE='22023'; END IF;
   IF cardinality(v_cidrs) > 100 THEN RAISE EXCEPTION 'client_api_keys:cidr_too_many' USING ERRCODE='22023'; END IF;
   v_hour := NULLIF(p_args->>'quota_per_hour','')::integer; v_day := NULLIF(p_args->>'quota_per_day','')::integer;
   IF v_hour IS NOT NULL AND v_hour < 1 OR v_day IS NOT NULL AND v_day < 1 THEN RAISE EXCEPTION 'client_api_keys:quota_invalid' USING ERRCODE='22023'; END IF;
@@ -371,7 +390,8 @@ BEGIN
     quota_per_day=COALESCE(v_day,COALESCE((SELECT ws.rate_limit_per_hour FROM public.webhook_sources ws WHERE ws.id=v_new.o_id),0)*24)
     WHERE source_id=v_new.o_id;
   PERFORM public.client_api_keys_log_v1(v_client.organization_id,'client_api_key',v_new.o_id,'client_api_keys_create_v1','created',
-    jsonb_build_object('client_id',v_client.id,'sender_id',v_sender,'rights',v_rights,'environment',v_environment,'quota_per_hour',v_hour,'quota_per_day',v_day,'allowlist_count',cardinality(v_cidrs)));
+    jsonb_build_object('client_id',v_client.id,'sender_id',v_sender,'rights',v_rights,'expires_at',v_expires,
+      'environment',v_environment,'quota_per_hour',v_hour,'quota_per_day',v_day,'allowlist_count',COALESCE(cardinality(v_cidrs),0)));
   RETURN jsonb_build_object('ok',TRUE,'secret',v_new.o_secret,'key',(SELECT public.client_api_keys_json_v1(k) FROM public.client_api_keys k WHERE k.source_id=v_new.o_id));
 END;
 $function$;
