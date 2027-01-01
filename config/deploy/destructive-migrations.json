@@ -73,10 +73,10 @@
   },
   {
     "file": "20270101040503_client_api_key_scope_bindings_v1.sql",
-    "sha256": "9fdf440da2544713c383286405c534ec925aed67aa00903482cc20433f81e511",
+    "sha256": "201ac6eae5ad225f73e8bc2fba39008cb31fdbef10cfdaafd5df74f95d3975b0",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T04:44:16Z",
+    "approvedAt": "2027-01-01T06:12:49Z",
     "reason": "Replace the two-name rights check and global route uniqueness with array validation, immutable approved bindings and one grant per key per operation in one transaction. No keys, rows, columns or tables are removed."
   },
   {

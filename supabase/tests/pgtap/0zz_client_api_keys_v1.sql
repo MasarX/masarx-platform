@@ -323,12 +323,12 @@ DECLARE
   v_rights JSONB := '["dispatch.create","dispatch.read"]';
   v_labels JSONB := '[{"key":"dispatch.create","label_en":"Dispatch orders","label_ar":"إرسال الطلبات"},
                       {"key":"dispatch.read","label_en":"Dispatch status","label_ar":"حالة الإرسال"}]';
-  v_args JSONB := jsonb_build_object('name','Dispatch','sender_id',p_sender,'rights',v_rights);
+  v_args JSONB := jsonb_build_object('name','Dispatch','sender_id',p_sender,'rights',v_rights,'client_id',p_client);
   v_headers JSONB := '{"idempotency-key":"dispatch-retry"}';
   v_body JSONB := pg_temp.order_body('DISPATCH-1');
   v_path TEXT := '/api/v1/shipments';
   v_case RECORD; v_result JSONB; v_first JSONB; v_policy JSONB; v_rotation JSONB;
-  v_secret TEXT; v_old TEXT; v_id UUID;
+  v_secret TEXT; v_old TEXT; v_id UUID; v_refusal JSONB; v_reset TEXT;
 BEGIN
   RETURN QUERY SELECT ok(NOT has_function_privilege(r, f, 'EXECUTE'), r || ' cannot execute ' || f)
     FROM unnest(ARRAY['anon','authenticated','service_role','edge_api_gateway_role']) r,
@@ -368,7 +368,12 @@ BEGIN
     ARRAY['dispatch.create','shipments.create'])$$,'multiple grants for one operation fail closed at dispatch');
 
   PERFORM pg_temp.act_as(p_admin);
-  v_result := api.client_api_keys_list_v1();
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_list_v1(%L)',jsonb_build_object('client_id',p_other_client)),
+    '42501','client_api_keys:not_allowed','a stale Portal client cannot list the current session’s keys');
+  RETURN NEXT throws_ok(format('SELECT api.client_api_keys_create_v1(%L)',
+    (v_args - 'sender_id') || jsonb_build_object('client_id',p_other_client)),
+    '42501','client_api_keys:not_allowed','a stale Portal client cannot issue a key in the current session');
+  v_result := api.client_api_keys_list_v1(jsonb_build_object('client_id',p_client));
   RETURN NEXT ok(v_result->'scopes' @> v_labels AND v_result->'rights' @> v_rights,
     'client choices include eligible aliases and both translations');
   RETURN NEXT throws_ok($$SELECT api.client_api_keys_create_v1(
@@ -393,6 +398,22 @@ BEGIN
 
   v_first := pg_temp.call(v_secret,'POST',v_path,v_body,v_headers);
   RETURN NEXT is(pg_temp.answer(v_first),'201 DISPATCH-1','an alias reaches the existing create handler');
+  -- A cached mutation is still subject to the key quota. The refusal is
+  -- itself request two, so the daily window determines the retry time.
+  UPDATE public.client_api_keys SET quota_per_hour=1, quota_per_day=2 WHERE source_id=v_id;
+  v_refusal := pg_temp.call(v_secret,'POST',v_path,v_body,v_headers);
+  v_reset := (86400 - mod(floor(extract(epoch FROM statement_timestamp()))::bigint,86400))::text;
+  RETURN NEXT is(pg_temp.answer(v_refusal),'429 quota_exceeded','quota gates an exact alias replay');
+  RETURN NEXT is(v_refusal#>>'{body,quota}','day','the refusal exhausts the daily window');
+  RETURN NEXT is(v_refusal->'headers',jsonb_build_object('RateLimit-Limit','2','RateLimit-Remaining','0',
+    'RateLimit-Reset',v_reset,'retry-after',v_reset),'an alias replay must wait for the UTC day to reset');
+  RETURN NEXT is((SELECT ARRAY[sum(request_count),sum(allowed_count),sum(denied_count)]
+    FROM public.client_api_key_usage_aggregates WHERE key_id=v_id),ARRAY[2,1,1]::bigint[],
+    'the alias mutation and refused replay each spend one key request');
+  RETURN NEXT is((SELECT sum(request_count)::int FROM public.api_gateway_rate_limits WHERE source_id=v_id),
+    1,'the refused replay spends no source operation');
+  UPDATE public.client_api_keys SET quota_per_hour=(v_result#>>'{key,quota_per_hour}')::int,
+    quota_per_day=(v_result#>>'{key,quota_per_day}')::int WHERE source_id=v_id;
   RETURN NEXT is(pg_temp.call(v_secret,'POST',v_path,v_body,v_headers),v_first,'replay returns the exact original payload');
   RETURN NEXT is(pg_temp.call(v_secret,'POST',v_path,pg_temp.order_body('CHANGED'),v_headers)#>>'{body,code}',
     'idempotency_key_mismatch','reusing the key with a different fingerprint conflicts');
