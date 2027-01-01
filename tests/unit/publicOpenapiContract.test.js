@@ -63,7 +63,9 @@ describe('Public OpenAPI contract', () => {
     );
     expect(errorSchema.properties.code.type).toBe('string');
     expect(errorSchema.properties.message.type).toBe('string');
-    expect(errorSchema.properties.error.type).toBe('string');
+    expect(errorSchema.properties.error.oneOf[0]).toMatchObject({
+      type: 'object', required: ['code'], properties: { code: { type: 'string' } },
+    });
     expect(errorSchema.properties.status.minimum).toBe(400);
     expect(errorSchema.properties.status.maximum).toBe(599);
     expect(errorSchema.properties.correlation_id.format).toBe('uuid');
@@ -74,7 +76,7 @@ describe('Public OpenAPI contract', () => {
     const webhookPost = spec.paths['/v1/webhook'].post;
     for (const status of ['400', '401', '500']) {
       const schemaRef =
-        webhookPost.responses?.[status]?.content?.['application/json']?.schema?.$ref || null;
+        webhookPost.responses?.[status]?.content?.['application/problem+json']?.schema?.$ref || null;
       expect(schemaRef).toBe('#/components/schemas/ErrorResponse');
     }
 
@@ -91,7 +93,7 @@ describe('Public OpenAPI contract', () => {
     expect(apiOperation).toBeTruthy();
     for (const status of ['400', '401', '404', '429', '500']) {
       const schemaRef =
-        apiOperation.responses?.[status]?.content?.['application/json']?.schema?.$ref || null;
+        apiOperation.responses?.[status]?.content?.['application/problem+json']?.schema?.$ref || null;
       expect(schemaRef).toBe('#/components/schemas/ErrorResponse');
     }
   });

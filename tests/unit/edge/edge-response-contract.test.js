@@ -286,14 +286,16 @@ describe("registry-wide Edge response contract", () => {
     [400, "different", "Invalid JSON payload", { code: "http_400" }],
     [500, "invalid_json_payload", "Invalid JSON payload", { code: "http_500" }],
   ])("only restores the exact public JSON error for %i %s %s", async (status, code, error, expected) => {
-    const request = new Request("https://edge.example.test");
-    const response = await shared.withEdgeResponseContext(() => Response.json({
-      code, error, message: "private diagnostic", details: { raw: "diagnostic" },
-    }, { status }))(request);
-    const body = await response.json();
-    expect(body.error).toEqual(expected);
-    expect(body.request_id).toBe(response.headers.get("x-request-id"));
-    expect(JSON.stringify(body)).not.toContain("diagnostic");
+    for (const problemDetails of [false, true]) {
+      const request = new Request("https://edge.example.test");
+      const response = await shared.withEdgeResponseContext(() => Response.json({
+        code, error, message: "private diagnostic", details: { raw: "diagnostic" },
+      }, { status }), { problemDetails })(request);
+      const body = await response.json();
+      expect(body.error).toEqual(expected);
+      expect(body.request_id).toBe(response.headers.get("x-request-id"));
+      expect(JSON.stringify(body)).not.toContain("diagnostic");
+    }
   });
 
   test("sanitizes textual non-JSON failures locally", async () => {

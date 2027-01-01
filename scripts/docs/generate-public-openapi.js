@@ -121,7 +121,7 @@ function sanitizeOperationId(input) {
     .slice(0, 120);
 }
 
-function buildCompatOperation(route) {
+function buildCompatOperation(route, { headers, content }) {
   const methodUpper = String(route.method || '').trim().toUpperCase();
   const methodLower = methodUpper.toLowerCase();
   const pathTemplate = String(route.path_template || '').trim();
@@ -192,31 +192,30 @@ function buildCompatOperation(route) {
       400: {
         description: 'Bad request.',
         content: {
-          'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
+          'application/problem+json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
         },
       },
       401: {
         description: 'Unauthorized (missing/invalid token).',
         content: {
-          'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
+          'application/problem+json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
         },
       },
       404: {
         description: 'Route not found (no matching mirror route).',
         content: {
-          'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
+          'application/problem+json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
         },
       },
       429: {
-        description: 'Rate limited.',
-        content: {
-          'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
-        },
+        description: 'Gateway rate limit reached. When configured, API key quotas use hourly or daily UTC windows. See Retry-After for the wait in seconds.',
+        headers,
+        content,
       },
       500: {
         description: 'Server error.',
         content: {
-          'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
+          'application/problem+json': { schema: { $ref: '#/components/schemas/ErrorResponse' } },
         },
       },
     },
@@ -422,7 +421,9 @@ async function main() {
       }
       seen.add(key);
 
-      const { methodLower, operation: fallbackOperation } = buildCompatOperation(route);
+      const { methodLower, operation: fallbackOperation } = buildCompatOperation(
+        route, corePaths['/v1/webhook'].post.responses[429],
+      );
       const existingPathItem = existingCompatPaths[pathTemplate];
       const existingOperation = existingPathItem && existingPathItem[methodLower]
         ? existingPathItem[methodLower]

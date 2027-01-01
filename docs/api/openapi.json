@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-ef8f38ccda47",
+    "version": "contract-424d1c99c962",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -246,19 +246,43 @@
           "400": {
             "description": "Validation failure (for example missing idempotency key or invalid signature).",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
                 "examples": {
                   "hmacFailure": {
                     "value": {
-                      "code": "edge.rpc.intake_failed",
+                      "code": "edge.response.error",
                       "message": "Missing signature header x-signature",
-                      "error": "Missing signature header x-signature",
+                      "error": {
+                        "code": "http_400"
+                      },
                       "status": 400,
                       "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
-                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                      "type": "https://masarx.dev/problems/edge.response.error",
+                      "title": "Bad Request",
+                      "instance": "urn:masarx:request:c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "request_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "detail": "Missing signature header x-signature",
+                      "detail_ar": "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى."
+                    }
+                  },
+                  "invalidJson": {
+                    "value": {
+                      "code": "invalid_json_payload",
+                      "message": "Invalid JSON payload",
+                      "error": "Invalid JSON payload",
+                      "status": 400,
+                      "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                      "type": "https://masarx.dev/problems/invalid_json_payload",
+                      "title": "Bad Request",
+                      "instance": "urn:masarx:request:c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "request_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "detail": "Invalid JSON payload",
+                      "detail_ar": "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى."
                     }
                   }
                 }
@@ -268,7 +292,7 @@
           "401": {
             "description": "Unknown or disabled webhook token.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
@@ -276,13 +300,45 @@
                   "unauthorized": {
                     "value": {
                       "code": "edge.auth.missing_token",
-                      "message": "Missing Authorization bearer token",
-                      "error": "Missing Authorization bearer token",
+                      "message": "Unauthorized",
+                      "error": {
+                        "code": "http_401"
+                      },
                       "status": 401,
                       "correlation_id": "9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
-                      "trace_id": "99990000000000000000000000000049"
+                      "trace_id": "99990000000000000000000000000049",
+                      "type": "https://masarx.dev/problems/edge.auth.missing_token",
+                      "title": "Unauthorized",
+                      "instance": "urn:masarx:request:9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
+                      "request_id": "9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
+                      "detail": "Unauthorized",
+                      "detail_ar": "تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى."
                     }
                   }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited by the webhook source hourly quota. Retry-After and RateLimit-Reset give seconds to wait.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -290,7 +346,7 @@
           "500": {
             "description": "Server error.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -439,7 +495,7 @@
           "400": {
             "description": "The body is not valid JSON.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -449,7 +505,7 @@
           "401": {
             "description": "The key is missing, unknown, stopped, ended or turned off, or was sent in the address.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -459,7 +515,7 @@
           "403": {
             "description": "The key may not do this, or not for this sender.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -469,7 +525,7 @@
           "404": {
             "description": "There is no such address.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -479,7 +535,7 @@
           "409": {
             "description": "The reference belongs to a shipment of another sender.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -489,7 +545,7 @@
           "413": {
             "description": "The body is too large.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -499,7 +555,7 @@
           "422": {
             "description": "A field is missing, wrong or not supported.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -507,19 +563,33 @@
             }
           },
           "429": {
-            "description": "Rate limited. Retry-After gives the seconds to wait.",
+            "description": "Gateway rate limit reached. When configured, hourly or daily API key quotas reset at the next UTC hour or at midnight UTC, respectively. If both are exhausted, the headers report the daily quota.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
               }
             }
           },
           "500": {
             "description": "Server error.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -577,7 +647,7 @@
           "400": {
             "description": "The address is not valid.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -587,7 +657,7 @@
           "401": {
             "description": "The key is missing, unknown, stopped, ended or turned off, or was sent in the address.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -597,7 +667,7 @@
           "403": {
             "description": "The key may not read shipments.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -607,7 +677,7 @@
           "404": {
             "description": "The client has no such shipment.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -615,19 +685,33 @@
             }
           },
           "429": {
-            "description": "Rate limited. Retry-After gives the seconds to wait.",
+            "description": "Gateway rate limit reached. When configured, hourly or daily API key quotas reset at the next UTC hour or at midnight UTC, respectively. If both are exhausted, the headers report the daily quota.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
+              }
+            },
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
               }
             }
           },
           "500": {
             "description": "Server error.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -1277,29 +1361,77 @@
       "ErrorResponse": {
         "type": "object",
         "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "instance",
           "code",
           "message",
-          "status",
-          "correlation_id"
+          "correlation_id",
+          "trace_id",
+          "request_id",
+          "error",
+          "detail_ar"
         ],
         "properties": {
-          "code": {
+          "type": {
             "type": "string",
-            "description": "Stable machine-readable error code emitted by MasarX."
+            "format": "uri-reference",
+            "description": "Stable problem type identifier."
           },
-          "error": {
+          "title": {
             "type": "string",
-            "description": "Backward-compatible alias of `message` (deprecated; use `message`)."
-          },
-          "message": {
-            "type": "string",
-            "description": "Human-readable error summary suitable for logs and UI surfaces."
+            "description": "Short, human-readable problem summary in English."
           },
           "status": {
             "type": "integer",
             "minimum": 400,
             "maximum": 599,
             "description": "HTTP status associated with this response."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable problem detail in English."
+          },
+          "instance": {
+            "type": "string",
+            "format": "uri-reference",
+            "description": "Identifier for this occurrence of the problem."
+          },
+          "detail_ar": {
+            "type": "string",
+            "description": "Arabic problem detail for RTL user interfaces."
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable error code emitted by MasarX."
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "code"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Sanitized reason code for existing clients."
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "string",
+                "const": "Invalid JSON payload",
+                "description": "Legacy webhook parser error for HTTP 400 invalid_json_payload only."
+              }
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "Backward-compatible alias of `detail` (deprecated; use `detail`)."
           },
           "correlation_id": {
             "type": "string",
@@ -1319,14 +1451,33 @@
               "null"
             ],
             "description": "Caller-provided request identifier when available."
-          },
-          "details": {
-            "type": "object",
-            "description": "Optional structured diagnostics for machine parsing (non-breaking extension point).",
-            "additionalProperties": true
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "RFC 9457 problem detail returned for failed requests. The detail_ar extension provides Arabic copy for user-facing clients, including right-to-left interfaces.",
+        "if": {
+          "properties": {
+            "error": {
+              "type": "string"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "status": {
+              "const": 400
+            },
+            "code": {
+              "const": "invalid_json_payload"
+            },
+            "message": {
+              "const": "Invalid JSON payload"
+            },
+            "detail": {
+              "const": "Invalid JSON payload"
+            }
+          }
+        }
       },
       "ClientShipment": {
         "type": "object",
@@ -1434,6 +1585,36 @@
         "type": "http",
         "scheme": "bearer",
         "description": "A key that a client administrator makes in the Portal. Send it as Authorization: Bearer <key>. It is refused in an address."
+      }
+    },
+    "headers": {
+      "RateLimit-Limit": {
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Request limit for the applicable quota window."
+      },
+      "RateLimit-Remaining": {
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "description": "Requests remaining in the applicable quota window."
+      },
+      "RateLimit-Reset": {
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Seconds until the applicable quota window resets."
+      },
+      "Retry-After": {
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Seconds to wait before retrying."
       }
     }
   }

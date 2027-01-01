@@ -120,6 +120,57 @@ function request({ method = 'POST', headers = {}, body = '{"event":{"id":"evt-id
   });
 }
 
+const limited = {
+  status: 429, correlation_id: CANONICAL_ID, body: { error: 'rate_limited' },
+  headers: {
+    'content-type': 'application/problem+json', 'retry-after': '120',
+    'RateLimit-Limit': '80', 'RateLimit-Remaining': '0', 'RateLimit-Reset': '120',
+  },
+};
+
+async function expectRateLimit(response) {
+  expect(response.status).toBe(429);
+  for (const [name, value] of Object.entries(limited.headers)) {
+    expect(response.headers.get(name)).toBe(value);
+  }
+  expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+  expect(response.headers.has('content-length')).toBe(false);
+  await expect(response.json()).resolves.toEqual({
+    type: 'https://masarx.dev/problems/rate_limited', title: 'Too Many Requests', status: 429,
+    instance: `urn:masarx:request:${CANONICAL_ID}`, correlation_id: CANONICAL_ID,
+    trace_id: response.headers.get('traceparent').split('-')[1], request_id: response.headers.get('x-request-id'),
+    code: 'rate_limited', error: { code: 'rate_limited' },
+    detail: 'Too many requests. Please wait and try again.',
+    message: 'Too many requests. Please wait and try again.',
+    detail_ar: 'طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
+  });
+}
+
+test('shared wrapper forwards server connection metadata unchanged while formatting a 429 problem', async () => {
+  const { withEdgeResponseContext } = await import('../../../supabase/functions/_shared/mod.mjs');
+  const remoteAddr = Object.freeze({ hostname: '203.0.113.42', port: 443, transport: 'tcp' });
+  const serverInfo = Object.freeze({ remoteAddr });
+  const traceId = BODY_ID.replaceAll('-', '');
+  const req = request({ headers: { traceparent: `00-${traceId}-00f067aa0ba902b7-01` } });
+  let observed;
+  const wrapped = withEdgeResponseContext((contextualRequest, info) => {
+    observed = { info, headers: contextualRequest.headers };
+    return Response.json(limited.body, {
+      status: limited.status,
+      headers: { ...limited.headers, 'content-type': 'application/json', 'x-correlation-id': CANONICAL_ID },
+    });
+  }, { problemDetails: true });
+
+  const response = await wrapped(req, serverInfo);
+  expect(observed.info).toBe(serverInfo);
+  expect(observed.info.remoteAddr).toBe(remoteAddr);
+  expect(observed.headers.get('x-request-id')).toBe(REQUEST_ID);
+  expect(response.headers.get('x-request-id')).toBe(REQUEST_ID);
+  expect(response.headers.get('traceparent')).toBe(observed.headers.get('traceparent'));
+  expect(response.headers.get('traceparent').split('-')[1]).toBe(traceId);
+  await expectRateLimit(response);
+});
+
 describe('gateway full entrypoint auth composition', () => {
   const intake = '/rest/v1/rpc/workflow_intake_api_gateway_v1';
   const progress = '/rest/v1/rpc/progress_api_gateway_request_workflow_v1';
@@ -304,14 +355,35 @@ describe('gateway full entrypoint auth composition', () => {
     expect(proxied.calls[1].signal).toBeInstanceOf(AbortSignal);
   });
 
-  test('gateway passes a rate limit with Retry-After through', async () => {
+  test('gateway returns a public problem with the source quota and retry interval', async () => {
+    const app = gateway(() => json({ action: 'error', ...limited }));
+    await expectRateLimit(await app.handler(gatewayRequest()));
+  });
+
+  test('gateway preserves upstream JSON errors and their UTF-8 byte length', async () => {
+    const body = { message: 'خطأ', reference: 'synthetic' };
+    const app = gateway(target => target.pathname === intake
+      ? json({ action: 'proxy', outbound_call_id: INBOX_ID, timeout_seconds: 5 })
+      : json({ success: true, result: { status: 422, headers: { 'content-type': 'application/json' }, body } }));
+    const response = await app.handler(gatewayRequest());
+    expect(response.status).toBe(422);
+    expect(response.headers.get('content-type')).toBe('application/json');
+    expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(JSON.stringify(body))));
+    expect(await response.text()).toBe(JSON.stringify(body));
+  });
+
+  test('local client API failures drop diagnostics and replace stale lengths', async () => {
     const app = gateway(() => json({
-      action: 'error', status: 429, headers: { 'content-type': 'application/json', 'retry-after': '120' }, body: { error: 'rate_limited' },
+      action: 'respond', status: 500, headers: { 'content-length': '2' },
+      body: { message: 'private database error', detail: 'private diagnostic', detail_ar: 'private trace' },
     }));
     const response = await app.handler(gatewayRequest());
-    expect(response.status).toBe(429);
-    expect(response.headers.get('retry-after')).toBe('120');
-    await expect(response.json()).resolves.toMatchObject({ error: { code: 'rate_limited' } });
+    expect(response.status).toBe(500);
+    expect(response.headers.get('content-type')).toBe('application/problem+json');
+    expect(response.headers.has('content-length')).toBe(false);
+    const body = await response.json();
+    expect(body).toMatchObject({ message: 'Internal Server Error', detail: 'Internal Server Error' });
+    expect(JSON.stringify(body)).not.toContain('private');
   });
 
   test.each(['application/json', 'text/plain'])('gateway answers 413 to an oversize %s body before intake', async contentType => {
@@ -444,7 +516,12 @@ describe('webhook full entrypoint canonical identity', () => {
     const response = await app.handler(request({ body: 'synthetic-invalid-input' }));
     expect(response.status).toBe(400);
     expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('x-request-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('content-type')).toBe('application/problem+json');
     expect(await response.json()).toEqual({
+      type: 'https://masarx.dev/problems/invalid_json_payload', title: 'Bad Request',
+      instance: `urn:masarx:request:${REQUEST_ID}`, detail: 'Invalid JSON payload',
+      detail_ar: 'تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى.',
       status: 400, code: 'invalid_json_payload', error: 'Invalid JSON payload', message: 'Invalid JSON payload',
       correlation_id: REQUEST_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replaceAll('-', ''),
     });
@@ -635,6 +712,10 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(response.status).toBe(401);
     const body = await response.json();
     expect(body).toEqual({
+      type: 'https://masarx.dev/problems/edge.response.error', title: 'Unauthorized',
+      detail: 'Unauthorized', message: 'Unauthorized',
+      detail_ar: 'تعذّر التحقق من بيانات الاعتماد. تحقق منها ثم حاول مرة أخرى.',
+      instance: `urn:masarx:request:${CANONICAL_ID}`,
       code: 'edge.response.error', error: { code: 'http_401' },
       status: 401, correlation_id: CANONICAL_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replace(/-/g, ''),
     });
@@ -908,15 +989,11 @@ describe('webhook full entrypoint canonical identity', () => {
     await expect(response.json()).resolves.toMatchObject({ error: { code: 'http_400' } });
   });
 
-  test('passes a rate limit with Retry-After through', async () => {
-    const app = loadHandler({ result: {
-      status: 429, headers: { 'content-type': 'application/json', 'retry-after': '120' }, body: { error: 'rate_limited' },
-    } });
+  test('webhook returns a public problem with the source quota and retry interval', async () => {
+    const app = loadHandler({ result: limited });
     const response = await app.handler(request());
     await app.drain();
-    expect(response.status).toBe(429);
-    expect(response.headers.get('retry-after')).toBe('120');
-    await expect(response.json()).resolves.toMatchObject({ error: { code: 'rate_limited' } });
+    await expectRateLimit(response);
   });
 
   test('answers 413 to an oversize body before intake', async () => {

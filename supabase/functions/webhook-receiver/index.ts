@@ -542,4 +542,4 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       error,
     });
   }
-}));
+}, { problemDetails: true }));

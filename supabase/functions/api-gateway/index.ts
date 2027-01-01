@@ -769,7 +769,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         intakeWakeReserved: hasReservedInlineOutboundWake(rpcResult.response),
       });
     }
-    const normalizedBody = action === "error"
+    const isError = action === "error" || status >= 400;
+    const normalizedBody = isError
       ? toErrorBody(
         status,
         typeof bodyValue === "object" && bodyValue !== null
@@ -795,7 +796,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       status,
     });
     const response = new Response(responseBody, { status, headers: responseHeaders });
-    return action === "error" ? response : markEdgeResponsePassThrough(response);
+    return isError ? response : markEdgeResponsePassThrough(response);
   }
 
   if (action !== "proxy") {
@@ -872,4 +873,4 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       error: err,
     });
   }
-}));
+}, { problemDetails: true }));
