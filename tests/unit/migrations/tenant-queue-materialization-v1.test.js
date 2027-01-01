@@ -44,6 +44,15 @@ describe('OPS-04 tenant queue materialization migration', () => {
     expect(sql).toContain('CREATE TRIGGER trg_outbound_calls_tenant');
   });
 
+  test('checks renderer ownership during upgrade and every subsequent write', () => {
+    expect(sql).toContain('public.outbound_queue_renderer_organization_v1(oc)');
+    expect(sql).toContain('public.outbound_queue_renderer_organization_v1(NEW)');
+    expect(sql).toContain('job.target_id = job.renderer_credential_ref');
+    expect(sql).toContain("wr.entry_point = 'enqueue_outbound_call'");
+    expect(sql).toContain('public.resolve_label_renderer_organization_id_v1(job.body)');
+    expect(sql).toContain('public.marketplace_system_org_id_v1()');
+  });
+
   test('preserves unresolved historical rows while validating future writes', () => {
     expect(sql).toContain('c.organization_id IS NULL AND c.target_org IS NOT NULL');
     expect(sql).toContain('AND c.consistent AND c.shipment_matches');

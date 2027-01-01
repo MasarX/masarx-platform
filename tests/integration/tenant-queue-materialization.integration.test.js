@@ -60,6 +60,23 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
     await direct(missing, 'organization', org, randomUUID());
     await direct(unverified, 'provider', shared, null);
 
+    // Use both real renderer producers. Their target is a reference, not a provider row.
+    await db.query(`SET LOCAL request.jwt.claims = '{"role":"service_role"}'`);
+    await db.query("SET LOCAL request.jwt.claim.role = 'service_role'");
+    await db.query(`SELECT public.upsert_label_provider_settings_v1('global', NULL,
+      jsonb_build_object('version', 1, 'providers', jsonb_build_array(jsonb_build_object(
+        'name', 'queue-renderer', 'invoke_url', 'https://renderer.example.test/functions/v1/label-renderer',
+        'invoke_secret', gen_random_uuid()::text))), 'Synthetic queue upgrade')`);
+    const [renderers] = (await db.query(`SELECT public.marketplace_system_org_id_v1() AS system,
+      public.invoke_label_renderer(1)->>'edge_job_id' AS global_job,
+      public.invoke_label_renderer_print_sync_v1(gen_random_uuid(), gen_random_uuid(),
+        jsonb_build_object('organization_id', $1::uuid))->>'edge_job_id' AS tenant_job`, [org])).rows;
+    await db.query("SET LOCAL request.jwt.claim.role = ''");
+    await db.query("SET LOCAL request.jwt.claims = ''");
+    expect((await db.query(`SELECT id FROM public.outbound_calls
+      WHERE id IN ($1, $2) AND organization_id IS NULL AND target_id = renderer_credential_ref`,
+    [renderers.global_job, renderers.tenant_job])).rowCount).toBe(2);
+
     // Recreate a pre-uniqueness shipment pair and two independently scoped runs.
     const jobs = [];
     for (const owner of [other, org]) {
@@ -114,6 +131,8 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
       ['outbound_calls', jobA.id, 'organization_id = $1'],
       ['outbound_calls', jobA.id, "context = jsonb_build_object('organization_id', $1::uuid)"],
       ['outbound_calls', missing, 'organization_id = $1', org],
+      ['outbound_calls', renderers.global_job, 'organization_id = $1', org],
+      ['outbound_calls', renderers.tenant_job, 'organization_id = $1', renderers.system],
     ]) {
       await db.query('SAVEPOINT healthy');
       const changed = await db.query(`UPDATE public.${table} SET ${change} WHERE id = $2`, [value, id]);
@@ -138,6 +157,8 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
 
     const lease = id => db.query(`UPDATE public.outbound_calls SET lease_expires_at = now() + interval '1 minute'
       WHERE id = $1 RETURNING organization_id, lease_expires_at > now() AS leased`, [id]);
+    expect((await lease(renderers.global_job)).rows).toEqual([{ organization_id: renderers.system, leased: true }]);
+    expect((await lease(renderers.tenant_job)).rows).toEqual([{ organization_id: org, leased: true }]);
     const refused = async (write, code) => {
       await db.query('SAVEPOINT guarded');
       await expect(write()).rejects.toMatchObject({ code });

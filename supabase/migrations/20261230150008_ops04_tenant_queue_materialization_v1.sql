@@ -36,6 +36,42 @@ REVOKE ALL ON FUNCTION public.outbound_queue_provider_organization_v1(UUID, UUID
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.outbound_queue_provider_organization_v1(UUID, UUID) TO service_role;
 
+-- Renderer jobs target a Vault reference. Check the completed bridge and
+-- versioned binding so rotation cannot strand an older receipt. The leased
+-- dispatch spec separately checks the current pin before any request.
+CREATE OR REPLACE FUNCTION public.outbound_queue_renderer_organization_v1(job public.outbound_calls)
+RETURNS UUID LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT COALESCE(owner.org, public.marketplace_system_org_id_v1())
+  FROM public.workflow_run_steps step
+  JOIN public.workflow_runs wr ON wr.id = step.workflow_run_id
+  JOIN public.workflow_templates wt ON wt.id = wr.workflow_template_id
+  CROSS JOIN LATERAL (
+    SELECT public.resolve_workflow_context_org_id(wr.context, wr.workflow_template_id) AS org
+  ) owner
+  WHERE step.id = job.workflow_run_step_id AND step.step_status = 'completed'
+    AND wr.entry_point = 'enqueue_outbound_call' AND wr.workflow_status = 'completed'
+    AND wr.metadata->>'legacy_auto_attach' IS DISTINCT FROM 'true'
+    AND job.call_type = 'provider_api' AND job.target_type = 'provider' AND job.method = 'POST'
+    AND job.renderer_request_id IS NOT NULL AND job.target_id = job.renderer_credential_ref
+    AND job.shipment_id IS NULL AND jsonb_typeof(job.body) = 'object'
+    AND (owner.org IS NOT NULL OR (wt.scope_type = public.get_root_scope_type_key_v1()
+         AND wt.scope_id IS NULL AND wr.context = '{}'::jsonb))
+    AND (job.context->>'organization_id') IS NOT DISTINCT FROM owner.org::text
+    AND public.resolve_label_renderer_organization_id_v1(job.body) IS NOT DISTINCT FROM owner.org
+    AND EXISTS (
+      SELECT FROM public.settings_versions sv
+      WHERE sv.category = 'label_provider' AND sv.approved_at IS NOT NULL
+        AND ((sv.scope_type = 'global' AND sv.scope_id IS NULL)
+          OR (sv.scope_type = 'tenant' AND sv.scope_id = owner.org))
+        AND sv.value #>> '{providers,0,invoke_secret_ref,id}' = job.target_id::text
+        AND sv.value #>> '{providers,0,invoke_url}' = job.url
+    );
+$$;
+REVOKE ALL ON FUNCTION public.outbound_queue_renderer_organization_v1(public.outbound_calls)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.materialize_outbound_call_organization_v1()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -46,6 +82,7 @@ DECLARE
   v_context_text TEXT := NULLIF(BTRIM(NEW.context ->> 'organization_id'), '');
   v_context_org UUID;
   v_target_org UUID;
+  v_renderer BOOLEAN := NEW.renderer_request_id IS NOT NULL OR NEW.renderer_credential_ref IS NOT NULL;
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD.organization_id IS NULL THEN
     RAISE EXCEPTION 'outbound_calls: unresolved historical row cannot be modified %', OLD.id
@@ -67,13 +104,22 @@ BEGIN
     END IF;
   END IF;
 
+  IF TG_OP = 'UPDATE' AND (OLD.renderer_request_id, OLD.renderer_credential_ref)
+      IS DISTINCT FROM (NEW.renderer_request_id, NEW.renderer_credential_ref) THEN
+    RAISE EXCEPTION 'outbound_calls: renderer binding cannot change' USING ERRCODE = '23514';
+  END IF;
+
   CASE NEW.target_type
     WHEN 'organization' THEN
       SELECT o.id INTO v_target_org
       FROM public.organizations o
       WHERE o.id = NEW.target_id;
     WHEN 'provider' THEN
-      v_target_org := public.outbound_queue_provider_organization_v1(NEW.target_id, NEW.workflow_run_step_id);
+      IF v_renderer THEN
+        v_target_org := public.outbound_queue_renderer_organization_v1(NEW);
+      ELSE
+        v_target_org := public.outbound_queue_provider_organization_v1(NEW.target_id, NEW.workflow_run_step_id);
+      END IF;
     WHEN 'client' THEN
       SELECT c.organization_id INTO v_target_org
       FROM public.clients c
@@ -86,6 +132,9 @@ BEGIN
       v_target_org := NULL;
   END CASE;
 
+  IF v_renderer AND (NEW.target_type <> 'provider' OR v_target_org IS NULL) THEN
+    RAISE EXCEPTION 'outbound_calls: invalid renderer ownership' USING ERRCODE = '23514';
+  END IF;
   IF NEW.target_id IS NULL OR v_target_org IS NULL THEN
     RAISE EXCEPTION 'outbound_calls: unable to resolve organization_id for target_type=% target_id=%',
       NEW.target_type, NEW.target_id
@@ -106,7 +155,7 @@ BEGIN
 
   IF (v_context_org IS NOT NULL AND v_context_org <> v_target_org)
      OR (NEW.target_type = 'provider' AND (
-       NOT public.outbound_provider_in_organization_v1(NEW.target_id, v_target_org)
+       (NOT v_renderer AND NOT public.outbound_provider_in_organization_v1(NEW.target_id, v_target_org))
        OR NOT EXISTS (SELECT FROM public.organizations WHERE id = v_target_org)))
      OR (NEW.organization_id IS NOT NULL AND NEW.organization_id <> v_target_org)
      OR (TG_OP = 'UPDATE' AND OLD.organization_id <> v_target_org) THEN
@@ -169,7 +218,10 @@ BEGIN
     SELECT oc.id, oc.organization_id, oc.shipment_id, oc.target_type, oc.target_id,
            NULLIF(btrim(oc.context ->> 'organization_id'), '') AS context_text,
            public.mapping_studio_try_uuid_v1(oc.context ->> 'organization_id') AS context_org,
-           CASE WHEN oc.target_type = 'provider' THEN
+           oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL AS renderer,
+           CASE WHEN oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL THEN
+             public.outbound_queue_renderer_organization_v1(oc)
+           WHEN oc.target_type = 'provider' THEN
              public.outbound_queue_provider_organization_v1(oc.target_id, oc.workflow_run_step_id)
            ELSE COALESCE(o.id, c.organization_id, r.organization_id) END AS target_org
     FROM public.outbound_calls oc
@@ -184,7 +236,7 @@ BEGIN
            ) AS shipment_matches,
            (context_text IS NULL OR context_org IS NOT DISTINCT FROM target_org)
            AND (target_type <> 'provider' OR (
-             public.outbound_provider_in_organization_v1(target_id, target_org)
+             (renderer OR public.outbound_provider_in_organization_v1(target_id, target_org))
              AND EXISTS (SELECT FROM public.organizations o WHERE o.id = c.target_org)
            )) AS consistent
     FROM candidates c
