@@ -41,6 +41,7 @@ function resolveIntegrationEdgeAuthAliases(env = process.env) {
 
 const EDGE_DEPENDENT_SPECS = [
   /^edge\//,
+  /^audit-delivery-worker\.integration\.test\.js$/,
   /-edge\.test\.js$/,
   /^(api-gateway-ingest|outbound-queue|webhook-ingest|webhook-replay-stress)\.test\.js$/,
   /^integrations\/studio-server-native\.test\.js$/,

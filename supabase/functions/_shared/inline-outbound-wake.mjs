@@ -1,5 +1,7 @@
 import { logStructured } from "./mod.mjs";
 
+export const AUDIT_SWEEP_HEADER = "x-masarx-audit-sweep";
+
 export function hasReservedInlineOutboundWake(response) {
   return response?.headers.get("x-masarx-inline-outbound-wake") === "1";
 }

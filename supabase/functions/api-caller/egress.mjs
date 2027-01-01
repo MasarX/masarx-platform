@@ -175,7 +175,7 @@ const assertDomainPolicy = (url, policy) => {
   }
 };
 
-const resolvePublicAddresses = async (hostname, resolveDns, signal, allowMissingRecord = false) => {
+const resolvePublicAddresses = async (hostname, resolveDns, signal) => {
   const host = normaliseHostname(hostname);
   if (isIpLiteral(host)) {
     if (!isPublicIpAddress(host)) {
@@ -193,7 +193,7 @@ const resolvePublicAddresses = async (hostname, resolveDns, signal, allowMissing
       values = await resolveDns(host, recordType, { signal });
     } catch (error) {
       // Deno reports a missing A or AAAA record as NotFound. An address is still required below.
-      if (allowMissingRecord && error?.name === "NotFound") return [];
+      if (error?.name === "NotFound") return [];
       throw new EgressPolicyError(
         `Egress policy violation: ${recordType} DNS lookup failed (${host})`,
       );
@@ -375,7 +375,7 @@ export const executeBoundedEgress = async ({
         }
         // This lookup is an additional fail-closed check. The guarded transport remains the
         // authoritative boundary that must validate and pin the address it actually connects to.
-        await resolvePublicAddresses(currentUrl.hostname, resolveDns, controller.signal, bypassProxy);
+        await resolvePublicAddresses(currentUrl.hostname, resolveDns, controller.signal);
       } else if (!localEndpoint) {
         throw new EgressPolicyError("Egress policy violation: unsupported transport mode");
       }
