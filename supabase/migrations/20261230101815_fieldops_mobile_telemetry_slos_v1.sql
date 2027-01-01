@@ -153,6 +153,10 @@ BEGIN
     IF jsonb_typeof(v_event) IS DISTINCT FROM 'object' THEN
       RAISE EXCEPTION 'FieldOps telemetry event must be an object' USING ERRCODE = '22023';
     END IF;
+    IF (v_event ? 'organization_id' AND v_event->>'organization_id' IS DISTINCT FROM v_org::TEXT)
+      OR (v_event ? 'user_id' AND v_event->>'user_id' IS DISTINCT FROM v_user::TEXT) THEN
+      RAISE EXCEPTION 'FieldOps telemetry queue owner changed' USING ERRCODE = '42501';
+    END IF;
     v_idempotency := NULLIF(btrim(v_event->>'idempotency_key'), '');
     v_event_type := NULLIF(btrim(v_event->>'event_type'), '');
     IF v_idempotency IS NULL OR v_event_type IS NULL OR length(v_idempotency) > 160 OR length(v_event_type) > 120 THEN
@@ -274,6 +278,7 @@ BEGIN
     'retry_event_count', retry_event_count, 'retry_attempt_count', retry_attempt_count,
     'sync_success_count', sync_success_count, 'sync_failure_count', sync_failure_count,
     'sync_success_rate', CASE WHEN sync_success_count + sync_failure_count = 0 THEN NULL ELSE round(sync_success_count::NUMERIC / (sync_success_count + sync_failure_count), 6) END,
+    'sync_duration_count', sync_duration_count,
     'sync_avg_duration_ms', CASE WHEN sync_duration_count = 0 THEN NULL ELSE round(sync_duration_sum_ms::NUMERIC / sync_duration_count, 2) END,
     'outbox_success_count', outbox_success_count, 'outbox_failure_count', outbox_failure_count,
     'outbox_success_rate', CASE WHEN outbox_success_count + outbox_failure_count = 0 THEN NULL ELSE round(outbox_success_count::NUMERIC / (outbox_success_count + outbox_failure_count), 6) END,
@@ -290,10 +295,9 @@ $function$;
 
 COMMENT ON FUNCTION api.ingest_fieldops_mobile_telemetry_v1(JSONB) IS 'Authenticated, tenant-scoped, idempotent and redacting FieldOps mobile telemetry ingestion with hourly sync/outbox rollups.';
 COMMENT ON FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(JSONB) IS 'Authenticated tenant-scoped FieldOps mobile sync and outbox SLO rollups by device cohort and app version.';
-REVOKE ALL ON FUNCTION api.ingest_fieldops_mobile_telemetry_v1(JSONB) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(JSONB) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION api.ingest_fieldops_mobile_telemetry_v1(JSONB) FROM PUBLIC, anon, service_role;
+REVOKE ALL ON FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(JSONB) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION api.ingest_fieldops_mobile_telemetry_v1(JSONB) TO authenticated;
 GRANT EXECUTE ON FUNCTION api.read_fieldops_mobile_telemetry_rollups_v1(JSONB) TO authenticated;
 
-SELECT pg_advisory_unlock(hashtext('20261230101815_fieldops_mobile_telemetry_slos_v1'));
 COMMIT;

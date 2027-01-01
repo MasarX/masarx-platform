@@ -1,51 +1,40 @@
+import { createMobileClient } from "../../../packages/auth/src/mobile";
+import { logMobileRequestTrace } from "../../../apps/fieldops/src/mobile-debug";
 import { callRpc } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { newMobileV2TraceContext } from "../../../apps/fieldops/src/mobile-v2-trace-context";
 
-describe("FieldOps production RPC trace propagation", () => {
-  test("invokes the Supabase RPC builder and records a fresh W3C trace context", async () => {
-    const debug = jest
-      .spyOn(console, "debug")
-      .mockImplementation(() => undefined);
-    try {
-      const response = Promise.resolve({
-        data: { accepted: true },
-        error: null,
-        status: 200,
-      }) as any;
-      const rpc = jest.fn().mockReturnValue(response);
-      const apiClient = { rpc };
-      const supabase = { schema: jest.fn().mockReturnValue(apiClient) } as any;
-
-      await callRpc({
-        supabase,
-        schema: "api",
-        name: "ingest_fieldops_mobile_telemetry_v1",
-        params: { p_events: [] },
-      });
-
-      expect(rpc).toHaveBeenCalledWith("ingest_fieldops_mobile_telemetry_v1", {
-        p_events: [],
-      });
-      await expect(response).resolves.toEqual({
-        data: { accepted: true },
-        error: null,
-        status: 200,
-      });
-      const traceEvent = debug.mock.calls
-        .map(([, payload]) =>
-          typeof payload === "string" ? JSON.parse(payload) : null,
-        )
-        .find((event) => event?.step === "rpc.start");
-      expect(traceEvent).toEqual(
-        expect.objectContaining({
-          rpc: "ingest_fieldops_mobile_telemetry_v1",
-          correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
-          traceparent: expect.stringMatching(
-            /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/,
-          ),
-        }),
-      );
-    } finally {
-      debug.mockRestore();
-    }
-  });
+test("concurrent RPCs log the W3C context carried by each actual PostgREST request", async () => {
+  const debug = jest.spyOn(console, "debug").mockImplementation(() => undefined);
+  const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ ok: true }),
+  );
+  try {
+    const supabase = createMobileClient({
+      supabaseUrl: "https://telemetry.invalid", supabaseAnonKey: "synthetic",
+      storage: { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined },
+      getTraceContext: newMobileV2TraceContext, onRequestTrace: logMobileRequestTrace,
+    });
+    const name = "resolve_fieldops_tasks_v2";
+    await Promise.all([1, 2].map(page => callRpc({ supabase, schema: "api", name, params: { page } })));
+    expect(transport).toHaveBeenCalledTimes(2);
+    const logs = debug.mock.calls.filter(([tag]) => tag === "MV2-RPC").map(([, body]) => JSON.parse(String(body)));
+    const ids = transport.mock.calls.map(([url, init]) => {
+      expect(String(url)).toBe(`https://telemetry.invalid/rest/v1/rpc/${name}`);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("content-profile")).toBe("api");
+      const correlationId = headers.get("x-correlation-id");
+      const traceparent = headers.get("traceparent");
+      expect(traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+      expect(correlationId?.replaceAll("-", "")).toBe(traceparent?.split("-")[1]);
+      expect(logs.filter(event => event.correlationId === correlationId)).toMatchObject([
+        { step: "rpc.start", rpc: name, traceparent },
+        { step: "rpc.end", rpc: name, traceparent, status: 200 },
+      ]);
+      return correlationId;
+    });
+    expect(new Set(ids).size).toBe(2);
+  } finally {
+    transport.mockRestore();
+    debug.mockRestore();
+  }
 });

@@ -1,3 +1,4 @@
+import { clearMobileTelemetryEvents, flushMobileTelemetryEvents } from "../../../apps/fieldops/src/mobile-telemetry";
 // Mobile V2 sheet-submit -> RPC -> offline-outbox integration coverage.
 //
 // Closes the open audit follow-up: the existing mobile-v2-rpc-outbox suite
@@ -500,4 +501,20 @@ describe("isMissingRpcError — classifies a genuinely-absent resolver", () => {
     expect(isMissingRpcError(undefined)).toBe(false);
     expect(isMissingRpcError(new Error(""))).toBe(false);
   });
+});
+
+test("V2 measures pending depth after a limited drain and excludes empty ticks", async () => {
+  await clearMobileTelemetryEvents();
+  const outbox = createDrainBundle();
+  const supabase = okSupabase();
+  await drainMobileV2Outbox({ supabase, outbox });
+  await outbox.enqueue({ rpc: "first", args: {} });
+  await outbox.enqueue({ rpc: "second", args: {} });
+  await drainMobileV2Outbox({ supabase, outbox, limit: 1 });
+  const enqueue = jest.fn(async () => undefined);
+  expect(await flushMobileTelemetryEvents({ enqueue })).toBe(1);
+  expect(enqueue).toHaveBeenCalledWith([expect.objectContaining({
+    event_type: "mobile.outbox", outbox_depth: 1, outbox_state: "success",
+    sync_state: "success", sync_duration_ms: expect.any(Number), retry_count: 0,
+  })]);
 });

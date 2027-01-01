@@ -353,14 +353,33 @@ describe("mobile telemetry storage", () => {
     expect(persisted[0].metadata.reason).toBe("reconnect");
   });
 
-  test("flushFieldOpsMobileTelemetryEvents uses the authenticated ingestion RPC", async () => {
-    const { localStorage } = installWebLocalStorage();
+  test("retains unacknowledged events for their owner and drains a deduped replay once", async () => {
+    installWebLocalStorage();
     const telemetry = loadTelemetryModule();
-    await telemetry.bufferMobileTelemetryEvent({ event_type: "mobile.outbox", captured_at: "2026-03-04T00:00:00.000Z", metadata: {} });
-    const rpc = jest.fn(async (_name: string, _params: Record<string, unknown>) => ({ data: { accepted: 1 }, error: null }));
-    expect(await telemetry.flushFieldOpsMobileTelemetryEvents({ supabase: { rpc } })).toBe(1);
-    expect(rpc).toHaveBeenCalledWith("ingest_fieldops_mobile_telemetry_v1", { p_events: [expect.objectContaining({ event_type: "mobile.outbox", idempotency_key: expect.stringMatching(UUID_RE) })] });
-    expect(localStorage.getItem("fieldops_telemetry_events_v1")).toBeNull();
+    const owner = { userId: "driver", organizationId: "tenant", device_cohort: "web", app_version: "1.0" };
+    await telemetry.bindMobileTelemetryScope(owner);
+    await telemetry.bufferMobileTelemetryEvent({
+      event_type: "mobile.outbox", captured_at: "2026-03-04T00:00:00.000Z", metadata: { message: "private" },
+    });
+    const rpc = jest.fn()
+      .mockResolvedValueOnce({ error: { message: "offline" } })
+      .mockResolvedValueOnce({ data: { received: 1, accepted: 0, deduped: 0 }, error: null })
+      .mockResolvedValueOnce({ data: { received: 1, accepted: 0, deduped: 1 }, error: null });
+    const assertCurrent = jest.fn(async () => undefined);
+    const flush = () => telemetry.flushFieldOpsMobileTelemetryEvents({ supabase: { rpc }, assertCurrent });
+    await expect(flush()).rejects.toThrow("ingestion failed");
+    await telemetry.bindMobileTelemetryScope({ ...owner, organizationId: "other" });
+    expect(await flush()).toBe(0);
+    await telemetry.bindMobileTelemetryScope(owner);
+    await expect(flush()).rejects.toThrow("Incomplete");
+    expect(await flush()).toBe(1);
+    expect(await flush()).toBe(0);
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc.mock.calls[0]).toEqual(rpc.mock.calls[2]);
+    expect(rpc).toHaveBeenCalledWith("ingest_fieldops_mobile_telemetry_v1", { p_events: [expect.objectContaining({
+      event_type: "mobile.outbox", idempotency_key: expect.stringMatching(UUID_RE), device_cohort: "web", app_version: "1.0",
+    })] });
+    expect(JSON.stringify(rpc.mock.calls)).not.toContain("private");
   });
 });
 

@@ -659,20 +659,7 @@ export async function callRpc<TParams extends Record<string, unknown>>(
   if (input.supabase === null) {
     throw new Error(`mobile_v2_rpc:${input.name} requires a connected supabase client`);
   }
-  // Trace-context per call. The configured mobile Supabase client injects
-  // W3C headers in its global fetch wrapper. Keep the local RPC lifecycle
-  // events correlated with this invocation without mutating the SDK's RPC
-  // builder, which has no per-request setHeader API.
-  const trace = newMobileV2TraceContext();
-  const startedAt = typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
-  emitMobileV2TraceEvent("rpc.start", {
-    rpc: input.name,
-    schema: input.schema ?? "public",
-    correlationId: trace.correlationId,
-    traceparent: trace.traceparent,
-  });
+  // Emit lifecycle events at the fetch boundary so logs and HTTP use one trace.
   const schema = input.schema ?? "public";
   // supabase-js exposes the schema-scoped client via .schema(...) which
   // returns a typed builder; .rpc() is the universal entry point either way.
@@ -685,39 +672,20 @@ export async function callRpc<TParams extends Record<string, unknown>>(
     const text = message || "unknown";
     emitMobileV2TraceEvent("rpc.error", {
       rpc: input.name,
-      correlationId: trace.correlationId,
+      correlationId: newMobileV2TraceContext().correlationId,
       durationMs: 0,
       message: code === "42501" ? code : text,
     });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
   }
-  // Do not chain a non-existent `.setHeader()` method here. The mobile
-  // client's configured fetch wrapper adds `traceparent` and
-  // `x-correlation-id` to the real PostgREST request.
   const { data, error, status } = await client.rpc(input.name, params);
-  const durationMs =
-    (typeof performance !== "undefined" && typeof performance.now === "function"
-      ? performance.now()
-      : Date.now()) - startedAt;
   if (error !== null && error !== undefined) {
-    emitMobileV2TraceEvent("rpc.error", {
-      rpc: input.name,
-      correlationId: trace.correlationId,
-      durationMs: Math.round(durationMs),
-      message: error.code === "42501" ? error.code : error.message ?? "unknown",
-    });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} failed — ${error.message ?? "unknown"}`), {
       code: error.code,
       details: error.details,
       status,
     });
   }
-  emitMobileV2TraceEvent("rpc.end", {
-    rpc: input.name,
-    correlationId: trace.correlationId,
-    durationMs: Math.round(durationMs),
-    ok: true,
-  });
   return data;
 }
 
@@ -925,8 +893,6 @@ export async function callRpcOrEnqueue(
           event_type: "mobile.outbox",
           captured_at: new Date().toISOString(),
           metadata: { source: "rpc", status: "queued" },
-          network_state: "offline",
-          offline: true,
           outbox_state: "pending",
         }).catch(() => undefined);
         if (typeof error === "object" && error !== null) queuedOfflineErrors.add(error);
@@ -1063,7 +1029,10 @@ export async function drainMobileV2Outbox(params: {
   const executeTransport = createSupabaseExecutor(supabase);
   const deviceId = params.deviceId;
   const trackEntry = deviceId ? createFieldOpsOutboxEntryExecutor(supabase, async () => deviceId) : null;
+  const startedAt = Date.now();
+  let retries = 0;
   const executeEntry = async (entry: MobileV2OutboxEntryView, execute: RpcExecutor) => {
+    if ((entry.attempt_count ?? 0) > 0) retries += 1;
     const attempt = { ...entry, args: entry.args ?? {} };
     if (!trackEntry || !isReportableOutboxEntry(attempt)) {
       return execute(attempt.rpc, attempt.args, attempt.transport);
@@ -1073,6 +1042,14 @@ export async function drainMobileV2Outbox(params: {
     return trackEntry({ ...attempt, args }, (rpc, params) =>
       callRpc({ supabase, schema: "api", name: rpc, params }));
   };
+  function recordDrain(state: "success" | "failure") {
+    const sync_duration_ms = Math.max(0, Date.now() - startedAt);
+    void outbox.countPending().then(outbox_depth => bufferMobileTelemetryEvent({
+      event_type: "mobile.outbox", captured_at: new Date().toISOString(),
+      metadata: { source: "drain", status: state }, sync_state: state, sync_duration_ms,
+      outbox_state: state, outbox_depth, retry_count: retries,
+    })).catch(() => { /* An unavailable store cannot change the sync result. */ });
+  }
   emitMobileV2TraceEvent("rpc.outbox.drain.start", {
     limit: limit ?? policyOptions?.limit ?? null,
     force: force === true,
@@ -1095,7 +1072,7 @@ export async function drainMobileV2Outbox(params: {
         limit: effectiveLimit,
         force: force === true,
         shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection) && isRetryableRpcError(error),
-        ...(trackEntry ? { executeEntry } : {}),
+        executeEntry,
         ...(onSucceeded !== undefined ? { onSucceeded } : {}),
         ...(policyOptions !== undefined
           ? { backoff: policyOptions.backoff, maxAttempts: policyOptions.maxAttempts }
@@ -1108,28 +1085,13 @@ export async function drainMobileV2Outbox(params: {
       failed: result.failed,
       dead: result.dead,
     });
-    void bufferMobileTelemetryEvent({
-      event_type: "mobile.outbox",
-      captured_at: new Date().toISOString(),
-      metadata: { source: "drain", status: "complete" },
-      network_state: "online",
-      outbox_state: result.failed > 0 ? "failure" : "success",
-      outbox_depth: result.failed + result.dead,
-      retry_count: result.failed,
-    }).catch(() => undefined);
+    if (result.attempted > 0) recordDrain(result.succeeded === result.attempted ? "success" : "failure");
     return result;
   } catch (error) {
     emitMobileV2TraceEvent("rpc.outbox.drain.error", {
       message: readRpcErrorFields(error).message ?? String(error),
     });
-    void bufferMobileTelemetryEvent({
-      event_type: "mobile.outbox",
-      captured_at: new Date().toISOString(),
-      metadata: { source: "drain", status: "error" },
-      network_state: "online",
-      outbox_state: "failure",
-      retry_count: 1,
-    }).catch(() => undefined);
+    recordDrain("failure");
     throw error;
   }
 }

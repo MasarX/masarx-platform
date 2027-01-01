@@ -1,26 +1,5 @@
-// Mobile V2 trace-context helper — RN-compatible parallel of
-// `scripts/utils/trace-context.js` (which is Node CommonJS and not bundleable
-// into the FE). Produces a W3C-format `traceparent` plus a UUID
-// `correlation_id` per RPC call so mobile decisions can be linked back to
-// `decision_log` rows server-side and to other surfaces in the trace stream.
-//
-// Closes the engineering audit's MINOR follow-up:
-//   "callRpc still calls client.rpc(name, params) directly with no
-//    x-correlation-id / traceparent headers. AGENTS.md trace-context
-//    end-to-end propagation applies to scripts; mobile-FE propagation is a
-//    follow-up."
-//
-// supabase-js v2 does not expose a per-call HTTP header hook, so we publish
-// the correlation_id + traceparent via:
-//   1. The existing `p_idempotency_key` body parameter — server-side already
-//      maps it to `decision_log.correlation_id` (see
-//      202605120300_fieldops_mobile_v2_write_rpcs_pack_v1.sql:245).
-//   2. A structured console.debug event under tag MV2-RPC so the local
-//      log stream picks it up and aggregators can group by traceId.
-//
-// All helpers are pure; safe to import from any RN target (Web / iOS /
-// Android via Hermes).
-
+// FieldOps supplies this context to createMobileClient's fetch wrapper.
+// Emit the exact transport IDs, including for concurrent calls to the same RPC.
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
 
 /** RFC 4122 UUID v4 string. */
@@ -35,13 +14,6 @@ export interface MobileV2TraceContext {
   readonly parentId: string;
   readonly traceparent: MobileV2Traceparent;
 }
-
-/** Headers for one outbound mobile call. A new context should be created for
- * each call so retries can be correlated without reusing a span id. */
-export type MobileV2TraceHeaders = Readonly<{
-  traceparent: string;
-  "x-correlation-id": MobileV2Uuid;
-}>;
 
 const UUID_CANONICAL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -99,45 +71,6 @@ export function newMobileV2TraceContext(): MobileV2TraceContext {
   });
 }
 
-/** Build the W3C trace headers for a single FieldOps request. */
-export function createMobileV2TraceHeaders(
-  context: MobileV2TraceContext = newMobileV2TraceContext(),
-): MobileV2TraceHeaders {
-  return Object.freeze({
-    traceparent: context.traceparent,
-    "x-correlation-id": context.correlationId,
-  });
-}
-
-/** Merge per-call trace headers without discarding caller-provided headers. */
-export function injectMobileV2TraceHeaders(
-  headers: HeadersInit | undefined,
-  context: MobileV2TraceContext = newMobileV2TraceContext(),
-): Record<string, string> {
-  const merged: Record<string, string> = {};
-  if (headers !== undefined) {
-    if (typeof Headers !== "undefined" && headers instanceof Headers) {
-      headers.forEach((value, key) => { merged[key] = value; });
-    } else if (Array.isArray(headers)) {
-      for (const [key, value] of headers) merged[String(key)] = String(value);
-    } else {
-      for (const [key, value] of Object.entries(headers)) merged[key] = String(value);
-    }
-  }
-  const traceHeaders = createMobileV2TraceHeaders(context);
-  merged.traceparent = traceHeaders.traceparent;
-  merged["x-correlation-id"] = traceHeaders["x-correlation-id"];
-  return merged;
-}
-
-/** RequestInit helper for transports that expose per-call headers. */
-export function withMobileV2TraceHeaders(
-  init: RequestInit = {},
-  context: MobileV2TraceContext = newMobileV2TraceContext(),
-): RequestInit {
-  return { ...init, headers: injectMobileV2TraceHeaders(init.headers, context) };
-}
-
 /** Emit a structured trace event to the local log stream. Tag is
  *  `MV2-RPC` so aggregators can group/filter cleanly. Sensitive values
  *  (auth tokens, signed URLs) should never be passed — caller is
@@ -176,4 +109,12 @@ export function emitMobileV2TraceEvent(
   } catch {
     /* never propagate a logging failure into the caller */
   }
+}
+
+export function emitMobileV2RpcTrace(event: import("@masarx/auth/mobile").MobileRequestTraceEvent): void {
+  const rpc = /\/rest\/v1\/rpc\/([a-zA-Z0-9_]+)$/.exec(event.url)?.[1];
+  if (rpc) emitMobileV2TraceEvent(`rpc.${event.phase}`, {
+    rpc, correlationId: event.correlationId, traceparent: event.traceparent,
+    status: event.status, durationMs: event.durationMs,
+  });
 }

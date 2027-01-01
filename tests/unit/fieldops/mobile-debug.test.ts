@@ -22,7 +22,7 @@ describe("mobile debug helpers", () => {
       logMobileRequestTrace({ phase: "end", method: "POST", url: "https://rpc.invalid/rest/v1/rpc/action",
         correlationId: "corr", traceparent: "trace", status: 200, durationMs: 12, body: "private", error: "private" });
       expect(record).toHaveBeenCalledWith({
-        event_type: "mobile.http.end", captured_at: expect.any(String),
+        event_type: "mobile.http.end", traceparent: "trace", captured_at: expect.any(String),
         metadata: { method: "POST", url: "https://rpc.invalid/rest/v1/rpc/action",
           correlationId: "corr", traceparent: "trace", status: 200, durationMs: 12 },
       });

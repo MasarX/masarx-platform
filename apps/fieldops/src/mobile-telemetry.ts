@@ -1,3 +1,4 @@
+import { newMobileV2Uuid } from "./mobile-v2-trace-context";
 import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
 
 export type MobileTelemetryEvent = {
@@ -31,15 +32,20 @@ const inMemoryTelemetry = {
   events: [] as MobileTelemetryEvent[],
 };
 
-function newTelemetryIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") crypto.getRandomValues(bytes);
-  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+// Switch storage only between serialized operations. An in-flight flush must
+// never clear the next account's queue or upload unowned pre-login diagnostics.
+let storageKey = TELEMETRY_KEY;
+let queueOwner: { organization_id: string; user_id: string } | null = null;
+let scopeDimensions: Pick<MobileTelemetryEvent, "device_cohort" | "app_version"> = {};
+
+export function bindMobileTelemetryScope(scope: {
+  userId: string; organizationId: string; device_cohort: string; app_version?: string;
+} | null) {
+  return serializeTelemetry(async () => {
+    storageKey = scope ? `${TELEMETRY_KEY}.${scope.organizationId}.${scope.userId}` : TELEMETRY_KEY;
+    queueOwner = scope ? { organization_id: scope.organizationId, user_id: scope.userId } : null;
+    scopeDimensions = scope ? { device_cohort: scope.device_cohort, app_version: scope.app_version } : {};
+  });
 }
 
 let secureStorePromise: Promise<SecureStoreModule | null> | null = null;
@@ -108,10 +114,11 @@ function normalizeEvent(
     ...(options.preSanitizedKeys ? { skipRedactionKeys: options.preSanitizedKeys } : {}),
   });
   const output: MobileTelemetryEvent = {
+    ...scopeDimensions,
     event_type: eventType,
     captured_at: capturedAt,
     metadata: safeMetadata,
-    idempotency_key: truncateString(input.idempotency_key, 160) ?? newTelemetryIdempotencyKey(),
+    idempotency_key: truncateString(input.idempotency_key, 160) ?? newMobileV2Uuid(),
   };
   const dimensions = ["device_cohort", "app_version", "network_state", "sync_state", "outbox_state", "traceparent"] as const;
   for (const key of dimensions) {
@@ -143,7 +150,7 @@ async function readStoredEvents(): Promise<MobileTelemetryEvent[]> {
   try {
     const webStorage = getWebStorage();
     if (webStorage) {
-      const raw = webStorage.getItem(TELEMETRY_KEY);
+      const raw = webStorage.getItem(storageKey);
       if (!raw) return [];
       return normalizeEvents(JSON.parse(raw));
     }
@@ -154,7 +161,7 @@ async function readStoredEvents(): Promise<MobileTelemetryEvent[]> {
 
     const secureStore = await loadSecureStore();
     if (!secureStore) return [];
-    const raw = await secureStore.getItemAsync(TELEMETRY_KEY);
+    const raw = await secureStore.getItemAsync(storageKey);
     if (!raw) return [];
     return normalizeEvents(JSON.parse(raw));
   } catch {
@@ -167,7 +174,7 @@ async function writeStoredEvents(events: MobileTelemetryEvent[]) {
   const webStorage = getWebStorage();
   if (webStorage) {
     try {
-      webStorage.setItem(TELEMETRY_KEY, payload);
+      webStorage.setItem(storageKey, payload);
     } catch {
       // Ignore.
     }
@@ -182,7 +189,7 @@ async function writeStoredEvents(events: MobileTelemetryEvent[]) {
   const secureStore = await loadSecureStore();
   if (!secureStore) return;
   try {
-    await secureStore.setItemAsync(TELEMETRY_KEY, payload);
+    await secureStore.setItemAsync(storageKey, payload);
   } catch {
     // Ignore.
   }
@@ -192,7 +199,7 @@ async function clearStoredEvents() {
   const webStorage = getWebStorage();
   if (webStorage) {
     try {
-      webStorage.removeItem(TELEMETRY_KEY);
+      webStorage.removeItem(storageKey);
     } catch {
       // Ignore.
     }
@@ -207,7 +214,7 @@ async function clearStoredEvents() {
   const secureStore = await loadSecureStore();
   if (!secureStore) return;
   try {
-    await secureStore.deleteItemAsync(TELEMETRY_KEY);
+    await secureStore.deleteItemAsync(storageKey);
   } catch {
     // Ignore.
   }
@@ -231,9 +238,9 @@ export function bufferMobileTelemetryEvent(
   event: MobileTelemetryEvent,
   options: { preSanitizedKeys?: ReadonlyArray<string> } = {},
 ): Promise<void> {
-  const normalized = normalizeEvent(event, options);
-  if (!normalized) return Promise.resolve();
   return serializeTelemetry(async () => {
+    const normalized = normalizeEvent(event, options);
+    if (!normalized) return;
     const existing = await readStoredEvents();
     existing.push(normalized);
     await writeStoredEvents(existing);
@@ -262,13 +269,25 @@ export type FieldOpsTelemetryRpcClient = {
 /** Flushes the durable local queue through the authenticated, idempotent RPC. */
 export function flushFieldOpsMobileTelemetryEvents(params: {
   supabase: FieldOpsTelemetryRpcClient;
+  assertCurrent: () => Promise<void>;
 }): Promise<number> {
   return flushMobileTelemetryEvents({
     enqueue: async events => {
-      const { error } = await params.supabase.rpc("ingest_fieldops_mobile_telemetry_v1", {
-        p_events: events,
+      if (!queueOwner) throw new Error("Mobile telemetry requires a signed-in owner");
+      await params.assertCurrent();
+      const { data, error } = await params.supabase.rpc("ingest_fieldops_mobile_telemetry_v1", {
+        // Diagnostic messages, URLs and stacks stay on the device.
+        p_events: events.map(({ metadata, ...event }) => ({
+          ...event, ...queueOwner, metadata: { source: metadata.source, status: metadata.status },
+        })),
       });
-      if (error) throw new Error(error.message || "FieldOps mobile telemetry ingestion failed");
+      if (error) throw new Error("FieldOps mobile telemetry ingestion failed");
+      const { accepted, deduped, received } = asRecord(data);
+      if (received !== events.length || typeof accepted !== "number" || typeof deduped !== "number" ||
+          !Number.isSafeInteger(accepted) || !Number.isSafeInteger(deduped) ||
+          accepted < 0 || deduped < 0 || accepted + deduped !== received) {
+        throw new Error("Incomplete mobile telemetry acknowledgement");
+      }
     },
   });
 }

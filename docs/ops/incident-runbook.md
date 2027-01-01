@@ -11,7 +11,7 @@ Production is paused and no uptime monitor reads that file yet. Until one does, 
 | `edge-api-caller` burn, `outbound_wake_relay_blocked`, `outbound_wake_scheduler_stale`, egress proxy errors     | [Outbound relay and egress proxy](#outbound-relay-and-egress-proxy) |
 | `edge-label-renderer` burn, waiting or stopped labels, `state_persisted: false`                                 | [Label renderer](#label-renderer)                                   |
 | `console-v2`, `portal`, `console` or `landing` probe, slow LCP or INP, browser error spike                      | [Web surfaces](#web-surfaces)                                       |
-| `fieldops-mobile-sync` or `fieldops-mobile-outbox` SLO, retry burst or growing queue                           | [FieldOps mobile](#fieldops-mobile)                                |
+| `fieldops_mobile` sync or outbox SLO, retry burst or growing queue                           | [FieldOps mobile](#fieldops-mobile)                                |
 
 ## First steps
 
@@ -185,6 +185,8 @@ Check that the older version works with the current database schema and API. Aft
 **Landing archive.** Download and verify `landing.tar.gz` using [Landing archive retention and rollback](../../DELIVERY.md#landing-archive-retention-and-rollback). Stop if the checksum or attestation fails. Extract it into an empty directory and publish that directory with the `pages deploy` command in [Promote frozen Edge Functions](production-release.md#promote-frozen-edge-functions).
 
 ## FieldOps mobile
+
+Compare the `fieldops_mobile` targets in the service objectives file with authenticated tenant rollups. Exclude idle drains. For each cohort and version, divide total successes by total completed attempts, weight mean duration by sample count, and take the largest outbox depth. Treat no samples as unknown. These metrics are independent of uptime probes.
 
 **Triage**
 

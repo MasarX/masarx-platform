@@ -1,3 +1,4 @@
+import type { MobileTelemetryEvent } from "./mobile-telemetry";
 import type { KeyValueStore, OutboxEnqueueInput, OutboxEntry, OutboxStore } from "@masarx/mobile-core";
 import { stableStringify } from "@masarx/mobile-core";
 
@@ -40,19 +41,7 @@ export type FieldOpsDeltaSyncOptions<T> = {
   readonly sleep?: (milliseconds: number) => Promise<void>;
   readonly signal?: AbortSignal;
   /** Optional bounded telemetry sink. It receives no change payloads. */
-  readonly telemetry?: (event: {
-    readonly event_type: "mobile.sync";
-    readonly captured_at: string;
-    readonly metadata: Record<string, unknown>;
-    readonly network_state?: "online" | "offline" | "unknown";
-    readonly offline?: boolean;
-    readonly retry_count?: number;
-    readonly sync_state: "success" | "failure";
-    readonly sync_duration_ms: number;
-    readonly device_cohort?: string;
-    readonly app_version?: string;
-    readonly traceparent?: string;
-  }) => void;
+  readonly telemetry?: (event: MobileTelemetryEvent) => void;
   readonly telemetryDimensions?: {
     readonly networkState?: "online" | "offline" | "unknown";
     readonly deviceCohort?: string;
@@ -185,10 +174,18 @@ export async function syncFieldOpsDelta<T>(options: FieldOpsDeltaSyncOptions<T>)
   if (current) return current;
 
   const runStartedAt = Date.now();
-  const reportTelemetry = (event: Parameters<NonNullable<FieldOpsDeltaSyncOptions<T>["telemetry"]>>[0]) => {
-    try { options.telemetry?.(event); } catch { /* telemetry cannot change sync truth */ }
-  };
   let retryCount = 0;
+  const reportTelemetry = (state: "success" | "failure") => {
+    const { networkState, deviceCohort, appVersion, traceparent } = options.telemetryDimensions ?? {};
+    try {
+      options.telemetry?.({
+        event_type: "mobile.sync", captured_at: new Date().toISOString(), metadata: { status: state },
+        network_state: networkState ?? "unknown", offline: networkState === "offline",
+        sync_state: state, sync_duration_ms: Math.max(0, Date.now() - runStartedAt), retry_count: retryCount,
+        device_cohort: deviceCohort, app_version: appVersion, traceparent,
+      });
+    } catch { /* Diagnostics cannot change the sync outcome. */ }
+  };
   const run = (async (): Promise<FieldOpsDeltaSyncResult> => {
     const pageSize = boundedInteger(options.pageSize, DEFAULT_PAGE_SIZE, 1, 500);
     const maxPages = boundedInteger(options.maxPages, DEFAULT_MAX_PAGES, 1, 1_000);
@@ -259,39 +256,10 @@ export async function syncFieldOpsDelta<T>(options: FieldOpsDeltaSyncOptions<T>)
     }
 
     if (!complete) throw new Error("FieldOps sync exceeded its page limit; retained data was not changed.");
-    const result = { previousWatermark, watermark, pages, received, applied, skippedDuplicates };
-    reportTelemetry({
-      event_type: "mobile.sync",
-      captured_at: new Date().toISOString(),
-      metadata: { stream, pages, received, applied, skippedDuplicates },
-      network_state: options.telemetryDimensions?.networkState ?? "unknown",
-      offline: options.telemetryDimensions?.networkState === "offline",
-      sync_state: "success",
-      sync_duration_ms: Math.max(0, Date.now() - runStartedAt),
-      retry_count: retryCount,
-      ...(options.telemetryDimensions?.deviceCohort ? { device_cohort: options.telemetryDimensions.deviceCohort } : {}),
-      ...(options.telemetryDimensions?.appVersion ? { app_version: options.telemetryDimensions.appVersion } : {}),
-      ...(options.telemetryDimensions?.traceparent ? { traceparent: options.telemetryDimensions.traceparent } : {}),
-    });
-    return result;
+    reportTelemetry("success");
+    return { previousWatermark, watermark, pages, received, applied, skippedDuplicates };
   })().catch(error => {
-    try {
-      reportTelemetry({
-        event_type: "mobile.sync",
-        captured_at: new Date().toISOString(),
-        metadata: { stream, error: error instanceof Error ? error.name : "unknown" },
-        network_state: options.telemetryDimensions?.networkState ?? "unknown",
-        offline: options.telemetryDimensions?.networkState === "offline",
-        sync_state: "failure",
-        sync_duration_ms: Math.max(0, Date.now() - runStartedAt),
-        retry_count: retryCount,
-        ...(options.telemetryDimensions?.deviceCohort ? { device_cohort: options.telemetryDimensions.deviceCohort } : {}),
-        ...(options.telemetryDimensions?.appVersion ? { app_version: options.telemetryDimensions.appVersion } : {}),
-        ...(options.telemetryDimensions?.traceparent ? { traceparent: options.telemetryDimensions.traceparent } : {}),
-      });
-    } catch {
-      // Telemetry must never mask the sync failure.
-    }
+    reportTelemetry("failure");
     throw error;
   });
 

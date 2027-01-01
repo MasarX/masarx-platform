@@ -17,7 +17,7 @@ const coreServices = ['api-ingress', 'supabase-auth', 'supabase-db', ...webSurfa
 
 const requiredFields = ['id', 'surface', 'depends_on', 'health_probe', 'availability_slo_pct', 'latency_p95_ms',
   'latency_p99_ms', 'error_budget_window_days', 'burn_rate_alerts', 'uptime_check_interval_s', 'runbook_anchor'];
-const optionalFields = ['load_scenario', 'web_vitals_p75', 'sync_success_rate_pct', 'outbox_success_rate_pct', 'outbox_max_depth'];
+const optionalFields = ['load_scenario', 'web_vitals_p75'];
 const probeFields = {
   http: { required: ['kind', 'method', 'path', 'expected_status', 'timeout_ms'],
     optional: ['auth', 'origin', 'expected_json', 'follow_same_origin_redirects'] },
@@ -63,12 +63,6 @@ function serviceProblems(service) {
   ];
   const slo = service.availability_slo_pct;
   if (!(Number.isFinite(slo) && slo >= 99 && slo < 100)) problems.push('bad availability_slo_pct');
-  for (const field of ['sync_success_rate_pct', 'outbox_success_rate_pct']) {
-    if (Object.hasOwn(service, field) && (!(Number.isFinite(service[field]) && service[field] >= 99 && service[field] < 100))) {
-      problems.push(`bad ${field}`);
-    }
-  }
-  if (Object.hasOwn(service, 'outbox_max_depth') && !positiveInteger(service.outbox_max_depth)) problems.push('bad outbox_max_depth');
   if (!positiveInteger(service.latency_p95_ms) || !positiveInteger(service.latency_p99_ms) ||
       service.latency_p95_ms > service.latency_p99_ms) problems.push('bad latency');
   if (service.error_budget_window_days !== 30) problems.push('bad error_budget_window_days');
@@ -177,4 +171,17 @@ test('runbook links resolve and every service is listed in its alert table', () 
     const row = rows.find(line => line.includes(`\`${id}\``));
     expect(row).toContain(`(#${anchor.split('#')[1]})`);
   }
+});
+
+test('FieldOps targets match tenant rollup indicators and stay separate from uptime probes', () => {
+  const mobile = spec.fieldops_mobile;
+  expect(mobile.source).toBe('api.read_fieldops_mobile_telemetry_rollups_v1');
+  expect(mobile.window_days).toBe(30);
+  for (const rate of [mobile.sync_success_rate, mobile.outbox_success_rate]) {
+    expect(rate).toBeGreaterThanOrEqual(0.99);
+    expect(rate).toBeLessThan(1);
+  }
+  expect(positiveInteger(mobile.sync_avg_duration_ms) && positiveInteger(mobile.outbox_depth_max)).toBe(true);
+  expect(anchors.has(mobile.runbook_anchor.split('#')[1])).toBe(true);
+  expect(spec.services.some(service => service.surface === 'fieldops-mobile')).toBe(false);
 });
