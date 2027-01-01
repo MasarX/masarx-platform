@@ -14,7 +14,7 @@ import {
   mergeServerDispatch,
   validateInvocationPayload,
 } from "./invocation.mjs";
-import { logStructured, readEnv, normaliseHeaders, toResponseBody } from "./_shared/mod.mjs";
+import { logStructured, readEnv, normaliseHeaders, resolveCorrelationId, resolveTraceContext, toResponseBody } from "./_shared/mod.mjs";
 import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
 
 type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -63,6 +63,13 @@ type EgressPolicy = {
   transportMode: "direct_trusted_host" | "guarded_proxy";
   maxRedirects: number;
   maxResponseBytes: number;
+};
+
+type EdgeLogContext = {
+  request_id?: string;
+  correlation_id?: string;
+  trace_id?: string | null;
+  span_id?: string | null;
 };
 
 type DenoNetworkRuntime = {
@@ -322,7 +329,7 @@ const runFetch = async (
   payload: CallRequest,
   egressEnvelope: EgressPolicyEnvelope | null,
   isRenderer: boolean,
-  transmission: { possible: boolean },
+  transmission: { possible: boolean; logContext?: EdgeLogContext },
 ): Promise<CallResponse> => {
   if (!payload.url) throw new Error("Missing url");
   const method = (payload.method ?? "POST").toUpperCase() as HttpMethod;
@@ -363,6 +370,7 @@ const runFetch = async (
       ? guardedProxyFetch
       : undefined,
     transmission,
+    logContext: transmission.logContext,
   }) as CallResponse;
 };
 
@@ -432,13 +440,14 @@ const executeClaimedJob = async (
   dispatch: CallRequest,
   leaseToken: string,
   override?: CallRequest,
+  logContext: EdgeLogContext = {},
 ): Promise<{ job_id: string; result: CallResponse; success: boolean }> => {
   const client = ensureSupabase();
   const mergedDispatch = mergeServerDispatch(dispatch, override) as CallRequest;
 
   let callResult: CallResponse;
   let dispatchError: string | undefined;
-  const transmission = { possible: false };
+  const transmission = { possible: false, logContext };
   let leaseRenewedAt: number | null = null;
   const isRenderer = typeof dispatch.renderer_credential_ref === "string";
   const isSensitiveMessage = dispatch.sensitive_recipient_message === true;
@@ -520,6 +529,7 @@ const executeClaimedJob = async (
     }
     logStructured("warn", "api_caller.renderer_transport_deferred", {
       service: "api-caller",
+      ...logContext,
       code: "renderer_transport_deferred",
       job_id: jobId,
     });
@@ -534,6 +544,7 @@ const executeClaimedJob = async (
     callResult = { ...callResult, error: "renderer_gateway_rejected" };
     logStructured("error", "api_caller.renderer_gateway_rejected", {
       service: "api-caller",
+      ...logContext,
       code: "renderer_gateway_rejected",
       job_id: jobId,
       status: callResult.status,
@@ -579,7 +590,7 @@ const executeClaimedJob = async (
   return { job_id: jobId, result: callResult, success: isSuccess };
 };
 
-const executeJob = async (jobId: string, override?: CallRequest) => {
+const executeJob = async (jobId: string, override?: CallRequest, logContext: EdgeLogContext = {}) => {
   const client = ensureSupabase();
 
   const { data, error: claimError } = await client.rpc("claim_edge_job_by_id_v1", {
@@ -615,13 +626,14 @@ const executeJob = async (jobId: string, override?: CallRequest) => {
     throw new Error(`claim_edge_job_by_id_v1 returned an invalid ownership envelope for job ${jobId}`);
   }
 
-  return await executeClaimedJobById(jobId, claim.lease_token, override);
+  return await executeClaimedJobById(jobId, claim.lease_token, override, logContext);
 };
 
 const executeClaimedJobById = async (
   jobId: string,
   leaseToken: string,
   override?: CallRequest,
+  logContext: EdgeLogContext = {},
 ) => {
   const client = ensureSupabase();
   const { data: spec, error: specError } = await client.rpc("get_claimed_edge_job_call_spec_v1", {
@@ -645,10 +657,10 @@ const executeClaimedJobById = async (
       },
     };
   }
-  return await executeClaimedJob(jobId, spec as CallRequest, leaseToken, override);
+  return await executeClaimedJob(jobId, spec as CallRequest, leaseToken, override, logContext);
 };
 
-const processBatch = async (batch: number, concurrency: number) => {
+const processBatch = async (batch: number, concurrency: number, logContext: EdgeLogContext = {}) => {
   const client = ensureSupabase();
   if (concurrency !== 1) {
     throw new InvocationValidationError("Batch execution concurrency must remain one", 500);
@@ -672,7 +684,7 @@ const processBatch = async (batch: number, concurrency: number) => {
     }
     try {
       results.push(compactBatchJobResult(
-        await executeClaimedJobById(job.job_id, job.lease_token),
+        await executeClaimedJobById(job.job_id, job.lease_token, undefined, logContext),
       ));
     } catch (err) {
       results.push(compactBatchJobResult({
@@ -692,6 +704,14 @@ const processBatch = async (batch: number, concurrency: number) => {
 };
 
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
+  const requestLogContext: EdgeLogContext = {
+    request_id: correlationId,
+    correlation_id: correlationId,
+    trace_id: trace.trace_id,
+    span_id: trace.span_id,
+  };
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: { code: "method_not_allowed" } }), {
       status: 405,
@@ -725,7 +745,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         1,
         MAX_BATCH_CONCURRENCY,
       );
-      const batchResult = await processBatch(Math.min(payload.batch, MAX_BATCH_SIZE), concurrency);
+      const batchResult = await processBatch(Math.min(payload.batch, MAX_BATCH_SIZE), concurrency, requestLogContext);
       return new Response(JSON.stringify(batchResult), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -733,7 +753,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     }
 
     if (invocation.operation === "job" && payload.job_id) {
-      const dispatchResult = await executeJob(payload.job_id, payload);
+      const dispatchResult = await executeJob(payload.job_id, payload, requestLogContext);
       return new Response(JSON.stringify(dispatchResult), {
         status: dispatchResult.success ? 200 : 502,
         headers: { "content-type": "application/json" },

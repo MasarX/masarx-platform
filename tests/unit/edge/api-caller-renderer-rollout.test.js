@@ -99,11 +99,17 @@ test.each([
     payload, status: 403, body: legacyBody, headers: rendererHeader,
   });
   const job = { p_job_id: randomUUID(), p_lease_token: randomUUID() };
-  await expect(execute(job.p_job_id, job.p_lease_token)).resolves.toMatchObject({
+  const logContext = {
+    request_id: randomUUID(),
+    correlation_id: randomUUID(),
+    trace_id: randomUUID().replaceAll('-', ''),
+    span_id: '0123456789abcdef',
+  };
+  await expect(execute(job.p_job_id, job.p_lease_token, undefined, logContext)).resolves.toMatchObject({
     success: false, result: { status: 503, completed: false, error: 'renderer_transport_deferred' },
   });
   expect(logStructured.mock.calls).toEqual([['warn', 'api_caller.renderer_transport_deferred', {
-    service: 'api-caller', code: 'renderer_transport_deferred', job_id: job.p_job_id,
+    service: 'api-caller', ...logContext, code: 'renderer_transport_deferred', job_id: job.p_job_id,
   }]]);
   expect(send).toHaveBeenCalledTimes(1);
   expect(send.mock.calls[0][1]).toMatchObject({
@@ -126,15 +132,26 @@ test.each([
   ['a different renderer 403', 403, { error: 'Unauthorized renderer operation' }, rendererHeader],
   ['a signed renderer role rejection', 403, legacyBody, { ...rendererHeader, [transportHeader]: '1' }],
 ])('settles %s as a terminal renderer failure', async (_case, status, body, headers) => {
-  const { execute, requests, send } = loadWorker({ payload: {}, status, body, headers });
-  await expect(execute(randomUUID(), randomUUID())).resolves.toMatchObject({
+  const { execute, requests, send, logStructured } = loadWorker({ payload: {}, status, body, headers });
+  const jobId = randomUUID();
+  const leaseToken = randomUUID();
+  const logContext = {
+    request_id: randomUUID(),
+    correlation_id: randomUUID(),
+    trace_id: randomUUID().replaceAll('-', ''),
+    span_id: 'fedcba9876543210',
+  };
+  await expect(execute(jobId, leaseToken, undefined, logContext)).resolves.toMatchObject({
     success: false, result: { status, error: 'renderer_gateway_rejected' },
   });
   expect(send).toHaveBeenCalledTimes(1);
   expect(requests.at(-1)).toMatchObject({
-    name: 'mark_claimed_edge_job_failure_v1', args: { p_status_code: status, p_error: 'renderer_gateway_rejected' },
+    name: 'mark_claimed_edge_job_failure_v1', args: { p_job_id: jobId, p_lease_token: leaseToken, p_status_code: status, p_error: 'renderer_gateway_rejected' },
   });
   expect(requests.every(({ headers }) => headers[transportHeader] === '1')).toBe(true);
+  expect(logStructured.mock.calls).toEqual([['error', 'api_caller.renderer_gateway_rejected', {
+    service: 'api-caller', ...logContext, code: 'renderer_gateway_rejected', job_id: jobId, status,
+  }]]);
 });
 
 describe('protected recipient messages', () => {

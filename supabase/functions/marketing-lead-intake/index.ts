@@ -276,6 +276,13 @@ type IntakePayload = {
 Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
+  const requestLogContext = {
+    service: "marketing-lead-intake",
+    request_id: correlationId,
+    correlation_id: correlationId,
+    trace_id: trace.trace_id,
+    span_id: trace.span_id,
+  };
   const cors = buildCorsHeaders(req);
   const responseHeaders: Record<string, string> = {
     ...(cors.headers as Record<string, string>),
@@ -285,10 +292,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   };
   const logIntakeFailure = (stage: string) =>
     logStructured("error", "marketing_lead_intake_failed", {
-      service: "marketing-lead-intake",
-      correlation_id: correlationId,
-      trace_id: trace.trace_id,
-      span_id: trace.span_id,
+      ...requestLogContext,
       stage,
     });
   const requestUrl = new URL(req.url);
@@ -305,7 +309,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return json(500, { ok: false, error: { code: "server_misconfigured" } }, responseHeaders);
   }
   if (!MARKETING_DB_JWT) {
-    console.warn("[marketing-lead-intake] using local database credential fallback");
+    logStructured("warn", "marketing_lead_intake.local_db_credential_fallback", requestLogContext);
   }
 
   if (isClientsFeedRequest) {

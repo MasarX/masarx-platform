@@ -1,4 +1,5 @@
 import { MAX_BATCH_SIZE } from "../api-caller/invocation.mjs";
+import { logStructured, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 
 // Leave five seconds for delivery jitter between minute sweeps.
 const ADMISSION_GAP_MS = 55_000;
@@ -11,9 +12,13 @@ export function createOutboundWakeHandler({ supabaseUrl, anonKey, dbJwt, waitUnt
   let nextAdmissionAt = 0;
   let nextInlineAdmissionAt = 0;
   let inlineWakeScheduled = false;
-  if (!configured) console.warn("[outbound-wake] missing server configuration");
+  if (!configured) {
+    logStructured("error", "outbound_wake.missing_configuration", {
+      service: "outbound-wake",
+    });
+  }
 
-  async function wake(inline = false) {
+  async function wake(inline = false, requestLogContext = {}) {
     let stage = "admission";
     try {
       const headers = {
@@ -64,31 +69,48 @@ export function createOutboundWakeHandler({ supabaseUrl, anonKey, dbJwt, waitUnt
         }
       }
     } catch {
-      console.warn(`[outbound-wake] ${stage} failed`);
+      logStructured("warn", "outbound_wake.failed", {
+        service: "outbound-wake",
+        ...requestLogContext,
+        stage,
+      });
     }
   }
 
-  async function wakeInline() {
+  async function wakeInline(requestLogContext) {
     const delay = nextInlineAdmissionAt - performance.now();
     if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
     nextInlineAdmissionAt = performance.now() + INLINE_ADMISSION_GAP_MS;
     inlineWakeScheduled = false;
-    await wake(true);
+    await wake(true, requestLogContext);
   }
 
   return (request) => {
+    let requestLogContext = {};
+    try {
+      const correlationId = resolveCorrelationId(request);
+      const trace = resolveTraceContext(request, correlationId);
+      requestLogContext = {
+        request_id: correlationId,
+        correlation_id: correlationId,
+        trace_id: trace.trace_id,
+        span_id: trace.span_id,
+      };
+    } catch {
+      // Acknowledgement must remain independent of malformed request metadata.
+    }
     if (configured && request.method === "POST") {
       if (request.url && new URL(request.url).searchParams.get("inline") === "1") {
         if (!inlineWakeScheduled) {
           inlineWakeScheduled = true;
-          waitUntil(wakeInline());
+          waitUntil(wakeInline(requestLogContext));
         }
       } else {
         const now = performance.now();
         if (now >= nextAdmissionAt) {
           // The database still decides admission across instances.
           nextAdmissionAt = now + ADMISSION_GAP_MS;
-          waitUntil(wake());
+          waitUntil(wake(false, requestLogContext));
         }
       }
     }

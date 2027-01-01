@@ -9,6 +9,10 @@ const functionsRoot = path.resolve(__dirname, '../../../supabase/functions');
 const HOSTED = 'https://landing.example.test';
 const EXISTING_ID = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const ATTEMPT_ID = '0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11';
+const privateReceipt = {
+  receipt_digest: crypto.createHash('sha256').update(ATTEMPT_ID).digest('hex'),
+  status_token: crypto.randomUUID(),
+};
 const TASK_ID = '11111111-1111-4111-8111-111111111111';
 const RUN_ID = '22222222-2222-4222-8222-222222222222';
 const MARKETING_JWT = ['e30', Buffer.from(JSON.stringify({ role: 'edge_marketing_role' })).toString('base64url'), 'fixture'].join('.');
@@ -50,7 +54,7 @@ function loadHandler(name, {
         };
       }
       if (rpcName === 'tenant_signup_request_create_v1') {
-        return { data: { ok: true, id: EXISTING_ID, ...createResult }, error: null };
+        return { data: { ok: true, id: EXISTING_ID, ...privateReceipt, ...createResult }, error: null };
       }
       if (rpcName === 'tenant_signup_review_apply_v1') {
         return reviewApplyResult;
@@ -160,6 +164,22 @@ function makeRequest(name, body = {}) {
       ...body,
     }),
   });
+}
+
+function expectApprovalLogContext(logs, record, response) {
+  const requestId = response.headers.get('x-request-id');
+  expect(requestId).toMatch(UUID);
+  expect(record).toMatchObject({
+    service: 'tenant-signup-intake',
+    request_id: requestId,
+    correlation_id: response.headers.get('x-correlation-id'),
+    trace_id: response.headers.get('traceparent').split('-')[1],
+    span_id: expect.stringMatching(/^[a-f0-9]{16}$/),
+  });
+  const serialized = JSON.stringify(logs);
+  for (const value of [ATTEMPT_ID, EXISTING_ID, ...Object.values(privateReceipt)]) {
+    expect(serialized).not.toContain(value);
+  }
 }
 
 function expectLeadReceipt(response, body, id) {
@@ -307,10 +327,10 @@ describe('public intake deduplication boundaries', () => {
         .filter((entry) => entry.level === 'error')
         .map((entry) => JSON.parse(entry.text));
       const failureLog = errorRecords.find((record) => record.event === 'tenant_signup_auto_approve_failed');
+      expectApprovalLogContext(app.logs, failureLog, res);
       expect(failureLog).toMatchObject({
         level: 'error',
         event: 'tenant_signup_auto_approve_failed',
-        request_id: expect.any(String),
         code: expectedCode,
       });
       expect(JSON.stringify(failureLog)).not.toContain('person@example.test');
@@ -356,10 +376,10 @@ describe('public intake deduplication boundaries', () => {
         .filter((entry) => entry.level === 'error')
         .map((entry) => JSON.parse(entry.text));
       const inviteFailureLog = errorRecords.find((record) => record.event === 'tenant_signup_auto_approve_invite_failed');
+      expectApprovalLogContext(app.logs, inviteFailureLog, res);
       expect(inviteFailureLog).toMatchObject({
         level: 'error',
         event: 'tenant_signup_auto_approve_invite_failed',
-        request_id: expect.any(String),
         code: 'invite_email_failed',
       });
       const serialized = JSON.stringify(inviteFailureLog);

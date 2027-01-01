@@ -65,6 +65,7 @@ function loadWorker({
     ...modules,
     [supabaseImport]: { createClient: () => ({ rpc }) },
     './_shared/mod.mjs': {
+      ...modules['./_shared/mod.mjs'],
       readEnv: key => config[key]?.trim() ?? '',
       withEdgeResponseContext: withContext ? modules['./_shared/mod.mjs'].withEdgeResponseContext : handler => handler,
     },
@@ -138,13 +139,25 @@ test.each([
 
 test('checks both DNS families and logs one fixed code before direct dispatch in DEV', async () => {
   const noRecord = Object.assign(new Error('no AAAA record'), { name: 'NotFound' });
-  const worker = loadWorker({ env: dev, answers: { A: [publicIpv4], AAAA: noRecord } });
-  expect((await worker.invoke()).status).toBe(200);
+  const worker = loadWorker({ env: dev, answers: { A: [publicIpv4], AAAA: noRecord }, withContext: true });
+  const requestId = randomUUID();
+  const traceId = randomUUID().replaceAll('-', '');
+  const headers = { 'x-correlation-id': requestId, traceparent: `00-${traceId}-0123456789abcdef-01` };
+  expect((await worker.invoke({ headers })).status).toBe(200);
   expect(worker.resolveDns.mock.calls.map(([host, type]) => [host, type]))
     .toEqual([[providerHost, 'A'], [providerHost, 'AAAA']]);
   expect(worker.fetch).toHaveBeenCalledWith(target, expect.objectContaining({ redirect: 'manual' }));
   expect(worker.createHttpClient).not.toHaveBeenCalled();
-  expect(worker.warn.mock.calls).toEqual([[bypassLog]]);
+  expect(worker.warn.mock.calls).toHaveLength(1);
+  expect(JSON.parse(worker.warn.mock.calls[0][0])).toMatchObject({
+    event: 'api_caller.egress_proxy_bypassed_dev',
+    code: bypassLog,
+    service: 'api-caller',
+    request_id: requestId,
+    correlation_id: requestId,
+    trace_id: traceId,
+    span_id: expect.stringMatching(/^[a-f0-9]{16}$/),
+  });
   expect(worker.warn.mock.invocationCallOrder[0]).toBeLessThan(worker.fetch.mock.invocationCallOrder[0]);
 });
 
@@ -208,7 +221,12 @@ test('never follows redirects during the DEV bypass even when the job policy all
   });
   expect((await worker.invoke()).data.result.status).toBe(302);
   expect(worker.fetch).toHaveBeenCalledTimes(1);
-  expect(worker.warn.mock.calls).toEqual([[bypassLog]]);
+  expect(worker.warn.mock.calls).toHaveLength(1);
+  expect(JSON.parse(worker.warn.mock.calls[0][0])).toMatchObject({
+    event: 'api_caller.egress_proxy_bypassed_dev',
+    code: bypassLog,
+    service: 'api-caller',
+  });
 });
 
 test('ignores environment claims in request headers and server-resolved job fields', async () => {

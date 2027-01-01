@@ -198,7 +198,7 @@ describe('api-caller bounded batch lease ownership contract', () => {
     const direct = edgeSource.slice(directStart, directEnd);
 
     expect(direct).toContain('client.rpc("claim_edge_job_by_id_v1"');
-    expect(direct).toContain('executeClaimedJobById(jobId, claim.lease_token, override)');
+    expect(direct).toContain('executeClaimedJobById(jobId, claim.lease_token, override, logContext)');
     expect(direct).not.toContain('mark_outbound_call_in_progress');
     expect(direct).not.toContain('get_job_call_spec');
     expect(edgeSource).not.toContain('client.rpc("mark_outbound_call_success"');
@@ -242,7 +242,7 @@ describe('api-caller bounded batch lease ownership contract', () => {
     const batch = edgeSource.slice(batchStart, batchEnd);
     const claimOffset = batch.indexOf('client.rpc("claim_pending_edge_job_ids_v1"');
     const executeOffset = batch.indexOf(
-      'await executeClaimedJobById(job.job_id, job.lease_token)',
+      'await executeClaimedJobById(job.job_id, job.lease_token, undefined, logContext)',
     );
 
     expect(batch).toContain('if (concurrency !== 1)');
