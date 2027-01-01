@@ -6,6 +6,7 @@ import {
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import pg from 'pg';
+import { sweepFixtureKeys } from '../../../../scripts/deploy/dev-journey-accounts.cjs';
 import screen from '../../../../scripts/deploy/check-pending-migrations.cjs';
 import cron from '../../../../scripts/ci-hosted/cron-pause.cjs';
 import diagnostics from '../../../../scripts/ci-hosted/diagnostics.cjs';
@@ -465,6 +466,15 @@ async function provisionBuckets(db, policy) {
   }
 }
 
+export async function provisionProof(db, slotId, plan, dir = '.') {
+  const { organizationId, clientId } = sweepFixtureKeys(slotId);
+  requireThat(organizationId && clientId, 'Synthetic proof binding missing');
+  if (plan === 'bootstrap') await db.query(readFileSync(join(dir, 'proof-bootstrap.sql'), 'utf8'));
+  await db.query(readFileSync(join(dir, 'proof.sql'), 'utf8'));
+  await getOne(db, `UPDATE ${cfg}.identity SET proof_organization_id = $2, proof_client_id = $3
+    WHERE slot_id = $1 RETURNING slot_id`, [slotId, organizationId, clientId]);
+}
+
 async function migrate(db, slotId, options, env, signal) {
   const commit = env.MASARX_RELEASE_SHA;
   const edge = env.EDGE_FUNCTIONS_SHA256;
@@ -522,7 +532,7 @@ async function migrate(db, slotId, options, env, signal) {
       'Post-apply migration order or completeness refused');
     await transaction(db, async () => {
       await provisionBuckets(db, policy);
-      if (plan === 'bootstrap') await db.query(readFileSync('proof.sql', 'utf8'));
+      await provisionProof(db, slotId, plan);
       if (expected.length > ledger.length) {
         await db.query(`INSERT INTO ${cfg}.migration_ledger (ordinal, version, file, digest)
           SELECT ordinal, data->>'version', data->>'file', data->>'digest'

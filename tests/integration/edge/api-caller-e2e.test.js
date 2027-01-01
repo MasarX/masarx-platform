@@ -138,7 +138,7 @@ async function selectProofTarget(db) {
   if (!organizationId || !clientId) throw new Error('[api-caller-e2e] Missing synthetic fixture scope');
   const { rows } = await db.query(`
     SELECT id, organization_id, clock_timestamp()::text AS started_at
-      FROM public.clients WHERE status = 'active' AND organization_id = $1::uuid AND id = $2::uuid`,
+      FROM masarx_dev_slot.proof_target() WHERE organization_id = $1::uuid AND id = $2::uuid`,
   [organizationId, clientId]);
   if (rows.length !== 1 || rows[0].organization_id !== organizationId || rows[0].id !== clientId) {
     throw new Error('[api-caller-e2e] Invalid active synthetic fixture scope');
@@ -247,12 +247,16 @@ describe('API Caller deployed proof scope', () => {
     organization_id: '00000000-0000-4000-8000-000000000003',
   };
 
-  function scopeDb({ roles = [identity], slots = [slot], clients = [unrelated, fixture] } = {}) {
+  function scopeDb({
+    roles = [identity], slots = [slot], clients = [unrelated, fixture],
+    billing = 'active', accessOpen = true,
+  } = {}) {
     return { query: jest.fn(async (sql, params) => {
       if (sql.includes('session_user')) return { rows: roles };
       if (sql.includes('masarx_dev_slot.identity')) return { rows: slots };
       if (sql.includes('ORDER BY created_at, id LIMIT 1')) return { rows: clients.slice(0, 1) };
-      if (sql.includes('FROM public.clients')) {
+      if (sql.includes('FROM masarx_dev_slot.proof_target()')) {
+        if (billing !== 'active' || !accessOpen) return { rows: [] };
         return { rows: clients.filter(c => c.organization_id === params[0] && c.id === params[1]) };
       }
       throw new Error('Unexpected proof query');
@@ -266,9 +270,15 @@ describe('API Caller deployed proof scope', () => {
     expect(db.query).toHaveBeenNthCalledWith(1, expect.stringContaining("current_user = 'masarx_dev_proof'"));
     expect(db.query).toHaveBeenNthCalledWith(2, 'SELECT slot_id FROM masarx_dev_slot.identity');
     expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining("status = 'active' AND organization_id = $1::uuid AND id = $2::uuid"),
+      expect.stringContaining('FROM masarx_dev_slot.proof_target() WHERE organization_id = $1::uuid AND id = $2::uuid'),
       [fixture.organization_id, fixture.id],
     );
+  });
+
+  test.each([
+    { billing: 'suspended' }, { billing: 'trial' }, { billing: null }, { accessOpen: false },
+  ])('rejects the exact active client when its tenant is unavailable %#', async options => {
+    await expect(selectProofTarget(scopeDb(options))).rejects.toThrow('fixture scope');
   });
 
   test('refuses an incomplete seed binding before reading clients', async () => {
