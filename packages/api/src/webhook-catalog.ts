@@ -23,6 +23,9 @@ export function decideWebhookCircuit(
   input: WebhookCircuitInput,
   succeeded: boolean,
 ): WebhookCircuitDecision {
+  if (input.state === 'disabled') {
+    return { state: 'disabled', failureCount: input.failureCount, shouldSend: false, transitioned: false };
+  }
   const nowMs = input.nowMs ?? Date.now();
   const probeWindowMs = (input.recoveryProbeAfterSeconds ?? 300) * 1000;
   const probeSuccess = succeeded
@@ -47,7 +50,7 @@ export function decideWebhookCircuit(
 }
 
 export function canSendWebhook(state: WebhookCircuitState, enabled: boolean): boolean {
-  return enabled && state !== 'disabled';
+  return enabled && state === 'closed';
 }
 
 export function webhookCircuitLabelKey(state: WebhookCircuitState): string {

@@ -209,6 +209,19 @@ async function applyClientWebhookPolicy(client, clientId, policyValue) {
   );
 }
 
+async function subscribeToStatus(client, ids, urls) {
+  await client.query(
+    `WITH dest AS (
+       INSERT INTO webhook_destinations(organization_id, client_id, name, endpoint_url)
+       SELECT $1, $2, url, url FROM unnest($3::text[]) urls(url)
+       RETURNING *
+     )
+     INSERT INTO webhook_subscriptions(organization_id, client_id, destination_id, event_key, schema_version)
+     SELECT organization_id, client_id, id, 'shipment.status_changed', 1 FROM dest`,
+    [ids.orgId, ids.clientId, urls]
+  );
+}
+
 async function intakeAndRun(client, token, payload) {
   const { rows } = await client.query(
     'SELECT workflow_intake_webhook($1::text, $2::jsonb, $3::text, $4::jsonb) AS response',
@@ -246,6 +259,70 @@ describe('logestechs status webhook mirror', () => {
 
   afterEach(async () => {
     await client.query('ROLLBACK');
+  });
+
+  test.each(['distinct', 'overlap', 'disabled'])('internal change respects %s legacy routing', async (mode) => {
+    const ids = buildIds();
+    await seedBase(client, ids);
+    await seedShipment(client, ids);
+    const policy = buildClientWebhookPolicy({ authConfigId: crypto.randomUUID(), filterMode: 'all' });
+    policy.internal_changes = true;
+    policy.payload = { mode: 'shipment_fields' };
+    await applyClientWebhookPolicy(client, ids.clientId, policy);
+    const url = mode === 'distinct' ? 'https://hooks.example.test/a' : policy.url;
+    await subscribeToStatus(client, ids, [url]);
+    if (mode === 'disabled') {
+      await client.query("UPDATE webhook_destinations SET circuit_state = 'disabled' WHERE client_id = $1", [ids.clientId]);
+    }
+    await client.query("UPDATE shipments SET status = 'in_transit' WHERE id = $1", [ids.shipmentId]);
+    await client.query('SET CONSTRAINTS trg_shipments_client_update_v1 IMMEDIATE');
+    const { rows } = await client.query(
+      `SELECT url, context->>'source' AS source FROM outbound_calls
+       WHERE shipment_id = $1 AND call_type = 'client_webhook' ORDER BY source`,
+      [ids.shipmentId]
+    );
+    const expected = mode === 'disabled' ? [] : [{ url, source: 'webhook_catalog' }];
+    if (mode === 'distinct') expected.unshift({ url: policy.url, source: 'client_updates' });
+    expect(rows).toEqual(expected);
+  });
+
+  test.each([true, false])('routes a partner event to two catalog destinations with legacy overlap=%s', async (overlap) => {
+    const ids = buildIds();
+    await seedBase(client, ids);
+    await seedWebhookSource(client, ids, await fetchMappingConfigId(client));
+    await seedShipment(client, ids);
+    await applyIngestPolicy(client, ids, await fetchWorkflowTemplateId(client));
+    const policy = buildClientWebhookPolicy({ authConfigId: crypto.randomUUID(), filterMode: 'all' });
+    await applyClientWebhookPolicy(client, ids.clientId, policy);
+    const urls = [overlap ? policy.url : 'https://hooks.example.test/a', 'https://hooks.example.test/b'];
+    await subscribeToStatus(client, ids, urls);
+    const payload = { barcode: ids.trackingNumber, newStatus: 'DELIVERED', time: 1780000000000, packageId: 101 };
+    const response = await intakeAndRun(client, ids.webhookToken, payload);
+    expect(response.followup_workflow_run_id).toBeTruthy();
+    await intakeAndRun(client, ids.webhookToken, payload);
+    await client.query('SET CONSTRAINTS trg_shipments_client_update_v1 IMMEDIATE');
+    const { rows } = await client.query(
+      `SELECT url, headers, body, context, target_id, workflow_run_step_id
+       FROM outbound_calls WHERE shipment_id = $1 AND call_type = 'client_webhook'`,
+      [ids.shipmentId]
+    );
+    expect(rows.map(row => row.url).sort()).toEqual((overlap ? urls : [...urls, policy.url]).sort());
+    const events = rows.filter(row => row.context.source === 'webhook_catalog');
+    expect(events).toHaveLength(2);
+    expect(new Set(events.map(row => row.workflow_run_step_id)).size).toBe(2);
+    expect(new Set(events.map(row => row.headers['idempotency-key'])).size).toBe(2);
+    for (const event of events) {
+      expect(event.target_id).toBe(ids.clientId);
+      expect(event.context.auth).toBeUndefined();
+      expect(event.body).toEqual({
+        event_key: 'shipment.status_changed',
+        event_id: events[0].body.event_id,
+        occurred_at: expect.any(String),
+        shipment: { id: ids.shipmentId, status: 'delivered' }
+      });
+      expect(event.headers['idempotency-key']).toBe(`${event.context.webhook_destination_id}:${event.body.event_id}`);
+    }
+    if (!overlap) expect(rows.find(row => row.url === policy.url).body.newStatus).toBe('DELIVERED');
   });
 
   test('updates shipment and enqueues outbound when allowlist matches', async () => {

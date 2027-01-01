@@ -33,6 +33,23 @@ describe('webhook catalog circuit contract', () => {
     });
   });
 
+  test('disabled destinations ignore late failures until a probe is claimed', () => {
+    expect(decideWebhookCircuit({ state: 'disabled', failureCount: 4, failureThreshold: 3 }, false)).toEqual({
+      state: 'disabled', failureCount: 4, shouldSend: false, transitioned: false,
+    });
+  });
+
+  test('only a probe can send while half open, and its failure restarts cooldown', () => {
+    expect(canSendWebhook('half_open', true)).toBe(false);
+    expect(canSendWebhook('closed', false)).toBe(false);
+    expect(decideWebhookCircuit({
+      state: 'half_open', failureCount: 2, failureThreshold: 5,
+      probeInFlightAt: 90_000, recoveryProbeAfterSeconds: 30, nowMs: 100_000,
+    }, false)).toEqual({
+      state: 'disabled', failureCount: 3, shouldSend: false, transitioned: true,
+    });
+  });
+
   test('healthy destinations remain sendable and labels are translation keys', () => {
     expect(canSendWebhook('closed', true)).toBe(true);
     expect(canSendWebhook('disabled', true)).toBe(false);
