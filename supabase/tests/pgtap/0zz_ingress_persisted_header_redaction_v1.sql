@@ -539,9 +539,9 @@ SELECT ok(
       ON audit.tgrelid = sanitizer.tgrelid
      AND audit.tgname = 'audit_row_change'
     WHERE sanitizer.tgname = 'a00_ingress_persistence_redaction'
-      AND sanitizer.tgname >= audit.tgname
+      AND (sanitizer.tgname >= audit.tgname OR (sanitizer.tgtype & 2) = 0 OR audit.tgtype <> 29)
   ),
-  'sanitizer trigger sorts before the audit trigger on every shared target'
+  'BEFORE sanitizer precedes AFTER row audit on every shared target'
 );
 
 SELECT ok(
@@ -744,7 +744,7 @@ INSERT INTO public.audit_redaction_rules (table_schema, table_name, mode, column
 VALUES ('public', 'pgtap_ingress_header_projection', 'denylist', ARRAY['headers', 'context']::TEXT[]);
 
 CREATE TRIGGER audit_row_change
-  BEFORE INSERT OR UPDATE OR DELETE ON public.pgtap_ingress_header_projection
+  AFTER INSERT OR UPDATE OR DELETE ON public.pgtap_ingress_header_projection
   FOR EACH ROW
   EXECUTE FUNCTION public.audit_capture_row_change();
 

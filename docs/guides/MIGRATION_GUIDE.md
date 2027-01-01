@@ -121,7 +121,7 @@ For every new `public` base table (non-partition leaf), migrations must follow t
 
 - **Canonical timestamps:** prefer `created_at` and `updated_at` as `timestamptz`. Append-only ledgers/logs may set `updated_at_required=false` via contract.
 - **Contract row:** insert a row into `public.table_contracts` for the table (`created_at_required`, `updated_at_required`, `audit_enabled`). This is enforced by pgTAP and prevents hardcoded table branching.
-- **Audit triggers:** after creating the table + contract row, call `SELECT * FROM public.ensure_audit_triggers();` in the migration so audit triggers are reconciled immediately (do not wait for cron).
+- **Audit triggers:** after creating the table and contract row, call `SELECT * FROM public.ensure_audit_triggers();` in the migration. This installs or repairs `AFTER` row triggers on public tables and partitioned parents, plus a statement trigger for `TRUNCATE`. Only rows actually inserted, updated or deleted produce snapshots, including the final values set by `BEFORE` triggers. A skipped conflict produces no event. Each partition keeps its own replica coverage. Enabled contracts require origin capture, so replica-only triggers become `ALWAYS` and disabled triggers resume in origin mode.
 - **Audit privacy:** if the table contains sensitive columns (tokens, credentials, payloads), add/update `public.audit_redaction_rules` (denylist/allowlist) so `audit_table_changes` never leaks secrets.
 
 ### 2.4 What Goes in Migrations?
