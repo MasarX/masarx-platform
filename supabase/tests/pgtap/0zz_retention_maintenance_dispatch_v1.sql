@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 SET LOCAL timezone TO 'UTC';
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(43);
+SELECT plan(45);
 
 SET LOCAL ROLE postgres;
 SELECT is((SELECT count(*) FROM cron.job WHERE jobname = 'ops_maintenance_tick'
@@ -94,6 +94,17 @@ CREATE TABLE public.synthetic_retention_queue (
   due_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX ON public.synthetic_retention_queue (cohort, due_at, id);
+-- A pre-upgrade writer can still register an enabled manual rule without
+-- supplying the new column. It must never join the scheduler's page.
+INSERT INTO public.retention_policy_rules
+  (rule_key, category, relation_name, timestamp_column, retention_days, enabled)
+VALUES ('legacy_manual', 'synthetic', 'public.synthetic_retention_queue', 'due_at', 0, TRUE);
+SELECT ok((SELECT enabled AND NOT maintenance_enabled FROM public.retention_policy_rules
+  WHERE rule_key = 'legacy_manual'), 'legacy writes retain manual access without scheduling');
+SELECT throws_ok($$UPDATE public.retention_policy_rules SET maintenance_enabled = TRUE
+  WHERE rule_key = 'shipment_records'$$, '23514',
+  'new row for relation "retention_policy_rules" violates check constraint "retention_maintenance_target_ck"',
+  'a disabled catalog-only rule cannot preauthorize scheduled deletion');
 INSERT INTO public.synthetic_retention_queue(cohort, due_at)
 SELECT cohort, statement_timestamp() - make_interval(days => n)
 FROM unnest(ARRAY['aa','bb','cc','dd','ee','ff']) cohort CROSS JOIN generate_series(1,4) n;

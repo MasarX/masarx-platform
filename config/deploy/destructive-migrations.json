@@ -86,5 +86,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T08:30:00Z",
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
+  },
+  {
+    "file": "20270101043008_retention_maintenance_dispatch_v1.sql",
+    "sha256": "a2fb76e6d58bca391169cd0be92ffd1abac2a42199bb451fed0a8598ea9136b3",
+    "issue": 3007,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T05:00:23Z",
+    "reason": "The retention_maintenance_target_ck check reads existing rule keys, relations and config only to restrict explicit scheduling opt-ins. The new maintenance_enabled flag defaults to false for every existing row and older writer. The migration appends a disabled task, runs no deletion and drops no data or schema objects."
   }
 ]
