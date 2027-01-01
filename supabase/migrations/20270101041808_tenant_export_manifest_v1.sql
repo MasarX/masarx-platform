@@ -5,6 +5,19 @@ BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
+-- Apply #3043 (sensitive exports) and #3027 (audited account wrapper) before this migration.
+-- CREATE OR REPLACE must never create a new account core with default EXECUTE grants.
+DO $check$
+BEGIN
+  IF to_regprocedure('public.audit_sensitive_access_v1(text,text,text,jsonb,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'tenant_export_requires_domain_write_audit_v1';
+  END IF;
+  IF to_regprocedure('public.ui_tenant_account_core_v1()') IS NULL THEN
+    RAISE EXCEPTION 'tenant_export_requires_audit_support_attribution_v1';
+  END IF;
+END;
+$check$;
+
 CREATE TABLE public.tenant_export_registry_v1 (
   dataset_key text PRIMARY KEY,
   source_schema text NOT NULL DEFAULT 'public',
@@ -163,6 +176,15 @@ DECLARE
     OR %1$I.scope_type = 'source' AND %1$I.scope_id IN (SELECT id FROM public.webhook_sources WHERE organization_id = $1)
     OR %1$I.scope_type = 'resource' AND %1$I.scope_id IN (SELECT id FROM public.providers WHERE organization_id = $1)
   )$sql$;
+  -- Explicit ownership wins. Legacy mappings and their revisions require one unambiguous tenant.
+  v_mapping CONSTANT text := $sql$(%1$I.organization_id = $1 OR (%1$I.organization_id IS NULL AND %1$I.id IN (
+    SELECT m.id FROM (
+      SELECT ot.mapping_config_id, p.organization_id FROM public.operation_templates ot JOIN public.providers p ON p.id = ot.provider_id
+      UNION ALL SELECT ws.mapping_config_id, ws.organization_id FROM public.webhook_sources ws
+      UNION ALL SELECT wr.mapping_config_id, ws.organization_id FROM public.webhook_rules wr
+        JOIN public.webhook_sources ws ON ws.id = wr.webhook_source_id
+    ) m(id, org) GROUP BY m.id HAVING bool_and(m.org IS NOT DISTINCT FROM $1)
+  )))$sql$;
   v_run text;
   v_call text;
   v_parent text;
@@ -215,7 +237,9 @@ BEGIN
         RETURN format('COALESCE(%1$I.owner_organization_id,
           (SELECT p.organization_id FROM public.providers p WHERE p.id = %1$I.provider_id)) = $1', p_alias);
       END IF;
-      v_parent := CASE WHEN p_entry.relation_table = 'workflow_templates' THEN format(v_scope, 'parent')
+      v_parent := CASE
+        WHEN p_entry.relation_table = 'mapping_configs' THEN format(v_mapping, 'parent')
+        WHEN p_entry.relation_table = 'workflow_templates' THEN format(v_scope, 'parent')
         ELSE format('parent.%I = $1', p_entry.relation_tenant_column) END;
       RETURN format('%s EXISTS (SELECT 1 FROM %I.%I parent WHERE parent.id = %I.%I AND %s)',
         CASE WHEN p_entry.tenant_column IS NULL THEN '' ELSE format('(%1$I.%2$I IS NULL OR %1$I.%2$I = $1) AND',
@@ -223,15 +247,7 @@ BEGIN
         p_entry.source_schema, p_entry.relation_table, p_alias, p_entry.relation_fk_column, v_parent);
     WHEN 'scope' THEN
       IF p_entry.source_table = 'mapping_configs' THEN
-        -- Explicit ownership wins. A legacy unowned mapping must have exactly one tenant across all references.
-        RETURN format($sql$(%1$I.organization_id = $1 OR (%1$I.organization_id IS NULL AND %1$I.id IN (
-          SELECT m.id FROM (
-            SELECT ot.mapping_config_id, p.organization_id FROM public.operation_templates ot JOIN public.providers p ON p.id = ot.provider_id
-            UNION ALL SELECT ws.mapping_config_id, ws.organization_id FROM public.webhook_sources ws
-            UNION ALL SELECT wr.mapping_config_id, ws.organization_id FROM public.webhook_rules wr
-              JOIN public.webhook_sources ws ON ws.id = wr.webhook_source_id
-          ) m(id, org) GROUP BY m.id HAVING bool_and(m.org IS NOT DISTINCT FROM $1)
-        )))$sql$, p_alias);
+        RETURN format(v_mapping, p_alias);
       END IF;
       RETURN format(v_scope, p_alias);
     WHEN 'request_org' THEN
@@ -417,8 +433,9 @@ GRANT EXECUTE ON FUNCTION api.tenant_export_page_v2(text, text, integer) TO auth
 REVOKE ALL ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.tenant_export_page_v1(text, uuid, integer) TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.ui_tenant_account_v1()
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO public, pg_temp
+-- #3027 owns the VOLATILE public and API wrappers and the single read audit.
+CREATE OR REPLACE FUNCTION public.ui_tenant_account_core_v1()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_org uuid := public.current_user_org_id();
@@ -429,7 +446,6 @@ BEGIN
      OR NOT COALESCE(public.user_has_capability_v1('organizations.read'), FALSE) THEN
     RAISE EXCEPTION 'tenant_user_required: organizations.read' USING ERRCODE = '42501';
   END IF;
-  PERFORM public.audit_support_read_v1(v_org, 'organization_lifecycle', v_org);
   v_can_manage := COALESCE(public.user_has_capability_v1('organizations.write'), FALSE)
     AND (public.support_session_for_user_v1(auth.uid())).id IS NULL;
   v_manifest := public.tenant_export_manifest_v1(v_org);

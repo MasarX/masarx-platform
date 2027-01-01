@@ -3,6 +3,16 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SELECT no_plan();
 
+SELECT ok(has_function_privilege('authenticated', fn, 'EXECUTE') AND NOT has_function_privilege('anon', fn, 'EXECUTE'),
+  fn || ' is for signed-in users only')
+FROM unnest(ARRAY['api.tenant_export_manifest_v1()', 'api.tenant_export_page_v2(text,text,integer)']) fn;
+SELECT ok(prosecdef AND provolatile = 's' AND NOT EXISTS (
+  SELECT FROM unnest(ARRAY['anon','authenticated','service_role']) role_name WHERE has_function_privilege(role_name, oid, 'EXECUTE')),
+  'only the audited wrapper can expose the stable account core to callers')
+FROM pg_proc WHERE oid = 'public.ui_tenant_account_core_v1()'::regprocedure;
+SELECT is(provolatile::text, 'v', oid::regprocedure || ' remains volatile for read audits')
+FROM pg_proc WHERE oid IN ('public.ui_tenant_account_v1()'::regprocedure, 'api.ui_tenant_account_v1()'::regprocedure);
+
 SELECT ok(to_regclass('public.tenant_export_registry_v1') IS NOT NULL, 'tenant export registry exists');
 SELECT ok((SELECT count(*) FROM public.tenant_export_registry_v1 WHERE enabled) > 12,
   'manifest covers more than the legacy twelve datasets');
@@ -122,6 +132,24 @@ FROM export_orgs o CROSS JOIN LATERAL (VALUES
   ('conflicting client', 'global', NULL, jsonb_build_object('organization_id', o.peer, 'client_id', o.client_id), false)
 ) w(scenario, scope_type, scope_id, context, owned);
 SET LOCAL session_replication_role = replica;
+-- Historical unowned rows predate ownership enforcement. Explicit owners override references.
+CREATE TEMP TABLE export_mappings AS
+SELECT gen_random_uuid() mapping_id, gen_random_uuid() revision_id, m.*
+FROM export_orgs o CROSS JOIN LATERAL (VALUES
+  ('single tenant', NULL::uuid, ARRAY[o.id], o.id),
+  ('unreferenced', NULL, ARRAY[]::uuid[], NULL),
+  ('multiple tenants', NULL, ARRAY[o.id, o.peer], NULL),
+  ('explicit with foreign reference', o.id, ARRAY[o.peer], o.id),
+  ('explicit without references', o.id, ARRAY[]::uuid[], o.id)
+) m(scenario, explicit_owner, referenced_by, expected_owner);
+INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config)
+SELECT mapping_id, explicit_owner, 'provider_response', 'export-' || mapping_id, '{"rules":[]}' FROM export_mappings;
+INSERT INTO public.operation_templates (provider_id, operation_name, method, url_template, mapping_config_id)
+SELECT e.provider_id, 'export_' || m.mapping_id, 'POST', 'https://example.invalid/export', m.mapping_id
+FROM export_mappings m JOIN export_provider_rows e ON e.organization_id = ANY(m.referenced_by);
+INSERT INTO public.mapping_config_revisions (id, mapping_config_id, revision, promoted_to_version)
+SELECT revision_id, mapping_id, 1, 2 FROM export_mappings;
+
 INSERT INTO public.workflow_templates (id, name, version, status, scope_type, scope_id)
 SELECT template_id, 'export-' || template_id, 1, 'active', scope_type, scope_id FROM export_workflows;
 INSERT INTO public.workflow_template_steps (id, workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version)
@@ -170,6 +198,12 @@ SELECT o.id org, d.dataset_key, r.id, r.row_data
 FROM export_orgs o CROSS JOIN public.tenant_export_registry_v1 d
 CROSS JOIN LATERAL public.tenant_export_rows_v1(o.id, d.dataset_key, NULL, 1000) r
 WHERE d.enabled;
+SELECT is(EXISTS (SELECT FROM export_results r WHERE r.org = o.id AND r.dataset_key = f.dataset AND r.id = f.id),
+  m.expected_owner IS NOT DISTINCT FROM o.id, f.dataset || ' / ' || m.scenario ||
+  CASE WHEN m.expected_owner = o.id THEN ' owner' ELSE ' excluded' END)
+FROM export_mappings m CROSS JOIN export_orgs o CROSS JOIN LATERAL (VALUES
+  ('mapping_configs', m.mapping_id), ('mapping_config_revisions', m.revision_id)
+) f(dataset, id);
 SELECT is(EXISTS (SELECT FROM export_results r WHERE r.org = o.id AND r.dataset_key = f.dataset AND r.id = f.id),
   f.visible AND w.org = o.id, f.dataset || ' / ' || w.scenario || CASE WHEN w.org = o.id THEN ' owner' ELSE ' peer' END)
 FROM export_workflows w CROSS JOIN export_orgs o CROSS JOIN LATERAL (VALUES
