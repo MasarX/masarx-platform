@@ -6,6 +6,7 @@ import { downloadBlob } from "../../../../../packages/ui/src/file-download";
 import { ActionButton, ActionLink, Chip, Notice } from "../../_kit";
 import { usePortal } from "../../_kit/portal-context";
 
+type Change = { from?: unknown; to?: unknown; hidden?: boolean };
 export type AuditEvent = {
   id: string;
   created_at: string;
@@ -19,13 +20,10 @@ export type AuditEvent = {
   resource_id?: string | null;
   resource_label?: string | null;
   reason?: string | null;
-  changes?: Record<
-    string,
-    { from?: unknown; to?: unknown; hidden?: boolean }
-  > | null;
+  changes?: Record<string, Change> | null;
   correlation_id?: string | null;
 };
-type Props = {
+export type AuditProps = {
   rows: AuditEvent[];
   filters: Record<string, string>;
   options: {
@@ -36,20 +34,13 @@ type Props = {
   error: boolean;
   nextHref: string | null;
 };
-const value = (input: unknown) =>
-  input === undefined || input === null
-    ? "—"
-    : typeof input === "string"
-      ? input
-      : JSON.stringify(input);
+function value(input: unknown) {
+  if (input === undefined || input === null) return "—";
+  return typeof input === "string" ? input : JSON.stringify(input);
+}
 
-export function AuditExplorer({
-  rows,
-  filters,
-  options,
-  error,
-  nextHref,
-}: Props) {
+export function AuditExplorer(props: AuditProps) {
+  const { rows, filters, options, error, nextHref } = props;
   const { href } = usePortal();
   const t = useTranslations("portal.clientAudit");
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -82,6 +73,10 @@ export function AuditExplorer({
     ["correlation_id", t("correlation")],
     ["from", t("from")],
     ["to", t("to")],
+    ["category", t("category"), options.categories ?? []],
+    ["action", t("action"), options.actions ?? []],
+    ["resource_type", t("resource"), options.resource_types ?? []],
+    ["outcome", t("outcome"), ["success", "failure", "denied"]],
   ] as const;
   return (
     <main
@@ -112,50 +107,31 @@ export function AuditExplorer({
         className="grid gap-3 rounded-xl border border-ui-border bg-ui-surface p-4 sm:grid-cols-2 lg:grid-cols-4"
         method="get"
       >
-        {fields.map(([key, label]) => (
-          <label key={key} className="grid gap-1 text-sm">
-            <span>{label}</span>
-            <input
-              name={key}
-              defaultValue={filters[key] ?? ""}
-              className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
-            />
-          </label>
-        ))}
-        {(
-          [
-            ["category", t("category"), options.categories],
-            ["action", t("action"), options.actions],
-            ["resource_type", t("resource"), options.resource_types],
-          ] as const
-        ).map(([key, label, items]) => (
-          <label key={key} className="grid gap-1 text-sm">
-            <span>{label}</span>
-            <select
-              name={key}
-              defaultValue={filters[key] ?? ""}
-              className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
-            >
-              <option value="">{t("all")}</option>
-              {(items ?? []).map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-        ))}
-        <label className="grid gap-1 text-sm">
-          <span>{t("outcome")}</span>
-          <select
-            name="outcome"
-            defaultValue={filters.outcome ?? ""}
-            className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
-          >
-            <option value="">{t("all")}</option>
-            <option value="success">{t("success")}</option>
-            <option value="failure">{t("failure")}</option>
-            <option value="denied">{t("denied")}</option>
-          </select>
-        </label>
+        {fields.map(([name, label, choices]) => {
+          const control = {
+            name,
+            defaultValue: filters[name] ?? "",
+            className:
+              "rounded border border-ui-border bg-ui-paper px-2 py-1.5",
+          };
+          return (
+            <label key={name} className="grid gap-1 text-sm">
+              <span>{label}</span>
+              {choices ? (
+                <select {...control}>
+                  <option value="">{t("all")}</option>
+                  {choices.map((item) => (
+                    <option key={item} value={item}>
+                      {name === "outcome" ? t(item) : item}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input {...control} />
+              )}
+            </label>
+          );
+        })}
         <div className="flex items-end">
           <button
             className="rounded bg-ui-ink px-4 py-2 text-sm font-semibold text-ui-paper"

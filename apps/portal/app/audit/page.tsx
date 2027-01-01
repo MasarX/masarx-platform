@@ -1,7 +1,7 @@
 import { createServerClient } from "@masarx/auth/server";
 import { auditCursor, auditFilters, nextPage } from "./query";
 import { portalPage } from "../_kit/portal-page";
-import { AuditExplorer, type AuditEvent } from "./_parts/audit-explorer";
+import { AuditExplorer, type AuditProps } from "./_parts/audit-explorer";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
@@ -26,20 +26,15 @@ export default portalPage<PageProps>(async (_context, { searchParams }) => {
     client.rpc("ui_portal_client_audit_options_v1"),
   ]);
   const payload = (result.data ?? {}) as {
-    rows?: AuditEvent[];
+    rows?: AuditProps["rows"];
     next_cursor?: unknown;
-  };
-  const available = (options.data ?? {}) as {
-    categories?: string[];
-    actions?: string[];
-    resource_types?: string[];
   };
   return (
     <AuditExplorer
       key={JSON.stringify([filters, cursor?.data])}
       rows={Array.isArray(payload.rows) ? payload.rows : []}
       filters={filters}
-      options={available}
+      options={(options.data ?? {}) as AuditProps["options"]}
       nextHref={nextPage(filters, payload.next_cursor)}
       error={Boolean(
         result.error || options.error || (cursor && !cursor.success),

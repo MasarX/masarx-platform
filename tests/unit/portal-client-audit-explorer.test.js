@@ -32,11 +32,13 @@ const { GET } = require("../../apps/portal/app/api/audit/export/route");
 const row = { action: " =1+2", reason: "@SUM(1,2)", changes: { name: "a" } };
 async function download(format, data, error = null) {
   mockRpc.mockResolvedValueOnce({ data, error });
-  return GET({
+  const response = await GET({
     nextUrl: new URL(
       `https://example.test/api/audit/export?format=${format}&q=sent&client_id=other&before_id=ignored`,
     ),
   });
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  return response;
 }
 
 test.each(["csv", "jsonl"])("%s refuses partial files", async (format) => {
