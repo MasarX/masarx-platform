@@ -29,7 +29,7 @@ const output = (metrics, stage = 'complete') => 'probe_setup_stage=' + stage + '
 test('dispatch requires dev and main and shares the database apply concurrency group', () => {
   expect(workflow.on.workflow_dispatch.inputs.probe_count).toMatchObject({ type: 'number', default: 20 });
   const job = workflow.jobs['dev-outbound-probe'];
-  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-outbound-probe'");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-outbound-probe' && needs.select-dev-target.outputs.route == format('managed:{0}', github.run_attempt)");
   expect(job.steps[1].env.DEPLOY_ENV).toBe('dev');
   expect(job.environment).toBe('dev');
   expect(job.concurrency).toEqual({ group: deploy.jobs.database.concurrency.group, 'cancel-in-progress': false });
