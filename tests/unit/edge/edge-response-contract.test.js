@@ -32,7 +32,7 @@ function loadContactless(env = {}) {
 
 describe("registry-wide Edge response contract", () => {
   test("loads all enabled registry entries and resolves a native entrypoint for each", () => {
-    expect(registry.functions).toHaveLength(30);
+    expect(registry.functions).toHaveLength(29);
     for (const entry of registry.functions) {
       expect(entry).toMatchObject({ name: expect.any(String), enabled: true });
       const entrypoint = path.join(root, "supabase/functions", entry.name, "index.ts");

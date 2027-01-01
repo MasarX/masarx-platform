@@ -27,7 +27,7 @@ async function verifySmoke(projectRef, anonKey, origins, probe = fetch, { functi
 
     const { method, status, field, value, origin, route, body } = smoke;
     assert(['GET', 'POST'].includes(method) && Number.isInteger(status) && status >= 200 && status < 500 &&
-      ['ok', 'error', 'error.code', 'code', 'scimType'].includes(field) &&
+      ['ok', 'error', 'error.code', 'code'].includes(field) &&
       (field === 'ok' ? value === true : typeof value === 'string' && value.trim()) &&
       (route === undefined || (typeof route === 'string' && /^[a-z0-9-]+$/.test(route))) &&
       (body === undefined || (method === 'POST' && typeof body === 'string')),

@@ -95,7 +95,7 @@ CREATE TABLE public.enterprise_identity_connections (
 CREATE INDEX enterprise_identity_connections_org_status_idx
   ON public.enterprise_identity_connections (organization_id, status, updated_at DESC);
 CREATE INDEX enterprise_identity_connections_domain_idx
-  ON public.enterprise_identity_connections (verified_domain_id);
+  ON public.enterprise_identity_connections (organization_id, verified_domain_id, required_domain_status);
 
 ALTER TABLE public.enterprise_verified_domains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.enterprise_identity_connections ENABLE ROW LEVEL SECURITY;
