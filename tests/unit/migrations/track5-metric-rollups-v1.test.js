@@ -12,6 +12,7 @@ describe('Track 5 metric rollups migration contract', () => {
   test('keeps metric definitions row-driven and covers every requested signal', () => {
     for (const table of [
       'ops_metric_rollup_config',
+      'ops_metric_counter_state',
       'ops_metric_observations',
       'ops_metric_rollups',
       'ops_metric_alerts',
@@ -59,12 +60,29 @@ describe('Track 5 metric rollups migration contract', () => {
     }
   });
 
+  test('keeps operator settings and gates ingestion on worker cadence', () => {
+    expect(sql.match(/ON CONFLICT \(worker_name\) DO NOTHING/g)).toHaveLength(2);
+    expect(sql).not.toContain('cron.unschedule');
+    expect(sql).toMatch(/IF NOT EXISTS \(SELECT 1 FROM cron.job[^;]+cron.schedule/);
+    const worker = sql.split('CREATE OR REPLACE FUNCTION public.run_ops_metric_rollup_worker_v1()')[1];
+    expect(worker.split('INSERT INTO public.ops_metric_observations')[0]).toContain('public.check_throttle(');
+  });
+
+  test('measures weighted interval counters and resolves authoritative queue ownership', () => {
+    expect(sql).toContain("ops_metric_interval_v1('db_wal_bytes', v_end, stats_reset, wal_bytes)");
+    expect(sql).toContain("ops_metric_interval_v1('db_query_latency', $1, i.stats_reset");
+    expect(sql).toContain('sum(total_exec_time::numeric)');
+    expect(sql).toContain('sum(calls)');
+    expect(sql).toContain('JOIN public.outbound_call_owner_v1');
+    expect(sql).not.toMatch(/context\s*->>\s*'organization_id'/);
+  });
+
   test('schedules a bounded continuous worker and registers the Console route', () => {
     expect(sql).toContain("cron.schedule('ops_metric_rollup_tick','* * * * *'");
     expect(sql).toMatch(/IF to_regclass\('public\.edge_invocation_metrics'\) IS NOT NULL THEN\s+EXECUTE \$edge\$[^$]+FROM public\.edge_invocation_metrics/);
     expect(sql).toContain("'/insights/metric-health'");
     expect(sql).toContain('observability.read');
-    expect(sql).toContain('saas_entitlement_usage_v1');
+    expect(sql).toContain('public.check_plan_entitlement_v1(s.organization_id, e.key, 0)');
     expect(sql).toContain("jsonb_build_object('resource_key', item.key)");
     expect(sql).toContain("r.dimensions->>'resource_key'");
     expect(sql).toContain('r.dimensions::text');

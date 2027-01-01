@@ -81,7 +81,6 @@ const messages: CatalogShape<typeof English> = {
       '/insights/telemetry': 'القياس عن بُعد',
       '/insights/domain-events': 'أحداث النطاق',
       '/insights/api-gateway': 'إدخال طلبات الواجهة البرمجية',
-      '/insights/metric-health': 'صحّة المقاييس',
       '/platform/config': 'الإعدادات',
       '/platform/access': 'التحكم في الوصول',
       '/platform/organizations': 'المنظّمات',

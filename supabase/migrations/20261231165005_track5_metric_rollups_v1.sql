@@ -40,6 +40,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS ops_metric_observations_dedupe_idx
 CREATE INDEX IF NOT EXISTS ops_metric_observations_metric_time_idx
   ON public.ops_metric_observations (metric_key, observed_at DESC, organization_id);
 
+CREATE INDEX IF NOT EXISTS ops_metric_webhook_completion_idx ON public.webhook_inbox
+  (processed_at)
+  WHERE processing_status IN ('succeeded','processed','failed','dead_letter');
+
 CREATE TABLE IF NOT EXISTS public.ops_metric_rollups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid REFERENCES public.organizations(id) ON DELETE CASCADE,
@@ -98,13 +102,39 @@ VALUES
   (NULL, 'queue_lag', 300, 1, 30000, 120000, 'max_value'),
   (NULL, 'webhook_failure_rate', 300, 5, 0.02, 0.05, 'error_rate'),
   (NULL, 'tenant_resource_usage', 300, 1, 0.80, 0.95, 'max_value')
-ON CONFLICT (organization_id, metric_key) DO UPDATE SET
-  window_seconds = EXCLUDED.window_seconds,
-  min_samples = EXCLUDED.min_samples,
-  warn_threshold = EXCLUDED.warn_threshold,
-  critical_threshold = EXCLUDED.critical_threshold,
-  threshold_field = EXCLUDED.threshold_field,
-  updated_at = now();
+ON CONFLICT (organization_id, metric_key) DO NOTHING;
+
+-- Only the worker owns these high-water marks. No statement text or identifiers are stored.
+CREATE TABLE public.ops_metric_counter_state (
+  metric_key text PRIMARY KEY, sampled_at timestamptz NOT NULL, reset_at timestamptz,
+  total numeric NOT NULL, calls numeric, evictions bigint
+);
+ALTER TABLE public.ops_metric_counter_state ENABLE ROW LEVEL SECURITY;
+CREATE POLICY ops_metric_counter_service ON public.ops_metric_counter_state FOR ALL TO service_role USING (true) WITH CHECK (true);
+REVOKE ALL ON public.ops_metric_counter_state FROM PUBLIC, anon, authenticated, ui_rpc_executor, service_role;
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
+VALUES ('public','ops_metric_counter_state',false,false,false,'Latest aggregate counters timestamped by sampled_at.');
+
+-- Serialized by the worker lock. A first sample, reset or statement eviction establishes a new baseline.
+CREATE FUNCTION public.ops_metric_interval_v1(p_key text, p_at timestamptz, p_reset timestamptz,
+  p_total numeric, p_calls numeric DEFAULT NULL, p_evictions bigint DEFAULT NULL)
+RETURNS numeric LANGUAGE plpgsql VOLATILE SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE prior public.ops_metric_counter_state%ROWTYPE;
+BEGIN
+  SELECT * INTO prior FROM public.ops_metric_counter_state WHERE metric_key = p_key;
+  IF prior.sampled_at >= p_at THEN RETURN NULL; END IF;
+  INSERT INTO public.ops_metric_counter_state(metric_key,sampled_at,reset_at,total,calls,evictions)
+  VALUES (p_key,p_at,p_reset,p_total,p_calls,p_evictions)
+  ON CONFLICT (metric_key) DO UPDATE SET sampled_at=p_at, reset_at=p_reset, total=p_total, calls=p_calls, evictions=p_evictions;
+  IF prior.sampled_at IS NULL OR prior.reset_at IS DISTINCT FROM p_reset
+     OR prior.evictions IS DISTINCT FROM p_evictions OR p_total < prior.total THEN RETURN NULL; END IF;
+  IF p_calls IS NULL THEN RETURN p_total - prior.total; END IF;
+  IF p_calls > prior.calls THEN RETURN (p_total - prior.total) / (p_calls - prior.calls); END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.ops_metric_interval_v1(text,timestamptz,timestamptz,numeric,numeric,bigint)
+  FROM PUBLIC, anon, authenticated, ui_rpc_executor, service_role;
 
 ALTER TABLE public.ops_metric_rollup_config ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ops_metric_observations ENABLE ROW LEVEL SECURITY;
@@ -157,25 +187,57 @@ CREATE OR REPLACE FUNCTION public.run_ops_metric_rollup_worker_v1()
 RETURNS json LANGUAGE plpgsql SECURITY DEFINER VOLATILE
 SET search_path TO public, extensions, pg_temp AS $$
 DECLARE c record; r record; v_rollup uuid; v_start timestamptz; v_end timestamptz := now(); v_value numeric; v_threshold numeric; v_severity text; v_rollups integer := 0; v_alerts integer := 0;
+  v_throttle record; v_stats_schema name; v_worker constant text := 'ops_metric_rollup_worker';
 BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtextextended('ops_metric_rollup_worker_v1', 0)) THEN RETURN json_build_object('status','locked'); END IF;
+  SELECT * INTO v_throttle FROM public.check_throttle(v_worker);
+  IF v_throttle.should_run IS NOT TRUE THEN
+    RETURN json_build_object('status','skipped','reason',v_throttle.reason);
+  END IF;
+  IF NOT EXISTS (SELECT FROM public.worker_registry WHERE worker_name = v_worker AND is_active) THEN
+    RETURN json_build_object('status','skipped','reason','Worker inactive');
+  END IF;
   -- Canonical ledgers are converted to observations with stable dedupe keys.
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
   SELECT organization_id, 'request_latency', timestamp, duration_ms, CASE WHEN response_status >= 500 OR error_message IS NOT NULL THEN 'error' ELSE 'ok' END, 'api_call_log', 'api_call_log:' || id::text
     FROM public.api_call_log WHERE duration_ms IS NOT NULL AND timestamp >= v_end - interval '24 hours'
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
-  SELECT ws.organization_id, 'webhook_failure_rate', wi.created_at, 1, CASE WHEN wi.processing_status IN ('failed','dead_letter') THEN 'error' ELSE 'ok' END, 'webhook_inbox', 'webhook_inbox:' || wi.id::text
-    FROM public.webhook_inbox wi JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
-   WHERE wi.created_at >= v_end - interval '24 hours'
+  SELECT ws.organization_id, 'webhook_failure_rate', wi.processed_at, 1,
+    CASE WHEN wi.processing_status IN ('failed','dead_letter') THEN 'error' ELSE 'ok' END,
+    'webhook_inbox', 'webhook_inbox:' || wi.id::text
+  FROM public.webhook_inbox wi JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
+  WHERE wi.processing_status IN ('succeeded','processed','failed','dead_letter')
+    AND wi.processed_at BETWEEN v_end - interval '24 hours' AND v_end
+  UNION ALL
+  -- The intake worker records rejected acknowledgements in the decision ledger without starting processing.
+  SELECT ws.organization_id, 'webhook_failure_rate', min(ack.ack_sent_at), 1, 'error',
+    'webhook_inbox', 'webhook_inbox:' || wi.id::text
+  FROM public.webhook_ack_history ack JOIN public.webhook_inbox wi ON wi.id = ack.webhook_inbox_id
+    JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id AND ws.organization_id = ack.organization_id
+  WHERE wi.processed_at IS NULL AND wi.processing_status IN ('failed','dead_letter')
+    AND ack.ack_outcome = 'ack_failed' AND ack.ack_sent_at BETWEEN v_end - interval '24 hours' AND v_end
+  GROUP BY ws.organization_id, wi.id
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
+
+  -- The Console ownership view reconciles shipment and target and returns NULL on conflict.
+  WITH jobs AS (
+    SELECT id, 'queue_dwell' AS metric, completed_at AS at_time, created_at AS started,
+      CASE WHEN status = 'completed' THEN 'ok' ELSE 'error' END AS result, 'outbound_dwell:' || id AS dedupe
+    FROM public.outbound_calls
+    WHERE completed_at BETWEEN v_end - interval '24 hours' AND v_end
+      AND (status IN ('completed','permanently_failed') OR (status = 'failed' AND retry_count >= max_retries))
+    UNION ALL
+    SELECT id, 'queue_lag', v_end, scheduled_at, 'ok', 'outbound_lag:' || id || ':' || to_char(v_end, 'YYYYMMDDHH24MI')
+    FROM public.outbound_calls
+    WHERE completed_at IS NULL AND scheduled_at <= v_end AND (status IN ('pending','pending_edge','in_progress','in_progress_edge')
+      OR (status = 'failed' AND retry_count < max_retries))
+  )
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
-  SELECT (SELECT o.id FROM public.organizations o WHERE o.id = CASE WHEN pg_input_is_valid(context->>'organization_id', 'uuid') THEN (context->>'organization_id')::uuid END), 'queue_dwell', COALESCE(completed_at, created_at), GREATEST(0, extract(epoch FROM (COALESCE(completed_at, v_end) - created_at)) * 1000), CASE WHEN status IN ('failed','permanently_failed') THEN 'error' ELSE 'ok' END, 'outbound_calls', 'outbound_dwell:' || id::text
-    FROM public.outbound_calls WHERE created_at >= v_end - interval '24 hours'
-  ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
-  INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, source, dedupe_key)
-  SELECT (SELECT o.id FROM public.organizations o WHERE o.id = CASE WHEN pg_input_is_valid(context->>'organization_id', 'uuid') THEN (context->>'organization_id')::uuid END), 'queue_lag', v_end, GREATEST(0, extract(epoch FROM (v_end - scheduled_at)) * 1000), CASE WHEN status IN ('failed','permanently_failed') THEN 'error' ELSE 'ok' END, 'outbound_calls', 'outbound_lag:' || id::text || ':' || to_char(v_end, 'YYYYMMDDHH24MI')
-    FROM public.outbound_calls WHERE status IN ('pending','in_progress_edge') AND scheduled_at <= v_end
+  SELECT owner.organization_id, j.metric, j.at_time, GREATEST(0, extract(epoch FROM (j.at_time - j.started)) * 1000),
+    j.result, 'outbound_calls', j.dedupe
+  FROM jobs j JOIN public.outbound_call_owner_v1 owner ON owner.id = j.id
+  WHERE NOT EXISTS (SELECT FROM public.ops_metric_observations seen WHERE seen.dedupe_key = j.dedupe)
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
   EXECUTE $db_pool$
     INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, source, dedupe_key)
@@ -183,21 +245,27 @@ BEGIN
     FROM pg_catalog.pg_stat_activity
     ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
   $db_pool$;
-  IF to_regclass('pg_catalog.pg_stat_wal') IS NOT NULL THEN
-    EXECUTE $db_wal$
-      INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, source, dedupe_key)
-      SELECT NULL, 'db_wal_bytes', now(), wal_bytes, 'pg_stat_wal', 'db_wal:' || to_char(now(), 'YYYYMMDDHH24MI')
-      FROM pg_catalog.pg_stat_wal
-      ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
-    $db_wal$;
+  SELECT public.ops_metric_interval_v1('db_wal_bytes', v_end, stats_reset, wal_bytes)
+    INTO v_value FROM pg_catalog.pg_stat_wal;
+  IF v_value IS NOT NULL THEN
+    INSERT INTO public.ops_metric_observations(metric_key, observed_at, value, source)
+    VALUES ('db_wal_bytes', v_end, v_value, 'pg_stat_wal');
   END IF;
-  IF to_regclass('extensions.pg_stat_statements') IS NOT NULL THEN
-    EXECUTE $db_query$
-      INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, source, dedupe_key)
-      SELECT NULL, 'db_query_latency', now(), COALESCE(avg(mean_exec_time), 0), 'pg_stat_statements', 'db_query:' || to_char(now(), 'YYYYMMDDHH24MI')
-      FROM extensions.pg_stat_statements WHERE calls > 0
-      ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
-    $db_query$;
+  SELECT n.nspname INTO v_stats_schema FROM pg_catalog.pg_extension e
+    JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_stat_statements';
+  IF v_stats_schema IS NOT NULL AND current_setting('pg_stat_statements.track', true) IS NOT NULL THEN
+    EXECUTE format($db_query$
+      SELECT public.ops_metric_interval_v1('db_query_latency', $1, i.stats_reset,
+        totals.elapsed, totals.calls, i.dealloc)
+      FROM %1$I.pg_stat_statements_info i CROSS JOIN (
+        SELECT COALESCE(sum(total_exec_time::numeric),0) AS elapsed, COALESCE(sum(calls),0) AS calls
+        FROM %1$I.pg_stat_statements(false) WHERE toplevel
+      ) totals
+    $db_query$, v_stats_schema) INTO v_value USING v_end;
+    IF v_value IS NOT NULL THEN
+      INSERT INTO public.ops_metric_observations(metric_key, observed_at, value, source)
+      VALUES ('db_query_latency', v_end, v_value, 'pg_stat_statements');
+    END IF;
   END IF;
   IF to_regclass('public.partitioning_config') IS NOT NULL THEN
     EXECUTE $db_partition$
@@ -216,26 +284,24 @@ BEGIN
       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
     $edge$;
   END IF;
-  -- Keep each metered entitlement distinct, even inside one tenant window.
-  IF to_regclass('public.saas_subscriptions') IS NOT NULL
-     AND to_regclass('public.saas_plan_versions') IS NOT NULL
-     AND to_regprocedure('public.saas_entitlement_usage_v1(uuid,text)') IS NOT NULL THEN
-    EXECUTE $tenant_resource$
-      INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, dimensions, source, dedupe_key)
-      SELECT s.organization_id, 'tenant_resource_usage', now(),
-        LEAST(1, GREATEST(0, COALESCE(public.saas_entitlement_usage_v1(s.organization_id, item.key), 0)
-          / NULLIF((item.value #>> '{}')::numeric, 0))), 'ok',
-        jsonb_build_object('resource_key', item.key), 'saas_entitlement',
-        'tenant_resource:' || s.organization_id::text || ':' || item.key || ':' || to_char(now(), 'YYYYMMDDHH24MI')
-      FROM public.saas_subscriptions s
-      JOIN public.saas_plan_versions pv ON pv.id = s.plan_version_id
-      CROSS JOIN LATERAL jsonb_each(pv.entitlements) item
-      JOIN public.saas_entitlements e ON e.key = item.key AND e.kind IN ('meter', 'gauge')
-      WHERE s.status NOT IN ('canceled', 'suspended') AND length(item.key) <= 128
-        AND item.value::text ~ '^[0-9]+([.][0-9]+)?$'
-      ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
-    $tenant_resource$;
-  END IF;
+  -- Resolve each active key once, including agreed limits absent from the base plan.
+  WITH checks AS MATERIALIZED (
+    SELECT s.organization_id, e.key, public.check_plan_entitlement_v1(s.organization_id, e.key, 0) AS entitlement
+    FROM public.saas_subscriptions s CROSS JOIN public.saas_entitlements e
+    WHERE s.status NOT IN ('canceled','suspended') AND e.is_active AND e.kind IN ('meter','gauge')
+      AND e.key ~ '^[a-zA-Z0-9_.:-]{1,128}$'
+  ), usage AS (
+    SELECT organization_id, key, (entitlement->>'limit')::numeric AS cap, (entitlement->>'used')::numeric AS used
+    FROM checks
+  )
+  INSERT INTO public.ops_metric_observations(organization_id, metric_key, observed_at, value, outcome, dimensions, source, dedupe_key)
+  SELECT organization_id, 'tenant_resource_usage', v_end,
+    CASE WHEN cap = 0 THEN (used > 0)::integer ELSE LEAST(1, GREATEST(0, used / cap)) END,
+    CASE WHEN used > cap THEN 'error' ELSE 'ok' END,
+    jsonb_build_object('resource_key', item.key), 'saas_entitlement',
+    'tenant_resource:' || organization_id || ':' || item.key || ':' || to_char(v_end, 'YYYYMMDDHH24MI')
+  FROM usage item WHERE cap IS NOT NULL AND used IS NOT NULL
+  ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;
   FOR c IN SELECT * FROM public.ops_metric_rollup_config WHERE enabled LOOP
     v_start := v_end - make_interval(secs => c.window_seconds);
     FOR r IN
@@ -271,11 +337,11 @@ BEGIN
       END IF;
     END LOOP;
   END LOOP;
-  IF to_regclass('public.cron_config') IS NOT NULL THEN UPDATE public.cron_config SET last_run_at=now() WHERE worker_name='ops_metric_rollup_worker'; END IF;
+  UPDATE public.cron_config SET last_run_at = v_end WHERE worker_name = v_worker;
   RETURN json_build_object('status','ok','rollups',v_rollups,'alerts',v_alerts);
 END;
 $$;
-REVOKE ALL ON FUNCTION public.run_ops_metric_rollup_worker_v1() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.run_ops_metric_rollup_worker_v1() FROM PUBLIC, anon, authenticated, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.run_ops_metric_rollup_worker_v1() TO service_role;
 
 CREATE OR REPLACE FUNCTION public.get_ops_metric_owner_rollups_v1(
@@ -351,14 +417,15 @@ GRANT EXECUTE ON FUNCTION api.get_ops_metric_owner_rollups_v1(text,uuid,integer)
 
 INSERT INTO public.worker_registry(worker_name, worker_type, description, schedule, config, is_active)
 VALUES ('ops_metric_rollup_worker','monitoring','Rolls up latency, health, queue, webhook, Edge and tenant resource observations.','*/1 * * * *',jsonb_build_object('contract_version','metric-rollups.v1'),true)
-ON CONFLICT (worker_name) DO UPDATE SET description=EXCLUDED.description,schedule=EXCLUDED.schedule,config=EXCLUDED.config,is_active=true,updated_at=now();
+ON CONFLICT (worker_name) DO NOTHING;
 INSERT INTO public.cron_config(worker_name, interval_seconds, batch_size, enabled, notes)
 VALUES ('ops_metric_rollup_worker',60,100,true,'Continuous Track 5 metric rollups')
-ON CONFLICT (worker_name) DO UPDATE SET interval_seconds=60,batch_size=100,enabled=true,notes=EXCLUDED.notes;
+ON CONFLICT (worker_name) DO NOTHING;
 DO $$ BEGIN
   IF to_regclass('cron.job') IS NOT NULL THEN
-    IF EXISTS (SELECT 1 FROM cron.job WHERE jobname='ops_metric_rollup_tick') THEN PERFORM cron.unschedule('ops_metric_rollup_tick'); END IF;
-    PERFORM cron.schedule('ops_metric_rollup_tick','* * * * *','SELECT public.run_ops_metric_rollup_worker_v1();');
+    IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname='ops_metric_rollup_tick') THEN
+      PERFORM cron.schedule('ops_metric_rollup_tick','* * * * *','SELECT public.run_ops_metric_rollup_worker_v1();');
+    END IF;
   END IF;
 END $$;
 

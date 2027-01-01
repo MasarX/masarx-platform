@@ -1,7 +1,8 @@
 -- pgTAP: Track 5 metric rollup P0 authorization and alert dedupe contracts.
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
-SELECT plan(21);
+SELECT plan(22);
+UPDATE public.cron_config SET enabled = true, last_run_at = NULL WHERE worker_name = 'ops_metric_rollup_worker';
 
 DO $$
 DECLARE
@@ -65,7 +66,9 @@ CREATE TABLE IF NOT EXISTS public.edge_invocation_metrics (
 INSERT INTO public.edge_invocation_metrics (organization_id, duration_ms, service, operation, status_code, trace_id, correlation_id, sampled)
 VALUES (current_setting('test.track5_metric_org')::uuid, 42, 'test', 'POST', 503, repeat('a',32), gen_random_uuid(), true);
 SET LOCAL ROLE service_role;
-SELECT lives_ok($$SELECT public.run_ops_metric_rollup_worker_v1()$$, 'repeating the worker is idempotent');
+SELECT is(public.run_ops_metric_rollup_worker_v1()->>'status','skipped','immediate repeat respects the interval');
+SELECT set_config('app.force_worker', 'ops_metric_rollup_worker', true);
+SELECT is(public.run_ops_metric_rollup_worker_v1()->>'status','ok','an authorized forced repeat processes new inputs idempotently');
 SELECT results_eq(
   $$SELECT sample_count, p95, error_rate FROM public.ops_metric_rollups
     WHERE organization_id = current_setting('test.track5_metric_org')::uuid AND metric_key = 'edge_invocation'$$,
