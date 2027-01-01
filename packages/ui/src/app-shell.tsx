@@ -178,7 +178,6 @@ function AppShellLayout({
       name: nextLayout,
     });
   }, [activeLayout, canToggleLayout, telemetryContext, toggleLayoutMode]);
-  const brand = <ShellBrand appName={appName} branding={branding} />;
   const sidebarContent = sidebar ? (
     sidebar
   ) : (
@@ -198,9 +197,9 @@ function AppShellLayout({
       <SkipLink />
       <KeyboardShortcutsHelp open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} shortcuts={shellShortcuts} />
       <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <DrawerContent side="left" className="max-w-xs">
+        <DrawerContent side="start" className="max-w-xs" aria-describedby={undefined}>
           <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 text-base font-semibold text-ui-ink">{brand}</div>
+            <DrawerTitle className="min-w-0 truncate text-base font-semibold text-ui-ink">{appName}</DrawerTitle>
             <DrawerClose asChild>
               <button
                 type="button"
@@ -224,13 +223,16 @@ function AppShellLayout({
             : "max-w-none"
         )}
       >
-        <div className="ui-chrome-surface flex items-center justify-between gap-3 rounded-lg px-3 py-1 lg:hidden">
-          <div className="min-w-0 text-sm font-semibold text-ui-ink">{brand}</div>
+        {/* Keep a single measurable identity at every width, even with the sidebar collapsed. */}
+        <div className="ui-chrome-surface flex items-center justify-between gap-3 rounded-lg px-3 py-1 lg:absolute lg:start-0 lg:top-0 lg:z-10 lg:h-14 lg:w-72 lg:rounded-none lg:border-b lg:border-e lg:border-ui-border/70 lg:px-4">
+          <div id={`${testIdPrefix}-app-shell-name`} className="min-w-0 text-sm font-semibold text-ui-ink">
+            <ShellBrand appName={appName} branding={branding} />
+          </div>
           <button
             type="button"
             disabled={!clientHydrated}
             aria-busy={!clientHydrated || undefined}
-            className="min-h-[44px] rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
+            className="min-h-[44px] rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100 lg:hidden"
             onClick={() => setMobileNavOpen(true)}
             aria-label={navT("openMobileAria")}
             data-testid={`${testIdPrefix}-app-shell-mobile-open`}
@@ -241,7 +243,7 @@ function AppShellLayout({
         <aside
           aria-labelledby={`${testIdPrefix}-app-shell-name`}
           className={cn(
-            "ui-chrome-surface hidden shrink-0 lg:block lg:transition-all",
+            "ui-chrome-surface hidden shrink-0 lg:block lg:pt-14 lg:transition-all",
             sidebarCollapsed
               ? "lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none"
               : "lg:w-72 lg:border-e lg:border-ui-border/70"
@@ -255,14 +257,6 @@ function AppShellLayout({
               !hydrated && "opacity-0"
             )}
           >
-            <div className="flex items-center justify-between gap-3 border-b border-ui-border px-4 py-4">
-              <div
-                id={`${testIdPrefix}-app-shell-name`}
-                className="min-w-0 text-sm font-semibold text-ui-ink"
-              >
-                {brand}
-              </div>
-            </div>
             <div className="space-y-4 px-4 py-4">{sidebarContent}</div>
           </div>
         </aside>
@@ -275,7 +269,8 @@ function AppShellLayout({
         >
           <div
             className={cn(
-              "ui-chrome-surface mb-4 shrink-0 items-center justify-between gap-3 rounded-lg px-3 py-2 has-[nav]:flex lg:-mx-10 lg:-mt-10 lg:mb-6 lg:min-h-[56px] lg:rounded-none lg:px-10",
+              "ui-chrome-surface mb-4 shrink-0 items-center justify-between gap-3 rounded-lg px-3 py-2 has-[nav]:flex lg:-mx-10 lg:-mt-10 lg:mb-6 lg:min-h-14 lg:rounded-none lg:pe-10",
+              sidebarCollapsed ? "lg:ps-72" : "lg:ps-10",
               accountMenu ? "flex" : "hidden",
               showMainToggles && "lg:flex"
             )}

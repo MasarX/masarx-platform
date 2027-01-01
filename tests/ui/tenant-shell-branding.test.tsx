@@ -98,6 +98,31 @@ async function shell(
   );
 }
 
+test("Console keeps one masked session brand across the phone header, desktop sidebar and drawer", async () => {
+  render(await shell("console", "a", ["console_metadata.read", "shipments.read"]));
+  const assertSingleBrand = () => {
+    const labels = document.querySelectorAll('[data-evidence-mask="context-identity"]');
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toHaveTextContent("Session a");
+    expect(screen.getAllByText("Session a")).toHaveLength(1);
+    expect(labels[0].closest(".hidden, .lg\\:hidden, [aria-hidden=true]")).toBeNull();
+  };
+  assertSingleBrand();
+  const toggle = screen.getByTestId("console-app-shell-sidebar-toggle-main");
+  fireEvent.click(toggle);
+  expect(screen.getByTestId("console-app-shell-sidebar")).toHaveAttribute("aria-hidden", "true");
+  assertSingleBrand();
+  fireEvent.click(screen.getByTestId("console-app-shell-mobile-open"));
+  expect(await screen.findByTestId("console-app-shell-mobile-close")).toBeVisible();
+  expect(screen.getAllByText("Session a")).toHaveLength(1);
+  fireEvent.click(screen.getByTestId("console-app-shell-mobile-close"));
+  await waitFor(() => expect(screen.queryByTestId("console-app-shell-mobile-close")).toBeNull());
+  fireEvent.click(toggle);
+  assertSingleBrand();
+  expect(getResource).not.toHaveBeenCalled();
+  expect(mockReadProfile).not.toHaveBeenCalled();
+});
+
 describe.each(["portal", "console"] as const)("%s tenant identity", (appKey) => {
   const header = () =>
     appKey === "portal"
