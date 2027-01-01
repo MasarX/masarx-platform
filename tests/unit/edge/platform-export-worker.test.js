@@ -46,6 +46,17 @@ function setup(replies = {}, callerJwt = jwt) {
   return { handler, fetchImpl, paths, calls };
 }
 
+test('the export worker is an unpublished, JWT-protected internal POST route', () => {
+  const registry = require('../../../config/edge/functions.json');
+  expect(registry.functions.find(entry => entry.name === 'platform-export-worker')).toMatchObject({
+    surface: 'internal', auth_mode: 'supabase_jwt',
+    route: {
+      path: '/functions/v1/platform-export-worker', methods: ['POST'], version: 'v1',
+      auth: 'supabase_jwt', published: false, deprecated: false, sunset: null,
+    },
+  });
+});
+
 test('scheduled relay reaches the authenticated worker with an empty outbound queue, never on inline signals', async () => {
   const worker = setup({ [rpc('dispatch')]: () => Response.json({}) });
   const tasks = [];
