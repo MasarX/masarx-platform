@@ -1263,6 +1263,7 @@
           "driver": "Driver",
           "tenant_integrations_approver": "Tenant Integrations Approver",
           "fieldops_money_driver": "FieldOps Money Driver",
+          "platform_exporter": "Platform exporter",
           "super_admin": "Super Admin",
           "supervisor": "Supervisor",
           "client_admin": "Client Admin",

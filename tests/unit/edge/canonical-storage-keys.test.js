@@ -327,17 +327,14 @@ describe('platform export downloads', () => {
     expect(from).not.toHaveBeenCalled();
   });
 
-  test('rejects conflicting workflow and export identifiers before either lookup', async () => {
-    const response = await serve(new Request(`https://example.test/download?resource=platform_export&id=${id}&workflow_run_id=other`, {
+  test.each([
+    ['conflicting identifiers', () => serve(new Request(`https://example.test/download?resource=platform_export&id=${id}&workflow_run_id=other`, {
       headers: { authorization: 'Bearer fixture' },
-    }));
-    expect(response.status).toBe(400);
-    expect(rpc).not.toHaveBeenCalled();
-    expect(from).not.toHaveBeenCalled();
-  });
-
-  test('rejects a malformed job UUID before authorization', async () => {
-    const { response } = await download(record, 16, 'invalid');
+    }))],
+    ['a malformed job UUID', async () => (await download(record, 16, 'invalid')).response],
+  ])('rejects %s before authorization', async (_case, request) => {
+    const response = await request();
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(response.status).toBe(400);
     expect(rpc).not.toHaveBeenCalled();
     expect(from).not.toHaveBeenCalled();

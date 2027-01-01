@@ -1230,6 +1230,7 @@
           "driver": "سائق",
           "tenant_integrations_approver": "معتمد تكاملات المستأجر",
           "fieldops_money_driver": "سائق التحصيل النقدي",
+          "platform_exporter": "مسؤول تصدير بيانات المنصة",
           "super_admin": "المسؤول العام",
           "supervisor": "مشرف",
           "client_admin": "مسؤول العميل",
