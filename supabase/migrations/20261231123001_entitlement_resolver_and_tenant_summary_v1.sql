@@ -2,6 +2,13 @@
 -- State is derived server-side from the subscription and canonical usage rows.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
+SET LOCAL lock_timeout = '10s';
+
+-- A draft plan does not start a subscription. Keep the existing no-limit
+-- behavior until first enrollment, unless staff end it for this tenant.
+INSERT INTO public.feature_flags (name, description, scope_type, enabled, rollout_percentage)
+VALUES ('saas_unenrolled_operations', 'Allow operations before first subscription', 'global', true, 100)
+ON CONFLICT (name) DO NOTHING;
 
 CREATE FUNCTION public.ui_entitlement_state_v1(p_summary jsonb, p_billing_status text)
 RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $function$
@@ -11,7 +18,7 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $f
       OR lower(trim(p_summary #>> '{subscription,status}')) NOT IN ('active', 'trialing', 'past_due', 'suspended')
       OR coalesce(lower(trim(p_billing_status)), '') NOT IN ('active', 'trial', 'suspended') THEN 'unknown'
     -- Only expand arrays after checking their shape. Missing keys produce SQL NULL.
-    WHEN EXISTS (
+    WHEN p_summary->'usage' = '[]'::jsonb OR EXISTS (
       SELECT 1 FROM jsonb_array_elements(p_summary->'usage') item
       WHERE jsonb_typeof(item->'within_plan') IS DISTINCT FROM 'boolean'
          OR jsonb_typeof(item->'enforced') IS DISTINCT FROM 'boolean'
@@ -19,14 +26,72 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $f
     WHEN lower(trim(p_billing_status)) = 'suspended'
       OR lower(trim(p_summary #>> '{subscription,status}')) = 'suspended' THEN 'suspended'
     WHEN lower(trim(p_summary #>> '{subscription,status}')) = 'past_due' THEN 'past_due'
+    WHEN p_summary->'usage' @> '[{"within_plan":false,"enforced":true}]' THEN 'hard_limit'
     WHEN lower(trim(p_billing_status)) = 'trial'
       OR lower(trim(p_summary #>> '{subscription,status}')) = 'trialing' THEN 'trial'
-    WHEN p_summary->'usage' @> '[{"within_plan":false,"enforced":true}]' THEN 'hard_limit'
     WHEN p_summary->'usage' @> '[{"within_plan":false}]' THEN 'soft_limit'
     ELSE 'healthy'
   END;
 $function$;
 REVOKE ALL ON FUNCTION public.ui_entitlement_state_v1(jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Only the summary and write guard call this function, with the server's
+-- own plan summary. Each active metric must occur exactly once and belong
+-- to the current plan. A missing catalog must never pass an empty aggregate.
+CREATE FUNCTION public.resolve_tenant_entitlement_state_v1(p_org uuid, p_summary jsonb, p_billing text)
+RETURNS text LANGUAGE plpgsql STABLE SET search_path TO public, pg_temp AS $function$
+DECLARE
+  v_plan uuid;
+  v_status text;
+  v_valid boolean;
+BEGIN
+  IF p_org IS NULL OR jsonb_typeof(p_summary->'usage') IS DISTINCT FROM 'array' THEN
+    RETURN 'unknown';
+  END IF;
+  SELECT plan_version_id, status INTO v_plan, v_status
+    FROM public.saas_subscriptions WHERE organization_id = p_org;
+  IF NOT FOUND THEN
+    -- All enrollment paths log a plan event, including free trials.
+    -- Profile and payment-method edits can precede the first subscription.
+    IF p_billing IS DISTINCT FROM 'active'
+       OR p_summary->'subscription' IS DISTINCT FROM 'null'::jsonb
+       OR public.feature_flag_enabled_v1('saas_unenrolled_operations', p_org) IS NOT TRUE
+       OR EXISTS (SELECT 1 FROM public.saas_subscription_events WHERE organization_id = p_org
+         AND (plan_version_id IS NOT NULL OR event_type NOT IN ('billing_details.updated',
+           'payment_method.add', 'payment_method.default', 'payment_method.remove', 'limits.agreed')))
+       OR EXISTS (SELECT 1 FROM public.saas_invoices WHERE organization_id = p_org) THEN
+      RETURN 'unknown';
+    END IF;
+  ELSIF p_summary #>> '{subscription,status}' IS DISTINCT FROM v_status
+     OR p_summary #>> '{subscription,plan,plan_version_id}' IS DISTINCT FROM v_plan::text THEN
+    RETURN 'unknown';
+  END IF;
+
+  SELECT count(*) > 0 AND count(*) = count(DISTINCT e.key)
+    AND count(*) = (SELECT count(*) FROM public.saas_entitlements WHERE is_active)
+    AND bool_and((
+      item->>'kind' = e.kind
+      AND jsonb_typeof(item->'used') IN ('number', 'null')
+      AND jsonb_typeof(item->'limit') IN ('number', 'null')
+      AND CASE WHEN v_plan IS NULL THEN
+        item @> '{"reason":"no_subscription","allowed":true,"within_plan":true,"enforced":false,"plan_version_id":null,"limit":null}'
+      ELSE
+        item->>'plan_version_id' = v_plan::text
+        AND jsonb_typeof(item->'reason') = 'string'
+        AND btrim(item->>'reason') NOT IN ('', 'no_subscription')
+        AND item->'allowed' = to_jsonb(item->'within_plan' = 'true'::jsonb OR item->'enforced' = 'false'::jsonb)
+      END
+    ) IS TRUE)
+  INTO v_valid
+  FROM jsonb_array_elements(p_summary->'usage') item
+  LEFT JOIN public.saas_entitlements e ON e.is_active AND e.key = item->>'key';
+  IF v_valid IS NOT TRUE THEN RETURN 'unknown'; END IF;
+  IF v_plan IS NULL THEN RETURN 'healthy'; END IF;
+  RETURN public.ui_entitlement_state_v1(p_summary, p_billing);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.resolve_tenant_entitlement_state_v1(uuid, jsonb, text)
+  FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION public.ui_entitlement_summary_v1(p_organization_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
@@ -37,7 +102,7 @@ DECLARE
   v_billing text;
 BEGIN
   IF v_org IS NULL OR (
-    public.request_role_is_service_v1() IS NOT TRUE
+    current_setting('role') <> 'service_role'
     AND (auth.uid() IS NULL OR (v_org IS DISTINCT FROM public.current_user_org_id()
       AND public.is_platform_user() IS NOT TRUE))
   ) THEN
@@ -46,7 +111,7 @@ BEGIN
   SELECT o.billing_status INTO v_billing FROM public.organizations o WHERE o.id = v_org;
   IF NOT FOUND THEN RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002'; END IF;
   v_summary := public.saas_organization_plan_summary_v1(v_org);
-  v_state := public.ui_entitlement_state_v1(v_summary, v_billing);
+  v_state := public.resolve_tenant_entitlement_state_v1(v_org, v_summary, v_billing);
   RETURN jsonb_build_object(
     'organization_id', v_org,
     'state', v_state,
@@ -64,8 +129,8 @@ GRANT EXECUTE ON FUNCTION public.ui_entitlement_summary_v1(uuid) TO authenticate
 GRANT EXECUTE ON FUNCTION public.ui_entitlement_summary_v1(uuid) TO service_role;
 
 CREATE FUNCTION api.ui_entitlement_summary_v1()
-RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
-  SELECT public.ui_entitlement_summary_v1(public.current_user_org_id());
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, pg_temp AS $function$
+  SELECT public.ui_entitlement_summary_v1(NULL);
 $function$;
 REVOKE ALL ON FUNCTION api.ui_entitlement_summary_v1() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION api.ui_entitlement_summary_v1() TO authenticated;
