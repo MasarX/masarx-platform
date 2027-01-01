@@ -31,6 +31,7 @@ describe('TenantsModule', () => {
     go.mockClear();
     refreshSession.mockClear();
     localStorage.clear();
+    window.history.pushState(null, '', '/platform/tenants');
     tenants.resetTenantSeed();
   });
 
@@ -41,6 +42,15 @@ describe('TenantsModule', () => {
     });
     expect(await screen.findByText('Only platform staff can manage tenants.')).toBeInTheDocument();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('opens the legacy support-access alias on the shared support tab in Arabic RTL', async () => {
+    window.history.pushState(null, '', '/platform/tenants?tab=support');
+    renderWithProviders(<TenantsModule />, { locale: 'ar', identity: staff });
+
+    expect(document.documentElement.dir).toBe('rtl');
+    const supportTab = await screen.findByRole('tab', { name: 'وصول الدعم' });
+    expect(supportTab).toHaveAttribute('aria-selected', 'true');
   });
 
   it('filters the list by group', async () => {

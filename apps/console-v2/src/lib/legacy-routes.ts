@@ -178,7 +178,15 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/overview': '/',
   '/platform/labels': '/platform/labels',
   '/platform/organization-settings': '/platform/organization-settings',
+  // These platform surfaces are served by Console V2. Keep the legacy host
+  // as a temporary, explicit adapter so bookmarks retain the same capability
+  // checks and locale/RTL shell on the V2 destination.
+  '/platform/tenants': '/platform/tenants',
+  '/platform/feature-flags': '/platform/feature-flags',
+  '/platform/releases': '/platform/releases',
+  '/platform/plans': '/platform/plans',
   '/platform/subscription': '/platform/subscription',
+  '/platform/support-access': '/platform/tenants',
   '/reporting': '/insights/reporting',
   '/insights/reporting': '/insights/reporting',
   '/insights/traces': '/insights/traces',
@@ -213,6 +221,7 @@ const LEGACY_PAGE_SEARCH: Partial<Record<keyof typeof LEGACY_CONSOLE_PAGE_REDIRE
   '/operations/exceptions/:resource': [['queue', ':resource']],
   '/operations/public-tracking-requests': [['view', 'changes']],
   '/security/token-rotation': [['tab', 'token-changes']],
+  '/platform/support-access': [['tab', 'support']],
   '/workflows/runs/:run_id': [['focus', ':run_id']],
 };
 

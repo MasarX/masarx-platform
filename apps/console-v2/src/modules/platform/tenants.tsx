@@ -68,6 +68,13 @@ const GROUPS: Record<Group, { tone: KPITone; has: (row: TenantRow) => boolean }>
 };
 const GROUP_KEYS = Object.keys(GROUPS) as Group[];
 
+function initialTab(): Tab {
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'support') {
+    return 'support';
+  }
+  return 'tenants';
+}
+
 function billingLabel(value: string | null, t: Translate): string {
   return value ? (catalogLabel(t, 'platformOrganizations.billingStatus', value) ?? value) : '—';
 }
@@ -412,7 +419,7 @@ export function TenantsModule() {
   const { isPlatformUser } = useIdentity();
   const canRead = useCapability(CAP.ORGANIZATIONS_READ);
   const allowed = canRead && isPlatformUser();
-  const [tab, setTab] = useState<Tab>('tenants');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [group, setGroup] = useState<Group>('total');
   const query = usePlatformTenants(allowed);
   const drawer = useDrawer();
