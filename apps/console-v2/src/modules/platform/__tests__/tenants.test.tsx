@@ -69,6 +69,16 @@ describe('TenantsModule', () => {
     await user.click(within(panel).getByText(toggle));
     expect(within(panel).getByText(access)).toBeVisible();
     expect(within(panel).getByText('tenant_access_blocked', { selector: 'bdi' })).toBeVisible();
+    if (locale === 'ar') {
+      expect(
+        findUntranslated(panel, [
+          'Contract under review',
+          'Demo Operator',
+          'Demo Admin',
+          'admin@example.test',
+        ]),
+      ).toEqual([]);
+    }
   });
 
   it.each([
@@ -135,6 +145,7 @@ describe('TenantsModule', () => {
       const first = (await tenants.ui_platform_tenants_v1()).tenants.find(
         (tenant) => tenant.is_own_organization,
       )!;
+      first.name = 'First tenant';
       const detail = await tenants.ui_platform_tenant_detail_v1('org_seed_paused');
       const row = detail.tenant;
       row.shipments_30d = row.shipments_prev_30d;
@@ -183,6 +194,10 @@ describe('TenantsModule', () => {
       const reason = within(panel).getByText('custom_closed', { selector: 'bdi' });
       expect(reason).toBeVisible();
       expect(reason.closest('li')).toHaveTextContent(access);
+      const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 });
+      expect(reason.closest('li')).toHaveTextContent(percent.format(60 / 130));
+      expect(reason.closest('ul')?.children).toHaveLength(4);
+      expect(within(panel).queryByText('shipment_volume_drop')).toBeNull();
       expect(within(panel).queryByText('tenant_access_blocked')).toBeNull();
     },
   );
