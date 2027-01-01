@@ -355,23 +355,54 @@ describe('gateway full entrypoint auth composition', () => {
     });
 
     test.each([
-      ['hour', '7', '3599'],
-      ['day', '81', '74021'],
-    ])('preserves the %s key quota headers and strips diagnostics', async (quota, limit, reset) => {
+      ['hour', '7', '3599', 'POST', '/api/v1/shipments'],
+      ['day', '81', '74021', 'GET', '/api/v1/shipments/{reference}'],
+    ])('preserves the %s key quota headers and strips diagnostics', async (quota, limit, reset, method, route) => {
       const key = clientKey();
+      const traceId = BODY_ID.replaceAll('-', '');
       const headers = {
         'RateLimit-Limit': limit, 'RateLimit-Remaining': '0', 'RateLimit-Reset': reset, 'retry-after': reset,
       };
       const app = gateway(() => json({
-        action: 'error', status: 429, headers,
+        action: 'error', status: 429, headers, correlation_id: CANONICAL_ID,
         body: { error: 'quota_exceeded', code: 'quota_exceeded', quota, details: { raw: 'private quota diagnostic' } },
       }));
-      const response = await app.handler(call('/api/v1/shipments/ORDER-1', { authorization: 'Bearer ' + key }));
+      const req = new Request(base + route.replace('{reference}', 'ORDER-1'), {
+        method, body: method === 'POST' ? '{}' : undefined,
+        headers: {
+          authorization: 'Bearer ' + key, 'content-type': 'application/json',
+          'x-correlation-id': REQUEST_ID, 'x-request-id': INBOX_ID,
+          traceparent: `00-${traceId}-00f067aa0ba902b7-01`, 'x-masarx-server-client-ip': '198.51.100.7',
+        },
+      });
+      for (const name of ['set', 'append', 'delete']) {
+        Object.defineProperty(req.headers, name, { value: () => { throw new TypeError('immutable request headers'); } });
+      }
+      const response = await app.handler(req, { remoteAddr: { hostname: '203.0.113.42', port: 443, transport: 'tcp' } });
       expect(response.status).toBe(429);
       for (const [name, value] of Object.entries(headers)) expect(response.headers.get(name)).toBe(value);
       expect(app.calls.map(entry => new URL(entry.url).pathname)).toEqual([intake]);
+      expect(app.calls[0].body.p_headers['x-masarx-server-client-ip']).toBe('203.0.113.42');
+      expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+      expect(response.headers.get('x-request-id')).toBe(REQUEST_ID);
+      expect(response.headers.get('traceparent').split('-')[1]).toBe(traceId);
+      expect(response.headers.has('content-length')).toBe(false);
       const body = await response.json();
-      expect(body).toMatchObject({ code: 'quota_exceeded', error: { code: 'quota_exceeded' } });
+      expect(body).toMatchObject({
+        status: 429, code: 'quota_exceeded', error: { code: 'quota_exceeded' },
+        correlation_id: CANONICAL_ID, request_id: REQUEST_ID, trace_id: traceId,
+      });
+      // The operation's published media type determines the required envelope.
+      const spec = JSON.parse(fs.readFileSync(path.join(repoRoot, 'docs/api/openapi.json'), 'utf8'));
+      const content = spec.paths[route][method.toLowerCase()].responses[429].content;
+      expect(Object.keys(content)).toEqual([response.headers.get('content-type').split(';')[0]]);
+      if (content['application/problem+json']) {
+        expect(body).toMatchObject({
+          type: 'https://masarx.dev/problems/quota_exceeded', title: 'Too Many Requests',
+          instance: `urn:masarx:request:${CANONICAL_ID}`, detail: expect.any(String), detail_ar: expect.any(String),
+        });
+        expect(body.detail).toBe(body.message);
+      }
       expect(JSON.stringify([body, app.logs])).not.toContain('private quota diagnostic');
       expect(JSON.stringify([body, app.logs])).not.toContain(key);
     });
