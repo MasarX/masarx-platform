@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230123011_saas_payment_adapters_dunning_v1.sql",
+    "sha256": "a3dfe03871da3d2e6cf509f397cefa67864d5cff6ebc95e63ef174a80e02f2ed",
+    "issue": 3000,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T05:15:01Z",
+    "reason": "Adds restricted payment tables and a retry policy view. Locks the original checkout intent, schedules hourly dunning and enforces provider or invoice grace in standing. No existing tables, columns or rows are removed."
   }
 ]
