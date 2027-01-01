@@ -132,7 +132,17 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.'),
   ('public.clear_user_device_push_token_v1(uuid,text)',
-   'Clears push_token only on the caller''s own device row (matched on auth.uid()) or an exact (device_id, push_token) pair held by a shared device.');
+   'Clears push_token only on the caller''s own device row (matched on auth.uid()) or an exact (device_id, push_token) pair held by a shared device.'),
+  ('public.rbac_assignment_visible_v1(uuid,uuid)',
+   'RLS checks only the current tenant caller against active membership and the requested scope.'),
+  ('public.rbac_branch_visible_v1(uuid,boolean)',
+   'RLS checks only whether the requesting user is in scope for the branch.'),
+  ('public.user_has_scoped_permission_v1(text,uuid,uuid)',
+   'Resolves a permission only after requiring active membership, same-tenant scope reachability, and an effective scoped RBAC assignment.'),
+  ('public.user_has_scoped_role_v1(text,uuid,uuid)',
+   'Resolves a role key only after requiring an authorized hierarchy scope and an effective same-tenant assignment.'),
+  ('public.user_has_permission_v1(text,uuid,uuid)',
+   'Delegates the explicit scoped permission contract to user_has_scoped_permission_v1 with the requested organization boundary.');
 
 -- Match the effective EXECUTE scope in 045a. Files run in separate
 -- transactions, and the Node pg runner reads each file as plain SQL.

@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20261230102546_acc02_scoped_rbac_v1.sql",
+    "sha256": "f04d34ddeb43a5918133cd573640c7bd7abecbae7c3c8a6e93872ae5a120889b",
+    "issue": 3005,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-30T14:30:30Z",
+    "reason": "Replace the temporary unscoped-only constraint with a tenant-bound hierarchy foreign key and validation in one transaction. Preserve access windows, bind branch writes to the authorized tenant and extend the executor receipt only for approved policy dependencies. No table, column or tenant row is removed."
   }
 ]
