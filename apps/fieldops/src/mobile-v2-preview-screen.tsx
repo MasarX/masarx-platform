@@ -61,6 +61,7 @@ import { createMobileAttestRpc } from "./mobile-attestation-envelope";
 import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
 import {
+  isDeferredFieldOpsProof,
   MOBILE_SYNC_POLICY_STALE_TIME_MS,
   readMobileSyncPolicy,
 } from "./mobile-sync-policy";
@@ -805,6 +806,11 @@ const EMPTY_MOBILE_V2_SUPERVISOR_QUEUE: MobileV2SupervisorQueueEnvelope = Object
   canDecide: false,
 });
 const MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET = "fieldops-evidence";
+
+function queuedProofStatus(error: unknown): "deferred" | "queued" | null {
+  if (!isMobileV2WriteQueued(error)) return null;
+  return isDeferredFieldOpsProof(error, "submit_fieldops_proof_v1") ? "deferred" : "queued";
+}
 
 function isMobileV2VehicleAngleId(value: string): value is MobileV2VehicleAngleId {
   return value === "front" || value === "rear" || value === "left" || value === "right";
@@ -2881,10 +2887,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           });
           setActiveTabId("mobile-pickups");
         } catch (err) {
-          if (isMobileV2WriteQueued(err)) {
+          const proofStatus = queuedProofStatus(err);
+          if (proofStatus !== null) {
             setToast({
               id: `pickup-closeout-queued-${Date.now()}`,
-              message: strings.delivered.waitingToSend,
+              message: proofStatus === "deferred" ? strings.delivered.proofPendingSync : strings.delivered.waitingToSend,
               kind: "info",
             });
             setActiveTabId("mobile-pickups");
@@ -3176,7 +3183,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
     evidence: Record<string, unknown>,
-    onRecorded: (waitingToSend: boolean) => void,
+    onRecorded: (proofStatus: MobileV2DeliveredReceipt["proofStatus"]) => void,
     expectedProofKeys?: ReadonlyArray<string>,
     expectedPartialParcelCodes?: ReadonlyArray<string>,
   ): void => {
@@ -3192,7 +3199,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       if (isShowcase) {
         // `?v2=preview` showcase — no live client; the design canvas
         // records the outcome optimistically on-device.
-        onRecorded(!online);
+        onRecorded(online ? "confirmed" : "queued");
       } else {
         // Native shell with a non-persisted stop id — the real stop row
         // never resolved. Surface honest guidance; never fabricate a
@@ -3282,13 +3289,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               });
               return;
             }
-            onRecorded(false);
+            onRecorded("confirmed");
           }).finally(() => setPodReadbackPending(false));
         },
         onError: (err) => {
           setPodReadbackPending(false);
-          if (isMobileV2WriteQueued(err)) {
-            onRecorded(true);
+          const proofStatus = queuedProofStatus(err);
+          if (proofStatus !== null) {
+            onRecorded(proofStatus);
             return;
           }
           // #984, #1757: a known refusal gets its translated recovery text, any
@@ -8064,7 +8072,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     tenderedAmount: commitContext.codTenderedAmount,
                   },
                 }),
-                (waitingToSend) => {
+                (proofStatus) => {
                   clearActivePodArtifacts();
                   const cash = liveStop.cod?.amount ?? 0;
                   setDelivered({
@@ -8079,7 +8087,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                           ? formatMobileV2Amount(cash, ctx.locale)
                           : formatMobileV2CurrencyCompact(cash, livePodCurrency, { locale: ctx.locale })
                         : null,
-                      waitingToSend,
+                      proofStatus,
                     },
                   });
                 },
@@ -8101,11 +8109,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   context: failContext,
                   capturedAt: new Date().toISOString(),
                 }),
-                (waitingToSend) => {
+                (proofStatus) => {
                   setToast({
                     id: `fail-${reason.code}-${Date.now()}`,
-                    message: waitingToSend ? strings.pod.savedOnPhone : formatFieldOpsTemplate(strings.pod.deliveryFailedReason, { reason: resolveMobileV2PodFailReasonLabel(reason, strings) }, ctx.locale),
-                    kind: reason.escalate ? "danger" : "warning",
+                    message: proofStatus === "deferred"
+                      ? strings.delivered.proofPendingSync
+                      : proofStatus === "queued"
+                        ? strings.pod.savedOnPhone
+                        : formatFieldOpsTemplate(strings.pod.deliveryFailedReason, { reason: resolveMobileV2PodFailReasonLabel(reason, strings) }, ctx.locale),
+                    kind: proofStatus === "deferred" ? "info" : reason.escalate ? "danger" : "warning",
                   });
                   setPodFailSheetOpen(false);
                   clearActivePodArtifacts();

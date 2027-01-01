@@ -355,7 +355,7 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
       ["bay-board", tiles.bayBoard, tiles.bayBoardSub],
       ["inbound", tiles.inboundDock, tiles.inboundDockSub],
       ["hold", strings.shell.screenTitles.hold, tiles.holdSub],
-      ["sync", strings.taskViews.typeSync, tiles.syncSub],
+      ["sync", strings.taskViews.typeSync, strings.outbox.savedLocally],
     ];
   };
 

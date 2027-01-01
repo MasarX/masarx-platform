@@ -1251,6 +1251,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     scanA11y: "مسح ملصق",
   },
   outbox: {
+    savedLocally: "محفوظ على هذا الهاتف",
     queueSummary: "للإرسال: {count}، {status}",
     title: "بانتظار الإرسال",
     connectivity: {
@@ -1759,6 +1760,9 @@ export const AR_STRINGS: FieldOpsStrings = {
     parcels: "الطرود: {count}",
     parcelsPart: "الطرود: {count} من {total}",
     proofSaved: "حُفظ الإثبات",
+    pendingTitle: "التسليم بانتظار المزامنة",
+    partialPendingTitle: "التسليم الجزئي بانتظار المزامنة",
+    proofPendingSync: "حُفظ الإثبات على هذا الهاتف بانتظار المزامنة.",
     waitingToSend: "محفوظ، يُرسل عند الاتصال",
     nextStop: "التالي، المحطة {seq}",
     goToStop: "إلى المحطة {seq}",
@@ -2884,7 +2888,6 @@ export const AR_STRINGS: FieldOpsStrings = {
       inboundDockSub: "شاحنات للتفريغ",
       manifest: "قائمة التحميل",
       holdSub: "تحتاج قرارًا",
-      syncSub: "محفوظ في هذا الهاتف",
     },
     driversInQueueHeading: "سائقون ينتظرون",
     coldLabel: "مبرّدة",

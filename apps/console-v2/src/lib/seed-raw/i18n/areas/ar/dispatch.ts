@@ -215,6 +215,7 @@ const messages: CatalogShape<typeof English> = {
       },
       invalidFailure: 'اختر سببًا صالحًا للمحاولة الفاشلة',
       closeoutSaved: 'أُغلقت المحطة {seq} - {status}',
+      closeoutPending: 'طلب إغلاق المحطة قيد الانتظار. حدّث الصفحة لاحقًا للتأكد ولا تُعد الإرسال.',
       closeoutFailed: 'تعذّر إغلاق المحطة. حاول مرة أخرى.',
     },
     reconcile: {

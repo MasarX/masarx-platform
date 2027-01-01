@@ -18,6 +18,8 @@ import { parseMobileV2NavigationPayload } from "../../../apps/fieldops/src/mobil
 import type { MobileV2Connectivity, MobileV2OutboxDisplayEntry } from "../../../apps/fieldops/src/mobile-v2-connectivity";
 import type { MobileV2OutboxHandle, MobileV2RpcContext } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import type { MobileV2StopDetail, MobileV2StopScreenProps } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
+import type { MobileV2PodScreenProps } from "../../../apps/fieldops/src/mobile-v2-pod-screen";
+import type { MobileV2DeliveredReceipt } from "../../../apps/fieldops/src/mobile-v2-delivered-screen";
 import type { MobileV2SyncQueueScreenProps } from "../../../apps/fieldops/src/mobile-v2-sync-queue-screen";
 
 const rpcModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
@@ -253,13 +255,13 @@ function latestDrawer(): DrawerProps {
   return drawer.props as unknown as DrawerProps;
 }
 
-function findComponentProps<T>(node: React.ReactNode, componentName: string): T | undefined {
+function findComponentProps<T>(node: React.ReactNode, componentName: string, testID?: string): T | undefined {
   for (const child of React.Children.toArray(node)) {
     if (!React.isValidElement<Record<string, unknown>>(child)) continue;
-    if (typeof child.type === "function" && child.type.name === componentName) {
+    if (typeof child.type === "function" && child.type.name === componentName && (!testID || child.props.testID === testID)) {
       return child.props as unknown as T;
     }
-    const match = findComponentProps<T>(child.props.children as React.ReactNode, componentName);
+    const match = findComponentProps<T>(child.props.children as React.ReactNode, componentName, testID);
     if (match !== undefined) return match;
   }
   return undefined;
@@ -378,6 +380,101 @@ describe("FieldOps V2 Outbox shell header, subtitle, mount and manual sync toast
       kind: "danger",
     });
     liveView.unmount();
+  });
+
+  function renderProofShell(result: "deferred" | "offline" | "storage-error") {
+    const enqueue = jest.fn(async () => {
+      if (result === "storage-error") throw new Error("Storage full");
+      return { id: "queued-proof" };
+    });
+    const supabase = {
+      rpc: async (name: string) => ({
+        data: name === "resolve_fieldops_pickups_v1"
+          ? [{ route_stop_id: FAILED_RETURN_STOP_ID, expected_qty: 1, picked: 1, status: "pending" }]
+          : [],
+        error: null,
+      }),
+      schema: () => ({
+        rpc: async (name: string) => {
+          if (name !== "submit_fieldops_proof_v1") return { data: [], error: null };
+          if (result === "offline") throw new TypeError("Failed to fetch");
+          return { data: null, status: 429, error: {
+            code: "PT429", details: "route_stop_closeout_deferred", message: "Closeout pending",
+          } };
+        },
+      }),
+    } as unknown as NonNullable<MobileV2RpcContext["supabase"]>;
+    rpcContextOverride = { supabase, activeRole: "driver", outbox: { enqueue } };
+    stopDetailOverride = {
+      ...makeFailedStopDetail(FAILED_RETURN_STOP_ID),
+      closeout: undefined,
+      parcels: [{ id: "p-1", code: "PCL-1", status: "scanned" }, { id: "p-2", code: "PCL-2", status: "pending" }],
+    };
+    renderOutboxShell("ar-SA", { connectivity: { online: result !== "offline", queueCount: 0, syncing: false } });
+    return enqueue;
+  }
+
+  test.each([
+    ["delivered", "deferred"],
+    ["partial", "deferred"],
+    ["failed", "deferred"],
+    ["failed", "offline"],
+    ["failed", "storage-error"],
+  ] as const)("reports %s proof after %s through the submission callback", async (outcome, result) => {
+    const enqueue = renderProofShell(result);
+    act(() => latestDrawer().onSelectItem({ id: "mobile-route", label: "Route" }));
+    act(() => findRouteScreen(latestShell().children)!.onSelectStop(`stop:${FAILED_RETURN_STOP_ID}`));
+    act(() => {
+      const stop = findStopScreen(latestShell().children)!;
+      if (outcome === "failed") stop.onFail!();
+      else stop.onPodSubmit!();
+    });
+    const pod = findComponentProps<MobileV2PodScreenProps>(latestShell().children, "MobileV2PodScreen")!;
+    act(() => {
+      if (outcome === "failed") {
+        pod.onSubmitFail(pod.policy.failReasons[0]!, {
+          note: "No answer", photoCaptured: false, escalateAcknowledged: false, artifactIds: [],
+        });
+      } else {
+        pod.onCommit({
+          outcome, methods: ["scan"], scanCodes: outcome === "partial" ? ["PCL-1"] : ["PCL-1", "PCL-2"],
+          artifactIds: [], artifacts: [], deliveredBoxIds: [], deliveredBoxNumbers: [],
+          otpCode: null, codTenderedAmount: null, handoverMode: "named_recipient", signatureArtifactId: null,
+        });
+      }
+    });
+    await waitFor(() => {
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      if (outcome === "failed") {
+        const expected = {
+          deferred: { message: AR_STRINGS.delivered.proofPendingSync, kind: "info" },
+          offline: { message: AR_STRINGS.pod.savedOnPhone, kind: "warning" },
+          "storage-error": { message: AR_STRINGS.pod.proofFailed, kind: "danger" },
+        };
+        expect(latestShell().toast).toMatchObject(expected[result]);
+      } else {
+        const view = findComponentProps<{ receipt: MobileV2DeliveredReceipt }>(latestShell().children, "MobileV2DeliveredScreen");
+        expect(view?.receipt).toMatchObject({ proofStatus: "deferred", parcelsExpected: outcome === "partial" ? 2 : null });
+      }
+    });
+  });
+
+  test.each(["deferred", "offline"] as const)("pickup proof uses the %s notice", async (result) => {
+    const enqueue = renderProofShell(result);
+    act(() => latestDrawer().onSelectItem({ id: "mobile-pickup-detail", label: "Pickup" }));
+    const pickup = await waitFor(() => {
+      const detail = findComponentProps<{ onConfirm: () => void }>(latestShell().children, "MobileV2PickupDetailScreen");
+      expect(detail).toBeDefined();
+      return detail!;
+    });
+    act(() => pickup.onConfirm());
+    const queue = findComponentProps<{ onPress: () => void }>(latestChildren(), "FxButton", "mobile-action-composer-queue");
+    act(() => queue!.onPress());
+    await waitFor(() => expect(latestShell().toast).toMatchObject({
+      kind: "info",
+      message: result === "deferred" ? AR_STRINGS.delivered.proofPendingSync : AR_STRINGS.delivered.waitingToSend,
+    }));
+    expect(enqueue).toHaveBeenCalledTimes(1);
   });
 
   test.each([

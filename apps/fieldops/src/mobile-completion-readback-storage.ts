@@ -1,6 +1,7 @@
 import type { createMobileClient } from "@masarx/auth/mobile";
 import type { KeyValueStore, OutboxEntry, OutboxSyncOptions, OutboxSyncResult, RpcExecutor } from "@masarx/mobile-core";
 import type { AcceptedReturnScan } from "./mobile-return-scan";
+import { isDeferredFieldOpsProof } from "./mobile-sync-policy";
 import { boundedMobileRead } from "./mobile-request-timeout";
 import { pendingExpectation, normalizedReadbackMatches } from "./mobile-normalized-readback";
 import { financialCompletionExpectation, financialReadbackMatches } from "./mobile-financial-task-contract";
@@ -431,7 +432,7 @@ export function syncCompletionOutbox(
 ) {
   const observeCompletion = completionSuccessObserver(store, readScope);
   const observeIncident = incidentSuccessObserver(store, readScope);
-  return outbox.sync(executor, { ...options, onSucceeded: async (entry, result) => {
+  return outbox.sync(executor, { ...options, isDeferred: isDeferredFieldOpsProof, onSucceeded: async (entry, result) => {
     try { await observeCompletion(entry, result); }
     finally {
       try { await observeIncident(entry, result); }

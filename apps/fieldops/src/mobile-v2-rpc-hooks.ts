@@ -48,6 +48,7 @@ import {
 } from "./mobile-v2-trace-context";
 import {
   canRunMobileSync,
+  isDeferredFieldOpsProof,
   resolveMobileSyncOutboxOptions,
   type MobileSyncPolicy,
   type MobileSyncTrigger,
@@ -978,6 +979,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
       limit?: number;
       force?: boolean;
       shouldRetry?: (error: unknown) => boolean;
+      isDeferred?: (error: unknown, rpc: string) => boolean;
       executeEntry?: (entry: MobileV2OutboxEntryView, executor: RpcExecutor) => Promise<unknown>;
       onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
       backoff?: { base: number; max: number };
@@ -1086,6 +1088,7 @@ export async function drainMobileV2Outbox(params: {
         limit: effectiveLimit,
         force: force === true,
         shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection) && isRetryableRpcError(error),
+        isDeferred: isDeferredFieldOpsProof,
         ...(trackEntry ? { executeEntry } : {}),
         ...(onSucceeded !== undefined ? { onSucceeded } : {}),
         ...(policyOptions !== undefined

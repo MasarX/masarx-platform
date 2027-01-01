@@ -746,6 +746,8 @@ export type OutboxSyncOptions = {
   /** Replay queued/failed entries immediately, ignoring retry backoff. */
   force?: boolean;
   shouldRetry?: (error: unknown) => boolean;
+  /** Server admission was deferred before execution. Back off without consuming a failed attempt. */
+  isDeferred?: (error: unknown, rpc: string) => boolean;
   backoff?: { base: number; max: number };
   staleInFlightMs?: number;
   maxAttempts?: number;
@@ -859,8 +861,9 @@ export function createOutbox(store: OutboxStore) {
         }
         const attemptCount = (Number.isSafeInteger(entry.attempt_count) && entry.attempt_count >= 0
           ? Math.min(entry.attempt_count, Number.MAX_SAFE_INTEGER - 1) : 0) + 1;
-        const retriable = shouldRetry(error);
-        const status: OutboxEntryStatus = retriable && attemptCount < maxAttempts ? "failed" : "dead";
+        const deferred = options.isDeferred?.(error, entry.rpc) === true;
+        const status: OutboxEntryStatus =
+          deferred || (shouldRetry(error) && attemptCount < maxAttempts) ? "failed" : "dead";
         if (status === "dead") result.dead += 1;
         else result.failed += 1;
 
@@ -870,7 +873,7 @@ export function createOutbox(store: OutboxStore) {
 
         await store.update(entry.id, {
           status,
-          attempt_count: attemptCount,
+          attempt_count: deferred ? entry.attempt_count : attemptCount,
           last_error: serializeError(error),
           next_attempt_at: nextAttemptAt,
           updated_at: createOutboxNow(),

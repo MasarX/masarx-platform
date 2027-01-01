@@ -43,6 +43,13 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+// Both the direct proof RPC and the tracked replay preserve PostgREST details.
+// The background executor can omit HTTP status. Other rate limits keep their normal budget.
+export function isDeferredFieldOpsProof(error: unknown, rpc: string): boolean {
+  const { code, details } = asRecord(error);
+  return rpc === "submit_fieldops_proof_v1" && code === "PT429" && details === "route_stop_closeout_deferred";
+}
+
 function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }

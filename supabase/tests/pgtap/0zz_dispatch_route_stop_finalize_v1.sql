@@ -6,7 +6,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(78);
+SELECT plan(87);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_dispatch_route_stop_finalize_v1()
 RETURNS SETOF TEXT
@@ -40,6 +40,9 @@ DECLARE
   v_task_id UUID;
   v_task_done_event_id UUID;
   v_console_closeout_readback RECORD;
+  v_busy_request UUID;
+  v_dispatch_sql TEXT;
+  v_original_payload JSONB;
 
   v_domain_event_id UUID;
   v_domain_event_run_id UUID;
@@ -288,6 +291,46 @@ BEGIN
 
   RETURN NEXT ok(v_task_done_event_id IS NOT NULL, 'driver transitions route_stop task to completed');
 
+  -- Console committed the transition before asking for closeout. Simulate a
+  -- full tenant queue and ensure the same pending event survives the RPC error.
+  EXECUTE 'SET LOCAL ROLE postgres';
+  SELECT de.id, de.payload INTO STRICT v_domain_event_id, v_original_payload
+    FROM public.domain_events de
+   WHERE de.organization_id = v_org AND de.event_type = 'task.completed.route_stop_execute'
+     AND de.payload->>'task_event_id' = v_task_done_event_id::text;
+  INSERT INTO public.system_work_noisy_neighbor_policy (scope_type, scope_id, queue_key, max_inflight)
+    VALUES ('tenant', v_org, 'requests', 1);
+  INSERT INTO public.domain_events (organization_id, event_type, status)
+    VALUES (v_org, 'test.busy', 'processing') RETURNING id INTO v_busy_request;
+  v_dispatch_sql := format('SELECT * FROM api.ui_finalize_route_stop_closeout_event_v1(%L::uuid, 1)',
+    v_task_done_event_id);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(v_dispatch_sql, 'PT429', 'Route stop closeout pending',
+    'a full request queue defers a real task closeout');
+  RETURN NEXT throws_ok('SELECT * FROM api.ui_finalize_route_stop_closeout_event_v1(gen_random_uuid())',
+    '23503', NULL, 'a missing task event remains permanent under a cap');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok(EXISTS (SELECT FROM public.domain_events de WHERE de.id = v_domain_event_id
+    AND de.status = 'pending' AND de.workflow_run_id IS NULL AND de.payload = v_original_payload)
+    AND NOT EXISTS (SELECT FROM public.shipment_actions sa WHERE sa.shipment_id = v_shipment
+                    AND sa.action_data->>'task_event_id' = v_task_done_event_id::text),
+    'the committed event and proof remain queued without an action');
+  UPDATE public.domain_events SET status = 'failed' WHERE id = v_domain_event_id;
+  RETURN NEXT throws_ok(v_dispatch_sql, '23503', NULL, 'a failed dispatch is not capacity deferral');
+  UPDATE public.domain_events SET status = 'pending', payload = payload - 'task_event_payload'
+    WHERE id = v_domain_event_id;
+  RETURN NEXT throws_ok(v_dispatch_sql, '23514', NULL, 'a malformed event is permanent even under a cap');
+  UPDATE public.domain_events SET payload = v_original_payload - 'task_event_id' WHERE id = v_domain_event_id;
+  RETURN NEXT throws_ok(v_dispatch_sql, '23503', NULL, 'an unrelated domain event does not qualify for deferral');
+  UPDATE public.domain_events SET payload = v_original_payload WHERE id = v_domain_event_id;
+  UPDATE public.domain_events SET status = 'completed' WHERE id = v_busy_request;
+  UPDATE public.system_work_noisy_neighbor_policy SET enabled = false WHERE scope_id = v_org AND queue_key = 'requests';
+  UPDATE public.system_work_worker_state SET paused = true WHERE worker_name = 'domain_events_worker';
+  RETURN NEXT throws_ok(v_dispatch_sql, 'PT429', 'Route stop closeout pending',
+    'a paused request worker cannot be bypassed by closeout');
+  UPDATE public.system_work_worker_state SET paused = false WHERE worker_name = 'domain_events_worker';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
   SELECT *
     INTO v_console_closeout_readback
     FROM api.ui_finalize_route_stop_closeout_event_v1(v_task_done_event_id)
@@ -303,7 +346,12 @@ BEGIN
     'Console V2 closeout readback wrapper returns shipment_action proof'
   );
 
+  RETURN NEXT is((SELECT r.shipment_action_id FROM api.ui_finalize_route_stop_closeout_event_v1(
+    v_task_done_event_id) r), v_console_closeout_readback.shipment_action_id,
+    'another closeout read returns the same action after recovery');
   EXECUTE 'SET LOCAL ROLE service_role';
+  RETURN NEXT is((SELECT count(*) FROM public.shipment_actions sa WHERE sa.shipment_id = v_shipment
+    AND sa.payment_collection_outcome = 'collected'), 1::bigint, 'only one payment was collected');
 
   SELECT id, workflow_run_id
     INTO v_domain_event_id, v_domain_event_run_id

@@ -12657,6 +12657,68 @@ describe('data-source live backend substrate', () => {
     });
   });
 
+  describe('route-stop dispatch capacity', () => {
+    const taskId = '00000000-0000-4000-8000-000000000081';
+    const eventId = '00000000-0000-4000-8000-000000000082';
+    const transition = { payload: { route_stop_completion: { completion_kind: 'full' } } };
+    const committed = { data: { task_id: taskId, task_event_id: eventId }, error: null };
+    const deferred = { data: null, error: { code: 'PT429', details: 'route_stop_closeout_deferred' } };
+    const proof = { task_event_id: eventId, workflow_run_id: 'run', workflow_status: 'completed', shipment_action_id: 'action' };
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('retries only the same committed event and verifies the action after admission', async () => {
+      const ds = await import('../data-source');
+      mocks.rpc.mockResolvedValueOnce(committed).mockResolvedValueOnce(deferred)
+        .mockResolvedValueOnce({ data: [proof], error: null })
+        .mockResolvedValueOnce({ data: { id: eventId, task_id: taskId }, error: null })
+        .mockResolvedValueOnce({ data: { id: taskId, status: 'completed' }, error: null });
+      vi.useFakeTimers();
+      const result = ds.transition_task_v1(taskId, transition);
+      await vi.runAllTimersAsync();
+      await expect(result).resolves.toMatchObject({ ok: true, task_event_id: eventId });
+      expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual([
+        'transition_task_v1', 'ui_finalize_route_stop_closeout_event_v1',
+        'ui_finalize_route_stop_closeout_event_v1', 'ui_get_resource_v1', 'ui_get_resource_v1',
+      ]);
+      expect(mocks.rpc.mock.calls.slice(1, 3).map(([, args]) => args)).toEqual([
+        { p_task_event_id: eventId }, { p_task_event_id: eventId },
+      ]);
+    });
+
+    it('reports pending without a second transition or false success when still capped', async () => {
+      const ds = await import('../data-source');
+      mocks.rpc.mockResolvedValueOnce(committed).mockResolvedValue(deferred);
+      vi.useFakeTimers();
+      const result = expect(ds.transition_task_v1(taskId, transition)).rejects.toBeInstanceOf(ds.RouteStopCloseoutPendingError);
+      await vi.runAllTimersAsync();
+      await result;
+      expect(mocks.rpc).toHaveBeenCalledTimes(4);
+      expect(mocks.rpc.mock.calls.slice(1).every(([name, args]) =>
+        name === 'ui_finalize_route_stop_closeout_event_v1' && args.p_task_event_id === eventId)).toBe(true);
+    });
+
+    it.each([
+      { data: null, error: { ...deferred.error, code: '23503' } },
+      { data: null, error: { ...deferred.error, details: 'other_limit' } },
+      { data: { ...proof, task_event_id: 'different' }, error: null },
+      { data: { ...proof, workflow_status: 'pending' }, error: null },
+      { data: { ...proof, shipment_action_id: null }, error: null },
+    ])('does not retry missing, unrelated or malformed readback %j', async (response) => {
+      const ds = await import('../data-source');
+      mocks.rpc.mockResolvedValueOnce(committed).mockResolvedValueOnce(response);
+      await expect(ds.transition_task_v1(taskId, transition)).rejects.toThrow(/route-stop closeout/);
+      expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires a closeout event before attempting readback', async () => {
+      const ds = await import('../data-source');
+      mocks.rpc.mockResolvedValueOnce({ data: { task_id: taskId }, error: null });
+      await expect(ds.transition_task_v1(taskId, transition)).rejects.toThrow('missing closeout task_event_id');
+      expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('fails closed when task transition returns weak backend evidence or no task readback', async () => {
     mocks.rpc
       .mockResolvedValueOnce({ data: {}, error: null })
