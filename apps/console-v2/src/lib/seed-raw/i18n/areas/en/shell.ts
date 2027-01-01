@@ -103,6 +103,7 @@ const messages = {
       search: 'Search tenants',
       searchPlaceholder: 'Name or organization ID',
       loading: 'Loading organizations…',
+      loadMore: 'Load more tenants',
       none: 'No organizations available.',
       noMatch: 'No tenants match this search.',
     },

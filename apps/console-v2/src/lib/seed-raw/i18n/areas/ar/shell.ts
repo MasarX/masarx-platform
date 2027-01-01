@@ -102,6 +102,7 @@ const messages: CatalogShape<typeof English> = {
       search: 'البحث في المستأجرين',
       searchPlaceholder: 'الاسم أو معرّف المؤسسة',
       loading: 'جارٍ تحميل المؤسسات…',
+      loadMore: 'تحميل المزيد من المستأجرين',
       none: 'لا توجد مؤسسات متاحة.',
       noMatch: 'لا يوجد مستأجر يطابق هذا البحث.',
     },

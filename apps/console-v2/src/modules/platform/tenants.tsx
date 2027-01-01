@@ -1,8 +1,9 @@
 // tenants.tsx: platform staff see every tenant's health and usage, change its status and open it as support.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
+import { Icon } from '@/components/Icon';
 import { KPICard, type KPITone } from '@/components/KPICard';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
@@ -10,8 +11,12 @@ import { pushToast } from '@/components/toastStore';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { catalogLabel } from '@/lib/decision-labels';
+import { TENANT_STATUSES } from '@/lib/data-source/tenants';
 import type {
   SupportSession,
+  TenantDirectoryCursor,
+  TenantDirectoryQuery,
+  TenantGroup,
   TenantAction,
   TenantDetail,
   TenantHealth,
@@ -40,7 +45,6 @@ import {
 import { ToolFacts } from './tool-tabs';
 
 type Tab = 'tenants' | 'support';
-type Group = 'total' | 'active' | 'attention' | 'stopped';
 type PanelAction = TenantAction | 'support_access';
 
 const HEALTH_KIND: Record<TenantHealth, ChipKind> = { good: 'good', attention: 'warn', blocked: 'danger' };
@@ -57,16 +61,13 @@ const ACTIONS: readonly PanelAction[] = [
 const NEEDS_NAME: ReadonlySet<PanelAction> = new Set(['close', 'erase']);
 const DURATIONS = [15, 30, 60, 120, 240];
 
-const GROUPS: Record<Group, { tone: KPITone; has: (row: TenantRow) => boolean }> = {
-  total: { tone: 'neutral', has: () => true },
-  active: { tone: 'good', has: (row) => row.lifecycle_status === 'active' },
-  attention: { tone: 'warn', has: (row) => row.health === 'attention' },
-  stopped: {
-    tone: 'danger',
-    has: (row) => row.lifecycle_status === 'suspended' || row.lifecycle_status === 'closing',
-  },
+const GROUPS: Record<TenantGroup, KPITone> = {
+  total: 'neutral',
+  active: 'good',
+  attention: 'warn',
+  stopped: 'danger',
 };
-const GROUP_KEYS = Object.keys(GROUPS) as Group[];
+const GROUP_KEYS = Object.keys(GROUPS) as TenantGroup[];
 
 function billingLabel(value: string | null, t: Translate): string {
   return value ? (catalogLabel(t, 'platformOrganizations.billingStatus', value) ?? value) : '—';
@@ -413,8 +414,26 @@ export function TenantsModule() {
   const canRead = useCapability(CAP.ORGANIZATIONS_READ);
   const allowed = canRead && isPlatformUser();
   const [tab, setTab] = useState<Tab>('tenants');
-  const [group, setGroup] = useState<Group>('total');
-  const query = usePlatformTenants(allowed);
+  const [group, setGroup] = useState<TenantGroup>('total');
+  const [typed, setTyped] = useState('');
+  const [filters, setFilters] = useState<
+    Pick<TenantDirectoryQuery, 'search' | 'lifecycle_status' | 'billing_status'>
+  >({});
+  const [cursors, setCursors] = useState<TenantDirectoryCursor[]>([]);
+  useEffect(() => {
+    if (typed.trim() === (filters.search ?? '')) return;
+    const timer = setTimeout(() => {
+      setFilters((previous) => ({ ...previous, search: typed.trim() }));
+      setCursors([]);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [typed, filters.search]);
+  const { query, counts } = usePlatformTenants(
+    { ...filters, group },
+    cursors.at(-1) ?? null,
+    allowed && tab === 'tenants',
+  );
+  const next = query.data?.next_cursor;
   const drawer = useDrawer();
   const modal = useModal();
   const columns = useMemo(() => tenantColumns(t), [t]);
@@ -426,7 +445,6 @@ export function TenantsModule() {
       })),
     [query.data],
   );
-  const shown = useMemo(() => rows.filter(GROUPS[group].has), [rows, group]);
 
   const openAction = (action: PanelAction, { tenant, support_session_max_minutes }: TenantDetail) => {
     const onClose = () => modal.close();
@@ -469,14 +487,6 @@ export function TenantsModule() {
           <ModuleTabPanel idPrefix="tenants" active={tab}>
             {tab === 'support' ? (
               <SupportTab />
-            ) : query.isLoading ? (
-              <StateView kind="loading" />
-            ) : query.isError ? (
-              <StateView
-                kind="error"
-                title={t('platformTenants.loadFailed')}
-                onRetry={() => void query.refetch()}
-              />
             ) : (
               <>
                 <div
@@ -488,19 +498,106 @@ export function TenantsModule() {
                     <KPICard
                       key={key}
                       label={t(`platformTenants.kpi.${key}`)}
-                      value={fmtNumber(rows.filter(GROUPS[key].has).length)}
-                      tone={GROUPS[key].tone}
+                      value={counts ? fmtNumber(counts[key]) : '—'}
+                      tone={GROUPS[key]}
                       pressed={group === key}
-                      onToggle={() => setGroup(group === key ? 'total' : key)}
+                      onToggle={() => {
+                        setGroup(group === key ? 'total' : key);
+                        setCursors([]);
+                      }}
                     />
                   ))}
+                </div>
+                <div className="view-bar">
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <select
+                      aria-label={t('platformTenants.columns.status')}
+                      value={filters.lifecycle_status ?? ''}
+                      onChange={({ target }) => {
+                        setFilters({
+                          ...filters,
+                          lifecycle_status: TENANT_STATUSES.find((key) => key === target.value),
+                        });
+                        setCursors([]);
+                      }}
+                    >
+                      <option value="">{t('platformTenants.allStatuses')}</option>
+                      {TENANT_STATUSES.map((key) => (
+                        <option key={key} value={key}>
+                          {t(`platformTenants.status.${key}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field" style={{ marginBottom: 0 }}>
+                    <select
+                      aria-label={t('platformTenants.columns.billing')}
+                      value={filters.billing_status ?? ''}
+                      onChange={({ target }) => {
+                        setFilters({ ...filters, billing_status: target.value || undefined });
+                        setCursors([]);
+                      }}
+                    >
+                      <option value="">{t('platformTenants.allBilling')}</option>
+                      {Object.keys(BILLING_KIND).map((key) => (
+                        <option key={key} value={key}>
+                          {billingLabel(key, t)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="view-bar__spacer" />
+                  <nav className="view-bar__group" aria-label={t('platformRecords.pages')}>
+                    <span role="status">
+                      {query.isSuccess
+                        ? fill(t('platformTenants.page'), { page: fmtNumber(cursors.length + 1) })
+                        : null}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t('platformRecords.previousPage')}
+                      disabled={!cursors.length}
+                      onClick={() => setCursors(cursors.slice(0, -1))}
+                    >
+                      <Icon name="chevL" size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t('platformRecords.nextPage')}
+                      disabled={!next}
+                      onClick={() => next && setCursors([...cursors, next])}
+                    >
+                      <Icon name="chevR" size={14} />
+                    </button>
+                  </nav>
                 </div>
                 <DataTable<TenantRow>
                   viewKey="platform.tenants"
                   columns={columns}
-                  rows={shown}
+                  rows={query.isError ? [] : rows}
+                  serverSearch={{
+                    label: t('shell.tenantPicker.search'),
+                    value: typed,
+                    onChange: setTyped,
+                    maxLength: 200,
+                    state: query.isPending ? (
+                      <StateView kind="loading" />
+                    ) : query.isError ? (
+                      <StateView
+                        kind="error"
+                        title={t('platformTenants.loadFailed')}
+                        onRetry={() => void query.refetch()}
+                      />
+                    ) : null,
+                  }}
                   allowSelection={false}
-                  emptyText={t(rows.length ? 'platformTenants.noMatch' : 'platformTenants.empty')}
+                  emptyText={t(
+                    group !== 'total' || filters.search || filters.lifecycle_status || filters.billing_status
+                      ? 'platformTenants.noMatch'
+                      : 'platformTenants.empty',
+                  )}
                   onRowClick={(row) =>
                     drawer.open({
                       title: <bdi>{row.name}</bdi>,

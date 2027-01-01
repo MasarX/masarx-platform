@@ -46,7 +46,7 @@ import {
 } from 'react';
 import { toCsvRow } from '@masarx/ui/csv';
 import * as api from '@/lib/api';
-import { fill, useI18n, useT } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { usePhone } from '@/lib/usePhone';
 import { Icon } from '@/components/Icon';
@@ -190,7 +190,13 @@ export interface DataTableProps<T extends Record<string, unknown> = Record<strin
    * For a list the server filters, sorts and pages: the search box searches there, and the
    * filter, sort and export buttons, which only see the loaded rows, are left out.
    */
-  serverSearch?: { value: string; onChange: (next: string) => void };
+  serverSearch?: {
+    value: string;
+    onChange: (next: string) => void;
+    label?: string;
+    maxLength?: number;
+    state?: ReactNode;
+  };
 }
 
 // ---------- View stash shape (mirrors the demo localStorage schema) ----------
@@ -535,17 +541,17 @@ export function downloadCsv(filename: string, csv: string): void {
   URL.revokeObjectURL(url);
 }
 
-function exportSelectionCsv<T extends Record<string, unknown>>(
+function exportRowsCsv<T extends Record<string, unknown>>(
   rows: T[],
   cols: Array<DataTableColumn<T>>,
-  tCount: (path: string, count: number) => string
+  tCount: (path: string, count: number) => string,
+  filename: string
 ): void {
-  if (!rows.length) return;
   const visible = cols.filter((c) => !c.hidden);
   const head = toCsvRow(visible.map((c) => c.label));
   const lines = rows.map((r) => toCsvRow(visible.map((c) => r[c.key])));
   const csv = [head, ...lines].join('\n');
-  downloadCsv(`selection-${Date.now()}.csv`, csv);
+  downloadCsv(`${filename}-${Date.now()}.csv`, csv);
   pushToast(tCount('shell.table.exported', rows.length), 'good');
 }
 
@@ -702,10 +708,12 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   // Standalone fallback drawer for decision-trail when useDrawer hook isn't wired.
   const [dtRow, setDtRow] = useState<T | null>(null);
 
-  // Keep `rows` in sync when caller-supplied rows change identity.
-  useEffect(() => {
+  // Discard inline edits before rendering a different page, even for a single frame.
+  const [sourceRows, setSourceRows] = useState(rows0);
+  if (sourceRows !== rows0) {
+    setSourceRows(rows0);
     setRows(rows0);
-  }, [rows0]);
+  }
 
   const lastColumnSchemaKeyRef = useRef(columnSchemaKey);
   const latestColsRef = useRef(cols0);
@@ -940,9 +948,11 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
     [sort, sortDir]
   );
 
+  // Old saved filters and column sorts cannot be applied to one page of a server result.
+  const remote = !!serverSearch;
   const processed = useMemo<T[]>(
-    () => applySort(applyFilters(rows, filters, deferredQuery)),
-    [applySort, applyFilters, rows, filters, deferredQuery]
+    () => remote ? rows : applySort(applyFilters(rows, filters, deferredQuery)),
+    [remote, applySort, applyFilters, rows, filters, deferredQuery]
   );
   // Grouping looks up every row's place; searching the list for each one is slow on long lists.
   const placeOf = useMemo(() => new Map(processed.map((r, i) => [r, i])), [processed]);
@@ -954,10 +964,10 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
       Object.fromEntries(
         Object.entries(getViews()).map(([id, v]) => [
           id,
-          applyFilters(rows, id === activeViewId ? filters : v.filters ?? {}, '').length,
+          remote ? rows.length : applyFilters(rows, id === activeViewId ? filters : v.filters ?? {}, '').length,
         ])
       ),
-    [getViews, applyFilters, rows, activeViewId, filters]
+    [remote, getViews, applyFilters, rows, activeViewId, filters]
   );
 
   const displayReferenceForRow = useCallback(
@@ -1022,7 +1032,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         label: t('shell.table.exportSelected'),
         icon: 'download',
         kind: 'ghost',
-        onClick: (rs) => exportSelectionCsv(rs, columns, tCount),
+        onClick: (rs) => { if (rs.length) exportRowsCsv(rs, columns, tCount, 'selection'); },
       },
       {
         label: t('shell.table.copyReferences'),
@@ -1579,14 +1589,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   // ---------- CSV (full table) ----------
 
   function exportCsv() {
-    const cols = visibleColumns;
-    const head = toCsvRow(cols.map((c) => c.label));
-    const lines = processed.map((r) =>
-      toCsvRow(cols.map((c) => (r as Record<string, unknown>)[c.key]))
-    );
-    const csv = [head, ...lines].join('\n');
-    downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);
-    pushToast(tCount('shell.table.exported', processed.length), 'good');
+    exportRowsCsv(processed, visibleColumns, tCount, viewKey || 'table');
   }
 
   function saveCurrentToView() {
@@ -1611,6 +1614,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   }
 
   // ---------- Scroll listener for virtualization ----------
+  const [viewportH, setViewportH] = useState(600);
 
   useEffect(() => {
     if (!virtualize || rows.length < VIRTUALIZE_THRESHOLD) return;
@@ -1622,13 +1626,19 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         ticking = true;
         requestAnimationFrame(() => {
           const top = Math.floor(host.scrollTop / rowHeight / SCROLL_STEP) * SCROLL_STEP;
+          setViewportH(host.clientHeight || 600);
           setWindowStart(Math.max(0, top - OVERSCAN));
           ticking = false;
         });
       }
     };
+    const observer = new ResizeObserver(onScroll);
+    observer.observe(host);
     host.addEventListener('scroll', onScroll);
-    return () => host.removeEventListener('scroll', onScroll);
+    return () => {
+      observer.disconnect();
+      host.removeEventListener('scroll', onScroll);
+    };
   }, [virtualize, rows.length, rowHeight]);
 
   // ---------- Render: toolbar ----------
@@ -1696,7 +1706,9 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
           </span>
           <input
             type="text"
-            placeholder={t('shell.table.search')}
+            aria-label={serverSearch?.label}
+            maxLength={serverSearch?.maxLength}
+            placeholder={serverSearch?.label ?? t('shell.table.search')}
             value={serverSearch ? serverSearch.value : searchQuery}
             onChange={(e) => (serverSearch ? serverSearch.onChange : setSearchQuery)(e.target.value)}
           />
@@ -1755,8 +1767,8 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   // ---------- Render: filter chip row ----------
 
   function renderFilterRow(): ReactNode {
-    const filterEntries = Object.entries(filters);
-    const hasAny = filterEntries.length || sort || groupBy;
+    const filterEntries = remote ? [] : Object.entries(filters);
+    const hasAny = filterEntries.length || (!remote && sort) || groupBy;
     if (!hasAny) return null;
     return (
       <div className="dt-filters" style={{ display: 'flex' }}>
@@ -1782,7 +1794,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
             </span>
           );
         })}
-        {sort ? (
+        {!remote && sort ? (
           <span className="chip">
             <span>{fill(t('shell.table.sortChip'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' })}</span>
             <button
@@ -1903,7 +1915,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
               style={c.width ? { width: c.width } : undefined}
               title={c.editable ? fill(t('shell.table.editableColumn'), { label: c.label }) : c.label}
               onClick={
-                c.sortable !== false
+                !remote && c.sortable !== false
                   ? () => {
                       if (sort === c.key) {
                         setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -1921,7 +1933,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
                   {' ✎'}
                 </span>
               ) : null}
-              {sort === c.key ? (
+              {!remote && sort === c.key ? (
                 <span className="sort-mark">{sortDir === 'asc' ? '▲' : '▼'}</span>
               ) : null}
             </th>
@@ -2191,7 +2203,6 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
 
     // Virtualized window
     if (virtualize && processed.length >= VIRTUALIZE_THRESHOLD) {
-      const viewportH = tableHostRef.current?.clientHeight || 600;
       const window = getVirtualTableWindow(processed.length, windowStart, viewportH, rowHeight);
       const win = processed.slice(window.start, window.end);
       return (
@@ -2242,7 +2253,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
           {renderBody()}
         </table>
         {/* Beside the table: a cell spanning every column is as wide as the columns, wider than a phone. */}
-        {processed.length ? null : <StateView kind="empty" hint={emptyText} />}
+        {processed.length ? null : serverSearch?.state ?? <StateView kind="empty" hint={emptyText} />}
       </div>
       {/* Per-instance overlay nodes — render them so the hooks have a portal anchor. */}
       {drawer?.node ?? null}

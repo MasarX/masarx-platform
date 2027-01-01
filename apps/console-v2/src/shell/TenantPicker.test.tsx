@@ -7,7 +7,7 @@ import { screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/render';
 import { TenantPicker } from './TenantPicker';
-import * as api from '../lib/api';
+import * as tenants from '../lib/data-source/tenants';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -83,7 +83,7 @@ describe('shell/TenantPicker — interaction', () => {
     ).toBeInTheDocument();
   });
 
-  it('loads the complete organization list and filters by name or id', async () => {
+  it('loads another page on demand and resets the cursor for an ID search', async () => {
     const user = userEvent.setup();
     const orgs = Array.from({ length: 65 }, (_, index) => ({
       id: `org_bulk_${String(index).padStart(2, '0')}`,
@@ -95,9 +95,21 @@ describe('shell/TenantPicker — interaction', () => {
       name: 'onboarding rehearsal 1780087431982',
       billing_status: 'active',
     });
-    const completeListSpy = vi.spyOn(api, 'ui_list_resource_complete').mockResolvedValue({
-      rows: orgs,
-      total: orgs.length,
+    const directorySpy = vi.spyOn(tenants, 'ui_platform_tenants_v1').mockImplementation(async (options = {}) => {
+      const needle = options.search?.toLowerCase() ?? '';
+      const rows = orgs.filter((org) => `${org.name} ${org.id}`.toLowerCase().includes(needle));
+      const start = options.cursor ? rows.findIndex((row) => row.id === options.cursor?.id) + 1 : 0;
+      const page = rows.slice(start, start + (options.limit ?? 50));
+      const last = page.at(-1);
+      const more = start + page.length < rows.length;
+      return {
+        generated_at: new Date().toISOString(),
+        tenants: page as never,
+        has_more: more,
+        next_cursor: more && last
+          ? { sort_key: 'name', sort_direction: 'asc', sort_value: last.name, id: last.id }
+          : null,
+      };
     });
 
     renderWithProviders(<TenantPicker />, {
@@ -112,6 +124,9 @@ describe('shell/TenantPicker — interaction', () => {
     await waitFor(() => {
       expect(screen.getByLabelText(/search tenants/i)).toBeInTheDocument();
     });
+    await user.click(await screen.findByRole('button', { name: 'Load more tenants' }));
+    expect(await screen.findByRole('option', { name: /bulk tenant 64/i })).toBeInTheDocument();
+    expect(directorySpy).toHaveBeenCalledTimes(2);
     await user.type(screen.getByLabelText(/search tenants/i), '6b02b133');
 
     await waitFor(() => {
@@ -120,11 +135,7 @@ describe('shell/TenantPicker — interaction', () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByRole('option', { name: /bulk tenant 00/i })).not.toBeInTheDocument();
-    expect(completeListSpy).toHaveBeenCalledWith(
-      'organizations',
-      expect.objectContaining({ sort: { key: 'name', dir: 'asc' } }),
-    );
-    expect(completeListSpy.mock.calls[0]?.[1]).not.toHaveProperty('page_size');
+    expect(directorySpy).toHaveBeenCalledWith(expect.objectContaining({ search: '6b02b133', cursor: null, limit: 50 }));
   });
 
   it('selecting an organization closes the picker (switchScope dispatched)', async () => {

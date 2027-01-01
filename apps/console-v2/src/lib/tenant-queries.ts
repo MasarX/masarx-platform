@@ -1,8 +1,16 @@
 // tenant-queries.ts: query hooks for the Tenants and Account pages.
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import * as tenants from './data-source/tenants';
 
 const KEY = 'tenant_admin';
+
+const PAGE_SIZE = 50;
 
 async function refreshTenants(client: QueryClient): Promise<void> {
   await Promise.all([
@@ -11,8 +19,30 @@ async function refreshTenants(client: QueryClient): Promise<void> {
   ]);
 }
 
-export function usePlatformTenants(enabled: boolean) {
-  return useQuery({ queryKey: [KEY, 'list'], queryFn: tenants.ui_platform_tenants_v1, enabled });
+export function usePlatformTenants(
+  filters: Omit<tenants.TenantDirectoryQuery, 'cursor' | 'limit'>,
+  cursor: tenants.TenantDirectoryCursor | null,
+  enabled: boolean,
+) {
+  const page = (after: tenants.TenantDirectoryCursor | null) => ({
+    queryKey: [KEY, 'list', filters, after],
+    queryFn: () => tenants.ui_platform_tenants_v1({ ...filters, cursor: after, limit: PAGE_SIZE }),
+  });
+  // Keep the counts on page one subscribed so lifecycle changes refresh them on any page.
+  const first = useQuery({ ...page(null), enabled });
+  const current = useQuery({ ...page(cursor), enabled: enabled && !!cursor });
+  return { query: cursor ? current : first, counts: first.data?.counts };
+}
+
+export function usePlatformTenantPages(search: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: [KEY, 'directory', search],
+    queryFn: ({ pageParam }) =>
+      tenants.ui_platform_tenants_v1({ search, cursor: pageParam, limit: PAGE_SIZE }),
+    initialPageParam: null as tenants.TenantDirectoryCursor | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled,
+  });
 }
 
 export function usePlatformTenantDetail(organizationId: string) {

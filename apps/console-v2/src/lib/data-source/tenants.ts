@@ -3,7 +3,9 @@
 import { liveRpc, seed, sleep } from '../data-source';
 import { getSupabaseClient } from '../supabase';
 
-export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
+export const TENANT_STATUSES = ['active', 'suspended', 'closing', 'closed', 'erased'] as const;
+export type TenantStatus = (typeof TENANT_STATUSES)[number];
+export type TenantGroup = 'total' | 'active' | 'attention' | 'stopped';
 export type TenantHealth = 'good' | 'attention' | 'blocked';
 export type TenantAction =
   'suspend' | 'reactivate' | 'schedule_closure' | 'cancel_closure' | 'close' | 'erase';
@@ -28,6 +30,30 @@ export interface TenantRow extends Record<string, unknown> {
   failed_runs_7d: number;
   health: TenantHealth;
   support_session_active: boolean;
+}
+
+export interface TenantDirectoryCursor {
+  sort_key: 'name';
+  sort_direction: 'asc';
+  sort_value: string;
+  id: string;
+}
+
+export interface TenantDirectoryQuery {
+  search?: string;
+  group?: TenantGroup;
+  lifecycle_status?: TenantStatus;
+  billing_status?: string;
+  cursor?: TenantDirectoryCursor | null;
+  limit?: number;
+}
+
+export interface TenantDirectoryResult {
+  generated_at: string;
+  tenants: TenantRow[];
+  counts?: Record<TenantGroup, number> | null;
+  has_more: boolean;
+  next_cursor: TenantDirectoryCursor | null;
 }
 
 export interface SupportSession extends Record<string, unknown> {
@@ -277,18 +303,88 @@ function seedDataset(key: string): Array<Record<string, unknown>> {
 
 // ---------- RPCs ----------
 
-export function ui_platform_tenants_v1(): Promise<{ generated_at: string; tenants: TenantRow[] }> {
-  return callOrSeed('ui_platform_tenants_v1', undefined, () => {
-    const active = new Set(
-      seedSessions()
-        .filter((row) => row.status === 'active')
-        .map((row) => row.organization_id),
-    );
-    return {
-      generated_at: new Date().toISOString(),
-      tenants: demo().tenants.map((row) => ({ ...row, support_session_active: active.has(row.id) })),
-    };
-  });
+export function ui_platform_tenants_v1(options: TenantDirectoryQuery = {}): Promise<TenantDirectoryResult> {
+  const search = options.search?.trim() || null;
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  return callOrSeed(
+    'ui_platform_tenants_v1',
+    {
+      p_search: search,
+      p_group: options.group ?? null,
+      p_status: options.lifecycle_status ?? null,
+      p_billing_status: options.billing_status ?? null,
+      p_cursor: options.cursor ?? null,
+      p_limit: limit,
+    },
+    () => {
+      const active = new Set(
+        seedSessions()
+          .filter((row) => row.status === 'active')
+          .map((row) => row.organization_id),
+      );
+      const needle = search?.toLowerCase() ?? '';
+      const matches = demo()
+        .tenants.filter(
+          (row) => !options.lifecycle_status || row.lifecycle_status === options.lifecycle_status,
+        )
+        .filter((row) => !options.billing_status || row.billing_status === options.billing_status)
+        .filter(
+          (row) =>
+            !needle ||
+            row.name.toLowerCase().includes(needle) ||
+            row.slug?.toLowerCase().includes(needle) ||
+            row.id.toLowerCase().includes(needle),
+        );
+      const groups: Record<TenantGroup, (row: TenantRow) => boolean> = {
+        total: () => true,
+        active: (row) => row.lifecycle_status === 'active',
+        stopped: (row) => row.lifecycle_status === 'suspended' || row.lifecycle_status === 'closing',
+        attention: (row) => row.health === 'attention',
+      };
+      const sorted = matches
+        .filter(groups[options.group ?? 'total'])
+        .map((row) => ({ ...row, support_session_active: active.has(row.id) }))
+        .sort(
+          (a, b) =>
+            a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id),
+        );
+      const after = options.cursor;
+      const afterIndex = after
+        ? sorted.findIndex(
+            (row) =>
+              row.name.localeCompare(after.sort_value, undefined, { sensitivity: 'base' }) > 0 ||
+              (row.name.localeCompare(after.sort_value, undefined, { sensitivity: 'base' }) === 0 &&
+                row.id > after.id),
+          )
+        : 0;
+      const start = after && afterIndex < 0 ? sorted.length : afterIndex;
+      const page = sorted.slice(Math.max(start, 0), Math.max(start, 0) + limit + 1);
+      const hasMore = page.length > limit;
+      const tenants = page.slice(0, limit);
+      return {
+        generated_at: new Date().toISOString(),
+        tenants,
+        counts:
+          options.group && !after
+            ? {
+                total: matches.length,
+                active: matches.filter(groups.active).length,
+                stopped: matches.filter(groups.stopped).length,
+                attention: matches.filter(groups.attention).length,
+              }
+            : null,
+        has_more: hasMore,
+        next_cursor: hasMore
+          ? {
+              sort_key: 'name',
+              sort_direction: 'asc',
+              sort_value: tenants[tenants.length - 1]?.name ?? '',
+              id: tenants[tenants.length - 1]?.id ?? '',
+            }
+          : null,
+      };
+    },
+  );
 }
 
 export function ui_platform_tenant_detail_v1(organizationId: string): Promise<TenantDetail> {
