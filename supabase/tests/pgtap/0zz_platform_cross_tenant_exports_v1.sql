@@ -16,40 +16,32 @@ CREATE FUNCTION pg_temp.act_as(p_user uuid, p_role text DEFAULT 'authenticated')
     set_config('request.jwt.claim.role', p_role, true),
     set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', p_role, 'aal', 'aal2')::text, true);
 $$;
-SELECT ok(NOT has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE'), r || ' has no direct access to ' || t)
+SELECT ok(NOT has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE') AND EXISTS (
+  SELECT FROM pg_policy WHERE polrelid = t::regclass AND NOT polpermissive AND polcmd = '*'
+    AND polroles @> ARRAY['authenticated'::regrole::oid, 'ui_rpc_executor'::regrole::oid]),
+  r || ' has no direct access to ' || t || ' and both application roles have restrictive policies')
 FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'ui_rpc_executor']) r,
-     unnest(ARRAY['public.platform_export_redaction_policies', 'public.platform_export_jobs', 'public.platform_export_job_tenants', 'public.platform_export_job_datasets', 'public.platform_export_job_events']) t;
-SELECT ok(
-  (SELECT count(*) = 5 AND bool_and(NOT polpermissive AND polroles @> ARRAY['authenticated'::regrole::oid, 'ui_rpc_executor'::regrole::oid])
-   FROM pg_policy WHERE polname IN (
-     'platform_export_policies_rpc_only', 'platform_export_jobs_rpc_only',
-     'platform_export_job_tenants_rpc_only', 'platform_export_job_datasets_rpc_only', 'platform_export_job_events_rpc_only'
-   )),
-  'restrictive policies cover both authenticated and ui_rpc_executor'
-);
+     unnest(ARRAY['public.platform_export_redaction_policies', 'public.platform_export_jobs', 'public.platform_export_job_tenants',
+                  'public.platform_export_job_datasets', 'public.platform_export_job_events']) t;
+SELECT is(array_agg(cardinality(allowed_values) ORDER BY column_name), ARRAY[12,6], 'twelve export datasets and six states are pinned')
+FROM public.lookup_column_contracts WHERE table_schema = 'public' AND lookup_category IN ('platform_export_dataset','platform_export_status');
 SELECT ok(EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE),
   'the platform-exports bucket is private');
 SELECT ok(NOT has_sequence_privilege(r, 'public.platform_export_job_events_id_seq', 'SELECT,UPDATE,USAGE'),
   r || ' has no sequence access') FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor','service_role']) r;
-SELECT ok(NOT has_function_privilege(r, p.oid, 'EXECUTE'), r || ' cannot call ' || p.oid::regprocedure)
+SELECT is(has_function_privilege(r, p.oid, 'EXECUTE'), CASE
+    WHEN p.pronamespace = 'public'::regnamespace THEN false
+    WHEN p.proname IN ('ui_platform_export_jobs_v1','platform_export_enqueue_v1','platform_export_cancel_v1','platform_export_download_v1')
+      THEN r = 'authenticated' ELSE r = 'service_role' END, r || ' execute scope for ' || p.oid::regprocedure)
 FROM pg_proc p CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor','service_role']) r
-WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
-  'platform_export_job_json_v1','platform_export_scope_open_v1','platform_export_assert_worker_v1',
-  'platform_export_staff_v1','platform_export_close_tenant_v1','platform_export_redact_json_v1'
-);
-SELECT ok(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND has_function_privilege('authenticated', p.oid, 'EXECUTE'), p.oid::regprocedure || ' is staff API only')
-FROM pg_proc p WHERE p.pronamespace IN ('api'::regnamespace, 'public'::regnamespace) AND p.proname IN ('ui_platform_export_jobs_v1', 'platform_export_enqueue_v1', 'platform_export_cancel_v1', 'platform_export_download_v1');
-SELECT ok(NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
-  AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
-  AND NOT has_function_privilege('ui_rpc_executor', p.oid, 'EXECUTE')
-  AND has_function_privilege('service_role', p.oid, 'EXECUTE'), p.oid::regprocedure || ' is worker API only')
-FROM pg_proc p WHERE p.pronamespace IN ('api'::regnamespace, 'public'::regnamespace) AND p.proname IN ('platform_export_audit_download_v1','platform_export_claim_v1', 'platform_export_read_page_v1', 'platform_export_complete_v1', 'platform_export_fail_v1');
+WHERE p.pronamespace IN ('public'::regnamespace,'api'::regnamespace)
+  AND p.proname ~ '^(ui_)?platform_export_.*_v1$';
 CREATE FUNCTION pg_temp.test_cross_tenant_export() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
   home uuid := gen_random_uuid(); target uuid := gen_random_uuid(); outsider uuid := gen_random_uuid();
   staff uuid := gen_random_uuid(); admin uuid := gen_random_uuid(); target_client uuid := gen_random_uuid(); second_client uuid := gen_random_uuid();
   peer uuid := gen_random_uuid(); reader uuid := gen_random_uuid();
-  job uuid; redaction_job uuid; result jsonb; redacted jsonb;
+  job uuid; redaction_job uuid; result jsonb;
   args jsonb; artifact jsonb; export_key text; expiry timestamptz;
   enqueue constant text := 'SELECT api.platform_export_enqueue_v1(%L::jsonb)';
   complete_job constant text := 'SELECT api.platform_export_complete_v1(%L::jsonb)';
@@ -117,12 +109,20 @@ BEGIN
   RETURN NEXT is(result ->> 'status', 'queued', 'staff receive a queued job');
   RETURN NEXT is(result ->> 'redaction_policy', 'strict', 'the selected policy is persisted');
   RESET ROLE;
+  INSERT INTO public.lookup_values (lookup_definition_id, value, label, status)
+    SELECT id, 'extra', 'Extra', 'active' FROM public.lookup_definitions WHERE category IN ('platform_export_status','platform_export_dataset');
+  RETURN NEXT throws_ok(format('UPDATE public.platform_export_jobs SET status = ''extra'' WHERE id = %L', job),
+    '23514', NULL, 'added lookup values cannot expand the six job states');
+  RETURN NEXT throws_ok(format('INSERT INTO public.platform_export_job_datasets VALUES (%L, ''extra'')', job),
+    '23514', NULL, 'added lookup values cannot expand the twelve datasets');
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_tenants WHERE job_id = job), 2, 'only selected tenants are attached');
-  RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_datasets WHERE job_id = job), 2, 'only selected datasets are attached');
+  RETURN NEXT is((SELECT array_agg(dataset ORDER BY dataset) FROM public.platform_export_job_datasets WHERE job_id = job),
+    ARRAY['shipments','users'], 'only the selected valid datasets are attached');
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_events WHERE job_id = job AND event_type = 'requested'), 1, 'the request is audited once');
   PERFORM pg_temp.act_as(peer);
   RETURN NEXT ok(NOT public.user_has_capability_v1('organizations.read'), 'exporter does not need directory access');
   RETURN NEXT is(api.ui_platform_export_jobs_v1() -> 'jobs', '[]'::jsonb, 'another exporter sees no requests');
+  RETURN NEXT throws_like(format(enqueue, args || '{"datasets":["extra"]}'::jsonb), 'export_dataset_unknown%', 'unknown dataset rejected at enqueue');
   RETURN NEXT is(api.platform_export_enqueue_v1(args) ->> 'status', 'queued', 'assigned exporter can request a job');
   RETURN NEXT throws_like(format('SELECT api.platform_export_cancel_v1(%L::jsonb)', jsonb_build_object('job_id', job)),
     'export_job_not_found%', 'a peer cannot cancel someone else''s request');
@@ -144,11 +144,10 @@ BEGIN
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, outsider, 'addresses'), 'export_scope_not_selected%', 'a worker cannot read an unselected tenant');
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, target, 'users'), 'export_scope_not_selected%', 'a worker cannot read an unselected dataset');
   result := api.platform_export_read_page_v1(redaction_job, target, 'addresses', NULL, 199);
-  redacted := result -> 'rows' -> 0;
-  RETURN NEXT is(redacted ->> 'id', address_prefix || '001', 'the selected address is returned');
+  RETURN NEXT is(result #>> '{rows,0,id}', address_prefix || '001', 'the selected address is returned');
   RETURN NEXT is(jsonb_array_length(result->'rows'), 199, 'the extra address stays out of the page');
   RETURN NEXT is(result->>'next', address_prefix || '199', 'the cursor is the last returned id');
-  RETURN NEXT ok(NOT (redacted ?| address_fields), 'address exports remove address and derived coordinate keys');
+  RETURN NEXT ok(NOT ((result #> '{rows,0}') ?| address_fields), 'address exports remove address and derived coordinate keys');
   result := api.platform_export_read_page_v1(redaction_job, target, 'addresses', (result->>'next')::uuid, 199);
   RETURN NEXT ok(jsonb_array_length(result->'rows') = 1 AND result #>> '{rows,0,id}' = address_prefix || '200'
     AND result->'next' = 'null'::jsonb, 'last page returns just row 200 and no cursor');
@@ -232,7 +231,6 @@ BEGIN
   UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
   PERFORM pg_temp.act_as(NULL, 'service_role');
   RETURN NEXT is(api.platform_export_audit_download_v1(redaction_job), false, 'revocation while signing blocks release');
-  RESET ROLE;
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format(download_job, redaction_job), 'platform_staff_required%', 'a revoked requester loses downloads');
   RESET ROLE;

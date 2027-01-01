@@ -1,5 +1,4 @@
--- SYS-02. Only the service can handle objects. A restrictive policy also applies
--- when another Storage policy would let the caller read, sign, or replace one.
+-- Restrictive policies override other Storage policies that allow owner access.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
@@ -24,8 +23,7 @@ $$;
 
 CREATE FUNCTION public.platform_export_staff_v1()
 RETURNS uuid LANGUAGE plpgsql STABLE SET search_path TO pg_catalog, pg_temp AS $$
-DECLARE
-  v_actor uuid := public.assert_platform_staff_v1('platform_exports.create');
+DECLARE v_actor uuid := public.assert_platform_staff_v1('platform_exports.create');
 BEGIN
   IF auth.jwt()->>'aal' IS DISTINCT FROM 'aal2' OR request_guard.privileged_session_allowed_v1() IS NOT TRUE
      OR (public.support_session_for_user_v1(v_actor)).id IS NOT NULL THEN
@@ -34,9 +32,6 @@ BEGIN
   RETURN v_actor;
 END;
 $$;
-
-REVOKE ALL ON FUNCTION public.platform_export_text_v1(jsonb), public.platform_export_staff_v1()
-  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
 -- Register a platform-only role without assigning anyone or changing directory readers.
 INSERT INTO public.lookup_values (lookup_definition_id, value, label, status, metadata)
@@ -48,7 +43,6 @@ INSERT INTO public.rbac_role_templates (key, name, metadata)
 VALUES ('platform_exporter', 'Platform exporter', '{"scope_type":"platform"}')
 ON CONFLICT (key) DO NOTHING;
 
--- The super-admin template mirrors every active permission, including this one.
 INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id)
 SELECT t.id, p.id FROM public.rbac_role_templates t
 JOIN public.lookup_definitions d ON d.category = 'rbac_permission'
@@ -96,7 +90,7 @@ CREATE TABLE public.platform_export_jobs (
   ticket_reference text NOT NULL CHECK (public.platform_export_text_v1(to_jsonb(ticket_reference)) IS NOT NULL),
   reason text NOT NULL CHECK (public.platform_export_text_v1(to_jsonb(reason)) IS NOT NULL),
   redaction_policy text NOT NULL REFERENCES public.platform_export_redaction_policies(policy_key),
-  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','processing','ready','cancelled','failed','expired')),
+  status text NOT NULL DEFAULT 'queued',
   artifact_bucket text,
   artifact_key text,
   artifact_expires_at timestamptz,
@@ -122,7 +116,7 @@ CREATE TABLE public.platform_export_job_tenants (
 );
 CREATE TABLE public.platform_export_job_datasets (
   job_id uuid NOT NULL REFERENCES public.platform_export_jobs(id) ON DELETE CASCADE,
-  dataset text NOT NULL CHECK (dataset IN ('organization','users','clients','senders','recipients','addresses','shipments','scan_events','tasks','route_runs','support_cases','billing_invoices')),
+  dataset text NOT NULL,
   PRIMARY KEY (job_id, dataset)
 );
 CREATE TABLE public.platform_export_job_events (
@@ -133,6 +127,27 @@ CREATE TABLE public.platform_export_job_events (
   metadata jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(metadata) = 'object'),
   created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
+
+INSERT INTO public.lookup_definitions (category, description, owner_role, approval_policy, is_mutable)
+VALUES ('platform_export_status', 'Platform export job status', 'engineering', 'tier_1', false),
+       ('platform_export_dataset', 'Platform export dataset', 'engineering', 'tier_1', false);
+WITH contracts AS (
+  INSERT INTO public.lookup_column_contracts (table_name, column_name, lookup_category, allowed_values)
+  VALUES ('platform_export_jobs', 'status', 'platform_export_status',
+          ARRAY['queued','processing','ready','cancelled','failed','expired']),
+         ('platform_export_job_datasets', 'dataset', 'platform_export_dataset',
+          ARRAY['organization','users','clients','senders','recipients','addresses','shipments',
+                'scan_events','tasks','route_runs','support_cases','billing_invoices'])
+  RETURNING lookup_category, allowed_values
+)
+INSERT INTO public.lookup_values (lookup_definition_id, value, label, sort_order, status)
+SELECT d.id, v.key, initcap(replace(v.key, '_', ' ')), v.pos, 'active'
+FROM contracts c JOIN public.lookup_definitions d ON d.category = c.lookup_category
+CROSS JOIN LATERAL unnest(c.allowed_values) WITH ORDINALITY v(key, pos);
+CREATE TRIGGER trg_lookup_contract_b9e0ff564301 BEFORE INSERT OR UPDATE OF status ON public.platform_export_jobs
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
+CREATE TRIGGER trg_lookup_contract_5ffc9083dd8a BEFORE INSERT OR UPDATE OF dataset ON public.platform_export_job_datasets
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_lookup_column_contracts();
 
 INSERT INTO public.table_contracts (table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES
@@ -164,8 +179,6 @@ CREATE POLICY platform_export_job_datasets_rpc_only ON public.platform_export_jo
 CREATE POLICY platform_export_job_events_rpc_only ON public.platform_export_job_events
   AS RESTRICTIVE FOR ALL TO authenticated, ui_rpc_executor USING (false) WITH CHECK (false);
 
--- Scope is checked again on each privileged operation in case access changed
--- between enqueue, a worker page, completion and a download.
 CREATE FUNCTION public.platform_export_scope_open_v1(p_job_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (
@@ -182,11 +195,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
     FROM public.platform_export_job_tenants t WHERE t.job_id = p_job_id
   ), false);
 $$;
-REVOKE ALL ON FUNCTION public.platform_export_scope_open_v1(uuid)
-  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
--- The worker removes expired objects via Storage. The erasing browser must
--- never be able to read a file that also contains another tenant's rows.
 CREATE FUNCTION public.platform_export_close_tenant_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
@@ -218,8 +227,6 @@ BEGIN
   RETURN NEW;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.platform_export_close_tenant_v1()
-  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 CREATE TRIGGER platform_export_close_tenant
   AFTER INSERT OR UPDATE OF status ON public.organization_lifecycle
   FOR EACH ROW WHEN (NEW.status IN ('closed','erased'))
@@ -249,7 +256,6 @@ DECLARE
   v_policy text := public.platform_export_text_v1(p_args -> 'redaction_policy');
   v_ticket text := public.platform_export_text_v1(p_args -> 'ticket_reference');
   v_reason text := public.platform_export_text_v1(p_args -> 'reason');
-  v_found_count integer;
 BEGIN
   IF jsonb_typeof(p_args -> 'tenant_ids') IS DISTINCT FROM 'array'
      OR jsonb_array_length(p_args -> 'tenant_ids') NOT BETWEEN 1 AND 50 THEN
@@ -261,13 +267,12 @@ BEGIN
   END IF;
   IF v_ticket IS NULL THEN RAISE EXCEPTION 'ticket_reference_required' USING ERRCODE = '22023'; END IF;
   IF v_reason IS NULL THEN RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023'; END IF;
-  SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid) INTO v_tenants
-    FROM jsonb_array_elements_text(p_args -> 'tenant_ids') AS values(value);
-  SELECT array_agg(DISTINCT value ORDER BY value) INTO v_datasets
-    FROM jsonb_array_elements_text(p_args -> 'datasets') AS values(value);
+  v_tenants := ARRAY(SELECT DISTINCT value::uuid FROM jsonb_array_elements_text(p_args -> 'tenant_ids') ORDER BY 1);
+  v_datasets := ARRAY(SELECT DISTINCT value FROM jsonb_array_elements_text(p_args -> 'datasets') ORDER BY 1);
   IF cardinality(v_tenants) <> jsonb_array_length(p_args -> 'tenant_ids') THEN RAISE EXCEPTION 'duplicate_tenant_selection' USING ERRCODE = '22023'; END IF;
   IF cardinality(v_datasets) <> jsonb_array_length(p_args -> 'datasets') THEN RAISE EXCEPTION 'duplicate_dataset_selection' USING ERRCODE = '22023'; END IF;
-  IF EXISTS (SELECT 1 FROM unnest(v_datasets) d WHERE d IS NULL OR d NOT IN ('organization','users','clients','senders','recipients','addresses','shipments','scan_events','tasks','route_runs','support_cases','billing_invoices')) THEN
+  IF NOT EXISTS (SELECT FROM public.lookup_column_contracts WHERE table_schema = 'public'
+      AND table_name = 'platform_export_job_datasets' AND column_name = 'dataset' AND v_datasets <@ allowed_values) THEN
     RAISE EXCEPTION 'export_dataset_unknown' USING ERRCODE = '22023';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.platform_export_redaction_policies WHERE policy_key = v_policy AND active) THEN
@@ -275,10 +280,11 @@ BEGIN
   END IF;
   -- Serialize with tenant_lifecycle_change_v1 before reading the lifecycle.
   PERFORM id FROM public.organizations WHERE id = ANY(v_tenants) ORDER BY id FOR KEY SHARE;
-  SELECT count(*) INTO v_found_count FROM public.organizations
+  IF (SELECT count(*) FROM public.organizations
     WHERE id = ANY(v_tenants) AND id <> '00000000-0000-0000-0000-000000000000'
-      AND public.organization_access_open_v1(id);
-  IF v_found_count <> cardinality(v_tenants) THEN RAISE EXCEPTION 'tenant_selection_out_of_scope' USING ERRCODE = '42501'; END IF;
+      AND public.organization_access_open_v1(id)) <> cardinality(v_tenants) THEN
+    RAISE EXCEPTION 'tenant_selection_out_of_scope' USING ERRCODE = '42501';
+  END IF;
   INSERT INTO public.platform_export_jobs (id, requested_by, ticket_reference, reason, redaction_policy)
   VALUES (v_job, v_actor, v_ticket, v_reason, v_policy);
   INSERT INTO public.platform_export_job_tenants (job_id, organization_id) SELECT v_job, unnest(v_tenants);
@@ -291,11 +297,10 @@ $function$;
 
 CREATE FUNCTION api.ui_platform_export_jobs_v1()
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
-DECLARE v_jobs jsonb; v_actor uuid := public.platform_export_staff_v1();
+DECLARE v_actor uuid := public.platform_export_staff_v1();
 BEGIN
-  SELECT COALESCE(jsonb_agg(public.platform_export_job_json_v1(j.id) ORDER BY j.created_at DESC), '[]'::jsonb)
-    INTO v_jobs FROM (SELECT id, created_at FROM public.platform_export_jobs WHERE requested_by = v_actor ORDER BY created_at DESC LIMIT 100) j;
-  RETURN jsonb_build_object('jobs', v_jobs);
+  RETURN jsonb_build_object('jobs', ARRAY(SELECT public.platform_export_job_json_v1(id)
+    FROM public.platform_export_jobs WHERE requested_by = v_actor ORDER BY created_at DESC LIMIT 100));
 END;
 $function$;
 
@@ -346,6 +351,8 @@ REVOKE ALL ON TABLE
   public.platform_export_job_events
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON FUNCTION
+  public.platform_export_text_v1(jsonb), public.platform_export_staff_v1(),
+  public.platform_export_scope_open_v1(uuid), public.platform_export_close_tenant_v1(),
   public.platform_export_job_json_v1(uuid),
   api.ui_platform_export_jobs_v1(),
   api.platform_export_enqueue_v1(jsonb),

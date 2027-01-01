@@ -282,16 +282,14 @@ describe('platform export downloads', () => {
     const signedUrl = `https://storage.example.test/storage/v1/object/sign/${bucket}/${key}?token=${token}`;
     createSignedUrls.mockResolvedValue({ data: [{ signedUrl }] });
     rpc.mockResolvedValue({ data, error: data ? null : { message: 'denied' } });
-    const response = await serve(
-      new Request('https://example.test/download?expires_seconds=86400', {
-        method: 'POST',
-        headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
-        body: JSON.stringify({
-          resource: 'platform_export', id: requestId, expires_seconds: 999999,
-          expires_at: deadline(86400), bucket: 'labels', key: foreignKey,
-        }),
+    const response = await serve(new Request('https://example.test/download?expires_seconds=86400', {
+      method: 'POST',
+      headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        resource: 'platform_export', id: requestId, expires_seconds: 999999,
+        expires_at: deadline(86400), bucket: 'labels', key: foreignKey,
       }),
-    );
+    }));
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     return { response, signedUrl };
   }

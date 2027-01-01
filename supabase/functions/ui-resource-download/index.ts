@@ -296,9 +296,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
 
   if (resource === "platform_export") {
     const jobId = normalizeUuid(id);
-    if (!jobId) {
-      return withCorsJson(400, { error: "A platform export job id is required." }, corsHeaders);
-    }
+    if (!jobId) return withCorsJson(400, { error: "A platform export job id is required." }, corsHeaders);
     const { data, error } = await userClient.rpc("platform_export_download_v1", { p_job_id: jobId });
     const artifact = asRecord(data);
     const bucket = "platform-exports";
