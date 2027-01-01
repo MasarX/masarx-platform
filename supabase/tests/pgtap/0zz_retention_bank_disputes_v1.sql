@@ -176,9 +176,11 @@ INSERT INTO public.retention_legal_holds(relation_name,record_id,organization_id
   FROM cases,parties WHERE kind = 'held'
   UNION ALL SELECT 'public.marketplace_contracts',contract,owner_id,'Contract hold','1999-01-01Z'::timestamptz
   FROM cases,parties WHERE kind = 'parent_hold';
-INSERT INTO public.marketplace_events(organization_id,resource_type,resource_id,event_type,payload)
-  SELECT owner_id,'marketplace_dispute',dispute,'dispute.opened',jsonb_build_object('counterparty_organization_id',supplier)
-  FROM cases,parties WHERE kind = 'event';
+-- Every successful production opening writes this event. The event-free due
+-- controls exercise eligibility after separate custody clearance only.
+SELECT public.marketplace_append_event_v1(owner_id, 'marketplace_dispute', dispute, 'dispute.opened',
+  jsonb_build_object('counterparty_organization_id',supplier))
+FROM cases,parties WHERE kind = 'event';
 INSERT INTO public.marketplace_reputation_events(participant_profile_id,organization_id,event_type,metric_key,
   subject_resource_type,subject_resource_id)
   SELECT profile,supplier,'dispute','dispute_rate','marketplace_dispute',dispute FROM cases,parties WHERE kind = 'reputation';
@@ -222,6 +224,10 @@ SELECT throws_ok($$UPDATE public.retention_erasure_replay
   WHERE root_relation_name = 'public.marketplace_disputes'$$,
   '42501',NULL,'batch operators cannot rewrite dispute provenance');
 RESET ROLE;
+SELECT is((SELECT count(*) FROM cases x JOIN public.marketplace_disputes d ON d.id = x.dispute
+  JOIN public.marketplace_events e ON e.resource_id = d.id
+  WHERE x.kind = 'event' AND e.resource_type = 'marketplace_dispute' AND e.event_type = 'dispute.opened'),
+  1::bigint, 'the production opening event and its otherwise expired dispute survive every batch');
 SELECT is((SELECT count(*) FROM public.artifact_links l JOIN public.artifacts a ON a.id = l.artifact_id
   JOIN parties p ON a.organization_id = p.owner_id),2::bigint,'shared bank and dispute evidence remains intact');
 SELECT * FROM finish();
