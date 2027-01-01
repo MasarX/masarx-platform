@@ -3326,9 +3326,9 @@ jobs:
           # verifying the archive digest, so the same signed build can serve DEV and STG.
           NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co'
           NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_runtime_placeholder'
-          CONSOLE_V2_DEV_ORIGIN: 'https://console-v2-build.runtime.invalid'
+          CONSOLE_V2_BUILD_ORIGIN: &console-v2-build-origin 'https://console-v2-build.runtime.invalid'
           CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
-          CORS_ALLOW_ORIGIN: 'https://console-v2-build.runtime.invalid'
+          CORS_ALLOW_ORIGIN: *console-v2-build-origin
           NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: 'https://map-tile-runtime.invalid'
           NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: 'https://trusted-data-runtime.invalid'
           LANDING_TURNSTILE_SITE_KEY: '0x4AAAAAAAruntime'
@@ -3372,7 +3372,6 @@ jobs:
           build_vercel portal "$VERCEL_PROJECT_ID_PORTAL" apps/portal
 
           DEPLOY_ENV=build GITHUB_REF=refs/heads/main \
-            CONSOLE_V2_DEV_ORIGIN="$CONSOLE_V2_DEV_ORIGIN" \
             SUPABASE_PROJECT_REF="aaaaaaaaaaaaaaaaaaaa" \
             VITE_USE_SEED=false VITE_SUPABASE_URL="https://aaaaaaaaaaaaaaaaaaaa.supabase.co" \
             VITE_SUPABASE_ANON_KEY="sb_publishable_runtime_placeholder" \
