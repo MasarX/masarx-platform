@@ -10,8 +10,11 @@ import {
   type WorkList,
   systemWorkAction,
   type SystemWorkAction,
+  type SystemWorkArgs,
+  type QueueFilter,
 } from './data-source/background-work';
 import { catalogLabel } from './decision-labels';
+import { useIdentity } from './identity';
 import { useI18n } from './i18n';
 import { isReadDenied } from './requests-jobs-queries';
 
@@ -30,8 +33,19 @@ export function useWorkList<T extends { id: string } & Record<string, unknown>>(
   });
 }
 
-export function useBackgroundWork() {
-  return useQuery({ queryKey: [ROOT_KEY, 'summary'], queryFn: readBackgroundWork });
+export function useBackgroundWork(filter: QueueFilter) {
+  const identity = useIdentity();
+  return useQuery({
+    queryKey: [
+      ROOT_KEY,
+      'summary',
+      identity.user.id,
+      identity.currentScopeType(),
+      identity.currentTenantId(),
+      filter,
+    ],
+    queryFn: () => readBackgroundWork(filter),
+  });
 }
 
 /** Reads every background work list and the linked runs again. */
@@ -76,12 +90,33 @@ export function useWorkAction(action: () => Promise<WorkActionResult>, onDone: (
   });
 }
 
-export function useRunSystemWorkAction(onDone: () => void) {
+export function useRunSystemWorkAction(onDone?: () => void) {
+  const { t } = useI18n();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ action, args }: { action: SystemWorkAction; args: Record<string, string> }) =>
+    mutationFn: ({ action, args }: { action: SystemWorkAction; args: SystemWorkArgs }) =>
       systemWorkAction(action, args),
-    onSuccess: onDone,
-    onSettled: () => void client.invalidateQueries({ queryKey: [ROOT_KEY] }),
+    onSuccess: async (result) => {
+      await client.invalidateQueries({ queryKey: [ROOT_KEY] });
+      if (!result.ok) {
+        pushToast(t('backgroundWork.actionRefused'), 'warn');
+        return;
+      }
+      pushToast(t('backgroundWork.actionDone'), 'good');
+      onDone?.();
+    },
+    onError: (error) => {
+      pushToast(
+        t(isReadDenied(error) ? 'backgroundWork.actionDenied' : 'backgroundWork.actionFailed'),
+        'danger',
+      );
+    },
   });
+}
+
+let actionIntentSequence = 0;
+
+export function newActionIdempotencyKey(action: string, resource: string): string {
+  const nonce = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${actionIntentSequence++}`;
+  return `console-v2:system-work:${action}:${resource}:${nonce}`;
 }

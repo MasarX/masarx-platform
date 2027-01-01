@@ -1,29 +1,27 @@
 // SystemWork.tsx: how much work waits in each queue and, for platform staff, whether the scheduled jobs run.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Button } from '@/components/Button';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { useBackgroundWork, useRunSystemWorkAction } from '@/lib/background-work-queries';
+import {
+  useBackgroundWork,
+  useRunSystemWorkAction,
+  newActionIdempotencyKey,
+} from '@/lib/background-work-queries';
 import { CAP } from '@/lib/capabilities';
-import type { DlqRow, JobRow, QueueRow } from '@/lib/data-source/background-work';
+import type { DlqRow, JobRow, QueueRow, QueueFilter } from '@/lib/data-source/background-work';
 import { catalogLabel } from '@/lib/decision-labels';
 import { fill, useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { isReadDenied } from '@/lib/requests-jobs-queries';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { SystemWorkControls } from './SystemWorkControls';
 
 /** The server stops counting here. */
 const COUNT_CAP = 1000;
 
 const JOB_TONE: Record<string, ChipKind> = { ok: 'good', late: 'warn', failed: 'danger' };
-
-let actionIntentSequence = 0;
-
-function newActionIdempotencyKey(action: string, resource: string): string {
-  const nonce = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${actionIntentSequence++}`;
-  return `console-v2:system-work:${action}:${resource}:${nonce}`;
-}
 
 /** Where the rows of a queue are listed. */
 const QUEUE_LINKS: Record<string, { to: string; capability: string }> = {
@@ -67,9 +65,30 @@ export function SystemWork() {
   const { t, fmtNumber } = useI18n();
   const go = useConsoleNavigator();
   const identity = useIdentity();
-  const query = useBackgroundWork();
-  const refresh = () => void query.refetch();
-  const action = useRunSystemWorkAction(refresh);
+  const [filters, setFilters] = useState<QueueFilter>({});
+  const platform = identity.isPlatformUser() && !identity.supportSession;
+  const canChooseTenant = platform && identity.hasCapability(CAP.ORGANIZATIONS_READ);
+  const filter = canChooseTenant ? filters : { queue_key: filters.queue_key, status: filters.status };
+  const query = useBackgroundWork(filter);
+  const action = useRunSystemWorkAction();
+  const controls = (
+    <SystemWorkControls
+      filter={filter}
+      change={setFilters}
+      canChooseTenant={canChooseTenant}
+      queueKeys={Object.keys(QUEUE_LINKS)}
+      data={query.data}
+      canEdit={
+        !query.isError &&
+        platform &&
+        query.data?.scope === 'platform' &&
+        identity.hasCapability(CAP.SYSTEM_WRITE)
+      }
+    />
+  );
+  const unavailable = (row: DlqRow) =>
+    action.isPending ||
+    !['domain_event', 'outbound_call', 'label_job', 'webhook_inbox'].includes(row.source_kind ?? '');
   const requestAction = (kind: 'retry' | 'cancel' | 'quarantine', row: DlqRow) => {
     const reason = window.prompt(t('backgroundWork.system.reasonPrompt'));
     if (!reason?.trim()) return;
@@ -77,6 +96,7 @@ export function SystemWork() {
       action: kind,
       args: {
         item_id: row.id,
+        ...(platform && row.organization_id ? { organization_id: row.organization_id } : {}),
         queue_key: row.queue_key,
         ...(row.source_kind && row.source_id
           ? { source_kind: row.source_kind, source_id: row.source_id }
@@ -186,18 +206,27 @@ export function SystemWork() {
     ];
   }, [t, fmtNumber]);
 
-  if (query.isLoading) return <StateView kind="loading" />;
-  if (!query.data) {
+  if (query.isLoading)
+    return (
+      <>
+        {controls}
+        <StateView kind="loading" />
+      </>
+    );
+  if (!query.data || query.isError) {
     return isReadDenied(query.error) ? (
       <StateView kind="denied" capability={CAP.OBSERVABILITY_READ} hint={t('backgroundWork.system.denied')} />
     ) : (
-      <StateView kind="error" onRetry={() => void query.refetch()} />
+      <>
+        {controls}
+        <StateView kind="error" onRetry={() => void query.refetch()} />
+      </>
     );
   }
   const { queues, jobs } = query.data;
   return (
     <>
-      <p className="state__hint">{t('backgroundWork.system.hint')}</p>
+      {controls}
       <DataTable<QueueRow & { id: string }>
         columns={queueColumns}
         rows={queues.map((row) => ({ ...row, id: row.key }))}
@@ -208,7 +237,7 @@ export function SystemWork() {
         }}
         allowSelection={false}
       />
-      {jobs ? (
+      {platform && query.data.scope === 'platform' && jobs ? (
         <section aria-label={t('backgroundWork.system.jobs')}>
           <h2 className="eyebrow">{t('backgroundWork.system.jobs')}</h2>
           <DataTable<JobRow>
@@ -221,7 +250,7 @@ export function SystemWork() {
         </section>
       ) : null}
       {(query.data.dlq?.length ?? 0) > 0 ? (
-        <section aria-label={t('backgroundWork.system.dlq')} className="mt-6">
+        <section aria-label={t('backgroundWork.system.dlq')} style={{ marginBlockStart: 'var(--s-6)' }}>
           <h2 className="eyebrow">{t('backgroundWork.system.dlq')}</h2>
           <p className="state__hint">{t('backgroundWork.system.redacted')}</p>
           <DataTable<DlqRow>
@@ -233,6 +262,12 @@ export function SystemWork() {
                   catalogLabel(t, 'backgroundWork.queue', raw) ?? t('backgroundWork.queue.other'),
               },
               {
+                key: 'status',
+                label: t('backgroundWork.col.status'),
+                render: (raw) =>
+                  catalogLabel(t, 'backgroundWork.status', raw) ?? t('backgroundWork.status.other'),
+              },
+              {
                 key: 'worker_name',
                 label: t('backgroundWork.system.worker'),
                 render: (raw) =>
@@ -241,7 +276,8 @@ export function SystemWork() {
               {
                 key: 'reason_code',
                 label: t('backgroundWork.col.reason'),
-                render: (raw) => catalogLabel(t, 'backgroundWork.reason', raw) ?? String(raw ?? '—'),
+                render: (raw) =>
+                  catalogLabel(t, 'backgroundWork.reason', raw) ?? <bdi>{String(raw ?? '—')}</bdi>,
               },
               { key: 'attempts', label: t('backgroundWork.col.attempts'), align: 'right' },
               { key: 'created_at', label: t('backgroundWork.col.created'), format: 'datetime' },
@@ -253,29 +289,36 @@ export function SystemWork() {
               {
                 label: t('backgroundWork.system.retry'),
                 capability: CAP.SYSTEM_WRITE,
+                disabled: (row) => unavailable(row) || !['failed', 'dlq', 'quarantined'].includes(row.status),
                 onClick: (row) => requestAction('retry', row),
               },
               {
                 label: t('backgroundWork.system.cancel'),
                 capability: CAP.SYSTEM_WRITE,
                 kind: 'danger',
+                disabled: (row) =>
+                  action.isPending || row.source_kind !== 'domain_event' || row.status !== 'queued',
                 onClick: (row) => requestAction('cancel', row),
               },
               {
                 label: t('backgroundWork.system.quarantine'),
                 capability: CAP.SYSTEM_WRITE,
+                disabled: (row) => unavailable(row) || !['failed', 'dlq'].includes(row.status),
                 onClick: (row) => requestAction('quarantine', row),
               },
             ]}
           />
         </section>
       ) : null}
-      {(query.data.workers?.length ?? 0) > 0 ? (
-        <section aria-label={t('backgroundWork.system.workers')} className="mt-6">
+      {platform && query.data.scope === 'platform' && (query.data.workers?.length ?? 0) > 0 ? (
+        <section aria-label={t('backgroundWork.system.workers')} style={{ marginBlockStart: 'var(--s-6)' }}>
           <h2 className="eyebrow">{t('backgroundWork.system.workers')}</h2>
-          <div className="grid gap-2">
+          <div style={{ display: 'grid', gap: 'var(--s-2)' }}>
             {query.data.workers?.map((worker) => (
-              <div key={worker.worker_name} className="flex items-center justify-between gap-3">
+              <div
+                key={worker.worker_name}
+                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--s-3)' }}
+              >
                 <span>
                   {catalogLabel(t, 'backgroundWork.job', worker.worker_name) ??
                     t('backgroundWork.system.otherJob')}
@@ -291,6 +334,7 @@ export function SystemWork() {
                   label={worker.paused ? t('backgroundWork.system.resume') : t('backgroundWork.system.pause')}
                   capability={CAP.SYSTEM_WRITE}
                   size="sm"
+                  disabled={action.isPending}
                   onClick={() => {
                     const reason = window.prompt(t('backgroundWork.system.reasonPrompt'));
                     if (reason?.trim())

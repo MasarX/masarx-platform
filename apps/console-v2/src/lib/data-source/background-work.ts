@@ -91,7 +91,7 @@ export interface DlqRow extends Record<string, unknown> {
   attempts: number;
   reason_code?: string | null;
   created_at: string;
-  updated_at: string;
+  updated_at?: string;
   organization_id?: string | null;
   source_kind?: string | null;
   source_id?: string | null;
@@ -151,17 +151,43 @@ export async function listWork<T extends WorkRow>(
   };
 }
 
-export async function readBackgroundWork(): Promise<BackgroundWork> {
-  const live = await liveRpc<BackgroundWork>('ui_system_work_v1', { p_args: {} });
+export const QUEUE_STATUSES = ['queued', 'running', 'failed', 'dlq', 'quarantined'] as const;
+
+export interface QueueFilter {
+  organization_id?: string;
+  queue_key?: string;
+  status?: (typeof QUEUE_STATUSES)[number];
+}
+
+const demoWork = () => (seed as unknown as { background_work: BackgroundWork }).background_work;
+
+export async function readBackgroundWork(filter: QueueFilter = {}): Promise<BackgroundWork> {
+  const live = await liveRpc<BackgroundWork>('ui_system_work_v1', { p_args: filter });
   if (!live) {
     await sleep(80);
-    const demoWork = (seed as unknown as { background_work: BackgroundWork }).background_work;
-    return {
-      ...demoWork,
-      dlq: demoWork.dlq ?? [],
-      workers: demoWork.workers ?? [],
-      policies: demoWork.policies ?? [],
-    };
+    const work = demoWork();
+    const { organization_id, queue_key, status } = filter;
+    const dlq = (work.dlq ?? []).filter(
+      (row) =>
+        (!organization_id || row.organization_id === organization_id) &&
+        (!queue_key || row.queue_key === queue_key) &&
+        (!status || row.status === status),
+    );
+    const queues = work.queues.flatMap((row) => {
+      if (
+        (queue_key && row.key !== queue_key) ||
+        (organization_id && organization_id !== row.organization_id)
+      )
+        return [];
+      if (!status) return [row];
+      const waiting = status === 'queued' ? row.waiting : 0;
+      const failed = status === 'failed' ? row.failed : 0;
+      const set_aside = dlq.filter((item) => item.queue_key === row.key && item.status !== 'failed').length;
+      return waiting || failed || set_aside
+        ? [{ ...row, waiting, failed, set_aside, oldest_waiting_at: waiting ? row.oldest_waiting_at : null }]
+        : [];
+    });
+    return { ...work, queues, dlq, policies: work.policies?.slice() };
   }
   if (!live.data || !Array.isArray(live.data.queues)) throw new Error('ui_system_work_v1 returned no queues');
   return live.data;
@@ -172,7 +198,7 @@ export type WorkActionResult = { ok: true; status: string } | { ok: false; code:
 /** Runs one action. A refusal the server explains comes back as its code; anything else is thrown. */
 async function runAction(
   rpc: string,
-  args: Record<string, string>,
+  args: Record<string, string | number | boolean | null | undefined>,
   demoAction: () => WorkActionResult,
 ): Promise<WorkActionResult> {
   const live = await liveRpc<{ ok?: boolean; status?: string; error?: { code?: string } }>(rpc, {
@@ -230,14 +256,39 @@ export const retryLabel = (id: string) =>
     return { ok: true, status: 'waiting' };
   });
 
-export type SystemWorkAction = 'retry' | 'cancel' | 'quarantine' | 'pause_worker' | 'resume_worker';
+export type SystemWorkAction =
+  'retry' | 'cancel' | 'quarantine' | 'pause_worker' | 'resume_worker' | 'policy_upsert';
 
-export const systemWorkAction = async (action: SystemWorkAction, args: Record<string, string>) => {
+export type SystemWorkArgs = (
+  | NeighborPolicy
+  | { worker_name: string }
+  | {
+      item_id: string;
+      organization_id?: string;
+      queue_key?: string;
+      source_kind?: string;
+      source_id?: string;
+    }
+) & {
+  reason: string;
+  idempotency_key?: string;
+};
+
+export const systemWorkAction = async (action: SystemWorkAction, args: SystemWorkArgs) => {
   if (!args.idempotency_key?.trim()) throw new Error('systemWorkAction requires idempotency_key');
   return runAction('ui_system_work_action_v1', { ...args, action }, () => {
-    if (action === 'pause_worker' || action === 'resume_worker') {
-      const demoWork = (seed as unknown as { background_work: BackgroundWork }).background_work;
-      const worker = demoWork.workers?.find((entry) => entry.worker_name === args.worker_name);
+    const work = demoWork();
+    if (action === 'policy_upsert' && 'max_inflight' in args) {
+      const { scope_type, scope_id, queue_key, max_inflight, max_per_minute, enabled } = args;
+      const policies = work.policies ?? [];
+      work.policies = [
+        ...policies.filter(
+          (p) => p.scope_type !== scope_type || p.scope_id !== scope_id || p.queue_key !== queue_key,
+        ),
+        { scope_type, scope_id, queue_key, max_inflight, max_per_minute, enabled },
+      ];
+    } else if ((action === 'pause_worker' || action === 'resume_worker') && 'worker_name' in args) {
+      const worker = work.workers?.find((entry) => entry.worker_name === args.worker_name);
       if (!worker) return { ok: false, code: 'worker_not_found' };
       worker.paused = action === 'pause_worker';
       worker.reason = args.reason;

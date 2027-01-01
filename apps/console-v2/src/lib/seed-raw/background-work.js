@@ -181,11 +181,11 @@ export const background_work = {
   checked_at: minutesAgo(0),
   queues: [
     { key: 'requests', waiting: 3, oldest_waiting_at: minutesAgo(32), failed: 1, set_aside: 0 },
-    { key: 'events_received', waiting: 0, oldest_waiting_at: null, failed: 1, set_aside: 0 },
-    { key: 'messages_and_calls', waiting: 1, oldest_waiting_at: minutesAgo(1), failed: 2, set_aside: 1 },
+    { key: 'events_received', waiting: 0, oldest_waiting_at: null, failed: 1, set_aside: 1 },
+    { key: 'messages_and_calls', waiting: 1, oldest_waiting_at: minutesAgo(1), failed: 2, set_aside: 0 },
     { key: 'labels', waiting: 0, oldest_waiting_at: null, failed: 2, set_aside: 0 },
     { key: 'linked_runs', waiting: 0, oldest_waiting_at: null, failed: 1, set_aside: 0 },
-  ],
+  ].map((row) => ({ ...row, organization_id: 'org_rashed' })),
   jobs: [
     {
       id: 'campaign_dispatcher_worker',
@@ -232,7 +232,10 @@ export const background_work = {
   dlq: [
     {
       id: 'dlq_demo_01',
+      organization_id: 'org_rashed',
       queue_key: 'events_received',
+      source_kind: 'webhook_inbox',
+      source_id: 'webhook_demo_01',
       worker_name: 'webhook_processor_worker',
       status: 'dlq',
       attempts: 3,

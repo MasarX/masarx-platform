@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoSurfaceBySidebar } from './fixtures';
+import { gotoSurface, gotoSurfaceBySidebar } from './fixtures';
 
 // SystemWork is intentionally exercised through the operator surface so the
 // browser contract catches accidental raw-field rendering and missing reason
@@ -66,4 +66,28 @@ test('SystemWork pause and resume change the worker control state', async ({ pag
   });
   await Promise.all([resumeDialog, resume.click()]);
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+});
+
+test('Arabic queue filters and tenant limits survive a fresh read in RTL', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('console-v2.locale', 'ar'));
+  await gotoSurface(page, '/integrations/health?tab=system');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  const main = page.getByRole('main');
+  await main.getByLabel('المؤسسة', { exact: true }).selectOption('org_rashed');
+  await main.getByLabel('القائمة', { exact: true }).selectOption('events_received');
+  await main.getByLabel('الحالة', { exact: true }).selectOption('dlq');
+  await expect(page.getByRole('region', { name: 'قائمة المهام المتعذرة' })).toBeVisible();
+  const edit = main.getByRole('button', { name: 'حدود قائمة الانتظار' });
+  await edit.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('تطبيق الحدود على')).toHaveValue('org_rashed');
+  const concurrent = dialog.getByLabel('أقصى عدد للمهام المتزامنة');
+  await concurrent.fill('9');
+  await dialog.getByLabel('أقصى عدد للمهام في الدقيقة').fill('30');
+  await dialog.getByLabel('سبب هذا الإجراء').fill('تخفيف الضغط');
+  await dialog.getByRole('button', { name: 'حفظ' }).click();
+  await expect(dialog).toBeHidden();
+  await edit.click();
+  await expect(concurrent).toHaveValue('9');
+  await expect(dialog.getByLabel('سبب هذا الإجراء')).toHaveValue('');
 });
