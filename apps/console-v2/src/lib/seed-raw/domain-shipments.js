@@ -19,7 +19,6 @@ export const organizations = [
     billing_status: 'active',
     default_settings: {
       branding: {
-        logo_url: 'https://assets.masarx.example/rashed-logo.svg',
         primary_color: '#0f766e',
         secondary_color: '#1d4ed8',
       },
@@ -37,7 +36,6 @@ export const organizations = [
     billing_status: 'active',
     default_settings: {
       branding: {
-        logo_url: 'https://assets.masarx.example/swift-logo.svg',
         primary_color: '#2563eb',
       },
     },

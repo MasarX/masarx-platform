@@ -1,7 +1,8 @@
+import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { authorizeApiCallerOperation, authorizeEdgeRequest } from "./auth.mjs";
 import { clientSignatureHeaders } from "./client-signature.mjs";
-import { executeBoundedEgress } from "./egress.mjs";
+import { EgressPolicyError, executeBoundedEgress } from "./egress.mjs";
 import { createGuardedProxyFetch } from "./proxy.mjs";
 import { authorizeRendererSend, RENDERER_TOKEN_HEADER } from "./renderer-auth.mjs";
 import {
@@ -272,15 +273,15 @@ const enforceEgressPolicy = (
   }
 
   if (!policy.allowedMethods.includes(method)) {
-    throw new Error(`Egress policy violation: HTTP method ${method} is not allowed`);
+    throw new EgressPolicyError(`Egress policy violation: HTTP method ${method} is not allowed`);
   }
 
   if (timeoutSeconds > policy.maxTimeoutSeconds) {
-    throw new Error(`Egress policy violation: timeout_seconds ${timeoutSeconds} exceeds limit ${policy.maxTimeoutSeconds}`);
+    throw new EgressPolicyError(`Egress policy violation: timeout_seconds ${timeoutSeconds} exceeds limit ${policy.maxTimeoutSeconds}`);
   }
 
   if (payloadBytes > policy.maxPayloadBytes) {
-    throw new Error(`Egress policy violation: payload size ${payloadBytes} exceeds limit ${policy.maxPayloadBytes}`);
+    throw new EgressPolicyError(`Egress policy violation: payload size ${payloadBytes} exceeds limit ${policy.maxPayloadBytes}`);
   }
 
   if (payload.headers) {
@@ -288,7 +289,7 @@ const enforceEgressPolicy = (
       const normalized = key.trim().toLowerCase();
       if (!normalized) continue;
       if (!policy.headerAllowlist.includes(normalized)) {
-        throw new Error(`Egress policy violation: header ${normalized} is not allowlisted`);
+        throw new EgressPolicyError(`Egress policy violation: header ${normalized} is not allowlisted`);
       }
     }
   }
@@ -327,7 +328,7 @@ const runFetch = async (
   const method = (payload.method ?? "POST").toUpperCase() as HttpMethod;
   const supportedMethods: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
   if (!supportedMethods.includes(method)) {
-    throw new Error(`Egress policy violation: unsupported HTTP method ${method}`);
+    throw new EgressPolicyError(`Egress policy violation: unsupported HTTP method ${method}`);
   }
   const timeoutSeconds = Math.max(payload.timeout_seconds ?? 30, 1);
   const timeoutMs = timeoutSeconds * 1000;
@@ -335,10 +336,10 @@ const runFetch = async (
   const egressPolicy = resolveEgressPolicy(egressEnvelope ?? null);
 
   if (!egressPolicy) {
-    throw new Error("Egress policy violation: effective policy is missing or disabled");
+    throw new EgressPolicyError("Egress policy violation: effective policy is missing or disabled");
   }
   if ((EDGE_ENVIRONMENT === "stg" || EDGE_ENVIRONMENT === "prod") && egressPolicy.transportMode === "direct_trusted_host") {
-    throw new Error("Egress policy violation: staging and production require guarded proxy transport");
+    throw new EgressPolicyError("Egress policy violation: staging and production require guarded proxy transport");
   }
   enforceEgressPolicy(payload, method, timeoutSeconds, requestBody.payloadBytes, egressPolicy);
 
@@ -480,8 +481,11 @@ const executeClaimedJob = async (
       };
     }
   } catch (err) {
-    dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
-      : err instanceof Error ? err.message : "Unknown error";
+    // Only locally constructed policy failures (including the deadline) carry
+    // public reasons. A transport exception can imitate any message prefix.
+    dispatchError = isSensitiveMessage
+      ? "recipient_message_dispatch_failed"
+      : err instanceof EgressPolicyError ? err.message : "upstream_request_failed";
     callResult = {
       status: 0,
       completed: false,
@@ -671,7 +675,6 @@ const processBatch = async (batch: number, concurrency: number) => {
         await executeClaimedJobById(job.job_id, job.lease_token),
       ));
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Unknown error";
       results.push(compactBatchJobResult({
         job_id: job.job_id,
         success: false,
@@ -679,7 +682,7 @@ const processBatch = async (batch: number, concurrency: number) => {
           status: 500,
           completed: false,
           latency_ms: 0,
-          error: message,
+          error: "internal_error",
         },
       }));
     }
@@ -688,9 +691,9 @@ const processBatch = async (batch: number, concurrency: number) => {
   return buildCompactBatchResponse(results);
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+    return new Response(JSON.stringify({ error: { code: "method_not_allowed" } }), {
       status: 405,
       headers: { "content-type": "application/json" },
     });
@@ -699,7 +702,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     const auth = await authorizeEdgeRequest(req);
     if (!auth.ok) {
-      return new Response(JSON.stringify({ error: auth.message }), {
+      return new Response(JSON.stringify({ error: { code: "authorization_failed" } }), {
         status: auth.status,
         headers: { "content-type": "application/json" },
       });
@@ -708,7 +711,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const invocation = validateInvocationPayload(await parseRequest(req));
     const operationAuth = authorizeApiCallerOperation(auth, invocation.operation);
     if (!operationAuth.ok) {
-      return new Response(JSON.stringify({ error: operationAuth.message }), {
+      return new Response(JSON.stringify({ error: { code: "operation_not_allowed" } }), {
         status: operationAuth.status,
         headers: { "content-type": "application/json" },
       });
@@ -740,7 +743,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     throw new InvocationValidationError("Missing job_id or batch");
   } catch (err) {
     if (err instanceof InvocationValidationError) {
-      return new Response(JSON.stringify({ error: err.message }), {
+      return new Response(JSON.stringify({ error: { code: "invalid_invocation" } }), {
         status: err.status,
         headers: { "content-type": "application/json" },
       });
@@ -751,11 +754,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: {},
       body: null,
       latency_ms: 0,
-      error: err instanceof Error ? err.message : "Unknown error",
+      error: "internal_error",
     };
     return new Response(JSON.stringify(response), {
       status: 500,
       headers: { "content-type": "application/json" },
     });
   }
-});
+}));

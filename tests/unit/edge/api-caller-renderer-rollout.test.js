@@ -67,10 +67,12 @@ function loadWorker({ payload, status, body, headers, recipientMessage = false, 
     './renderer-auth.mjs': rendererAuth,
     './proxy.mjs': { createGuardedProxyFetch: () => undefined },
     './egress.mjs': {
+      ...egress,
       executeBoundedEgress: executeEgress ?? ((args) => egress.executeBoundedEgress({ ...args, directFetch: send })),
     },
     './_shared/mod.mjs': {
       logStructured,
+      withEdgeResponseContext: handler => handler,
       readEnv: (key) => ({
         EDGE_SUPABASE_URL: origin.origin,
         EDGE_SUPABASE_ANON_KEY: buildSupabaseApiKeys({ secret: projectSecret }).anon,
@@ -163,6 +165,17 @@ describe('protected recipient messages', () => {
       },
     });
     expect(JSON.stringify({ requests, result, logs: logStructured.mock.calls })).not.toContain(message);
+  });
+
+  test('masks even a policy deadline in the result and settlement', async () => {
+    const timeout = new egress.EgressPolicyError('Egress deadline exceeded');
+    const { execute, requests } = loadWorker({
+      payload: {}, recipientMessage: true, executeEgress: jest.fn().mockRejectedValue(timeout),
+    });
+    await expect(execute(randomUUID(), randomUUID())).resolves.toMatchObject({
+      success: false, result: { status: 0, error: 'recipient_message_dispatch_failed' },
+    });
+    expect(requests.at(-1).args.p_error).toBe('recipient_message_dispatch_failed');
   });
 
   test('replaces thrown transport errors before reporting them', async () => {

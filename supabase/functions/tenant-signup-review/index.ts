@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   approveTenantSignupRequest,
@@ -83,7 +83,7 @@ const createServiceClient = () => {
   });
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = resolveCorsPolicy(req, {
     hostedAllowedOrigins: readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS"),
     localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
@@ -91,11 +91,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
   });
   const corsHeaders = cors.headers;
-  const json = (status: number, body: JsonRecord) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { ...corsHeaders, "content-type": "application/json" },
-    });
+  const edge = createEdgeResponseContext(req, { baseHeaders: corsHeaders });
+  const json = (status: number, body: JsonRecord) => edge.json(status, body);
 
   if (cors.isCorsRequest && !cors.allowed) {
     if (cors.reason === "method_not_allowed" && req.method !== "OPTIONS") {
@@ -103,7 +100,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
     return json(403, { ok: false, error: { code: "origin_not_allowed" } });
   }
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
+  if (req.method === "OPTIONS") return edge.empty(204);
   if (req.method !== "POST") {
     return json(405, { ok: false, error: { code: "method_not_allowed" } });
   }
@@ -125,8 +122,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if ((error as { status?: number })?.status === 413) {
       return json(413, { ok: false, error: { code: "payload_too_large" } });
     }
-    const message = error instanceof Error ? error.message : "invalid_json";
-    return json(400, { ok: false, error: { code: "invalid_json", message } });
+    return json(400, { ok: false, error: { code: "invalid_json" } });
   }
 
   const requestId = asString(payload?.request_id);
@@ -163,9 +159,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     userClient = createUserClient(token);
     serviceClient = createServiceClient();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "missing_supabase_configuration";
-    return json(500, { ok: false, error: { code: "server_misconfigured", message } });
+  } catch {
+    return json(500, { ok: false, error: { code: "server_misconfigured" } });
   }
 
   const { data: reviewerData, error: reviewerError } = await userClient.rpc(
@@ -177,7 +172,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ok: false,
       error: {
         code: "reviewer_forbidden",
-        message: reviewerError.message,
       },
     });
   }
@@ -192,7 +186,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       serviceClient,
       requestId,
       reviewerUserId,
-      correlationId: resolveCorrelationId(req),
+      correlationId: edge.correlationId,
       decisionReason: reason || null,
       decisionMetadata: {
         ...metadata,
@@ -213,7 +207,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
           : {}),
         error: {
           code,
-          message: asString(err.message) || "approval_failed",
         },
       });
     }
@@ -262,7 +255,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ok: false,
       error: {
         code: "rejection_failed",
-        message: rejectError.message,
       },
     });
   }
@@ -272,4 +264,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     decision: "rejected",
     result: rejectData && typeof rejectData === "object" ? rejectData : {},
   });
-});
+}));

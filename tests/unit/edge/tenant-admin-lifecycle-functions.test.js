@@ -39,6 +39,7 @@ describe('tenant admin lifecycle edge functions', () => {
   const ORG = '11111111-1111-4111-8111-111111111111';
   const ACTOR = '22222222-2222-4222-8222-222222222222';
   const INVITEE = '33333333-3333-4333-8333-333333333333';
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   function loadFunction(entry, { rpc = {}, auth = {}, env = {} } = {}) {
     const functionsRoot = path.join(__dirname, '../../../supabase/functions');
     const environment = {
@@ -162,8 +163,16 @@ describe('tenant admin lifecycle edge functions', () => {
       const { status, body } = await loadFunction('tenant-user-invite', refusal).send(invitation);
       expect(status).toBe(400);
       bodies.push(JSON.stringify(body));
+      expect(body).toMatchObject({ ok: false, error: { code: 'tenant_user_invite_unavailable' } });
+      expect(body.correlation_id).toMatch(UUID);
+      expect(body.request_id).toBe(body.correlation_id);
+      expect(body.trace_id).toMatch(/^[0-9a-f]{32}$/i);
     }
-    expect(new Set(bodies).size).toBe(1);
+    const stableEnvelopes = bodies.map(value => {
+      const body = JSON.parse(value);
+      return JSON.stringify({ ok: body.ok, error: body.error });
+    });
+    expect(new Set(stableEnvelopes).size).toBe(1);
     expect(bodies[0]).toContain('tenant_user_invite_unavailable');
     expect(bodies[0]).not.toMatch(/another|registered|already/i);
   });
@@ -180,7 +189,7 @@ describe('tenant admin lifecycle edge functions', () => {
       tenant_signup_request_create_reviewer_v1: { data: { ok: true, id: 'request', status: 'pending' } },
     } });
     const payload = { email: 'Owner@Example.test', full_name: 'Owner', organization_name: 'New Tenant' };
-    expect((await fn.send(payload)).body).toEqual({ ok: true, result: { ok: true, id: 'request', status: 'pending' } });
+    expect((await fn.send(payload)).body).toMatchObject({ ok: true, result: { ok: true, id: 'request', status: 'pending' } });
     expect(fn.rpcs).toEqual([{ name: 'tenant_signup_request_create_reviewer_v1', as: 'user',
       args: { p_input: expect.objectContaining({ email: 'owner@example.test', organization_name: 'New Tenant' }) } }]);
     expect(consoleRequest).not.toMatch(/turnstile_verified|SERVICE_ROLE|SECRET_KEY|tenant_signup_review_apply_v1/);

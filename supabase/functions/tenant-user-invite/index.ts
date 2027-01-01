@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { createEdgeResponseContext, extractToken, parseRequestBody, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
@@ -31,25 +31,19 @@ const resolveRequestCors = (req: Request) => resolveCorsPolicy(req, {
   allowedHeaders: AUTHENTICATED_BROWSER_CORS_HEADERS,
 });
 
-const json = (status: number, body: JsonRecord, headers: Record<string, string>) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...headers, "content-type": "application/json" },
-  });
-
 const asString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
 // One answer for every invitation that cannot go ahead. Naming the reason would tell the caller that an email
 // already has a login or belongs to another organization.
-const unavailable = (headers: Record<string, string>) =>
+const unavailable = (json: (status: number, body: JsonRecord) => Response) =>
   json(400, {
     ok: false,
     error: {
       code: "tenant_user_invite_unavailable",
       message: "This invitation could not be completed. Check the email, role and access, or contact support.",
     },
-  }, headers);
+  });
 
 const inviteRedirectUrl = (accessScopeType: string, callerRedirectTo?: unknown): string =>
   resolveAuthCallbackUrl({
@@ -232,18 +226,20 @@ const resendHostedInviteEmail = async (
   return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const corsPolicy = resolveRequestCors(req);
   const cors = corsPolicy.headers;
+  const edge = createEdgeResponseContext(req, { baseHeaders: cors });
+  const json = (status: number, body: JsonRecord) => edge.json(status, body);
   if (corsPolicy.isCorsRequest && !corsPolicy.allowed) {
     if (corsPolicy.reason === "method_not_allowed" && req.method !== "OPTIONS") {
-      return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
+      return json(405, { ok: false, error: { code: "method_not_allowed" } });
     }
-    return json(403, { ok: false, error: { code: "origin_not_allowed" } }, cors);
+    return json(403, { ok: false, error: { code: "origin_not_allowed" } });
   }
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method === "OPTIONS") return edge.empty(204);
   if (req.method !== "POST") {
-    return json(405, { ok: false, error: { code: "method_not_allowed" } }, cors);
+    return json(405, { ok: false, error: { code: "method_not_allowed" } });
   }
 
   const token = extractToken(req, {
@@ -252,7 +248,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     allowQueryParam: false,
   });
   if (!token) {
-    return json(401, { ok: false, error: { code: "missing_authorization" } }, cors);
+    return json(401, { ok: false, error: { code: "missing_authorization" } });
   }
 
   let payload: JsonRecord;
@@ -260,9 +256,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     payload = (await parseRequestBody(req, { maxBytes: 16 * 1024 })).json as JsonRecord;
   } catch (error) {
     if ((error as { status?: number })?.status === 413) {
-      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors);
+      return json(413, { ok: false, error: { code: "payload_too_large" } });
     }
-    return json(400, { ok: false, error: { code: "invalid_json" } }, cors);
+    return json(400, { ok: false, error: { code: "invalid_json" } });
   }
 
   const email = asString(payload.email).toLowerCase();
@@ -278,19 +274,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const inviteRedirectTo = sendInviteEmail ? inviteRedirectUrl(accessScopeType, callerRedirectTo) : "";
 
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    return json(400, { ok: false, error: { code: "invalid_email" } }, cors);
+    return json(400, { ok: false, error: { code: "invalid_email" } });
   }
   if (!fullName) {
-    return json(400, { ok: false, error: { code: "full_name_required" } }, cors);
+    return json(400, { ok: false, error: { code: "full_name_required" } });
   }
   if (!roleKey) {
-    return json(400, { ok: false, error: { code: "role_key_required" } }, cors);
+    return json(400, { ok: false, error: { code: "role_key_required" } });
   }
   if (!targetSurface) {
-    return unavailable(cors);
+    return unavailable(json);
   }
   if (sendInviteEmail && !inviteRedirectTo) {
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
   }
 
   let userClient;
@@ -299,7 +295,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     userClient = createUserClient(token);
     serviceClient = createServiceClient();
   } catch {
-    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors);
+    return json(500, { ok: false, error: { code: "server_misconfigured" } });
   }
 
   const { data: guardData, error: guardError } = await userClient.rpc(
@@ -307,7 +303,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     { p_organization_id: organizationId },
   );
   if (guardError) {
-    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } }, cors);
+    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } });
   }
 
   const guard = guardData && typeof guardData === "object" ? guardData as JsonRecord : {};
@@ -315,7 +311,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const organizationName = asString(guard.organization_name);
   const actorUserId = asString(guard.actor_user_id);
   if (!resolvedOrgId || !actorUserId) {
-    return json(403, { ok: false, error: { code: "operator_context_required" } }, cors);
+    return json(403, { ok: false, error: { code: "operator_context_required" } });
   }
 
   const { error: domainError } = await serviceClient.rpc("assert_organization_email_allowed_v1", {
@@ -327,7 +323,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const code = domainError.message === "organization_sign_in:email_domain_not_allowed"
       ? "email_domain_not_allowed"
       : "tenant_user_invite_preflight_failed";
-    return json(400, { ok: false, error: { code, message: domainError.message } }, cors);
+    return json(400, { ok: false, error: { code } });
   }
 
   const { data: reserveData, error: reserveError } = await serviceClient.rpc("tenant_user_invite_reserve_v1", {
@@ -344,15 +340,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return json(429, {
         ok: false,
         error: { code: "rate_limited", message: "Too many invitations in the last hour. Try again later." },
-      }, cors);
+      });
     }
     if (reserve.code === "invite_email_required") {
       return json(403, {
         ok: false,
         error: { code: "invite_email_required", message: "An invitation email is required for a new member." },
-      }, cors);
+      });
     }
-    return unavailable(cors);
+    return unavailable(json);
   }
 
   const inviteArgsBase: JsonRecord = {
@@ -376,7 +372,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     { p_args: { ...inviteArgsBase, preflight_only: true } },
   );
   if (preflightError) {
-    return unavailable(cors);
+    return unavailable(json);
   }
   const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
   const existingUserId = asString(preflight.existing_user_id);
@@ -388,7 +384,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
     : "";
   if (sendInviteEmail && !effectiveInviteRedirectTo) {
-    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
   }
 
   let authUser;
@@ -407,7 +403,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         },
       );
       if (resendAssertError) {
-        return unavailable(cors);
+        return unavailable(json);
       }
       try {
         authUser = await resendHostedInviteEmail(serviceClient, {
@@ -419,7 +415,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           existingUserId,
         });
       } catch {
-        return unavailable(cors);
+        return unavailable(json);
       }
     } else {
       authUser = { authUserId: existingUserId, inviteEmailSent: false };
@@ -435,7 +431,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         sendInviteEmail,
       });
     } catch {
-      return unavailable(cors);
+      return unavailable(json);
     }
   }
 
@@ -452,12 +448,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
   );
 
   if (applyError) {
-    return unavailable(cors);
+    return unavailable(json);
   }
 
   return json(200, {
     ok: true,
     invite_email_sent: authUser.inviteEmailSent,
     result: applyData && typeof applyData === "object" ? applyData as JsonRecord : {},
-  }, cors);
-});
+  });
+}));
