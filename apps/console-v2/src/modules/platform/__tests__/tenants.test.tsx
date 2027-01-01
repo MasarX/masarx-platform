@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
+import * as source from '@/lib/data-source';
 import * as tenants from '@/lib/data-source/tenants';
 import * as supabase from '@/lib/supabase';
 import { TenantsModule } from '@/modules/platform/tenants';
@@ -23,6 +24,30 @@ async function openTenant(name: string) {
   const user = userEvent.setup();
   await user.click(await screen.findByText(name));
   return { user, panel: await screen.findByTestId('tenant-panel') };
+}
+
+const member = 'ce5dc76b-ee35-4ca1-918b-f64e512a4b43';
+const pending: tenants.SupportRequest = {
+  id: 'a7318488-56a2-4ccf-9d0b-57ea6745c528',
+  mine: false,
+  staff_name: 'Support Agent',
+  ticket_reference: 'T-123',
+  reason: 'Check a webhook',
+  minutes: 15,
+  allow_changes: false,
+  status: 'pending',
+};
+
+async function openRequest(request: tenants.SupportRequest, locale: 'en' | 'ar' = 'en') {
+  const read = vi.spyOn(tenants, 'ui_support_requests_v1').mockResolvedValue([request]);
+  renderWithProviders(<TenantsModule />, { identity: staff, locale });
+  const { user, panel } = await openTenant('Najd Couriers');
+  const name = locale === 'ar' ? 'الدخول كدعم' : 'Open as support';
+  await user.click(within(panel).getByRole('button', { name }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await dialog.findByText(request.staff_name);
+  const rpc = vi.spyOn(source, 'liveRpc');
+  return { user, dialog, read, rpc };
 }
 
 describe('TenantsModule', () => {
@@ -126,6 +151,97 @@ describe('TenantsModule', () => {
       minutes: 15,
       allow_changes: false,
     });
+  });
+
+  it.each([pending, { ...pending, on_behalf_of_user_id: null }])(
+    'approves a plain request with only its request ID (case %#)',
+    async (request) => {
+      const { user, dialog, read, rpc } = await openRequest(request);
+      expect(dialog.queryByText('Represented member')).toBeNull();
+      rpc.mockResolvedValueOnce({ data: { ok: true } });
+      read.mockResolvedValue([]);
+      await user.click(dialog.getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(dialog.queryByText(pending.staff_name)).toBeNull());
+      expect(rpc.mock.calls).toEqual([['support_access_approve_v1', { p_request_id: pending.id }]]);
+    },
+  );
+
+  it('shows the requester separately and confirms the exact represented member in Arabic', async () => {
+    const { user, dialog, read, rpc } = await openRequest({ ...pending, on_behalf_of_user_id: member }, 'ar');
+    expect(dialog.getByText('مقدّم الطلب').parentElement).toHaveTextContent(pending.staff_name);
+    expect(dialog.getByText('العضو الممثَّل').parentElement).toHaveTextContent(member);
+    expect(dialog.getByText(member).tagName).toBe('BDI');
+    rpc.mockResolvedValueOnce({ data: { ok: true } });
+    read.mockResolvedValue([]);
+    await user.click(dialog.getByRole('button', { name: 'موافقة' }));
+    await waitFor(() => expect(dialog.queryByText(member)).toBeNull());
+    expect(rpc.mock.calls).toEqual([
+      ['support_access_approve_v1', { p_request_id: pending.id, p_on_behalf_of_user_id: member }],
+    ]);
+  });
+
+  it.each([false, true])('blocks malformed identity before acting (mine = %s)', async (mine) => {
+    const { dialog, rpc } = await openRequest({
+      ...pending,
+      mine,
+      status: mine ? 'approved' : 'pending',
+      on_behalf_of_user_id: mine ? '' : 'bad-id',
+    });
+    expect(dialog.getByRole('alert')).toHaveTextContent('Cannot verify the represented member');
+    expect(dialog.queryByRole('button', { name: /Approve|Open as support/ })).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('reports a denial and refreshes without retrying (mine = %s)', async (mine) => {
+    const { user, dialog, read, rpc } = await openRequest({
+      ...pending,
+      mine,
+      status: mine ? 'approved' : 'pending',
+      on_behalf_of_user_id: member,
+    });
+    rpc.mockResolvedValueOnce({ data: { ok: false, message: 'support_identity_mismatch' } });
+    read.mockResolvedValue([]);
+    await user.click(dialog.getByRole('button', { name: mine ? 'Open as support' : 'Approve' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Could not confirm support access');
+    await waitFor(() => expect(dialog.queryByText(member)).toBeNull());
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(go).not.toHaveBeenCalled();
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('shows the member before starting the exact approved request', async () => {
+    const { user, dialog, rpc } = await openRequest({
+      ...pending,
+      mine: true,
+      status: 'approved',
+      on_behalf_of_user_id: member,
+    });
+    expect(dialog.getByText('Represented member').parentElement).toHaveTextContent(member);
+    rpc.mockResolvedValueOnce({
+      data: { ok: true, request_id: pending.id, session: { id: 'visit', on_behalf_of_user_id: member } },
+    });
+    await user.click(dialog.getByRole('button', { name: 'Open as support' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/'));
+    expect(rpc).toHaveBeenNthCalledWith(1, 'support_access_start_approved_v1', { p_request_id: pending.id });
+    expect(refreshSession).toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open if a successful start drops the represented member', async () => {
+    const { user, dialog, read, rpc } = await openRequest({
+      ...pending,
+      mine: true,
+      status: 'approved',
+      on_behalf_of_user_id: member,
+    });
+    rpc.mockResolvedValueOnce({
+      data: { ok: true, request_id: pending.id, session: { id: 'visit', on_behalf_of_user_id: null } },
+    });
+    await user.click(dialog.getByRole('button', { name: 'Open as support' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Could not confirm support access');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(rpc.mock.calls).toEqual([['support_access_start_approved_v1', { p_request_id: pending.id }]]);
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(go).not.toHaveBeenCalled();
   });
 
   it('requests a visit that may make changes only when asked', async () => {

@@ -1,6 +1,6 @@
 // tenants.ts: tenant lifecycle, support access and account export. Live mode calls the
 // `api` RPCs; seed mode keeps the same shapes in memory.
-import { liveRpc, seed, sleep } from '../data-source';
+import { liveRpc, looksLikeUuid, seed, sleep } from '../data-source';
 import { getSupabaseClient } from '../supabase';
 
 export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
@@ -32,6 +32,7 @@ export interface TenantRow extends Record<string, unknown> {
 
 export interface SupportSession extends Record<string, unknown> {
   id: string;
+  on_behalf_of_user_id?: string | null;
   organization_id: string;
   organization_name: string;
   staff_name: string | null;
@@ -136,6 +137,7 @@ export interface SupportRequest {
   id: string;
   mine: boolean;
   staff_name: string;
+  on_behalf_of_user_id?: string | null;
   reason: string;
   minutes: number;
   allow_changes: boolean;
@@ -404,24 +406,59 @@ export function support_access_request_v1(
   });
 }
 
-export function support_access_approve_v1(id: string) {
-  return callOrSeed('support_access_approve_v1', { p_request_id: id }, () => {
+function isMemberId(value: unknown): value is string {
+  return typeof value === 'string' && looksLikeUuid(value);
+}
+
+// Older servers and seed requests omit the member. Only an absent field or null means plain access.
+export function validSupportIdentity(request: SupportRequest): boolean {
+  const member = request.on_behalf_of_user_id;
+  return !Object.hasOwn(request, 'on_behalf_of_user_id') || member === null || isMemberId(member);
+}
+
+export async function support_access_approve_v1(id: string, member?: string) {
+  if (member !== undefined && !isMemberId(member)) throw new Error('support_identity_mismatch');
+  const args =
+    member === undefined ? { p_request_id: id } : { p_request_id: id, p_on_behalf_of_user_id: member };
+  const result = await callOrSeed('support_access_approve_v1', args, () => {
     const request = Object.values(demo().requests)
       .flat()
       .find((row) => row.id === id);
     if (!request || request.mine) throw new Error('support_access_request_not_pending');
+    if ((request.on_behalf_of_user_id ?? undefined) !== member) throw new Error('support_identity_mismatch');
     request.status = 'approved';
     return { ok: true };
   });
+  if (result.ok !== true) throw new Error('support_access_approval_denied');
+  return result;
 }
 
-export function support_access_start_v1(args: {
+export async function support_access_start_approved_v1(id: string, member: string) {
+  if (!isMemberId(member)) throw new Error('support_identity_mismatch');
+  // The server starts this exact approval with its immutable member. Never retry as a plain visit.
+  const result = await liveRpc<{ ok: boolean; request_id: string; session: SupportSession }>(
+    'support_access_start_approved_v1',
+    { p_request_id: id },
+  );
+  const data = result?.data;
+  if (
+    data?.ok !== true ||
+    data.request_id !== id ||
+    !data.session?.id ||
+    data.session.on_behalf_of_user_id !== member
+  ) {
+    throw new Error('support_identity_mismatch');
+  }
+  return data;
+}
+
+export async function support_access_start_v1(args: {
   organization_id: string;
   reason: string;
   minutes: number;
   allow_changes: boolean;
 }): Promise<{ ok: boolean; session: SupportSession }> {
-  return callOrSeed('support_access_start_v1', { p_args: args }, () => {
+  const result = await callOrSeed('support_access_start_v1', { p_args: args }, () => {
     const session: SupportSession = {
       id: `sup_${demo().sessions.length + 1}`,
       organization_id: args.organization_id,
@@ -439,6 +476,10 @@ export function support_access_start_v1(args: {
     demo().sessions.unshift(session);
     return { ok: true, session };
   });
+  if (result.ok !== true || !result.session?.id || result.session.on_behalf_of_user_id != null) {
+    throw new Error('support_access_start_denied');
+  }
+  return result;
 }
 
 export function support_access_end_v1(sessionId: string): Promise<{ ok: boolean; session: SupportSession }> {
