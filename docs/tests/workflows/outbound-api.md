@@ -29,6 +29,8 @@ An active schema can be used for samples. For a live subscription, check `public
 
 For samples, pass `"test_only": true` to `public.upsert_webhook_subscription_v1` with the destination, event key and schema version. The enabled binding accepts test sends and stays out of live routing even when a serializer ships. Use a separate destination to test another version of a live event. Setting `"enabled": false` stops an existing binding without changing its filter or version, including after the schema is retired. Supply the expected version to reject stale stops.
 
+Bindings created before live delivery was available stay sample-only. Updates preserve omitted fields. To promote a sample, specify `"test_only": false`, `"enabled": true` and the intended `schema_version`. To change the version or filter, include its current value as `expected_schema_version` or `expected_filter`. A stale value rejects the entire update.
+
 [Subscription contract](../../../supabase/migrations/20261230131513_webhook_live_schema_support_v1.sql) · [Rollout and sample tests](../../../supabase/tests/pgtap/0zz_webhook_live_schema_support_v1.sql)
 
 ## Rendered provider examples
