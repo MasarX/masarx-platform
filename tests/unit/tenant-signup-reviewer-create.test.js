@@ -129,6 +129,7 @@ test('actual shared UI RPC client passes the token from the same verified-sessio
     },
     './scope-normalize': { normalizeUiScopeType: (scope) => scope },
     './pagination': loadComponent('packages/api/src/pagination.ts', {}),
+    './entitlements': loadComponent('packages/api/src/entitlements.ts', {}),
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
   });
@@ -152,6 +153,7 @@ function actualClientPage(listUiLookupValues) {
     './rpc': { createRpc: () => async (fn, args) => fn === 'ui_me_v1' ? me() : rpc(fn, args), listUiLookupValues },
     './scope-normalize': { normalizeUiScopeType: (scope) => scope },
     './pagination': loadComponent('packages/api/src/pagination.ts', {}),
+    './entitlements': loadComponent('packages/api/src/entitlements.ts', {}),
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
   });

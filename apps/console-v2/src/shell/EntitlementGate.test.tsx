@@ -4,9 +4,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
-  Outlet,
   RouterProvider,
-  useLocation,
 } from '@tanstack/react-router';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -14,12 +12,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/render';
 import { IdentityProvider, type IdentityProviderMockValue } from '@/lib/identity';
 import { __resetSupabaseClientForTests } from '@/lib/supabase';
-import { liveRpc, phaseC6ApiRpc, phaseC6Rpc } from '@/lib/data-source';
+import { liveRpc, phaseC6ApiRpc, phaseC6Rpc, resetConsoleLiveMetadata } from '@/lib/data-source';
 import { seedBillingCall } from '@/lib/seed-raw/saas-billing';
 import * as auth from '@/lib/auth';
 import { SubscriptionModule } from '@/modules/billing/subscription';
-import { EntitlementGate } from './EntitlementGate';
-import { SupportBanner } from './SupportBanner';
+import * as tenants from '@/lib/data-source/tenants';
+import { AppShell } from './AppShell';
 
 const home = '00000000-0000-0000-0000-000000000000';
 const a = '00000000-0000-0000-0000-000000000001';
@@ -29,6 +27,8 @@ const writer = 'saas_billing.write';
 const billing = '/platform/subscription';
 const calls: string[] = [];
 const dispatch = vi.fn();
+const support = vi.fn();
+let activeVisit = false;
 const overview = vi.fn(() => ({
   ...(seedBillingCall('saas_billing_overview_v1', {}) as object),
   organization_id: a,
@@ -42,7 +42,10 @@ const summary = vi.fn(async (id: string): Promise<unknown> => ({
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn());
   localStorage.clear();
+  resetConsoleLiveMetadata();
   calls.length = 0;
+  support.mockClear();
+  activeVisit = false;
   dispatch.mockClear();
   summary.mockReset();
   overview.mockReset();
@@ -52,6 +55,17 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init: RequestInit) => {
     const name = new URL(String(input)).pathname.split('/').at(-1)!;
     calls.push(name);
+    if (name === 'list_notifications_v1') return Response.json({ items: [], unread_count: 0 });
+    if (name === 'ui_navigation_v1') return Response.json({ groups: [] });
+    if (name === 'ui_list_resource_v1') return Response.json({ rows: [] });
+    if (name === 'ui_tenant_support_alert_v1') {
+      return Response.json({ active: activeVisit, staff_name: 'Support operator' });
+    }
+    if (name === 'support_access_end_v1' || name === 'support_access_revoke_v1') {
+      support(name, JSON.parse(String(init.body)));
+      activeVisit = false;
+      return Response.json({ ok: true, sessions_ended: 1 });
+    }
     if (name === 'ui_entitlement_summary_v1') {
       const result = await summary(JSON.parse(String(init.body)).p_organization_id);
       return result instanceof Response ? result : Response.json(result);
@@ -76,7 +90,6 @@ afterEach(() => {
 function open(identity: IdentityProviderMockValue = {}, locale: 'en' | 'ar' = 'en', initial = '/') {
   const refreshSession = vi.fn(async () => {});
   function Frame() {
-    const { pathname } = useLocation();
     const [id, pick] = useState(a);
     const [userId, signIn] = useState('user');
     return (
@@ -92,10 +105,7 @@ function open(identity: IdentityProviderMockValue = {}, locale: 'en' | 'ar' = 'e
         <button onClick={() => pick(a)}>A</button>
         <button onClick={() => pick(b)}>B</button>
         <button onClick={() => signIn('next')}>Switch user</button>
-        <SupportBanner />
-        <EntitlementGate pathname={pathname}>
-          <Outlet />
-        </EntitlementGate>
+        <AppShell />
       </IdentityProvider>
     );
   }
@@ -248,7 +258,7 @@ it('refuses to apply one support visit to another tenant', async () => {
   expect(screen.queryByText('Review billing')).toBeNull();
 });
 
-it('keeps support exit and revocation open to the server, without allowing another support command', async () => {
+it('lets visiting staff leave without allowing another support command', async () => {
   vi.spyOn(auth, 'getConsoleAuthClient').mockReturnValue(null);
   const { refreshSession } = open({
     supportSession: {
@@ -264,12 +274,54 @@ it('keeps support exit and revocation open to the server, without allowing anoth
   expect(end.closest('[inert]')).toBeNull();
   await userEvent.click(end);
   await waitFor(() => expect(refreshSession).toHaveBeenCalled());
-  expect(calls).toContain('support_access_end_v1');
-  await liveRpc('support_access_revoke_v1', { p_organization_id: a });
-  expect(calls).toContain('support_access_revoke_v1');
+  expect(support).toHaveBeenCalledExactlyOnceWith('support_access_end_v1', { p_session_id: 'visit' });
   await expect(liveRpc('support_access_start_v1')).rejects.toThrow('tenant_entitlement_read_only');
   await expect(liveRpc('saas_change_plan_v1')).rejects.toThrow('tenant_entitlement_read_only');
   expect(calls).not.toContain('support_access_start_v1');
+});
+
+it.each([
+  ['hard_limit', 'en', 'End support access'],
+  ['past_due', 'ar', 'إنهاء وصول الدعم'],
+] as const)('allows tenant revocation during %s after shell metadata loads', async (state, locale, label) => {
+  vi.spyOn(auth, 'getConsoleAuthClient').mockReturnValue(null);
+  summary.mockResolvedValue({ organization_id: a, state });
+  activeVisit = true;
+  await expect(liveRpc('create_task_v1')).rejects.toThrow('tenant_entitlement_read_only');
+  const { refreshSession } = open(
+    { user: { id: 'admin', organization_id: a, access_scope_type: 'tenant' } },
+    locale,
+  );
+  const task = await screen.findByText('Dispatch');
+  expect(calls.slice(0, calls.indexOf('ui_entitlement_summary_v1'))).toEqual(
+    expect.arrayContaining([
+      'ui_navigation_v1',
+      'ui_read_registry_v1',
+      'ui_command_registry_v1',
+      'ui_list_resource_v1',
+      'list_lookup_values_catalog_json_v1',
+      'my_feature_flags_v1',
+    ]),
+  );
+  expect(task.closest('[inert]')).not.toBeNull();
+  await userEvent.click(task);
+  expect(dispatch).not.toHaveBeenCalled();
+  if ('ui_tenant_support_alert_v1' in tenants) {
+    const alert = await screen.findByTestId('support-access-tenant-alert');
+    expect(alert).toHaveTextContent('Support operator');
+    const revoke = screen.getByRole('button', { name: label });
+    expect(revoke.closest('[inert]')).toBeNull();
+    await userEvent.click(revoke);
+    await waitFor(() => expect(alert).not.toBeInTheDocument());
+    expect(refreshSession).toHaveBeenCalledOnce();
+  } else {
+    // Before #3021 supplies the tenant control, exercise both calls as the tenant.
+    expect(await liveRpc('ui_tenant_support_alert_v1')).toMatchObject({ data: { active: true } });
+    await liveRpc('support_access_revoke_v1', { p_organization_id: a });
+  }
+  expect(support).toHaveBeenCalledExactlyOnceWith('support_access_revoke_v1', { p_organization_id: a });
+  await expect(liveRpc('create_task_v1')).rejects.toThrow('tenant_entitlement_read_only');
+  expect(calls).not.toContain('create_task_v1');
 });
 
 it('does not require a tenant plan at platform home', async () => {
