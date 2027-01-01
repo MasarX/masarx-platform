@@ -1,5 +1,4 @@
 -- JIT support access policy and request ledger.
--- This migration is additive. Existing support sessions keep their current shape.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
@@ -63,8 +62,6 @@ CREATE FUNCTION public.support_access_text_v1(p_text text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog, pg_temp AS $$
   SELECT NULLIF(btrim(p_text, U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'), '')
 $$;
-REVOKE ALL ON FUNCTION public.support_access_text_v1(text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.support_access_text_v1(text) TO postgres;
 
 CREATE TABLE public.tenant_support_access_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -73,32 +70,25 @@ CREATE TABLE public.tenant_support_access_requests (
   reason text NOT NULL CHECK (public.support_access_text_v1(reason) IS NOT NULL),
   ticket_reference text NOT NULL CHECK (public.support_access_text_v1(ticket_reference) IS NOT NULL),
   support_case_id uuid REFERENCES public.support_cases(id) ON DELETE SET NULL,
-  requested_resource_scopes jsonb NOT NULL,
+  requested_resource_scopes jsonb NOT NULL CONSTRAINT tenant_support_access_requests_scopes_ck CHECK (jsonb_typeof(requested_resource_scopes) = 'array'),
   allow_changes boolean NOT NULL DEFAULT false,
   minutes integer NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
-  status text NOT NULL DEFAULT 'pending',
+  status text NOT NULL DEFAULT 'pending' CONSTRAINT tenant_support_access_requests_status_ck CHECK (status = lower(status)),
   approved_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
   approved_at timestamptz,
   rejected_at timestamptz,
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  CONSTRAINT tenant_support_access_requests_scopes_ck CHECK (jsonb_typeof(requested_resource_scopes) = 'array'),
-  CONSTRAINT tenant_support_access_requests_status_ck CHECK (status = lower(status))
+  updated_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
 ALTER TABLE public.tenant_support_sessions
-  ADD COLUMN IF NOT EXISTS support_access_request_id uuid
-    REFERENCES public.tenant_support_access_requests(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS requested_resource_scopes jsonb
-    NOT NULL DEFAULT '["support.read"]'::jsonb;
-CREATE UNIQUE INDEX IF NOT EXISTS tenant_support_sessions_request_idx
-  ON public.tenant_support_sessions (support_access_request_id);
+  ADD COLUMN IF NOT EXISTS support_access_request_id uuid REFERENCES public.tenant_support_access_requests(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS requested_resource_scopes jsonb NOT NULL DEFAULT '["support.read"]'::jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS tenant_support_sessions_request_idx ON public.tenant_support_sessions (support_access_request_id);
 CREATE INDEX tenant_support_access_requests_requester_idx ON public.tenant_support_access_requests (requested_by);
 CREATE INDEX tenant_support_access_requests_approver_idx ON public.tenant_support_access_requests (approved_by);
-CREATE INDEX tenant_support_access_requests_org_idx
-  ON public.tenant_support_access_requests (organization_id, created_at DESC);
-CREATE INDEX tenant_support_access_requests_case_idx
-  ON public.tenant_support_access_requests (support_case_id);
+CREATE INDEX tenant_support_access_requests_org_idx ON public.tenant_support_access_requests (organization_id, created_at DESC);
+CREATE INDEX tenant_support_access_requests_case_idx ON public.tenant_support_access_requests (support_case_id);
 CREATE UNIQUE INDEX tenant_support_access_requests_pending_idx
   ON public.tenant_support_access_requests (organization_id, requested_by)
   WHERE status IN ('pending', 'approved');
@@ -128,8 +118,6 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg
 AS $$
   SELECT public.resolve_settings_merged('tenant_support_access_policy', 'global', NULL) -> p_key
 $$;
-REVOKE ALL ON FUNCTION public.tenant_support_access_policy_v1(text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.tenant_support_access_policy_v1(text) TO postgres;
 
 -- Omission selects the configured default. An explicit malformed or empty grant never widens access.
 CREATE FUNCTION public.support_access_requested_scopes_v1(p_scopes jsonb)
@@ -148,8 +136,6 @@ BEGIN
   RETURN scopes;
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.support_access_requested_scopes_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.support_access_requested_scopes_v1(jsonb) TO postgres;
 
 -- Use the lifecycle writer's lock order: organization before approval or session.
 CREATE FUNCTION public.lock_support_tenant_v1(v_org uuid) RETURNS void
@@ -161,8 +147,11 @@ BEGIN
   END IF;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.lock_support_tenant_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.lock_support_tenant_v1(uuid) TO postgres;
+
+REVOKE ALL ON FUNCTION public.support_access_text_v1(text), public.tenant_support_access_policy_v1(text),
+  public.support_access_requested_scopes_v1(jsonb), public.lock_support_tenant_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.support_access_text_v1(text), public.tenant_support_access_policy_v1(text),
+  public.support_access_requested_scopes_v1(jsonb), public.lock_support_tenant_v1(uuid) TO postgres;
 
 CREATE OR REPLACE FUNCTION public.support_access_request_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
@@ -259,8 +248,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.support_access_request_v1(jsonb), public.support_access_approve_v1(uuid), public.support_access_revoke_v1(uuid)
   FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.support_access_request_v1(jsonb), public.support_access_approve_v1(uuid) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.support_access_revoke_v1(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.support_access_request_v1(jsonb), public.support_access_approve_v1(uuid), public.support_access_revoke_v1(uuid) TO authenticated;
 
 -- The batch persists erase_after even on its final call. A migration saving a
 -- resume cursor is bookkeeping only. Scrub once on the next real checkpoint.
@@ -271,11 +259,12 @@ BEGIN
   IF to_jsonb(NEW)->>'erase_resume_step' IS NOT NULL AND to_jsonb(OLD)->>'erase_resume_step' IS NULL THEN
     RETURN NEW;
   END IF;
-  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NOT NULL THEN
-    PERFORM public.tenant_assert_erasure_unheld_v1(NEW.organization_id);
-  ELSIF to_regclass('public.retention_legal_holds') IS NOT NULL THEN
+  IF to_regclass('public.retention_legal_holds') IS NULL
+    OR to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NULL
+    OR to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN
     RAISE EXCEPTION 'tenant_erasure_preflight_unavailable' USING ERRCODE = '55000';
   END IF;
+  PERFORM public.tenant_assert_erasure_unheld_v1(NEW.organization_id);
   UPDATE public.tenant_support_access_requests SET reason = 'Erased', ticket_reference = 'Erased'
   WHERE organization_id = NEW.organization_id;
   -- A resumed batch may already have passed the decision log.
