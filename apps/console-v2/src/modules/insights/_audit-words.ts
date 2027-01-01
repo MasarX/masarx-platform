@@ -54,7 +54,7 @@ export function useAuditWords(personName: (userId: unknown) => string | null) {
       catalogLabel(t, 'insightsAudit.area', code) ?? humanizeToken(code, code);
     const actor = (event: AuditEvent): string =>
       event.actor_name ??
-      (event.actor_type === 'user' && event.actor_user_id
+      ((event.actor_type === 'user' || event.actor_type === 'platform') && event.actor_user_id
         ? (personName(event.actor_user_id) ?? event.actor_user_id)
         : t(`insightsAudit.actorType.${event.actor_type}`));
     const record = (event: AuditEvent): string => {
@@ -116,6 +116,11 @@ export function auditCsv(rows: AuditEvent[]): string {
     'id',
     'seq',
     'hash',
+    'on_behalf_of_user_id',
+    'on_behalf_of_name',
+    'support_session_id',
+    'authorization_mode',
+    'allow_changes',
   ] as const;
   // The mark at the start makes Excel read Arabic correctly.
   return `\uFEFF${[columns.join(','), ...rows.map((row) => columns.map((key) => csvCell(row[key])).join(','))].join('\r\n')}`;

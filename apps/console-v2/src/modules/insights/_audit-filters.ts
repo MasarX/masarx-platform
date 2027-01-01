@@ -16,6 +16,8 @@ const EMPTY = {
   action: '',
   who: '',
   outcome: '',
+  authorization: '',
+  represented: '',
   rtype: '',
   rid: '',
   q: '',
@@ -45,14 +47,15 @@ export function useActivityFilters() {
   const search = useScopedSearch();
   const address = JSON.stringify(read(search));
   const [state, setState] = useState(() => ({ address, filters: read(search), now: Date.now() }));
-  // Follow the address when a link or the back button changes it.
-  if (state.address !== address) setState({ address, filters: read(search), now: Date.now() });
+  // Keep the same time boundary when the URL reflects a filter change, so it reuses the query.
+  if (state.address !== address) setState({ address, filters: read(search), now: state.now });
   const { filters, now } = state;
 
   const update = useCallback(
     (patch: Partial<ActivityFilters>) => {
       const next = { ...filters, ...patch };
-      setState((current) => ({ ...current, filters: next, now: Date.now() }));
+      const changedAt = Date.now();
+      setState((current) => ({ ...current, filters: next, now: changedAt }));
       void navigate({
         to: '.',
         replace: true,
@@ -78,6 +81,8 @@ export function useActivityFilters() {
       action: filters.action,
       actor_user_id: filters.who,
       outcome: filters.outcome,
+      authorization_mode: filters.authorization,
+      on_behalf_of_user_id: filters.represented,
       resource_type: filters.rtype,
       resource_id: filters.rid,
       q: filters.q.trim(),

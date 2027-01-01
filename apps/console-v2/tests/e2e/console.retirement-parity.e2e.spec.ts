@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import en from '../../src/lib/seed-raw/i18n/areas/en/insights-audit-reporting.ts';
+import ar from '../../src/lib/seed-raw/i18n/areas/ar/insights-audit-reporting.ts';
 import { clickFirstDataTableRow, gotoSurface } from './fixtures';
 
 test('Intake mapping workspace opens with its mapping profiles and authoring action', async ({ page }) => {
@@ -65,11 +67,13 @@ for (const path of ['/resources/unknown-e2e-resource', '/resources/unknown-e2e-r
     await expect(page.getByText('Page not found', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to dashboard' }).click();
     await expect(page).toHaveURL((url) => url.pathname === '/');
-    await expect(page.getByRole('main').getByRole('heading', {
-      level: 1,
-      name: 'Home',
-      exact: true,
-    })).toBeVisible();
+    await expect(
+      page.getByRole('main').getByRole('heading', {
+        level: 1,
+        name: 'Home',
+        exact: true,
+      }),
+    ).toBeVisible();
     expect(runtimeErrors).toEqual([]);
   });
 }
@@ -107,5 +111,49 @@ for (const [path, title, detail] of [
     await expect(page.getByRole('main').getByRole('heading', { level: 1, name: title })).toBeVisible();
     await clickFirstDataTableRow(page);
     await expect(page.getByRole('dialog', { name: detail })).toBeVisible();
+  });
+}
+
+for (const [locale, copy] of [
+  ['en', en.insightsAudit],
+  ['ar', ar.insightsAudit],
+] as const) {
+  test(`Audit Explorer distinguishes a support read from a tenant revocation (${locale})`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => window.localStorage.setItem('console-v2.locale', value), locale);
+    await gotoSurface(page, '/insights/audit');
+    await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
+    const main = page.getByRole('main');
+    const revoked = main.getByText(copy.event.tenant_support_sessions_ended, { exact: true });
+    await revoked.click();
+    const drawer = page.getByRole('dialog', { name: copy.entry.title });
+    await expect(drawer.getByText('Lina Omar', { exact: true })).toBeVisible();
+    await expect(drawer.getByText(copy.authorization.direct, { exact: true })).toBeVisible();
+    await expect(drawer.getByText('ses_support_1', { exact: true })).toBeVisible();
+    await expect(drawer.getByText(copy.entry.onBehalfOf, { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+
+    await main.getByRole('button', { name: copy.filters.button, exact: true }).click();
+    await main.getByRole('combobox', { name: copy.filters.authorization }).selectOption('support_session');
+    await main.getByRole('combobox', { name: copy.filters.represented }).selectOption('usr_admin_rashed');
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get('authorization') === 'support_session' &&
+        url.searchParams.get('represented') === 'usr_admin_rashed',
+    );
+    await expect(
+      main.getByRole('row').filter({ hasText: copy.event.tenant_support_sessions_ended }),
+    ).toHaveCount(0);
+    await main.getByRole('row').filter({ hasText: copy.event.organization_lifecycle_read }).click();
+    for (const label of [
+      'Maha Al-Qahtani',
+      'Rashed Al-Otaibi',
+      copy.authorization.support_session,
+      copy.activity.readOnly,
+    ]) {
+      await expect(drawer.getByText(label, { exact: true })).toBeVisible();
+    }
   });
 }
