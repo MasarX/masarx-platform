@@ -10,8 +10,8 @@ ALTER TABLE public.outbound_calls
 ALTER TABLE public.webhook_inbox
   ADD COLUMN IF NOT EXISTS organization_id UUID;
 
--- The workflow guard pins a run to its tenant. An automatic wrapper merely
--- copies job context, so it cannot establish ownership of a shared provider.
+-- An automatic wrapper copies job context. Only a persisted webhook source
+-- can establish its tenant for a shared provider.
 -- With NULL tenant the existing provider predicate matches only the platform.
 CREATE OR REPLACE FUNCTION public.outbound_queue_provider_organization_v1(
   p_provider_id UUID, p_step_id UUID
@@ -20,8 +20,9 @@ LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
   SELECT COALESCE(
-    CASE WHEN wr.id IS NOT NULL THEN
-      public.resolve_workflow_context_org_id(wr.context, wr.workflow_template_id)
+    CASE WHEN wr.metadata->>'legacy_auto_attach' = 'true' THEN ws.organization_id
+         WHEN wr.id IS NOT NULL THEN
+           public.resolve_workflow_context_org_id(wr.context, wr.workflow_template_id)
     END,
     CASE WHEN NOT public.outbound_provider_in_organization_v1(p.id, NULL)
       THEN p.organization_id END
@@ -29,21 +30,54 @@ AS $$
   FROM public.providers p
   LEFT JOIN public.workflow_run_steps step ON step.id = p_step_id
   LEFT JOIN public.workflow_runs wr ON wr.id = step.workflow_run_id
-    AND wr.metadata->>'legacy_auto_attach' IS DISTINCT FROM 'true'
+  LEFT JOIN public.webhook_inbox wi ON wr.entry_point = 'legacy_bridge'
+    AND wi.id = CASE WHEN pg_input_is_valid(wr.context #>> '{job_context,webhook_id}', 'uuid')
+      THEN (wr.context #>> '{job_context,webhook_id}')::uuid END
+  LEFT JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
+    AND (wi.organization_id IS NULL OR wi.organization_id = ws.organization_id)
   WHERE p.id = p_provider_id;
 $$;
 REVOKE ALL ON FUNCTION public.outbound_queue_provider_organization_v1(UUID, UUID)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.outbound_queue_provider_organization_v1(UUID, UUID) TO service_role;
 
+-- A wrapper carrying a webhook receipt belongs only to the original job.
+CREATE OR REPLACE FUNCTION public.outbound_queue_webhook_matches_v1(p_job_id UUID, p_step_id UUID, receipt TEXT, org UUID)
+RETURNS BOOLEAN LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT NOT EXISTS (
+    SELECT FROM public.workflow_run_steps step JOIN public.workflow_runs wr ON wr.id = step.workflow_run_id
+    WHERE step.id = p_step_id AND wr.metadata->>'legacy_auto_attach' = 'true'
+      AND wr.context #>> '{job_context,webhook_id}' IS NOT NULL
+      AND (wr.context->>'outbound_call_id' IS DISTINCT FROM p_job_id::text
+        OR wr.context #>> '{job_context,webhook_id}' IS DISTINCT FROM receipt)
+  ) AND (receipt IS NULL OR EXISTS (
+    SELECT FROM public.webhook_inbox wi JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
+    WHERE wi.id = public.mapping_studio_try_uuid_v1(receipt)
+      AND ws.organization_id = org AND (wi.organization_id IS NULL OR wi.organization_id = org)
+  ));
+$$;
+REVOKE ALL ON FUNCTION public.outbound_queue_webhook_matches_v1(UUID, UUID, TEXT, UUID)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 -- Renderer jobs target a Vault reference. Check the completed bridge and
 -- versioned binding so rotation cannot strand an older receipt. The leased
 -- dispatch spec separately checks the current pin before any request.
-CREATE OR REPLACE FUNCTION public.outbound_queue_renderer_organization_v1(job public.outbound_calls)
-RETURNS UUID LANGUAGE sql STABLE
+CREATE OR REPLACE FUNCTION public.outbound_queue_renderer_scope_v1(job public.outbound_calls)
+RETURNS TABLE (tenant UUID, consistent BOOLEAN) LANGUAGE sql STABLE STRICT ROWS 1
 SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT COALESCE(owner.org, public.marketplace_system_org_id_v1())
+  SELECT CASE WHEN EXISTS (
+      SELECT FROM public.settings_versions sv
+      WHERE sv.category = 'label_provider' AND sv.approved_at IS NOT NULL
+        AND ((sv.scope_type = 'global' AND sv.scope_id IS NULL)
+          OR (sv.scope_type = 'tenant' AND sv.scope_id = owner.org))
+        AND sv.value #>> '{providers,0,invoke_secret_ref,id}' = job.target_id::text
+        AND sv.value #>> '{providers,0,invoke_url}' = job.url
+    ) THEN COALESCE(owner.org, public.marketplace_system_org_id_v1()) END,
+    (job.context->>'organization_id') IS NOT DISTINCT FROM owner.org::text
+    AND public.resolve_label_renderer_organization_id_v1(job.body) IS NOT DISTINCT FROM owner.org
   FROM public.workflow_run_steps step
   JOIN public.workflow_runs wr ON wr.id = step.workflow_run_id
   JOIN public.workflow_templates wt ON wt.id = wr.workflow_template_id
@@ -57,17 +91,16 @@ AS $$
     AND job.renderer_request_id IS NOT NULL AND job.target_id = job.renderer_credential_ref
     AND job.shipment_id IS NULL AND jsonb_typeof(job.body) = 'object'
     AND (owner.org IS NOT NULL OR (wt.scope_type = public.get_root_scope_type_key_v1()
-         AND wt.scope_id IS NULL AND wr.context = '{}'::jsonb))
-    AND (job.context->>'organization_id') IS NOT DISTINCT FROM owner.org::text
-    AND public.resolve_label_renderer_organization_id_v1(job.body) IS NOT DISTINCT FROM owner.org
-    AND EXISTS (
-      SELECT FROM public.settings_versions sv
-      WHERE sv.category = 'label_provider' AND sv.approved_at IS NOT NULL
-        AND ((sv.scope_type = 'global' AND sv.scope_id IS NULL)
-          OR (sv.scope_type = 'tenant' AND sv.scope_id = owner.org))
-        AND sv.value #>> '{providers,0,invoke_secret_ref,id}' = job.target_id::text
-        AND sv.value #>> '{providers,0,invoke_url}' = job.url
-    );
+         AND wt.scope_id IS NULL AND wr.context = '{}'::jsonb));
+$$;
+REVOKE ALL ON FUNCTION public.outbound_queue_renderer_scope_v1(public.outbound_calls)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.outbound_queue_renderer_organization_v1(job public.outbound_calls)
+RETURNS UUID LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT tenant FROM public.outbound_queue_renderer_scope_v1(job) WHERE consistent;
 $$;
 REVOKE ALL ON FUNCTION public.outbound_queue_renderer_organization_v1(public.outbound_calls)
   FROM PUBLIC, anon, authenticated, service_role;
@@ -156,6 +189,8 @@ BEGIN
   IF (v_context_org IS NOT NULL AND v_context_org <> v_target_org)
      OR (NEW.target_type = 'provider' AND (
        (NOT v_renderer AND NOT public.outbound_provider_in_organization_v1(NEW.target_id, v_target_org))
+       OR NOT public.outbound_queue_webhook_matches_v1(
+         NEW.id, NEW.workflow_run_step_id, NEW.context->>'webhook_id', v_target_org)
        OR NOT EXISTS (SELECT FROM public.organizations WHERE id = v_target_org)))
      OR (NEW.organization_id IS NOT NULL AND NEW.organization_id <> v_target_org)
      OR (TG_OP = 'UPDATE' AND OLD.organization_id <> v_target_org) THEN
@@ -219,12 +254,15 @@ BEGIN
            NULLIF(btrim(oc.context ->> 'organization_id'), '') AS context_text,
            public.mapping_studio_try_uuid_v1(oc.context ->> 'organization_id') AS context_org,
            oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL AS renderer,
-           CASE WHEN oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL THEN
-             public.outbound_queue_renderer_organization_v1(oc)
+           rs.consistent AS renderer_consistent, oc.workflow_run_step_id, oc.context->>'webhook_id' AS receipt,
+           CASE WHEN oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL THEN rs.tenant
            WHEN oc.target_type = 'provider' THEN
              public.outbound_queue_provider_organization_v1(oc.target_id, oc.workflow_run_step_id)
            ELSE COALESCE(o.id, c.organization_id, r.organization_id) END AS target_org
     FROM public.outbound_calls oc
+    LEFT JOIN LATERAL public.outbound_queue_renderer_scope_v1(
+      CASE WHEN oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL THEN oc END
+    ) rs ON TRUE
     LEFT JOIN public.organizations o ON oc.target_type = 'organization' AND o.id = oc.target_id
     LEFT JOIN public.clients c ON oc.target_type = 'client' AND c.id = oc.target_id
     LEFT JOIN public.recipients r ON oc.target_type = 'recipient' AND r.id = oc.target_id
@@ -237,6 +275,7 @@ BEGIN
            (context_text IS NULL OR context_org IS NOT DISTINCT FROM target_org)
            AND (target_type <> 'provider' OR (
              (renderer OR public.outbound_provider_in_organization_v1(target_id, target_org))
+             AND public.outbound_queue_webhook_matches_v1(c.id, c.workflow_run_step_id, c.receipt, c.target_org)
              AND EXISTS (SELECT FROM public.organizations o WHERE o.id = c.target_org)
            )) AS consistent
     FROM candidates c
@@ -245,11 +284,12 @@ BEGIN
     SET organization_id = c.target_org
     FROM checked c
     WHERE oc.id = c.id AND c.organization_id IS NULL AND c.target_org IS NOT NULL
-      AND c.consistent AND c.shipment_matches
+      AND c.consistent AND c.shipment_matches AND c.renderer_consistent IS NOT FALSE
   )
   SELECT EXISTS (
     SELECT FROM checked c
-    WHERE (organization_id IS NOT NULL AND (organization_id IS DISTINCT FROM target_org OR NOT shipment_matches))
+    WHERE renderer_consistent IS FALSE
+       OR (organization_id IS NOT NULL AND (organization_id IS DISTINCT FROM target_org OR NOT shipment_matches))
        OR (target_org IS NOT NULL AND (NOT consistent OR (NOT shipment_matches AND EXISTS (
          SELECT FROM public.shipments s WHERE s.id = c.shipment_id
        ))))

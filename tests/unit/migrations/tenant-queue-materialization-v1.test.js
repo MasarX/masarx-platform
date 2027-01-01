@@ -37,7 +37,9 @@ describe('OPS-04 tenant queue materialization migration', () => {
 
   test('resolves provider ownership from a linked run before checking provider access', () => {
     expect(sql).toContain('public.resolve_workflow_context_org_id(wr.context, wr.workflow_template_id)');
-    expect(sql).toContain("wr.metadata->>'legacy_auto_attach' IS DISTINCT FROM 'true'");
+    expect(sql).toContain("WHEN wr.metadata->>'legacy_auto_attach' = 'true' THEN ws.organization_id");
+    expect(sql).toContain("wr.context #>> '{job_context,webhook_id}' IS DISTINCT FROM receipt");
+    expect(sql).toContain('ws.id = wi.webhook_source_id');
     expect(sql).toContain('NOT public.outbound_provider_in_organization_v1(p.id, NULL)');
     expect(sql).toContain('public.outbound_provider_in_organization_v1(NEW.target_id, v_target_org)');
     expect(sql).toContain('public.outbound_provider_in_organization_v1(target_id, target_org)');
@@ -45,7 +47,9 @@ describe('OPS-04 tenant queue materialization migration', () => {
   });
 
   test('checks renderer ownership during upgrade and every subsequent write', () => {
-    expect(sql).toContain('public.outbound_queue_renderer_organization_v1(oc)');
+    expect(sql).toContain('LEFT JOIN LATERAL public.outbound_queue_renderer_scope_v1(');
+    expect(sql).toContain('WHERE renderer_consistent IS FALSE');
+    expect(sql).toContain("wr.metadata->>'legacy_auto_attach' IS DISTINCT FROM 'true'");
     expect(sql).toContain('public.outbound_queue_renderer_organization_v1(NEW)');
     expect(sql).toContain('job.target_id = job.renderer_credential_ref');
     expect(sql).toContain("wr.entry_point = 'enqueue_outbound_call'");
@@ -76,17 +80,10 @@ describe('OPS-04 tenant queue materialization migration', () => {
   });
 
   test('keeps tenant materialization additive and limits trigger execution to service_role', () => {
-    expect(sql).toContain(
-      'REVOKE ALL ON FUNCTION public.materialize_outbound_call_organization_v1() FROM PUBLIC, anon, authenticated;',
-    );
-    expect(sql).toContain(
-      'GRANT EXECUTE ON FUNCTION public.materialize_outbound_call_organization_v1() TO service_role;',
-    );
-    expect(sql).toContain(
-      'REVOKE ALL ON FUNCTION public.materialize_webhook_inbox_organization_v1() FROM PUBLIC, anon, authenticated;',
-    );
-    expect(sql).toContain(
-      'GRANT EXECUTE ON FUNCTION public.materialize_webhook_inbox_organization_v1() TO service_role;',
-    );
+    for (const queue of ['outbound_call', 'webhook_inbox']) {
+      const fn = `public.materialize_${queue}_organization_v1()`;
+      expect(sql).toContain(`REVOKE ALL ON FUNCTION ${fn} FROM PUBLIC, anon, authenticated;`);
+      expect(sql).toContain(`GRANT EXECUTE ON FUNCTION ${fn} TO service_role;`);
+    }
   });
 });

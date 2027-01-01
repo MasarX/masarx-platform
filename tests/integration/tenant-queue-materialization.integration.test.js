@@ -50,8 +50,9 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
     await db.query(`INSERT INTO public.providers(id, organization_id, name, provider_type)
       VALUES ($1::uuid, '00000000-0000-0000-0000-000000000000', 'Shared ' || $1::text, 'http'),
              ($2, $3, 'Private B', 'http')`, [shared, privateB, other]);
+    const clearStep = () => db.query("SELECT set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true)");
     const direct = async (id, targetType, targetId, shipment) => {
-      await db.query("SELECT set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true)");
+      await clearStep();
       return db.query(`INSERT INTO public.outbound_calls
         (id, call_type, target_type, target_id, method, url, shipment_id, context)
         VALUES ($1, 'provider_api', $2, $3, 'GET', 'https://example.test/direct', $4,
@@ -60,12 +61,32 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
     await direct(missing, 'organization', org, randomUUID());
     await direct(unverified, 'provider', shared, null);
 
+    // The real supplier producer has a webhook receipt and no explicit workflow step.
+    const operation = randomUUID();
+    await db.query(`WITH mapping AS (
+      INSERT INTO public.mapping_configs(mapping_type, mapping_key, mapping_config)
+      VALUES ('provider_response', $1::uuid::text, '{"field_mappings":{"status":"$.status"}}') RETURNING id
+    ) INSERT INTO public.operation_templates(id, provider_id, operation_name, method, url_template, mapping_config_id, handler_key)
+      SELECT $2, $1, 'queue_supplier', 'POST', 'https://supplier.example.test/send', id, 'outbound_http' FROM mapping`,
+    [shared, operation]);
+    const supplier = async () => {
+      await clearStep();
+      const [result] = (await db.query(`SELECT public.worker_action_call_supplier_api($1,
+        jsonb_build_object('operation_template_id', $2::uuid, 'arguments', '{"max_retries":1}'::jsonb), '{}') AS job`,
+      [inbox, operation])).rows;
+      expect(result.job.status).toBe('queued');
+      return result.job.outbound_call_id;
+    };
+    const historical = await supplier();
+    expect((await db.query('SELECT organization_id FROM public.outbound_calls WHERE id = $1', [historical])).rows)
+      .toEqual([{ organization_id: null }]);
+
     // Use both real renderer producers. Their target is a reference, not a provider row.
     await db.query(`SET LOCAL request.jwt.claims = '{"role":"service_role"}'`);
     await db.query("SET LOCAL request.jwt.claim.role = 'service_role'");
     await db.query(`SELECT public.upsert_label_provider_settings_v1('global', NULL,
       jsonb_build_object('version', 1, 'providers', jsonb_build_array(jsonb_build_object(
-        'name', 'queue-renderer', 'invoke_url', 'https://renderer.example.test/functions/v1/label-renderer',
+        'name', 'queue-renderer', 'invoke_url', 'https://renderer.example.test/render',
         'invoke_secret', gen_random_uuid()::text))), 'Synthetic queue upgrade')`);
     const [renderers] = (await db.query(`SELECT public.marketplace_system_org_id_v1() AS system,
       public.invoke_label_renderer(1)->>'edge_job_id' AS global_job,
@@ -131,6 +152,13 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
       ['outbound_calls', jobA.id, 'organization_id = $1'],
       ['outbound_calls', jobA.id, "context = jsonb_build_object('organization_id', $1::uuid)"],
       ['outbound_calls', missing, 'organization_id = $1', org],
+      ['outbound_calls', historical, 'organization_id = $1'],
+      ['outbound_calls', historical, "context = jsonb_build_object('webhook_id', $1::uuid)", scoped],
+      ['outbound_calls', historical, 'target_id = $1', privateB],
+      ['outbound_calls', renderers.tenant_job, "context = jsonb_build_object('organization_id', $1::uuid)"],
+      ['outbound_calls', renderers.tenant_job, "body = jsonb_build_object('organization_id', $1::uuid)"],
+      ['outbound_calls', renderers.global_job, "context = jsonb_build_object('organization_id', $1::uuid)"],
+      ['outbound_calls', renderers.global_job, "body = jsonb_build_object('organization_id', $1::uuid)"],
       ['outbound_calls', renderers.global_job, 'organization_id = $1', org],
       ['outbound_calls', renderers.tenant_job, 'organization_id = $1', renderers.system],
     ]) {
@@ -164,6 +192,20 @@ test('queue upgrade rolls back conflicting tenants and preserves safe history', 
       await expect(write()).rejects.toMatchObject({ code });
       await db.query('ROLLBACK TO guarded');
     };
+    for (const id of [historical, await supplier()]) {
+      const binding = await db.query(`SELECT organization_id, context->>'webhook_id' AS receipt,
+        public.outbound_queue_provider_organization_v1(target_id, workflow_run_step_id) AS resolved
+        FROM public.outbound_calls WHERE id = $1`, [id]);
+      expect(binding.rows).toEqual([{ organization_id: org, receipt: inbox, resolved: org }]);
+      await refused(() => db.query(`UPDATE public.outbound_calls SET context = jsonb_build_object('webhook_id', $1::uuid)
+        WHERE id = $2`, [scoped, id]), '23514');
+      await refused(() => db.query('UPDATE public.outbound_calls SET organization_id = $1 WHERE id = $2', [other, id]), '23514');
+      expect((await lease(id)).rows).toEqual([{ organization_id: org, leased: true }]);
+    }
+    await refused(() => db.query(`INSERT INTO public.outbound_calls
+      (call_type, target_type, target_id, method, url, workflow_run_step_id, context)
+      SELECT call_type, target_type, target_id, method, url, workflow_run_step_id, context
+      FROM public.outbound_calls WHERE id = $1`, [historical]), '23514');
     for (const id of [missing, unverified]) {
       await refused(() => lease(id), '23503');
       expect((await db.query('SELECT organization_id, lease_expires_at FROM public.outbound_calls WHERE id = $1', [id])).rows)
