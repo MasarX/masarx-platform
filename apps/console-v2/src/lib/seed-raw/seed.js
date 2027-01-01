@@ -180,6 +180,7 @@ export * from './rbac.js';
 export * from './imports.js';
 export * from './requests-jobs.js';
 export * from './background-work.js';
+export * from './platform-slo.js';
 
 // Identity / scope context
 //

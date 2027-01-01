@@ -115,6 +115,7 @@ const ROUTES = [
   ['platform-records', '/platform/records'],
   // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — alerts management surface.
   ['platform-alerts', '/platform/alerts'],
+  ['platform-slo', '/platform/slo'],
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/GrowthBook
   // parity feature-flag management surface.
   ['platform-feature-flags', '/platform/feature-flags'],

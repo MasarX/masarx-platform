@@ -139,6 +139,7 @@ export const ROUTE_ICONS = {
   '/platform/commands': 'cmd',
   '/platform/records': 'database',
   '/platform/alerts': 'bell',
+  '/platform/slo': 'gauge',
   '/platform/feature-flags': 'flag',
   '/platform/releases': 'history',
   '/support/cases': 'message',

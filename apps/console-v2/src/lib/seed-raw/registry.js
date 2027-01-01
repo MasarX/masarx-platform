@@ -2,6 +2,14 @@
 // Anchored in supabase/migrations/202601111100_ui_read_registry_columns.sql + 202601030900_ui_read_api_v2.sql
 // AGENTS.md line 24: "shared UI read helpers must stay fail-closed but view-aware"
 
+const sloAccess = {
+  allow_view_relation: true,
+  id_column: 'id',
+  scope: 'global',
+  read_scope_types: ['platform'],
+  capability_read: 'observability.read',
+};
+
 export const ui_read_registry = {
   shipments: {
     relation: 'shipments',
@@ -3447,6 +3455,33 @@ export const ui_read_registry = {
       { key: 'breaker_key', label: 'Breaker', mono: true },
       { key: 'state', label: 'State', filterable: true },
       { key: 'opened_at', label: 'Opened', format: 'datetime' },
+    ],
+  },
+  ops_probe_samples: {
+    relation: 'api.ops_probe_samples',
+    ...sloAccess,
+    columns: [
+      { key: 'service_id', label: 'Service', sortable: true, filterable: true },
+      { key: 'sampled_at', label: 'Sampled', format: 'datetime', sortable: true },
+      { key: 'success', label: 'Success', sortable: true, filterable: true },
+      { key: 'status_code', label: 'Status code', sortable: true, type: 'number' },
+      { key: 'latency_ms', label: 'Latency', sortable: true, type: 'number' },
+      { key: 'failure_code', label: 'Failure code', sortable: true, filterable: true },
+    ],
+  },
+  ops_slo_alert_events: {
+    relation: 'api.ops_slo_alert_events',
+    ...sloAccess,
+    columns: [
+      { key: 'service_id', label: 'Service', sortable: true, filterable: true },
+      { key: 'alert_kind', label: 'Alert', sortable: true, filterable: true },
+      { key: 'event_type', label: 'Event', sortable: true, filterable: true },
+      { key: 'state', label: 'State', sortable: true, filterable: true },
+      { key: 'burn_rate', label: 'Burn rate', sortable: true, type: 'number' },
+      { key: 'short_burn_rate', label: 'Short burn rate', sortable: true, type: 'number' },
+      { key: 'long_samples', label: 'Long samples', sortable: true, type: 'number' },
+      { key: 'short_samples', label: 'Short samples', sortable: true, type: 'number' },
+      { key: 'occurred_at', label: 'Occurred', format: 'datetime', sortable: true },
     ],
   },
   // MARKETPLACE
