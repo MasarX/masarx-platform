@@ -1048,6 +1048,41 @@ test('real pending migrations from the baseline pass screening and route receipt
   expect(image('migrate.mjs')).toContain('dev-executor-plan-diagnostic.sql');
 });
 
+test('receipt preflight uses the migration login and steps down only inside the read-only transaction', async () => {
+  const { verifyExecutorReceipt } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const password = randomBytes(32).toString('hex');
+  const signal = new AbortController().signal;
+  const execute = jest.fn().mockResolvedValue('t\n');
+  await verifyExecutorReceipt(password, signal, execute);
+  expect(execute).toHaveBeenCalledTimes(1);
+  const [command, args, { env }, childSignal, input] = execute.mock.calls[0];
+  expect(command).toBe('psql');
+  expect(args).toEqual(['--no-psqlrc', '--no-password', '--quiet', '--no-align', '--tuples-only', '--set=ON_ERROR_STOP=1']);
+  expect(env).toEqual({ PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
+    PGUSER: 'supabase_admin', PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' });
+  expect(childSignal).toBe(signal);
+  expect(input.split('\n')).toEqual([
+    'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;',
+    'SET LOCAL ROLE postgres;',
+    '\\i dev-executor-plan-diagnostic.sql',
+    'ROLLBACK;',
+    '\\echo :executor_plan_ok',
+    '',
+  ]);
+});
+
+test('receipt preflight refuses failed role switches and missing, negative or ambiguous verdicts', async () => {
+  const { verifyExecutorReceipt } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const password = randomBytes(32).toString('hex');
+  const denied = new Error('permission denied to set role');
+  const execute = jest.fn().mockRejectedValueOnce(denied).mockResolvedValue('t\n');
+  await expect(verifyExecutorReceipt(password, undefined, execute)).rejects.toBe(denied);
+  expect(execute).toHaveBeenCalledTimes(1);
+  for (const output of ['', 'f\n', 't\nf\n', ':executor_plan_ok\n']) {
+    await expect(verifyExecutorReceipt(password, undefined, async () => output)).rejects.toThrow(/preflight refused/);
+  }
+});
+
 test('migration children report a bounded, redacted output tail on failure', async () => {
   const { run } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
   const env = { PGPASSWORD: randomBytes(32).toString('hex'), GOTRUE_JWT_SECRET: 'Synthetic' + randomBytes(12).toString('base64url') };
