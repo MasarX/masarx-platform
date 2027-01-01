@@ -85,11 +85,12 @@ test('concurrent worker wakes publish one redacted private export, then reap it 
     expect(error).toBeNull();
     const { pages } = JSON.parse(await data.text());
     expect(pages.every(page => page.tenant_id === org.id && page.dataset === 'users')).toBe(true);
+    for (const page of pages) expect(Object.keys(page).sort()).toEqual(['dataset', 'rows', 'tenant_id']);
     const exported = pages.flatMap(page => page.rows);
     expect(exported).toHaveLength(saved.row_count);
     expect(exported.some(row => row.id === staff)).toBe(true);
     expect(exported.every(row => row.organization_id === org.id &&
-      !('email' in row || 'full_name' in row || 'phone' in row))).toBe(true);
+      !('email' in row || 'full_name' in row || 'phone' in row || 'metadata' in row || 'row_cursor' in row))).toBe(true);
 
     await db.query(`UPDATE public.platform_export_jobs SET created_at = now() - interval '2 hours',
       artifact_expires_at = now() - interval '1 hour' WHERE id = $1`, [job.id]);

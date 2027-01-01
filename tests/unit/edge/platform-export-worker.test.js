@@ -9,7 +9,8 @@ const serviceKey = randomBytes(32).toString('hex');
 const job = { id: randomUUID(), status: 'processing', datasets: ['users'], tenant_ids: [randomUUID()] };
 const key = id => `platform-exports/${id}/export.json`;
 const bucket = '/storage/v1/object/platform-exports';
-const rpc = name => `/rest/v1/rpc/platform_export_${name}_v1`;
+const rpc = name => `/rest/v1/rpc/platform_export_${name}_${name === 'read_page' ? 'v2' : 'v1'}`;
+const readPage = ({ next, ...page }) => Response.json({ page: JSON.stringify(page), next });
 const request = token => new Request(base, {
   method: 'POST', headers: token ? { authorization: 'Bearer ' + token } : {},
   body: JSON.stringify({ job_id: randomUUID(), datasets: ['addresses'], tenant_ids: [randomUUID()] }),
@@ -32,7 +33,7 @@ function setup(replies = {}, callerJwt = jwt) {
     if (replies[path]) return replies[path](init);
     if (path === rpc('dispatch')) return Response.json({ job });
     if (path === rpc('reserve')) return Response.json(true);
-    if (path === rpc('read_page')) return Response.json({
+    if (path === rpc('read_page')) return readPage({
       rows: [{ id: randomUUID(), organization_id: job.tenant_ids[0] }], next: null, tenant_id: job.tenant_ids[0], dataset: 'users',
     });
     if (path === rpc('fail')) return Response.json({ id: job.id, status: 'failed' });
@@ -113,8 +114,9 @@ test('uses only claimed scopes, preserves numeric precision, follows the cursor 
     [rpc('read_page')]: ({ body }) => {
       const { p_dataset: dataset, p_organization_id: tenant_id, p_after } = JSON.parse(body);
       const first = dataset === 'users' && tenant_id === tenants[0] && !p_after;
-      const page = { dataset, tenant_id, rows: first ? rows : [], next: first ? last : null };
-      return new Response(JSON.stringify(page).replace('{"id":', '{"amount":9007199254740993,"id":'));
+      const page = JSON.stringify({ dataset, tenant_id, rows: first ? rows : [] })
+        .replace('{"id":', '{"amount":9007199254740993.000000000000000001,"id":');
+      return Response.json({ page, next: first ? last : null });
     },
   });
   const response = await handler(request(jwt));
@@ -138,7 +140,8 @@ test('uses only claimed scopes, preserves numeric precision, follows the cursor 
   expect(upload.headers['cache-control']).toBe('private, no-store');
   expect(upload.headers['content-type']).toBe('application/json');
   const text = await upload.body.text();
-  expect(text).toContain('9007199254740993');
+  expect(text).toContain('9007199254740993.000000000000000001');
+  expect(text).not.toContain('"next"');
   expect(text).not.toContain('omit-me');
   expect(JSON.parse(text).pages).toHaveLength(5);
   expect(JSON.parse(calls(rpc('publish'))[0].body)).toEqual({ p_args: {
@@ -153,13 +156,26 @@ test.each([
   }, { status: 400 })],
   ['inactive policy', () => new Response('private detail', { status: 400 })],
   ['oversized response', () => new Response('', { headers: { 'content-length': 9 * 1024 * 1024 } })],
-  ['wrong tenant', () => Response.json({ dataset: 'users', tenant_id: randomUUID(), rows: [], next: null })],
-  ['wrong dataset', () => Response.json({ dataset: 'clients', tenant_id: job.tenant_ids[0], rows: [], next: null })],
-  ['bad cursor', () => Response.json({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [], next: randomUUID() })],
-  ['foreign row', () => Response.json({
+  ['missing v2 reader', () => new Response('', { status: 404 })],
+  ['legacy UUID envelope', () => Response.json({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [], next: null })],
+  ['internal page metadata', () => readPage({
+    dataset: 'users', tenant_id: job.tenant_ids[0], rows: [], next: null, row_cursor: randomUUID(),
+  })],
+  ['internal row metadata', () => readPage({
+    dataset: 'users', tenant_id: job.tenant_ids[0], next: null,
+    rows: [{ id: randomUUID(), organization_id: job.tenant_ids[0], row_cursor: randomUUID() }],
+  })],
+  ['too many rows', () => readPage({
+    dataset: 'users', tenant_id: job.tenant_ids[0], next: null,
+    rows: Array.from({ length: 201 }, () => randomUUID()).sort().map(id => ({ id, organization_id: job.tenant_ids[0] })),
+  })],
+  ['wrong tenant', () => readPage({ dataset: 'users', tenant_id: randomUUID(), rows: [], next: null })],
+  ['wrong dataset', () => readPage({ dataset: 'clients', tenant_id: job.tenant_ids[0], rows: [], next: null })],
+  ['bad cursor', () => readPage({ dataset: 'users', tenant_id: job.tenant_ids[0], rows: [], next: randomUUID() })],
+  ['foreign row', () => readPage({
     dataset: 'users', tenant_id: job.tenant_ids[0], rows: [{ id: randomUUID(), organization_id: randomUUID() }], next: null,
   })],
-  ['missing row scope', () => Response.json({
+  ['missing row scope', () => readPage({
     dataset: 'users', tenant_id: job.tenant_ids[0], rows: [{ id: randomUUID() }], next: null,
   })],
 ])('fails closed without upload or sensitive errors for %s', async (_case, reply) => {
@@ -171,18 +187,18 @@ test.each([
   expect(await response.text()).not.toContain('private detail');
 });
 
-test.each(['same page', '200/201', 'RPC refusal after 200'])('never publishes ambiguous scan events at %s', async scenario => {
+test.each(['same page', '200/201', 'RPC refusal after 200'])('refuses legacy scan replies or RPC errors at %s', async scenario => {
   const tenant_id = job.tenant_ids[0];
   const dataset = 'scan_events';
   const scans = Array.from({ length: 200 }, () => randomUUID()).sort().map(id => ({
-    id, organization_id: tenant_id, captured_at: '2026-12-01T00:00:00Z',
+    id, organization_id: tenant_id, captured_at: '2026-12-01T00:00:00+00:00',
   }));
   const repeated = { ...scans.at(-1), captured_at: '2026-12-01T00:00:01Z' };
   const { handler, paths } = setup({
     [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: [dataset] } }),
     [rpc('read_page')]: ({ body }) => {
       if (scenario === 'same page') return Response.json({ dataset, tenant_id, rows: [scans.at(-1), repeated], next: null });
-      if (!JSON.parse(body).p_after) return Response.json({ dataset, tenant_id, rows: scans, next: repeated.id });
+      if (!JSON.parse(body).p_after) return readPage({ dataset, tenant_id, rows: scans, next: JSON.stringify(scans.at(-1)) });
       if (scenario === '200/201') return Response.json({ dataset, tenant_id, rows: [repeated], next: null });
       return Response.json({ code: '22023', message: 'export_cursor_ambiguous' }, { status: 400 });
     },
@@ -197,7 +213,7 @@ test('accepts organization and client-scoped sender rows from their selected pag
     [rpc('read_page')]: ({ body }) => {
       const { p_dataset: dataset, p_organization_id: tenant_id } = JSON.parse(body);
       const row = dataset === 'organization' ? { id: tenant_id } : { id: randomUUID(), client_id: randomUUID() };
-      return Response.json({ dataset, tenant_id, rows: [row], next: null });
+      return readPage({ dataset, tenant_id, rows: [row], next: null });
     },
   });
   expect((await handler(request(jwt))).status).toBe(204);
@@ -295,4 +311,105 @@ test('a late upload response never starts publication or direct deletion', async
   expect((await handler(request(jwt))).status).toBe(502);
   expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('reserve'), upload, rpc('fail')]);
   expect(JSON.parse(calls(rpc('fail'))[0].body).p_args.error_code).toBe('worker_timeout');
+});
+
+function boundary(dataset) {
+  const tenant_id = job.tenant_ids[0];
+  const id = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
+  const rows = Array.from({ length: 201 }, (_, n) => ({
+    id: id(Math.min(n, 199)), organization_id: tenant_id,
+    ...(dataset === 'scan_events'
+      ? { captured_at: n === 200 ? '2026-12-01T00:00:00.100001+00:00' : '2026-12-01T00:00:00.1+00:00' }
+      : { client_id: n === 200 ? id(2) : id(1) }),
+  }));
+  const last = rows[199];
+  const cursor = dataset === 'scan_events'
+    ? { id: last.id, captured_at: last.captured_at, organization_id: tenant_id }
+    : { id: last.id, client_id: last.client_id };
+  // Postgres returns text with spaces. Forward exactly, including formatting.
+  const next = JSON.stringify(cursor).replaceAll('":', '": ').replaceAll(',', ', ');
+  return { rows, tenant_id, cursor, next };
+}
+
+test.each(['addresses', 'shipments', 'scan_events'])('exports all 201 %s across a split full key', async dataset => {
+  const { rows, tenant_id, next } = boundary(dataset);
+  const { handler, calls, paths } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: [dataset] } }),
+    [rpc('read_page')]: ({ body }) => JSON.parse(body).p_after === null
+      ? readPage({ dataset, tenant_id, rows: rows.slice(0, 200), next })
+      : readPage({ dataset, tenant_id, rows: rows.slice(200), next: null }),
+  });
+  expect((await handler(request(jwt))).status).toBe(204);
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('read_page'), rpc('reserve'), bucket + '/' + key(job.id), rpc('publish')]);
+  expect(calls(rpc('read_page')).map(c => JSON.parse(c.body).p_after)).toEqual([null, next]);
+  const artifact = await calls(bucket + '/' + key(job.id))[0].body.text();
+  expect(JSON.parse(artifact)).toEqual({ pages: [
+    { tenant_id, dataset, rows: rows.slice(0, 200) }, { tenant_id, dataset, rows: rows.slice(200) },
+  ] });
+  expect(JSON.parse(calls(rpc('publish'))[0].body).p_args.row_count).toBe(201);
+});
+
+test.each([
+  ['missing', () => null],
+  ['UUID-only', key => key.id],
+  ['malformed', () => '{'],
+  ['wrong tenant', key => JSON.stringify({ ...key, organization_id: randomUUID() })],
+  ['wrong instant', key => JSON.stringify({ ...key, captured_at: '2026-12-01T00:00:00.100002+00:00' })],
+  ['extra field', key => JSON.stringify({ ...key, metadata: 'private detail' })],
+  ['bad calendar date', key => JSON.stringify({ ...key, captured_at: '2026-02-29T00:00:00+00:00' })],
+])('rejects a %s full-page scan cursor before continuation', async (_reason, corrupt) => {
+  const dataset = 'scan_events';
+  const { rows, tenant_id, cursor } = boundary(dataset);
+  const { handler, paths } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: [dataset] } }),
+    [rpc('read_page')]: () => readPage({ dataset, tenant_id, rows: rows.slice(0, 200), next: corrupt(cursor) }),
+  });
+  const response = await handler(request(jwt));
+  expect(response.status).toBe(502);
+  expect(await response.text()).not.toContain('private detail');
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('fail')]);
+});
+
+test.each(['addresses', 'shipments', 'scan_events'])('rejects repeated and reversed %s keys within and across pages', async dataset => {
+  const { rows, tenant_id, next } = boundary(dataset);
+  const last = rows[199];
+  const earlier = dataset === 'scan_events'
+    ? { ...last, captured_at: '2026-12-01T00:00:00.099999+00:00' }
+    : { ...last, client_id: rows[0].id };
+  for (const invalid of [last, earlier]) {
+    for (const split of [false, true]) {
+      const { handler, paths } = setup({
+        [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: [dataset] } }),
+        [rpc('read_page')]: ({ body }) => split && !JSON.parse(body).p_after
+          ? readPage({ dataset, tenant_id, rows: rows.slice(0, 200), next })
+          : readPage({ dataset, tenant_id, rows: split ? [invalid] : [last, invalid], next: null }),
+      });
+      expect((await handler(request(jwt))).status).toBe(502);
+      expect(paths).toEqual([rpc('dispatch'), ...Array(split ? 2 : 1).fill(rpc('read_page')), rpc('fail')]);
+    }
+  }
+});
+
+test.each(['addresses', 'shipments', 'scan_events'])('accepts increasing %s keys with the same UUID on one page', async dataset => {
+  const { rows, tenant_id } = boundary(dataset);
+  const { handler, calls } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: [dataset] } }),
+    [rpc('read_page')]: () => readPage({ dataset, tenant_id, rows: rows.slice(-2), next: null }),
+  });
+  expect((await handler(request(jwt))).status).toBe(204);
+  const artifact = JSON.parse(await calls(bucket + '/' + key(job.id))[0].body.text());
+  expect(artifact.pages[0].rows).toEqual(rows.slice(-2));
+});
+
+test('a client cursor must identify the last redacted row, even when the UUID matches', async () => {
+  const dataset = 'shipments';
+  const { rows, tenant_id, cursor } = boundary(dataset);
+  const { handler, paths } = setup({
+    [rpc('dispatch')]: () => Response.json({ job: { ...job, datasets: [dataset] } }),
+    [rpc('read_page')]: () => readPage({
+      dataset, tenant_id, rows: rows.slice(0, 200), next: JSON.stringify({ ...cursor, client_id: rows[200].client_id }),
+    }),
+  });
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('fail')]);
 });
