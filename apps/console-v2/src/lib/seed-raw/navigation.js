@@ -208,6 +208,7 @@ export const navigation = {
         { key: 'saas-subscription', label: 'Plan & billing', icon: 'wallet', route: '/platform/subscription', capability: 'saas_billing.read' },
         { key: 'saas-plans', label: 'Plans & subscriptions', icon: 'layers', route: '/platform/plans', capability: 'saas_plans.read', required_scope_type: 'platform' },
         { key: 'platform-tenants', label: 'Tenants', icon: 'layers', route: '/platform/tenants', capability: 'organizations.read', required_scope_type: 'platform' },
+        { key: 'platform-exports', label: 'Cross-tenant exports', icon: 'download', route: '/platform/exports', capability: 'platform_exports.create', required_scope_type: 'platform' },
         { key: 'platform-account', label: 'Account', icon: 'database', route: '/platform/account', capability: 'organizations.read', required_scope_type: 'tenant' },
         { key: 'onboarding-readiness', label: 'Onboarding readiness', icon: 'check', route: '/platform/onboarding-readiness', capability: 'settings.read' },
         { key: 'mobile-policy', label: 'Mobile policies', icon: 'shield', route: '/platform/mobile-policy', capability: 'settings.read' },

@@ -123,6 +123,7 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/platform/auth-email', 'settings.read'),
   ('/platform/commands', 'audit_log.read'),
   ('/platform/config', 'settings.read'),
+  ('/platform/exports', 'platform_exports.create'),
   ('/platform/feature-flags', 'feature_flags.read'),
   ('/platform/imports', 'imports.read'),
   ('/platform/labels', 'labels.read'),
@@ -143,6 +144,12 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/workflows/overlaps', 'workflows.read')
   -- console menu: end
 $$, 'the default Console menu holds these pages, each with the capability its page checks');
+
+SELECT results_eq($$
+  SELECT section_id, item->>'required_scope_type', item->>'label', item->>'label_ar'
+    FROM menu_items WHERE scope_id IS NULL AND app = 'console' AND address = '/platform/exports'$$,
+  $$VALUES ('platform', 'platform', 'Cross-tenant exports', 'تصدير متعدد المستأجرين')$$,
+  'the default export entry is platform-only and has both translations');
 
 SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS NULL AND app = 'portal' ORDER BY address COLLATE "C"$$, $$VALUES
   -- portal menu: start

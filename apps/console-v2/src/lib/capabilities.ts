@@ -132,6 +132,7 @@ export const CAP = Object.freeze({
   // ---- Platform / identity / governance ------------------------------
   ORGANIZATIONS_READ: 'organizations.read',
   ORGANIZATIONS_WRITE: 'organizations.write',
+  PLATFORM_EXPORTS_CREATE: 'platform_exports.create',
   ACCESS_POLICY_READ: 'access_policy.read',
   ACCESS_POLICY_APPROVE: 'access_policy.approve',
   TENANT_SIGNUP_REQUESTS_READ: 'tenant_signup_requests.read',
@@ -280,3 +281,18 @@ export function formatCapabilityTitle(capability: string | null | undefined, t: 
  * with seed-raw or backend-native string flows.
  */
 export type CapabilityKey = string;
+
+/** The directory supplies tenant choices. A support visit never grants cross-tenant access. */
+export const PLATFORM_EXPORT_PERMISSIONS = [CAP.PLATFORM_EXPORTS_CREATE, CAP.ORGANIZATIONS_READ] as const;
+
+export function canAccessPlatformExports(identity: {
+  isPlatformUser?: () => boolean;
+  supportSession?: { id: string } | null;
+  hasCapability: (capability: string) => boolean;
+}): boolean {
+  return (
+    identity.isPlatformUser?.() === true &&
+    identity.supportSession === null &&
+    PLATFORM_EXPORT_PERMISSIONS.every((capability) => identity.hasCapability(capability))
+  );
+}

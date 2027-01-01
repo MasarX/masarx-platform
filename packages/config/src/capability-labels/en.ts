@@ -187,6 +187,9 @@ const capabilityLabelsEn = {
     read: "pickups read",
     request: "requesting pickups",
   },
+  platform_exports: {
+    create: "cross-tenant export creation",
+  },
   provider_auth: {
     read: "provider auth read",
   },

@@ -87,6 +87,7 @@ const messages: CatalogShape<typeof English> = {
       '/platform/subscription': 'الباقة والفوترة',
       '/platform/plans': 'الباقات والاشتراكات',
       '/platform/tenants': 'المستأجرون',
+      '/platform/exports': 'تصدير متعدد المستأجرين',
       '/platform/account': 'الحساب',
       '/platform/onboarding-readiness': 'جاهزية التهيئة',
       '/platform/mobile-policy': 'سياسة الجوّال',

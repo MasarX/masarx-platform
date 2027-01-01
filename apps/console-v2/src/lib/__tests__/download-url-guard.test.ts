@@ -10,12 +10,37 @@ vi.mock('../supabase', () => ({
   isRealtimeEnabled: () => false,
 }));
 
+import { getCrossTenantExportUrl } from '../data-source/cross-tenant-exports';
 import { resolve_resource_download_url_v1 } from '../data-source/resource-import';
 import { ui_get_organization_logo_url_v1 } from '../data-source/platform';
 
 describe('console-v2 external download and logo URL validation', () => {
   beforeEach(() => {
     invokeMock.mockReset();
+  });
+
+  const jobId = '00000000-0000-4000-8000-000000000132';
+  const exportUrl = 'https://storage.example.test/object/sign/exports/report.csv?token=signed';
+
+  it('requests a server-signed platform export using only the job UUID', async () => {
+    invokeMock.mockResolvedValueOnce({ data: { url: exportUrl, file_name: 'report.csv' }, error: null });
+    await expect(getCrossTenantExportUrl(jobId)).resolves.toBe(exportUrl);
+    expect(invokeMock.mock.calls).toStrictEqual([
+      ['ui-resource-download', { body: { resource: 'platform_export', id: jobId } }],
+    ]);
+  });
+
+  it('rejects a denied export even if the response includes a URL', async () => {
+    invokeMock.mockResolvedValueOnce({
+      data: { ok: false, error: 'export_artifact_expired', url: exportUrl },
+      error: null,
+    });
+    await expect(getCrossTenantExportUrl(jobId)).rejects.toThrow('export_artifact_expired');
+  });
+
+  it('rejects a storage path in place of an export job UUID before contacting the server', async () => {
+    await expect(getCrossTenantExportUrl('exports/report.csv')).rejects.toThrow('invalid_export_job_id');
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -87,6 +87,7 @@ const messages = {
       '/platform/subscription': 'Plan & billing',
       '/platform/plans': 'Plans & subscriptions',
       '/platform/tenants': 'Tenants',
+      '/platform/exports': 'Cross-tenant exports',
       '/platform/account': 'Account',
       '/platform/onboarding-readiness': 'Onboarding readiness',
       '/platform/mobile-policy': 'Mobile policy',

@@ -4122,6 +4122,7 @@ export const capabilities = [
   // authority — split from .read per the A1 capability alignment audit).
   'access_policy.approve',
   'organizations.read', 'organizations.write',
+  'platform_exports.create',
   // CLAIM-PLATFORM-ORG-SIGNUP — tenant signup intake review queue capabilities
   // (mirrors backend SSOT in
   // supabase/migrations/202602201020_access_control_policy_tenant_signup_requests_v1.sql:38-66
