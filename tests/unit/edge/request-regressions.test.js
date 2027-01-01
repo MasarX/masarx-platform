@@ -129,6 +129,7 @@ describe('organization profile branding authority and compensation', () => {
     const sent = Object.fromEntries(fetch.mock.calls.map(([url, init]) => {
       expect(init.body).not.toMatch(/Synthetic tenant|verified-user|fixture-writer/);
       expect(init.body).not.toContain(actor);
+      if (denied) expect(init.body).not.toContain(org);
       if (url.startsWith('https://api.example.test/')) {
         expect(init.headers.get('apikey')).toBe('fixture-writer');
         expect(init.headers.get('content-profile')).toBe('api');
@@ -148,9 +149,13 @@ describe('organization profile branding authority and compensation', () => {
       p_organization_id: denied ? null : org, p_correlation_id: response.headers.get('x-correlation-id'),
       p_trace_id: traceId, p_sampled: true });
     expect(metric.p_duration_ms).toBeGreaterThanOrEqual(0);
-    expect(sent['https://collector.example.test/v1/metrics'].resourceMetrics[0].scopeMetrics[0]
-      .metrics[0].gauge.dataPoints[0].asDouble).toBe(metric.p_duration_ms);
-    expect(JSON.stringify(span).includes(org)).toBe(!denied);
+    const point = sent['https://collector.example.test/v1/metrics'].resourceMetrics[0].scopeMetrics[0]
+      .metrics[0].gauge.dataPoints[0];
+    expect(point.asDouble).toBe(metric.p_duration_ms);
+    for (const signal of [span, log, point]) {
+      expect(signal.attributes.filter(attr => attr.key === 'tenant.id')).toEqual(
+        denied ? [] : [{ key: 'tenant.id', value: { stringValue: org } }]);
+    }
   });
   test.each(['read','save','signed_url'])('denies %s before storage or mutation when the writer guard fails', async (action) => {
     const calls = setup({ denied: true });

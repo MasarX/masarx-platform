@@ -82,14 +82,38 @@ describe("registry-wide Edge response contract", () => {
     expect(JSON.stringify(body)).not.toContain("private database detail");
   });
 
-  test("keeps server metadata separate from the verified tenant callback", async () => {
+  test.each([true, false])("keeps server metadata separate from the verified tenant callback (telemetry=%s)", async enabled => {
     const serverInfo = Object.freeze({ remoteAddr: { hostname: "203.0.113.42" } });
-    const handler = jest.fn(() => Response.json({ ok: true }));
-    const req = new Request("https://edge.example.test");
-    const response = await shared.withEdgeResponseContext(handler)(req, serverInfo);
-    expect(handler.mock.calls[0][1]).toBe(serverInfo);
-    expect(handler.mock.calls[0][2]).toEqual(expect.any(Function));
-    expect(JSON.stringify([...response.headers]) + await response.text()).not.toContain("203.0.113.42");
+    const verified = "4d1fbd36-6b6e-4c35-acc4-5e3ad9043830";
+    const spoofed = "22222222-2222-4222-8222-222222222222";
+    const handler = jest.fn((_req, _info, setVerifiedTenant) => {
+      setVerifiedTenant(verified);
+      return Response.json({ ok: true });
+    });
+    const req = new Request("https://edge.example.test", { headers: { "x-tenant-id": spoofed } });
+    const env = { OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector.example.test", OTEL_SDK_DISABLED: String(!enabled) };
+    const previous = globalThis.Deno;
+    const send = jest.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}));
+    try {
+      globalThis.Deno = { env: { get: key => env[key] } };
+      const response = await shared.withEdgeResponseContext(handler)(req, serverInfo);
+      const [downstream, info, callback] = handler.mock.calls[0];
+      expect(info).toBe(serverInfo);
+      expect(callback).toEqual(expect.any(Function));
+      expect(response.status).toBe(200);
+      expect(downstream.headers.get("traceparent")).toBe(response.headers.get("traceparent"));
+      expect(JSON.stringify([...response.headers]) + await response.text()).not.toContain("203.0.113.42");
+      expect(send).toHaveBeenCalledTimes(enabled ? 3 : 0);
+      for (const [, init] of send.mock.calls) {
+        expect(init.body).toContain(verified);
+        expect(init.body).not.toContain(spoofed);
+        expect(init.body).not.toContain("203.0.113.42");
+      }
+    } finally {
+      send.mockRestore();
+      if (previous === undefined) delete globalThis.Deno;
+      else globalThis.Deno = previous;
+    }
   });
 
   test("injects context without consuming the inbound body", async () => {

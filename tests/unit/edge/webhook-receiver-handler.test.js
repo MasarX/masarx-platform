@@ -290,7 +290,7 @@ describe('gateway full entrypoint auth composition', () => {
   });
 
   test.each([
-    ['1', '01', '01'], ['0', '01', '00'], ['1', '00', '00'], ['0', null, '00'], ['0', '03', '02'],
+    ['disabled', '01', '01'], ['1', '01', '01'], ['0', '01', '00'], ['1', '00', '00'], ['0', null, '00'], ['0', '03', '02'],
   ])('one gateway span across dispatch and telemetry (rate %s, incoming %s)', async (rate, incoming, flags) => {
     const origin = 'https://edge.example.test';
     const app = gateway(target => {
@@ -299,7 +299,8 @@ describe('gateway full entrypoint auth composition', () => {
       return json({});
     }, {
       EDGE_SUPABASE_URL: origin, EDGE_SERVICE_NAME: 'api-gateway', EDGE_INVOCATION_METRICS_ENABLED: '1',
-      OTEL_EXPORTER_OTLP_ENDPOINT: origin + '/otlp', OTEL_TRACES_SAMPLER_ARG: rate,
+      OTEL_EXPORTER_OTLP_ENDPOINT: origin + '/otlp', OTEL_TRACES_SAMPLER_ARG: rate === 'disabled' ? '1' : rate,
+      OTEL_SDK_DISABLED: String(rate === 'disabled'),
     });
     const req = gatewayRequest();
     const traceId = BODY_ID.replaceAll('-', '');
@@ -321,6 +322,10 @@ describe('gateway full entrypoint auth composition', () => {
     const logged = app.logs.filter(log => log.span_id);
     expect(logged.length).toBeGreaterThanOrEqual(2);
     for (const log of logged) expect(log).toMatchObject({ trace_id: id, span_id: spanId });
+    if (rate === 'disabled') {
+      expect(app.calls).toHaveLength(2);
+      return;
+    }
     const metric = calls['/rest/v1/rpc/record_edge_invocation_metric_v1'].body;
     expect(metric).toMatchObject({
       p_trace_id: id, p_sampled: flags === '01', p_organization_id: null,
