@@ -999,33 +999,21 @@ export const revoke_session_v1 = (args: RevokeSessionArgs): Promise<RevokeSessio
 //
 // Each RPC is `(p_args jsonb) RETURNS jsonb`, capability-asserted server-side
 // (`users.manage`), and emits domain_event + decision_log.
-export interface GrantUserRoleArgs extends Record<string, unknown> {
-  /** Required. UUID of the target user. */
-  target_user_id: string;
-  /** Required. Canonical role key (super_admin / ops_admin / account_manager / ...). */
-  role_key: string;
-  /** Optional free-text rationale (audited in decision_log). */
-  reason?: string;
-  /** Optional explicit organization id (defaults to caller's org). */
-  organization_id?: string;
-}
+export type GrantUserRoleArgs = ds.DataSourceGrantUserRoleArgs;
 export interface GrantUserRoleResult extends Record<string, unknown> {
   ok: true;
   target_user_id: string;
   role_key: string;
   user_role_assignment_id?: string;
+  rbac_user_role_assignment_id?: string;
+  scope_node_id?: string | null;
   correlation_id?: string;
   settings_resolution_id?: string;
 }
 export const grant_user_role_v1 = (args: GrantUserRoleArgs): Promise<GrantUserRoleResult> =>
   ds.grant_user_role_v1(args) as Promise<GrantUserRoleResult>;
 
-export interface RevokeUserRoleArgs extends Record<string, unknown> {
-  target_user_id: string;
-  role_key: string;
-  reason?: string;
-  organization_id?: string;
-}
+export type RevokeUserRoleArgs = ds.DataSourceRevokeUserRoleArgs;
 export const revoke_user_role_v1 = (args: RevokeUserRoleArgs): Promise<Record<string, unknown>> =>
   ds.revoke_user_role_v1(args);
 
@@ -1494,11 +1482,12 @@ export const rbac_update_role_v1 = (args: Record<string, unknown>): Promise<Rbac
   ds.rbac_update_role_v1(args);
 export const rbac_delete_role_v1 = (args: Record<string, unknown>): Promise<RbacRoleMutationResult> =>
   ds.rbac_delete_role_v1(args);
+export type { RbacGrantArgs, RbacRevokeArgs } from './data-source';
 export const rbac_grant_role_v1 = (
-  args: Record<string, unknown>,
+  args: ds.RbacGrantArgs,
 ): Promise<RbacUserRoleAssignmentMutationResult> => ds.rbac_grant_role_v1(args);
 export const rbac_revoke_role_v1 = (
-  args: Record<string, unknown>,
+  args: ds.RbacRevokeArgs,
 ): Promise<RbacUserRoleAssignmentMutationResult> => ds.rbac_revoke_role_v1(args);
 export const provision_rbac_roles_from_templates_v1 = (args: Record<string, unknown>) =>
   ds.provision_rbac_roles_from_templates_v1(args);
