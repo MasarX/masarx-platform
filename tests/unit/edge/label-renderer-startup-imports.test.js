@@ -537,6 +537,95 @@ describe('label renderer response privacy', () => {
     }
   });
 
+  test('direct pooler binds tenant scope on all targeted leases and recovery', async () => {
+    const fileName = path.resolve(__dirname, '../../../supabase/functions/_shared/db-hotpath.ts');
+    const { outputText } = ts.transpileModule(fs.readFileSync(fileName, 'utf8'), {
+      fileName,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const sql = Object.assign(jest.fn(), { unsafe: jest.fn(async () => []) });
+    const mocks = {
+      'npm:postgres@3.4.9': { default: () => sql },
+      './mod.mjs': { readEnv: () => 'postgresql://fixture.invalid' },
+    };
+    const exports = {};
+    vm.runInNewContext(outputText, { exports, require: key => mocks[key], URL });
+    const args = { p_organization_id: 'org', p_job_ids: ['job'], p_lease_seconds: 90, p_max_jobs: 2 };
+    for (const name of ['lease_label_jobs_by_ids', 'lease_label_jobs_by_ids_compact',
+      'lease_and_compose_label_payloads_compact', 'get_label_jobs_status']) {
+      const result = await exports.executeHotpathRpc('direct_pooler', name, args);
+      expect(result.error).toBeNull();
+      const status = name === 'get_label_jobs_status';
+      const types = status ? '$1::uuid[], $2::uuid' : '$1::uuid[], $2::int, $3::int, $4::uuid';
+      expect(sql.unsafe).toHaveBeenLastCalledWith(
+        `select * from public.${name}(${types})`,
+        status ? [['job'], 'org'] : [['job'], 90, 2, 'org'],
+      );
+    }
+  });
+
+  test.each([job.id, null])('single worker requires a safe ID before composition (target=%s)', async id => {
+    const rpc = jest.fn(() => ({ single: async () => success(null) }));
+    const renderer = loadRenderer({
+      env: { ...env, LABEL_RENDERER_DB_JWT: randomUUID() },
+      client: { rpc },
+      authorized: true,
+    });
+    const response = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ organization_id: job.organization_id, job_id: id }),
+    }));
+    expect(response.status).toBe(204);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('lease_label_job', {
+      p_job_id: id, p_organization_id: job.organization_id, p_lease_seconds: 120, p_require_unique_id: true,
+    });
+  });
+
+  test('keeps tenant scope through compact printing, lease fallback, status and retry', async () => {
+    const combined = jest.fn(() => success([]));
+    const compact = jest.fn(() => success([]));
+    const full = jest.fn(() => success([]));
+    const status = jest.fn(() => success([]));
+    const renderer = printRenderer({
+      policy: { print_sync_lease_recovery_max_attempts: 2 },
+      rpcs: {
+        lease_and_compose_label_payloads_compact: combined,
+        lease_label_jobs_by_ids_compact: compact,
+        lease_label_jobs_by_ids: full,
+        get_label_jobs_status: status,
+      },
+    });
+    expect((await renderer.print()).statusCode).toBe(500);
+    expect(compact).toHaveBeenCalledTimes(2);
+    for (const rpc of [combined, compact, full, status]) {
+      expect(rpc).toHaveBeenCalled();
+      for (const [args] of rpc.mock.calls) {
+        expect(args).toMatchObject({ p_organization_id: job.organization_id, p_job_ids: [job.id] });
+      }
+    }
+  });
+
+  test.each([job.organization_id, null])('targeted worker forwards organization %s without falling back to the queue', async org => {
+    const rpc = jest.fn(() => success([]));
+    const renderer = loadRenderer({
+      env: { ...env, LABEL_RENDERER_DB_JWT: randomUUID() },
+      client: { rpc },
+      authorized: true,
+    });
+    const response = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ organization_id: org, job_ids: [job.id, job.id] }),
+    }));
+    expect(response.status).toBe(204);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('lease_label_jobs_by_ids', {
+      p_job_ids: [job.id], p_organization_id: org, p_lease_seconds: 120, p_max_jobs: 1,
+    });
+  });
+
   test.each([false, true])('classifies per-job compose and render failures in worker responses (batch=%s)', async batch => {
     const rpc = jest.fn(name => {
       switch (name) {

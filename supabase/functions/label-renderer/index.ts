@@ -4286,6 +4286,7 @@ const handlePrintRequest = async (
           client,
           "lease_and_compose_label_payloads_compact",
           {
+            p_organization_id: incomingOrgId,
             p_job_ids: [singleJobId],
             p_lease_seconds: clampedLeaseSeconds,
             p_max_jobs: 1,
@@ -4367,6 +4368,7 @@ const handlePrintRequest = async (
             client,
             "lease_label_jobs_by_ids",
             {
+              p_organization_id: incomingOrgId,
               p_job_ids: [singleJobId],
               p_lease_seconds: clampedLeaseSeconds,
               p_max_jobs: 1,
@@ -4730,6 +4732,7 @@ const handlePrintRequest = async (
           client,
           "lease_and_compose_label_payloads_compact",
           {
+            p_organization_id: incomingOrgId,
             p_job_ids: batchIds,
             p_lease_seconds: clampedLeaseSeconds,
             p_max_jobs: batchIds.length,
@@ -4757,6 +4760,7 @@ const handlePrintRequest = async (
           client,
           "lease_label_jobs_by_ids_compact",
           {
+            p_organization_id: incomingOrgId,
             p_job_ids: batchIds,
             p_lease_seconds: clampedLeaseSeconds,
             p_max_jobs: batchIds.length,
@@ -4795,6 +4799,7 @@ const handlePrintRequest = async (
               client,
               "lease_label_jobs_by_ids",
               {
+                p_organization_id: incomingOrgId,
                 p_job_ids: initiallyMissing,
                 p_lease_seconds: clampedLeaseSeconds,
                 p_max_jobs: initiallyMissing.length,
@@ -4829,7 +4834,7 @@ const handlePrintRequest = async (
             const { data: statusRows, error: statusError } = await callRendererRpc<any[]>(
               client,
               "get_label_jobs_status",
-              { p_job_ids: missing },
+              { p_job_ids: missing, p_organization_id: incomingOrgId },
               edgeDbMode,
             );
             statusProbeMs += performance.now() - statusStart;
@@ -4876,6 +4881,7 @@ const handlePrintRequest = async (
               client,
               "lease_label_jobs_by_ids_compact",
               {
+                p_organization_id: incomingOrgId,
                 p_job_ids: missing,
                 p_lease_seconds: clampedLeaseSeconds,
                 p_max_jobs: missing.length,
@@ -5402,6 +5408,7 @@ const handlePrintRequest = async (
     const pendingIds = Array.from(pending);
     const leaseStart = performance.now();
     const { data: leasedJobs, error: leaseError } = await client.rpc("lease_label_jobs_by_ids", {
+      p_organization_id: incomingOrgId,
       p_job_ids: pendingIds,
       p_lease_seconds: clampedLeaseSeconds,
       p_max_jobs: Math.min(clampedRenderMaxJobs, pendingIds.length),
@@ -5427,7 +5434,10 @@ const handlePrintRequest = async (
 
     if (leased.length === 0) {
       const statusStart = performance.now();
-      const { data: statuses, error: statusError } = await client.rpc("get_label_jobs_status", { p_job_ids: pendingIds });
+      const { data: statuses, error: statusError } = await client.rpc("get_label_jobs_status", {
+        p_job_ids: pendingIds,
+        p_organization_id: incomingOrgId,
+      });
       const statusMs = performance.now() - statusStart;
       if (!statusError && Array.isArray(statuses)) {
         for (const row of statuses as any[]) {
@@ -6184,14 +6194,13 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       )
       : [];
     const targetedMode = targetedJobIds.length > 0;
-    const leaseParams: Record<string, unknown> = {
-      p_lease_seconds: (payload as LeaseRequest).lease_seconds ?? 120,
-    };
     const effectiveOrgId = payloadOrgId ?? null;
-    if (effectiveOrgId) {
-      leaseParams.p_organization_id = effectiveOrgId;
-    }
-    if ((payload as LeaseRequest).job_id) leaseParams.p_job_id = (payload as LeaseRequest).job_id;
+    const leaseParams = {
+      p_organization_id: effectiveOrgId,
+      p_lease_seconds: (payload as LeaseRequest).lease_seconds ?? 120,
+      p_job_id: (payload as LeaseRequest).job_id ?? null,
+      p_require_unique_id: true,
+    };
 
     const maxJobsRaw = Number((payload as LeaseRequest).max_jobs);
     const jobConcurrencyRaw = Number((payload as LeaseRequest).job_concurrency);
@@ -6214,6 +6223,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
 
     if (targetedMode) {
       const { data: targetedJobs, error: targetedError } = await client.rpc("lease_label_jobs_by_ids", {
+        p_organization_id: effectiveOrgId,
         p_job_ids: targetedJobIds,
         p_lease_seconds: leaseParams.p_lease_seconds,
         p_max_jobs: Math.min(maxJobs, targetedJobIds.length),
