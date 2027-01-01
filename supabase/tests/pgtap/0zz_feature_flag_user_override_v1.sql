@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(15);
+SELECT plan(16);
 
 SELECT has_table('public', 'feature_flag_overrides', 'durable feature-flag override rows exist');
 SELECT has_table('public', 'feature_flag_override_audit', 'override audit rows exist');
@@ -50,20 +50,28 @@ SELECT ok(NOT public.feature_flag_matches_v1(
   current_setting('test.sys04.sender')::uuid, current_setting('test.sys04.user')::uuid),
   'user deny remains authoritative');
 
-UPDATE public.feature_flag_overrides SET expires_at = now() - interval '1 minute'
+UPDATE public.feature_flag_overrides SET enabled = true, reason = 'user allow', expires_at = now() - interval '1 minute'
  WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND scope_type = 'user';
 SELECT ok(NOT public.feature_flag_matches_v1(
   (SELECT f FROM public.feature_flags f WHERE f.id = current_setting('test.sys04.flag')::uuid),
   current_setting('test.sys04.org')::uuid, current_setting('test.sys04.client')::uuid,
   current_setting('test.sys04.sender')::uuid, current_setting('test.sys04.user')::uuid),
-  'expired user row falls through to the active sender deny');
+  'expired user allow falls through to the active sender deny');
+
+UPDATE public.feature_flag_overrides SET expires_at = NULL
+ WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid AND scope_type = 'user';
+SELECT ok(public.feature_flag_matches_v1(
+  (SELECT f FROM public.feature_flags f WHERE f.id = current_setting('test.sys04.flag')::uuid),
+  current_setting('test.sys04.org')::uuid, current_setting('test.sys04.client')::uuid,
+  current_setting('test.sys04.sender')::uuid, current_setting('test.sys04.user')::uuid),
+  'active user allow matches before the flag is stopped');
 
 UPDATE public.feature_flags SET stopped_at = now() WHERE id = current_setting('test.sys04.flag')::uuid;
 SELECT ok(NOT public.feature_flag_matches_v1(
   (SELECT f FROM public.feature_flags f WHERE f.id = current_setting('test.sys04.flag')::uuid),
   current_setting('test.sys04.org')::uuid, current_setting('test.sys04.client')::uuid,
   current_setting('test.sys04.sender')::uuid, current_setting('test.sys04.user')::uuid),
-  'kill switch is fail-closed over every override');
+  'kill switch overrides the same active user allow');
 
 SELECT is((SELECT count(*)::int FROM public.feature_flag_overrides WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid), 5, 'all precedence rows remain auditable');
 SELECT is((SELECT count(*)::int FROM public.feature_flag_override_audit WHERE feature_flag_id = current_setting('test.sys04.flag')::uuid), 0, 'direct fixture writes do not fabricate RPC audit');
