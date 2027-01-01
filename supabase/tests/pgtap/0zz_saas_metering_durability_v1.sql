@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL TIME ZONE 'UTC';
-SELECT plan(39);
+SELECT plan(49);
 
 INSERT INTO public.organizations (id, name, slug)
 VALUES
@@ -48,6 +48,8 @@ SELECT ok(
 WITH internal_definers(signature) AS (
   SELECT unnest(ARRAY[
     'public.saas_entitlement_period_start_v1(timestamptz,text)',
+    'public.saas_entitlement_limits_v1(jsonb,text)',
+    'public.saas_entitlement_window_v1(uuid,text,jsonb,numeric,timestamptz)',
     'public.saas_entitlement_usage_v1(uuid,text,text,timestamptz)',
     'public.saas_entitlement_usage_v1(uuid,text)',
     'public.check_plan_entitlement_v1(uuid,text,numeric,timestamptz)',
@@ -67,6 +69,8 @@ SELECT is(
 WITH internal_definers(signature) AS (
   SELECT unnest(ARRAY[
     'public.saas_entitlement_period_start_v1(timestamptz,text)',
+    'public.saas_entitlement_limits_v1(jsonb,text)',
+    'public.saas_entitlement_window_v1(uuid,text,jsonb,numeric,timestamptz)',
     'public.saas_entitlement_usage_v1(uuid,text,text,timestamptz)',
     'public.saas_entitlement_usage_v1(uuid,text)',
     'public.check_plan_entitlement_v1(uuid,text,numeric,timestamptz)',
@@ -141,6 +145,37 @@ SELECT is(
   'counter reads remain tenant-scoped by organization key'
 );
 
+INSERT INTO public.saas_plans (id, plan_key, name_en, name_ar, status)
+VALUES ('00000000-0000-4000-8000-5aa500003011', 'metering_durability', 'Metering Durability', 'سلامة القياس', 'active');
+INSERT INTO public.saas_plan_versions (id, plan_id, version, entitlements, published_at)
+VALUES ('00000000-0000-4000-8000-5aa500003012', '00000000-0000-4000-8000-5aa500003011', 1,
+  '{"shipments.created":100}'::jsonb, now());
+INSERT INTO public.saas_subscriptions (
+  organization_id, plan_version_id, status, billing_interval, period_anchor,
+  current_period_start, current_period_end
+)
+VALUES (
+  '00000000-0000-4000-8000-5aa500003001', '00000000-0000-4000-8000-5aa500003012',
+  'active', 'month', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-04-01 00:00:00+00'
+), (
+  '00000000-0000-4000-8000-5aa500003003', '00000000-0000-4000-8000-5aa500003012',
+  'active', 'month', now(), now(), now() + interval '1 month'
+);
+SELECT ok(public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', 1, '2026-03-08 07:00:00+00') @>
+  '{"allowed":true,"period":"month","used":5,"limit":100,"agreed_limit":false,
+    "plan_version_id":"00000000-0000-4000-8000-5aa500003012"}',
+  'the subscribed plan version supplies the monthly cap when no agreement applies');
+SELECT * FROM public.upsert_settings_value_v1(
+  'saas_entitlements_policy', 'tenant', '00000000-0000-4000-8000-5aa500003003',
+  '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[
+    {"metric_key":"shipments.created","period":"day","max":5},
+    {"metric_key":"shipments.created","period":"month","max":8},
+    {"metric_key":"shipments.created","period":"month","max":4},
+    {"metric_key":"shipments.created","period":"year","max":8}]}',
+  'pgtap:saas-metering-durability', 1, 'multi-period shipment coverage'
+);
+
 -- Rows created before the durable trigger are already represented by the counter.
 -- A later statement-level insert must add only its own usage event once.
 INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
@@ -197,6 +232,32 @@ SELECT ok(
   'shipment metering serializes quota checks at the tenant and metric boundary'
 );
 
+SELECT is(
+  (SELECT jsonb_object_agg(period, quantity) FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003003' AND metric_key = 'shipments.created'),
+  '{"day":2,"month":4,"year":2}'::jsonb,
+  'one durable batch increments each distinct active period exactly once'
+);
+SELECT ok(public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-5aa500003003', 'shipments.created') @>
+  '{"period":"month","allowed":false,"used":4,"limit":4,"reason":"limit_reached"}',
+  'the short check signature reports the stricter monthly cap with daily capacity left');
+SELECT throws_like(
+  $$INSERT INTO public.shipments (organization_id, client_id, tracking_number, service_type, status)
+    VALUES ('00000000-0000-4000-8000-5aa500003003', '00000000-0000-4000-8000-5aa500003021',
+            'METER-OVER-MONTH', 'delivery', 'pending')$$,
+  'plan_limit:%', 'a longer-period violation rejects the shipment'
+);
+SELECT ok(
+  NOT EXISTS (SELECT FROM public.shipments WHERE tracking_number = 'METER-OVER-MONTH')
+  AND (SELECT count(*) = 1 AND sum(quantity) = 2 FROM public.usage_events
+       WHERE organization_id = '00000000-0000-4000-8000-5aa500003003' AND metric_key = 'shipments.created')
+  AND (SELECT count(*) = 3 AND jsonb_object_agg(period, quantity) = '{"day":2,"month":4,"year":2}'::jsonb
+       FROM public.saas_usage_counters
+       WHERE organization_id = '00000000-0000-4000-8000-5aa500003003' AND metric_key = 'shipments.created'),
+  'rejection rolls back the shipment, ledger event and all three counter changes'
+);
+
 SET LOCAL TIME ZONE 'America/New_York';
 SELECT is(public.saas_entitlement_period_start_v1('2026-03-08 00:00:00+00', 'day'), '2026-03-08'::date,
   'midnight UTC begins a new day even when the local date is still yesterday');
@@ -214,19 +275,6 @@ SELECT throws_ok(
 );
 
 SET LOCAL TIME ZONE 'UTC';
-INSERT INTO public.saas_plans (id, plan_key, name_en, name_ar, status)
-VALUES ('00000000-0000-4000-8000-5aa500003011', 'metering_durability', 'Metering Durability', 'سلامة القياس', 'active');
-INSERT INTO public.saas_plan_versions (id, plan_id, version, entitlements, published_at)
-VALUES ('00000000-0000-4000-8000-5aa500003012', '00000000-0000-4000-8000-5aa500003011', 1,
-  '{"shipments.created":100}'::jsonb, now());
-INSERT INTO public.saas_subscriptions (
-  organization_id, plan_version_id, status, billing_interval, period_anchor,
-  current_period_start, current_period_end
-)
-VALUES (
-  '00000000-0000-4000-8000-5aa500003001', '00000000-0000-4000-8000-5aa500003012',
-  'active', 'month', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-04-01 00:00:00+00'
-);
 INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
 VALUES
   ('00000000-0000-4000-8000-5aa500003001', 'shipments.created', 'day', '2026-03-08', 1),
@@ -294,6 +342,45 @@ SELECT is((public.check_plan_entitlement_v1(
   '00000000-0000-4000-8000-5aa500003001', 'shipments.created', 0,
   '2026-03-08 07:00:00+00')->>'used')::numeric, 9::numeric,
   'year entitlement usage is read from the year counter only');
+
+SELECT * FROM public.upsert_settings_value_v1(
+  'saas_entitlements_policy', 'tenant', '00000000-0000-4000-8000-5aa500003001',
+  '{"version":1,"enabled":true,"enforcement_mode":"hard_fail","limits":[
+    {"metric_key":"shipments.created","period":"year","max":10},
+    {"metric_key":"shipments.created","period":"day","max":0,"is_active":false},
+    {"metric_key":"shipments.created","period":"month","max":5},
+    {"metric_key":"shipments.created","period":"day","max":4},
+    {"metric_key":"shipments.created","period":"month","max":9}]}',
+  'pgtap:saas-metering-durability', 1, 'shared UTC boundaries'
+);
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT public.saas_count_usage_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', '2026-01-01 00:00:00+00', 1
+);
+SELECT is(
+  (SELECT jsonb_object_agg(period, quantity) FROM public.saas_usage_counters
+   WHERE organization_id = '00000000-0000-4000-8000-5aa500003001'
+     AND metric_key = 'shipments.created' AND period_start = '2026-01-01'),
+  '{"day":3,"month":5,"year":10}'::jsonb,
+  'a single increment reaches all three January 1 counters exactly once'
+);
+SELECT ok(public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', 0, '2026-01-01 00:00:00+00') @>
+  '{"allowed":true,"within_plan":true,"period":"day","used":3,"limit":4}',
+  'reaching caps exactly is allowed and inactive rows are ignored');
+SELECT ok(public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', 1, '2026-01-01 00:00:00+00') @>
+  '{"allowed":false,"within_plan":false,"period":"month","used":5,"limit":5}',
+  'monthly and annual violations with daily capacity report the month first regardless of row order');
+SELECT ok(public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', 1, '2026-02-01 00:00:00+00') @>
+  '{"allowed":false,"period":"year","used":10,"limit":10}',
+  'a full year still blocks when both day and month have reset');
+SELECT ok(public.check_plan_entitlement_v1(
+  '00000000-0000-4000-8000-5aa500003001', 'shipments.created', 1, '2027-01-01 00:00:00+00') @>
+  '{"allowed":true,"period":"day","used":0}',
+  'all caps reset at the next UTC year even when the local calendar is still in December');
+SET LOCAL TIME ZONE 'UTC';
 
 SELECT doesnt_match(
   pg_get_functiondef('public.saas_meter_shipments_v1()'::regprocedure),

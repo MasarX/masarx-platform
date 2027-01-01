@@ -93,6 +93,7 @@ AS $function$
 DECLARE
   v_kind TEXT;
   v_filter JSONB;
+  v_start DATE := public.saas_entitlement_period_start_v1(p_at, p_period);
 BEGIN
   SELECT kind, source_filter INTO v_kind, v_filter
   FROM public.saas_entitlements
@@ -105,7 +106,7 @@ BEGIN
       WHERE organization_id = p_organization_id
         AND metric_key = p_key
         AND period = p_period
-        AND period_start = public.saas_entitlement_period_start_v1(p_at, p_period)
+        AND period_start = v_start
     );
   END IF;
 
@@ -123,30 +124,47 @@ BEGIN
 END;
 $function$;
 
+-- Duplicate caps on one window are equivalent to the lowest cap. Only
+-- metrics without an active override use the original monthly plan window.
+CREATE FUNCTION public.saas_entitlement_limits_v1(p_policy JSONB, p_key TEXT)
+RETURNS TABLE(period TEXT, cap NUMERIC)
+LANGUAGE sql IMMUTABLE SET search_path TO public, pg_temp AS $function$
+  WITH limits AS (
+    SELECT item->>'period' AS period, min((item->>'max')::numeric) AS cap
+    FROM jsonb_array_elements(NULLIF(p_policy->'limits', 'null'::jsonb)) AS item
+    WHERE item->>'metric_key' = p_key AND COALESCE((item->>'is_active')::boolean, TRUE)
+    GROUP BY item->>'period'
+  )
+  SELECT * FROM limits
+  UNION ALL SELECT 'month', NULL::numeric WHERE NOT EXISTS (SELECT FROM limits);
+$function$;
+
+-- Evaluate every window. The scalar API reports the first violation in
+-- day/month/year order, or the first healthy period when they all fit.
+CREATE FUNCTION public.saas_entitlement_window_v1(
+  p_organization_id UUID, p_key TEXT, p_policy JSONB, p_quantity NUMERIC, p_at TIMESTAMPTZ
+)
+RETURNS TABLE(period TEXT, cap NUMERIC, used NUMERIC)
+LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $function$
+  WITH usage AS MATERIALIZED (
+    SELECT l.period, l.cap,
+      public.saas_entitlement_usage_v1(p_organization_id, p_key, l.period, p_at) AS used
+    FROM public.saas_entitlement_limits_v1(p_policy, p_key) l
+  )
+  SELECT u.* FROM usage u
+  ORDER BY (u.used + p_quantity > u.cap) DESC NULLS LAST, u.period COLLATE "C"
+  LIMIT 1;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.saas_entitlement_usage_v1(
   p_organization_id UUID,
   p_key TEXT
 )
 RETURNS NUMERIC
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path TO public, pg_temp
-AS $function$
-DECLARE
-  v_policy JSONB;
-  v_period TEXT;
-BEGIN
-  v_policy := COALESCE(public.resolve_settings('saas_entitlements_policy', 'tenant', p_organization_id), '{}'::jsonb);
-  SELECT item->>'period' INTO v_period
-  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v_policy->'limits') = 'array'
-    THEN v_policy->'limits' ELSE '[]'::jsonb END) AS item
-  WHERE item->>'metric_key' = p_key
-    AND COALESCE((item->>'is_active')::boolean, TRUE)
-  ORDER BY CASE item->>'period' WHEN 'day' THEN 1 WHEN 'month' THEN 2 WHEN 'year' THEN 3 ELSE 4 END
-  LIMIT 1;
-  RETURN public.saas_entitlement_usage_v1(p_organization_id, p_key, COALESCE(v_period, 'month'), now());
-END;
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  -- The billing overview pairs this value with the zero-quantity check.
+  SELECT w.used FROM public.saas_entitlement_window_v1(p_organization_id, p_key,
+    public.resolve_settings('saas_entitlements_policy', 'tenant', p_organization_id), 0, now()) w;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.check_plan_entitlement_v1(
@@ -165,7 +183,7 @@ DECLARE
   v_def public.saas_entitlements%ROWTYPE;
   v_sub RECORD;
   v_policy JSONB;
-  v_override JSONB;
+  v_override NUMERIC;
   v_limit NUMERIC;
   v_used NUMERIC;
   v_period TEXT := 'month';
@@ -173,6 +191,7 @@ DECLARE
   v_reason TEXT;
   v_enforced BOOLEAN;
   v_now TIMESTAMPTZ := COALESCE(p_at, now());
+  v_quantity NUMERIC := GREATEST(COALESCE(p_quantity, 1), 0);
 BEGIN
   SELECT * INTO v_def FROM public.saas_entitlements WHERE key = p_key AND is_active;
   IF NOT FOUND THEN
@@ -193,20 +212,6 @@ BEGIN
   v_enforced := COALESCE((v_policy->>'enabled')::boolean, TRUE)
     AND v_policy->>'enforcement_mode' = 'hard_fail';
 
-  -- An agreed limit wins over the plan. If a metric has multiple active rows,
-  -- the shortest period is the most restrictive and is evaluated first.
-  SELECT item INTO v_override
-  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v_policy->'limits') = 'array'
-    THEN v_policy->'limits' ELSE '[]'::jsonb END) AS item
-  WHERE item->>'metric_key' = p_key
-    AND COALESCE((item->>'is_active')::boolean, TRUE)
-  ORDER BY CASE item->>'period' WHEN 'day' THEN 1 WHEN 'month' THEN 2 WHEN 'year' THEN 3 ELSE 4 END
-  LIMIT 1;
-  v_period := COALESCE(v_override->>'period', 'month');
-  IF v_period NOT IN ('day', 'month', 'year') THEN
-    RAISE EXCEPTION 'Invalid entitlement period for %: %', p_key, v_period USING ERRCODE = '22023';
-  END IF;
-
   IF v_sub.status IN ('suspended', 'canceled') THEN
     v_within := FALSE;
     v_reason := 'subscription_' || v_sub.status;
@@ -215,16 +220,14 @@ BEGIN
       (v_sub.entitlements->>p_key)::boolean, FALSE);
     v_reason := CASE WHEN v_within THEN 'included' ELSE 'not_in_plan' END;
   ELSE
-    v_limit := CASE WHEN v_override IS NOT NULL THEN (v_override->>'max')::numeric
-      ELSE (v_sub.entitlements->>p_key)::numeric END;
-    IF v_limit IS NOT NULL THEN
-      -- Serialize the read/check with the meter write so concurrent creates
-      -- cannot all observe the same remaining quota.
-      PERFORM pg_advisory_xact_lock(hashtextextended(
-        'saas_limit:' || p_organization_id || ':' || p_key, 0));
-      v_used := public.saas_entitlement_usage_v1(p_organization_id, p_key, v_period, v_now);
-    END IF;
-    v_within := v_limit IS NULL OR v_used + GREATEST(COALESCE(p_quantity, 1), 0) <= v_limit;
+    -- One lock covers all periods, including overlapping UTC boundaries.
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+      'saas_limit:' || p_organization_id || ':' || p_key, 0));
+    SELECT w.period, w.cap, w.used INTO STRICT v_period, v_override, v_used
+    FROM public.saas_entitlement_window_v1(p_organization_id, p_key, v_policy, v_quantity, v_now) w;
+    v_limit := COALESCE(v_override, (v_sub.entitlements->>p_key)::numeric);
+    IF v_limit IS NULL THEN v_used := NULL; END IF;
+    v_within := v_limit IS NULL OR v_used + v_quantity <= v_limit;
     v_reason := CASE WHEN v_limit IS NULL THEN 'unlimited'
       WHEN v_within THEN 'within_limit' ELSE 'limit_reached' END;
   END IF;
@@ -290,21 +293,16 @@ SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_policy JSONB;
-  v_period TEXT;
 BEGIN
-  v_policy := COALESCE(public.resolve_settings('saas_entitlements_policy', 'tenant', p_organization_id), '{}'::jsonb);
-  SELECT item->>'period' INTO v_period
-  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v_policy->'limits') = 'array'
-    THEN v_policy->'limits' ELSE '[]'::jsonb END) AS item
-  WHERE item->>'metric_key' = p_metric
-    AND COALESCE((item->>'is_active')::boolean, TRUE)
-  ORDER BY CASE item->>'period' WHEN 'day' THEN 1 WHEN 'month' THEN 2 WHEN 'year' THEN 3 ELSE 4 END
-  LIMIT 1;
-
-  v_period := COALESCE(v_period, 'month');
+  -- Direct ledger writes must serialize with a concurrent quota check too.
+  PERFORM pg_advisory_xact_lock(hashtextextended(
+    'saas_limit:' || p_organization_id || ':' || p_metric, 0));
+  v_policy := public.resolve_settings('saas_entitlements_policy', 'tenant', p_organization_id);
   INSERT INTO public.saas_usage_counters (organization_id, metric_key, period, period_start, quantity)
-  VALUES (p_organization_id, p_metric, v_period,
-    public.saas_entitlement_period_start_v1(p_at, v_period), p_quantity)
+  SELECT p_organization_id, p_metric, l.period,
+    public.saas_entitlement_period_start_v1(p_at, l.period), p_quantity
+  FROM public.saas_entitlement_limits_v1(v_policy, p_metric) l
+  ORDER BY l.period COLLATE "C"
   ON CONFLICT (organization_id, metric_key, period, period_start)
   DO UPDATE SET quantity = public.saas_usage_counters.quantity + EXCLUDED.quantity;
 END;
@@ -346,6 +344,10 @@ BEGIN
 END;
 $function$;
 
+REVOKE ALL ON FUNCTION public.saas_entitlement_limits_v1(JSONB, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.saas_entitlement_window_v1(UUID, TEXT, JSONB, NUMERIC, TIMESTAMPTZ)
+  FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_entitlement_period_start_v1(TIMESTAMPTZ, TEXT)
   FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.saas_entitlement_usage_v1(UUID, TEXT, TEXT, TIMESTAMPTZ)
