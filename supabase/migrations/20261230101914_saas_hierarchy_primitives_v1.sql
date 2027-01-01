@@ -50,6 +50,8 @@ CREATE TABLE public.hierarchy_nodes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
   node_type TEXT NOT NULL,
+  -- A nullable organization in a composite FK would exempt the platform root.
+  edge_scope TEXT GENERATED ALWAYS AS (node_type || ':' || COALESCE(organization_id::text, '')) STORED NOT NULL,
   node_key TEXT NOT NULL,
   label_en TEXT NOT NULL,
   label_ar TEXT NOT NULL,
@@ -61,6 +63,7 @@ CREATE TABLE public.hierarchy_nodes (
   updated_by_user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT hierarchy_nodes_edge_scope_key UNIQUE (id, edge_scope),
   CONSTRAINT hierarchy_nodes_type_ck CHECK (node_type IN ('platform','org','region','hub','branch','site','warehouse','client','team','user')),
   CONSTRAINT hierarchy_nodes_key_ck CHECK (btrim(node_key) <> ''),
   CONSTRAINT hierarchy_nodes_label_en_ck CHECK (btrim(label_en) <> ''),
@@ -85,20 +88,26 @@ CREATE INDEX hierarchy_nodes_updater_idx ON public.hierarchy_nodes (updated_by_u
 
 CREATE TABLE public.hierarchy_edges (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  parent_node_id UUID NOT NULL REFERENCES public.hierarchy_nodes(id) ON DELETE CASCADE,
-  child_node_id UUID NOT NULL REFERENCES public.hierarchy_nodes(id) ON DELETE CASCADE,
+  parent_node_id UUID NOT NULL,
+  child_node_id UUID NOT NULL,
+  parent_scope TEXT NOT NULL,
+  child_scope TEXT NOT NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_by_user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
   updated_by_user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT hierarchy_edges_parent_fk FOREIGN KEY (parent_node_id, parent_scope)
+    REFERENCES public.hierarchy_nodes(id, edge_scope) ON DELETE CASCADE,
+  CONSTRAINT hierarchy_edges_child_fk FOREIGN KEY (child_node_id, child_scope)
+    REFERENCES public.hierarchy_nodes(id, edge_scope) ON DELETE CASCADE,
   CONSTRAINT hierarchy_edges_distinct_nodes_ck CHECK (parent_node_id <> child_node_id),
   CONSTRAINT hierarchy_edges_metadata_object_ck CHECK (jsonb_typeof(metadata) = 'object'),
   CONSTRAINT hierarchy_edges_unique_pair UNIQUE (parent_node_id, child_node_id)
 );
-CREATE INDEX hierarchy_edges_parent_idx ON public.hierarchy_edges (parent_node_id, is_active);
-CREATE INDEX hierarchy_edges_child_idx ON public.hierarchy_edges (child_node_id, is_active);
+CREATE INDEX hierarchy_edges_parent_idx ON public.hierarchy_edges (parent_node_id, parent_scope, is_active);
+CREATE INDEX hierarchy_edges_child_idx ON public.hierarchy_edges (child_node_id, child_scope, is_active);
 CREATE INDEX hierarchy_edges_creator_idx ON public.hierarchy_edges (created_by_user_id);
 CREATE INDEX hierarchy_edges_updater_idx ON public.hierarchy_edges (updated_by_user_id);
 
@@ -141,7 +150,8 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, ext
 AS $function$
 DECLARE v_source_org UUID;
 BEGIN
-  -- Existing edges were validated against these values when they were created.
+  -- Give a useful error for visible edges. The scope FKs also cover edges
+  -- committed after a repeatable-read transaction took its snapshot.
   IF TG_OP = 'UPDATE' AND (NEW.organization_id IS DISTINCT FROM OLD.organization_id OR NEW.node_type <> OLD.node_type)
      AND EXISTS (SELECT 1 FROM public.hierarchy_edges WHERE parent_node_id = OLD.id OR child_node_id = OLD.id) THEN
     RAISE EXCEPTION 'detach hierarchy node before changing organization or type' USING ERRCODE = '23514';
@@ -213,10 +223,21 @@ $function$;
 CREATE OR REPLACE FUNCTION public.hierarchy_edge_validate_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
-DECLARE v_parent public.hierarchy_nodes; v_child public.hierarchy_nodes;
+DECLARE v_parent public.hierarchy_nodes; v_child public.hierarchy_nodes; v_node public.hierarchy_nodes;
 BEGIN
-  SELECT * INTO STRICT v_parent FROM public.hierarchy_nodes WHERE id = NEW.parent_node_id;
-  SELECT * INTO STRICT v_child FROM public.hierarchy_nodes WHERE id = NEW.child_node_id;
+  -- Lock both endpoints in UUID order, regardless of edge direction.
+  FOR v_node IN
+    SELECT * FROM public.hierarchy_nodes WHERE id IN (NEW.parent_node_id, NEW.child_node_id)
+    ORDER BY id FOR KEY SHARE
+  LOOP
+    IF v_node.id = NEW.parent_node_id THEN v_parent := v_node; END IF;
+    IF v_node.id = NEW.child_node_id THEN v_child := v_node; END IF;
+  END LOOP;
+  IF v_parent.id IS NULL OR v_child.id IS NULL THEN
+    RAISE EXCEPTION 'missing hierarchy edge endpoint' USING ERRCODE = '23503';
+  END IF;
+  NEW.parent_scope := v_parent.edge_scope;
+  NEW.child_scope := v_child.edge_scope;
   IF v_parent.organization_id IS DISTINCT FROM v_child.organization_id
      AND v_parent.node_type <> 'platform' THEN
     RAISE EXCEPTION 'hierarchy edge crosses organizations' USING ERRCODE = '42501';
