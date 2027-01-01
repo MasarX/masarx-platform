@@ -752,6 +752,24 @@ test('Edge authenticates the release and JWT routes and scopes worker environmen
   expect((await guarded(request('/release-info', token(key, claims)))).status).toBe(503);
 });
 
+test('DEV telemetry uses registry names and existing writer privileges only', async () => {
+  const settings = {
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test',
+    OTEL_SDK_DISABLED: 'false', OTEL_TRACES_SAMPLER_ARG: '0.25', OTEL_EXPORTER_OTLP_TIMEOUT: '900',
+  };
+  const workers = await captureWorkerEnvironments({
+    ...settings, OTEL_EXPORTER_OTLP_HEADERS: 'private=value', EDGE_INVOCATION_METRICS_ENABLED: '1',
+    SUPABASE_SERVICE_ROLE_KEY: 'sample-writer', EDGE_SERVICE_NAME: 'untrusted',
+  });
+  for (const [name, worker] of Object.entries(workers)) {
+    expect(worker).toMatchObject({ ...settings, EDGE_SERVICE_NAME: name });
+    expect(worker).not.toHaveProperty('OTEL_EXPORTER_OTLP_HEADERS');
+    expect(worker.EDGE_INVOCATION_METRICS_ENABLED).toBe(worker.SUPABASE_SERVICE_ROLE_KEY ? '1' : undefined);
+  }
+  expect(workers['organization-profile'].EDGE_INVOCATION_METRICS_ENABLED).toBe('1');
+  expect(workers['api-gateway']).not.toHaveProperty('EDGE_INVOCATION_METRICS_ENABLED');
+});
+
 async function captureWorkerEnvironments(settings) {
   const { createDispatcher } = await import('../../../config/ops/images/dev-runtime/edge-dispatcher.mjs');
   global.crypto ??= webcrypto;

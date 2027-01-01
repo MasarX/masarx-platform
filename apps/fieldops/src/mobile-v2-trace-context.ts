@@ -138,7 +138,6 @@ export function emitMobileV2TraceEvent(
         failed: step === "rpc.error", durationMs: fields.durationMs, correlationId,
       });
     }
-    // eslint-disable-next-line no-console
     console.debug(
       "MV2-RPC",
       JSON.stringify({ step, ...safeFields, ts: new Date().toISOString() }),

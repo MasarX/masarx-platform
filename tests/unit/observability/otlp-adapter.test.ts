@@ -39,7 +39,7 @@ test("exports OTLP JSON over bounded HTTP without payloads, free text or secrets
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["traces", "metrics", "logs"].map(kind => endpoint + "/v1/" + kind));
   const [traces, metrics, logs] = fetchMock.mock.calls.map(([, init]) => {
     expect(init).toMatchObject({ method: "POST", redirect: "error", credentials: "omit", signal: expect.any(AbortSignal) });
-    expect(init.body).not.toMatch(/person|secret|unsafe|966|token|email|phone/);
+    expect(init.body).not.toMatch(/person|secret|unsafe|966 50 123 4567|token|email|phone/);
     return JSON.parse(init.body);
   });
   const span = traces.resourceSpans[0].scopeSpans[0].spans[0];

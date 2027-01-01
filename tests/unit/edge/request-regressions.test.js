@@ -94,6 +94,18 @@ describe('organization profile branding authority and compensation', () => {
     } });
     return { handler, upload, remove, from, createSignedUrl, userRpc, serviceRpc, createClient };
   }
+  test('nil caller IDs cannot suppress telemetry and a collector failure preserves the response', async () => {
+    const fetch = jest.fn(async () => { throw new Error('collector unavailable'); });
+    const handler = loadHandler('metrics-echo-test', { fetch, env: {
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test', EDGE_INVOCATION_METRICS_ENABLED: '1',
+      EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon',
+    } });
+    const response = await handler(request({}, { 'x-correlation-id': '0'.repeat(32) }));
+    expect(response.status).toBe(404);
+    expect(response.headers.get('traceparent')).toMatch(/^00-(?!0{32})[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['traces','metrics','logs'].map(signal =>
+      'https://collector.example.test/v1/' + signal));
+  });
   test.each([true, false])('telemetry records the real handler result with verified tenant only (denied=%s)', async denied => {
     const fetch = jest.fn(async () => Response.json({ ok: true }));
     const createClient = () => ({ rpc: async () => denied
@@ -101,7 +113,8 @@ describe('organization profile branding authority and compensation', () => {
       : { data: { organization_id: org, actor_user_id: actor, profile: old } } });
     const handler = loadHandler('organization-profile', { fetch, createClient, env: {
       EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon',
-      EDGE_SUPABASE_SECRET_KEY: 'fixture-writer', EDGE_INVOCATION_METRICS_ENABLED: '1',
+      [denied ? 'EDGE_SUPABASE_SECRET_KEY' : 'SUPABASE_SERVICE_ROLE_KEY']: 'fixture-writer',
+      EDGE_INVOCATION_METRICS_ENABLED: '1',
       API_GATEWAY_CORS_ALLOW_ORIGINS: 'https://console.example.test',
       OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.example.test',
     } });
@@ -114,7 +127,15 @@ describe('organization profile branding authority and compensation', () => {
     expect(response.status).toBe(status);
     expect(fetch).toHaveBeenCalledTimes(4);
     const sent = Object.fromEntries(fetch.mock.calls.map(([url, init]) => {
-      expect(init.body).not.toMatch(/Synthetic tenant|verified-user|fixture-writer|22222222/);
+      expect(init.body).not.toMatch(/Synthetic tenant|verified-user|fixture-writer/);
+      expect(init.body).not.toContain(actor);
+      if (url.startsWith('https://api.example.test/')) {
+        expect(init.headers.get('apikey')).toBe('fixture-writer');
+        expect(init.headers.get('content-profile')).toBe('api');
+        expect(init.redirect).toBe('error');
+      } else {
+        expect(JSON.stringify(init.headers)).not.toMatch(/fixture-writer|verified-user/);
+      }
       return [url, JSON.parse(init.body)];
     }));
     const span = sent['https://collector.example.test/v1/traces'].resourceSpans[0].scopeSpans[0].spans[0];

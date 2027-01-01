@@ -256,7 +256,8 @@ export const normalizeUuid = (value) => {
 
 const uuidToTraceId = (uuid) => {
   const normalized = normalizeUuid(uuid);
-  return normalized ? normalized.replace(/-/g, "") : null;
+  const traceId = normalized?.replace(/-/g, "");
+  return traceId && !/^0{32}$/.test(traceId) ? traceId : null;
 };
 
 const traceIdToUuid = (traceId) => {
@@ -673,7 +674,9 @@ async function observeInvocation(req, edge, response, durationMs, tenantId, serv
   }, { durationMs, failed: statusCode >= 400, statusCode, tenantId, correlationId })];
   if (readEnv("EDGE_INVOCATION_METRICS_ENABLED") === "1") {
     const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
-    const authAttempts = buildRpcAuthAttempts({ secretKey: readEnv("EDGE_SUPABASE_SECRET_KEY") });
+    const authAttempts = buildRpcAuthAttempts({
+      secretKey: readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SERVICE_ROLE_KEY"]),
+    });
     if (!url || !authAttempts.length) throw new Error("missing_metric_writer");
     deliveries.push(invokeSupabaseRpcWithAuthFallback({
       url: resolveSupabaseUrl(url) + "/rest/v1/rpc/record_edge_invocation_metric_v1",

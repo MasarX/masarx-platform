@@ -24,12 +24,15 @@ CREATE INDEX edge_invocation_metrics_trace_idx ON public.edge_invocation_metrics
 ALTER TABLE public.edge_invocation_metrics ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.edge_invocation_metrics FROM PUBLIC, anon, authenticated, ui_rpc_executor, service_role;
 GRANT SELECT, INSERT ON TABLE public.edge_invocation_metrics TO service_role;
-GRANT SELECT ON TABLE public.edge_invocation_metrics TO authenticated, ui_rpc_executor;
+-- Policy applicability follows authenticated. The executor's exact grants
+-- remain registry-driven, and this table is not a UI registry resource.
+GRANT SELECT ON TABLE public.edge_invocation_metrics TO authenticated;
 CREATE POLICY edge_invocation_metrics_service ON public.edge_invocation_metrics
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 CREATE POLICY edge_invocation_metrics_tenant_read ON public.edge_invocation_metrics
   FOR SELECT TO authenticated, ui_rpc_executor USING (
     (SELECT auth.uid()) IS NOT NULL
+    AND (SELECT public.current_user_scope_type()) IN ('tenant', 'platform')
     AND organization_id = (SELECT public.current_user_org_id())
     AND (SELECT public.user_has_capability_v1('observability.read'))
   );

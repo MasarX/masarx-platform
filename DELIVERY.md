@@ -139,7 +139,7 @@ Edge and the web server export OTLP/HTTP JSON when `OTEL_EXPORTER_OTLP_ENDPOINT`
 
 For browser and FieldOps builds, prefix the endpoint, service name, sample rate and disable flag with `NEXT_PUBLIC_` or `EXPO_PUBLIC_` respectively. Use a public, rate-limited ingestion URL with no credentials and allow the application origin. Client events never supply tenant identity.
 
-To persist Edge durations, enable `EDGE_INVOCATION_METRICS_ENABLED=1` only after the migration and with `EDGE_SUPABASE_URL` and `EDGE_SUPABASE_SECRET_KEY` available. The SDK disable flag suppresses persistence too. Only handlers that verify an organization may associate it with a request. Other rows stay service-only. Join alerts and spans on `trace_id` or `correlation_id`.
+To persist Edge durations, enable `EDGE_INVOCATION_METRICS_ENABLED=1` only after the migration and with `EDGE_SUPABASE_URL` and `EDGE_SUPABASE_SECRET_KEY` available. The SDK disable flag suppresses persistence too. The DEV dispatcher forwards only non-secret collector settings and enables persistence only on workers already assigned `SUPABASE_SERVICE_ROLE_KEY`. Only handlers that verify an organization may associate it with a request. Other rows stay service-only. Join alerts and spans on `trace_id` or `correlation_id`.
 
 ## Gaps
 
