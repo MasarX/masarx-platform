@@ -168,14 +168,16 @@ BEGIN
          OR EXISTS (
            SELECT FROM public.hierarchy_nodes n
            LEFT JOIN public.rbac_roles r ON r.organization_id = n.organization_id
-             AND r.key = dl.decision_inputs->>'role_key' AND r.id::text = dl.decision_inputs->>'role_id'
+             AND r.key = dl.decision_inputs->>'role_key'
            WHERE n.organization_id = v_target_org
              AND n.id = CASE WHEN pg_input_is_valid(dl.decision_inputs->>'scope_node_id', 'uuid')
                              THEN (dl.decision_inputs->>'scope_node_id')::uuid END
              AND (public.is_platform_user() OR public.rbac_assignment_visible_v1(v_target_org, n.id))
-             AND role_directory_private.target_eligible_v1(v_target_org, p_target_user_id, n.id, true)
+             AND role_directory_private.target_eligible_v1(v_target_org, p_target_user_id, n.id,
+                   dl.resource_type = 'rbac_user_role_assignment')
              AND (
-               (dl.resource_type = 'rbac_user_role_assignment' AND EXISTS (
+               (dl.resource_type = 'rbac_user_role_assignment'
+                AND r.id::text = dl.decision_inputs->>'role_id' AND EXISTS (
                  SELECT FROM public.rbac_user_role_assignments a
                   WHERE a.id = dl.resource_id AND a.organization_id = v_target_org
                     AND a.user_id = p_target_user_id AND a.role_id = r.id AND a.scope_node_id = n.id
@@ -184,9 +186,16 @@ BEGIN
                -- an assignment ID. It still belongs to the requested node.
                OR (dl.resource_type = 'user' AND dl.resource_id = p_target_user_id
                  AND dl.decision_point = 'revoke_user_role_v1' AND dl.decision_outcome = 'noop'
+                 AND dl.decision_category = 'users.revoke_role' AND dl.performed_by_system = dl.decision_point
+                 AND dl.correlation_id IS NOT NULL
                  AND dl.decision_inputs @> jsonb_build_object('target_user_id', p_target_user_id, 'idempotent_no_op', true)
-                 AND (r.id IS NOT NULL OR (NOT dl.decision_inputs ? 'role_id'
-                   AND dl.decision_inputs->>'noop_reason' = 'role_key_not_found')))
+                 AND jsonb_typeof(dl.decision_inputs->'role_key') = 'string'
+                 AND btrim(dl.decision_inputs->>'role_key') <> ''
+                 AND dl.decision_inputs - ARRAY['target_user_id','scope_node_id','idempotent_no_op',
+                   'role_key','role_id','reason','noop_reason'] = '{}'::jsonb
+                 AND ((r.id::text = dl.decision_inputs->>'role_id' AND NOT dl.decision_inputs ? 'noop_reason')
+                   OR (r.id IS NULL AND NOT dl.decision_inputs ? 'role_id'
+                     AND dl.decision_inputs->>'noop_reason' = 'role_key_not_found')))
              )
          )
        )
