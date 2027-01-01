@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(27);
+SELECT plan(33);
 
 CREATE FUNCTION pg_temp.exercise_label_leases()
 RETURNS SETOF text LANGUAGE plpgsql AS $test$
@@ -15,6 +15,8 @@ DECLARE
   full_job uuid := gen_random_uuid();
   compact_job uuid := gen_random_uuid();
   worker_job uuid := gen_random_uuid();
+  legacy_job uuid := gen_random_uuid();
+  shared_leased uuid := gen_random_uuid();
   explicit_job uuid := gen_random_uuid();
   compose_job uuid := gen_random_uuid();
   scoped_job uuid := gen_random_uuid();
@@ -25,6 +27,7 @@ DECLARE
   terminal uuid := gen_random_uuid();
   invalid_client uuid := gen_random_uuid();
   row_before jsonb;
+  collisions_before jsonb;
   leased public.label_jobs%ROWTYPE;
   ids uuid[];
   payload jsonb;
@@ -55,11 +58,14 @@ BEGIN
   FROM (VALUES
     (shared_pending,  org_a, 'pending',   interval '-2 hours', 0),
     (shared_pending,  org_b, 'pending',   interval '-2 hours', 1),
-    (shared_terminal, org_a, 'pending',   interval '-1 hour',  0),
+    (shared_terminal, org_a, 'pending',   interval '-90 minutes', 0),
     (shared_terminal, org_b, 'succeeded', interval '-1 hour',  1),
     (full_job,        org_a, 'pending',   interval '0',        0),
     (compact_job,     org_a, 'pending',   interval '0',        0),
-    (worker_job,      org_a, 'pending',   interval '0',        0),
+    (shared_leased,   org_a, 'pending',     interval '-1 hour', 0),
+    (shared_leased,   org_b, 'in_progress', interval '-1 hour', 1),
+    (legacy_job,      org_a, 'pending',   interval '0',        0),
+    (worker_job,      org_a, 'pending',   interval '-1 minute', 0),
     (explicit_job,    org_a, 'pending',   interval '0',        0),
     (compose_job,     org_a, 'pending',   interval '0',        0),
     (scoped_job,      org_a, 'pending',   interval '0',        0),
@@ -71,6 +77,11 @@ BEGIN
     (invalid_client,  org_a, 'pending',   interval '-4 hours', 0)
   ) AS fixtures(job, org, state, delay, tries);
 
+  UPDATE public.label_jobs SET last_attempt_at = now(), lease_expires_at = now() + interval '5 minutes'
+  WHERE id = shared_leased AND organization_id = org_b;
+
+  SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id, j.organization_id) INTO collisions_before
+  FROM public.label_jobs j WHERE j.id IN (shared_pending, shared_terminal, shared_leased);
   SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id, j.organization_id) INTO row_before
   FROM public.label_jobs j WHERE j.organization_id = org_b OR j.id IN (exhausted, future_job, terminal, invalid_client);
 
@@ -144,21 +155,37 @@ BEGIN
     'Renderer requiring ID-only composition cannot claim a scoped collision');
   RETURN NEXT is((api.lease_label_job(org_a, 120, NULL, true)).id, worker_job,
     'Renderer fallback skips earlier collisions to lease the next healthy job');
+  SET LOCAL ROLE edge_label_renderer_role;
+  SELECT * INTO STRICT leased FROM api.lease_label_job(org_a, 120, shared_pending);
+  RESET ROLE;
+  RETURN NEXT is(leased.id, NULL::uuid, 'Legacy scoped API refuses an ID shared by two pending jobs');
+  RETURN NEXT is((public.lease_label_job(org_a, 120, shared_terminal)).id, NULL::uuid,
+    'Legacy scoped lease rejects a collision with a terminal sibling');
+  RETURN NEXT is((api.lease_label_job(org_a, 120, shared_leased)).id, NULL::uuid,
+    'Legacy scoped API rejects a collision with an actively leased sibling');
+  RETURN NEXT is((api.lease_label_job(org_a, 120, NULL)).id, legacy_job,
+    'Legacy fallback skips every collision to reach a healthy route job');
+  RETURN NEXT is((public.lease_label_job(org_a, 120, NULL)).id, NULL::uuid,
+    'Legacy fallback returns nothing when only collisions and ineligible jobs remain');
   RETURN NEXT is((public.lease_label_job(org_a, 120, NULL, true)).id, NULL::uuid,
     'Renderer fallback skips colliding jobs even when only one sibling is eligible');
   RETURN NEXT is((public.lease_label_job(NULL, 120, shared_pending, false)).id, NULL::uuid,
     'Unscoped calls cannot disable ambiguity rejection');
 
+  RETURN NEXT is((SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id, j.organization_id)
+    FROM public.label_jobs j WHERE j.id IN (shared_pending, shared_terminal, shared_leased)),
+    collisions_before, 'All legacy calls leave both sides of every collision unchanged');
+
   SET LOCAL ROLE edge_label_renderer_role;
-  SELECT * INTO STRICT leased FROM api.lease_label_job(org_a, 120, shared_pending);
+  SELECT * INTO STRICT leased FROM api.lease_label_job(org_a, 120, shared_pending, false);
   RESET ROLE;
   RETURN NEXT ok(leased.organization_id = org_a AND leased.id = shared_pending
     AND leased.status = 'in_progress' AND leased.attempts = 1 AND leased.client_id IS NULL,
-    'An explicit composite key leases only its own pending route job');
-  SELECT * INTO STRICT leased FROM public.lease_label_job(org_a, 120, NULL);
+    'Explicit four-argument opt-in leases only its own pending route job');
+  SELECT * INTO STRICT leased FROM public.lease_label_job(org_a, 120, NULL, false);
   RETURN NEXT ok(leased.organization_id = org_a AND leased.id = shared_terminal
     AND leased.status = 'in_progress' AND leased.attempts = 1 AND leased.client_id IS NULL,
-    'Queue fallback retains eligibility and changes only the chosen tenant’s target-neutral job');
+    'Four-argument fallback opt-in updates only the chosen tenant’s next eligible target-neutral job');
   RETURN NEXT is((SELECT jsonb_agg(to_jsonb(j) ORDER BY j.id, j.organization_id)
     FROM public.label_jobs j WHERE j.organization_id = org_b OR j.id IN (exhausted, future_job, terminal, invalid_client)),
     row_before, 'Foreign, terminal, invalid-client, exhausted and future rows are unchanged');

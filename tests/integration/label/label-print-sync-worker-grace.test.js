@@ -180,6 +180,59 @@ if (!DATABASE_URL) {
       );
     };
 
+    // Reuse the committed print job as the sibling visible to both sessions.
+    // The second tenant and every change in this probe roll back.
+    const checkLockedSibling = async (locker, orgId, idempotencyKey) => {
+      const worker = await pool.connect();
+      const otherOrg = randomUUID();
+      try {
+        await locker.query('BEGIN');
+        const { rows: [sibling] } = await locker.query(
+          `SELECT id, to_jsonb(j) AS snapshot FROM public.label_jobs j
+           WHERE organization_id = $1 AND idempotency_key = $2 FOR UPDATE`,
+          [orgId, idempotencyKey],
+        );
+        await worker.query('BEGIN');
+        await worker.query("SET LOCAL lock_timeout = '500ms'");
+        await worker.query(
+          "INSERT INTO public.organizations (id, name, slug) VALUES ($1, 'Lease contender', $2)",
+          [otherOrg, `contender-${otherOrg}`],
+        );
+        await worker.query(
+          `INSERT INTO public.label_template_specs (
+             id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+           ) VALUES ($1, $1, 'lease_contender', 1, 'tenant', $1, '{}', '[]')`,
+          [otherOrg],
+        );
+        await worker.query(
+          `INSERT INTO public.label_jobs (
+             id, organization_id, template_id, template_version, template_snapshot,
+             label_type, target_type, target_id, idempotency_key
+           ) VALUES ($1, $2, $2, 1, '{}', public.default_label_type_for_target_type('route_run'),
+                     'route_run', $3, $4)`,
+          [sibling.id, otherOrg, randomUUID(), randomUUID()],
+        );
+        const readBoth = async () => (await worker.query(
+          'SELECT to_jsonb(j) AS snapshot FROM public.label_jobs j WHERE id = $1 ORDER BY organization_id',
+          [sibling.id],
+        )).rows;
+        const before = await readBoth();
+        expect(before).toHaveLength(2);
+        expect(before).toContainEqual({ snapshot: sibling.snapshot });
+        const explicit = await worker.query('SELECT (api.lease_label_job($1, 120, $2)).id', [otherOrg, sibling.id]);
+        const fallback = await worker.query('SELECT (public.lease_label_job($1, 120, NULL)).id', [otherOrg]);
+        expect(explicit.rows).toEqual([{ id: null }]);
+        expect(fallback.rows).toEqual([{ id: null }]);
+        expect(await readBoth()).toEqual(before);
+      } finally {
+        try {
+          await Promise.all([worker.query('ROLLBACK'), locker.query('ROLLBACK')]);
+        } finally {
+          worker.release();
+        }
+      }
+    };
+
     test('worker leasing skips recent print_sync jobs within grace', async () => {
       const orgId = randomUUID();
       const clientId = randomUUID();
@@ -231,6 +284,7 @@ if (!DATABASE_URL) {
 
       const leaseClient = await pool.connect();
       try {
+        await checkLockedSibling(leaseClient, orgId, idempotencyKey);
         const leaseAttempt = await leaseClient.query(
           `SELECT id FROM lease_label_jobs($1::uuid, 120, 1)`,
           [orgId],

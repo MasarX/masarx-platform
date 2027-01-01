@@ -288,7 +288,8 @@ RETURNS public.label_jobs
 LANGUAGE sql SECURITY DEFINER
 SET search_path TO pg_catalog, public, pg_temp
 AS $function$
-  SELECT public.lease_label_job($1, $2, $3, false);
+  -- Legacy workers pass a tenant here but still compose and complete by ID.
+  SELECT public.lease_label_job($1, $2, $3, true);
 $function$;
 
 CREATE OR REPLACE FUNCTION api.lease_label_job(
