@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(42);
+SELECT plan(52);
 
 CREATE TEMP TABLE ids (key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO ids(key) SELECT unnest(ARRAY['a','b','ac','bc','log','demo','unowned','other','template','rule','held']);
@@ -19,9 +19,19 @@ SELECT pg_temp.i(key || 'c'), id, 'Synthetic', 'client-' || id, 'active' FROM id
 CREATE TEMP TABLE intake AS SELECT k, (marketing_lead_request_create_v1(k || '@example.test',
   'Company ' || k, p_notes => k, p_turnstile_verified => true)->>'id')::uuid AS id
 FROM unnest(ARRAY['linked-proof','pending-proof']) k;
+DELETE FROM tasks USING intake WHERE tasks.resource_id = intake.id AND k = 'linked-proof';
+SELECT is((marketing_lead_request_create_v1(k || '@example.test', 'Company ' || k, p_notes => k,
+  p_turnstile_verified => true)->>'id')::uuid, id, 'repair dispatch reuses the lead') FROM intake WHERE k = 'linked-proof';
 UPDATE marketing_demo_requests SET organization_id = pg_temp.i('a') WHERE id = (SELECT id FROM intake WHERE k = 'linked-proof');
 SELECT is((SELECT count(*)::int FROM tasks JOIN intake ON resource_id = intake.id
   WHERE metadata->>'notes' = k AND organization_id <> pg_temp.i('a')), 2, 'intake created both leads in a separate queue');
+INSERT INTO tasks(organization_id, task_type_id, resource_type, resource_id, idempotency_key, status, priority, metadata)
+SELECT pg_temp.i('b'), task_type_id, resource_type, resource_id, idempotency_key, status, priority, '{"notes":"foreign"}'
+FROM tasks JOIN intake ON resource_id = intake.id WHERE k = 'linked-proof';
+UPDATE settings_resolution_log l SET inputs = jsonb_build_object('context',d.context)
+FROM workflow_binding_dispatches d JOIN intake i ON i.id = d.resource_id
+WHERE (l.organization_id,l.id) = (d.organization_id,d.settings_resolution_id);
+SELECT is((SELECT count(*)::int FROM settings_resolution_log WHERE inputs::text LIKE '%linked-proof%'), 2, 'original and replacement queue inputs');
 INSERT INTO marketing_demo_requests(id, email, company, notes, ip_hash, marketing)
 SELECT id, 'same@example.test', 'Synthetic', 'private', 'synthetic',
        jsonb_build_object('organization_id', pg_temp.i('a'))
@@ -58,10 +68,13 @@ INSERT INTO addresses(organization_id, client_id, raw_input, city, province, cou
 SELECT pg_temp.i(o), pg_temp.i(o || 'c'), 'Synthetic', 'Riyadh', 'Riyadh', 'SA', code, 'pending'
 FROM (VALUES ('a','ZYXQ1031'), ('a','ZYXQ1032'), ('b','ZYXQ1032'), ('b','ZYXQ1033'), ('a','ZYXQ1034'), ('a','ZYXQ1036')) x(o,code);
 -- Sparse historical patches have no country and differ from today's projection.
-INSERT INTO address_versions(organization_id, client_id, address_id, source_type, payload)
-SELECT organization_id, client_id, id, 'legacy', jsonb_build_object('sa_short_code', code)
+INSERT INTO address_versions(organization_id, client_id, address_id, source_type, payload, created_at)
+SELECT organization_id, client_id, id, 'legacy', jsonb_build_object('sa_short_code', code), clock_timestamp()
 FROM addresses JOIN (VALUES ('ZYXQ1031','ZYXQ1035'), ('ZYXQ1033','ZYXQ1036')) v(current_code,code)
   ON current_code = sa_short_code WHERE organization_id IN (pg_temp.i('a'),pg_temp.i('b'));
+SET LOCAL app.address_versioning_skip = '1';
+UPDATE addresses SET country = 'AE', sa_short_code = NULL WHERE organization_id = pg_temp.i('a') AND sa_short_code = 'ZYXQ1031';
+SET LOCAL app.address_versioning_skip = '0';
 INSERT INTO address_code_registry(country_code, code_type, code_value, coordinates, provider_name, formatted_address)
 SELECT country, kind, code, 'POINT(44 25)'::geography, provider, 'private'
 FROM (VALUES ('SA','sa_short_code','ZYXQ1031','manual'), ('SA','sa_short_code','ZYXQ1032','manual'),
@@ -86,11 +99,16 @@ SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L, %L)', pg_temp.i('a'), 
   '22023', 'invalid_erasure_batch', 'reject invalid batch ' || coalesce(n::text,'null'))
 FROM unnest(ARRAY[NULL, 0, -1, 5001]) n;
 
--- Exercise the retention boundary whether or not its separate deployment has landed.
-CREATE TABLE IF NOT EXISTS public.retention_legal_holds (
-  relation_name text, record_id uuid, organization_id uuid, reason text, starts_at timestamptz DEFAULT now(),
-  ends_at timestamptz, released_at timestamptz
-);
+ALTER TABLE retention_legal_holds RENAME TO absent_holds;
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','missing store');
+ALTER TABLE absent_holds RENAME TO retention_legal_holds;
+ALTER FUNCTION retention_is_held_v1(text,uuid,uuid,timestamptz) RENAME TO absent_helper;
+SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_preflight_unavailable','missing helper');
+ALTER FUNCTION absent_helper(text,uuid,uuid,timestamptz) RENAME TO retention_is_held_v1;
+SELECT ok((SELECT erase_step = 0 FROM organization_lifecycle WHERE organization_id = pg_temp.i('a'))
+  AND (SELECT is_active FROM bank_accounts WHERE id = pg_temp.i('held'))
+  AND (SELECT count(*) = 3 FROM settings_resolution_log WHERE organization_id = pg_temp.i('a') AND id = pg_temp.i('log')),
+  'missing dependencies preserve data and cursor');
 CREATE TABLE IF NOT EXISTS public.tenant_support_access_requests(id uuid, organization_id uuid, requested_by uuid,
   reason text, ticket_reference text, requested_resource_scopes jsonb, minutes int);
 INSERT INTO users(id, organization_id, email, full_name, user_type, status, access_scope_type)
@@ -119,6 +137,16 @@ SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('a')), '550
 UPDATE retention_legal_holds SET relation_name = 'public.settings_resolution_log' WHERE reason = 'Leaf hold';
 SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '55000', 'tenant_erasure_legal_hold', 'root log hold');
 UPDATE retention_legal_holds SET released_at = now() WHERE reason = 'Leaf hold';
+CREATE TABLE archive.decision_log_hold_test(id uuid, organization_id uuid);
+INSERT INTO archive.decision_log_hold_test VALUES (pg_temp.i('demo'),pg_temp.i('a')), (pg_temp.i('other'),pg_temp.i('b'));
+INSERT INTO archiving_history(table_name,partition_name,action,outcome) VALUES ('decision_log','decision_log_hold_test','archive','success');
+INSERT INTO retention_legal_holds(relation_name, record_id, reason) VALUES ('public.decision_log_hold_test',pg_temp.i('demo'),'Archived');
+SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_legal_hold','pre-archive name');
+UPDATE retention_legal_holds SET record_id = pg_temp.i('other') WHERE reason = 'Archived';
+INSERT INTO retention_legal_holds(relation_name, record_id, reason)
+SELECT 'public.settings_resolution_log', id, 'Queue' FROM settings_resolution_log WHERE inputs::text LIKE '%linked-proof%';
+SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('a')), '55000','tenant_erasure_legal_hold','queue hold');
+UPDATE retention_legal_holds SET released_at = now() WHERE reason = 'Queue';
 INSERT INTO retention_legal_holds(relation_name, record_id, organization_id, reason)
 VALUES ('public.settings_resolution_log', pg_temp.i('log'), pg_temp.i('b'), 'Other tenant');
 INSERT INTO retention_legal_holds(relation_name, record_id, reason)
@@ -136,16 +164,18 @@ ROLLBACK TO before_delete;
 UPDATE retention_legal_holds SET released_at = now() WHERE reason = 'Synthetic cache hold';
 CREATE FUNCTION pg_temp.drain() RETURNS boolean LANGUAGE plpgsql AS $$
 BEGIN
-  FOR n IN 1..40 LOOP
-    IF tenant_erase_batch_v1(pg_temp.i('a'), 1) THEN RETURN TRUE; END IF;
-  END LOOP;
+  FOR n IN 1..40 LOOP IF tenant_erase_batch_v1(pg_temp.i('a'), 1) THEN RETURN TRUE; END IF; END LOOP;
   RETURN FALSE;
 END $$;
 SELECT ok(pg_temp.drain(), 'one-row pages reach completion');
+SELECT ok(tenant_erase_logs_v1(pg_temp.i('a')), 'unrelated archive hold allows cleanup');
+SELECT is((SELECT array_agg(id) FROM archive.decision_log_hold_test), ARRAY[pg_temp.i('other')], 'other archived row stays held');
+SELECT is((SELECT metadata->>'notes' FROM tasks JOIN intake ON resource_id = intake.id WHERE organization_id = pg_temp.i('b')), 'foreign', 'foreign task');
+SELECT is((SELECT count(*)::int FROM settings_resolution_log WHERE inputs::text LIKE '%pending-proof%'), 1, 'unrelated queue log');
 SELECT is((SELECT count(*)::int FROM tasks JOIN intake ON resource_id = intake.id WHERE metadata->>'notes' = k
   AND k = 'pending-proof'), 1, 'unrelated lead in the same queue survives');
 SELECT ok(NOT EXISTS (
-  SELECT FROM (SELECT metadata FROM tasks UNION ALL SELECT context FROM workflow_binding_dispatches
+  SELECT FROM (SELECT metadata FROM tasks UNION ALL SELECT inputs FROM settings_resolution_log UNION ALL SELECT context FROM workflow_binding_dispatches
     UNION ALL SELECT context FROM workflow_runs UNION ALL SELECT metadata FROM workflow_run_steps
     UNION ALL SELECT jsonb_build_array(row_new,row_old) FROM audit_table_changes) copies
   WHERE metadata::text LIKE '%linked-proof%'),
@@ -173,10 +203,8 @@ SELECT is((SELECT body_template FROM message_templates m JOIN alert_rules r
   WHERE r.id = pg_temp.i('rule') AND m.archived AND m.subject IS NULL), 'Erased', 'referenced template is archived in place');
 SELECT is((SELECT body_template FROM message_templates WHERE organization_id = pg_temp.i('b')
   AND template_name = 'template-' || pg_temp.i('b')), 'private', 'other template is unchanged');
-SELECT is((SELECT count(*)::int FROM settings_resolution_log WHERE organization_id = pg_temp.i('a')
-  AND id = pg_temp.i('log')), 0, 'all timestamps for a repeated settings UUID are erased');
-SELECT is((SELECT count(*)::int FROM settings_resolution_log WHERE organization_id = pg_temp.i('b')
-  AND id = pg_temp.i('log')), 3, 'the same settings UUID and timestamps in another tenant survive');
+SELECT is((SELECT array_agg(organization_id) FROM settings_resolution_log WHERE id = pg_temp.i('log')),
+  array_fill(pg_temp.i('b'), ARRAY[3]), 'repeated log UUIDs at every timestamp survive only for the other tenant');
 SELECT is((SELECT count(*)::int FROM address_code_registry WHERE country_code = 'SA' AND code_type = 'sa_short_code'
   AND code_value = 'ZYXQ1031'), 0, 'remove an exclusive cached code before clearing the address');
 SELECT is((SELECT count(*)::int FROM address_code_registry WHERE code_value IN ('ZYXQ1031','ZYXQ1032','ZYXQ1033','ZYXQ1034')

@@ -64,12 +64,13 @@ function stubTables(steps) {
   tables.get('public.bank_accounts').set('is_active', 'boolean');
   tables.get('public.message_templates').set('archived', 'boolean').set('archived_at', 'timestamptz');
   tables.get('public.audit_table_changes').set('pk', 'jsonb');
-  tables.get('public.addresses').set('country', 'text').set('client_id', 'uuid');
-  tables.get('public.tasks').set('resource_type', 'text').set('resource_id', 'uuid').set('idempotency_key', 'text');
+  tables.get('public.addresses').set('country', 'text');
+  tables.get('public.tasks').set('resource_type', 'text').set('resource_id', 'uuid').set('idempotency_key', 'text').set('task_type_id', 'uuid');
   tables.get('public.workflow_binding_dispatches').set('resource_type', 'text').set('resource_id', 'uuid')
-    .set('binding_key', 'text').set('stage_key', 'text').set('source_function', 'text').set('workflow_run_id', 'uuid');
-  tables.get('public.settings_resolution_log').set('resolved_at', 'timestamptz');
-  tables.get('public.address_versions').set('payload', 'jsonb').set('address_id', 'uuid').set('client_id', 'uuid');
+    .set('binding_key', 'text').set('stage_key', 'text').set('source_function', 'text').set('workflow_run_id', 'uuid')
+    .set('step_operation_result', 'jsonb').set('inline_progress_result', 'jsonb').set('settings_resolution_id', 'uuid');
+  tables.get('public.settings_resolution_log').set('inputs', 'jsonb');
+  tables.get('public.address_versions').set('payload', 'jsonb').set('address_id', 'uuid').set('client_id', 'uuid').set('created_at', 'timestamptz');
   tables.get('public.settings').set('cached_value', 'jsonb');
   tables.get('public.settings_versions').set('value', 'jsonb');
   return [...tables].map(([table, columns]) => `
@@ -103,13 +104,16 @@ function seed(name, counts) {
 }
 
 function script() {
-  const names = ['tenant_exclusive_address_codes_v1', 'tenant_lead_copies_v1', 'tenant_erasure_steps_v1',
+  const names = ['retention_is_held_v1', 'tenant_exclusive_address_codes_v1', 'tenant_lead_copies_v1',
+    'tenant_erasure_scopes_v1', 'tenant_erasure_steps_v1',
     'tenant_assert_erasure_unheld_v1', 'tenant_erase_batch_v1', 'jsonb_without_personal_data_v1', 'jsonb_without_samples_v1'];
   const definitions = latestDefinitions({
     ...Object.fromEntries(names.map(name => [name, functionPattern(name)])),
+    retention_legal_holds: /CREATE TABLE IF NOT EXISTS public\.retention_legal_holds \([\s\S]*?\n\);/,
     erase_resume_step: /ALTER TABLE public\.organization_lifecycle\s+ADD COLUMN erase_resume_step[\s\S]*?UPDATE public\.organization_lifecycle[\s\S]*?;/,
     organization_lifecycle: /CREATE TABLE public\.organization_lifecycle \([\s\S]*?\n\);/,
   });
+  if (!definitions.retention_legal_holds || !definitions.retention_is_held_v1) throw new Error('Missing retention migration');
   const steps = readSteps(definitions.tenant_erasure_steps_v1);
   const even = count => Object.fromEntries(loaded.map(table => [table, count]));
   const vacuum = `VACUUM ANALYZE ${loaded.join(', ')}, public.organization_lifecycle, bench.statements;`;
@@ -138,12 +142,12 @@ function script() {
     CREATE FUNCTION public.tenant_stored_files_v1(uuid, integer) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
     CREATE FUNCTION public.workflow_run_organization_v1(jsonb, uuid) RETURNS text LANGUAGE sql AS $$ SELECT $1 ->> 'organization_id' $$;
     CREATE FUNCTION public.resolve_workflow_context_org_id(jsonb, uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT ($1 ->> 'organization_id')::uuid $$;
+    CREATE TABLE public.task_types(id uuid PRIMARY KEY, organization_id uuid, key text);
+    ${definitions.retention_legal_holds}
     ${definitions.organization_lifecycle}
     -- A previous release committed the first address page, then stopped.
     ${seed('upgrade', even(2))}
-    UPDATE public.organization_lifecycle SET erase_step = 9, erase_after = (
-      SELECT id FROM public.addresses ORDER BY id LIMIT 1
-    );
+    UPDATE public.organization_lifecycle SET erase_step = 9, erase_after = (SELECT id FROM public.addresses ORDER BY id LIMIT 1);
     INSERT INTO public.address_code_registry (country_code, code_type, code_value) VALUES ('SA', 'sa_short_code', 'ZYXQ1099');
     UPDATE public.addresses SET country = 'SA', sa_short_code = 'ZYXQ1099' WHERE id = (SELECT erase_after FROM public.organization_lifecycle);
     UPDATE public.addresses SET sa_short_code = NULL, raw_input = 'Erased', line1 = NULL WHERE sa_short_code = 'ZYXQ1099';
@@ -181,7 +185,6 @@ function script() {
           SELECT table_name, jsonb_agg(changed ORDER BY seq) AS pages FROM bench.statements GROUP BY 1) p));
     END $$;
 
-    SET bench.tick = 'on';
     DO $$ BEGIN
       PERFORM public.tenant_erase_batch_v1(${tenant('upgrade')}, 1);
       RAISE EXCEPTION 'lost ownership evidence was ignored';
@@ -191,7 +194,6 @@ function script() {
     ${report('stopped', `(SELECT erase_resume_step = 9 AND erase_resume_after = (SELECT id FROM public.addresses WHERE raw_input = 'Erased')
       AND (SELECT is_active FROM public.bank_accounts) AND EXISTS (SELECT FROM public.address_code_registry WHERE code_value = 'ZYXQ1099')
       FROM public.organization_lifecycle)`)}
-    SET bench.tick = 'off';
 
     ${seed('acme', rows)}
     ${seed('other', rows)}

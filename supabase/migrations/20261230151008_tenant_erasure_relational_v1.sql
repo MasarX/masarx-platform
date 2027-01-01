@@ -8,12 +8,9 @@ CREATE INDEX marketing_demo_requests_organization_idx
 COMMENT ON COLUMN public.marketing_demo_requests.organization_id IS
   'Verified tenant conversion only. Unlinked public leads remain subject to the intake retention policy.';
 
--- Serialize conversions with closure. A late link could otherwise land behind
--- the erasure cursor, or transfer a public lead's history to another tenant.
+-- Serialize conversions with closure so late links cannot land behind the cursor.
 CREATE FUNCTION public.guard_demo_conversion_v1()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-SET search_path TO pg_catalog, pg_temp
-AS $guard$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $guard$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF NEW.organization_id IS NOT DISTINCT FROM OLD.organization_id THEN RETURN NEW; END IF;
@@ -48,55 +45,59 @@ SET erase_resume_step = erase_step, erase_resume_after = erase_after,
     erase_step = 8, erase_after = '00000000-0000-0000-0000-000000000000'
 WHERE status = 'closed' AND erase_step >= 8;
 
--- A code is a shared cache key. Require an exact address association and
--- exclude references from any other organization, including prior versions.
+-- Resolve sparse patches at their historical country. Other tenants’ references always win.
 CREATE FUNCTION public.tenant_exclusive_address_codes_v1(p_org uuid)
-RETURNS SETOF text LANGUAGE sql STABLE
-SET search_path TO pg_catalog, pg_temp
-AS $code$
-  SELECT a.sa_short_code
-  FROM public.addresses a
-  WHERE a.organization_id = p_org AND a.sa_short_code IS NOT NULL AND upper(a.country) = 'SA'
-  UNION
-  SELECT public.geocoding_normalize_candidate_code(a.payload ->> 'sa_short_code')
-  FROM public.address_versions a
-  LEFT JOIN public.addresses b ON (b.organization_id, b.client_id, b.id) = (a.organization_id, a.client_id, a.address_id)
-  WHERE a.organization_id = p_org AND upper(coalesce(nullif(a.payload ->> 'country', ''), b.country)) = 'SA'
-    AND a.payload ? 'sa_short_code'
-  EXCEPT
-  SELECT a.sa_short_code
-  FROM public.addresses a
-  WHERE a.organization_id <> p_org AND a.sa_short_code IS NOT NULL
-  EXCEPT
-  SELECT public.geocoding_normalize_candidate_code(a.payload ->> 'sa_short_code')
-  FROM public.address_versions a
-  WHERE a.organization_id <> p_org AND a.payload ? 'sa_short_code';
+RETURNS SETOF text LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $code$
+  WITH history AS (
+    SELECT organization_id, client_id, address_id, payload, nullif(payload->>'country','') country,
+      count(nullif(payload->>'country','')) OVER (PARTITION BY client_id,address_id ORDER BY created_at,id) epoch
+    FROM public.address_versions WHERE organization_id = p_org
+  ), codes AS (
+    SELECT organization_id, sa_short_code code, country FROM public.addresses WHERE sa_short_code IS NOT NULL
+    UNION ALL
+    SELECT organization_id, public.geocoding_normalize_candidate_code(payload->>'sa_short_code'),
+      max(country) OVER (PARTITION BY client_id,address_id,epoch) FROM history
+    UNION ALL
+    SELECT organization_id, public.geocoding_normalize_candidate_code(payload->>'sa_short_code'), NULL
+    FROM public.address_versions WHERE organization_id <> p_org AND payload ? 'sa_short_code'
+  )
+  SELECT code FROM codes GROUP BY code HAVING bool_and(organization_id = p_org) AND bool_or(upper(country) = 'SA');
 $code$;
-REVOKE ALL ON FUNCTION public.tenant_exclusive_address_codes_v1(uuid)
-  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.tenant_exclusive_address_codes_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
--- Intake routes these to a separate operations queue. Follow only the canonical
--- task and binding for a verified conversion, never an email or a JSON claim.
+-- Follow dispatch evidence across retries, including the separate intake queue.
 CREATE FUNCTION public.tenant_lead_copies_v1(p_org uuid)
-RETURNS TABLE (source text, id uuid) LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $copies$
-  WITH leads AS (SELECT id FROM public.marketing_demo_requests WHERE organization_id = p_org),
-  dispatch AS (
-    SELECT d.id, d.workflow_run_id FROM public.workflow_binding_dispatches d JOIN leads l ON l.id = d.resource_id
-    WHERE d.binding_key = 'marketing_lead' AND d.stage_key = 'review_requested'
+RETURNS TABLE (source text, id uuid, org uuid, lead uuid) LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $copies$
+  WITH dispatch AS (
+    SELECT d.*, coalesce(d.step_operation_result->>'task_id',d.inline_progress_result #>> '{operation_result,task_id}')::uuid AS followup_id
+    FROM public.workflow_binding_dispatches d JOIN public.marketing_demo_requests l ON l.id = d.resource_id
+    WHERE l.organization_id = p_org AND d.binding_key = 'marketing_lead' AND d.stage_key = 'review_requested'
       AND d.resource_type = 'marketing_lead_request' AND d.source_function = 'marketing_lead_request_create_v1'
   )
-  SELECT 'tasks', t.id FROM public.tasks t JOIN leads l ON l.id = t.resource_id
-    WHERE t.resource_type = 'marketing_lead_request' AND t.idempotency_key = 'marketing_lead_followup:' || l.id
-  UNION ALL SELECT 'workflow_binding_dispatches', d.id FROM dispatch d
-  UNION ALL SELECT 'workflow_runs', d.workflow_run_id FROM dispatch d
-  UNION ALL SELECT 'workflow_run_steps', s.id FROM public.workflow_run_steps s JOIN dispatch d ON d.workflow_run_id = s.workflow_run_id;
+  -- A recovered lead may have an earlier deleted task with audit copies.
+  SELECT 'tasks', d.followup_id, d.organization_id, d.resource_id FROM dispatch d
+    LEFT JOIN public.tasks t ON t.id = d.followup_id LEFT JOIN public.task_types tt ON tt.id = t.task_type_id
+    WHERE t.id IS NULL OR ((t.organization_id,t.resource_type,t.resource_id) = (d.organization_id,d.resource_type,d.resource_id)
+      AND tt.organization_id = t.organization_id AND tt.key = d.context #>> '{binding_payload,task,task_type_key}'
+      AND t.idempotency_key = 'marketing_lead_followup:' || d.resource_id)
+  UNION ALL SELECT 'workflow_binding_dispatches', d.id, d.organization_id, d.resource_id FROM dispatch d
+  UNION ALL SELECT 'workflow_runs', d.workflow_run_id, NULL, d.resource_id FROM dispatch d
+  UNION ALL SELECT 'workflow_run_steps', s.id, NULL, d.resource_id FROM public.workflow_run_steps s JOIN dispatch d ON d.workflow_run_id = s.workflow_run_id
+  UNION ALL SELECT 'settings_resolution_log', d.settings_resolution_id, d.organization_id, d.resource_id FROM dispatch d;
 $copies$;
 REVOKE ALL ON FUNCTION public.tenant_lead_copies_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
+CREATE FUNCTION public.tenant_erasure_scopes_v1(uuid) RETURNS SETOF uuid
+LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $scopes$
+  SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
+  UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
+  UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
+  UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1;
+$scopes$;
+REVOKE ALL ON FUNCTION public.tenant_erasure_scopes_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.tenant_erasure_steps_v1() RETURNS text[][]
 LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
-  -- Table, the rows of organization $1, and the new values, or DELETE. ALL in front does every
-  -- row at once, for tables without a uuid id.
   SELECT ARRAY[
     ['auth.users', 't.id IN (SELECT u.id FROM public.users u WHERE u.organization_id = $1)', 'DELETE'],
     ['public.users', 't.organization_id = $1',
@@ -115,7 +116,8 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
     ['public.tasks', $$t.id IN (SELECT id FROM public.tenant_lead_copies_v1($1) WHERE source = 'tasks')$$,
       $$metadata = t.metadata - ARRAY['email','company','volume','role','notes']$$],
     ['public.workflow_binding_dispatches', $$t.id IN (SELECT id FROM public.tenant_lead_copies_v1($1) WHERE source = 'workflow_binding_dispatches')$$,
-      $$context = t.context - 'binding_payload', inline_progress_result = NULL, step_operation_result = NULL$$],
+      $$context = t.context #- '{binding_payload,task,metadata}', inline_progress_result = NULL,
+        step_operation_result = jsonb_build_object('task_id',coalesce(t.step_operation_result->>'task_id',t.inline_progress_result #>> '{operation_result,task_id}'))$$],
     ['public.workflow_runs', $$t.id IN (SELECT id FROM public.tenant_lead_copies_v1($1) WHERE source = 'workflow_runs')$$,
       $$context = t.context - 'binding_payload', metadata = NULL, failure_reason = NULL, last_error = NULL$$],
     ['public.workflow_run_steps', $$t.id IN (SELECT id FROM public.tenant_lead_copies_v1($1) WHERE source = 'workflow_run_steps')$$,
@@ -123,7 +125,6 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
     ['public.bank_accounts', 't.organization_id = $1',
       $$name = NULL, bank_name = NULL, iban_last4 = NULL, iban_sha256 = NULL,
         account_last4 = NULL, account_sha256 = NULL, is_active = FALSE, metadata = '{}'::jsonb$$],
-    -- Both parties can read a dispute. Preserve open cases and linked external evidence.
     ['public.marketplace_disputes', $$t.opened_by_organization_id = $1 AND t.counterparty_organization_id = $1
         AND t.status IN ('resolved', 'rejected')
         AND t.request_id IS NULL AND t.contract_id IS NULL AND t.work_package_id IS NULL
@@ -133,12 +134,17 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
     ['public.message_templates', 't.organization_id = $1',
       $$template_name = 'erased-' || gen_random_uuid(), subject = NULL, body_template = 'Erased',
         archived = TRUE, archived_at = COALESCE(t.archived_at, statement_timestamp())$$],
-    ['public.settings_resolution_log', 't.organization_id = $1', 'DELETE'],
+    ['public.settings_resolution_log', $$t.organization_id = $1 OR
+      (t.organization_id,t.id,t.inputs #>> '{context,binding_payload,task,resource_id}') IN
+      (SELECT org,id,lead::text FROM public.tenant_lead_copies_v1($1) WHERE source = 'settings_resolution_log')$$, 'DELETE'],
     ['public.address_code_registry', $$t.country_code = 'SA' AND t.code_type = 'sa_short_code'
         AND t.provider_name IS DISTINCT FROM 'here_reference'
         AND t.code_value IN (SELECT public.tenant_exclusive_address_codes_v1($1))$$, 'DELETE'],
     ['public.audit_table_changes', $$t.schema_name = 'public' AND (
-        (t.table_name, t.pk ->> 'id') IN (SELECT source, id::text FROM public.tenant_lead_copies_v1($1))
+        EXISTS (SELECT FROM public.tenant_lead_copies_v1($1) l WHERE l.id::text = t.pk->>'id'
+          AND (l.org IS NULL OR l.org = t.organization_id) AND CASE WHEN l.source = 'settings_resolution_log'
+            THEN starts_with(t.table_name,l.source) AND l.lead::text = coalesce(t.row_old,t.row_new) #>> '{inputs,context,binding_payload,task,resource_id}'
+            ELSE t.table_name = l.source END)
         OR t.organization_id = '00000000-0000-0000-0000-000000000000' AND CASE t.table_name
           WHEN 'marketing_demo_requests' THEN t.pk ->> 'id' IN (
             SELECT d.id::text FROM public.marketing_demo_requests d WHERE d.organization_id = $1)
@@ -185,7 +191,6 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
     ['public.tracking_sessions', 't.organization_id = $1', 'DELETE'],
     ['public.labels', 't.organization_id = $1',
       'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
-    -- Labels of branches and locations, in label_artifacts, hold no personal data and cannot change.
     ['public.label_versions', 't.organization_id = $1 AND t.label_artifact_id IS NULL',
       $$metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata),
         reprint_reason = CASE WHEN t.reprint_reason IS NOT NULL THEN 'Erased' END$$],
@@ -211,7 +216,6 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
     ['public.driver_profiles', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.driver_hours_of_service', 't.organization_id = $1', 'notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.vehicle_events', 't.organization_id = $1', 'notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
-    -- Accepted evidence of a cash handover is a finance record that cannot change.
     ['public.task_events', $$t.organization_id = $1 AND NOT t.payload ? 'cash_handover_evidence_version'$$,
       'payload = public.jsonb_without_personal_data_v1(t.payload)'],
     ['public.route_run_assignments', 't.organization_id = $1',
@@ -352,8 +356,7 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
     ['public.webhook_log', 't.organization_id = $1', 'DELETE'],
     ['public.api_call_log', 't.organization_id = $1', 'DELETE'],
     ['public.geocoding_attempts', 't.organization_id = $1', 'DELETE'],
-    -- A call that names no organization gets a run without one. Such a run belongs to the organization of the alert or of the
-    -- shipment of the call that started it. It is marked first, so that the steps below find it, its steps and their audit rows.
+    -- Attribute legacy runs before scrubbing their steps and audit copies.
     ['public.workflow_runs', $$t.entry_point = 'legacy_bridge' AND public.workflow_run_organization_v1(t.context, t.workflow_template_id) IS NULL
       AND (t.context #>> '{job_context,alert_trigger_id}' IN (SELECT a.id::text FROM public.alert_triggers a WHERE a.organization_id = $1)
         OR t.context ->> 'outbound_call_id' IN (SELECT o.id::text FROM public.outbound_calls o WHERE NULLIF(o.context ->> 'organization_id', '') IS NULL
@@ -361,12 +364,10 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
             SELECT s.id FROM public.shipments s WHERE s.organization_id = $1
         AND NOT EXISTS (SELECT 1 FROM public.shipments x WHERE x.id = s.id AND x.organization_id <> $1))))$$,
       $$context = jsonb_build_object('payload', jsonb_build_object('organization_id', $1))$$],
-    -- A run from before runs had an organization can name only a client. It is marked with the organization of that client.
     ['public.workflow_runs', $$t.context ->> 'client_id' IN (SELECT c.id::text FROM public.clients c WHERE c.organization_id = $1)
       AND public.workflow_run_organization_v1(t.context, t.workflow_template_id) IS NULL$$,
       $$context = jsonb_build_object('organization_id', $1)$$],
-    -- An outbound call names its organization, or else its alert, its shipment or its run does. A run comes last, because calls
-    -- of one worker pass could share the run of the first one. An id that shipments of two organizations have proves nothing.
+    -- Use runs last. Calls in one worker pass could share the first run.
     ['public.comms_attempts', $$t.outbound_call_id IN (SELECT o.id FROM public.outbound_calls o
       WHERE CASE
         WHEN COALESCE(NULLIF(o.context ->> 'organization_id', ''), NULLIF(o.context #>> '{payload,organization_id}', '')) IS NOT NULL THEN COALESCE(NULLIF(o.context ->> 'organization_id', ''), NULLIF(o.context #>> '{payload,organization_id}', '')) = $1::text
@@ -403,7 +404,6 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
           THEN jsonb_build_object('organization_id', $1) ELSE jsonb_build_object('payload', jsonb_build_object('organization_id', $1)) END, failure_reason = NULL, last_error = NULL, metadata = NULL,
         workflow_status = CASE WHEN t.workflow_status IN ('pending', 'in_progress', 'waiting', 'continue') THEN 'cancelled'
           ELSE t.workflow_status END$$],
-    -- Fixed values that triggers and steps pass on can name a recipient. Revisions cannot change, and only hold older copies.
     ['public.workflow_schedule_triggers', 't.organization_id = $1',
       $$context_patch = '{}'::jsonb,
         notes = NULL,
@@ -425,30 +425,16 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
         config = public.jsonb_without_personal_data_v1(t.config), metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
     ['public.provider_auth_configs', $$t.owner_organization_id = $1
         OR t.owner_organization_id IS NULL AND t.provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$, $$credentials = '{}'::jsonb$$],
-    -- Settings that name people to contact, and the contact of the organization itself. A setting can belong to the organization or
-    -- to one of its clients, senders, webhook sources or providers. The cache holds copies.
-    ['public.settings_cache', $$t.settings_scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
-        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
-        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
-        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$, 'DELETE'],
-    ['public.settings', $$t.scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
-        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
-        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
-        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1) AND t.category
+    ['public.settings_cache', $$t.settings_scope_id IN (SELECT public.tenant_erasure_scopes_v1($1))$$, 'DELETE'],
+    ['public.settings', $$t.scope_id IN (SELECT public.tenant_erasure_scopes_v1($1)) AND t.category
         IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile', 'provider_defaults')$$,
       $$cached_value = CASE t.category WHEN 'organization_business_profile' THEN t.cached_value - 'contact_email' - 'contact_phone'
         WHEN 'provider_defaults' THEN public.jsonb_without_personal_data_v1(t.cached_value) ELSE '{}'::jsonb END$$],
-    ['public.settings_versions', $$t.scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
-        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
-        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
-        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1) AND t.category
+    ['public.settings_versions', $$t.scope_id IN (SELECT public.tenant_erasure_scopes_v1($1)) AND t.category
         IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile', 'provider_defaults')$$,
       $$value = CASE t.category WHEN 'organization_business_profile' THEN t.value - 'contact_email' - 'contact_phone'
         WHEN 'provider_defaults' THEN public.jsonb_without_personal_data_v1(t.value) ELSE '{}'::jsonb END$$],
-    ['public.settings_versions', $$t.scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
-        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
-        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
-        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$,
+    ['public.settings_versions', $$t.scope_id IN (SELECT public.tenant_erasure_scopes_v1($1))$$,
       $$change_reason = CASE WHEN t.change_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.clients', 't.organization_id = $1', $$billing_settings = public.jsonb_without_personal_data_v1(t.billing_settings),
         suspension_reason = CASE WHEN t.suspension_reason IS NOT NULL THEN 'Erased' END$$],
@@ -526,10 +512,7 @@ LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $steps$
         OR w.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)))
         WHEN t.table_name LIKE 'settings%' THEN
           COALESCE(COALESCE(t.row_new, t.row_old) ->> 'scope_id', COALESCE(t.row_new, t.row_old) ->> 'settings_scope_id') IN (
-            SELECT $1::text UNION ALL SELECT c.id::text FROM public.clients c WHERE c.organization_id = $1
-            UNION ALL SELECT s.id::text FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
-            UNION ALL SELECT w.id::text FROM public.webhook_sources w WHERE w.organization_id = $1
-            UNION ALL SELECT v.id::text FROM public.providers v WHERE v.organization_id = $1)
+            SELECT public.tenant_erasure_scopes_v1($1)::text)
         ELSE FALSE END$$, 'row_old = NULL, row_new = NULL']
   ];
 $steps$;
@@ -547,7 +530,9 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $logs$
       AND p.table_name NOT IN ('finance_events', 'usage_events', 'audit_table_changes')
       AND EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'organization_id' AND NOT attisdropped)
   )
-  SELECT array_agg(ARRAY[rel::regclass::text, CASE WHEN root = 'provider_health_logs'
+  SELECT array_agg(ARRAY[rel::regclass::text, CASE
+    WHEN root = 'settings_resolution_log' THEN (public.tenant_erasure_steps_v1())[16][2]
+    WHEN root = 'provider_health_logs'
     AND EXISTS (SELECT FROM pg_attribute WHERE attrelid = rel AND attname = 'provider_id' AND NOT attisdropped)
     THEN 't.organization_id = $1 OR (t.organization_id IS NULL AND t.provider_id IN (SELECT id FROM public.providers WHERE organization_id = $1))'
     ELSE 't.organization_id = $1' END, 'public.' || root]) FROM logs;
@@ -562,48 +547,45 @@ DECLARE
   held boolean;
   check_at timestamptz;
   roots text[];
-  -- Match retention_is_held_v1 at statement start and after acquiring SHARE.
-  active text := 'EXISTS (SELECT FROM (VALUES ($2), (statement_timestamp())) v(at_time)
-    WHERE h.starts_at <= at_time AND (h.ends_at IS NULL OR h.ends_at > at_time)
-      AND (h.released_at IS NULL OR h.released_at > at_time))';
+  -- A null scope must not inherit a different tenant's hold on the same UUID.
+  active constant text := 'public.retention_is_held_v1(h.relation_name,h.record_id,coalesce(h.organization_id,$1),$2) IS NOT FALSE';
 BEGIN
   IF EXISTS (SELECT FROM public.organization_lifecycle WHERE organization_id = p_org AND erase_reconciliation_required) THEN
     RAISE EXCEPTION 'tenant_address_reconciliation_required' USING ERRCODE = '55000';
   END IF;
-  IF to_regclass('public.retention_legal_holds') IS NULL THEN RETURN; END IF;
+  IF to_regclass('public.retention_legal_holds') IS NULL OR
+     to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NULL THEN
+    RAISE EXCEPTION 'tenant_erasure_preflight_unavailable' USING ERRCODE = '55000';
+  END IF;
   IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN
     RAISE EXCEPTION 'tenant_erasure_requires_current_snapshot' USING ERRCODE = '55000';
   END IF;
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
   check_at := clock_timestamp();
-  IF to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NOT NULL THEN
-    -- Keep the time predicate on this exact row. An expired unscoped hold
-    -- must not inherit a different tenant's active hold on the same UUID.
-    active := active || ' AND public.retention_is_held_v1(h.relation_name,h.record_id,h.organization_id,$2) IS NOT FALSE';
-  END IF;
   EXECUTE 'SELECT bool_or(h.organization_id = $1 OR (h.relation_name IN (''public.organizations'', ''public.organization_lifecycle'')
     AND h.record_id = $1)), array_agg(DISTINCT coalesce(pg_partition_root(to_regclass(h.relation_name))::text,h.relation_name))
     FROM public.retention_legal_holds h WHERE ' || active INTO held, roots USING p_org, check_at;
   IF roots IS NULL THEN RETURN; END IF;
   IF held THEN RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000'; END IF;
   steps := public.tenant_erasure_steps_v1() || public.tenant_erasure_log_steps_v1();
-  steps := steps || ARRAY[['public.tenant_support_sessions','t.organization_id = $1',''],
-    ['vault.secrets','t.id IN (SELECT credentials_vault_id FROM public.integration_connections WHERE organization_id = $1
+  steps := steps || ARRAY[['vault.secrets','t.id IN (SELECT credentials_vault_id FROM public.integration_connections WHERE organization_id = $1
       UNION SELECT credentials_vault_id FROM public.provider_auth_configs WHERE owner_organization_id = $1 OR
         owner_organization_id IS NULL AND provider_id IN (SELECT id FROM public.providers WHERE organization_id = $1))','']];
-  -- The step-zero transition also scrubs support requests when JIT access is installed.
   IF to_regclass('public.tenant_support_access_requests') IS NOT NULL THEN
     steps := steps || ARRAY[['public.tenant_support_access_requests','t.organization_id = $1','']];
   END IF;
   FOREACH s SLICE 1 IN ARRAY steps LOOP
-    CONTINUE WHEN s[1] <> 'public.audit_table_changes' AND NOT s[1] = ANY(roots) AND NOT s[3] = ANY(roots);
+    CONTINUE WHEN s[1] <> 'public.audit_table_changes' AND NOT starts_with(s[1],'archive.') AND NOT s[1] = ANY(roots);
     EXECUTE format('SELECT EXISTS (SELECT FROM public.retention_legal_holds h WHERE %s
       AND EXISTS (SELECT FROM %s t WHERE (%s)
         AND (h.organization_id IS NULL OR to_jsonb(t)->>''organization_id'' IS NULL
           OR to_jsonb(t)->>''organization_id'' IN (h.organization_id::text, ''00000000-0000-0000-0000-000000000000''))
-        AND ((h.relation_name IN ($3, $4, t.tableoid::regclass::text) AND %s) %s)))',
+        AND (((h.relation_name IN ($3, $4, t.tableoid::regclass::text) OR ($4 IS NOT NULL AND EXISTS (
+          SELECT FROM public.archiving_history a WHERE a.action = ''archive'' AND a.outcome = ''success''
+            AND ''archive.'' || a.partition_name = $3 AND ''public.'' || a.partition_name = h.relation_name))) AND %s) %s)))',
       active, s[1], s[2],
-      CASE WHEN s[3] LIKE 'ALL %' OR starts_with(s[1], 'archive.') THEN 'h.record_id::text IN (SELECT value FROM jsonb_each_text(to_jsonb(t)))'
+      CASE WHEN s[3] LIKE 'ALL %' THEN 'h.record_id::text IN (SELECT value FROM jsonb_each_text(to_jsonb(t)))'
+           WHEN starts_with(s[1], 'archive.') THEN 'to_jsonb(t)->>''id'' = h.record_id::text'
            ELSE 't.id = h.record_id' END,
       CASE WHEN s[1] = 'public.audit_table_changes' THEN
         'OR (t.pk->>''id'' = h.record_id::text AND (h.relation_name = t.schema_name || ''.'' || t.table_name
@@ -643,11 +625,7 @@ END;
 $logs$;
 
 CREATE OR REPLACE FUNCTION public.tenant_erase_batch_v1(p_organization_id uuid, p_batch integer DEFAULT 500)
- RETURNS boolean
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_started timestamptz := clock_timestamp();
   v_state public.organization_lifecycle;
@@ -655,8 +633,7 @@ DECLARE
   v_count integer;
   v_last uuid;
   v_steps constant text[][] := public.tenant_erasure_steps_v1();
-  v_extra_start constant integer := 8;
-  v_extra_end constant integer := 18;
+  v_new_steps constant integer := 11;
 BEGIN
   SELECT * INTO v_state FROM public.organization_lifecycle WHERE organization_id = p_organization_id FOR UPDATE;
   IF v_state.status IS DISTINCT FROM 'closed' OR p_organization_id = '00000000-0000-0000-0000-000000000000' THEN
@@ -671,9 +648,7 @@ BEGIN
     UPDATE public.organization_lifecycle
     SET erase_files = v_state.erase_files, erase_step = CASE WHEN v_state.erase_files IS NULL THEN 1 ELSE 0 END
     WHERE organization_id = p_organization_id;
-    IF v_state.erase_files IS NOT NULL THEN
-      RETURN FALSE;
-    END IF;
+    IF v_state.erase_files IS NOT NULL THEN RETURN FALSE; END IF;
     v_state.erase_step := 1;
     PERFORM vault.update_secret(c.credentials_vault_id, 'erased') FROM public.integration_connections c
     WHERE c.organization_id = p_organization_id AND c.credentials_vault_id IS NOT NULL;
@@ -685,9 +660,9 @@ BEGIN
   PERFORM set_config('app.webhook_source_archive_bypass', 'on', TRUE);
 
   WHILE v_state.erase_step <= array_length(v_steps, 1) AND clock_timestamp() - v_started < interval '3 seconds' LOOP
-    IF v_state.erase_step = v_extra_end + 1 AND v_state.erase_resume_step IS NOT NULL THEN
+    IF v_state.erase_step = 8 + v_new_steps AND v_state.erase_resume_step IS NOT NULL THEN
       -- The last three steps redact audit snapshots. Revisit them if needed.
-      v_state.erase_step := v_state.erase_resume_step + (v_extra_end - v_extra_start + 1);
+      v_state.erase_step := v_state.erase_resume_step + v_new_steps;
       v_state.erase_after := v_state.erase_resume_after;
       IF v_state.erase_step >= array_length(v_steps, 1) - 2 THEN
         v_state.erase_step := array_length(v_steps, 1) - 2;
@@ -698,11 +673,8 @@ BEGIN
     END IF;
     v_step := ARRAY[v_steps[v_state.erase_step][1], v_steps[v_state.erase_step][2], v_steps[v_state.erase_step][3]];
     IF v_step[1] = 'public.settings_resolution_log' THEN
-      DELETE FROM public.settings_resolution_log l
-      WHERE l.organization_id = p_organization_id AND (l.id, l.resolved_at) IN (
-        SELECT s.id, s.resolved_at FROM public.settings_resolution_log s
-        WHERE s.organization_id = p_organization_id LIMIT p_batch
-      );
+      EXECUTE format('DELETE FROM public.settings_resolution_log WHERE (tableoid,ctid) IN
+        (SELECT tableoid,ctid FROM public.settings_resolution_log t WHERE %s LIMIT $2)', v_step[2]) USING p_organization_id,p_batch;
       GET DIAGNOSTICS v_count = ROW_COUNT;
       IF v_count < p_batch THEN v_state.erase_step := v_state.erase_step + 1; END IF;
       CONTINUE;
@@ -723,12 +695,8 @@ BEGIN
       CASE WHEN v_state.erase_after_nil THEN v_state.erase_after
         ELSE nullif(v_state.erase_after, '00000000-0000-0000-0000-000000000000') END;
     v_state.erase_after_nil := v_count = p_batch AND v_last = '00000000-0000-0000-0000-000000000000';
-    IF v_count < p_batch THEN
-      v_state.erase_step := v_state.erase_step + 1;
-      v_state.erase_after := '00000000-0000-0000-0000-000000000000';
-    ELSE
-      v_state.erase_after := v_last;
-    END IF;
+    IF v_count < p_batch THEN v_state.erase_step := v_state.erase_step + 1; END IF;
+    v_state.erase_after := CASE WHEN v_count = p_batch THEN v_last ELSE '00000000-0000-0000-0000-000000000000' END;
   END LOOP;
 
   PERFORM set_config('app.address_versioning_skip', '0', TRUE);
