@@ -6,6 +6,9 @@ SELECT no_plan();
 SELECT ok(NOT has_function_privilege(r, 'api.platform_export_dispatch_v1()', 'EXECUTE'),
   r || ' cannot claim jobs, read scopes or obtain cleanup targets')
 FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor','edge_api_caller_role']) r;
+SELECT ok(NOT has_function_privilege(r, 'api.platform_export_can_upload_v1(uuid)', 'EXECUTE'),
+  r || ' cannot probe export upload permissions')
+FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor','edge_api_caller_role']) r;
 
 CREATE FUNCTION pg_temp.check_export_dispatch() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
@@ -67,7 +70,14 @@ BEGIN
   RETURN NEXT ok(result->'cleanup' ? closed_export::text AND NOT (result->'cleanup' ? live_export::text),
     'early expiry removes the closed export and preserves the ready export with the same future deadline');
   RETURN NEXT is(api.platform_export_dispatch_v1(), '{}'::jsonb, 'duplicate wakes share the throttle');
+  RETURN NEXT is(api.platform_export_can_upload_v1(pending), true, 'the claimed export can upload');
+  RETURN NEXT is(api.platform_export_can_upload_v1(stopped), false, 'cancelled export cannot upload');
   RESET ROLE;
+  UPDATE public.users SET user_type = 'ops_admin' WHERE id = actor;
+  SET LOCAL ROLE service_role;
+  RETURN NEXT is(api.platform_export_can_upload_v1(pending), false, 'requester revocation blocks an in-flight upload');
+  RESET ROLE;
+  UPDATE public.users SET user_type = 'super_admin' WHERE id = actor;
   RETURN NEXT is((SELECT error_code FROM public.platform_export_jobs WHERE id = denied),
     'export_scope_unavailable', 'revoked policy fails before any page read');
   RETURN NEXT is((SELECT error_code FROM public.platform_export_jobs WHERE id = abandoned),

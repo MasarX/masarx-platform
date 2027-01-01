@@ -31,6 +31,7 @@ function setup(replies = {}, callerJwt = jwt) {
     paths.push(path);
     if (replies[path]) return replies[path](init);
     if (path === rpc('dispatch')) return Response.json({ job });
+    if (path === rpc('can_upload')) return Response.json(true);
     if (path === rpc('read_page')) return Response.json({
       rows: [{ id: randomUUID(), organization_id: job.tenant_ids[0] }], next: null, tenant_id: job.tenant_ids[0], dataset: 'users',
     });
@@ -93,7 +94,8 @@ test('uses only claimed scopes, preserves numeric precision, follows the cursor 
   const response = await handler(request(jwt));
   expect(response.status).toBe(204);
   expect(await response.text()).toBe('');
-  expect(paths).toEqual([rpc('dispatch'), ...Array(5).fill(rpc('read_page')), bucket + '/' + key(job.id), rpc('complete')]);
+  expect(paths).toEqual([rpc('dispatch'), ...Array(5).fill(rpc('read_page')), rpc('can_upload'), bucket + '/' + key(job.id), rpc('complete')]);
+  expect(JSON.parse(calls(rpc('can_upload'))[0].body)).toEqual({ p_job_id: job.id });
   const args = calls(rpc('read_page')).map(init => JSON.parse(init.body));
   expect(args.map(a => [a.p_organization_id, a.p_dataset, a.p_after])).toEqual([
     [tenants[0], 'users', null], [tenants[0], 'users', last], [tenants[0], 'clients', null],
@@ -166,6 +168,19 @@ test('a timed-out page leaves a separate failure budget and no artifact', async 
   const [failure] = calls(rpc('fail'));
   expect(failure.signal.aborted).toBe(false);
   expect(JSON.parse(failure.body).p_args.error_code).toBe('worker_timeout');
+});
+
+test.each([false, null, 'true'])('requires explicit upload authorization after the last page, got %p', async result => {
+  const { handler, paths, calls } = setup({ [rpc('can_upload')]: () => Response.json(result) });
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(paths).toEqual([rpc('dispatch'), rpc('read_page'), rpc('can_upload'), rpc('fail')]);
+  expect(JSON.parse(calls(rpc('fail'))[0].body).p_args.error_code).toBe('export_authorization_failed');
+});
+
+test('revocation during upload prevents publication and removes the private file after confirmed failure', async () => {
+  const { handler, paths } = setup({ [rpc('complete')]: () => new Response('', { status: 403 }) });
+  expect((await handler(request(jwt))).status).toBe(502);
+  expect(paths.slice(-4)).toEqual([bucket + '/' + key(job.id), rpc('complete'), rpc('fail'), bucket]);
 });
 
 test.each([true, false])('removes an upload only after confirmed failure = %s', async confirmed => {

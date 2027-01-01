@@ -125,6 +125,10 @@ async function publish(job, api, signal) {
   let stage = "read";
   try {
     const { parts, count } = await collect(job, api, signal);
+    stage = "authorization";
+    if (JSON.parse(await api.rpc("can_upload", { p_job_id: job.id }, signal)) !== true) {
+      throw new Error("export_scope_unavailable");
+    }
     stage = "upload";
     await api.upload(job.id, parts, signal);
     stage = "complete";
@@ -140,7 +144,9 @@ async function publish(job, api, signal) {
     const result = JSON.parse(await api.rpc("fail", { p_args: {
       job_id: job.id, error_code: signal.aborted ? "worker_timeout" : `export_${stage}_failed`,
     } }, AbortSignal.timeout(5_000)));
-    if (stage !== "read" && result?.id === job.id && result.status === "failed") await api.remove([job.id]);
+    if ((stage === "upload" || stage === "complete") && result?.id === job.id && result.status === "failed") {
+      await api.remove([job.id]);
+    }
     throw new Error("export_failed");
   }
 }

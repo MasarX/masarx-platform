@@ -84,8 +84,23 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION api.platform_export_dispatch_v1()
+-- Recheck after the last page, before sending any bytes to Storage. Completion
+-- independently checks the same policy if access changes during the upload.
+CREATE FUNCTION api.platform_export_can_upload_v1(p_job_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $function$
+BEGIN
+  PERFORM public.platform_export_assert_worker_v1();
+  RETURN EXISTS (
+    SELECT FROM public.platform_export_jobs j
+    WHERE j.id = p_job_id AND j.status = 'processing'
+      AND public.platform_export_scope_open_v1(j.id)
+      AND EXISTS (SELECT FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE)
+  );
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION api.platform_export_dispatch_v1(), api.platform_export_can_upload_v1(uuid)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor, edge_api_caller_role;
-GRANT EXECUTE ON FUNCTION api.platform_export_dispatch_v1() TO service_role;
+GRANT EXECUTE ON FUNCTION api.platform_export_dispatch_v1(), api.platform_export_can_upload_v1(uuid) TO service_role;
 
 COMMIT;
