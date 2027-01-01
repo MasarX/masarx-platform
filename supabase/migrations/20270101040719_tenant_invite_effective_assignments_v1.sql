@@ -2,26 +2,57 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
--- Match the lock in rbac_grant_role_v1. Only an empty unique slot permits an insert.
--- A scheduled, expired or node-scoped grant must never become an indefinite tenant grant.
-CREATE FUNCTION public.tenant_user_invite_existing_assignment_v1(p_org UUID, p_user UUID, p_role UUID)
-RETURNS UUID LANGUAGE plpgsql STRICT SECURITY INVOKER SET search_path = public, pg_temp AS $$
-DECLARE v_id UUID;
+-- Callers lock the user first. This also serializes first enrollment via the user FK.
+-- An empty slot can support a new invitation, never a resend.
+CREATE FUNCTION public.tenant_user_invite_slot_v1(p_org UUID, p_user UUID, p_role UUID,
+  OUT assignment_id UUID, OUT eligible BOOLEAN)
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended(p_user::text || ':' || p_role::text, 0));
-  SELECT id INTO v_id FROM public.rbac_user_role_assignments
-   WHERE organization_id = p_org AND user_id = p_user AND role_id = p_role AND revoked_at IS NULL
-   FOR UPDATE;
-  IF v_id IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM public.rbac_effective_assignments_v1 a
-    WHERE a.organization_id = p_org AND a.user_id = p_user AND a.role_id = p_role
-  ) THEN
-    RAISE EXCEPTION 'tenant_user_invite:assignment_unavailable' USING ERRCODE = '42501';
+  eligible := FALSE;
+  IF public.organization_access_open_v1(p_org) IS NOT TRUE THEN RETURN; END IF;
+  -- ACC-02 can be installed after the JIT migration. Before enrollment the home account governs.
+  IF to_regclass('public.organization_memberships') IS NOT NULL THEN
+    PERFORM FROM public.organization_memberships WHERE organization_id = p_org AND user_id = p_user FOR SHARE;
+    IF FOUND AND NOT public.organization_membership_is_active_v1(p_user, p_org) THEN RETURN; END IF;
   END IF;
-  RETURN v_id;
+  IF p_role IS NOT NULL THEN
+    PERFORM FROM public.rbac_roles WHERE organization_id = p_org AND id = p_role AND is_active FOR SHARE;
+    IF NOT FOUND THEN RETURN; END IF;
+    -- Match rbac_grant_role_v1, including the empty-slot case.
+    -- Another grant can hold the advisory lock while waiting on our user FK lock.
+    IF p_user IS NOT NULL AND NOT pg_try_advisory_xact_lock(hashtextextended(p_user::text || ':' || p_role::text, 0)) THEN
+      RAISE EXCEPTION 'tenant_user_invite:assignment_busy' USING ERRCODE = '55P03';
+    END IF;
+    SELECT id INTO assignment_id FROM public.rbac_user_role_assignments
+     WHERE organization_id = p_org AND user_id = p_user AND role_id = p_role AND revoked_at IS NULL FOR UPDATE;
+  END IF;
+  eligible := assignment_id IS NULL OR EXISTS (
+    SELECT FROM public.rbac_effective_assignments_v1
+    WHERE organization_id = p_org AND user_id = p_user AND role_id = p_role);
 END;
 $$;
-REVOKE ALL ON FUNCTION public.tenant_user_invite_existing_assignment_v1(UUID, UUID, UUID)
+REVOKE ALL ON FUNCTION public.tenant_user_invite_slot_v1(UUID, UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE FUNCTION public.tenant_user_invite_dispatchable_v1(p_row public.tenant_user_invite_requests)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
+DECLARE v_user public.users; v_slot RECORD;
+BEGIN
+  -- Keep new and foreign identities indistinguishable to the tenant.
+  SELECT * INTO v_user FROM public.users WHERE organization_id = p_row.organization_id
+    AND (lower(email) = p_row.email OR id = p_row.auth_user_id) FOR UPDATE;
+  IF v_user.id IS NULL AND p_row.action = 'resend' THEN RETURN FALSE; END IF;
+  IF v_user.id IS NOT NULL AND (v_user.status IS DISTINCT FROM 'active'
+     OR lower(v_user.email) IS DISTINCT FROM p_row.email OR v_user.user_type IS DISTINCT FROM p_row.user_type
+     OR v_user.access_scope_type IS DISTINCT FROM p_row.access_scope_type
+     OR v_user.access_scope_id IS DISTINCT FROM p_row.access_scope_id
+     OR (p_row.auth_user_id IS NOT NULL AND p_row.auth_user_id <> v_user.id)) THEN
+    RETURN FALSE;
+  END IF;
+  SELECT * INTO v_slot FROM public.tenant_user_invite_slot_v1(p_row.organization_id, v_user.id, p_row.role_id);
+  RETURN v_slot.eligible AND (p_row.action = 'invite' OR v_slot.assignment_id IS NOT NULL);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.tenant_user_invite_dispatchable_v1(public.tenant_user_invite_requests)
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.tenant_user_invite_assert_role_subset_v1(p_actor public.users, p_organization_id uuid, p_user_type text, p_role_key text, p_role_id uuid, p_template_id uuid, p_scope_type text, p_scope_id uuid, p_target_user_id uuid)
@@ -213,6 +244,10 @@ BEGIN
   -- Serialize the email boundary without holding a transaction across the provider call.
   PERFORM pg_advisory_xact_lock(hashtextextended('tenant_user_invite:' || v_email, 0));
   SELECT id INTO v_auth_id FROM auth.users WHERE lower(email) = v_email;
+  IF v_action = 'resend' AND v_auth_id IS NOT NULL AND v_auth_id <> v_existing.id THEN
+    RAISE EXCEPTION 'tenant_user_invite:target_unavailable' USING ERRCODE = '42501';
+  END IF;
+  IF v_action = 'resend' THEN v_auth_id := v_existing.id; END IF;
   v_org := public.tenant_user_invite_assert_v1(v_type, v_role, v_scope, v_scope_id, NULL);
   SELECT * INTO v_row FROM public.tenant_user_invite_requests WHERE id = p_request_id FOR UPDATE;
   IF v_row.id IS NOT NULL THEN
@@ -223,11 +258,15 @@ BEGIN
       RAISE EXCEPTION 'tenant_user_invite:request_conflict' USING ERRCODE = '42501';
     END IF;
   ELSE
-    -- One unresolved provider operation per email, even with different request IDs.
-    IF EXISTS (SELECT 1 FROM public.tenant_user_invite_requests WHERE email = v_email AND organization_id = v_org
-      AND provider_state IN ('ready', 'unknown') AND id <> p_request_id) THEN
-      RAISE EXCEPTION 'tenant_user_invite:provider_outcome_pending' USING ERRCODE = '55000';
-    END IF;
+    -- A rejected dispatch rolls back. Retire stale intent here under the same row lock as dispatch.
+    FOR v_row IN SELECT * FROM public.tenant_user_invite_requests WHERE email = v_email AND organization_id = v_org
+      AND provider_state IN ('ready', 'unknown') FOR UPDATE LOOP
+      IF v_row.provider_state <> 'ready' OR v_row.dispatched_at IS NOT NULL
+         OR public.tenant_user_invite_dispatchable_v1(v_row) THEN
+        RAISE EXCEPTION 'tenant_user_invite:provider_outcome_pending' USING ERRCODE = '55000';
+      END IF;
+      UPDATE public.tenant_user_invite_requests SET provider_state = 'failed' WHERE id = v_row.id;
+    END LOOP;
     INSERT INTO public.tenant_user_invite_requests(id, organization_id, actor_user_id, action,
       email, full_name, user_type, role_id, access_scope_type, access_scope_id, auth_user_id, provider_state)
     VALUES (p_request_id, v_org, auth.uid(), v_action, v_email, v_name, v_type, v_role, v_scope,
@@ -246,17 +285,15 @@ BEGIN
   IF v_row.id IS NULL OR v_row.actor_user_id IS DISTINCT FROM auth.uid() THEN
     RAISE EXCEPTION 'tenant_user_invite:request_unavailable' USING ERRCODE = '42501';
   END IF;
-  PERFORM public.tenant_user_invite_assert_v1(v_row.user_type, v_row.role_id,
-    v_row.access_scope_type, v_row.access_scope_id, NULL);
+  IF public.tenant_user_invite_assert_v1(v_row.user_type, v_row.role_id,
+      v_row.access_scope_type, v_row.access_scope_id, NULL) IS DISTINCT FROM v_row.organization_id THEN
+    RAISE EXCEPTION 'tenant_user_invite:organization_changed' USING ERRCODE = '42501';
+  END IF;
   IF v_row.provider_state = 'ready' THEN
-    IF v_row.action = 'resend' AND NOT EXISTS (
-      SELECT 1 FROM public.rbac_effective_assignments_v1 a
-      JOIN public.users u ON u.id = a.user_id AND u.organization_id = a.organization_id
-      WHERE a.organization_id = v_row.organization_id AND a.role_id = v_row.role_id
-        AND lower(u.email) = v_row.email AND u.user_type = v_row.user_type
-        AND u.access_scope_type = v_row.access_scope_type AND u.access_scope_id IS NOT DISTINCT FROM v_row.access_scope_id
-        AND (v_row.auth_user_id IS NULL OR u.id = v_row.auth_user_id)
-    ) THEN
+    IF public.tenant_user_invite_dispatchable_v1(v_row) IS NOT TRUE THEN
+      IF v_row.action = 'invite' THEN
+        RAISE EXCEPTION 'tenant_user_invite:target_unavailable' USING ERRCODE = '42501';
+      END IF;
       RAISE EXCEPTION 'tenant_user_invite:resend_membership_changed' USING ERRCODE = '42501';
     END IF;
     UPDATE public.tenant_user_invite_requests SET provider_state = 'unknown', dispatched_at = now(), updated_at = now()
@@ -270,7 +307,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.tenant_user_invite_finalize_v1(p_request_id UUID)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
-DECLARE v_row public.tenant_user_invite_requests%ROWTYPE; v_auth_id UUID; v_org UUID;
+DECLARE v_row public.tenant_user_invite_requests%ROWTYPE; v_auth_id UUID; v_org UUID; v_slot RECORD;
 BEGIN
   SELECT * INTO v_row FROM public.tenant_user_invite_requests WHERE id = p_request_id FOR UPDATE;
   IF v_row.id IS NULL OR v_row.actor_user_id IS DISTINCT FROM auth.uid() THEN
@@ -288,33 +325,31 @@ BEGIN
        OR v_auth_id IS DISTINCT FROM v_row.auth_user_id THEN
       RAISE EXCEPTION 'tenant_user_invite:identity_conflict' USING ERRCODE = '42501';
     END IF;
-    PERFORM public.tenant_user_invite_assert_v1(v_row.user_type, v_row.role_id,
-      v_row.access_scope_type, v_row.access_scope_id, v_auth_id);
     IF v_row.auth_created_by_invite THEN
       IF NOT EXISTS (SELECT 1 FROM auth.users WHERE id = v_auth_id
         AND encode(extensions.digest(COALESCE(encrypted_password, ''), 'sha256'), 'hex') = v_row.password_fingerprint) THEN
         RAISE EXCEPTION 'tenant_user_invite:accepted_credentials_changed' USING ERRCODE = '42501';
       END IF;
-    ELSIF NOT EXISTS (SELECT 1 FROM public.users WHERE id = v_auth_id AND organization_id = v_org
-      AND lower(email) = v_row.email AND status = 'active') THEN
+      IF v_row.action = 'invite' THEN
+        INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+          VALUES(v_auth_id, v_org, v_row.email, v_row.full_name, v_row.user_type, 'active', v_row.access_scope_type, v_row.access_scope_id)
+          ON CONFLICT (id) DO NOTHING;
+      END IF;
+    END IF;
+    PERFORM FROM public.users WHERE id = v_auth_id AND organization_id = v_org AND lower(email) = v_row.email FOR UPDATE;
+    IF NOT FOUND THEN
       RAISE EXCEPTION 'tenant_user_invite:existing_membership_changed' USING ERRCODE = '42501';
     END IF;
-    IF v_row.action = 'invite' THEN
-      INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
-        VALUES(v_auth_id, v_org, v_row.email, v_row.full_name, v_row.user_type, 'active', v_row.access_scope_type, v_row.access_scope_id)
-        ON CONFLICT (id) DO NOTHING;
-      PERFORM public.tenant_user_invite_assert_v1(v_row.user_type, v_row.role_id,
-        v_row.access_scope_type, v_row.access_scope_id, v_auth_id);
-      IF public.tenant_user_invite_existing_assignment_v1(v_org, v_auth_id, v_row.role_id) IS NULL THEN
-        INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id, metadata)
-          VALUES(v_org, v_auth_id, v_row.role_id, auth.uid(), jsonb_build_object('tenant_user_invite_request_id', p_request_id));
-      END IF;
-    ELSE
-      IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = v_auth_id AND organization_id = v_org)
-         OR NOT EXISTS (SELECT 1 FROM public.rbac_effective_assignments_v1 WHERE user_id = v_auth_id
-           AND role_id = v_row.role_id AND organization_id = v_org) THEN
-        RAISE EXCEPTION 'tenant_user_invite:resend_membership_changed' USING ERRCODE = '42501';
-      END IF;
+    PERFORM public.tenant_user_invite_assert_v1(v_row.user_type, v_row.role_id,
+      v_row.access_scope_type, v_row.access_scope_id, v_auth_id);
+    SELECT * INTO v_slot FROM public.tenant_user_invite_slot_v1(v_org, v_auth_id, v_row.role_id);
+    IF v_row.action = 'resend' AND (NOT v_slot.eligible OR v_slot.assignment_id IS NULL) THEN
+      RAISE EXCEPTION 'tenant_user_invite:resend_membership_changed' USING ERRCODE = '42501';
+    ELSIF NOT v_slot.eligible THEN
+      RAISE EXCEPTION 'tenant_user_invite:assignment_unavailable' USING ERRCODE = '42501';
+    ELSIF v_slot.assignment_id IS NULL THEN
+      INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id, metadata)
+        VALUES(v_org, v_auth_id, v_row.role_id, auth.uid(), jsonb_build_object('tenant_user_invite_request_id', p_request_id));
     END IF;
     UPDATE public.tenant_user_invite_requests SET membership_state = 'applied', updated_at = now()
       WHERE id = p_request_id RETURNING * INTO v_row;
@@ -329,11 +364,7 @@ GRANT EXECUTE ON FUNCTION public.tenant_user_invite_prepare_v1(UUID, JSONB),
   public.tenant_user_invite_dispatch_v1(UUID), public.tenant_user_invite_finalize_v1(UUID) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.tenant_user_invite_resend_assert_v1(p_args jsonb)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $function$
 DECLARE
   v_is_service BOOLEAN := public.request_role_is_service_v1();
   v_actor_user_id UUID := CASE
@@ -343,127 +374,76 @@ DECLARE
   v_target_org_id UUID := NULLIF(p_args->>'organization_id', '')::uuid;
   v_target_user_id UUID := NULLIF(p_args->>'target_user_id', '')::uuid;
   v_email TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'email', '')), ''));
-  v_actor_org_id UUID;
-  v_target_org UUID;
-  v_target_email TEXT;
-  v_target_status TEXT;
+  v_actor public.users;
+  v_target public.users;
   v_role_key TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'role_key', '')), ''));
-  v_status_is_invited BOOLEAN := FALSE;
-  v_has_active_assignment BOOLEAN := FALSE;
 BEGIN
   IF v_actor_user_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 requires actor_user_id'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 requires actor_user_id' USING ERRCODE = '23502';
   END IF;
 
   IF v_target_user_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 requires target_user_id'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 requires target_user_id' USING ERRCODE = '23502';
   END IF;
 
-  SELECT u.organization_id INTO v_actor_org_id
-    FROM public.users u
-   WHERE u.id = v_actor_user_id;
-
-  IF v_actor_org_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 actor user % not found', v_actor_user_id
-      USING ERRCODE = '23503';
+  SELECT * INTO v_actor FROM public.users WHERE id = v_actor_user_id;
+  IF v_actor.organization_id IS NULL THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 actor user % not found', v_actor_user_id USING ERRCODE = '23503';
   END IF;
 
   IF NOT v_is_service THEN
     PERFORM public.assert_capability_v1('users.manage');
   END IF;
 
-  SELECT u.organization_id, lower(u.email), u.status
-    INTO v_target_org, v_target_email, v_target_status
-    FROM public.users u
-   WHERE u.id = v_target_user_id;
-
-  IF v_target_org IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % not found', v_target_user_id
-      USING ERRCODE = '23503';
+  SELECT * INTO v_target FROM public.users WHERE id = v_target_user_id;
+  IF v_target.organization_id IS NULL THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % not found', v_target_user_id USING ERRCODE = '23503';
   END IF;
 
-  v_target_org_id := COALESCE(v_target_org_id, v_actor_org_id);
+  v_target_org_id := COALESCE(v_target_org_id, v_actor.organization_id);
 
-  IF v_target_org IS DISTINCT FROM v_target_org_id
-     OR (v_actor_org_id IS NOT NULL AND v_target_org_id <> v_actor_org_id AND NOT public.is_platform_user()) THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % outside tenant scope', v_target_user_id
-      USING ERRCODE = '42501';
+  IF v_target.organization_id IS DISTINCT FROM v_target_org_id
+     OR (v_actor.organization_id IS NOT NULL AND v_target_org_id <> v_actor.organization_id AND NOT public.is_platform_user()) THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % outside tenant scope', v_target_user_id USING ERRCODE = '42501';
   END IF;
 
-  -- A client-scoped inviter reaches only people of the own client.
-  IF EXISTS (
-    SELECT 1 FROM public.users actor JOIN public.users target ON target.id = v_target_user_id
-     WHERE actor.id = v_actor_user_id AND actor.access_scope_type IN ('client', 'sender')
-       AND public.client_team_member_client_v1(target.access_scope_type, target.access_scope_id)
-           IS DISTINCT FROM public.client_team_member_client_v1(actor.access_scope_type, actor.access_scope_id)
-  ) THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % outside client scope', v_target_user_id
-      USING ERRCODE = '42501';
+  IF v_actor.access_scope_type IN ('client', 'sender')
+     AND public.client_team_member_client_v1(v_target.access_scope_type, v_target.access_scope_id)
+         IS DISTINCT FROM public.client_team_member_client_v1(v_actor.access_scope_type, v_actor.access_scope_id) THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % outside client scope', v_target_user_id USING ERRCODE = '42501';
   END IF;
 
-  IF v_email IS NOT NULL AND v_email <> v_target_email THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 email does not match target user'
-      USING ERRCODE = '23514';
+  IF v_email IS NOT NULL AND v_email <> lower(v_target.email) THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 email does not match target user' USING ERRCODE = '23514';
   END IF;
 
   IF v_role_key IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 requires role_key'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 requires role_key' USING ERRCODE = '23502';
   END IF;
 
-  SELECT COALESCE((lv.metadata->>'is_invited')::boolean, FALSE)
-    INTO v_status_is_invited
-    FROM public.lookup_definitions ld
-    JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
-   WHERE ld.category = 'user_status'
-     AND lv.value = v_target_status
-   LIMIT 1;
-
-  IF NOT COALESCE(v_status_is_invited, FALSE) THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % is not invited', v_target_user_id
-      USING ERRCODE = '23514';
+  IF NOT EXISTS (SELECT FROM public.lookup_definitions ld JOIN public.lookup_values lv ON lv.lookup_definition_id = ld.id
+    WHERE ld.category = 'user_status' AND lv.value = v_target.status AND (lv.metadata->>'is_invited')::boolean) THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 target user % is not invited', v_target_user_id USING ERRCODE = '23514';
   END IF;
 
   IF p_args->>'scope_node_id' IS NOT NULL THEN
     RAISE EXCEPTION 'tenant_user_invite:scope_outside_tenant' USING ERRCODE = '42501';
   END IF;
-  SELECT EXISTS (
-    SELECT 1
-      FROM public.rbac_effective_assignments_v1 a
-      JOIN public.rbac_roles r ON r.id = a.role_id
-     WHERE a.organization_id = v_target_org
-       AND a.user_id = v_target_user_id
-       AND r.organization_id = v_target_org AND r.is_active
-       AND r.key = v_role_key
-  ) INTO v_has_active_assignment;
-
-  IF NOT COALESCE(v_has_active_assignment, FALSE) THEN
-    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 role_key % is not actively assigned to target user %', v_role_key, v_target_user_id
-      USING ERRCODE = '23514';
+  IF NOT EXISTS (SELECT FROM public.rbac_effective_assignments_v1 a
+    JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id AND r.is_active
+    WHERE a.organization_id = v_target.organization_id AND a.user_id = v_target_user_id AND r.key = v_role_key) THEN
+    RAISE EXCEPTION 'tenant_user_invite_resend_assert_v1 role_key % is not actively assigned to target user %', v_role_key, v_target_user_id USING ERRCODE = '23514';
   END IF;
 
-  RETURN jsonb_build_object(
-    'ok', true,
-    'actor_user_id', v_actor_user_id,
-    'target_user_id', v_target_user_id,
-    'organization_id', v_target_org,
-    'email', v_target_email,
-    'role_key', v_role_key,
-    'status', v_target_status
-  );
+  RETURN jsonb_build_object('ok', true, 'actor_user_id', v_actor_user_id, 'target_user_id', v_target_user_id,
+    'organization_id', v_target.organization_id, 'email', lower(v_target.email), 'role_key', v_role_key, 'status', v_target.status);
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.tenant_user_invite_resend_assert_v1(JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.tenant_user_invite_resend_assert_v1(JSONB) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.tenant_user_invite_apply_v1(p_args jsonb)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $function$
 DECLARE
   v_is_service BOOLEAN := public.request_role_is_service_v1();
   v_actor_user_id UUID := COALESCE(NULLIF(p_args->>'actor_user_id', '')::uuid, auth.uid());
@@ -490,21 +470,21 @@ DECLARE
   v_user_type TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'user_type', '')), ''));
   v_default_user_type TEXT;
   v_role_id UUID;
-  v_assignment_id UUID;
+  v_slot RECORD;
+  v_resend BOOLEAN := COALESCE(p_args->>'action', 'invite') = 'resend';
+  v_event JSONB;
   v_idempotent BOOLEAN := FALSE;
   v_status TEXT;
   v_correlation_id UUID := gen_random_uuid();
   v_decision_id UUID := gen_random_uuid();
 BEGIN
   IF v_actor_user_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires actor_user_id'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires actor_user_id' USING ERRCODE = '23502';
   END IF;
 
   SELECT u.* INTO v_actor FROM public.users u WHERE u.id = v_actor_user_id;
   IF v_actor.id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 actor user % not found', v_actor_user_id
-      USING ERRCODE = '23503';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 actor user % not found', v_actor_user_id USING ERRCODE = '23503';
   END IF;
 
   v_target_org_id := COALESCE(v_target_org_id, v_actor.organization_id);
@@ -553,18 +533,15 @@ BEGIN
   END IF;
 
   IF v_target_org_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires organization_id'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires organization_id' USING ERRCODE = '23502';
   END IF;
 
   IF v_email IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires email'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires email' USING ERRCODE = '23502';
   END IF;
 
   IF v_role_key IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires role_key'
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires role_key' USING ERRCODE = '23502';
   END IF;
 
   SELECT lv.value INTO v_default_user_type
@@ -593,48 +570,39 @@ BEGIN
        AND lv.status = 'active'
        AND lv.value = v_user_type
   ) THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 unsupported user_type %', v_user_type
-      USING ERRCODE = '23514';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 unsupported user_type %', v_user_type USING ERRCODE = '23514';
   END IF;
 
   IF v_user_type IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 user_type lookup has no active default'
-      USING ERRCODE = '23514';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 user_type lookup has no active default' USING ERRCODE = '23514';
   END IF;
 
   IF v_access_scope_type NOT IN ('platform', 'tenant', 'client', 'sender') THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 unsupported access_scope_type %', v_access_scope_type
-      USING ERRCODE = '23514';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 unsupported access_scope_type %', v_access_scope_type USING ERRCODE = '23514';
   END IF;
 
   IF v_access_scope_type IN ('platform', 'tenant') THEN
     v_access_scope_id := NULL;
   ELSIF v_access_scope_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires access_scope_id for %', v_access_scope_type
-      USING ERRCODE = '23502';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires access_scope_id for %', v_access_scope_type USING ERRCODE = '23502';
   END IF;
 
-  SELECT u.* INTO v_existing
-    FROM public.users u
-   WHERE lower(u.email) = v_email
-   LIMIT 1;
+  SELECT * INTO v_existing FROM public.users WHERE lower(email) = v_email LIMIT 1 FOR UPDATE;
+  IF NOT FOUND AND v_auth_user_id IS NOT NULL THEN
+    SELECT * INTO v_existing FROM public.users WHERE id = v_auth_user_id FOR UPDATE;
+  END IF;
 
   -- The answer never tells a client administrator whether another account uses the address.
-  IF v_client_team THEN
-    IF v_existing.id IS NULL AND v_auth_user_id IS NOT NULL THEN
-      SELECT u.* INTO v_existing FROM public.users u WHERE u.id = v_auth_user_id;
+  IF v_client_team AND v_existing.id IS NOT NULL THEN
+    IF v_existing.organization_id IS DISTINCT FROM v_actor.organization_id
+       OR v_existing.user_type NOT IN ('client_admin', 'sender_user')
+       OR public.client_team_member_client_v1(v_existing.access_scope_type, v_existing.access_scope_id)
+          IS DISTINCT FROM v_actor.access_scope_id THEN
+      RAISE EXCEPTION 'client_team:email_unavailable' USING ERRCODE = '23505';
     END IF;
-    IF v_existing.id IS NOT NULL THEN
-      IF v_existing.organization_id IS DISTINCT FROM v_actor.organization_id
-         OR v_existing.user_type NOT IN ('client_admin', 'sender_user')
-         OR public.client_team_member_client_v1(v_existing.access_scope_type, v_existing.access_scope_id)
-            IS DISTINCT FROM v_actor.access_scope_id THEN
-        RAISE EXCEPTION 'client_team:email_unavailable' USING ERRCODE = '23505';
-      END IF;
-      IF v_existing.status IS DISTINCT FROM 'invited' OR v_existing.user_type <> v_role_key
-         OR v_existing.access_scope_id IS DISTINCT FROM v_access_scope_id THEN
-        RAISE EXCEPTION 'client_team:already_member' USING ERRCODE = '23505';
-      END IF;
+    IF v_existing.status IS DISTINCT FROM 'invited' OR v_existing.user_type <> v_role_key
+       OR v_existing.access_scope_id IS DISTINCT FROM v_access_scope_id THEN
+      RAISE EXCEPTION 'client_team:already_member' USING ERRCODE = '23505';
     END IF;
   END IF;
 
@@ -643,23 +611,7 @@ BEGIN
     IF v_actor.access_scope_type IS DISTINCT FROM 'platform' THEN
       RAISE EXCEPTION 'tenant_user_invite:email_unavailable' USING ERRCODE = '23505';
     END IF;
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 email % already belongs to another organization', v_email
-      USING ERRCODE = '23505';
-  END IF;
-
-  IF v_existing.id IS NULL AND v_auth_user_id IS NOT NULL THEN
-    SELECT u.* INTO v_existing
-      FROM public.users u
-     WHERE u.id = v_auth_user_id
-     LIMIT 1;
-
-    IF v_existing.id IS NOT NULL AND v_existing.organization_id IS DISTINCT FROM v_target_org_id THEN
-      IF v_actor.access_scope_type IS DISTINCT FROM 'platform' THEN
-        RAISE EXCEPTION 'tenant_user_invite:email_unavailable' USING ERRCODE = '23505';
-      END IF;
-      RAISE EXCEPTION 'tenant_user_invite_apply_v1 auth user % already belongs to another organization', v_auth_user_id
-        USING ERRCODE = '23505';
-    END IF;
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 email % already belongs to another organization', v_email USING ERRCODE = '23505';
   END IF;
 
   SELECT t.* INTO v_template FROM public.rbac_role_templates t
@@ -668,8 +620,7 @@ BEGIN
   WHERE r.organization_id = v_target_org_id AND r.key = v_role_key FOR UPDATE;
 
   IF (v_role.id IS NULL AND v_template.id IS NULL) OR v_role.is_active IS FALSE THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 role_key % not found or provisionable for org %', v_role_key, v_target_org_id
-      USING ERRCODE = '23503';
+    RAISE EXCEPTION 'tenant_user_invite_apply_v1 role_key % not found or provisionable for org %', v_role_key, v_target_org_id USING ERRCODE = '23503';
   END IF;
 
   -- Preflight and apply check the rights the invitation would confer.
@@ -682,150 +633,86 @@ BEGIN
   IF p_args->>'scope_node_id' IS NOT NULL THEN
     RAISE EXCEPTION 'tenant_user_invite:scope_outside_tenant' USING ERRCODE = '42501';
   END IF;
-  IF v_preflight_only THEN
-    PERFORM public.tenant_user_invite_existing_assignment_v1(v_target_org_id, v_existing.id, v_role.id);
-    RETURN jsonb_build_object(
-      'ok', true,
-      'preflight_only', true,
-      'organization_id', v_target_org_id,
-      'role_key', v_role_key,
-      'existing_user_id', v_existing.id,
-      'existing_access_scope_type', v_existing.access_scope_type
-    );
+  IF COALESCE(p_args->>'action', 'invite') NOT IN ('invite', 'resend') THEN
+    RAISE EXCEPTION 'tenant_user_invite:invalid_request' USING ERRCODE = '22023';
   END IF;
-
+  -- Older Edge calls identify a delivered resend by an existing account and a sent email.
+  v_resend := v_resend OR (v_existing.id IS NOT NULL AND v_invite_email_sent);
+  IF v_existing.id IS NOT NULL AND (COALESCE(v_existing.status, '') NOT IN ('active', 'invited')
+      OR lower(v_existing.email) IS DISTINCT FROM v_email
+      OR (NOT v_preflight_only AND v_auth_user_id IS NOT NULL AND v_auth_user_id <> v_existing.id)) THEN
+    RAISE EXCEPTION 'tenant_user_invite:target_unavailable' USING ERRCODE = '42501';
+  END IF;
+  IF v_resend AND (v_existing.id IS NULL OR v_existing.status IS DISTINCT FROM 'invited'
+      OR (p_args->>'target_user_id' IS NOT NULL AND (p_args->>'target_user_id')::uuid <> v_existing.id)) THEN
+    RAISE EXCEPTION 'tenant_user_invite:resend_membership_changed' USING ERRCODE = '42501';
+  END IF;
   v_target_user_id := COALESCE(v_existing.id, v_auth_user_id);
-
-  IF v_target_user_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires auth_user_id for a new user'
-      USING ERRCODE = '23502';
-  END IF;
-
-  v_status := CASE WHEN v_invite_email_sent OR v_invite_email_requested THEN 'invited' ELSE 'active' END;
+  v_role_id := v_role.id;
+  v_status := CASE WHEN v_resend OR v_invite_email_sent OR v_invite_email_requested THEN 'invited' ELSE 'active' END;
   v_full_name := COALESCE(v_full_name, v_email);
 
-  INSERT INTO public.users (
-    id,
-    organization_id,
-    email,
-    full_name,
-    user_type,
-    status,
-    access_scope_type,
-    access_scope_id
-  ) VALUES (
-    v_target_user_id,
-    v_target_org_id,
-    v_email,
-    v_full_name,
-    v_user_type,
-    v_status,
-    v_access_scope_type,
-    v_access_scope_id
-  )
-  ON CONFLICT (id) DO UPDATE
-  SET email = EXCLUDED.email,
-      full_name = COALESCE(NULLIF(public.users.full_name, ''), EXCLUDED.full_name)
-  RETURNING id INTO v_target_user_id;
-
-  IF v_template.id IS NOT NULL THEN
-    PERFORM public.provision_rbac_roles_from_templates_v1(v_target_org_id, ARRAY[v_role_key], NULL);
+  IF NOT v_preflight_only AND NOT v_resend THEN
+    IF v_target_user_id IS NULL THEN
+      RAISE EXCEPTION 'tenant_user_invite_apply_v1 requires auth_user_id for a new user' USING ERRCODE = '23502';
+    END IF;
+    IF v_existing.id IS NULL THEN
+      INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+        VALUES(v_target_user_id, v_target_org_id, v_email, v_full_name, v_user_type, v_status, v_access_scope_type, v_access_scope_id);
+    ELSIF NULLIF(v_existing.full_name, '') IS NULL THEN
+      UPDATE public.users SET full_name = v_full_name WHERE id = v_existing.id;
+    END IF;
+    IF v_template.id IS NOT NULL THEN
+      PERFORM public.provision_rbac_roles_from_templates_v1(v_target_org_id, ARRAY[v_role_key], NULL);
+      SELECT id INTO v_role_id FROM public.rbac_roles
+       WHERE organization_id = v_target_org_id AND key = v_role_key AND is_active FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant_user_invite_apply_v1 role_key % not found in org %', v_role_key, v_target_org_id USING ERRCODE = '23503';
+      END IF;
+    END IF;
   END IF;
 
-  SELECT r.id INTO v_role_id
-    FROM public.rbac_roles r
-   WHERE r.organization_id = v_target_org_id
-     AND r.key = v_role_key AND r.is_active
-   LIMIT 1;
-
-  IF v_role_id IS NULL THEN
-    RAISE EXCEPTION 'tenant_user_invite_apply_v1 role_key % not found in org %', v_role_key, v_target_org_id
-      USING ERRCODE = '23503';
+  SELECT * INTO v_slot FROM public.tenant_user_invite_slot_v1(v_target_org_id, v_target_user_id, v_role_id);
+  IF NOT v_slot.eligible OR (v_resend AND v_slot.assignment_id IS NULL) THEN
+    RAISE EXCEPTION 'tenant_user_invite:assignment_unavailable' USING ERRCODE = '42501';
+  END IF;
+  IF v_preflight_only THEN
+    RETURN jsonb_build_object('ok', true, 'preflight_only', true, 'organization_id', v_target_org_id,
+      'role_key', v_role_key, 'existing_user_id', v_existing.id, 'existing_access_scope_type', v_existing.access_scope_type);
+  END IF;
+  v_idempotent := v_slot.assignment_id IS NOT NULL;
+  IF NOT v_idempotent THEN
+    INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id, metadata)
+      VALUES(v_target_org_id, v_target_user_id, v_role_id, v_actor_user_id, jsonb_strip_nulls(jsonb_build_object(
+        'source', 'tenant_user_invite_apply_v1', 'invite_email_sent', v_invite_email_sent,
+        'send_invite_email_requested', v_invite_email_requested, 'invite_redirect_to', v_invite_redirect_to)))
+      RETURNING id INTO v_slot.assignment_id;
   END IF;
 
-  v_assignment_id := public.tenant_user_invite_existing_assignment_v1(v_target_org_id, v_target_user_id, v_role_id);
-  IF v_assignment_id IS NULL THEN
-    INSERT INTO public.rbac_user_role_assignments (
-      organization_id,
-      user_id,
-      role_id,
-      assigned_by_user_id,
-      metadata
-    ) VALUES (
-      v_target_org_id,
-      v_target_user_id,
-      v_role_id,
-      v_actor_user_id,
-      jsonb_strip_nulls(jsonb_build_object(
-        'source', 'tenant_user_invite_apply_v1',
-        'invite_email_sent', v_invite_email_sent,
-        'send_invite_email_requested', v_invite_email_requested,
-        'invite_redirect_to', v_invite_redirect_to
-      ))
-    )
-    RETURNING id INTO v_assignment_id;
-  ELSE
-    v_idempotent := TRUE;
-  END IF;
-
+  v_event := jsonb_strip_nulls(jsonb_build_object('actor_user_id', v_actor_user_id, 'email', v_email,
+    'role_key', v_role_key, 'user_type', v_user_type, 'invite_email_sent', v_invite_email_sent,
+    'send_invite_email_requested', v_invite_email_requested, 'idempotent_no_op', v_idempotent))
+    || jsonb_build_object('invite_redirect_to', v_invite_redirect_to);
   INSERT INTO public.decision_log (
     id, organization_id, decision_category, resource_type, resource_id,
     decision_point, decision_outcome, decision_inputs, performed_by_system,
     correlation_id, settings_resolution_id
   ) VALUES (
-    v_decision_id, v_target_org_id,
-    'users.invite', 'user', v_target_user_id,
-    'tenant_user_invite_apply_v1',
+    v_decision_id, v_target_org_id, 'users.invite', 'user', v_target_user_id, 'tenant_user_invite_apply_v1',
     CASE WHEN v_idempotent THEN 'idempotent_existing_assignment' ELSE 'invited' END,
-    jsonb_strip_nulls(jsonb_build_object(
-      'actor_user_id', v_actor_user_id,
-      'email', v_email,
-      'role_key', v_role_key,
-      'user_type', v_user_type,
-      'access_scope_type', v_access_scope_type,
-      'access_scope_id', v_access_scope_id,
-      'invite_email_sent', v_invite_email_sent,
-      'send_invite_email_requested', v_invite_email_requested,
-      'idempotent_no_op', v_idempotent
-    )) || jsonb_build_object('invite_redirect_to', v_invite_redirect_to),
+    v_event || jsonb_strip_nulls(jsonb_build_object('access_scope_type', v_access_scope_type, 'access_scope_id', v_access_scope_id)),
     'tenant_user_invite_apply_v1', v_correlation_id, v_decision_id
   );
-
-  INSERT INTO public.domain_events (
-    organization_id, event_type, resource_type, resource_id, payload,
-    correlation_id, status
-  ) VALUES (
-    v_target_org_id, 'user.invited', 'user', v_target_user_id,
-    jsonb_strip_nulls(jsonb_build_object(
-      'actor_user_id', v_actor_user_id,
-      'email', v_email,
-      'role_key', v_role_key,
-      'user_type', v_user_type,
-      'invite_email_sent', v_invite_email_sent,
-      'send_invite_email_requested', v_invite_email_requested,
-      'idempotent_no_op', v_idempotent
-    )) || jsonb_build_object('invite_redirect_to', v_invite_redirect_to),
-    v_correlation_id, 'pending'
-  );
+  INSERT INTO public.domain_events(organization_id, event_type, resource_type, resource_id, payload, correlation_id, status)
+    VALUES(v_target_org_id, 'user.invited', 'user', v_target_user_id, v_event, v_correlation_id, 'pending');
 
   RETURN jsonb_strip_nulls(jsonb_build_object(
-    'ok', true,
-    'user_id', v_target_user_id,
-    'organization_id', v_target_org_id,
-    'email', v_email,
-    'full_name', v_full_name,
-    'user_type', v_user_type,
-    'role_key', v_role_key,
-    'status', v_status,
-    'access_scope_type', v_access_scope_type,
-    'access_scope_id', v_access_scope_id,
-    'rbac_user_role_assignment_id', v_assignment_id,
-    'invite_email_sent', v_invite_email_sent,
-    'invite_redirect_to', v_invite_redirect_to,
-    'idempotent_no_op', v_idempotent,
-    'correlation_id', v_correlation_id,
-    'settings_resolution_id', v_decision_id
-  ));
+    'ok', true, 'user_id', v_target_user_id, 'organization_id', v_target_org_id,
+    'email', v_email, 'full_name', v_full_name, 'user_type', v_user_type, 'role_key', v_role_key, 'status', v_status,
+    'access_scope_type', v_access_scope_type, 'access_scope_id', v_access_scope_id,
+    'rbac_user_role_assignment_id', v_slot.assignment_id, 'invite_email_sent', v_invite_email_sent,
+    'invite_redirect_to', v_invite_redirect_to, 'idempotent_no_op', v_idempotent,
+    'correlation_id', v_correlation_id, 'settings_resolution_id', v_decision_id));
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.tenant_user_invite_apply_v1(jsonb) FROM PUBLIC, anon, authenticated;
