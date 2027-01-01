@@ -5,8 +5,28 @@ SET LOCAL lock_timeout = '30s';
 -- durable queue, so no credential or export data crosses a SQL HTTP boundary.
 INSERT INTO public.worker_registry (worker_name, worker_type, description, schedule)
 VALUES ('platform_export_worker', 'maintenance', 'Publish private platform exports via the scheduled Edge wake.', '* * * * *');
-INSERT INTO public.cron_config (worker_name, interval_seconds, batch_size, notes)
-VALUES ('platform_export_worker', 55, 20, 'Minimum sweep gap and maximum cleanup batch per invocation.');
+INSERT INTO public.cron_config (worker_name, interval_seconds, batch_size, enabled, notes)
+VALUES ('platform_export_worker', 55, 20, false, 'Minimum sweep gap and maximum cleanup batch per invocation.');
+
+-- The follow-up erasure migration installs the reservations, hold checks and
+-- Storage triggers. Configuration alone must never enable an unfenced writer.
+CREATE FUNCTION public.platform_export_worker_enabled_v1()
+RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT EXISTS (
+    SELECT FROM public.cron_config c JOIN public.worker_registry w USING (worker_name)
+    WHERE c.worker_name = 'platform_export_worker' AND c.enabled AND w.is_active
+  ) AND to_regprocedure('public.platform_export_erasure_ready_v1(uuid)') IS NOT NULL
+    AND to_regprocedure('public.tenant_storage_clear_v1(uuid)') IS NOT NULL
+    AND to_regprocedure('api.platform_export_begin_upload_v1(uuid)') IS NOT NULL
+    AND to_regprocedure('public.platform_export_cleanup_allowed_v1(uuid)') IS NOT NULL
+    AND to_regprocedure('public.platform_export_key_v1(uuid)') IS NOT NULL
+    AND (SELECT count(DISTINCT tgtype) = 3 FROM pg_trigger
+      WHERE tgrelid = 'storage.objects'::regclass AND tgenabled IN ('O','A')
+        AND tgfoid = to_regprocedure('public.platform_export_guard_object_v1()')
+        AND tgtype IN (7,11,19)); -- BEFORE ROW insert, delete, update
+$$;
+REVOKE ALL ON FUNCTION public.platform_export_worker_enabled_v1()
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor, edge_api_caller_role;
 
 CREATE FUNCTION api.platform_export_dispatch_v1()
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $function$
@@ -20,10 +40,9 @@ BEGIN
 
   -- Serialize admission across relay instances, including when the queue is empty.
   PERFORM 1 FROM public.cron_config c
-    JOIN public.worker_registry w USING (worker_name)
-    WHERE c.worker_name = 'platform_export_worker' AND w.is_active
-    FOR UPDATE OF c SKIP LOCKED;
-  IF NOT FOUND THEN RETURN '{}'::jsonb; END IF;
+    WHERE c.worker_name = 'platform_export_worker' AND c.enabled
+    FOR UPDATE SKIP LOCKED;
+  IF NOT FOUND OR public.platform_export_worker_enabled_v1() IS NOT TRUE THEN RETURN '{}'::jsonb; END IF;
   SELECT least(t.batch_size, 100) INTO v_batch
     FROM public.check_throttle('platform_export_worker') t WHERE t.should_run;
   IF NOT FOUND THEN RETURN '{}'::jsonb; END IF;
@@ -40,67 +59,88 @@ BEGIN
     PERFORM api.platform_export_fail_v1(jsonb_build_object('job_id', v_id, 'error_code', 'worker_timeout'));
   END LOOP;
 
-  -- Storage is the retry ledger. A cancelled upload that finishes late or a
-  -- failed DELETE remains visible for the next sweep. Only consider our exact
-  -- upload path, even if the associated job has since been removed.
+  -- Filter held objects before limiting. The Storage trigger repeats the
+  -- check under lock. Missing job scope cannot prove permission to delete.
   SELECT coalesce(jsonb_agg(stale.id), '[]'::jsonb) INTO v_cleanup
   FROM (
-    SELECT o.id FROM (
-      SELECT created_at, substring(name COLLATE "C" FROM
-        '^platform-exports/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/export[.]json$')::uuid AS id
-      FROM storage.objects WHERE bucket_id = 'platform-exports'
-    ) o
-    LEFT JOIN public.platform_export_jobs j ON j.id = o.id
-    WHERE o.id IS NOT NULL
-      AND (j.id IS NULL OR j.status IN ('failed','cancelled','expired')
-        OR (j.status = 'ready' AND j.artifact_expires_at <= statement_timestamp()))
-    ORDER BY o.created_at LIMIT v_batch
+    SELECT j.id FROM public.platform_export_jobs j
+    JOIN storage.objects o ON o.bucket_id = 'platform-exports'
+      AND o.name = public.platform_export_key_v1(j.id)
+    WHERE (j.status IN ('failed','cancelled','expired')
+      OR (j.status = 'ready' AND j.artifact_expires_at <= statement_timestamp()))
+      AND public.platform_export_cleanup_allowed_v1(j.id) IS TRUE
+    ORDER BY o.created_at, j.id LIMIT v_batch
   ) stale;
-
-  IF EXISTS (SELECT FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE) THEN
-    FOR v_id IN
-      SELECT id FROM public.platform_export_jobs
-      WHERE status = 'queued' ORDER BY created_at, id LIMIT v_batch FOR UPDATE SKIP LOCKED
-    LOOP
-      -- A revoked scope cannot be claimed. Record that decision without
-      -- leaving the oldest request at the front of the queue forever.
-      IF public.platform_export_scope_open_v1(v_id) IS NOT TRUE THEN
-        UPDATE public.platform_export_jobs SET status = 'failed', error_code = 'export_scope_unavailable',
-          updated_at = statement_timestamp() WHERE id = v_id;
-        INSERT INTO public.platform_export_job_events (job_id, event_type, metadata)
-        VALUES (v_id, 'failed', '{"error_code":"export_scope_unavailable"}'::jsonb);
-        CONTINUE;
-      END IF;
-      v_job := api.platform_export_claim_v1(v_id);
-      -- Omit ticket, reason, actor and tenant names from the transport.
-      v_job := jsonb_build_object('id', v_id, 'status', v_job->'status',
-        'tenant_ids', v_job->'tenant_ids', 'datasets', v_job->'datasets');
-      EXIT;
-    END LOOP;
-  ELSIF EXISTS (SELECT FROM public.platform_export_jobs WHERE status = 'queued') THEN
-    RAISE EXCEPTION 'private_export_bucket_required' USING ERRCODE = '42501';
+  -- Return drift as data so timeout failures commit and exposed terminal
+  -- files can still be deleted. A SQL exception would undo both decisions.
+  IF NOT EXISTS (SELECT FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE) THEN
+    RETURN jsonb_build_object('cleanup', v_cleanup, 'bucket_blocked', true);
   END IF;
+  -- A failed or ambiguous delete must not race publication on the same wake.
+  IF jsonb_array_length(v_cleanup) > 0 THEN
+    RETURN jsonb_build_object('cleanup', v_cleanup);
+  END IF;
+
+  FOR v_id IN
+    SELECT id FROM public.platform_export_jobs
+    WHERE status = 'queued' ORDER BY created_at, id LIMIT v_batch FOR UPDATE SKIP LOCKED
+  LOOP
+    -- A revoked scope cannot be claimed. Record that decision without
+    -- leaving the oldest request at the front of the queue forever.
+    IF public.platform_export_scope_open_v1(v_id) IS NOT TRUE THEN
+      UPDATE public.platform_export_jobs SET status = 'failed', error_code = 'export_scope_unavailable',
+        updated_at = statement_timestamp() WHERE id = v_id;
+      INSERT INTO public.platform_export_job_events (job_id, event_type, metadata)
+      VALUES (v_id, 'failed', '{"error_code":"export_scope_unavailable"}'::jsonb);
+      CONTINUE;
+    END IF;
+    v_job := api.platform_export_claim_v1(v_id);
+    -- Omit ticket, reason, actor and tenant names from the transport.
+    v_job := jsonb_build_object('id', v_id, 'status', v_job->'status',
+      'tenant_ids', v_job->'tenant_ids', 'datasets', v_job->'datasets');
+    EXIT;
+  END LOOP;
   RETURN jsonb_build_object('job', v_job, 'cleanup', v_cleanup);
 END;
 $function$;
 
--- Recheck after the last page, before sending any bytes to Storage. Completion
--- independently checks the same policy if access changes during the upload.
-CREATE FUNCTION api.platform_export_can_upload_v1(p_job_id uuid)
-RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $function$
+-- Reserve exactly once before streaming. Do not enter a missing dependency
+-- during the interval between the consumer and erasure migrations.
+CREATE FUNCTION api.platform_export_reserve_v1(p_job_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM public.platform_export_assert_worker_v1();
-  RETURN EXISTS (
-    SELECT FROM public.platform_export_jobs j
-    WHERE j.id = p_job_id AND j.status = 'processing'
-      AND public.platform_export_scope_open_v1(j.id)
-      AND EXISTS (SELECT FROM storage.buckets WHERE id = 'platform-exports' AND public IS FALSE)
-  );
+  IF public.platform_export_worker_enabled_v1() IS NOT TRUE THEN RETURN false; END IF;
+  RETURN api.platform_export_begin_upload_v1(p_job_id);
 END;
-$function$;
+$$;
 
-REVOKE ALL ON FUNCTION api.platform_export_dispatch_v1(), api.platform_export_can_upload_v1(uuid)
+-- Recheck the deadline in the database even if the HTTP response arrives
+-- after the worker's abort signal. The backend owns scope and object checks.
+CREATE FUNCTION api.platform_export_publish_v1(p_args jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE v_deadline timestamptz; v_result jsonb;
+BEGIN
+  PERFORM public.platform_export_assert_worker_v1();
+  SELECT started_at + interval '55 seconds' INTO v_deadline FROM public.platform_export_jobs
+    WHERE id = (p_args->>'job_id')::uuid AND status = 'processing' FOR UPDATE;
+  IF NOT FOUND OR public.platform_export_worker_enabled_v1() IS NOT TRUE
+     OR v_deadline IS NULL OR v_deadline <= clock_timestamp() THEN
+    RAISE EXCEPTION 'export_publication_refused' USING ERRCODE = '42501';
+  END IF;
+  v_result := api.platform_export_complete_v1(p_args);
+  -- Roll back both publication and its event if completion itself stalled.
+  IF v_deadline <= clock_timestamp() THEN
+    RAISE EXCEPTION 'export_publication_refused' USING ERRCODE = '42501';
+  END IF;
+  RETURN v_result;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION api.platform_export_dispatch_v1(), api.platform_export_reserve_v1(uuid),
+  api.platform_export_publish_v1(jsonb)
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor, edge_api_caller_role;
-GRANT EXECUTE ON FUNCTION api.platform_export_dispatch_v1(), api.platform_export_can_upload_v1(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION api.platform_export_dispatch_v1(), api.platform_export_reserve_v1(uuid),
+  api.platform_export_publish_v1(jsonb) TO service_role;
 
 COMMIT;

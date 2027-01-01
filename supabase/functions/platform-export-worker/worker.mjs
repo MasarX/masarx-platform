@@ -44,18 +44,29 @@ function transport(origin, serviceKey, fetchImpl) {
       return readRequestText(response, limit);
     },
     async upload(id, parts, signal) {
-      const form = new FormData();
-      form.append("cacheControl", "0");
-      form.append("", new Blob(parts, { type: "application/json" }), "export.json");
-      const response = await send(`/storage/v1/object/${BUCKET}/${keyFor(id)}`, form, { "x-upsert": "false" }, signal);
+      const response = await send(`/storage/v1/object/${BUCKET}/${keyFor(id)}`,
+        new Blob(parts, { type: "application/json" }), {
+          "content-type": "application/json", "cache-control": "private, no-store", "x-upsert": "false",
+        }, signal);
       await response.body?.cancel();
     },
-    async remove(ids) {
-      if (!Array.isArray(ids) || ids.length > 100 || !ids.every(uuid)) throw new Error("export_cleanup_invalid");
-      if (!ids.length) return;
-      const response = await send(`/storage/v1/object/${BUCKET}`, JSON.stringify({ prefixes: ids.map(keyFor) }),
-        { "content-type": "application/json" }, AbortSignal.timeout(5_000), "DELETE");
-      await response.body?.cancel();
+    async remove(ids, signal) {
+      if (!Array.isArray(ids) || ids.length > 100 || new Set(ids).size !== ids.length || !ids.every(uuid)) {
+        throw new Error("export_cleanup_invalid");
+      }
+      // Only single-object DELETE waits for backend deletion in the same
+      // transaction as the receipt. Bound parallelism and join every request.
+      for (let i = 0; i < ids.length; i += 4) {
+        signal.throwIfAborted();
+        const results = await Promise.allSettled(ids.slice(i, i + 4).map(async id => {
+          const response = await send(`/storage/v1/object/${BUCKET}/${keyFor(id)}`, undefined, {}, signal, "DELETE");
+          const receipt = JSON.parse(await readRequestText(response, 1024));
+          if (response.status !== 200 || receipt?.message !== "Successfully deleted") {
+            throw new Error("export_cleanup_unconfirmed");
+          }
+        }));
+        if (results.some(result => result.status === "rejected")) throw new Error("export_cleanup_failed");
+      }
     },
   };
 }
@@ -125,27 +136,24 @@ async function publish(job, api, signal) {
   try {
     const { parts, count } = await collect(job, api, signal);
     stage = "authorization";
-    if (JSON.parse(await api.rpc("can_upload", { p_job_id: job.id }, signal)) !== true) {
+    if (JSON.parse(await api.rpc("reserve", { p_job_id: job.id }, signal)) !== true) {
       throw new Error("export_scope_unavailable");
     }
     stage = "upload";
     await api.upload(job.id, parts, signal);
+    signal.throwIfAborted();
     stage = "complete";
-    const completed = JSON.parse(await api.rpc("complete", { p_args: {
+    const completed = JSON.parse(await api.rpc("publish", { p_args: {
       job_id: job.id, artifact_bucket: BUCKET, artifact_key: keyFor(job.id),
       artifact_expires_at: new Date(Date.now() + 3_600_000).toISOString(), row_count: count,
     } }, signal));
     if (completed?.status !== "ready" || completed.id !== job.id) throw new Error("export_not_ready");
   } catch {
-    // On an ambiguous completion never remove a committed artifact. Only a
-    // confirmed failure owns immediate cleanup. Cancellation and lost replies
-    // are reconciled by the next sweep against terminal database state.
-    const result = JSON.parse(await api.rpc("fail", { p_args: {
+    // Never delete directly on failure. Only a later sweep with positive
+    // hold and object-identity evidence can reconcile a private upload.
+    await api.rpc("fail", { p_args: {
       job_id: job.id, error_code: signal.aborted ? "worker_timeout" : `export_${stage}_failed`,
-    } }, AbortSignal.timeout(5_000)));
-    if ((stage === "upload" || stage === "complete") && result?.id === job.id && result.status === "failed") {
-      await api.remove([job.id]);
-    }
+    } }, AbortSignal.timeout(5_000));
     throw new Error("export_failed");
   }
 }
@@ -159,14 +167,16 @@ export function createExportWorker({ supabaseUrl, serviceKey, callerJwt, fetchIm
     if (!serviceKey || !supabaseUrl) return edge.error(503, "export_unconfigured");
     const signal = AbortSignal.timeout(55_000);
     try {
-      const { job, cleanup = [] } = JSON.parse(await api.rpc("dispatch", {}, signal));
+      const { job, cleanup = [], bucket_blocked = false } = JSON.parse(await api.rpc("dispatch", {}, signal));
       // Without a confirmed claim, do not enter the publication failure path
       // or accept a contradictory request to delete an in-flight upload.
-      if (job != null && (!uuid(job.id) || job.status !== "processing" || cleanup.includes(job.id))) {
+      if (!Array.isArray(cleanup) || typeof bucket_blocked !== "boolean" ||
+        (job != null && (bucket_blocked || !uuid(job.id) || job.status !== "processing" || cleanup.length))) {
         return edge.error(502, "export_dispatch_failed");
       }
-      const results = await Promise.allSettled([api.remove(cleanup), job && publish(job, api, signal)]);
-      if (results.some(result => result.status === "rejected")) return edge.error(502, "export_sweep_failed");
+      if (job) await publish(job, api, signal);
+      else await api.remove(cleanup, signal);
+      if (bucket_blocked) return edge.error(503, "private_export_bucket_required");
       return edge.empty(204);
     } catch {
       return edge.error(502, "export_dispatch_failed");

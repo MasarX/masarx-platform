@@ -133,9 +133,11 @@ WHERE status IN ('pending_edge', 'failed') AND COALESCE(scheduled_at, now()) <= 
 
 ## Platform exports
 
-The scheduled `outbound-wake` also invokes `platform-export-worker` with the internal API caller JWT. Export admission runs independently of partner dispatch. Look up `platform_export_worker` in `worker_registry` and check `cron_config.enabled` and `last_run_at`. A stale timestamp points to a missed wake, a disabled worker or failed admission. Check the Edge status and verify the `platform-exports` bucket is private. Keep credentials, job reasons and exported rows out of logs.
+The scheduled `outbound-wake` invokes `platform-export-worker` with the internal API caller JWT. The worker ships disabled in `cron_config`. Keep it disabled until the combined erasure, legal hold and Storage tests pass. Dispatch requires both `worker_registry.is_active` and `cron_config.enabled` for `platform_export_worker`, the erasure and hold checks, upload reservation and active Storage guards. A disabled or incomplete installation leaves `last_run_at` unchanged. Check the Edge status and bucket privacy before investigating a stalled queue. Keep credentials, job reasons and rows out of logs.
 
-Each sweep claims one queued job. The artifact contains a JSON `pages` array with the selected tenant, dataset, redacted rows and cursor for each page. Exports fail without publishing partial results if they exceed 8 MiB, 1,000 pages or the 55-second work budget. Request a smaller selection if needed. A later sweep fails claims older than five minutes and removes cancelled, failed, expired and orphaned exports through Storage. Completed artifacts expire after one hour.
+Each sweep fails claims older than five minutes and prioritizes cleanup. For eligible failed, cancelled and expired jobs, Storage rechecks scope, object identity and holds on each single-object DELETE. Verify `storage_deleted_at` and object absence. Preserve held files, ambiguous reservations and files without a provable job scope for authorized reconciliation. A cleanup sweep never publishes work.
+
+Otherwise one queued request can produce a private JSON artifact with a `pages` array of selected tenants, datasets, redacted rows and cursors. Artifacts expire after one hour. Requests exceeding 8 MiB, 1,000 pages or 55 seconds fail without publishing partial results. Request a smaller selection if needed.
 
 ## Label renderer
 
