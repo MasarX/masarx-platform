@@ -33,6 +33,17 @@ async function seedJourneys(db, enrollment, passwords) {
 
 Use the returned `organizationId`, `clientId`, `senderId`, tracking `reference` and `phoneLast3` only in private checks. For Console and Portal sign-in, call `journeyAccounts(slotId, passwords)` in the same process. The slot seed creates only the sweep tenant, its client, senders, tracking fixtures and scoped logins. Auth and application writes commit together. It never resets existing passwords or removes data. On a refusal, inspect the named stage and reconcile any drift before retrying. After a lost commit response, reconnect and repeat with the same inputs. FieldOps and owner accounts remain separate.
 
+### Verify FieldOps driver isolation
+
+After the seed succeeds, call `verifyDevSlotFieldOps(db, enrollment, inputs)` from the [same private module](scripts/deploy/dev-slot-journeys.mjs). Use the same exact five enrollment fields and a dedicated session with a finite query timeout. Close the session in `finally`. The operator must supply the following inputs from trusted inventory for this dedicated synthetic slot.
+
+- `profile` holds the protected browser profile JSON string. `manifest` is the previously verified DEV runtime release manifest object. The proof checks the commit and profile digest before using its HTTPS gateway.
+- `passwords` is the unchanged seed secret. `attemptId` is a fresh random UUID v4. `driverPasswords` contains two distinct, newly generated random passwords meeting the sweep password rules. Retain these inputs privately through cleanup.
+
+The proof holds the migration lock, checks the entire seed and requires an otherwise empty route inventory. It adds two temporary driver logins and one planned run and stop on the primary synthetic shipment. Both drivers sign in through Auth. The assigned driver must see that exact task and stop. The other must see no tasks and receive the assignment-specific denial for the same stop. Only aggregate booleans are returned.
+
+Cleanup runs even on API failure. It checks ownership and the full shipment fingerprint, removes only the marked route, stop and two accounts, then verifies the seed and absence of driver sessions. Normal audit and session revocation records remain. If interrupted, reconnect and repeat with the **same** private inputs before reseeding. A different attempt, changed credentials or fixture drift refuses adoption. Reconcile any drift privately without broad deletes. After success discard the attempt credentials and use a fresh attempt for the next proof.
+
 ## Checks
 
 CI/CD has exactly three workflow files, one role each. `scripts/ci-hosted/selfcheck.cjs` refuses a fourth.
