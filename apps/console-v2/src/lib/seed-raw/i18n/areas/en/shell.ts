@@ -138,6 +138,7 @@ const messages = {
       signOutOthersFailed: 'Your other sessions could not be ended. Try again.',
     },
     notifs: {
+      markAllRead: 'Mark all as read',
       unpin: 'Unpin',
       pinOpen: 'Pin open',
       pin: 'Pin',
@@ -526,7 +527,6 @@ const messages = {
       cycleAgg: 'Cycle: count → sum → avg',
       groupActions: 'Group actions',
       defaultView: 'Default',
-      markAllRead: 'Mark all as read',
     },
   },
 };
