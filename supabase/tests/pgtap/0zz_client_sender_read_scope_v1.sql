@@ -104,14 +104,14 @@ BEGIN
     INSERT INTO public.labels (id, shipment_id, organization_id, client_id, label_type, barcode, barcode_format,
       layout_template_id, file_url, file_size_bytes)
     VALUES (v_label, v_id, v_org, pg_temp.csr(v_row.client), 'shipping', 'CSR-' || v_row.label, 'CODE128', v_shipping,
-      'labels/' || v_row.label || '.pdf', 1);
+      v_org || '/labels/' || v_row.label || '.pdf', 1);
     INSERT INTO public.label_jobs (id, organization_id, client_id, shipment_id, label_type, template_id, template_version,
       template_snapshot, status, idempotency_key)
     VALUES (v_job, v_org, pg_temp.csr(v_row.client), v_id, 'shipping', v_shipping, 1, '{}', 'succeeded', 'csr-' || v_job);
     INSERT INTO public.label_versions (id, label_id, shipment_id, organization_id, client_id, label_job_id, version_number,
       label_type, barcode, barcode_format, file_url, generated_at)
     VALUES (v_job, v_label, v_id, v_org, pg_temp.csr(v_row.client), v_job, 99, 'shipping', 'CSR-' || v_row.label, 'CODE128',
-      'labels/' || v_row.label || '.pdf', now());
+      v_org || '/labels/' || v_row.label || '.pdf', now());
     INSERT INTO csr_rows VALUES ('shipment', v_row.label, v_id), ('geocode', v_row.label, v_id), ('label', v_row.label, v_label),
       ('job', v_row.label, v_job), ('version', v_row.label, v_job);
   END LOOP;
@@ -123,7 +123,7 @@ BEGIN
     INSERT INTO public.label_artifacts (id, organization_id, client_id, target_type, target_id, label_type, barcode,
       barcode_format, layout_template_id, file_url, file_size_bytes, source_label_job_id)
     VALUES (v_id, v_org, pg_temp.csr(v_row.client), 'handling_unit', v_id, 'container', 'CSR-' || v_row.label,
-      'CODE128', v_shipping, 'labels/unit-' || v_row.label || '.pdf', 1, v_job);
+      'CODE128', v_shipping, v_org || '/labels/unit-' || v_row.label || '.pdf', 1, v_job);
     INSERT INTO csr_rows VALUES ('artifact', v_row.label, v_id);
   END LOOP;
 

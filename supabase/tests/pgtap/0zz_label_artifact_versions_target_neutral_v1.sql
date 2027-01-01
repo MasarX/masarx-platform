@@ -133,7 +133,7 @@ BEGIN
   PERFORM public.complete_label_job(
     v_job,
     'succeeded',
-    'labels/pgtap-target-neutral-label-version.pdf',
+    v_org || '/labels/pgtap-target-neutral-label-version.pdf',
     512,
     jsonb_build_object(
       'barcode', 'PGTAP-LABEL-VERSION-TX',
@@ -181,7 +181,7 @@ BEGIN
         AND target_type = 'warehouse_transfer'
         AND target_id = v_transfer
         AND label_type = 'transfer'
-        AND file_url = 'labels/pgtap-target-neutral-label-version.pdf'
+        AND file_url = v_org || '/labels/pgtap-target-neutral-label-version.pdf'
     ),
     'label_artifacts readback keeps transfer target lineage'
   );

@@ -124,19 +124,19 @@ BEGIN
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   )
   VALUES
-    (signature_id, org_id, 'fieldops-pod', 'pgtap/' || signature_id || '.png', 'image/png', 128,
+    (signature_id, org_id, 'fieldops-pod', org_id || '/pgtap/' || signature_id || '.png', 'image/png', 128,
      driver_id, 'fieldops_mobile_v2',
      jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[1])),
-    (other_stop_signature_id, org_id, 'fieldops-pod', 'pgtap/' || other_stop_signature_id || '.png', 'image/png', 128,
+    (other_stop_signature_id, org_id, 'fieldops-pod', org_id || '/pgtap/' || other_stop_signature_id || '.png', 'image/png', 128,
      driver_id, 'fieldops_mobile_v2',
      jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[2])),
-    (other_tenant_signature_id, other_org_id, 'fieldops-pod', 'pgtap/' || other_tenant_signature_id || '.png', 'image/png', 128,
+    (other_tenant_signature_id, other_org_id, 'fieldops-pod', other_org_id || '/pgtap/' || other_tenant_signature_id || '.png', 'image/png', 128,
      other_driver_id, 'fieldops_mobile_v2',
      jsonb_build_object('artifact_kind', 'signature', 'proof_type', 'sig', 'route_stop_id', stop_ids[1])),
-    (signature_stop_photo_id, org_id, 'fieldops-pod', 'pgtap/' || signature_stop_photo_id || '.jpg', 'image/jpeg', 128,
+    (signature_stop_photo_id, org_id, 'fieldops-pod', org_id || '/pgtap/' || signature_stop_photo_id || '.jpg', 'image/jpeg', 128,
      driver_id, 'fieldops_mobile_v2',
      jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', stop_ids[1])),
-    (legacy_stop_photo_id, org_id, 'fieldops-pod', 'pgtap/' || legacy_stop_photo_id || '.jpg', 'image/jpeg', 128,
+    (legacy_stop_photo_id, org_id, 'fieldops-pod', org_id || '/pgtap/' || legacy_stop_photo_id || '.jpg', 'image/jpeg', 128,
      driver_id, 'fieldops_mobile_v2',
      jsonb_build_object('artifact_kind', 'photo', 'proof_type', 'photo', 'route_stop_id', stop_ids[2]));
 

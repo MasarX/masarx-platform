@@ -176,13 +176,13 @@ BEGIN
     layout_template_id, file_url, file_size_bytes, generated_at, metadata, renderer_metadata
   ) VALUES
     (v_client_label, v_client_shipment, v_org, v_client, 'shipping', 'LV' || upper(substring(v_client_shipment::text, 1, 8)) || ':1', 'CODE128',
-      v_template, 'labels/level-client.pdf', 100, now(), jsonb_build_object('template', jsonb_build_object(
+      v_template, v_org || '/labels/level-client.pdf', 100, now(), jsonb_build_object('template', jsonb_build_object(
         'template_id', v_template, 'template_version', 1, 'label_config', jsonb_build_object('max_attempts', 3, 'retry_backoff_seconds', '[]'::jsonb))), '{}'::jsonb),
     (v_sender_label, v_sender_shipment, v_org, v_client, 'shipping', 'LV' || upper(substring(v_sender_shipment::text, 1, 8)) || ':1', 'CODE128',
-      v_template, 'labels/level-sender.pdf', 100, now(), jsonb_build_object('template', jsonb_build_object(
+      v_template, v_org || '/labels/level-sender.pdf', 100, now(), jsonb_build_object('template', jsonb_build_object(
         'template_id', v_template, 'template_version', 1, 'label_config', jsonb_build_object('max_attempts', 3, 'retry_backoff_seconds', '[]'::jsonb))), '{}'::jsonb),
     (v_sibling_label, v_sibling_shipment, v_org, v_sibling, 'shipping', 'LV' || upper(substring(v_sibling_shipment::text, 1, 8)) || ':1', 'CODE128',
-      v_template, 'labels/level-sibling.pdf', 100, now(), jsonb_build_object('template', jsonb_build_object(
+      v_template, v_org || '/labels/level-sibling.pdf', 100, now(), jsonb_build_object('template', jsonb_build_object(
         'template_id', v_template, 'template_version', 1, 'label_config', jsonb_build_object('max_attempts', 3, 'retry_backoff_seconds', '[]'::jsonb))), '{}'::jsonb);
 
   PERFORM pg_temp.act(v_client_user);
@@ -209,7 +209,7 @@ BEGIN
   ) VALUES (
     v_client_artifact, v_org, v_client, 'shipment', v_client_shipment, v_client_box, 'shipping',
     'LV' || upper(substring(v_client_shipment::text, 1, 8)) || ':1', 'CODE128', v_template,
-    'labels/level-client-artifact.pdf', 100, v_artifact_source_job, '{}'::jsonb, '{}'::jsonb
+    v_org || '/labels/level-client-artifact.pdf', 100, v_artifact_source_job, '{}'::jsonb, '{}'::jsonb
   );
   PERFORM pg_temp.act(v_client_user);
   SET LOCAL ROLE authenticated;

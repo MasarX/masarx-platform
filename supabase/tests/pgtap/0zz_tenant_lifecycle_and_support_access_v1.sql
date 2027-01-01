@@ -75,11 +75,11 @@ BEGIN
   VALUES (acme, 'Archived source', 'lc-archived-' || acme, 'generic', mapping, extensions.crypt('old', extensions.gen_salt('bf', 4)), false,
     '{"lifecycle": "archived"}'::jsonb);
   INSERT INTO storage.objects (bucket_id, name) VALUES
-    ('fieldops-evidence', acme || '/pod/photo.jpg'), ('labels', 'bundles/' || acme || '/labels.pdf'), ('tabular-imports', 'lc-import-' || acme || '.csv'),
+    ('fieldops-evidence', acme || '/pod/photo.jpg'), ('labels', 'bundles/' || acme || '/labels.pdf'), ('tabular-imports', acme || '/lc-import-' || acme || '.csv'),
     ('fieldops-evidence', 'driver-applications/' || acme_application || '/licence.jpg'), ('fieldops-evidence', other || '/pod/photo.jpg');
   -- Records that hold personal data. Only the erasure of these rows is under test, not the flows that write them.
   SET LOCAL session_replication_role = replica;
-  INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key) VALUES (acme, 'tabular-imports', 'lc-import-' || acme || '.csv');
+  INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key) VALUES (acme, 'tabular-imports', acme || '/lc-import-' || acme || '.csv');
   INSERT INTO public.driver_documents (organization_id, user_id, doc_type, status) VALUES (acme, driver, 'licence', 'verified');
   INSERT INTO public.marketplace_participant_requests (id, requested_participant_type_key, approved_organization_id, email, full_name, organization_name, phone, verification_documents)
   VALUES (acme_application, 'driver', acme, acme_application || '@example.test', 'Synthetic Driver', 'Acme', 'synthetic', '{"licence": "synthetic"}');
@@ -287,7 +287,7 @@ BEGIN
   RETURN NEXT is((SELECT string_agg(replace(replace(f ->> 'name', acme::text, 'org'), acme_application::text, 'application'), ' ' ORDER BY f ->> 'name' COLLATE "C")
       FROM jsonb_array_elements(result -> 'files') f WHERE f ->> 'name' NOT LIKE '%/designer/%'),
     (SELECT string_agg(replace(replace(n, acme::text, 'org'), acme_application::text, 'application'), ' ' ORDER BY n COLLATE "C") FROM unnest(ARRAY[
-      acme || '/pod/photo.jpg', 'bundles/' || acme || '/labels.pdf', 'lc-import-' || acme || '.csv', 'driver-applications/' || acme_application || '/licence.jpg']) n),
+      acme || '/pod/photo.jpg', 'bundles/' || acme || '/labels.pdf', acme || '/lc-import-' || acme || '.csv', 'driver-applications/' || acme_application || '/licence.jpg']) n),
     'an erasure starts with the stored files of the tenant');
   RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme')) -> 'done',
     'false'::jsonb, 'it does not finish while files remain');

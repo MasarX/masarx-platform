@@ -1,6 +1,6 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { markEdgeResponsePassThrough, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
+import { canonicalStorageKey, markEdgeResponsePassThrough, readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   asString,
   readClientIp,
@@ -350,21 +350,32 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const attemptId = asString(reservation.attempt_id);
   const manifest = reservation.manifest;
   if (!uuidRegex.test(attemptId) || !Array.isArray(manifest) || manifest.length !== documents.length) return replyState(await readback());
-  let transportUncertain = false;
-  let uploadFailed = false;
-  for (const entry of manifest) {
+  // Validate the entire server reservation before the first irreversible upload.
+  const organizationId = asString(reservation.organization_id);
+  const requestId = asString(reservation.request_id);
+  const remaining = [...documents];
+  const uploads: { key: string; bytes: Uint8Array; contentType: string }[] = [];
+  for (const [index, entry] of manifest.entries()) {
+    if (!entry || typeof entry !== "object" || !uuidRegex.test(requestId)) break;
     const m = entry as JsonRecord;
-    const doc = documents.find(d => d.descriptor.type === m.type && d.descriptor.sha256 === m.sha256
+    const match = remaining.findIndex(d => d.descriptor.type === m.type && d.descriptor.sha256 === m.sha256
       && d.descriptor.size_bytes === m.size_bytes && d.descriptor.content_type === m.content_type);
-    if (!doc || asString(m.storage_bucket) !== DOCUMENT_BUCKET || !asString(m.storage_key).includes("/" + attemptId + "/")) {
-      transportUncertain = true; uploadFailed = true; break;
-    }
+    const key = `${organizationId}/driver-applications/${requestId}/${attemptId}/${index + 1}-${m.sha256}`;
+    if (match < 0 || m.storage_bucket !== DOCUMENT_BUCKET || m.storage_key !== key
+      || canonicalStorageKey(key, organizationId, { write: true }) !== key) break;
+    const [doc] = remaining.splice(match, 1);
+    uploads.push({ key, bytes: doc.bytes, contentType: asString(m.content_type) });
+  }
+  let uploadFailed = remaining.length > 0;
+  let transportUncertain = uploadFailed;
+  for (const { key, bytes, contentType } of uploads) {
+    if (uploadFailed) break;
     try {
       // Private bucket with fixed non-active contentType from the validated manifest; any future
       // signed-URL download endpoint for driver-applications/ must also force attachment download.
-      const uploaded = await client.storage.from(asString(m.storage_bucket)).upload(asString(m.storage_key), doc.bytes, {
+      const uploaded = await client.storage.from(DOCUMENT_BUCKET).upload(key, bytes, {
         upsert: false,
-        contentType: asString(m.content_type),
+        contentType,
       });
       if (uploaded.error) {
         uploadFailed = true;
@@ -373,7 +384,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         transportUncertain = !Number.isInteger(status) || status < 400 || status >= 500;
         break;
       }
-      if (!uploaded.data?.path || uploaded.data.path !== m.storage_key) { uploadFailed = true; transportUncertain = true; break; }
+      if (!uploaded.data?.path || uploaded.data.path !== key) { uploadFailed = true; transportUncertain = true; break; }
     } catch { uploadFailed = true; transportUncertain = true; break; }
   }
   if (!uploadFailed) {

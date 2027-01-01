@@ -127,7 +127,7 @@ CREATE TEMP TABLE label_completion_request ON COMMIT DROP AS
 SELECT jsonb_build_object('leased_results_v1', jsonb_agg(jsonb_build_object(
   'job_id', id,
   'status', CASE WHEN position_in_batch = 1 THEN 'succeeded' ELSE 'failed' END,
-  'file_url', CASE WHEN position_in_batch = 1 THEN 'synthetic/label.pdf' END,
+  'file_url', CASE WHEN position_in_batch = 1 THEN organization_id || '/synthetic/label.pdf' END,
   'renderer_metadata', jsonb_build_object('barcode', id::text),
   'error_reason', CASE WHEN position_in_batch = 2 THEN 'synthetic_mixed_failure' END,
   'expected_lease', jsonb_build_object(
@@ -182,7 +182,7 @@ SELECT throws_ok(
 SELECT is(
   (SELECT array_agg(j.status::text ORDER BY j.id) FROM public.label_jobs j
    JOIN pg_temp.label_completion_lock_fixture f ON f.job_id = j.id
-   WHERE j.attempts = 1 AND (j.output_file_url = 'synthetic/label.pdf' OR j.error_reason = 'synthetic_mixed_failure')),
+   WHERE j.attempts = 1 AND (j.output_file_url = j.organization_id || '/synthetic/label.pdf' OR j.error_reason = 'synthetic_mixed_failure')),
   ARRAY['succeeded', 'pending'], 'Both render outcomes and the original attempt counts survive replay'
 );
 SELECT * FROM finish();

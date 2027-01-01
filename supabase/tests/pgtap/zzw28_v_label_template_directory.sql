@@ -111,7 +111,7 @@ BEGIN
       'barcode_format', 'CODE128',
       'active_version_id', 'lblv_w28_001'
     ),
-    jsonb_build_array('logo_url'),
+    jsonb_build_array(jsonb_build_object('path', v_org || '/designer/logo.png')),
     v_user,
     now() - INTERVAL '5 days'
   )

@@ -71,7 +71,7 @@ BEGIN
   VALUES (v_shipment, v_org, v_client, v_sender, 'delivery', 'OWN-' || left(v_shipment::text, 8), 'pending'),
          (v_other_shipment, v_org, v_other_client, v_other_sender, 'delivery', 'OTHER-' || left(v_other_shipment::text, 8), 'pending');
   INSERT INTO public.labels (id, shipment_id, organization_id, client_id, label_type, barcode, barcode_format, file_url, file_size_bytes, generated_at, metadata)
-  VALUES (v_label, v_other_shipment, v_org, v_other_client, 'shipping', 'OTHER-' || left(v_other_shipment::text, 8), 'CODE128', 'labels/other.pdf', 100, now(),
+  VALUES (v_label, v_other_shipment, v_org, v_other_client, 'shipping', 'OTHER-' || left(v_other_shipment::text, 8), 'CODE128', v_org || '/labels/other.pdf', 100, now(),
     jsonb_build_object('template', jsonb_build_object('template_id', gen_random_uuid(), 'template_version', 1)));
   INSERT INTO public.artifacts (id, organization_id, storage_bucket, storage_key, created_by_user_id, source_system)
   VALUES (v_evidence, v_org, 'fieldops-evidence', v_org || '/other/identity.jpg', v_driver, 'fieldops'),

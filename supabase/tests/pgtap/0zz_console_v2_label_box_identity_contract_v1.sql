@@ -89,7 +89,7 @@ BEGIN
   )
   VALUES (
     v_legacy_label, v_shipment_one, v_org, v_client, 'shipping', 'PGBXONE001', 'CODE128',
-    v_template, 'labels/legacy-one.pdf', 100, now() - interval '2 hours', 1,
+    v_template, v_org || '/labels/legacy-one.pdf', 100, now() - interval '2 hours', 1,
     now() - interval '2 hours', '{}'::jsonb, '{}'::jsonb
   );
   PERFORM label_version_id FROM public.ensure_label_active_version_v1(v_legacy_label, v_shipment_one);
@@ -108,7 +108,7 @@ BEGIN
   PERFORM public.complete_label_job(
     v_job_one,
     'succeeded',
-    'labels/PGBXONE001-1.pdf',
+    v_org || '/labels/PGBXONE001-1.pdf',
     200,
     jsonb_build_object('barcode', 'PGBXONE001', 'engine', 'pgtap'),
     NULL
@@ -125,8 +125,8 @@ BEGIN
     last_printed_at, metadata, renderer_metadata
   )
   VALUES
-    (v_canonical_label, v_shipment_two, v_org, v_client, 'shipping', 'PGBXTWO001:1', 'CODE128', v_template, 'labels/canonical-two.pdf', 100, now() - interval '3 hours', 1, now() - interval '3 hours', '{}'::jsonb, '{}'::jsonb),
-    (v_legacy_duplicate_label, v_shipment_two, v_org, v_client, 'shipping', 'PGBXTWO001', 'CODE128', v_template, 'labels/legacy-two.pdf', 100, now() - interval '2 hours', 1, now() - interval '2 hours', '{}'::jsonb, '{}'::jsonb);
+    (v_canonical_label, v_shipment_two, v_org, v_client, 'shipping', 'PGBXTWO001:1', 'CODE128', v_template, v_org || '/labels/canonical-two.pdf', 100, now() - interval '3 hours', 1, now() - interval '3 hours', '{}'::jsonb, '{}'::jsonb),
+    (v_legacy_duplicate_label, v_shipment_two, v_org, v_client, 'shipping', 'PGBXTWO001', 'CODE128', v_template, v_org || '/labels/legacy-two.pdf', 100, now() - interval '2 hours', 1, now() - interval '2 hours', '{}'::jsonb, '{}'::jsonb);
   PERFORM label_version_id FROM public.ensure_label_active_version_v1(v_canonical_label, v_shipment_two);
   PERFORM label_version_id FROM public.ensure_label_active_version_v1(v_legacy_duplicate_label, v_shipment_two);
 
@@ -145,7 +145,7 @@ BEGIN
   PERFORM public.complete_label_job(
     v_job_two,
     'succeeded',
-    'labels/PGBXTWO001-1.pdf',
+    v_org || '/labels/PGBXTWO001-1.pdf',
     300,
     jsonb_build_object('barcode', 'PGBXTWO001', 'engine', 'pgtap'),
     NULL
@@ -165,7 +165,7 @@ BEGIN
   )
   VALUES (
     v_canonical_direct_label, v_shipment_direct, v_org, v_client, 'shipping', 'PGBXDIR001:1', 'CODE128',
-    v_template, 'labels/canonical-direct.pdf', 100, now() - interval '1 hour', 1,
+    v_template, v_org || '/labels/canonical-direct.pdf', 100, now() - interval '1 hour', 1,
     now() - interval '1 hour', '{}'::jsonb, '{}'::jsonb
   );
   PERFORM label_version_id FROM public.ensure_label_active_version_v1(v_canonical_direct_label, v_shipment_direct);
@@ -184,7 +184,7 @@ BEGIN
   PERFORM public.complete_label_job_shipment_v1(
     v_job_direct,
     'succeeded',
-    'labels/PGBXDIR001-1.pdf',
+    v_org || '/labels/PGBXDIR001-1.pdf',
     350,
     jsonb_build_object('barcode', 'PGBXDIR001', 'engine', 'pgtap-direct'),
     NULL
@@ -210,7 +210,7 @@ BEGIN
     PERFORM public.complete_label_job(
       v_job_multi,
       'succeeded',
-      'labels/PGBXMUL001.pdf',
+      v_org || '/labels/PGBXMUL001.pdf',
       400,
       jsonb_build_object('barcode', 'PGBXMUL001', 'engine', 'pgtap'),
       NULL

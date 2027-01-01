@@ -250,11 +250,11 @@ CROSS JOIN LATERAL public.provision_rbac_roles_from_templates_v1(org_id, ARRAY['
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
-SELECT org_id, 'fieldops-evidence', 'damage-hold/proof.jpg', driver_id, 'fieldops_mobile_v2',
+SELECT org_id, 'fieldops-evidence', org_id || '/damage-hold/proof.jpg', driver_id, 'fieldops_mobile_v2',
   jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'parcel_id', parcel_id, 'route_stop_id', route_stop_id)
 FROM pgtap_mobile_damage_hold_ctx;
 INSERT INTO storage.objects (bucket_id, name, owner)
-SELECT 'fieldops-evidence', 'damage-hold/proof.jpg', driver_id FROM pgtap_mobile_damage_hold_ctx;
+SELECT 'fieldops-evidence', org_id || '/damage-hold/proof.jpg', driver_id FROM pgtap_mobile_damage_hold_ctx;
 
 DO $$
 DECLARE
@@ -291,7 +291,7 @@ SELECT public.submit_fieldops_damage_hold_v1(
   parcel_id,
   'crushed',
   'Crushed corner and leaking contents',
-  'damage-hold/proof.jpg',
+  org_id || '/damage-hold/proof.jpg',
   idempotency_key
 ) AS payload
 FROM pgtap_mobile_damage_hold_ctx;
@@ -303,7 +303,7 @@ SELECT ok(
   AND (public.resolve_fieldops_latest_damage_hold_v1('driver', '{}'::jsonb)->'latest_damage_hold'->>'severity_id') = 'crushed'
   AND (public.resolve_fieldops_latest_damage_hold_v1('driver', '{}'::jsonb)->'latest_damage_hold'->>'state') = 'open'
   AND (public.resolve_fieldops_latest_damage_hold_v1('driver', '{}'::jsonb)->'latest_damage_hold'->>'note') = 'Crushed corner and leaking contents'
-  AND (public.resolve_fieldops_latest_damage_hold_v1('driver', '{}'::jsonb)->'latest_damage_hold'->>'photo_storage_path') = 'damage-hold/proof.jpg',
+  AND (public.resolve_fieldops_latest_damage_hold_v1('driver', '{}'::jsonb)->'latest_damage_hold'->>'photo_storage_path') = (SELECT org_id FROM pgtap_mobile_damage_hold_ctx) || '/damage-hold/proof.jpg',
   'public latest damage-hold resolver returns the submitted hold'
 )
 FROM pgtap_mobile_damage_hold_write;

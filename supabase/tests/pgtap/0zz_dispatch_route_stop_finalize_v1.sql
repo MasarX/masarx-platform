@@ -195,7 +195,7 @@ BEGIN
       jsonb_build_object(
         'organization_id', v_org,
         'storage_bucket', 'evidence',
-        'storage_key', 'pgtap/dispatch/pod-sig.png',
+        'storage_key', v_org || '/pgtap/dispatch/pod-sig.png',
         'mime_type', 'image/png',
         'size_bytes', 1234,
         'sha256', repeat('a', 64),

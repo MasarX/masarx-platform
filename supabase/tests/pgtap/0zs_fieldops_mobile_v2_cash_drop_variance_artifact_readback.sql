@@ -107,7 +107,7 @@ BEGIN
       v_wrong_bucket_artifact,
       v_org,
       'fieldops-pod',
-      'pgtap/' || v_wrong_bucket_artifact::text || '.jpg',
+      v_org || '/pgtap/' || v_wrong_bucket_artifact::text || '.jpg',
       'image/jpeg',
       128,
       v_driver,
