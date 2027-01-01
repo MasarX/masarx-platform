@@ -153,6 +153,78 @@ async function enrollment(db, slotId) {
   return { environment: 'dev', synthetic: true, slotId, systemIdentifier: slot.system_identifier, release };
 }
 
+// Only this disposable adapter translates the profile origin to the verified loopback
+// stack. Exercise the real Auth session, PostgREST policies and Edge PDF renderer.
+async function rehearseLabel(db, target, passwords, local, senderId) {
+  const { verifyDevSlotLabel } = await import('../../scripts/deploy/dev-slot-label.mjs');
+  const { REPOSITORY, readProfile, sha256 } = await import('../../config/ops/images/dev-runtime/profile.mjs');
+  const hosts = Object.fromEntries(['console', 'console-v2', 'kong', 'landing', 'portal'].map(k => [k, k + '.example.test']));
+  const profile = JSON.stringify({ hosts, anon_key: local.SUPABASE_ANON_KEY });
+  const manifest = { kind: 'dev-runtime', schema_version: 1, repository: REPOSITORY, ref: 'refs/heads/main',
+    commit: target.release, public_config_sha256: sha256(readProfile(profile).bytes) };
+  const inputs = { manifest, profile, attemptId: randomUUID(), passwords };
+  const run = () => verifyDevSlotLabel(db, target, inputs);
+  const query = db.query;
+  const sessions = async () => (await query(`SELECT s.id FROM auth.sessions s
+    JOIN public.users u ON u.id = s.user_id WHERE u.access_scope_type = 'sender' AND u.access_scope_id = $1
+    ORDER BY s.id`, [senderId])).rows;
+  const before = await sessions();
+  expect(before.length).toBeGreaterThan(0);
+  const request = global.fetch;
+  let bearer, draftVersion;
+  async function expectRevoked() {
+    expect(Boolean(bearer)).toBe(true);
+    const denied = await request(new URL('/rest/v1/rpc/ui_me_v1', local.SUPABASE_URL), {
+      method: 'POST', headers: { apikey: local.SUPABASE_ANON_KEY, authorization: bearer,
+        'content-type': 'application/json', 'content-profile': 'api' },
+      body: '{}', redirect: 'error', signal: AbortSignal.timeout(5000),
+    });
+    expect(denied.status).toBe(401);
+    expect((await denied.json()).code).toBe('PT401');
+  }
+  const gateway = jest.spyOn(global, 'fetch').mockImplementation((input, options) => {
+    const url = new URL(input);
+    if (url.origin !== 'https://' + hosts.kong || options.redirect !== 'error') throw new Error('Unexpected transport');
+    if (url.pathname === '/functions/v1/label-renderer') bearer = options.headers.authorization;
+    return request(new URL(url.pathname + url.search, local.SUPABASE_URL), options);
+  });
+  try {
+    let interruptRevoke = true, interruptDelete = true;
+    db.query = async (sql, args) => {
+      if (interruptRevoke && sql.includes('end_user_sessions_v1')) throw new Error('Interrupted revoke');
+      if (interruptDelete && sql.includes('DELETE FROM public.label_design_drafts')) throw new Error('Interrupted removal');
+      if (sql.includes('INSERT INTO public.label_design_drafts')) {
+        const result = await query(sql + ' RETURNING xmin', args);
+        draftVersion = result.rows[0].xmin;
+        return result;
+      }
+      return query(sql, args);
+    };
+    await expect(run()).rejects.toThrow(/cleanup$/);
+    const draft = () => query('SELECT scope_type, scope_id FROM public.label_design_drafts WHERE id = $1', [inputs.attemptId]);
+    expect((await draft()).rows).toEqual([{ scope_type: 'sender', scope_id: senderId }]);
+    expect(await sessions()).toHaveLength(before.length + 1);
+    interruptRevoke = false;
+    await expect(run()).rejects.toThrow(/ownership$/);
+    expect((await draft()).rowCount).toBe(1);
+    expect(await sessions()).toEqual(before);
+    await expectRevoked();
+    bearer = undefined;
+    interruptDelete = false;
+    await expect(run()).resolves.toMatchObject({ authenticated: true, cleaned: true, pdfBytes: expect.any(Number) });
+    expect((await draft()).rowCount).toBe(0);
+    expect(await sessions()).toEqual(before);
+    expect((await query('SELECT digest FROM masarx_dev_slot.label_session')).rowCount).toBe(0);
+    await expectRevoked();
+  } finally {
+    db.query = query;
+    gateway.mockRestore();
+    // Before creator teardown, remove only the unchanged row returned by this test's INSERT.
+    if (draftVersion) await query(`DELETE FROM public.label_design_drafts WHERE id = $1 AND xmin = $2::xid
+      AND scope_type = 'sender' AND scope_id = $3 AND status = 'draft'`, [inputs.attemptId, draftVersion, senderId]);
+  }
+}
+
 test('committed DEV sweep logins can sign in with their exact scopes and survive a repeated seed', async () => {
   const { journeyFixture } = await import('../../scripts/deploy/dev-sweep-users.mjs');
   const { seedDevSlotJourneys } = await import('../../scripts/deploy/dev-slot-journeys.mjs');
@@ -178,7 +250,8 @@ test('committed DEV sweep logins can sign in with their exact scopes and survive
     let fail = true;
     db.query = (sql, args) => {
       if (fail && sql.includes('INSERT INTO public.users')) throw new Error('Injected after Auth insert');
-      return query(sql.replaceAll('masarx_dev_slot.', 'pg_temp.'), args);
+      return query(sql.replace('CREATE TABLE IF NOT EXISTS masarx_dev_slot.', 'CREATE TEMP TABLE IF NOT EXISTS ')
+        .replaceAll('masarx_dev_slot.', 'pg_temp.'), args);
     };
     const run = () => seedDevSlotJourneys(db, target, passwords);
     await expect(run()).rejects.toThrow(/membership/);
@@ -219,6 +292,7 @@ test('committed DEV sweep logins can sign in with their exact scopes and survive
       expect(data.capabilities).toEqual(expect.arrayContaining(roles[role].required));
       expect(data.capabilities.every(cap => [...roles[role].required, ...roles[role].optional].includes(cap))).toBe(true);
     }
+    await rehearseLabel(db, target, passwords, local, fixture.senderId);
     const after = await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails]);
     const changed = { ...JSON.parse(passwords), dispatcher: randomBytes(28).toString('hex') };
     await expect(seedDevSlotJourneys(db, target, JSON.stringify(changed))).rejects.toThrow(/ownership/);

@@ -53,6 +53,11 @@ function checkPreview(status, body) {
   return { code: 0, pdfBytes: pdf.length };
 }
 
+function rendererMarked(response) {
+  return response.headers.get('x-masarx-edge-function') === 'label-renderer'
+    && response.headers.get('x-masarx-renderer-transport') === '1';
+}
+
 async function describeRenderError(response) {
   const body = await response.json().catch(() => null);
   const { isRendererErrorClass, rendererInternalCode } =
@@ -70,8 +75,7 @@ async function describeRenderError(response) {
   const platformCode = body?.code;
   const platformHeaderCode = response.headers.get('sb-error-code');
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-  const handlerMarked = response.headers.get('x-masarx-edge-function') === 'label-renderer'
-    && response.headers.get('x-masarx-renderer-transport') === '1';
+  const handlerMarked = rendererMarked(response);
 
   return [
     'LABEL_PROBE_RENDER_ERROR',
@@ -86,7 +90,7 @@ async function describeRenderError(response) {
   ].join(' ');
 }
 
-async function renderPreview(send, wait = delay) {
+async function renderPreview(send, wait = delay, verify) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let response;
     let status;
@@ -105,7 +109,12 @@ async function renderPreview(send, wait = delay) {
       } catch {
         throw new ProbeError(EXIT.renderResponse);
       }
-      return checkPreview(status, result);
+      const checked = checkPreview(status, result);
+      if (checked.code === 0 && verify) {
+        requireProbe(rendererMarked(response), EXIT.renderResponse);
+        await verify(result);
+      }
+      return checked;
     }
     if (status !== undefined) {
       if (status < 500 || status >= 600 || attempt === 2) {

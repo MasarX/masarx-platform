@@ -33,6 +33,14 @@ async function seedJourneys(db, enrollment, passwords) {
 
 Use the returned `organizationId`, `clientId`, `senderId`, tracking `reference` and `phoneLast3` only in private checks. For Console and Portal sign-in, call `journeyAccounts(slotId, passwords)` in the same process. The slot seed creates only the sweep tenant, its client, senders, tracking fixtures and scoped logins. Auth and application writes commit together. It never resets existing passwords or removes data. On a refusal, inspect the named stage and reconcile any drift before retrying. After a lost commit response, reconnect and repeat with the same inputs. FieldOps and owner accounts remain separate.
 
+##### Authenticated Label Renderer preview
+
+After seeding, call [`verifyDevSlotLabel(db, target, { passwords, profile, manifest, attemptId })`](scripts/deploy/dev-slot-label.mjs) in the private process. Use the same enrollment and password set, a fresh dedicated client with a finite positive `query_timeout`, and the original browser profile JSON string and parsed runtime image manifest from the trusted main publication for that release. Do not source the manifest from the gateway under test. Preserve the request user agent through the private gateway. The proof records a digest of the attempt, session ID and per-login user agent in the private slot schema. It removes the receipt when revocation commits.
+
+Generate a random v4 UUID per attempt. On interruption, close the client, reconnect and repeat with the original UUID and protected inputs. A lost or unreadable login reply leaves no receipt and triggers no automatic revocation. If a session survives without a matching receipt, including after a crash before receipt commit, retries stop at ownership. Reconcile it separately before continuing. Never infer ownership from the user agent or creation transaction alone.
+
+The proof refuses changed attempts, drafts, releases and canonical profile digests before reading stored credentials. It checks all seeded role policies before signing in, before inserting the draft and after cleanup. The proof needs the primary sender's existing `label_design.read` and unboxed shipment. It grants nothing. It verifies a one-page PDF containing the draft ID and tracking number, revokes only its temporary session, then verifies removal of the sender draft. Retain only the returned flags and byte count. Close the client even on refusal.
+
 ## Checks
 
 CI/CD has exactly three workflow files, one role each. `scripts/ci-hosted/selfcheck.cjs` refuses a fourth.

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import bcrypt from 'bcryptjs';
 import pg from 'pg';
-import { COMMIT, LOCK, seal } from '../../config/ops/images/dev-runtime/profile.mjs';
+import { COMMIT, LOCK, REPOSITORY, readProfile, seal, sha256 } from '../../config/ops/images/dev-runtime/profile.mjs';
 import { accountKeys, formatUuid, journeyAccounts, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 import { transaction } from './dev-synthetic-fixture.cjs';
 import {
@@ -10,7 +10,7 @@ import {
   portalFixtures, recipientName, seedJourneyFixtures, uuid, validateSweepRoles,
 } from './dev-sweep-users.mjs';
 
-function requireMatch(condition) {
+export function requireMatch(condition) {
   if (!condition) throw new Error('Synthetic fixture mismatch');
 }
 
@@ -68,7 +68,7 @@ function expectedRows(slotId, accounts) {
 
 // Compare every matching row before the first insert and again before commit. A matching slug,
 // email or tracking number alone never authorizes adoption. Missing fixture rows can be recreated.
-async function inspect(query, expected, complete) {
+export async function inspect(query, expected, complete) {
   const { organizationId, clientId, identities, organizations, clients, senders, shipments, recipients, users } = expected;
   const ids = rows => rows.map(row => row.id);
   let needsSeed = false;
@@ -145,34 +145,48 @@ async function createLogin(query, { id, email, metadata, password }) {
   return hash;
 }
 
+function configuration(db, target, passwords) {
+  const { slotId, systemIdentifier, release } = target;
+  requireMatch(Object.keys(target).sort().join(',') === 'environment,release,slotId,synthetic,systemIdentifier'
+    && target.environment === 'dev' && target.synthetic === true && typeof slotId === 'string' && uuid.test(slotId)
+    && /[1-8]/.test(slotId[14]) && /[89ab]/.test(slotId[19])
+    && typeof systemIdentifier === 'string' && /^[1-9]\d{0,19}$/.test(systemIdentifier)
+    && typeof release === 'string' && COMMIT.test(release) && typeof passwords === 'string'
+    && db instanceof pg.Client && db.getTransactionStatus() === 'I');
+  validateSweepRoles();
+  const accounts = journeyAccounts(slotId, passwords);
+  const expected = expectedRows(slotId, accounts);
+  return { slotId, systemIdentifier, release, accounts, expected };
+}
+
+async function slotQuery(db) {
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  await query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+  await query('SET LOCAL search_path = pg_catalog, public, extensions');
+  await query('SET LOCAL log_parameter_max_length = 0');
+  await query('SET LOCAL log_parameter_max_length_on_error = 0');
+  return query;
+}
+
+export async function checkExistingPolicies(query, identities, missing) {
+  for (const identity of identities) {
+    if (!missing?.has(identity.id)) await checkRolePolicy(query, identity);
+  }
+}
+
 export async function seedDevSlotJourneys(db, target, passwords) {
   let stage = 'configuration';
   try {
-    const { slotId, systemIdentifier, release } = target;
-    requireMatch(Object.keys(target).sort().join(',') === 'environment,release,slotId,synthetic,systemIdentifier'
-      && target.environment === 'dev' && target.synthetic === true && typeof slotId === 'string' && uuid.test(slotId)
-      && /[1-8]/.test(slotId[14]) && /[89ab]/.test(slotId[19])
-      && typeof systemIdentifier === 'string' && /^[1-9]\d{0,19}$/.test(systemIdentifier)
-      && typeof release === 'string' && COMMIT.test(release) && typeof passwords === 'string'
-      && db instanceof pg.Client && db.getTransactionStatus() === 'I');
-    validateSweepRoles();
-    const accounts = journeyAccounts(slotId, passwords);
-    const expected = expectedRows(slotId, accounts);
+    const { slotId, systemIdentifier, release, accounts, expected } = configuration(db, target, passwords);
     stage = 'transaction';
     return await transaction(db, async () => {
-      const query = async (sql, params) => (await db.query(sql, params)).rows;
-      await query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
-      await query('SET LOCAL search_path = pg_catalog, public, extensions');
-      await query('SET LOCAL log_parameter_max_length = 0');
-      await query('SET LOCAL log_parameter_max_length_on_error = 0');
+      const query = await slotQuery(db);
       stage = 'enrollment';
       await verifyRelease(query, { slotId, systemIdentifier, release });
       stage = 'ownership';
       const { missing, needsSeed } = await inspect(query, expected, false);
       // Refuse an overprivileged or stale existing account before provisioning any missing rows.
-      for (const identity of expected.identities) {
-        if (!missing.has(identity.id)) await checkRolePolicy(query, identity);
-      }
+      await checkExistingPolicies(query, expected.identities, missing);
       if (!needsSeed) {
         stage = 'commit';
         return expected.receipt;
@@ -197,5 +211,36 @@ export async function seedDevSlotJourneys(db, target, passwords) {
   } catch {
     // Driver errors can include the failed row, password hash, parameters or connection details.
     throw new Error(`Synthetic DEV journey seed refused at ${stage}`);
+  }
+}
+
+// The manifest comes from the operator's verified publication, never from the gateway.
+export function proofSlot(db, target, { profile, manifest, passwords, attemptId }) {
+  const slot = configuration(db, target, passwords);
+  const timeout = db.connectionParameters.query_timeout;
+  requireMatch(Number.isSafeInteger(timeout) && timeout > 0 && typeof profile === 'string'
+    && typeof attemptId === 'string' && uuid.test(attemptId) && attemptId[14] === '4' && /[89ab]/.test(attemptId[19]));
+  const gateway = readProfile(profile);
+  requireMatch(manifest.kind === 'dev-runtime' && manifest.schema_version === 1
+    && manifest.repository === REPOSITORY && manifest.ref === 'refs/heads/main'
+    && manifest.commit === slot.release && manifest.public_config_sha256 === sha256(gateway.bytes));
+  return { ...slot, gateway, attemptId };
+}
+
+// Keep the migration fence across independent commits and HTTP requests. Recheck
+// enrollment inside each transaction, including recovery after a lost reply.
+export async function withSlotLock(db, slot, work) {
+  const lock = await db.query('SELECT pg_catalog.pg_try_advisory_lock($1) AS locked', [LOCK]);
+  requireMatch(lock.rows[0]?.locked === true);
+  try {
+    return await work(action => transaction(db, async () => {
+      const query = await slotQuery(db);
+      await query("SET LOCAL TIME ZONE 'UTC'");
+      await verifyRelease(query, slot);
+      return action(query);
+    }));
+  } finally {
+    const unlock = await db.query('SELECT pg_catalog.pg_advisory_unlock($1) AS released', [LOCK]);
+    requireMatch(unlock.rows[0]?.released === true);
   }
 }
