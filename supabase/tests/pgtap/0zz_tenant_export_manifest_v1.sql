@@ -45,7 +45,9 @@ SELECT is_empty($$
   JOIN pg_attribute o ON o.attrelid = c.oid AND o.attname = 'organization_id' AND o.atttypid = 'uuid'::regtype
   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p') AND NOT c.relispartition
     AND NOT EXISTS (SELECT 1 FROM public.tenant_export_registry_v1 r
-      WHERE r.source_schema = 'public' AND r.source_table = c.relname AND r.enabled)
+      WHERE r.source_table = c.relname AND r.enabled
+        AND r.source_schema = CASE WHEN c.relname IN ('webhook_destinations', 'webhook_subscriptions',
+          'webhook_destination_state_transitions', 'webhook_test_events') THEN 'api' ELSE 'public' END)
 $$, 'all tenant-owned UUID tables are registered, including partition roots');
 
 CREATE TEMP TABLE export_orgs (id uuid PRIMARY KEY, peer uuid, client_id uuid, sender_id uuid);
