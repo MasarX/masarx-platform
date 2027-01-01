@@ -439,6 +439,21 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(JSON.parse(receipts[0])).toEqual({ ...body, correlation_id: CANONICAL_ID });
   });
 
+  test.each([200, 202, 429])('keeps deprecation and transport headers on a %i RPC response', async status => {
+    const env = { EDGE_API_DEPRECATION_WEBHOOK_RECEIVER: JSON.stringify({ sunset: '2027-01-01T00:00:00Z', link: '/v1/policy' }) };
+    const headers = status === 429 ? { 'retry-after': '120', 'ratelimit-limit': '80', 'ratelimit-remaining': '0', 'ratelimit-reset': '120' } : {};
+    const body = status === 429 ? { error: 'rate_limited' } : { status: 'stored' };
+    const app = loadHandler({ env, result: { status, headers, body, correlation_id: CANONICAL_ID, ack_outcome: 'ack_replayed' } });
+    const response = await app.handler(request());
+    expect(response.status).toBe(status);
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      ...headers, deprecation: 'true', sunset: 'Fri, 01 Jan 2027 00:00:00 GMT', link: '</v1/policy>; rel="deprecation"',
+      'access-control-allow-origin': 'http://127.0.0.1:3333', 'x-correlation-id': CANONICAL_ID, 'x-request-id': REQUEST_ID,
+      traceparent: expect.stringContaining(REQUEST_ID.replaceAll('-', '')),
+    });
+    if (response.ok) expect(await response.json()).toEqual({ ...body, correlation_id: CANONICAL_ID });
+  });
+
   test('malformed JSON returns the fixed public error without parser input or an intake call', async () => {
     const app = loadHandler();
     const response = await app.handler(request({ body: 'synthetic-invalid-input' }));

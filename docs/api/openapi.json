@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-7d9ea3cde29f",
+    "version": "contract-e0aba8471dfe",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -287,6 +287,25 @@
                       "trace_id": "99990000000000000000000000000049"
                     }
                   }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The webhook source exceeded its hourly quota.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -673,48 +692,114 @@
         },
         "responses": {
           "200": {
-            "description": "Request accepted or completed.",
+            "description": "Synchronous acknowledgement returned when the webhook can be processed immediately.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true
+                  "$ref": "#/components/schemas/WebhookAckBody"
+                },
+                "examples": {
+                  "synchronousAck": {
+                    "value": {
+                      "status": "accepted",
+                      "workflow_run_id": "3eec1a4f-a12b-43ac-a5af-af1c83e6a1df",
+                      "followup_workflow_run_id": null,
+                      "resource": {
+                        "type": "shipment",
+                        "id": "8c06699e-1d20-4c0e-9a77-8eb7806f5f2a",
+                        "tracking_number": "DLX123456789SA"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Asynchronous intake acknowledgement while downstream processing continues; not confirmation that a shipment mutation completed. Use the correlation/workflow identifiers to confirm the terminal outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAckBody"
+                },
+                "examples": {
+                  "asyncAck": {
+                    "value": {
+                      "status": "accepted_async",
+                      "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "workflow_run_id": "0dcd8d28-43a1-4b2c-b8cb-2c2d99710bcb",
+                      "followup_workflow_run_id": "4d9ff0f2-fb47-420e-8d3a-70333544687d"
+                    }
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "The request is invalid.",
+            "description": "Validation failure (for example missing idempotency key or invalid signature).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "hmacFailure": {
+                    "value": {
+                      "code": "edge.rpc.intake_failed",
+                      "message": "Missing signature header x-signature",
+                      "error": "Missing signature header x-signature",
+                      "status": 400,
+                      "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                    }
+                  }
                 }
               }
             }
           },
           "401": {
-            "description": "Authentication is missing or invalid.",
+            "description": "Unknown or disabled webhook token.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "unauthorized": {
+                    "value": {
+                      "code": "edge.auth.missing_token",
+                      "message": "Missing Authorization bearer token",
+                      "error": "Missing Authorization bearer token",
+                      "status": 401,
+                      "correlation_id": "9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
+                      "trace_id": "99990000000000000000000000000049"
+                    }
+                  }
                 }
               }
             }
           },
           "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "description": "The webhook source exceeded its hourly quota.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -776,48 +861,114 @@
         },
         "responses": {
           "200": {
-            "description": "Request accepted or completed.",
+            "description": "Synchronous acknowledgement returned when the webhook can be processed immediately.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true
+                  "$ref": "#/components/schemas/WebhookAckBody"
+                },
+                "examples": {
+                  "synchronousAck": {
+                    "value": {
+                      "status": "accepted",
+                      "workflow_run_id": "3eec1a4f-a12b-43ac-a5af-af1c83e6a1df",
+                      "followup_workflow_run_id": null,
+                      "resource": {
+                        "type": "shipment",
+                        "id": "8c06699e-1d20-4c0e-9a77-8eb7806f5f2a",
+                        "tracking_number": "DLX123456789SA"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Asynchronous intake acknowledgement while downstream processing continues; not confirmation that a shipment mutation completed. Use the correlation/workflow identifiers to confirm the terminal outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAckBody"
+                },
+                "examples": {
+                  "asyncAck": {
+                    "value": {
+                      "status": "accepted_async",
+                      "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "workflow_run_id": "0dcd8d28-43a1-4b2c-b8cb-2c2d99710bcb",
+                      "followup_workflow_run_id": "4d9ff0f2-fb47-420e-8d3a-70333544687d"
+                    }
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "The request is invalid.",
+            "description": "Validation failure (for example missing idempotency key or invalid signature).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "hmacFailure": {
+                    "value": {
+                      "code": "edge.rpc.intake_failed",
+                      "message": "Missing signature header x-signature",
+                      "error": "Missing signature header x-signature",
+                      "status": 400,
+                      "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                    }
+                  }
                 }
               }
             }
           },
           "401": {
-            "description": "Authentication is missing or invalid.",
+            "description": "Unknown or disabled webhook token.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not allowed to use this tenant-scoped operation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "unauthorized": {
+                    "value": {
+                      "code": "edge.auth.missing_token",
+                      "message": "Missing Authorization bearer token",
+                      "error": "Missing Authorization bearer token",
+                      "status": 401,
+                      "correlation_id": "9f1f20f8-c2bc-4d9c-9116-2b0f318bd4ef",
+                      "trace_id": "99990000000000000000000000000049"
+                    }
+                  }
                 }
               }
             }
           },
           "429": {
-            "description": "Rate limit exceeded. Retry after the response headers permit.",
+            "description": "The webhook source exceeded its hourly quota.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2389,19 +2540,19 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "webhook_source_token",
-        "description": "Webhook source bearer token."
+        "description": "Token issued per webhook source. Pass it as Authorization: Bearer <token>. URL-only token forms are documented in the OpenAPI `servers` list."
       },
       "WebhookHeader": {
         "type": "apiKey",
         "name": "x-webhook-token",
         "in": "header",
-        "description": "Webhook source token header."
+        "description": "Token issued per webhook source. Pass it using the x-webhook-token header. URL-only token forms are documented in the OpenAPI `servers` list."
       },
       "WebhookQueryToken": {
         "type": "apiKey",
         "name": "token",
         "in": "query",
-        "description": "Migration-only webhook token query parameter."
+        "description": "Deprecated migration-only form. Pass ?token=<token> for systems that cannot send headers or include the token in the base path. Prefer Authorization: Bearer <token> or https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/... ."
       },
       "ClientApiKey": {
         "type": "http",
@@ -2416,5 +2567,5 @@
       }
     }
   },
-  "x-masarx-catalog-digest": "077595993d2d9ab1"
+  "x-masarx-catalog-digest": "f6ac10fb6c4ff27f"
 }

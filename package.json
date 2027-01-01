@@ -85,7 +85,7 @@
     "docs:openapi:check": "node scripts/docs/generate-public-openapi.js --check",
     "docs:api:generate": "node scripts/docs/generate-public-api-catalog.js",
     "docs:api:check": "node scripts/docs/generate-public-api-catalog.js --check",
-    "api:public:drift": "node scripts/ci-hosted/check-public-api-drift.cjs",
+    "api:public:drift": "npm run docs:api:check && npm run api:sdk:check",
     "lint:ingress-worker": "node scripts/tooling/validate-api-ingress-worker.js",
     "migrations:classify:fixtures": "node scripts/ops/migrations/classify-fixture-migrations.js",
     "ops:prega-reset:rollout": "node scripts/ops/prega-reset-rollout.js --all",

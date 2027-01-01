@@ -7,11 +7,12 @@ export interface operations {
     path: "/v1/webhook";
     requestBody: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      202: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      500: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      202: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      429: { headers: { "Retry-After"?: string }; content: { "application/json": Record<string, unknown> } };
+      500: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "client_api_create_shipment": {
@@ -20,17 +21,17 @@ export interface operations {
     path: "/api/v1/shipments";
     requestBody: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      201: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      404: { content: { 'application/json': Record<string, unknown> } };
-      409: { content: { 'application/json': Record<string, unknown> } };
-      413: { content: { 'application/json': Record<string, unknown> } };
-      422: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
-      500: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      201: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      404: { content: { "application/json": Record<string, unknown> } };
+      409: { content: { "application/json": Record<string, unknown> } };
+      413: { content: { "application/json": Record<string, unknown> } };
+      422: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
+      500: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "client_api_read_shipment": {
@@ -39,13 +40,13 @@ export interface operations {
     path: "/api/v1/shipments/{reference}";
     parameters: { path: { "reference": string; } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      404: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
-      500: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      404: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
+      500: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_webhook_receiver_post": {
@@ -54,11 +55,12 @@ export interface operations {
     path: "/functions/v1/webhook-receiver";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      202: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      429: { headers: { "Retry-After"?: string }; content: { "application/json": Record<string, unknown> } };
+      500: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_webhook_receiver_legacy_token_post": {
@@ -68,11 +70,12 @@ export interface operations {
     parameters: { path: { "token": string; } };
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      202: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      429: { headers: { "Retry-After"?: string }; content: { "application/json": Record<string, unknown> } };
+      500: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_marketing_lead_intake_post": {
@@ -81,11 +84,11 @@ export interface operations {
     path: "/functions/v1/marketing-lead-intake";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_marketing_lead_intake_clients_get": {
@@ -93,11 +96,11 @@ export interface operations {
     method: 'get';
     path: "/functions/v1/marketing-lead-intake/clients";
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_driver_signup_intake_post": {
@@ -106,11 +109,11 @@ export interface operations {
     path: "/functions/v1/driver-signup-intake";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_driver_application_documents_post": {
@@ -119,11 +122,11 @@ export interface operations {
     path: "/functions/v1/driver-application-documents";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_driver_application_status_get": {
@@ -131,11 +134,11 @@ export interface operations {
     method: 'get';
     path: "/functions/v1/driver-application-status";
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_driver_application_status_post": {
@@ -144,11 +147,11 @@ export interface operations {
     path: "/functions/v1/driver-application-status";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_public_shipment_tracking_post": {
@@ -158,11 +161,11 @@ export interface operations {
     parameters: { path: { "action": string; } };
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_public_shipment_tracking_proof_post": {
@@ -171,11 +174,11 @@ export interface operations {
     path: "/functions/v1/public-shipment-tracking/proof";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_public_shipment_tracking_proof_file_post": {
@@ -184,11 +187,11 @@ export interface operations {
     path: "/functions/v1/public-shipment-tracking/proof/file";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
   "edge_tenant_signup_intake_post": {
@@ -197,11 +200,11 @@ export interface operations {
     path: "/functions/v1/tenant-signup-intake";
     requestBody?: { content: { 'application/json': Record<string, unknown> } };
     responses: {
-      200: { content: { 'application/json': Record<string, unknown> } };
-      400: { content: { 'application/json': Record<string, unknown> } };
-      401: { content: { 'application/json': Record<string, unknown> } };
-      403: { content: { 'application/json': Record<string, unknown> } };
-      429: { content: { 'application/json': Record<string, unknown> } };
+      200: { content: { "application/json": Record<string, unknown> } };
+      400: { content: { "application/json": Record<string, unknown> } };
+      401: { content: { "application/json": Record<string, unknown> } };
+      403: { content: { "application/json": Record<string, unknown> } };
+      429: { content: { "application/json": Record<string, unknown> } };
     };
   };
 }

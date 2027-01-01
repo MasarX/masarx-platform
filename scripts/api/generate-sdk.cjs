@@ -26,8 +26,11 @@ function generate(_config, manifest, spec) {
     lines.push('    responses: {');
     for (const status of statuses) {
       const response = operation.responses[status];
+      const content = Object.keys(response.content ?? {}).map(type => `${JSON.stringify(type)}: Record<string, unknown>`);
+      const headers = Object.keys(response.headers ?? {}).map(name => `${JSON.stringify(name)}?: string`);
       const key = /^[1-5]\d{2}$/.test(status) ? status : JSON.stringify(status);
-      lines.push(`      ${key}: ${response.content?.['application/json'] ? json : 'unknown'};`);
+      const metadata = headers.length ? ` headers: { ${headers.join('; ')} };` : '';
+      lines.push(`      ${key}: {${metadata} content: { ${content.join('; ')} } };`);
     }
     lines.push('    };', '  };');
     if (!paths.has(path)) paths.set(path, []);

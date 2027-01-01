@@ -96,6 +96,26 @@ describe('public API catalog', () => {
     expect(catalog.resolvedAuthScheme(gateway, gateway.route.subroutes[0])).toBe('gateway');
   });
 
+  test('webhook aliases inherit the canonical responses, including quota headers and problem details', () => {
+    const input = structuredClone(spec);
+    const responses = input.paths['/v1/webhook'].post.responses;
+    const hidden = structuredClone(spec);
+    hidden.paths['/v1/webhook'].post['x-masarx-surface'] = 'internal';
+    expect(() => catalog.applyOpenApi(hidden, entries)).toThrow('invalid public response source');
+    expect(responses['202']).toBeDefined();
+    expect(responses['429'].headers['Retry-After']).toBeDefined();
+    responses['429'].headers['RateLimit-Reset'] = { schema: { type: 'integer' } };
+    responses['429'].content = { 'application/problem+json': { schema: { type: 'object' } } };
+    const { out, manifest } = catalog.applyOpenApi(input, entries);
+    const schema = sdk.generate({}, manifest, out);
+    for (const suffix of ['', '/{token}']) {
+      const path = '/functions/v1/webhook-receiver' + suffix;
+      expect(spec.paths[path].post.responses).toEqual(spec.paths['/v1/webhook'].post.responses);
+      expect(out.paths[path].post.responses).toEqual(responses);
+      expect(schema.split(`path: "${path}";`)[1].split('\n  };')[0]).toMatch(/429: .*RateLimit-Reset.*application\/problem\+json/);
+    }
+  });
+
   test('fails closed on source/catalog drift', () => {
     const broken = entries.map((entry) => entry.name === 'marketing-lead-intake' ? { ...entry, route: { ...entry.route, methods: ['POST'], subroutes: [] }, } : entry);
     expect(() => catalog.checkSource(broken)).toThrow('source accepts GET');
@@ -142,7 +162,7 @@ describe('public API catalog', () => {
       expect(edge.loadRegistry(file, { strict: true, includeCatalogMetadata: true }).at(-1)).toEqual({
         name: probe.name, enabled: true, authMode: probe.auth_mode, surface: row.surface, route,
       });
-      const { audit, ...published } = catalog.buildArtifacts(entries, {});
+      const { audit, ...published } = catalog.buildArtifacts(entries, spec);
       expect(JSON.parse(audit).entries.at(-1)).toMatchObject({ edge_function: probe.name, methods: route.methods, published: false });
       expect(JSON.stringify(published)).not.toMatch(/healthz|label-designer-assets/);
       expect(catalog.buildSurfaceDoc([{ ...inline, enabled: false, surface: 'public' }])).not.toContain(route.path);

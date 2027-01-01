@@ -50,19 +50,16 @@ function resolvedAuthScheme(entry, route = entry.route) {
 }
 
 function deprecationHeaders(route) {
-  if (!route.deprecated) return {};
   const sunset = parseUtcDate(route.sunset, 'route.sunset');
   const link = validateVersionedLink(route.deprecation_link);
   return {
-    headers: {
-      Deprecation: { schema: { type: 'string', const: 'true' }, example: 'true', description: 'This operation is deprecated.' },
-      Sunset: { schema: { type: 'string', format: 'date-time' }, example: sunset.toISOString(), description: 'UTC instant after which removal is allowed.' },
-      Link: { schema: { type: 'string' }, example: `<${link}>; rel="deprecation"`, description: 'Versioned deprecation policy link.' },
-    },
+    Deprecation: { schema: { type: 'string', const: 'true' }, example: 'true', description: 'This operation is deprecated.' },
+    Sunset: { schema: { type: 'string' }, example: sunset.toUTCString(), description: 'UTC instant after which removal is allowed.' },
+    Link: { schema: { type: 'string' }, example: `<${link}>; rel="deprecation"`, description: 'Versioned deprecation policy link.' },
   };
 }
 
-function buildOperation(entry, method, route = entry.route) {
+function buildOperation(entry, method, route, spec) {
   const scheme = resolvedAuthScheme(entry, route);
   const security = scheme === 'webhook' ? [{ WebhookBearer: [] }, { WebhookHeader: [] }, { WebhookQueryToken: [] }]
     : entry.auth_mode === 'supabase_jwt' ? [{ SupabaseJWT: [] }] : [];
@@ -73,6 +70,18 @@ function buildOperation(entry, method, route = entry.route) {
     name: match[1], in: 'path', required: true, schema: { type: 'string' },
     ...(scheme === 'webhook' && match[1] === 'token' && { description: 'Legacy webhook credential. This token authenticates the request when no header or query token is supplied. Prefer header authentication on the base route.' }),
   }));
+  const source = route.response_source ?? entry.route.response_source;
+  const canonical = spec.paths[source]?.[method];
+  if (source !== undefined && (!canonical?.responses || !/^\/(?:api\/)?v\d+\//.test(source) || !isPublicOperation(source, spec.paths[source], canonical))) {
+    throw new Error(`${entry.name}: invalid public response source ${method} ${source}`);
+  }
+  const error = description => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } });
+  const responses = source !== undefined ? structuredClone(canonical.responses) : {
+    200: { description: 'Request accepted or completed.', content: { 'application/json': { schema: json } } },
+    400: error('The request is invalid.'), 401: error('Authentication is missing or invalid.'),
+    403: error('The caller is not allowed to use this tenant-scoped operation.'),
+    429: error('Rate limit exceeded. Retry after the response headers permit.'),
+  };
   const operation = {
     tags: ['Edge API'],
     operationId: operationId(entry, method, route),
@@ -80,27 +89,28 @@ function buildOperation(entry, method, route = entry.route) {
     description: `${route.description} English and Arabic clients receive the same versioned contract. Tenant, client, and role boundaries are enforced server-side.`,
     ...(security.length ? { security } : {}),
     ...(pathParameters.length ? { parameters: pathParameters } : {}),
-    ...(['post', 'put', 'patch'].includes(String(method).toLowerCase()) ? {
+    ...(['post', 'put', 'patch'].includes(method) ? {
       requestBody: { required: false, content: { 'application/json': { schema: json } } },
     } : {}),
-    responses: {
-      '200': { description: 'Request accepted or completed.', content: { 'application/json': { schema: json } }, ...deprecationHeaders(route) },
-      '400': { description: 'The request is invalid.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
-      '401': { description: 'Authentication is missing or invalid.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
-      '403': { description: 'The caller is not allowed to use this tenant-scoped operation.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
-      '429': { description: 'Rate limit exceeded. Retry after the response headers permit.', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }, ...deprecationHeaders(route) },
-    },
+    responses,
     'x-masarx-surface': entry.surface,
     'x-masarx-edge-function': entry.name,
     'x-masarx-api-version': route.version, 'x-masarx-auth-mode': entry.auth_mode,
     ...(scheme && { 'x-masarx-auth-scheme': scheme }),
   };
   if (route.deprecated) {
+    const headers = deprecationHeaders(route);
+    for (const response of Object.values(responses)) response.headers = { ...response.headers, ...headers };
     operation.deprecated = true;
     operation['x-masarx-sunset'] = route.sunset;
     operation['x-masarx-deprecation-link'] = route.deprecation_link;
   }
   return operation;
+}
+
+function isPublicOperation(path, item, op) {
+  return !(path.startsWith('/api/') && !path.startsWith('/api/v1/')) && !('x-masarx-pack' in op)
+    && [item, op].every(row => !('x-masarx-surface' in row) || row['x-masarx-surface'] === 'public');
 }
 
 function buildOperations(spec) {
@@ -112,11 +122,10 @@ function buildOperations(spec) {
   }
   for (const [path, item] of Object.entries(spec.paths)) {
     const version = path.match(/^\/(?:api\/|functions\/)?(v\d+)\//)?.[1];
-    if (!version || (path.startsWith('/api/') && !path.startsWith('/api/v1/'))) continue;
+    if (!version) continue;
     if (path.startsWith('/functions/') && item['x-masarx-surface'] !== 'public') continue;
     for (const [method, op] of Object.entries(item)) {
-      if (!METHODS.has(method) || 'x-masarx-pack' in op) continue;
-      if ([item, op].some(row => 'x-masarx-surface' in row && row['x-masarx-surface'] !== 'public')) continue;
+      if (!METHODS.has(method) || !isPublicOperation(path, item, op)) continue;
       const id = op.operationId;
       const statuses = Object.keys(op.responses || {});
       if (typeof id !== 'string' || !id.trim() || ids.has(id) || !statuses.length) throw new Error(`Invalid or duplicate operation: ${method} ${path} (${id})`);
@@ -172,11 +181,6 @@ function applyOpenApi(spec, entries) {
   out.components.securitySchemes.SupabaseJWT = {
     type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Supabase access token. Authorization and tenant isolation are enforced server-side.',
   };
-  out.components.securitySchemes.WebhookBearer = {
-    type: 'http', scheme: 'bearer', bearerFormat: 'webhook_source_token', description: 'Webhook source bearer token.',
-  };
-  out.components.securitySchemes.WebhookHeader = { type: 'apiKey', name: 'x-webhook-token', in: 'header', description: 'Webhook source token header.' };
-  out.components.securitySchemes.WebhookQueryToken = { type: 'apiKey', name: 'token', in: 'query', description: 'Migration-only webhook token query parameter.' };
   for (const scheme of ['WebhookPathToken', 'GatewayBearer', 'GatewayHeader', 'GatewayQueryToken', 'GatewayPathToken']) delete out.components.securitySchemes[scheme];
   out.paths = out.paths || {};
   for (const routePath of Object.keys(out.paths)) {
@@ -188,7 +192,7 @@ function applyOpenApi(spec, entries) {
       out.paths[route.path] = out.paths[route.path] || {};
       for (const method of route.methods) {
         const key = String(method).toLowerCase();
-        out.paths[route.path][key] = buildOperation(entry, method, route);
+        out.paths[route.path][key] = buildOperation(entry, key, route, out);
       }
       out.paths[route.path]['x-masarx-surface'] = entry.surface;
     }

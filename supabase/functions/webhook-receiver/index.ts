@@ -443,15 +443,11 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         responseHeaders.set(key, String(value));
       }
     }
-    const corsResponseHeaders = applyCorsHeaders(responseHeaders, corsHeaders);
+    const corsResponseHeaders = addStandardHeaders(responseHeaders, responseCorrelationId, trace, corsHeaders);
 
     if (!corsResponseHeaders.has("content-type")) {
       corsResponseHeaders.set("content-type", "application/json");
     }
-    corsResponseHeaders.set("x-correlation-id", responseCorrelationId);
-    corsResponseHeaders.set("traceparent", trace.traceparent);
-    if (trace.tracestate) corsResponseHeaders.set("tracestate", trace.tracestate);
-
     const bodyValue = data?.body ?? {};
     const normalizedBody = status >= 400
       ? toErrorBody(
