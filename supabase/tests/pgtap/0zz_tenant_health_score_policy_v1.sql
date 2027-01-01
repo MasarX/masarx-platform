@@ -1,7 +1,7 @@
 -- pgTAP: Track 2 PR 2B / SYS-10 tenant health policy contract.
 SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
-SELECT plan(7);
+SELECT no_plan();
 
 SELECT ok(
   EXISTS (SELECT 1 FROM public.settings_category_registry WHERE category = 'tenant_health_score_policy' AND requires_schema),
@@ -40,5 +40,150 @@ SELECT ok(
   'tenant projection emits dimensions and no longer uses the fixed health CASE'
 );
 
+CREATE FUNCTION pg_temp.act_as(actor uuid) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claim.sub', actor::text, true),
+    set_config('request.jwt.claim.role', 'authenticated', true),
+    set_config('request.jwt.claims', jsonb_build_object('sub', actor, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+$$;
+
+CREATE FUNCTION pg_temp.apply_health(org uuid, policy jsonb) RETURNS boolean LANGUAGE sql AS $$
+  SELECT (api.ui_apply_settings_value_v1('tenant_health_score_policy',
+    CASE WHEN org IS NULL THEN 'global' ELSE 'tenant' END, org, policy, 'Health test')->>'applied')::boolean;
+$$;
+
+CREATE FUNCTION pg_temp.remove_health(org uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT api.remove_settings_override_v1(jsonb_build_object('category', 'tenant_health_score_policy',
+    'scope_type', 'tenant', 'scope_id', org, 'reason', 'Return to defaults'))->>'outcome';
+$$;
+
+CREATE FUNCTION pg_temp.health_contract() RETURNS SETOF text LANGUAGE plpgsql AS $test$
+DECLARE
+  a uuid := gen_random_uuid();
+  b uuid := gen_random_uuid();
+  staff uuid := gen_random_uuid();
+  writer uuid := gen_random_uuid();
+  reader uuid := gen_random_uuid();
+  other_writer uuid := gen_random_uuid();
+  defaults jsonb;
+  volume_only jsonb;
+  invalid jsonb;
+  baseline jsonb;
+  detail jsonb;
+  tenants jsonb;
+  patch jsonb := '{"dimensions":{"access":{"reason_code":"custom_closed"},"failed_work":{"weight":40}},
+    "thresholds":{"good_min":60}}';
+  disabled jsonb := '{"dimensions":{"access":{"enabled":false},"volume":{"enabled":false},
+    "failed_work":{"enabled":false},"exceptions":{"enabled":false}}}';
+BEGIN
+  SELECT cached_value INTO STRICT defaults FROM public.settings
+    WHERE category = 'tenant_health_score_policy' AND scope_type = 'global';
+  volume_only := public.deep_merge_jsonb(defaults, jsonb_set(disabled, '{dimensions,volume,enabled}', 'true'));
+  PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+  INSERT INTO public.organizations(id, name, slug) VALUES
+    (a, 'Synthetic Health A', 'health-' || a), (b, 'Synthetic Health B', 'health-' || b);
+  PERFORM set_config('app.organization_onboarding_source', '', true);
+  INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type)
+    SELECT id, org, id || '@example.test', 'Synthetic staff', kind, 'active', level
+    FROM (VALUES (staff, b, 'ops_admin', 'platform'), (writer, a, 'ops_admin', 'tenant'),
+      (reader, a, 'driver', 'tenant'), (other_writer, b, 'ops_admin', 'tenant')) u(id, org, kind, level);
+
+  -- Grant the original read capability explicitly, so a denial proves a write check.
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', a,
+    jsonb_build_object('roles', (cached_value->'roles') ||
+      '[{"key":"health_reader","label":"Health reader","capability_keys":["organizations.read"]}]'::jsonb,
+      'assignments', jsonb_build_object('user_id', jsonb_build_object(reader, '["health_reader"]'::jsonb))),
+    1, 'Synthetic health reader')
+  FROM public.settings WHERE category = 'access_control_policy' AND scope_type = 'global';
+
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(staff);
+  tenants := api.ui_platform_tenants_v1()->'tenants';
+  baseline := api.ui_platform_tenant_detail_v1(b)->'tenant';
+  RETURN NEXT ok(baseline @> '{"health":"good","health_score":100,"health_policy_scope":"global","health_reason_codes":[]}'
+    AND baseline->'health_reason_codes' = '[]' AND tenants @> jsonb_build_array(baseline), 'B is healthy under the global default');
+  detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
+  RETURN NEXT ok(detail @> '{"health_score":100,"health_policy_scope":"global"}'
+    AND tenants @> jsonb_build_array(detail), 'list and detail agree on A before an override');
+  RETURN NEXT throws_ok('SELECT pg_temp.apply_health(NULL, ''{}'')', '23514', NULL, 'empty global defaults are refused');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(NULL, %L)', defaults #- '{dimensions,volume,ratio_min}'),
+    '23514', NULL, 'defaults must include dimension parameters');
+
+  PERFORM pg_temp.act_as(writer);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(NULL, %L)', defaults), '42501', NULL, 'a tenant writer cannot change defaults');
+  RETURN NEXT throws_ok('SELECT api.ui_platform_tenants_v1()', '42501', NULL, 'a tenant writer cannot read the registry');
+  RETURN NEXT throws_ok(format('SELECT api.ui_platform_tenant_detail_v1(%L)', b), '42501', NULL, 'a tenant writer cannot open B');
+  FOREACH invalid IN ARRAY ARRAY[
+    '{"unknown":true}'::jsonb, '{"dimensions":[]}', '{"dimensions":{"extra":{}}}', '{"dimensions":{"volume":{"other":0}}}',
+    '{"dimensions":{"access":{"enabled":"invalid"}}}', '{"dimensions":{"access":{"enabled":null}}}',
+    '{"dimensions":{"access":{"weight":"10"}}}', '{"dimensions":{"volume":{"weight":-1}}}',
+    '{"dimensions":{"volume":{"ratio_min":1.1}}}', '{"dimensions":{"volume":{"ratio_min":"0.5"}}}',
+    '{"dimensions":{"failed_work":{"count_limit":0}}}', '{"dimensions":{"exceptions":{"count_limit":1000001}}}',
+    '{"dimensions":{"access":{"reason_code":null}}}', '{"dimensions":{"access":{"reason_code":12}}}',
+    '{"dimensions":{"access":{"reason_code":"  "}}}', jsonb_set(patch, '{dimensions,access,reason_code}', to_jsonb(repeat('x', 81))),
+    '{"thresholds":{"other":20}}', '{"thresholds":{"good_min":"90"}}', '{"thresholds":{"good_min":101}}',
+    '{"thresholds":{"good_min":40}}', '{"thresholds":{"attention_min":81}}', disabled,
+    '{"dimensions":{"access":{"weight":0},"volume":{"weight":0},"failed_work":{"weight":0},"exceptions":{"weight":0}}}'
+  ] LOOP
+    RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(%L, %L)', a, invalid), '23514', NULL, 'refuse ' || invalid::text);
+  END LOOP;
+  RETURN NEXT ok(pg_temp.apply_health(a, patch), 'a scoped writer applies the partial policy');
+
+  PERFORM pg_temp.act_as(reader);
+  RETURN NEXT ok(public.user_has_capability_v1('organizations.read', 'tenant', a)
+    AND NOT public.user_has_capability_v1('organizations.write', 'tenant', a), 'reader has read access only');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(%L, %L)', a, '{}'), '42501', NULL, 'reader cannot apply');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.remove_health(%L)', a), '42501', NULL, 'reader cannot remove');
+  PERFORM pg_temp.act_as(other_writer);
+  RETURN NEXT ok(public.user_has_capability_v1('organizations.write', 'tenant', b), 'B has a writer');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(%L, %L)', a, '{}'), '42501', NULL, 'B cannot apply to A');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.remove_health(%L)', a), '42501', NULL, 'B cannot remove from A');
+
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(NULL, %L)', jsonb_set(defaults, '{thresholds,attention_min}', '70')),
+    '23514', NULL, 'a global change cannot invert inherited thresholds for A');
+  PERFORM api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', a, 'action', 'suspend', 'reason', 'Test score'));
+  tenants := api.ui_platform_tenants_v1()->'tenants';
+  detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
+  RETURN NEXT ok(detail @> '{"health":"attention","health_score":54,"health_policy_scope":"tenant",
+    "health_dimensions":[{"key":"access","score":0,"weight":60,"triggered":true},{"key":"failed_work","weight":40}]}'
+    AND detail->'health_reason_codes' = '["custom_closed"]' AND tenants @> jsonb_build_array(detail),
+    'list and detail show round(7000/130), the tenant reason and the inherited access weight');
+  RETURN NEXT is(api.ui_platform_tenant_detail_v1(b)->'tenant', baseline, 'A did not change B');
+  RETURN NEXT ok(tenants @> jsonb_build_array(baseline), 'the list retains B with global settings');
+  PERFORM api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', a, 'action', 'reactivate', 'reason', 'Test reset'));
+
+  PERFORM pg_temp.act_as(writer);
+  RETURN NEXT ok(pg_temp.apply_health(a, '{"dimensions":{"volume":{"enabled":false}}}'), 'one disabled dimension is valid');
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(NULL, %L)',
+    volume_only),
+    '23514', NULL, 'the only positive global weight cannot be disabled by an existing override');
+  detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
+  RETURN NEXT ok(jsonb_array_length(detail->'health_dimensions') = 3
+    AND NOT (detail->'health_dimensions' @> '[{"key":"volume"}]'), 'disabled dimensions are excluded from the denominator');
+  PERFORM pg_temp.act_as(writer);
+  RETURN NEXT is(pg_temp.remove_health(a), 'removed', 'a scoped writer may remove the override');
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT is(api.ui_platform_tenant_detail_v1(a) #>> '{tenant,health_policy_scope}', 'global', 'removal restores inheritance');
+  RETURN NEXT ok(pg_temp.apply_health(NULL, defaults), 'platform staff can apply valid defaults');
+
+  -- Simulate an old, unscorable snapshot only in this rolled-back synthetic fixture.
+  RESET ROLE;
+  PERFORM public.upsert_settings_value_v1('tenant_health_score_policy', 'tenant', a, patch, 1, 'Synthetic snapshot');
+  SET LOCAL session_replication_role = replica;
+  UPDATE public.settings SET cached_value = disabled WHERE category = 'tenant_health_score_policy' AND scope_type = 'tenant' AND scope_id = a;
+  SET LOCAL session_replication_role = origin;
+  SET LOCAL ROLE authenticated;
+  detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
+  tenants := api.ui_platform_tenants_v1()->'tenants';
+  RETURN NEXT ok(detail @> '{"health":"attention","health_score":null}' AND detail->'health_dimensions' = '[]'
+    AND tenants @> jsonb_build_array(detail), 'A remains visible without any scorable dimensions');
+  RETURN NEXT ok(tenants @> jsonb_build_array(baseline), 'A missing a score does not change B');
+  RETURN NEXT is((SELECT count(*) FROM jsonb_array_elements(tenants) t WHERE t->>'id' IN (a::text,b::text)),
+    2::bigint, 'both tenants remain in the list');
+  RESET ROLE;
+END;
+$test$;
+SELECT * FROM pg_temp.health_contract();
 SELECT * FROM finish();
 ROLLBACK;

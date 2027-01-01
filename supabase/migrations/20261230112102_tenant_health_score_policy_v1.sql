@@ -2,7 +2,8 @@
 -- The global row is the complete default. Tenant rows may deep-merge partial
 -- dimension or threshold overrides through the existing settings ladder.
 BEGIN;
-SET search_path TO public, extensions, pg_temp;
+SET LOCAL search_path TO public, extensions, pg_temp;
+SET LOCAL lock_timeout = '10s';
 
 INSERT INTO public.settings_category_registry (
   category, description, requires_schema, requires_global_default, side_effecting,
@@ -10,11 +11,12 @@ INSERT INTO public.settings_category_registry (
 ) VALUES (
   'tenant_health_score_policy',
   'Weighted tenant health dimensions, thresholds, and operator reason codes',
-  TRUE, TRUE, FALSE, 'hard_fail', '["global","tenant"]'::jsonb, 'organizations.read'
+  TRUE, TRUE, FALSE, 'hard_fail', '["global","tenant"]'::jsonb, 'organizations.write'
 )
 ON CONFLICT (category) DO UPDATE SET
   description = EXCLUDED.description,
   requires_schema = EXCLUDED.requires_schema,
+  side_effecting = EXCLUDED.side_effecting,
   requires_global_default = EXCLUDED.requires_global_default,
   safe_missing_behavior = EXCLUDED.safe_missing_behavior,
   allowed_scopes = EXCLUDED.allowed_scopes,
@@ -70,92 +72,128 @@ ON CONFLICT (category, version) DO UPDATE SET
   schema = EXCLUDED.schema,
   description = EXCLUDED.description,
   examples = EXCLUDED.examples,
-  is_active = EXCLUDED.is_active,
-  updated_at = now();
+  is_active = EXCLUDED.is_active;
 
 CREATE OR REPLACE FUNCTION public.validate_tenant_health_score_policy_v1()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
+SET search_path TO pg_catalog, public, pg_temp
 AS $function$
 DECLARE
-  v_dimensions jsonb;
-  v_thresholds jsonb;
-  v_item record;
-  v_weight numeric;
+  candidate jsonb;
+  rules jsonb;
+  defaults jsonb;
+  dimension record;
+  field record;
+  spec jsonb;
+  effective jsonb;
 BEGIN
-  IF NEW.category <> 'tenant_health_score_policy' THEN RETURN NEW; END IF;
-  IF jsonb_typeof(NEW.value) <> 'object' THEN
-    RAISE EXCEPTION 'tenant_health_score_policy must be an object' USING ERRCODE = '23514';
+  IF TG_ARGV[0] = 'value' THEN
+    candidate := NEW.value;
+  ELSE
+    candidate := NEW.cached_value;
   END IF;
-  v_dimensions := NEW.value -> 'dimensions';
-  v_thresholds := NEW.value -> 'thresholds';
-  IF v_dimensions IS NOT NULL AND jsonb_typeof(v_dimensions) <> 'object' THEN
-    RAISE EXCEPTION 'tenant_health_score_policy.dimensions must be an object' USING ERRCODE = '23514';
+  IF NEW.scope_type NOT IN ('global', 'tenant')
+     OR jsonb_typeof(candidate) IS DISTINCT FROM 'object'
+     OR candidate - ARRAY['dimensions','thresholds'] <> '{}'
+     OR (candidate ? 'dimensions' AND jsonb_typeof(candidate->'dimensions') <> 'object')
+     OR (candidate ? 'thresholds' AND jsonb_typeof(candidate->'thresholds') <> 'object') THEN
+    RAISE EXCEPTION 'invalid tenant health policy structure' USING ERRCODE = '23514';
   END IF;
-  IF v_thresholds IS NOT NULL AND jsonb_typeof(v_thresholds) <> 'object' THEN
-    RAISE EXCEPTION 'tenant_health_score_policy.thresholds must be an object' USING ERRCODE = '23514';
-  END IF;
-  IF NEW.scope_type = 'global' AND (
-    NOT (v_dimensions ?& ARRAY['access','volume','failed_work','exceptions']) OR
-    NOT (v_thresholds ?& ARRAY['good_min','attention_min'])
-  ) THEN
-    RAISE EXCEPTION 'global tenant_health_score_policy must define all dimensions and thresholds' USING ERRCODE = '23514';
-  END IF;
-  FOR v_item IN SELECT key, value FROM jsonb_each(COALESCE(v_dimensions, '{}'::jsonb)) LOOP
-    IF v_item.key NOT IN ('access','volume','failed_work','exceptions')
-       OR jsonb_typeof(v_item.value) <> 'object'
-       OR (NEW.scope_type = 'global' AND (NOT (v_item.value ? 'weight') OR NOT (v_item.value ? 'reason_code'))) THEN
-      RAISE EXCEPTION 'invalid tenant health dimension: %', v_item.key USING ERRCODE = '23514';
-    END IF;
-    IF v_item.value ? 'weight' THEN
-      v_weight := NULLIF(v_item.value ->> 'weight', '')::numeric;
-      IF v_weight < 0 OR v_weight > 100 THEN
-        RAISE EXCEPTION 'invalid tenant health dimension weight: %', v_item.key USING ERRCODE = '23514';
-      END IF;
-    END IF;
-    IF v_item.value ? 'reason_code' AND btrim(v_item.value ->> 'reason_code') = '' THEN
-      RAISE EXCEPTION 'invalid tenant health dimension reason code: %', v_item.key USING ERRCODE = '23514';
+
+  SELECT schema->'properties' INTO STRICT rules FROM public.schema_registry
+  WHERE category = NEW.category AND version = 1 AND is_active;
+  FOR dimension IN SELECT * FROM jsonb_each(candidate->'dimensions') LOOP
+    IF NOT (rules #> '{dimensions,propertyNames,enum}' ? dimension.key)
+       OR jsonb_typeof(dimension.value) <> 'object' THEN
+      RAISE EXCEPTION 'invalid health dimension: %', dimension.key USING ERRCODE = '23514';
     END IF;
   END LOOP;
-  IF v_thresholds ? 'good_min' AND v_thresholds ? 'attention_min'
-     AND (v_thresholds ->> 'good_min')::numeric < (v_thresholds ->> 'attention_min')::numeric THEN
-    RAISE EXCEPTION 'good_min must be greater than or equal to attention_min' USING ERRCODE = '23514';
+
+  -- Validate the partial document before merging. Unknown fields and JSON nulls
+  -- must never replace a typed default or be interpreted as merge directives.
+  FOR field IN
+    SELECT d.key AS section, f.key, f.value, rules #> '{dimensions,additionalProperties,properties}' AS properties
+    FROM jsonb_each(candidate->'dimensions') d CROSS JOIN LATERAL jsonb_each(d.value) f
+    UNION ALL
+    SELECT 'thresholds', f.key, f.value, rules #> '{thresholds,properties}'
+    FROM jsonb_each(candidate->'thresholds') f
+  LOOP
+    spec := field.properties -> field.key;
+    IF spec IS NULL OR jsonb_typeof(field.value) IS DISTINCT FROM spec->>'type'
+       OR (spec->>'type' = 'number' AND field.value NOT BETWEEN spec->'minimum' AND spec->'maximum')
+       OR (spec->>'type' = 'string' AND (
+         field.value #>> '{}' !~ '[^[:space:]]' OR length(field.value #>> '{}') > (spec->>'maxLength')::int
+       )) THEN
+      RAISE EXCEPTION 'invalid health policy %.%', field.section, field.key USING ERRCODE = '23514';
+    END IF;
+  END LOOP;
+
+  -- Tenant writes can proceed in parallel, but not across a change of defaults.
+  IF NEW.scope_type = 'global' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.category, 0));
+    defaults := candidate;
+    IF (defaults->'thresholds' ?& ARRAY['good_min','attention_min']) IS NOT TRUE
+       OR (defaults #> '{dimensions,volume}' ? 'ratio_min') IS NOT TRUE
+       OR (defaults #> '{dimensions,failed_work}' ? 'count_limit') IS NOT TRUE
+       OR (defaults #> '{dimensions,exceptions}' ? 'count_limit') IS NOT TRUE
+       OR EXISTS (
+         SELECT FROM jsonb_array_elements_text(rules #> '{dimensions,propertyNames,enum}') AS d(key)
+         WHERE (defaults->'dimensions'->d.key ?& ARRAY['enabled','weight','reason_code']) IS NOT TRUE
+       ) THEN
+      RAISE EXCEPTION 'incomplete global tenant health policy' USING ERRCODE = '23514';
+    END IF;
+  ELSE
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended(NEW.category, 0));
+    SELECT cached_value INTO STRICT defaults FROM public.settings
+    WHERE category = NEW.category AND scope_type = 'global' AND scope_id IS NULL;
   END IF;
+
+  -- Recheck every active override when the default changes, including at
+  -- activation of a version that may have been proposed against older defaults.
+  FOR effective IN
+    SELECT CASE WHEN NEW.scope_type = 'global' THEN defaults ELSE public.deep_merge_jsonb(defaults, candidate) END
+    UNION ALL
+    SELECT public.deep_merge_jsonb(defaults, s.cached_value)
+    FROM public.settings s
+    WHERE NEW.scope_type = 'global' AND s.category = NEW.category AND s.scope_type = 'tenant'
+  LOOP
+    IF (effective #> '{thresholds,good_min}' >= effective #> '{thresholds,attention_min}') IS NOT TRUE THEN
+      RAISE EXCEPTION 'good_min must be at least attention_min' USING ERRCODE = '23514';
+    END IF;
+    IF NOT EXISTS (
+      SELECT FROM jsonb_each(effective->'dimensions') d
+      WHERE d.value->'enabled' = 'true' AND d.value->'weight' > '0'::jsonb
+    ) THEN
+      RAISE EXCEPTION 'tenant health requires a positive enabled weight' USING ERRCODE = '23514';
+    END IF;
+  END LOOP;
   RETURN NEW;
 END;
 $function$;
 
-CREATE OR REPLACE TRIGGER tenant_health_score_policy_guard
-BEFORE INSERT OR UPDATE ON public.settings_versions
-FOR EACH ROW EXECUTE FUNCTION public.validate_tenant_health_score_policy_v1();
+REVOKE ALL ON FUNCTION public.validate_tenant_health_score_policy_v1() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.validate_tenant_health_score_policy_v1() TO postgres;
 
-WITH defaults AS (
-  SELECT jsonb_build_object(
-    'dimensions', jsonb_build_object(
-      'access', jsonb_build_object('enabled', true, 'weight', 60, 'reason_code', 'tenant_access_blocked'),
-      'volume', jsonb_build_object('enabled', true, 'weight', 20, 'ratio_min', 0.5, 'reason_code', 'shipment_volume_drop'),
-      'failed_work', jsonb_build_object('enabled', true, 'weight', 10, 'count_limit', 10, 'reason_code', 'failed_work_high'),
-      'exceptions', jsonb_build_object('enabled', true, 'weight', 10, 'count_limit', 10, 'reason_code', 'open_exceptions_high')
-    ),
-    'thresholds', jsonb_build_object('good_min', 80, 'attention_min', 50)
-  ) AS value
-), inserted AS (
-  INSERT INTO public.settings_versions (category, scope_type, scope_id, version, value, schema_version, change_reason, approved_at)
-  SELECT 'tenant_health_score_policy', 'global', NULL::uuid, 1, value, 1, 'seed tenant health score defaults', now()
-  FROM defaults
-  WHERE NOT EXISTS (
-    SELECT 1 FROM public.settings_versions
-    WHERE category = 'tenant_health_score_policy' AND scope_type = 'global' AND scope_id IS NULL
-  )
-  RETURNING id, value
-)
-INSERT INTO public.settings (category, scope_type, scope_id, settings_version_id, cached_value, last_updated)
-SELECT 'tenant_health_score_policy', 'global', NULL::uuid, id, value, now() FROM inserted
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.settings
-  WHERE category = 'tenant_health_score_policy' AND scope_type = 'global' AND scope_id IS NULL
-);
+CREATE OR REPLACE TRIGGER tenant_health_score_policy_guard
+BEFORE INSERT OR UPDATE OF category, scope_type, scope_id, value ON public.settings_versions
+FOR EACH ROW WHEN (NEW.category = 'tenant_health_score_policy')
+EXECUTE FUNCTION public.validate_tenant_health_score_policy_v1('value');
+
+CREATE OR REPLACE TRIGGER tenant_health_score_current_guard
+BEFORE INSERT OR UPDATE OF category, scope_type, scope_id, cached_value ON public.settings
+FOR EACH ROW WHEN (NEW.category = 'tenant_health_score_policy')
+EXECUTE FUNCTION public.validate_tenant_health_score_policy_v1('cached_value');
+
+-- Use the registered example as the initial policy only on first install.
+SELECT public.upsert_settings_value_v1(sr.category, 'global', NULL, sr.examples->0,
+  'migration:20261230112102_tenant_health_score_policy_v1.sql', sr.version, 'Seed tenant health score defaults')
+FROM public.schema_registry sr
+WHERE sr.category = 'tenant_health_score_policy' AND sr.version = 1
+  AND NOT EXISTS (
+    SELECT FROM public.settings s
+    WHERE s.category = sr.category AND s.scope_type = 'global' AND s.scope_id IS NULL
+  );
 
 COMMIT;

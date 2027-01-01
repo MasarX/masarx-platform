@@ -51,36 +51,44 @@ AS $function$
     LEFT JOIN runs r ON r.organization_id = o.id::text
     WHERE o.id <> '00000000-0000-0000-0000-000000000000' AND (p_organization_id IS NULL OR o.id = p_organization_id)
   ), policies AS (
-    SELECT b.*, public.resolve_settings_merged('tenant_health_score_policy', 'tenant', b.id) AS policy
+    -- This category allows exactly two levels. Read both in bulk and use
+    -- the same merge function as the settings resolver and write guard.
+    SELECT b.*, CASE WHEN t.id IS NULL THEN g.cached_value
+      ELSE public.deep_merge_jsonb(g.cached_value, t.cached_value) END AS policy,
+      CASE WHEN t.id IS NULL THEN 'global' ELSE 'tenant' END AS policy_scope
     FROM base b
+    LEFT JOIN public.settings g ON g.category = 'tenant_health_score_policy'
+      AND g.scope_type = 'global' AND g.scope_id IS NULL
+    LEFT JOIN public.settings t ON t.category = 'tenant_health_score_policy'
+      AND t.scope_type = 'tenant' AND t.scope_hash = b.id
   ), dimensions AS (
-    SELECT p.id, p.policy,
+    SELECT p.id,
       d.key,
       d.value,
       CASE d.key
         WHEN 'access' THEN CASE WHEN public.organization_access_open_v1(p.id) THEN 100::numeric ELSE 0::numeric END
         WHEN 'volume' THEN CASE
-          WHEN p.shipments_prev_30d = 0 OR p.shipments_30d >= p.shipments_prev_30d * COALESCE(NULLIF(d.value ->> 'ratio_min', '')::numeric, 0.5)
+          WHEN p.shipments_prev_30d = 0 OR p.shipments_30d >= p.shipments_prev_30d * (d.value ->> 'ratio_min')::numeric
             THEN 100::numeric ELSE 0::numeric END
         WHEN 'failed_work' THEN GREATEST(0::numeric, 100 - (p.failed_webhooks_7d + p.failed_runs_7d) * 100 /
-          GREATEST(COALESCE(NULLIF(d.value ->> 'count_limit', '')::numeric, 10), 1))
+          NULLIF((d.value ->> 'count_limit')::numeric, 0))
         WHEN 'exceptions' THEN GREATEST(0::numeric, 100 - p.open_exceptions * 100 /
-          GREATEST(COALESCE(NULLIF(d.value ->> 'count_limit', '')::numeric, 10), 1))
-        ELSE 100::numeric
+          NULLIF((d.value ->> 'count_limit')::numeric, 0))
       END AS score
     FROM policies p
     CROSS JOIN LATERAL jsonb_each(COALESCE(p.policy -> 'dimensions', '{}'::jsonb)) d
-    WHERE COALESCE((d.value ->> 'enabled')::boolean, true)
+    WHERE d.value->'enabled' = 'true'::jsonb
   ), scored AS (
-    SELECT p.id,
-      COALESCE(round(sum(d.score * (d.value ->> 'weight')::numeric) / NULLIF(sum((d.value ->> 'weight')::numeric), 0)), 0)::integer AS score,
+    SELECT d.id,
+      round(sum(d.score * (d.value ->> 'weight')::numeric) /
+        NULLIF(sum((d.value ->> 'weight')::numeric), 0))::integer AS score,
       jsonb_agg(jsonb_build_object(
         'key', d.key, 'score', round(d.score)::integer, 'weight', (d.value ->> 'weight')::numeric,
         'reason_code', d.value ->> 'reason_code', 'triggered', d.score < 100
       ) ORDER BY d.key) AS details,
       array_remove(array_agg(CASE WHEN d.score < 100 THEN d.value ->> 'reason_code' END ORDER BY d.key), NULL) AS reasons
-    FROM policies p JOIN dimensions d ON d.id = p.id
-    GROUP BY p.id
+    FROM dimensions d
+    GROUP BY d.id
   )
   SELECT jsonb_build_object(
     'id', p.id, 'name', p.name, 'slug', p.slug,
@@ -94,19 +102,18 @@ AS $function$
     'failed_runs_7d', p.failed_runs_7d,
     'health_score', s.score,
     'health', CASE
-      WHEN s.score >= COALESCE((p.policy -> 'thresholds' ->> 'good_min')::numeric, 80) THEN 'good'
-      WHEN s.score >= COALESCE((p.policy -> 'thresholds' ->> 'attention_min')::numeric, 50) THEN 'attention'
+      WHEN s.score IS NULL THEN CASE WHEN public.organization_access_open_v1(p.id) THEN 'attention' ELSE 'blocked' END
+      WHEN s.score >= (p.policy #>> '{thresholds,good_min}')::numeric THEN 'good'
+      WHEN s.score >= (p.policy #>> '{thresholds,attention_min}')::numeric THEN 'attention'
       ELSE 'blocked'
     END,
-    'health_reason_codes', to_jsonb(s.reasons), 'health_dimensions', s.details,
-    'health_policy_scope', CASE WHEN EXISTS (
-      SELECT 1 FROM public.settings hs WHERE hs.category = 'tenant_health_score_policy'
-        AND hs.scope_type = 'tenant' AND hs.scope_id = p.id
-    ) THEN 'tenant' ELSE 'global' END,
+    'health_reason_codes', COALESCE(to_jsonb(s.reasons), '[]'::jsonb),
+    'health_dimensions', COALESCE(s.details, '[]'::jsonb),
+    'health_policy_scope', p.policy_scope,
     'support_session_active', EXISTS (
       SELECT 1 FROM public.tenant_support_sessions ts
       WHERE ts.organization_id = p.id AND ts.ended_at IS NULL AND ts.expires_at > statement_timestamp()))
-  FROM policies p JOIN scored s ON s.id = p.id
+  FROM policies p LEFT JOIN scored s ON s.id = p.id
   ORDER BY lower(p.name), p.id;
 $function$;
 
