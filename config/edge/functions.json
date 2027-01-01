@@ -150,7 +150,33 @@
     {
       "name": "scim",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/scim", "methods": ["OPTIONS"], "version": "v1",
+        "auth": "public_no_jwt", "published": false, "deprecated": false, "sunset": null,
+        "description": "Unauthenticated OPTIONS preflight for this endpoint and all SCIM subroutes. The gateway skips JWT verification. The handler validates tenant SCIM bearer tokens except for preflight and discovery.",
+        "subroutes": [
+          {"id": "discovery", "path": "/functions/v1/scim/v2.0/ServiceProviderConfig", "methods": ["GET"],
+           "version": "v1", "published": false, "deprecated": false, "sunset": null,
+           "description": "Discover SCIM capabilities without a bearer token."},
+          {"id": "tokens", "path": "/functions/v1/scim/v2.0/Tokens", "methods": ["POST"],
+           "version": "v1", "published": false, "deprecated": false, "sunset": null,
+           "description": "Rotate the current tenant SCIM bearer token using that token for authentication."},
+          {"id": "users", "path": "/functions/v1/scim/v2.0/Users", "methods": ["GET", "POST"],
+           "version": "v1", "published": false, "deprecated": false, "sunset": null,
+           "description": "List users or map a pre-provisioned user with a tenant SCIM bearer token."},
+          {"id": "user", "path": "/functions/v1/scim/v2.0/Users/{id}", "methods": ["GET", "PUT", "PATCH", "DELETE"],
+           "version": "v1", "published": false, "deprecated": false, "sunset": null,
+           "description": "Read, update or deprovision a user with a tenant SCIM bearer token."},
+          {"id": "groups", "path": "/functions/v1/scim/v2.0/Groups", "methods": ["GET", "POST"],
+           "version": "v1", "published": false, "deprecated": false, "sunset": null,
+           "description": "List or create groups with a tenant SCIM bearer token."},
+          {"id": "group", "path": "/functions/v1/scim/v2.0/Groups/{id}", "methods": ["GET", "PATCH", "DELETE"],
+           "version": "v1", "published": false, "deprecated": false, "sunset": null,
+           "description": "Read a group, change membership or delete the group with a tenant SCIM bearer token."}
+        ]
+      }
     }
   ],
   "dev_smoke": {

@@ -12,6 +12,11 @@ const empty = (status: number) => new Response(null, { status, headers });
 const error = (status: number, detail: string, scimType = "invalidValue") => json(status, {
   schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"], status: String(status), scimType, detail,
 });
+const methodNotAllowed = (...methods: string[]) => {
+  const response = error(405, "Method is not supported for this resource");
+  response.headers.set("Allow", [...methods, "OPTIONS"].join(", "));
+  return response;
+};
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const uuid = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(text(value));
 
@@ -95,7 +100,7 @@ async function handleUser(request: Request, authn: { organizationId: string; tok
   const key = idempotency(request); if (!key) return error(400, "Idempotency-Key is required for SCIM mutations");
   const body = request.method === "DELETE" ? {} : await parseJson(request); if (!body) return error(400, "Request body must be a JSON object");
   const digest = await requestDigest(request, body);
-  if (request.method === "POST" && !id) {
+  if (!id) {
     const email = text(body.userName || (body.emails as Json[] | undefined)?.[0]?.value).toLowerCase(); const externalId = text(body.externalId);
     if (!email || !externalId || !email.includes("@")) return error(400, "userName and externalId are required");
     const found = await client.from("users").select("id,email,full_name,organization_id").eq("organization_id", org).eq("email", email).maybeSingle();
@@ -110,15 +115,13 @@ async function handleUser(request: Request, authn: { organizationId: string; tok
       external_id: externalId, active: body.active !== false, reason: "user_provisioned",
     });
   }
-  if (!id) return error(405, "Method is not supported for this collection");
   const mapped = await client.from("enterprise_scim_users").select("id").eq("organization_id", org).eq("id", id).maybeSingle();
   if (mapped.error) return error(500, "SCIM user lookup failed");
   if (!mapped.data) return error(404, "User not found", "invalidPath");
   if (request.method === "DELETE") return mutate(authn, key, digest, "user.delete", id, { reason: "user_deleted" });
-  if (request.method !== "PUT" && request.method !== "PATCH") return error(405, "Only PUT, PATCH or DELETE is supported for a user");
   const patchActive = request.method === "PATCH" && Array.isArray(body.Operations)
     ? (body.Operations as Json[]).find((op) => text(op.path).toLowerCase() === "active")?.value : undefined;
-  const active = request.method === "PATCH" ? patchActive : body.active;
+  const active = request.method === "PUT" ? body.active : patchActive;
   if (active !== undefined && typeof active !== "boolean") return error(400, "active must be a boolean");
   return mutate(authn, key, digest, "user.update", id, { active, display_name: text(body.displayName), reason: active === undefined ? "user_updated" : active ? "user_reactivated" : "user_deprovisioned" });
 }
@@ -139,14 +142,13 @@ async function handleGroup(request: Request, authn: { organizationId: string; to
   const key = idempotency(request); if (!key) return error(400, "Idempotency-Key is required for SCIM mutations");
   const body = request.method === "DELETE" ? {} : await parseJson(request); if (!body) return error(400, "Request body must be a JSON object");
   const digest = await requestDigest(request, body);
-  if (request.method === "POST" && !id) {
+  if (!id) {
     const externalId = text(body.externalId); const displayName = text(body.displayName);
     const roleKey = text((body["urn:masarx:scim:role"] as Json | undefined)?.key || body.roleKey).toLowerCase();
     if (!externalId || !displayName || !roleKey) return error(400, "externalId, displayName and roleKey are required");
     const members = (Array.isArray(body.members) ? body.members : []).filter((member): member is Json => !!member && typeof member === "object" && uuid((member as Json).value));
     return mutate(authn, key, digest, "group.create", null, { external_id: externalId, display_name: displayName, role_key: roleKey, active: body.active !== false, members, reason: "group_provisioned" });
   }
-  if (!id || (request.method !== "PATCH" && request.method !== "DELETE")) return error(405, "Only PATCH or DELETE is supported for a group");
   const group = await client.from("enterprise_scim_groups").select("id").eq("organization_id", org).eq("id", id).maybeSingle();
   if (group.error) return error(500, "SCIM group lookup failed");
   if (!group.data) return error(404, "Group not found", "invalidPath");
@@ -157,16 +159,23 @@ async function handleGroup(request: Request, authn: { organizationId: string; to
 
 export async function handleRequest(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-  const url = new URL(request.url); const path = url.pathname.replace(/^.*\/scim\/v2\.0\/?/, "");
-  if (path === "ServiceProviderConfig") return json(200, { schemas: ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"], patch: { supported: true }, bulk: { supported: false }, filter: { supported: true, maxResults: 100 }, changePassword: { supported: false }, sort: { supported: true }, etag: { supported: false }, authenticationSchemes: [{ type: "oauthbearertoken", name: "SCIM bearer token", description: "Rotatable tenant-scoped bearer token" }] });
+  const path = new URL(request.url).pathname.replace(/^\/(?:functions\/v1\/)?scim\/v2\.0\//, "");
+  if (path === "ServiceProviderConfig") {
+    if (request.method !== "GET") return methodNotAllowed("GET");
+    return json(200, { schemas: ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"], patch: { supported: true }, bulk: { supported: false }, filter: { supported: true, maxResults: 100 }, changePassword: { supported: false }, sort: { supported: true }, etag: { supported: false }, authenticationSchemes: [{ type: "oauthbearertoken", name: "SCIM bearer token", description: "Rotatable tenant-scoped bearer token" }] });
+  }
   const authn = await auth(request); if (!authn) return error(401, "A valid SCIM bearer token is required", "invalidToken");
-  if (path === "Tokens" && request.method === "POST") {
+  if (path === "Tokens") {
+    if (request.method !== "POST") return methodNotAllowed("POST");
     const raw = newBearerToken(); const digest = await sha256Hex(raw); const prefix = raw.slice(0, 13); const current = await sha256Hex(authn.raw);
     const rotated = await client.rpc("enterprise_scim_rotate_token_v1", { p_current_digest: current, p_next_digest: digest, p_next_prefix: prefix });
     if (rotated.error || !Array.isArray(rotated.data) || !rotated.data[0]) return error(401, "Token rotation failed", "invalidToken");
     return json(201, { schemas: ["urn:masarx:scim:Token"], token: raw, tokenPrefix: prefix, expiresAt: null });
   }
   const match = /^(Users|Groups)(?:\/([^/]+))?$/.exec(path); if (!match) return error(404, "SCIM resource not found", "invalidPath");
+  const allowed = !match[2] ? ["GET", "POST"] : match[1] === "Users"
+    ? ["GET", "PUT", "PATCH", "DELETE"] : ["GET", "PATCH", "DELETE"];
+  if (!allowed.includes(request.method)) return methodNotAllowed(...allowed);
   return match[1] === "Users" ? handleUser(request, authn, match[2] ?? null) : handleGroup(request, authn, match[2] ?? null);
 }
 
