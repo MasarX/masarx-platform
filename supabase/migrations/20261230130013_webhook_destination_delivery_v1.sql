@@ -418,7 +418,6 @@ DECLARE
   v_live jsonb;
   v_added jsonb;
   v_digest text;
-  r record;
 BEGIN
   LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
   IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
@@ -434,9 +433,12 @@ BEGIN
       AND object_id IN ('public.webhook_status_changed_v1()'::regprocedure::oid,
                         'public.webhook_delivery_finished_v1()'::regprocedure::oid)), '[]'::jsonb)
     INTO v_live,v_added FROM public.ui_rpc_executor_privilege_plan_v1() p;
-  FOR r IN SELECT * FROM jsonb_array_elements(v_added) LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO ui_rpc_executor',(r.value->>'object_id')::regprocedure);
-  END LOOP;
+  IF v_added @> jsonb_build_array(jsonb_build_object('object_id','public.webhook_status_changed_v1()'::regprocedure::oid)) THEN
+    GRANT EXECUTE ON FUNCTION public.webhook_status_changed_v1() TO ui_rpc_executor;
+  END IF;
+  IF v_added @> jsonb_build_array(jsonb_build_object('object_id','public.webhook_delivery_finished_v1()'::regprocedure::oid)) THEN
+    GRANT EXECUTE ON FUNCTION public.webhook_delivery_finished_v1() TO ui_rpc_executor;
+  END IF;
   UPDATE public.marketplace_review_readback_state_v1 SET value = (
     SELECT jsonb_agg(e ORDER BY e->>'object_kind',(e->>'object_id')::oid,e->>'privilege',e->>'column_name')
     FROM jsonb_array_elements(value || v_added) e
