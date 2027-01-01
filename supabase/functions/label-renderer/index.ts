@@ -1665,7 +1665,8 @@ const callRendererRpc = async <T>(
 ): Promise<{ data: T | null; error: unknown; transport: "rest_rpc" | "direct_pooler" }> => {
   if (edgeDbMode === "direct_pooler") {
     const directResult = await executeHotpathRpc<T>(edgeDbMode, functionName, args);
-    if (!directResult.error) {
+    // A lost reply can follow a committed claim. Only fail over before dispatch.
+    if (!directResult.error || (functionName === "lease_and_compose_label_payloads_compact" && !directResult.notDispatched)) {
       return directResult;
     }
     logRenderer("warn", "direct_rpc_fallback", { rpc: functionName, error: directResult.error });
@@ -3904,14 +3905,25 @@ const logDecisionBestEffort = async (
   }
 };
 
-type CompactComposeFallback = {
-  compact_compose_fallback_reason: string;
-  compact_compose_fallback_reason_class?: string;
-};
-
-const classifyCompactComposeFailure = (error: unknown): CompactComposeFallback => {
-  const failure = classifyRendererFailure("compact_compose_failed", error, "warn");
-  return { compact_compose_fallback_reason: failure.code, compact_compose_fallback_reason_class: failure.class };
+const indexPrintPayloads = (
+  rows: unknown,
+  jobIds: string[],
+  organizationId: string,
+  elapsedMs: number,
+) => {
+  if (!Array.isArray(rows) || !jobIds.length || rows.length !== jobIds.length) return null;
+  const expected = new Set(jobIds);
+  const byId = new Map<string, { composed: Record<string, any>; composeMs: number }>();
+  for (const row of rows) {
+    const id = row?.job_id;
+    const composed = asRecord(row?.composed);
+    if (!expected.delete(id) || !composed || composed.job?.id !== id ||
+        composed.job.organization_id !== organizationId ||
+        !asRecord(composed.payload) || Array.isArray(composed.payload)) return null;
+    const ms = Number(row.compose_ms);
+    byId.set(id, { composed, composeMs: Number.isFinite(ms) && ms > 0 ? ms : elapsedMs / jobIds.length });
+  }
+  return byId;
 };
 
 const handlePrintRequest = async (
@@ -4103,7 +4115,9 @@ const handlePrintRequest = async (
       ? Math.floor(leaseRecoveryPollMsRaw)
       : 250;
 
-  const clampedRenderMaxJobs = Math.max(1, Math.min(100, renderMaxJobs));
+  // claim_targeted_label_jobs_v1 caps even require-all calls at this many IDs.
+  const maxTargetedJobs = 100;
+  const clampedRenderMaxJobs = Math.max(1, Math.min(maxTargetedJobs, renderMaxJobs));
   const clampedRenderConcurrency = Math.max(1, Math.min(25, renderJobConcurrency));
   const clampedLeaseSeconds = Math.max(60, Math.min(600, renderLeaseSeconds));
   const clampedMaxCalls = Math.max(1, Math.min(50, renderMaxCalls));
@@ -4243,7 +4257,8 @@ const handlePrintRequest = async (
 
   const printSyncBundleStrategy =
     normalizeString((policy as any)?.print_sync_bundle_strategy) ?? "merge";
-  if (printSyncBundleStrategy === "direct") {
+  // Larger requests use the merge loop, which finishes each leased subset independently.
+  if (printSyncBundleStrategy === "direct" && uniqueOrderedJobIds.length <= maxTargetedJobs) {
     const renderStart = Date.now();
     const renderCalls: Array<Record<string, unknown>> = [];
 
@@ -4266,155 +4281,98 @@ const handlePrintRequest = async (
       .replace(/[^A-Za-z0-9_.-]/g, "-");
     const filePath = `${incomingOrgId}/bundles/${bundleId}.pdf`;
 
+    // Direct output completes every page together. Only the combined RPC can
+    // admit that entire set, even when compact optimizations are disabled.
+    const claimStart = performance.now();
+    let claimAttempts = 0;
+    let claimed: ReturnType<typeof indexPrintPayloads> = null;
+    while (orderedIds.length > 0 && claimAttempts < clampedLeaseRecoveryMaxAttempts) {
+      claimAttempts++;
+      const start = performance.now();
+      const { data, error } = await callRendererRpc<unknown[]>(
+        client,
+        "lease_and_compose_label_payloads_compact",
+        {
+          p_organization_id: incomingOrgId,
+          p_job_ids: orderedIds,
+          p_lease_seconds: clampedLeaseSeconds,
+          p_max_jobs: orderedIds.length,
+        },
+        edgeDbMode,
+      );
+      if (!error && Array.isArray(data) && data.length === 0) {
+        // An explicit empty set is the only proof that no lease was taken.
+        const delay = Math.min(clampedLeaseRecoveryPollMs * claimAttempts, Math.max(clampedLeaseRecoveryPollMs, 2000));
+        if (claimAttempts >= clampedLeaseRecoveryMaxAttempts || Date.now() + delay >= deadlineMs) break;
+        await sleep(delay);
+        continue;
+      }
+      claimed = !error ? indexPrintPayloads(data, orderedIds, incomingOrgId, performance.now() - start) : null;
+      if (claimed) break;
+      const failure = rendererFailure("compact_compose_failed", error ?? new Error("Invalid compact claim"));
+      recordStep("render_label_jobs", renderStart, { ok: false, ...failure, calls: renderCalls });
+      return await returnPrintResponse(500, { status: "error", ...failure, artifact_kind: "bundle", steps });
+    }
+    const composedByJobId = claimed;
+    if (!composedByJobId) {
+      // Keep the retryable error recognized by print workflow callers.
+      const error = "lease_label_jobs_by_ids_compact missing rows";
+      recordStep("render_label_jobs", renderStart, {
+        ok: false, error, missing_jobs: orderedIds.slice(0, 20), missing_jobs_count: orderedIds.length,
+        lease_recovery_attempts: claimAttempts, calls: renderCalls,
+      });
+      return await returnPrintResponse(500, {
+        status: "error", error, missing_jobs: orderedIds, artifact_kind: "bundle", steps,
+      });
+    }
+    const leaseMs = performance.now() - claimStart;
+
     if (singleFilePassthroughEnabled && orderedIds.length === 1) {
       const singleJobId = orderedIds[0];
-      let leaseMs = 0;
-      let composeMs = 0;
-      let renderMs = 0;
-      let signedMs = 0;
-      let completeMs = 0;
-      let compactComposeUsed = false;
-      let compactComposeFallback: CompactComposeFallback | undefined;
+      const { composed: composedPayload, composeMs } = composedByJobId.get(singleJobId)!;
       const passthroughStart = Date.now();
-      try {
-        let leasedJob: LabelJob | null = null;
-        let composedPayload: Record<string, any> | null = null;
-        let resolvedComposeMs = 0;
-
-        const compactStart = performance.now();
-        const { data: compactRows, error: compactError } = await callRendererRpc<any[]>(
-          client,
-          "lease_and_compose_label_payloads_compact",
-          {
-            p_organization_id: incomingOrgId,
-            p_job_ids: [singleJobId],
-            p_lease_seconds: clampedLeaseSeconds,
-            p_max_jobs: 1,
-          },
-          edgeDbMode,
+      const tryPassthrough = async () => {
+        const compactJob = composedPayload.job;
+        const compactTemplate = asRecord(compactJob.template);
+        const compactTemplateVersionRaw = Number(
+          compactTemplate?.template_version ?? compactJob.template_version,
         );
-        const compactMs = performance.now() - compactStart;
-        if (!compactError && Array.isArray(compactRows) && compactRows.length === 1) {
-          const compactRow = compactRows[0] as Record<string, unknown>;
-          const compactComposed = asRecord(compactRow?.composed);
-          const compactJob = asRecord(compactComposed?.job);
-          const compactPayload = asRecord(compactComposed?.payload);
-          if (compactComposed && compactJob && compactPayload) {
-            const compactTemplate = asRecord(compactJob.template);
-            const compactTemplateVersionRaw = Number(
-              compactTemplate?.template_version ?? compactJob.template_version,
-            );
-            const compactAttemptsRaw = Number(compactJob.attempts);
-            leasedJob = {
-              id: normalizeString(compactJob.id) ?? singleJobId,
-              organization_id: normalizeString(compactJob.organization_id) ?? incomingOrgId,
-              client_id: normalizeString(compactJob.client_id),
-              target_type: normalizeString(compactJob.target_type),
-              target_id:
-                normalizeString(compactJob.target_id) ??
-                normalizedTargets[0]?.target_id ??
-                normalizedShipments[0]?.shipment_id ??
-                null,
-              target_box_id:
-                normalizeString(compactJob.target_box_id) ??
-                normalizedTargets[0]?.target_box_id ??
-                null,
-              target_metadata: asRecord(compactJob.target_metadata) ?? null,
-              shipment_id:
-                normalizeString(compactJob.shipment_id) ??
-                normalizedTargets[0]?.target_id ??
-                normalizedShipments[0]?.shipment_id ??
-                null,
-              shipment_box_id: normalizeString(compactJob.shipment_box_id),
-              label_id: normalizeString(compactJob.label_id),
-              label_type: normalizeString(compactJob.label_type),
-              job_purpose: normalizeString(compactJob.job_purpose),
-              renderer_hint: normalizeString(compactJob.renderer_hint),
-              template_id:
-                normalizeString(compactTemplate?.template_id) ??
-                normalizeString(compactJob.template_id),
-              template_version: Number.isFinite(compactTemplateVersionRaw)
-                ? Math.max(0, Math.trunc(compactTemplateVersionRaw))
-                : null,
-              attempts: Number.isFinite(compactAttemptsRaw)
-                ? Math.max(0, Math.trunc(compactAttemptsRaw))
-                : 0,
-            };
-            composedPayload = compactComposed;
-            const compactComposeMsRaw = Number(compactRow?.compose_ms);
-            resolvedComposeMs = Number.isFinite(compactComposeMsRaw) && compactComposeMsRaw > 0
-              ? compactComposeMsRaw
-              : compactMs;
-            leaseMs = compactMs;
-            composeMs = resolvedComposeMs;
-            compactComposeUsed = true;
-          } else {
-            compactComposeFallback = {
-              compact_compose_fallback_reason: "lease_and_compose_label_payloads_compact missing composed payload",
-            };
-          }
-        } else if (compactError) {
-          compactComposeFallback = classifyCompactComposeFailure(compactError);
-        } else {
-          const count = Array.isArray(compactRows) ? compactRows.length : 0;
-          compactComposeFallback = {
-            compact_compose_fallback_reason: `lease_and_compose_label_payloads_compact returned ${count}/1 rows`,
-          };
-        }
-
-        if (!compactComposeUsed) {
-          const leaseStart = performance.now();
-          const { data: leasedRows, error: leaseError } = await callRendererRpc<LabelJob[]>(
-            client,
-            "lease_label_jobs_by_ids",
-            {
-              p_organization_id: incomingOrgId,
-              p_job_ids: [singleJobId],
-              p_lease_seconds: clampedLeaseSeconds,
-              p_max_jobs: 1,
-            },
-            edgeDbMode,
-          );
-          leaseMs = performance.now() - leaseStart;
-          if (leaseError) {
-            throw leaseError;
-          }
-          leasedJob = Array.isArray(leasedRows) && leasedRows.length > 0
-            ? (leasedRows[0] as LabelJob)
-            : null;
-          if (!leasedJob) {
-            throw new Error("single-file passthrough lease returned no rows");
-          }
-
-          const composeStart = performance.now();
-          const { data: composedRows, error: composeError } = await callRendererRpc<any[]>(
-            client,
-            "compose_label_payloads",
-            {
-              p_job_ids: [singleJobId],
-            },
-            edgeDbMode,
-          );
-          composeMs = performance.now() - composeStart;
-          if (composeError) {
-            throw composeError;
-          }
-          const composedRow = Array.isArray(composedRows)
-            ? (composedRows as any[]).find((row) => normalizeString(row?.job_id) === singleJobId) ??
-              (composedRows as any[])[0]
-            : null;
-          if (!composedRow || !composedRow.composed || typeof composedRow.composed !== "object") {
-            throw new Error("single-file passthrough composed payload missing");
-          }
-          const composedMsRaw = Number(composedRow.compose_ms);
-          resolvedComposeMs =
-            Number.isFinite(composedMsRaw) && composedMsRaw > 0 ? composedMsRaw : composeMs;
-          composedPayload = composedRow.composed as Record<string, any>;
-        }
-
-        if (!leasedJob || !composedPayload) {
-          throw new Error("single-file passthrough missing leased job or composed payload");
-        }
+        const compactAttemptsRaw = Number(compactJob.attempts);
+        const leasedJob: LabelJob = {
+          id: singleJobId,
+          organization_id: incomingOrgId,
+          client_id: normalizeString(compactJob.client_id),
+          target_type: normalizeString(compactJob.target_type),
+          target_id:
+            normalizeString(compactJob.target_id) ??
+            normalizedTargets[0]?.target_id ??
+            normalizedShipments[0]?.shipment_id ??
+            null,
+          target_box_id:
+            normalizeString(compactJob.target_box_id) ??
+            normalizedTargets[0]?.target_box_id ??
+            null,
+          target_metadata: asRecord(compactJob.target_metadata) ?? null,
+          shipment_id:
+            normalizeString(compactJob.shipment_id) ??
+            normalizedTargets[0]?.target_id ??
+            normalizedShipments[0]?.shipment_id ??
+            null,
+          shipment_box_id: normalizeString(compactJob.shipment_box_id),
+          label_id: normalizeString(compactJob.label_id),
+          label_type: normalizeString(compactJob.label_type),
+          job_purpose: normalizeString(compactJob.job_purpose),
+          renderer_hint: normalizeString(compactJob.renderer_hint),
+          template_id:
+            normalizeString(compactTemplate?.template_id) ??
+            normalizeString(compactJob.template_id),
+          template_version: Number.isFinite(compactTemplateVersionRaw)
+            ? Math.max(0, Math.trunc(compactTemplateVersionRaw))
+            : null,
+          attempts: Number.isFinite(compactAttemptsRaw)
+            ? Math.max(0, Math.trunc(compactAttemptsRaw))
+            : 0,
+        };
 
         const renderStartMs = performance.now();
         const rendered = await renderAndUploadLabelFromComposedPayload(
@@ -4422,9 +4380,9 @@ const handlePrintRequest = async (
           correlationId,
           integration,
           composedPayload,
-          resolvedComposeMs,
+          composeMs,
         );
-        renderMs = performance.now() - renderStartMs;
+        const renderMs = performance.now() - renderStartMs;
         if (rendered.status !== "ok" || !rendered.file_url) {
           const failPayload = [
             {
@@ -4474,9 +4432,8 @@ const handlePrintRequest = async (
           Number.isFinite(rendered.file_size_bytes ?? NaN) &&
           Number(rendered.file_size_bytes) > singleFilePassthroughMaxBytes
         ) {
-          throw new Error(
-            `single-file passthrough max bytes exceeded (${rendered.file_size_bytes} > ${singleFilePassthroughMaxBytes})`,
-          );
+          // Reuse this claim and payload for a bundle, without completing twice.
+          return null;
         }
 
         const completionPayload = [
@@ -4506,7 +4463,7 @@ const handlePrintRequest = async (
           expiresSeconds,
           bundleReturnMode,
         );
-        signedMs = artifactReturn.signed_ms;
+        const signedMs = artifactReturn.signed_ms;
         const signedUrl: string | null = artifactReturn.signed_url;
         const expiresAt: string | null = artifactReturn.expires_at;
         const jobCompletionPending = false;
@@ -4517,7 +4474,7 @@ const handlePrintRequest = async (
           { p_results: completionPayload },
           edgeDbMode,
         );
-        completeMs = performance.now() - completeStart;
+        const completeMs = performance.now() - completeStart;
         if (completeError) {
           throw completeError;
         }
@@ -4540,8 +4497,7 @@ const handlePrintRequest = async (
               signed_url_ms: Math.round(signedMs),
               complete_ms: jobCompletionPending ? null : Math.round(completeMs),
               strategy: "single_file_passthrough",
-              compact_compose_used: compactComposeUsed,
-              ...compactComposeFallback,
+              compact_compose_used: true,
             },
           ],
           bundle_strategy: "direct",
@@ -4664,22 +4620,14 @@ const handlePrintRequest = async (
           steps,
           bundle: bundleBody,
         });
+      };
+      try {
+        const result = await tryPassthrough();
+        if (result) return result;
       } catch (err) {
-        const failure = classifyRendererFailure("single_file_passthrough_failed", err, "warn");
-        renderCalls.push({
-          call_index: renderCalls.length + 1,
-          leased: 1,
-          lease_ms: Math.round(leaseMs),
-          compose_ms: Math.round(composeMs),
-          render_ms: Math.round(renderMs),
-          signed_url_ms: Math.round(signedMs),
-          complete_ms: Math.round(completeMs),
-          strategy: "single_file_passthrough",
-          compact_compose_used: compactComposeUsed,
-          ...compactComposeFallback,
-          fallback_reason: failure.code,
-          fallback_reason_class: failure.class,
-        });
+        const failure = rendererFailure("single_file_passthrough_failed", err);
+        recordStep("render_label_jobs", renderStart, { ok: false, ...failure, strategy: "single_file_passthrough" });
+        return await returnPrintResponse(500, { status: "error", ...failure, artifact_kind: "single_file", steps });
       }
     }
 
@@ -4688,7 +4636,6 @@ const handlePrintRequest = async (
       batches.push(orderedIds.slice(i, i + clampedRenderMaxJobs));
     }
 
-    const composedByJobId = new Map<string, { composed: Record<string, any>; composeMs: number }>();
     const perJob = new Map<
       string,
       {
@@ -4717,280 +4664,6 @@ const handlePrintRequest = async (
 
     let pageIndex = 0;
     for (const batchIds of batches) {
-      let leaseMs = 0;
-      let composeBatchMs = 0;
-      let leaseRecoveryCount = 0;
-      let leaseRecoveryMs = 0;
-      let leaseWarning: string | null = null;
-      let compactComposeUsed = false;
-      let compactComposeFallback: CompactComposeFallback | undefined;
-      let rows: any[] = [];
-
-      if (printSyncCompactEnabled) {
-        const compactStart = performance.now();
-        const { data: compactRows, error: compactError } = await callRendererRpc<any[]>(
-          client,
-          "lease_and_compose_label_payloads_compact",
-          {
-            p_organization_id: incomingOrgId,
-            p_job_ids: batchIds,
-            p_lease_seconds: clampedLeaseSeconds,
-            p_max_jobs: batchIds.length,
-          },
-          edgeDbMode,
-        );
-        const compactMs = performance.now() - compactStart;
-        if (!compactError && Array.isArray(compactRows) && compactRows.length === batchIds.length) {
-          compactComposeUsed = true;
-          composeBatchMs = compactMs;
-          rows = compactRows as any[];
-        } else if (compactError) {
-          compactComposeFallback = classifyCompactComposeFailure(compactError);
-        } else {
-          const count = Array.isArray(compactRows) ? compactRows.length : 0;
-          compactComposeFallback = {
-            compact_compose_fallback_reason: `lease_and_compose_label_payloads_compact returned ${count}/${batchIds.length} rows`,
-          };
-        }
-      }
-
-      if (!compactComposeUsed) {
-        const leaseStart = performance.now();
-        const { data: leasedRows, error: leaseError } = await callRendererRpc<any[]>(
-          client,
-          "lease_label_jobs_by_ids_compact",
-          {
-            p_organization_id: incomingOrgId,
-            p_job_ids: batchIds,
-            p_lease_seconds: clampedLeaseSeconds,
-            p_max_jobs: batchIds.length,
-          },
-          edgeDbMode,
-        );
-        leaseMs = performance.now() - leaseStart;
-
-        let leasedIds = Array.isArray(leasedRows)
-          ? (leasedRows as any[])
-            .map((row) => normalizeString(row?.job_id) ?? normalizeString(row?.id))
-            .filter((id): id is string => !!id)
-          : [];
-        let legacyLeaseRecovered = 0;
-        if (leaseError) {
-          const failure = rendererFailure("lease_label_jobs_by_ids_compact_failed", leaseError);
-          recordStep("render_label_jobs", renderStart, { ok: false, ...failure, calls: renderCalls });
-          return await returnPrintResponse(500, {
-            status: "error",
-            ...failure,
-            artifact_kind: "bundle",
-            steps,
-          });
-        }
-
-        if (leasedIds.length !== batchIds.length) {
-          let recoveryAttempts = 0;
-          let stillMissing: string[] = [];
-          let recoveryStatusError: ReturnType<typeof rendererError> | null = null;
-          let statusProbeMs = 0;
-          const compactLeasedSet = new Set(leasedIds);
-          const initiallyMissing = batchIds.filter((id) => !compactLeasedSet.has(id));
-          if (initiallyMissing.length > 0) {
-            const legacyLeaseStart = performance.now();
-            const { data: legacyRows, error: legacyLeaseError } = await callRendererRpc<any[]>(
-              client,
-              "lease_label_jobs_by_ids",
-              {
-                p_organization_id: incomingOrgId,
-                p_job_ids: initiallyMissing,
-                p_lease_seconds: clampedLeaseSeconds,
-                p_max_jobs: initiallyMissing.length,
-              },
-              edgeDbMode,
-            );
-            leaseRecoveryMs += performance.now() - legacyLeaseStart;
-            if (legacyLeaseError) {
-              recoveryStatusError = classifyRendererFailure("lease_label_jobs_by_ids_failed", legacyLeaseError, "warn");
-            } else {
-              const legacyLeasedIds = Array.isArray(legacyRows)
-                ? (legacyRows as any[])
-                  .map((row) => normalizeString(row?.id) ?? normalizeString(row?.job_id))
-                  .filter((id): id is string => !!id)
-                : [];
-              if (legacyLeasedIds.length > 0) {
-                legacyLeaseRecovered = legacyLeasedIds.length;
-                leaseRecoveryCount += legacyLeasedIds.length;
-                leasedIds = [...leasedIds, ...legacyLeasedIds];
-              }
-            }
-          }
-          while (true) {
-            const leasedSet = new Set(leasedIds);
-            const missing = batchIds.filter((id) => !leasedSet.has(id));
-            if (missing.length === 0) {
-              break;
-            }
-            stillMissing = missing;
-
-            const statusStart = performance.now();
-            const { data: statusRows, error: statusError } = await callRendererRpc<any[]>(
-              client,
-              "get_label_jobs_status",
-              { p_job_ids: missing, p_organization_id: incomingOrgId },
-              edgeDbMode,
-            );
-            statusProbeMs += performance.now() - statusStart;
-            if (statusError) {
-              recoveryStatusError = classifyRendererFailure("get_label_jobs_status_failed", statusError, "warn");
-            }
-
-            const nowMs = Date.now();
-            const leaseWindowMs = Math.max(1, clampedLeaseSeconds) * 1000;
-            const recoveredByStatus = Array.isArray(statusRows)
-              ? (statusRows as any[])
-                .map((row) => {
-                  const jobId = normalizeString(row?.job_id) ?? normalizeString(row?.id);
-                  const status = normalizeString(row?.status);
-                  const updatedAtRaw = row?.updated_at ? String(row.updated_at) : "";
-                  const updatedAtMs = updatedAtRaw ? Date.parse(updatedAtRaw) : NaN;
-                  if (!jobId) return undefined;
-                  if (status === "succeeded") return jobId;
-                  if (status !== "in_progress") return undefined;
-                  if (!Number.isFinite(updatedAtMs)) return undefined;
-                  if (nowMs - updatedAtMs > leaseWindowMs) return undefined;
-                  return jobId;
-                })
-                .filter((id): id is string => !!id)
-              : [];
-            if (recoveredByStatus.length > 0) {
-              leaseRecoveryCount += recoveredByStatus.length;
-              leasedIds = [...leasedIds, ...recoveredByStatus];
-              continue;
-            }
-
-            recoveryAttempts += 1;
-            if (recoveryAttempts >= clampedLeaseRecoveryMaxAttempts) {
-              break;
-            }
-
-            const delayMs = Math.min(
-              clampedLeaseRecoveryPollMs * recoveryAttempts,
-              Math.max(clampedLeaseRecoveryPollMs, 2000),
-            );
-            const recoveryStart = performance.now();
-            await sleep(delayMs);
-            const { data: retryRows, error: retryLeaseError } = await callRendererRpc<any[]>(
-              client,
-              "lease_label_jobs_by_ids_compact",
-              {
-                p_organization_id: incomingOrgId,
-                p_job_ids: missing,
-                p_lease_seconds: clampedLeaseSeconds,
-                p_max_jobs: missing.length,
-              },
-              edgeDbMode,
-            );
-            leaseRecoveryMs += performance.now() - recoveryStart;
-            if (retryLeaseError) {
-              recoveryStatusError = classifyRendererFailure("lease_label_jobs_by_ids_compact_failed", retryLeaseError, "warn");
-            }
-            const retryLeasedIds = Array.isArray(retryRows)
-              ? (retryRows as any[])
-                .map((row) => normalizeString(row?.job_id) ?? normalizeString(row?.id))
-                .filter((id): id is string => !!id)
-              : [];
-            if (retryLeasedIds.length > 0) {
-              leaseRecoveryCount += retryLeasedIds.length;
-              leasedIds = [...leasedIds, ...retryLeasedIds];
-            }
-          }
-
-          const finalLeasedSet = new Set(leasedIds);
-          stillMissing = batchIds.filter((id) => !finalLeasedSet.has(id));
-          if (stillMissing.length > 0) {
-            recordStep("render_label_jobs", renderStart, {
-              ok: false,
-              error: "lease_label_jobs_by_ids_compact missing rows",
-              missing_jobs: stillMissing.slice(0, 20),
-              missing_jobs_count: stillMissing.length,
-              lease_recovery_attempts: clampedLeaseRecoveryMaxAttempts,
-              lease_recovery_status_error: recoveryStatusError?.code ?? null,
-              lease_recovery_status_error_class: recoveryStatusError?.class,
-              lease_recovery_status_probe_ms: Math.round(statusProbeMs),
-              calls: renderCalls,
-            });
-            return await returnPrintResponse(500, {
-              status: "error",
-              error: "lease_label_jobs_by_ids_compact missing rows",
-              missing_jobs: stillMissing,
-              artifact_kind: "bundle",
-              steps,
-            });
-          }
-          leaseWarning = legacyLeaseRecovered > 0
-            ? "lease_label_jobs_by_ids_compact returned fewer rows; recovered via legacy lease + status checks"
-            : "lease_label_jobs_by_ids_compact returned fewer rows; recovered via retry/status checks";
-          leaseRecoveryMs += statusProbeMs;
-        }
-
-        const composeBatchStart = performance.now();
-        const { data: composedRows, error: composeError } = await callRendererRpc<any[]>(
-          client,
-          "compose_label_payloads",
-          {
-            p_job_ids: batchIds,
-          },
-          edgeDbMode,
-        );
-        composeBatchMs = performance.now() - composeBatchStart;
-
-        if (composeError) {
-          const failure = rendererFailure("compose_label_payloads_failed", composeError);
-          recordStep("render_label_jobs", renderStart, {
-            ok: false,
-            ...failure,
-            calls: renderCalls,
-          });
-          return await returnPrintResponse(500, {
-            status: "error",
-            ...failure,
-            artifact_kind: "bundle",
-            steps,
-          });
-        }
-
-        rows = Array.isArray(composedRows) ? (composedRows as any[]) : [];
-      }
-
-      const composeMsFallback = batchIds.length > 0 ? composeBatchMs / batchIds.length : 0;
-      rows.forEach((row) => {
-        const jobId = typeof row?.job_id === "string" ? String(row.job_id) : null;
-        if (!jobId) return;
-        const composeMsRaw = Number(row.compose_ms);
-        const composeMs = Number.isFinite(composeMsRaw) && composeMsRaw > 0 ? composeMsRaw : composeMsFallback;
-        composedByJobId.set(jobId, {
-          composed: (row.composed && typeof row.composed === "object") ? (row.composed as Record<string, any>) : {},
-          composeMs,
-        });
-      });
-
-      const missingComposed = batchIds.filter((id) => !composedByJobId.has(id));
-        if (missingComposed.length) {
-        recordStep("render_label_jobs", renderStart, {
-          ok: false,
-          error: "compose_label_payloads missing rows",
-          missing_jobs: missingComposed.slice(0, 20),
-          missing_jobs_count: missingComposed.length,
-          ...compactComposeFallback,
-          calls: renderCalls,
-        });
-        return await returnPrintResponse(500, {
-          status: "error",
-          error: "compose_label_payloads missing rows",
-          missing_jobs: missingComposed,
-          artifact_kind: "bundle",
-          steps,
-        });
-      }
-
       const renderBatchStart = performance.now();
       try {
         for (let idx = 0; idx < batchIds.length; idx += 1) {
@@ -5125,13 +4798,9 @@ const handlePrintRequest = async (
       renderCalls.push({
         call_index: renderCalls.length + 1,
         leased: batchIds.length,
-        lease_ms: Math.round(leaseMs),
-        lease_recovered: leaseRecoveryCount || 0,
-        lease_recovery_ms: leaseRecoveryCount ? Math.round(leaseRecoveryMs) : 0,
-        lease_warning: leaseWarning ?? undefined,
-        compose_ms: Math.round(composeBatchMs),
-        compact_compose_used: compactComposeUsed,
-        ...compactComposeFallback,
+        lease_ms: renderCalls.length === 0 ? Math.round(leaseMs) : 0,
+        compose_ms: Math.round(batchIds.reduce((sum, id) => sum + composedByJobId.get(id)!.composeMs, 0)),
+        compact_compose_used: true,
         render_ms: Math.round(renderBatchMs),
         pending_after: orderedIds.length - pageIndex,
       });
@@ -5148,6 +4817,7 @@ const handlePrintRequest = async (
       calls: renderCalls,
       bundle_strategy: "direct",
       print_sync_compact_enabled: printSyncCompactEnabled,
+      lease_attempts: claimAttempts,
       fresh_generation_required: freshGenerationRequired,
       job_purpose: jobPurpose,
       rendered_pages: pageIndex,
@@ -5416,8 +5086,14 @@ const handlePrintRequest = async (
     const leaseMs = performance.now() - leaseStart;
 
     const leased = Array.isArray(leasedJobs) ? (leasedJobs as LabelJob[]) : [];
-    if (leaseError) {
-      const failure = rendererFailure("lease_label_jobs_by_ids_failed", leaseError);
+    const leasedIds = new Set<string>();
+    const validSubset = leased.length <= clampedRenderMaxJobs && leased.every((job) => {
+      if (job?.organization_id !== incomingOrgId || !pending.has(job.id) || leasedIds.has(job.id)) return false;
+      leasedIds.add(job.id);
+      return true;
+    });
+    if (leaseError || !validSubset) {
+      const failure = rendererFailure("lease_label_jobs_by_ids_failed", leaseError ?? new Error("Invalid lease subset"));
       recordStep("render_label_jobs", renderStart, {
         ok: false,
         ...failure,
@@ -5443,7 +5119,7 @@ const handlePrintRequest = async (
         for (const row of statuses as any[]) {
           const jobId = typeof row?.job_id === "string" ? row.job_id : null;
           const status = typeof row?.status === "string" ? row.status : null;
-          if (!jobId || !status) continue;
+          if (!jobId || !pending.has(jobId) || row.organization_id !== incomingOrgId) continue;
           if (status === "succeeded") {
             pending.delete(jobId);
           } else if (status === "failed") {
@@ -5464,17 +5140,16 @@ const handlePrintRequest = async (
     }
 
     const composeBatchStart = performance.now();
-    const leasedJobIds = leased.map((job) => job.id);
-    const composedByJobId = new Map<string, { composed: Record<string, any>; composeMs: number }>();
+    const leasedJobIds = Array.from(leasedIds);
 
     const { data: composedRows, error: composeError } = await client.rpc("compose_label_payloads", {
       p_job_ids: leasedJobIds,
     });
     const composeBatchMs = performance.now() - composeBatchStart;
-    const composeMsFallback = leasedJobIds.length > 0 ? composeBatchMs / leasedJobIds.length : 0;
+    const composedByJobId = indexPrintPayloads(composedRows, leasedJobIds, incomingOrgId, composeBatchMs);
 
-    if (composeError) {
-      const failure = rendererFailure("compose_label_payloads_failed", composeError);
+    if (composeError || !composedByJobId) {
+      const failure = rendererFailure("compose_label_payloads_failed", composeError ?? new Error("Invalid composition"));
       recordStep("render_label_jobs", renderStart, {
         ok: false,
         ...failure,
@@ -5484,36 +5159,6 @@ const handlePrintRequest = async (
       return await returnPrintResponse(500, {
         status: "error",
         ...failure,
-        artifact_kind: "bundle",
-        steps,
-      });
-    }
-
-    if (Array.isArray(composedRows)) {
-      for (const row of composedRows as any[]) {
-        const jobId = typeof row?.job_id === "string" ? row.job_id : null;
-        const composed = row?.composed && typeof row.composed === "object" ? (row.composed as Record<string, any>) : null;
-        const composeMs = Number(row?.compose_ms);
-        if (!jobId || !composed) continue;
-        const resolvedComposeMs = Number.isFinite(composeMs) && composeMs > 0 ? composeMs : composeMsFallback;
-        composedByJobId.set(jobId, { composed, composeMs: resolvedComposeMs });
-      }
-    }
-
-    if (composedByJobId.size !== leasedJobIds.length) {
-      const missing = leasedJobIds.filter((id) => !composedByJobId.has(id));
-      recordStep("render_label_jobs", renderStart, {
-        ok: false,
-        error: "compose_label_payloads missing rows",
-        missing_jobs: missing.slice(0, 20),
-        missing_jobs_count: missing.length,
-        calls: renderCalls,
-        results: renderResults,
-      });
-      return await returnPrintResponse(500, {
-        status: "error",
-        error: "compose_label_payloads missing rows",
-        missing_jobs: missing,
         artifact_kind: "bundle",
         steps,
       });
