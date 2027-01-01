@@ -127,11 +127,10 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     // Serialize the disposable worker configuration with its dispatch fixture.
     await db.query("SELECT pg_advisory_lock(hashtext('platform_export_worker_fixture'))");
     await db.query('BEGIN');
-    ({ rows: [previous] } = await db.query(`SELECT c.enabled,c.last_run_at,w.is_active
+    ({ rows: [previous] } = await db.query(`SELECT c.enabled,c.last_run_at::text,w.is_active
       FROM public.cron_config c JOIN public.worker_registry w USING (worker_name)
       WHERE worker_name = 'platform_export_worker' FOR UPDATE`));
-    expect(previous.enabled).toBe(false);
-    await db.query("UPDATE public.worker_registry SET is_active = true WHERE worker_name = 'platform_export_worker'");
+    expect(previous).toMatchObject({ enabled: false, is_active: true });
     await db.query("UPDATE public.cron_config SET enabled = true WHERE worker_name = 'platform_export_worker'");
     expect((await db.query('SELECT public.platform_export_worker_enabled_v1() AS enabled')).rows).toEqual([{ enabled: true }]);
     const { rows: [home] } = await db.query('SELECT id FROM public.organizations WHERE slug=$1',
@@ -282,10 +281,10 @@ test('mixed exports fence Storage writes and held deletes before tenant erasure'
     try {
       await db.query('ROLLBACK');
       if (previous) {
-        await db.query(`WITH restored AS (
-          UPDATE public.cron_config SET enabled=$1,last_run_at=$2 WHERE worker_name='platform_export_worker' RETURNING worker_name
-        ) UPDATE public.worker_registry SET is_active=$3 WHERE worker_name IN (SELECT worker_name FROM restored)`,
-        [previous.enabled, previous.last_run_at, previous.is_active]);
+        const restored = await db.query(`UPDATE public.cron_config SET enabled=$1,last_run_at=$2
+          WHERE worker_name='platform_export_worker' RETURNING enabled,last_run_at::text`,
+        [previous.enabled, previous.last_run_at]);
+        expect(restored.rows).toEqual([{ enabled: previous.enabled, last_run_at: previous.last_run_at }]);
       }
       if (runningUpload) await runningUpload;
       await db.query('DELETE FROM public.retention_legal_holds WHERE id=$1', [hold]);

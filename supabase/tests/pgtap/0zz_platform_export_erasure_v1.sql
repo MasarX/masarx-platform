@@ -123,6 +123,9 @@ BEGIN
   -- The two oldest objects cover held tenant B. The third covers only A.
   -- Filtering an already limited batch would leave the only slot empty.
   PERFORM set_config('request.method','POST',true), set_config('storage.operation','',true);
+  RETURN NEXT ok((SELECT NOT c.enabled AND w.is_active FROM cron_config c JOIN worker_registry w USING (worker_name)
+    WHERE worker_name = 'platform_export_worker'),'the registered worker starts with dispatch disabled');
+  RETURN NEXT is(api.platform_export_dispatch_v1(),'{}'::jsonb,'the default cron state blocks cleanup and publication');
   UPDATE worker_registry SET is_active = false WHERE worker_name = 'platform_export_worker';
   UPDATE cron_config SET enabled = true, last_run_at = NULL, batch_size = 1 WHERE worker_name = 'platform_export_worker';
   RETURN NEXT is(api.platform_export_dispatch_v1(),'{}'::jsonb,'cron alone cannot enable a disabled registry entry');
