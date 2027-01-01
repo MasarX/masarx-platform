@@ -101,6 +101,7 @@ import {
   type OpsAlertState,
 } from './alerts-live';
 import { ToolTabPanel, ToolTabs } from './tool-tabs';
+import { AlertOperations } from './alert-operations';
 
 // ---------- Domain types (UI-shaped) ----------
 //
@@ -854,7 +855,7 @@ export function AlertsModule() {
   const { t, fmtDateTime, fmtNumber, fmtRelative, timeZone } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
-  const [tab, setTab] = useState<'open' | 'rules' | 'history'>('open');
+  const [tab, setTab] = useState<'open' | 'rules' | 'history' | 'operations'>('open');
   const [focusedRuleId, setFocusedRuleId] = useState<string | null>(null);
 
   const rulesQuery = useResourceList<AlertRule>('alert_rules');
@@ -1667,6 +1668,7 @@ export function AlertsModule() {
           { id: 'open', label: t('platformAlerts.live.tabOpen'), count: openAlerts.length },
           { id: 'rules', label: t('platformAlerts.live.tabRules'), count: decoratedRules.length },
           { id: 'history', label: t('platformAlerts.live.tabHistory'), count: history.length },
+          { id: 'operations', label: t('platformAlerts.alertOperations.tab') },
         ]}
       />
       <ToolTabPanel name="alerts" active={tab}>
@@ -1682,6 +1684,8 @@ export function AlertsModule() {
           >
             <OpenAlertsTable rows={openAlerts} onOpen={openAlertDrawer} />
           </section>
+        ) : tab === 'operations' ? (
+          <AlertOperations />
         ) : tab === 'rules' ? (
           <DataTable<DecoratedRule>
             columns={COLUMNS}

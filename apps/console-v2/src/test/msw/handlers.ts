@@ -878,6 +878,16 @@ function observabilityList(resource: string, filters: Record<string, unknown> = 
     api_routes: (seedData.api_routes ?? []) as Array<Record<string, unknown>>,
     api_route_packs: (seedData.api_route_packs ?? []) as Array<Record<string, unknown>>,
     provider_health_logs: (seedData.provider_health_logs ?? []) as Array<Record<string, unknown>>,
+    alert_silences: (seedData.alert_silences ?? []) as Array<Record<string, unknown>>,
+    alert_maintenance_windows: (seedData.alert_maintenance_windows ?? []) as Array<Record<string, unknown>>,
+    alert_escalation_policies: (seedData.alert_escalation_policies ?? []) as Array<Record<string, unknown>>,
+    alert_escalation_steps: (seedData.alert_escalation_steps ?? []) as Array<Record<string, unknown>>,
+    alert_delivery_slo: (seedData.alert_delivery_slo ?? []) as Array<Record<string, unknown>>,
+    alert_delivery_dead_letter: (seedData.alert_delivery_dead_letter ?? []) as Array<Record<string, unknown>>,
+    incident_aggregate: (seedData.incidents ?? []) as Array<Record<string, unknown>>,
+    incident_timeline: (seedData.incident_timeline ?? []) as Array<Record<string, unknown>>,
+    alert_incident_links: (seedData.alert_incident_links ?? []) as Array<Record<string, unknown>>,
+    postmortems: (seedData.postmortems ?? []) as Array<Record<string, unknown>>,
   };
   const rows = rowsByResource[resource];
   if (!rows) return null;
@@ -913,6 +923,13 @@ export const handlers = [
   http.post('*/rest/v1/rpc/ui_read_registry_v1', () =>
     HttpResponse.json(seedData.ui_read_registry ?? {}),
   ),
+  http.post('*/rest/v1/rpc/list_alert_operations_v1', async ({ request }) => {
+    const { p_resource, p_limit, p_offset, p_incident_id } = await request.json() as {
+      p_resource: string; p_limit: number; p_offset: number; p_incident_id: string | null;
+    };
+    const rows = observabilityList(p_resource, p_incident_id ? { incident_id: p_incident_id } : {}) ?? [];
+    return HttpResponse.json({ rows: rows.slice(p_offset, p_offset + p_limit), total: rows.length });
+  }),
   http.post('*/rest/v1/rpc/ui_list_resource_v1', async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as {
       p_resource?: string;

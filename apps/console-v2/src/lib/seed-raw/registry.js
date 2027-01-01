@@ -2376,6 +2376,18 @@ export const ui_read_registry = {
       { key: 'details', label: 'Details', mono: true },
     ],
   },
+  // Track 5 OBS-06/OBS-09 alert lifecycle projections.
+  alert_silences: { relation: 'alert_silences', id_column: 'id', capability_read: 'alerts.read', capability_write: 'alerts.write', columns: [{ key: 'reason', label: 'Reason', sortable: true }, { key: 'starts_at', label: 'Starts', format: 'datetime', sortable: true }, { key: 'ends_at', label: 'Ends', format: 'datetime', sortable: true }] },
+  alert_maintenance_windows: { relation: 'alert_maintenance_windows', id_column: 'id', capability_read: 'alerts.read', capability_write: 'alerts.write', columns: [{ key: 'reason', label: 'Reason', sortable: true }, { key: 'starts_at', label: 'Starts', format: 'datetime', sortable: true }, { key: 'ends_at', label: 'Ends', format: 'datetime', sortable: true }] },
+  alert_escalation_steps: { relation: 'alert_escalation_steps', id_column: 'id', capability_read: 'alerts.read', capability_write: 'alerts.write', columns: [{ key: 'policy_id', label: 'Policy', sortable: true }, { key: 'step_order', label: 'Step', sortable: true }, { key: 'after_seconds', label: 'After', sortable: true }, { key: 'channel', label: 'Channel', sortable: true }] },
+  alert_escalation_policies: { relation: 'alert_escalation_policies', id_column: 'id', capability_read: 'alerts.read', capability_write: 'alerts.write', columns: [{ key: 'name', label: 'Policy', sortable: true }, { key: 'severity', label: 'Severity', sortable: true }, { key: 'enabled', label: 'Enabled', sortable: true }] },
+  alert_delivery_slo: { relation: 'v_alert_delivery_slo', id_column: 'channel', capability_read: 'alerts.read', columns: [{ key: 'channel', label: 'Channel', sortable: true }, { key: 'p95_latency_ms', label: 'p95 latency', sortable: true }, { key: 'failure_rate_pct', label: 'Failure rate', sortable: true }] },
+  alert_delivery_dead_letter: { relation: 'v_alert_delivery_dead_letter', id_column: 'id', capability_read: 'alerts.read', columns: [{ key: 'channel', label: 'Channel', sortable: true }, { key: 'error_code', label: 'Error', sortable: true }, { key: 'created_at', label: 'Created', format: 'datetime', sortable: true }] },
+  incident_aggregate: { relation: 'v_incident_aggregate', id_column: 'id', capability_read: 'alerts.read', columns: [{ key: 'incident_key', label: 'Incident', sortable: true }, { key: 'title', label: 'Title', sortable: true }, { key: 'status', label: 'Status', sortable: true }, { key: 'timeline_event_count', label: 'Timeline', sortable: true }] },
+  incident_timeline: { relation: 'incident_timeline', id_column: 'id', capability_read: 'alerts.read', columns: [{ key: 'event_type', label: 'Event', sortable: true }, { key: 'summary', label: 'Summary', sortable: true }, { key: 'occurred_at', label: 'When', format: 'datetime', sortable: true }] },
+  alert_incident_links: { relation: 'alert_incident_links', id_column: 'id', capability_read: 'alerts.read', columns: [{ key: 'incident_id', label: 'Incident', sortable: true }, { key: 'ops_alert_id', label: 'Alert', sortable: true }] },
+  postmortems: { relation: 'postmortems', id_column: 'id', capability_read: 'alerts.read', capability_write: 'alerts.write', columns: [{ key: 'status', label: 'Status', sortable: true }, { key: 'due_at', label: 'Due', format: 'datetime', sortable: true }, { key: 'summary', label: 'Summary', sortable: true }] },
+
   // W16-5 (CLAIM-PLATFORM-IMPORTS) — operator import_jobs lifecycle surface.
   // Mirrors the canonical SSOT public.import_jobs from
   // supabase/migrations/202604301900_import_jobs.sql (id, organization_id,
