@@ -513,13 +513,18 @@ describe('label renderer response privacy', () => {
     expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined, 'complete_label_jobs']);
   });
 
-  test('does not re-enter direct printing on a passthrough completion fault', async () => {
-    const renderer = printRenderer({
-      policy: { single_file_passthrough_enabled: true }, rpcs: { complete_label_jobs: failure() },
-    });
-    expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'single_file_passthrough_failed', '42501');
-    expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined, 'complete_label_jobs']);
-  });
+  test.each([['rest_rpc', false], ['rest_rpc', true], ['direct_pooler', false], ['direct_pooler', true]])(
+    '%s never replays passthrough completion after a lost reply (upload failure %s)', async (mode, uploadFailure) => {
+      const renderer = printRenderer({
+        policy: { single_file_passthrough_enabled: true, edge_db_mode: mode }, uploadFailure,
+        rpcs: { complete_label_jobs: failure() },
+      });
+      expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'single_file_passthrough_failed', '42501');
+      expect(admissionCalls(renderer)).toEqual([[combined, expect.anything()], ['complete_label_jobs', {
+        p_results: [expect.objectContaining({ status: uploadFailure ? 'failed' : 'succeeded' })],
+      }]]);
+    },
+  );
 
   test.each([100, 101])('completes all %i jobs at the atomic claim boundary', async count => {
     const organization_id = randomUUID();
@@ -547,34 +552,53 @@ describe('label renderer response privacy', () => {
     expect(calls.filter(([name]) => name === combined)).toHaveLength(count === 100 ? 1 : 0);
   });
 
-  test('can use REST when the pooler never dispatched the atomic claim', async () => {
+  test.each([combined, 'complete_label_jobs'])('can use REST when the pooler never dispatched %s', async rpc => {
     const renderer = printRenderer({ policy: { edge_db_mode: 'direct_pooler' } });
-    renderer.hotpath.mockImplementationOnce((_mode, name, args) => renderer.rpc(name, args))
-      .mockReturnValueOnce({ ...failure(), notDispatched: true });
+    renderer.hotpath.mockImplementation((_mode, name, args) =>
+      name === rpc ? { ...failure(), notDispatched: true } : renderer.rpc(name, args));
     expectSafe(await renderer.print(), 200, { status: 'ok', artifact_kind: 'bundle' });
-    expect(renderer.hotpath.mock.calls[1][1]).toBe(combined);
+    expect(renderer.hotpath.mock.calls.slice(1).map(([, name]) => name)).toEqual([combined, 'complete_label_jobs']);
     expect(admissionCalls(renderer).map(([name]) => name)).toEqual([combined, 'complete_label_jobs']);
   });
 
-  test('above the SQL cap, merges only the subset leased in each call', async () => {
-    const jobs = [job.id, ...Array.from({ length: 100 }, (_, index) => 'job-' + index)];
+  test('guards failed merge uploads with the original lease even on a lost reply', async () => {
+    const lease = { attempts: 2, last_attempt_at: '2026-01-01T00:00:00Z', lease_expires_at: '2026-01-01T00:01:00Z' };
+    const complete = jest.fn(() => ({ ...failure(new Error('lost reply')), notDispatched: false }));
     const renderer = printRenderer({
-      policy: { render_max_calls: 1 },
-      rpcs: { request_label_generation_bulk_compact_v1: success({ job_ids: jobs }) },
+      policy: { print_sync_bundle_strategy: 'merge', edge_db_mode: 'direct_pooler' }, uploadFailure: true,
+      rpcs: { lease_label_jobs_by_ids: success([{ ...job, ...lease }]), complete_label_jobs: complete },
+    });
+    expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'complete_label_jobs_failed', 'unknown');
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0][0].p_results.leased_results_v1).toMatchObject([
+      { job_id: job.id, status: 'failed', error_reason: 'upload_failed', expected_lease: lease },
+    ]);
+  });
+
+  const oversized = [job.id, ...Array.from({ length: 100 }, (_, index) => 'job-' + index)];
+  const oversizedBulk = { request_label_generation_bulk_compact_v1: success({ job_ids: oversized }) };
+  test('above the SQL cap, recovers an empty lease then merges only the leased subset', async () => {
+    const lease = jest.fn().mockReturnValueOnce(success([])).mockReturnValue(success([job]));
+    const renderer = printRenderer({
+      policy: { render_max_calls: 2 },
+      rpcs: { ...oversizedBulk, lease_label_jobs_by_ids: lease },
     });
     expectSafe(await renderer.print(), 504, { reason: 'label_jobs_timeout', pending_jobs: 100 });
+    const args = expect.objectContaining({ p_job_ids: oversized, p_organization_id: 'org' });
     expect(admissionCalls(renderer)).toEqual([
-      ['lease_label_jobs_by_ids', expect.objectContaining({ p_job_ids: jobs, p_organization_id: 'org' })],
+      ['lease_label_jobs_by_ids', args],
+      ['get_label_jobs_status', args],
+      ['lease_label_jobs_by_ids', args],
       ['compose_label_payloads', { p_job_ids: [job.id] }],
       ['complete_label_jobs', { p_results: [expect.objectContaining({ job_id: job.id, status: 'succeeded' })] }],
     ]);
   });
 
-  test.each([[{ ...job, organization_id: 'foreign' }], [{ ...job, id: 'unknown' }], [job, job]])(
-    'rejects an invalid merge lease subset (%j)', async (...leased) => {
+  test.each([null, {}, [{ ...job, organization_id: 'foreign' }], [{ ...job, id: 'unknown' }], [job, job]].map(data => [data]))(
+    'rejects an invalid merge lease subset (%j)', async leased => {
       const renderer = printRenderer({
-        policy: { print_sync_bundle_strategy: 'merge' },
-        rpcs: { ...bulk, lease_label_jobs_by_ids: success(leased) },
+        policy: Array.isArray(leased) ? { print_sync_bundle_strategy: 'merge' } : { render_max_calls: 2 },
+        rpcs: { ...(Array.isArray(leased) ? bulk : oversizedBulk), lease_label_jobs_by_ids: success(leased) },
       });
       expectPrintFailure(await renderer.print(), 500, 'render_label_jobs', 'lease_label_jobs_by_ids_failed', 'unknown');
       expect(admissionCalls(renderer).map(([name]) => name)).toEqual(['lease_label_jobs_by_ids']);

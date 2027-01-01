@@ -1665,8 +1665,8 @@ const callRendererRpc = async <T>(
 ): Promise<{ data: T | null; error: unknown; transport: "rest_rpc" | "direct_pooler" }> => {
   if (edgeDbMode === "direct_pooler") {
     const directResult = await executeHotpathRpc<T>(edgeDbMode, functionName, args);
-    // A lost reply can follow a committed claim. Only fail over before dispatch.
-    if (!directResult.error || (functionName === "lease_and_compose_label_payloads_compact" && !directResult.notDispatched)) {
+    // Every print RPC writes. A lost reply may follow a commit.
+    if (!directResult.error || directResult.notDispatched !== true) {
       return directResult;
     }
     logRenderer("warn", "direct_rpc_fallback", { rpc: functionName, error: directResult.error });
@@ -3082,11 +3082,9 @@ const buildFallbackPdf = async (
   };
 };
 
-const completeProcessedLabelJobs = async (
-  client: ReturnType<typeof ensureSupabase>,
+const labelCompletionPayload = (
   leasedJobs: LabelJob[],
   results: LabelJobProcessResult[],
-  traceContext: { correlationId?: string | null; traceId?: string | null } = {},
 ) => {
   const payload = results.map((result) => ({
     job_id: result.job_id,
@@ -3097,10 +3095,8 @@ const completeProcessedLabelJobs = async (
       result.metadata && typeof result.metadata === "object" ? result.metadata : {},
     error_reason: result.status === "ok" ? null : result.error ?? "label_render_failed",
   }));
-  const attempts = results.some((result) => result.status === "failed") ? 2 : 1;
-  const jobById = new Map(leasedJobs.map((job) => [job.id, job]));
   // Older databases reject the envelope. Never downgrade a guarded write to a legacy array.
-  const p_results = attempts === 1 ? payload : {
+  return results.every(result => result.status === "ok") ? payload : {
     leased_results_v1: payload.map((result, index) => {
       const job = leasedJobs[index];
       return {
@@ -3113,6 +3109,17 @@ const completeProcessedLabelJobs = async (
       };
     }),
   };
+};
+
+const completeProcessedLabelJobs = async (
+  client: ReturnType<typeof ensureSupabase>,
+  leasedJobs: LabelJob[],
+  results: LabelJobProcessResult[],
+  traceContext: { correlationId?: string | null; traceId?: string | null } = {},
+) => {
+  const p_results = labelCompletionPayload(leasedJobs, results);
+  const attempts = Array.isArray(p_results) ? 1 : 2;
+  const jobById = new Map(leasedJobs.map((job) => [job.id, job]));
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       if (attempt > 1) await sleep(100);
@@ -4334,44 +4341,26 @@ const handlePrintRequest = async (
       const tryPassthrough = async () => {
         const compactJob = composedPayload.job;
         const compactTemplate = asRecord(compactJob.template);
-        const compactTemplateVersionRaw = Number(
-          compactTemplate?.template_version ?? compactJob.template_version,
-        );
-        const compactAttemptsRaw = Number(compactJob.attempts);
+        const version = Number(compactTemplate?.template_version ?? compactJob.template_version);
+        const attempts = Number(compactJob.attempts);
+        const targetId = normalizedTargets[0]?.target_id ?? normalizedShipments[0]?.shipment_id ?? null;
         const leasedJob: LabelJob = {
           id: singleJobId,
           organization_id: incomingOrgId,
           client_id: normalizeString(compactJob.client_id),
           target_type: normalizeString(compactJob.target_type),
-          target_id:
-            normalizeString(compactJob.target_id) ??
-            normalizedTargets[0]?.target_id ??
-            normalizedShipments[0]?.shipment_id ??
-            null,
-          target_box_id:
-            normalizeString(compactJob.target_box_id) ??
-            normalizedTargets[0]?.target_box_id ??
-            null,
+          target_id: normalizeString(compactJob.target_id) ?? targetId,
+          target_box_id: normalizeString(compactJob.target_box_id) ?? normalizedTargets[0]?.target_box_id ?? null,
           target_metadata: asRecord(compactJob.target_metadata) ?? null,
-          shipment_id:
-            normalizeString(compactJob.shipment_id) ??
-            normalizedTargets[0]?.target_id ??
-            normalizedShipments[0]?.shipment_id ??
-            null,
+          shipment_id: normalizeString(compactJob.shipment_id) ?? targetId,
           shipment_box_id: normalizeString(compactJob.shipment_box_id),
           label_id: normalizeString(compactJob.label_id),
           label_type: normalizeString(compactJob.label_type),
           job_purpose: normalizeString(compactJob.job_purpose),
           renderer_hint: normalizeString(compactJob.renderer_hint),
-          template_id:
-            normalizeString(compactTemplate?.template_id) ??
-            normalizeString(compactJob.template_id),
-          template_version: Number.isFinite(compactTemplateVersionRaw)
-            ? Math.max(0, Math.trunc(compactTemplateVersionRaw))
-            : null,
-          attempts: Number.isFinite(compactAttemptsRaw)
-            ? Math.max(0, Math.trunc(compactAttemptsRaw))
-            : 0,
+          template_id: normalizeString(compactTemplate?.template_id) ?? normalizeString(compactJob.template_id),
+          template_version: Number.isFinite(version) ? Math.max(0, Math.trunc(version)) : null,
+          attempts: Number.isFinite(attempts) ? Math.max(0, Math.trunc(attempts)) : 0,
         };
 
         const renderStartMs = performance.now();
@@ -4394,35 +4383,9 @@ const handlePrintRequest = async (
               error_reason: rendered.error ?? "single_file_passthrough_failed",
             },
           ];
-          const maxAttempts = 2;
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            try {
-              if (attempt > 1) await sleep(100);
-              const { error: completeFailError } = await callRendererRpc(
-                client,
-                "complete_label_jobs",
-                { p_results: failPayload },
-                edgeDbMode,
-              );
-              if (completeFailError) throw completeFailError;
-              break;
-            } catch (completeFailError) {
-              const retry = attempt < maxAttempts;
-              logRenderer(
-                retry ? "warn" : "error",
-                retry ? "complete_label_jobs_retry" : "complete_failed_label_job_failed",
-                {
-                  correlation_id: correlationId,
-                  ...(traceId ? { trace_id: traceId } : {}),
-                  job_id: singleJobId,
-                  ...(leasedJob.shipment_id ? { shipment_id: leasedJob.shipment_id } : {}),
-                  attempt,
-                  stage: "complete_label_jobs",
-                  error: completeFailError,
-                },
-              );
-            }
-          }
+          // Compact composition omits both lease timestamps. Never retry this unguarded write.
+          const { error } = await callRendererRpc(client, "complete_label_jobs", { p_results: failPayload }, edgeDbMode);
+          if (error) throw error;
           throw new Error(rendered.error ?? "single-file passthrough render failed");
         }
 
@@ -5085,9 +5048,9 @@ const handlePrintRequest = async (
     });
     const leaseMs = performance.now() - leaseStart;
 
-    const leased = Array.isArray(leasedJobs) ? (leasedJobs as LabelJob[]) : [];
+    const leased = leasedJobs as LabelJob[];
     const leasedIds = new Set<string>();
-    const validSubset = leased.length <= clampedRenderMaxJobs && leased.every((job) => {
+    const validSubset = Array.isArray(leased) && leased.length <= clampedRenderMaxJobs && leased.every((job) => {
       if (job?.organization_id !== incomingOrgId || !pending.has(job.id) || leasedIds.has(job.id)) return false;
       leasedIds.add(job.id);
       return true;
@@ -5188,14 +5151,7 @@ const handlePrintRequest = async (
     });
     const renderUploadMs = performance.now() - renderUploadStart;
 
-    const completionPayload = results.map((result) => ({
-      job_id: result.job_id,
-      status: result.status === "ok" ? "succeeded" : "failed",
-      file_url: result.file_url,
-      file_size_bytes: result.file_size_bytes,
-      renderer_metadata: result.metadata ?? {},
-      error_reason: result.error,
-    }));
+    const completionPayload = labelCompletionPayload(leased, results);
 
     let completeMs: number | null = null;
     const completeStart = performance.now();

@@ -374,7 +374,7 @@ The leased dispatcher attaches the renderer credentials when it sends the reques
 
 #### Print labels (`label_renderer_print`)
 
-This example uses `file_path_only` mode. Both `bundle.file_path` and `bundle.file_url` contain the storage path. In `signed_url` mode, successful signing also supplies `bundle.signed_url`. An HTTP error becomes `label_print_execute_http_error`. [Print request](../../../supabase/functions/label-renderer/index.ts#L219-L234), [workflow HTTP error handling](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L435-L453), [artifact fields](../../../supabase/functions/label-renderer/index.ts#L1204-L1210), [bundle print response](../../../supabase/functions/label-renderer/index.ts#L5049-L5063), [workflow URL readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L804-L824), [path readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L887-L900).
+This example uses `file_path_only` mode. Both `bundle.file_path` and `bundle.file_url` contain the storage path. In `signed_url` mode, successful signing also supplies `bundle.signed_url`. An HTTP error becomes `label_print_execute_http_error`. [Print request](../../../supabase/functions/label-renderer/index.ts#L219-L234), [workflow HTTP error handling](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L435-L453), [artifact fields](../../../supabase/functions/label-renderer/index.ts#L1204-L1210), [bundle print response](../../../supabase/functions/label-renderer/index.ts#L5012-L5026), [workflow URL readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L804-L824), [path readback](../../../supabase/migrations/20261204054842_renderer_outbound_request_ids.sql#L887-L900).
 
 ```json
 {
@@ -389,7 +389,7 @@ This example uses `file_path_only` mode. Both `bundle.file_path` and `bundle.fil
 
 #### Bundle labels (`label_renderer_bundle`)
 
-Bundle responses expose the same artifact fields at the body root. With [no targets](../../../supabase/functions/label-renderer/index.ts#L5408-L5419), the renderer returns HTTP 200 with zero counts and no artifact. A failed bundle can return an HTTP error with `status: failed` and `reason`. [Bundle request](../../../supabase/functions/label-renderer/index.ts#L236-L245), [bundle failure](../../../supabase/functions/label-renderer/index.ts#L5366-L5373), [artifact response](../../../supabase/functions/label-renderer/index.ts#L5704-L5721).
+Bundle responses expose the same artifact fields at the body root. With [no targets](../../../supabase/functions/label-renderer/index.ts#L5364-L5375), the renderer returns HTTP 200 with zero counts and no artifact. A failed bundle can return an HTTP error with `status: failed` and `reason`. [Bundle request](../../../supabase/functions/label-renderer/index.ts#L236-L245), [bundle failure](../../../supabase/functions/label-renderer/index.ts#L5322-L5329), [artifact response](../../../supabase/functions/label-renderer/index.ts#L5660-L5677).
 
 ```json
 {
@@ -404,7 +404,7 @@ Bundle responses expose the same artifact fields at the body root. With [no targ
 
 #### Process label jobs (`label_renderer_jobs`)
 
-HTTP 204 means the worker [leased no jobs](../../../supabase/functions/label-renderer/index.ts#L5921-L5923). A successful single-job response includes `status`, `job_id`, and the [storage path in `file_url`](../../../supabase/functions/label-renderer/index.ts#L3279-L3286). A recorded render failure returns HTTP 200 with `status: failed`, `state_persisted: true`, `reason`, and `error_class`. Batch calls return `counts` and `jobs`. If the renderer [cannot record the outcomes](../../../supabase/functions/label-renderer/index.ts#L5931-L5953), it returns HTTP 500 with `state_persisted: false`. [Lease request](../../../supabase/functions/label-renderer/index.ts#L93-L100), [single-job response](../../../supabase/functions/label-renderer/index.ts#L5954-L5978), [batch response](../../../supabase/functions/label-renderer/index.ts#L5998-L6020).
+HTTP 204 means the worker [leased no jobs](../../../supabase/functions/label-renderer/index.ts#L5877-L5879). A successful single-job response includes `status`, `job_id`, and the [storage path in `file_url`](../../../supabase/functions/label-renderer/index.ts#L3286-L3293). A recorded render failure returns HTTP 200 with `status: failed`, `state_persisted: true`, `reason`, and `error_class`. Batch calls return `counts` and `jobs`. If the renderer [cannot record the outcomes](../../../supabase/functions/label-renderer/index.ts#L5887-L5909), it returns HTTP 500 with `state_persisted: false`. [Lease request](../../../supabase/functions/label-renderer/index.ts#L93-L100), [single-job response](../../../supabase/functions/label-renderer/index.ts#L5910-L5934), [batch response](../../../supabase/functions/label-renderer/index.ts#L5954-L5976).
 
 ```json
 {
