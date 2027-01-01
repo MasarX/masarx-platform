@@ -98,7 +98,11 @@ CREATE TEMP TABLE opened AS SELECT pg_temp.batch(ops, 'open') AS id FROM f;
 SELECT is(pg_temp.as_person(ops, format('SELECT api.ui_transition_settlement_batch_v1(jsonb_build_object(''settlement_batch_id'', %L, ''to_status'', ''locked''))->>''status''', id)), 'locked', 'closing the own settlement for the count is no decision') FROM f, opened;
 
 -- Platform staff in a support session stay the person they are.
-INSERT INTO tenant_support_sessions (organization_id, staff_user_id, reason, allow_changes, expires_at) SELECT org, staff, 'Own settlement test', TRUE, now() + interval '1 hour' FROM f;
+INSERT INTO tenant_support_access_requests
+  (organization_id, requested_by, approved_by, approved_at, status, reason, ticket_reference, requested_resource_scopes, allow_changes, minutes)
+SELECT org, staff, second_ops, statement_timestamp(), 'approved', 'Own settlement test', 'T-18', '["support.read","support.write"]', TRUE, 60 FROM f;
+INSERT INTO tenant_support_sessions (organization_id, staff_user_id, reason, allow_changes, expires_at)
+SELECT org, staff, 'Own settlement test', TRUE, statement_timestamp() + interval '1 hour' FROM f;
 CREATE TEMP TABLE support AS SELECT s.*, pg_temp.batch(s.subject, 'locked') AS batch FROM f, LATERAL (VALUES (ops, TRUE), (staff, FALSE)) AS s(subject, allowed);
 SELECT is(pg_temp.as_person(staff, format('SELECT api.apply_settlement_v1(jsonb_build_object(''settlement_batch_id'', %L))->>''status''', batch)),
           CASE WHEN allowed THEN 'approved' ELSE '42501 settlement_own_decision: a settlement is decided by somebody else than the person it is about' END, 'a support session ' || CASE WHEN allowed THEN 'decides for an operator' ELSE 'does not decide about its own person' END) FROM support, f;

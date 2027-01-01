@@ -294,6 +294,8 @@ BEGIN
   RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'close', 'reason', 'Notice over', 'confirm_name', 'Lifecycle Acme')) ->> 'lifecycle_status', 'closed', 'staff close it after the date');
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(public.current_user_org_id(), home, 'closing ends support access');
+  RETURN NEXT throws_ok(format('SELECT api.support_access_request_v1(%L)', jsonb_build_object('organization_id', acme, 'reason', 'Case', 'ticket_reference', 'T-42')),
+    'P0002', 'tenant_not_available', 'closed tenants cannot acquire new support text');
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT throws_like('SELECT api.ui_me_v1()', '%organization_closed%', 'its users are told it is closed');
 
