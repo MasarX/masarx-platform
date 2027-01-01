@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { DatabaseError, Pool } = require('pg');
 const { projectFailureReason } = require('../../../scripts/deploy/dev-api-caller-proof.cjs');
+const journeyAccounts = require('../../../scripts/deploy/dev-journey-accounts.cjs');
 const { loadEnv } = require('../../../scripts/utils/load-env');
 const { createWorkflowContext, createWorkflowTemplate } = require('../helpers/tenant-utils');
 
@@ -106,6 +107,45 @@ function proofFailureReason(stage, error) {
     : { stage, code_token: error?.code });
 }
 
+async function selectProofTarget(db) {
+  // Check both the login and effective role on the connection doing the lookup.
+  // A role switch or a different login on an enrolled database must never opt out.
+  const { rows: identities } = await db.query(`
+    SELECT session_user = 'masarx_dev_proof' AS proof_login,
+           current_user = 'masarx_dev_proof' AS proof_role,
+           pg_catalog.to_regnamespace('masarx_dev_slot') IS NOT NULL AS enrolled`);
+  const identity = identities[0];
+  if (identities.length !== 1 || typeof identity?.enrolled !== 'boolean'
+    || identity.proof_login !== identity.enrolled || identity.proof_role !== identity.enrolled) {
+    throw new Error('[api-caller-e2e] Invalid database proof identity');
+  }
+
+  if (!identity.enrolled) {
+    const { rows } = await db.query(`
+      SELECT id, organization_id, clock_timestamp()::text AS started_at
+        FROM public.clients WHERE status = 'active' ORDER BY created_at, id LIMIT 1`);
+    if (!rows.length) throw new Error('[api-caller-e2e] No active client exists for proof scope');
+    return rows[0];
+  }
+
+  const { rows: slots } = await db.query('SELECT slot_id FROM masarx_dev_slot.identity');
+  const slotId = slots[0]?.slot_id;
+  const slotUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  if (slots.length !== 1 || typeof slotId !== 'string' || !slotUuid.test(slotId)) {
+    throw new Error('[api-caller-e2e] Invalid enrolled slot identity');
+  }
+  const { organizationId, clientId } = journeyAccounts.sweepFixtureKeys(slotId);
+  if (!organizationId || !clientId) throw new Error('[api-caller-e2e] Missing synthetic fixture scope');
+  const { rows } = await db.query(`
+    SELECT id, organization_id, clock_timestamp()::text AS started_at
+      FROM public.clients WHERE status = 'active' AND organization_id = $1::uuid AND id = $2::uuid`,
+  [organizationId, clientId]);
+  if (rows.length !== 1 || rows[0].organization_id !== organizationId || rows[0].id !== clientId) {
+    throw new Error('[api-caller-e2e] Invalid active synthetic fixture scope');
+  }
+  return rows[0];
+}
+
 async function createProofWorkflow(client, { target, proofRunId, templateIds, failure }) {
   failure.stage = 'fixture_template';
   const { templateId } = await createWorkflowTemplate(client, {
@@ -192,6 +232,99 @@ function buildComponentReceipt({
   receipt.receipt_sha256 = sha256(JSON.stringify(receipt));
   return receipt;
 }
+
+describe('API Caller deployed proof scope', () => {
+  const slot = { slot_id: '00000000-0000-4000-8000-000000000001' };
+  const identity = { enrolled: true, proof_login: true, proof_role: true };
+  const fixture = {
+    id: 'aebd9c7b-a4ef-eaa1-550b-be3ffeabeaf4',
+    organization_id: 'e9f7f671-95da-d641-83e6-6006b41fc5c4',
+    started_at: '2026-07-20T00:00:00Z',
+  };
+  const unrelated = {
+    ...fixture,
+    id: '00000000-0000-4000-8000-000000000002',
+    organization_id: '00000000-0000-4000-8000-000000000003',
+  };
+
+  function scopeDb({ roles = [identity], slots = [slot], clients = [unrelated, fixture] } = {}) {
+    return { query: jest.fn(async (sql, params) => {
+      if (sql.includes('session_user')) return { rows: roles };
+      if (sql.includes('masarx_dev_slot.identity')) return { rows: slots };
+      if (sql.includes('ORDER BY created_at, id LIMIT 1')) return { rows: clients.slice(0, 1) };
+      if (sql.includes('FROM public.clients')) {
+        return { rows: clients.filter(c => c.organization_id === params[0] && c.id === params[1]) };
+      }
+      throw new Error('Unexpected proof query');
+    }) };
+  }
+
+  test('selects the exact enrolled fixture even when another client is active first', async () => {
+    const db = scopeDb();
+    await expect(selectProofTarget(db)).resolves.toEqual(fixture);
+    expect(db.query).toHaveBeenNthCalledWith(1, expect.stringContaining("session_user = 'masarx_dev_proof'"));
+    expect(db.query).toHaveBeenNthCalledWith(1, expect.stringContaining("current_user = 'masarx_dev_proof'"));
+    expect(db.query).toHaveBeenNthCalledWith(2, 'SELECT slot_id FROM masarx_dev_slot.identity');
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining("status = 'active' AND organization_id = $1::uuid AND id = $2::uuid"),
+      [fixture.organization_id, fixture.id],
+    );
+  });
+
+  test('refuses an incomplete seed binding before reading clients', async () => {
+    const db = scopeDb();
+    const keys = jest.spyOn(journeyAccounts, 'sweepFixtureKeys').mockReturnValueOnce({
+      organizationId: fixture.organization_id,
+    });
+    try {
+      await expect(selectProofTarget(db)).rejects.toThrow('Missing synthetic fixture scope');
+      expect(keys).toHaveBeenCalledWith(slot.slot_id);
+      expect(db.query).toHaveBeenCalledTimes(2);
+    } finally {
+      keys.mockRestore();
+    }
+  });
+
+  test.each([
+    { clients: [] },
+    { clients: [unrelated] },
+    { clients: [{ ...fixture, id: unrelated.id }] },
+    { clients: [{ ...fixture, organization_id: unrelated.organization_id }] },
+    { clients: [fixture, fixture] },
+  ])('rejects absent or conflicting active scope %#', async options => {
+    const db = scopeDb(options);
+    await expect(selectProofTarget(db)).rejects.toThrow('fixture scope');
+    expect(db.query).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    { slots: [] }, { slots: [{ slot_id: null }] }, { slots: [{ slot_id: 'invalid' }] }, { slots: [slot, slot] },
+  ])('rejects invalid enrollment identity %#', async options => {
+    const db = scopeDb(options);
+    await expect(selectProofTarget(db)).rejects.toThrow('slot identity');
+    expect(db.query).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    { roles: [] }, { roles: [{}] },
+    { roles: [{ ...identity, proof_login: false }] },
+    { roles: [{ ...identity, proof_role: false }] },
+    { roles: [{ ...identity, enrolled: false }] },
+    { roles: [{ enrolled: true, proof_login: false, proof_role: false }] },
+  ])('refuses a missing or mismatched proof login or role %#', async options => {
+    const db = scopeDb(options);
+    await expect(selectProofTarget(db)).rejects.toThrow('proof identity');
+    expect(db.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('preserves first-active selection outside enrolled databases', async () => {
+    const roles = [{ enrolled: false, proof_login: false, proof_role: false }];
+    const db = scopeDb({ roles });
+    await expect(selectProofTarget(db)).resolves.toEqual(unrelated);
+    expect(db.query).toHaveBeenCalledTimes(2);
+    await expect(selectProofTarget(scopeDb({ roles, clients: [] }))).rejects.toThrow('No active client');
+  });
+});
 
 describe('API Caller deployed receipt component contract', () => {
   const candidateSha = '0123456789abcdef0123456789abcdef01234567';
@@ -577,11 +710,12 @@ runIfDeployedProof('API Caller guarded egress deployed proof', () => {
     receiptPath = required('API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH');
     pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 8000, query_timeout: 25_000 });
     try {
-      const { rows } = await pool.query(`
-        SELECT id, organization_id, clock_timestamp()::text AS started_at
-          FROM public.clients WHERE status = 'active' ORDER BY created_at, id LIMIT 1`);
-      if (!rows.length) throw new Error('[api-caller-e2e] No active client exists for proof scope');
-      [target] = rows;
+      const db = await pool.connect();
+      try {
+        target = await selectProofTarget(db);
+      } finally {
+        db.release();
+      }
       startedAt = target.started_at;
       ({ counts: beforeCounts } = await readProofRowCounts(pool, proofRunId));
       proofSetupComplete = true;
