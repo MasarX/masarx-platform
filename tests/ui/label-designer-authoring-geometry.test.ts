@@ -1,5 +1,6 @@
 import { fitBlockToPage, placeAddedBlock, prepareAddedBlock } from "../../packages/ui/src/label-designer/canvas/block-geometry";
-import { canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "../../supabase/functions/label-renderer/barcode";
+import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "../../supabase/functions/label-renderer/barcode";
+import { BARCODE_MAX_CHARS as SHARED_BARCODE_MAX_CHARS } from "../../supabase/functions/_shared/label-barcodes";
 import { getBarcodeConfig } from "../../packages/ui/src/label-designer/canvas/barcode-types";
 
 // @ts-expect-error -- existing bwip types live under its browser/node export conditions.
@@ -66,6 +67,10 @@ describe("label authoring geometry and renderer contract", () => {
     expect(point.x).toBeCloseTo(-10);
     expect(point.y).toBeCloseTo(20);
     expect(rotateBarcodePoint({ x: 20, y: 30 }, { x: 10, y: 10 })).toEqual({ x: 20, y: 30 });
+  });
+
+  test("shares barcode capacity limits with the Edge renderer source", () => {
+    expect(BARCODE_MAX_CHARS).toEqual(SHARED_BARCODE_MAX_CHARS);
   });
 
   test.each([
