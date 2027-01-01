@@ -442,6 +442,10 @@ BEGIN
   v_quota := public.client_api_keys_quota_problem_v1(v_key);
   IF v_quota IS NOT NULL THEN
     PERFORM public.client_api_keys_usage_record_v1(v_key,v_environment,'*',v_ip,FALSE,429);
+    -- An hourly refusal can itself spend the last request of the UTC day.
+    IF v_quota = 'hour' AND v_key.quota_per_day IS NOT NULL THEN
+      v_quota := public.client_api_keys_quota_problem_v1(v_key);
+    END IF;
     v_limit := CASE WHEN v_quota='day' THEN v_key.quota_per_day ELSE v_key.quota_per_hour END;
     -- Use elapsed hours even across a session time zone's daylight-saving transition.
     v_reset_seconds := GREATEST(1, CEIL(EXTRACT(EPOCH FROM

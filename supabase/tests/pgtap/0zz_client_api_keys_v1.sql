@@ -60,6 +60,7 @@ DECLARE
   v_admin UUID := gen_random_uuid(); v_second UUID := gen_random_uuid(); v_peer UUID := gen_random_uuid(); v_far UUID := gen_random_uuid();
   v_member UUID := gen_random_uuid(); v_staff UUID := gen_random_uuid(); v_far_staff UUID := gen_random_uuid(); v_reader UUID := gen_random_uuid();
   v_sandbox TEXT; v_sandbox_id UUID; v_first JSONB; v_retry JSONB; v_expected_reset TEXT;
+  v_quota_key TEXT; v_quota_id UUID;
   v_headers JSONB := '{"x-masarx-environment":"sandbox","x-masarx-server-client-ip":"203.0.113.42","idempotency-key":"sandbox-order"}';
   v_all JSONB := '["shipments.create","shipments.read"]';
   v_result JSONB; v_key TEXT; v_id UUID; v_bound TEXT; v_bound_id UUID; v_read_only TEXT; v_new TEXT; v_new_id UUID; v_third TEXT; v_peer_key TEXT;
@@ -349,6 +350,24 @@ BEGIN
   -- A fractional UTC offset catches both hour and day resets calculated in session time.
   v_before := current_setting('TimeZone');
   PERFORM set_config('TimeZone','Asia/Kathmandu',TRUE);
+  -- Only the hour is exhausted on entry. Counting the refusal exhausts the day.
+  v_result := api.client_api_keys_create_v1('{"name":"Quota boundary","rights":["shipments.read"],"quota_per_hour":1,"quota_per_day":2}');
+  v_quota_key := v_result->>'secret'; v_quota_id := (v_result#>>'{key,id}')::uuid;
+  RETURN NEXT is(pg_temp.answer(pg_temp.call(v_quota_key,'GET','/api/v1/shipments/PEER-LIVE')),
+    '200 PEER-LIVE','the first request spends the hourly allowance');
+  v_result := pg_temp.call(v_quota_key,'GET','/api/v1/shipments/PEER-LIVE');
+  RETURN NEXT is(v_result->>'status','429','the second request is refused');
+  RETURN NEXT is(v_result->'body','{"error":"quota_exceeded","code":"quota_exceeded","quota":"day"}'::jsonb,
+    'the refusal consumes the final daily request');
+  v_expected_reset := (86400 - mod(floor(extract(epoch FROM statement_timestamp()))::bigint,86400))::text;
+  RETURN NEXT is(v_result->'headers',jsonb_build_object('RateLimit-Limit','2','RateLimit-Remaining','0',
+    'RateLimit-Reset',v_expected_reset,'retry-after',v_expected_reset),'the next retry must wait until UTC midnight');
+  RETURN NEXT is((SELECT ARRAY[sum(request_count),sum(allowed_count),sum(denied_count)]
+    FROM public.client_api_key_usage_aggregates WHERE key_id=v_quota_id),ARRAY[2,1,1]::bigint[],
+    'the key counts one success and one refusal exactly once');
+  RETURN NEXT is((SELECT sum(request_count)::bigint FROM public.api_gateway_rate_limits WHERE source_id=v_quota_id),
+    1::bigint,'only the successful read spends the source limit');
+
   SELECT sum(request_count) INTO v_count FROM public.api_gateway_rate_limits WHERE source_id=v_sandbox_id;
   FOR v_case IN SELECT * FROM (VALUES
     (1,30,'hour',1,3600,'a replay cannot exceed its hourly quota'),
