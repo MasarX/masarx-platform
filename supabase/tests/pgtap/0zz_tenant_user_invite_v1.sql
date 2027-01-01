@@ -211,7 +211,8 @@ BEGIN
     AND t.tgfoid = 'public.set_updated_at()'::regprocedure), 'canonical updated_at trigger has the actual function and timing');
   RETURN NEXT is((SELECT count(*)::INT FROM pg_trigger t WHERE t.tgrelid = 'public.tenant_user_invite_requests'::regclass
     AND t.tgfoid = 'public.audit_capture_row_change()'::regprocedure
-    AND ((t.tgname = 'audit_row_change' AND t.tgtype = 31)
+    AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')
+    AND ((t.tgname = 'audit_row_change' AND t.tgtype = 29)
       OR (t.tgname = 'audit_truncate_change' AND t.tgtype = 32))), 2,
     'audit-enabled receipt has both canonical row and truncate audit triggers');
 

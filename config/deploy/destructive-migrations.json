@@ -94,5 +94,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-31T23:35:42Z",
     "reason": "Replace four webhook CHECK constraints with lookup triggers in the same transaction. The same three methods and three circuit states remain valid. No table, column or data is removed."
+  },
+  {
+    "file": "20270101043504_audit_final_row_changes_v1.sql",
+    "sha256": "93cb9fe41996a7d0b3f513ea442c5909ecbf69d18765f30f57103f9f5fd66573",
+    "issue": 3003,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T04:45:09Z",
+    "reason": "Replace legacy BEFORE audit triggers in place with AFTER capture. Only disabled public contracts can drop the two named triggers bound to audit_capture_row_change. No table, column or audit history is removed."
   }
 ]

@@ -16,7 +16,7 @@ CREATE TABLE public.pgtap_audit_redaction (
 );
 
 CREATE TRIGGER audit_row_change
-  BEFORE INSERT OR UPDATE OR DELETE ON public.pgtap_audit_redaction
+  AFTER INSERT OR UPDATE OR DELETE ON public.pgtap_audit_redaction
   FOR EACH ROW
   EXECUTE FUNCTION public.audit_capture_row_change();
 
