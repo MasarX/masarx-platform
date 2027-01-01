@@ -2,7 +2,7 @@ import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { authorizeApiCallerOperation, authorizeEdgeRequest } from "./auth.mjs";
 import { clientSignatureHeaders } from "./client-signature.mjs";
-import { executeBoundedEgress } from "./egress.mjs";
+import { EgressPolicyError, executeBoundedEgress } from "./egress.mjs";
 import { createGuardedProxyFetch } from "./proxy.mjs";
 import { authorizeRendererSend, RENDERER_TOKEN_HEADER } from "./renderer-auth.mjs";
 import {
@@ -273,15 +273,15 @@ const enforceEgressPolicy = (
   }
 
   if (!policy.allowedMethods.includes(method)) {
-    throw new Error(`Egress policy violation: HTTP method ${method} is not allowed`);
+    throw new EgressPolicyError(`Egress policy violation: HTTP method ${method} is not allowed`);
   }
 
   if (timeoutSeconds > policy.maxTimeoutSeconds) {
-    throw new Error(`Egress policy violation: timeout_seconds ${timeoutSeconds} exceeds limit ${policy.maxTimeoutSeconds}`);
+    throw new EgressPolicyError(`Egress policy violation: timeout_seconds ${timeoutSeconds} exceeds limit ${policy.maxTimeoutSeconds}`);
   }
 
   if (payloadBytes > policy.maxPayloadBytes) {
-    throw new Error(`Egress policy violation: payload size ${payloadBytes} exceeds limit ${policy.maxPayloadBytes}`);
+    throw new EgressPolicyError(`Egress policy violation: payload size ${payloadBytes} exceeds limit ${policy.maxPayloadBytes}`);
   }
 
   if (payload.headers) {
@@ -289,7 +289,7 @@ const enforceEgressPolicy = (
       const normalized = key.trim().toLowerCase();
       if (!normalized) continue;
       if (!policy.headerAllowlist.includes(normalized)) {
-        throw new Error(`Egress policy violation: header ${normalized} is not allowlisted`);
+        throw new EgressPolicyError(`Egress policy violation: header ${normalized} is not allowlisted`);
       }
     }
   }
@@ -328,7 +328,7 @@ const runFetch = async (
   const method = (payload.method ?? "POST").toUpperCase() as HttpMethod;
   const supportedMethods: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
   if (!supportedMethods.includes(method)) {
-    throw new Error(`Egress policy violation: unsupported HTTP method ${method}`);
+    throw new EgressPolicyError(`Egress policy violation: unsupported HTTP method ${method}`);
   }
   const timeoutSeconds = Math.max(payload.timeout_seconds ?? 30, 1);
   const timeoutMs = timeoutSeconds * 1000;
@@ -336,10 +336,10 @@ const runFetch = async (
   const egressPolicy = resolveEgressPolicy(egressEnvelope ?? null);
 
   if (!egressPolicy) {
-    throw new Error("Egress policy violation: effective policy is missing or disabled");
+    throw new EgressPolicyError("Egress policy violation: effective policy is missing or disabled");
   }
   if ((EDGE_ENVIRONMENT === "stg" || EDGE_ENVIRONMENT === "prod") && egressPolicy.transportMode === "direct_trusted_host") {
-    throw new Error("Egress policy violation: staging and production require guarded proxy transport");
+    throw new EgressPolicyError("Egress policy violation: staging and production require guarded proxy transport");
   }
   enforceEgressPolicy(payload, method, timeoutSeconds, requestBody.payloadBytes, egressPolicy);
 
@@ -481,14 +481,11 @@ const executeClaimedJob = async (
       };
     }
   } catch (err) {
-    // Never return exception text in the single-job 502 envelope or persist it
-    // as a job failure reason. Preserve only the documented policy reasons.
-    const reason = err instanceof Error ? err.message : "";
-    const safePolicyReason = /^(?:Egress policy violation:|Guarded egress proxy request failed|guarded proxy transport is unavailable|non-public address|only https)/i.test(reason)
-      ? reason
-      : "upstream_request_failed";
-    dispatchError = isSensitiveMessage ? "recipient_message_dispatch_failed"
-      : safePolicyReason;
+    // Only locally constructed policy failures (including the deadline) carry
+    // public reasons. A transport exception can imitate any message prefix.
+    dispatchError = isSensitiveMessage
+      ? "recipient_message_dispatch_failed"
+      : err instanceof EgressPolicyError ? err.message : "upstream_request_failed";
     callResult = {
       status: 0,
       completed: false,
