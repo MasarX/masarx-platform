@@ -208,6 +208,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.save_release_v1(jsonb)', '{authenticated}', 'platform staff with feature_flags.write only', 'postgres'),
   ('api.schedule_maintenance_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.send_support_message_v1(jsonb)', '{authenticated}', 'reviewed: Console V2 case message composer via apps/console-v2/src/modules/support/cases.tsx (support.write)', 'unverified'),
+  ('api.send_webhook_test_event_v1(uuid,text,jsonb,text,integer)', '{authenticated}', 'webhooks.write, destination scope and locked schema version before the existing sender', 'postgres'),
   ('api.sender_create_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.sender_reactivate_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.sender_suspend_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),

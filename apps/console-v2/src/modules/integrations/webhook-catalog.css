@@ -1,0 +1,45 @@
+.webhook-catalog {
+  margin: 0 var(--s-4) var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  max-block-size: 50dvh;
+  overflow: auto;
+  flex: none;
+}
+.webhook-catalog summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: var(--s-6);
+}
+.webhook-catalog summary:focus-visible,
+.webhook-catalog .field :focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.webhook-catalog__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-block-start: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.webhook-catalog .field {
+  flex: 1 1 15rem;
+  margin: 0;
+  min-width: 0;
+}
+.webhook-catalog .field :is(input, select) {
+  border-color: var(--line-strong);
+}
+.webhook-catalog form {
+  align-items: flex-end;
+}
+.webhook-catalog pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--paper-2);
+  padding: var(--s-3);
+  font: var(--text-sm) var(--font-mono);
+}
+.webhook-catalog [role='alert'] {
+  color: var(--danger-ink);
+}
