@@ -12,7 +12,7 @@ SELECT is(public.resolve_capabilities_v1(public.resolve_settings_merged('access_
   ARRAY['platform_exporter']), ARRAY['platform_exports.create'], 'the exporter role holds only the export capability');
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid, p_role text DEFAULT 'authenticated') RETURNS void LANGUAGE sql AS $$
-  SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true),
+  SELECT set_config('role', p_role, true), set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), true),
     set_config('request.jwt.claim.role', p_role, true),
     set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', p_role, 'aal', 'aal2')::text, true);
 $$;
@@ -47,13 +47,14 @@ FROM pg_proc p WHERE p.pronamespace IN ('api'::regnamespace, 'public'::regnamesp
 CREATE FUNCTION pg_temp.test_cross_tenant_export() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
   home uuid := gen_random_uuid(); target uuid := gen_random_uuid(); outsider uuid := gen_random_uuid();
-  staff uuid := gen_random_uuid(); admin uuid := gen_random_uuid(); target_client uuid := gen_random_uuid(); address uuid := gen_random_uuid();
+  staff uuid := gen_random_uuid(); admin uuid := gen_random_uuid(); target_client uuid := gen_random_uuid(); second_client uuid := gen_random_uuid();
   peer uuid := gen_random_uuid(); reader uuid := gen_random_uuid();
   job uuid; redaction_job uuid; result jsonb; redacted jsonb;
   args jsonb; artifact jsonb; export_key text; expiry timestamptz;
   enqueue constant text := 'SELECT api.platform_export_enqueue_v1(%L::jsonb)';
   complete_job constant text := 'SELECT api.platform_export_complete_v1(%L::jsonb)';
   download_job constant text := 'SELECT api.platform_export_download_v1(%L)';
+  address_prefix constant text := left(gen_random_uuid()::text, 33);
   address_fields constant text[] := ARRAY[
     'sa_short_code','raw_input','normalized_line1','normalized_line2','line1','line2',
     'district','city','province','postal_code','country','building_number','additional_directions',
@@ -78,24 +79,22 @@ BEGIN
            (reader, home, reader || '@example.test', 'Directory Reader', 'ops_admin', 'active', 'platform'),
            (admin, target, admin || '@example.test', 'Export Admin', 'ops_admin', 'active', 'tenant')
     ON CONFLICT (id) DO UPDATE SET organization_id = EXCLUDED.organization_id, user_type = EXCLUDED.user_type, status = EXCLUDED.status, access_scope_type = EXCLUDED.access_scope_type;
-  -- Only this fixture receives the limited role, through the normal per-user assignment.
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'global', NULL,
     jsonb_set(v.value, '{assignments,user_id}', COALESCE(v.value #> '{assignments,user_id}', '{}') ||
       jsonb_build_object(peer, jsonb_build_array('platform_exporter'))), v.schema_version, 'Test platform exporter')
   FROM public.settings s JOIN public.settings_versions v ON v.id = s.settings_version_id AND v.scope_hash = s.scope_hash
   WHERE s.category = 'access_control_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
   INSERT INTO public.clients (id, organization_id, name, slug, status)
-    VALUES (target_client, target, 'Export Client', 'export-' || target_client, 'active');
+    SELECT id, target, 'Export Client ' || id, 'export-' || id, 'active' FROM unnest(ARRAY[target_client, second_client]) id;
   INSERT INTO public.addresses (
     id, organization_id, client_id, raw_input, normalized_line1, normalized_line2, line1, line2,
     district, city, province, postal_code, country, building_number, additional_directions,
     validation_status, coordinates
-  ) VALUES (
-    address, target, target_client, 'Synthetic raw address', 'Synthetic normalized line 1', 'Synthetic normalized line 2',
+  ) SELECT (address_prefix || lpad(n::text, 3, '0'))::uuid, target, target_client,
+    'Synthetic raw address ' || n, 'Synthetic normalized line 1', 'Synthetic normalized line 2',
     'Synthetic line 1', 'Synthetic line 2', 'Synthetic district', 'Riyadh', 'Riyadh', '12345', 'SA', '42',
     'Synthetic directions', 'valid', ST_SetSRID(ST_MakePoint(46.6753, 24.7136), 4326)::geography
-  );
-  SET LOCAL ROLE authenticated;
+  FROM generate_series(1, 200) n;
   args := jsonb_build_object('tenant_ids', jsonb_build_array(target, outsider), 'datasets', jsonb_build_array('users', 'shipments'),
     'redaction_policy', 'strict', 'ticket_reference', 'T-42', 'reason', 'Incident review');
   PERFORM pg_temp.act_as(admin);
@@ -121,7 +120,6 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_tenants WHERE job_id = job), 2, 'only selected tenants are attached');
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_datasets WHERE job_id = job), 2, 'only selected datasets are attached');
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_events WHERE job_id = job AND event_type = 'requested'), 1, 'the request is audited once');
-  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(peer);
   RETURN NEXT ok(NOT public.user_has_capability_v1('organizations.read'), 'exporter does not need directory access');
   RETURN NEXT is(api.ui_platform_export_jobs_v1() -> 'jobs', '[]'::jsonb, 'another exporter sees no requests');
@@ -133,9 +131,8 @@ BEGIN
   result := api.platform_export_enqueue_v1(jsonb_build_object('tenant_ids', jsonb_build_array(target, home), 'datasets', jsonb_build_array('addresses'), 'redaction_policy', 'standard', 'ticket_reference', 'T-43', 'reason', 'Redaction regression'));
   redaction_job := (result ->> 'id')::uuid;
   RESET ROLE;
-  PERFORM pg_temp.act_as(NULL, 'service_role');
   UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
-  SET LOCAL ROLE service_role;
+  PERFORM pg_temp.act_as(NULL, 'service_role');
   RETURN NEXT throws_ok(format('SELECT api.platform_export_claim_v1(%L)', redaction_job),
     '42501', 'export_scope_unavailable', 'loss of export capability stops a queued job');
   RESET ROLE;
@@ -146,17 +143,21 @@ BEGIN
     '22023', 'export_job_not_claimable', 'a duplicate delivery cannot also claim in-progress work');
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, outsider, 'addresses'), 'export_scope_not_selected%', 'a worker cannot read an unselected tenant');
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, target, 'users'), 'export_scope_not_selected%', 'a worker cannot read an unselected dataset');
-  result := api.platform_export_read_page_v1(redaction_job, target, 'addresses');
+  result := api.platform_export_read_page_v1(redaction_job, target, 'addresses', NULL, 199);
   redacted := result -> 'rows' -> 0;
-  RETURN NEXT is(redacted ->> 'id', address::text, 'the selected address is returned');
+  RETURN NEXT is(redacted ->> 'id', address_prefix || '001', 'the selected address is returned');
+  RETURN NEXT is(jsonb_array_length(result->'rows'), 199, 'the extra address stays out of the page');
+  RETURN NEXT is(result->>'next', address_prefix || '199', 'the cursor is the last returned id');
   RETURN NEXT ok(NOT (redacted ?| address_fields), 'address exports remove address and derived coordinate keys');
+  result := api.platform_export_read_page_v1(redaction_job, target, 'addresses', (result->>'next')::uuid, 199);
+  RETURN NEXT ok(jsonb_array_length(result->'rows') = 1 AND result #>> '{rows,0,id}' = address_prefix || '200'
+    AND result->'next' = 'null'::jsonb, 'last page returns just row 200 and no cursor');
   RESET ROLE;
   RETURN NEXT is((SELECT count(*) FROM public.platform_export_job_events
     WHERE job_id = redaction_job AND event_type = 'started'), 1::bigint, 'a job starts only once');
   UPDATE public.platform_export_redaction_policies SET active = false WHERE policy_key = 'standard';
   SET LOCAL ROLE service_role;
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, target, 'addresses'), 'redaction_policy_unknown%', 'inactive policies stop page reads');
-  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format('SELECT api.platform_export_enqueue_v1(%L::jsonb)', jsonb_build_object('tenant_ids', jsonb_build_array(gen_random_uuid()), 'datasets', jsonb_build_array('users'), 'redaction_policy', 'strict', 'ticket_reference', 'T-2', 'reason', 'x')), 'tenant_selection_out_of_scope%', 'unknown tenant ids are refused');
   RETURN NEXT throws_like(format('SELECT api.platform_export_cancel_v1(%L::jsonb)',
@@ -166,18 +167,15 @@ BEGIN
   RETURN NEXT is(result ->> 'status', 'cancelled', 'staff can cancel a queued job');
   RESET ROLE;
   RETURN NEXT is((SELECT count(*)::int FROM public.platform_export_job_events WHERE job_id = job AND event_type = 'cancelled'), 1, 'cancellation is audited');
-  SET LOCAL ROLE service_role;
   PERFORM pg_temp.act_as(NULL, 'service_role');
   RETURN NEXT throws_like(format('SELECT api.platform_export_claim_v1(%L)', job), 'export_job_not_claimable%', 'a cancelled job cannot be claimed');
   RESET ROLE;
   UPDATE public.platform_export_redaction_policies SET active = true WHERE policy_key = 'standard';
 
-  -- Upload as the service, complete with the same scope, then try the underlying
-  -- Storage SELECT directly as the object owner. A browser signer needs SELECT.
   export_key := 'platform-exports/' || redaction_job || '/export.json';
   expiry := clock_timestamp() + interval '30 minutes';
   artifact := jsonb_build_object('job_id', redaction_job, 'artifact_bucket', 'platform-exports',
-    'artifact_key', export_key, 'artifact_expires_at', expiry, 'row_count', 1);
+    'artifact_key', export_key, 'artifact_expires_at', expiry, 'row_count', 200);
   SET LOCAL ROLE service_role;
   RETURN NEXT throws_like(format(complete_job, artifact || '{"artifact_bucket":"labels"}'::jsonb),
     'signed_artifact_scope_invalid%', 'a different bucket cannot be published');
@@ -213,7 +211,6 @@ BEGIN
   UPDATE public.users SET user_type = 'super_admin' WHERE id = staff;
   SET LOCAL ROLE service_role;
   RETURN NEXT is(api.platform_export_complete_v1(artifact) ->> 'status', 'ready', 'a scoped artifact can be published');
-  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT throws_like(format(download_job, redaction_job), 'platform_staff_required%', 'tenant users cannot download');
   PERFORM pg_temp.act_as(peer);
@@ -232,17 +229,14 @@ BEGIN
   RESET ROLE;
   RETURN NEXT is((SELECT count(*) FROM public.platform_export_job_events WHERE job_id = redaction_job
     AND event_type = 'download_authorized' AND actor_user_id = staff), 1::bigint, 'only successful authorization is recorded');
-  PERFORM pg_temp.act_as(NULL, 'service_role');
   UPDATE public.users SET user_type = 'ops_admin' WHERE id = staff;
-  SET LOCAL ROLE service_role;
+  PERFORM pg_temp.act_as(NULL, 'service_role');
   RETURN NEXT is(api.platform_export_audit_download_v1(redaction_job), false, 'revocation while signing blocks release');
   RESET ROLE;
-  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format(download_job, redaction_job), 'platform_staff_required%', 'a revoked requester loses downloads');
   RESET ROLE;
   UPDATE public.users SET user_type = 'super_admin' WHERE id = staff;
-  SET LOCAL ROLE service_role;
   PERFORM pg_temp.act_as(NULL, 'service_role');
   RETURN NEXT ok(api.platform_export_audit_download_v1(redaction_job), 'the signer records a successful download');
   RESET ROLE;
@@ -251,23 +245,25 @@ BEGIN
       AND metadata::text NOT LIKE '%' || home || '%' AND metadata::text NOT LIKE '%T-43%')
     FROM public.audit_events WHERE resource_id = redaction_job::text AND action = 'security.sensitive_downloaded'),
     'each tenant gets an audit without ticket or tenant lists');
-  PERFORM pg_temp.act_as(staff);
   UPDATE public.platform_export_jobs SET created_at = now() - interval '2 days',
     artifact_expires_at = now() - interval '1 day' WHERE id = redaction_job;
-  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format(download_job, redaction_job), 'export_artifact_unavailable%', 'expired downloads stop in SQL');
   RESET ROLE;
   UPDATE public.platform_export_jobs SET artifact_expires_at = expiry WHERE id = redaction_job;
-  SET LOCAL ROLE authenticated;
-  job := (api.platform_export_enqueue_v1(args) ->> 'id')::uuid;
-  SET LOCAL ROLE service_role;
+  INSERT INTO public.addresses (id, organization_id, client_id, raw_input, city, province, validation_status)
+    VALUES ((address_prefix || '200')::uuid, target, second_client, 'Synthetic tie', 'Riyadh', 'Riyadh', 'valid');
+  PERFORM pg_temp.act_as(staff);
+  job := (api.platform_export_enqueue_v1(args || '{"datasets":["addresses"]}'::jsonb) ->> 'id')::uuid;
   PERFORM pg_temp.act_as(NULL, 'service_role');
   PERFORM api.platform_export_claim_v1(job);
-  SET LOCAL ROLE authenticated;
+  RETURN NEXT throws_ok(format('SELECT api.platform_export_read_page_v1(%L,%L,''addresses'',NULL,200)', job, target),
+    '22023', 'export_cursor_ambiguous', '199 lower IDs followed by a tie cannot silently drop row 201');
+  RETURN NEXT throws_ok(format('SELECT api.platform_export_read_page_v1(%L,%L,''addresses'')', job, target),
+    '22023', 'export_cursor_ambiguous', 'two clients sharing a UUID within one page also fail closed');
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(api.platform_export_cancel_v1(jsonb_build_object('job_id', job)) ->> 'status', 'cancelled',
     'staff can stop active work without supplying an optional cancellation note');
-  SET LOCAL ROLE service_role;
   PERFORM pg_temp.act_as(NULL, 'service_role');
   RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('job_id', job)),
     'export_job_not_processing%', 'late completion cannot undo cancellation');
@@ -276,7 +272,6 @@ BEGIN
     ON CONFLICT (organization_id) DO UPDATE SET status = 'closed';
   RETURN NEXT is((SELECT status FROM public.platform_export_jobs WHERE id = redaction_job), 'expired',
     'closure invalidates existing exports');
-  SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_like(format(download_job, redaction_job), 'export_artifact_unavailable%', 'closure blocks fresh links');
   RETURN NEXT throws_like(format(enqueue, args), 'tenant_selection_out_of_scope%', 'closed tenants cannot be selected');

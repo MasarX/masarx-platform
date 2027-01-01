@@ -57,7 +57,7 @@ DECLARE
   v_job public.platform_export_jobs;
   v_policy public.platform_export_redaction_policies;
   v_rows jsonb;
-  v_count integer;
+  v_ambiguous boolean;
   v_last uuid;
   v_limit integer := LEAST(GREATEST(COALESCE(p_limit, 500), 1), 1000);
 BEGIN
@@ -73,10 +73,14 @@ BEGIN
   IF NOT public.platform_export_scope_open_v1(p_job_id) THEN
     RAISE EXCEPTION 'export_scope_unavailable' USING ERRCODE = '42501';
   END IF;
-  SELECT COALESCE(jsonb_agg(public.platform_export_redact_json_v1(r.row_data, v_policy.removed_fields) ORDER BY r.id), '[]'::jsonb), count(*), (array_agg(r.id ORDER BY r.id DESC))[1]
-    INTO v_rows, v_count, v_last
-    FROM public.tenant_export_rows_v1(p_organization_id, p_dataset, p_after, v_limit) r;
-  RETURN jsonb_build_object('rows', v_rows, 'next', CASE WHEN v_count = v_limit THEN v_last END, 'tenant_id', p_organization_id, 'dataset', p_dataset);
+  -- A UUID cursor cannot resume inside a tie. Inspect the first row beyond the page too.
+  SELECT count(*) <> count(DISTINCT id), (array_agg(id ORDER BY id))[v_limit],
+         COALESCE(jsonb_agg(public.platform_export_redact_json_v1(row_data, v_policy.removed_fields) ORDER BY id)
+           FILTER (WHERE ordinality <= v_limit), '[]'::jsonb)
+    INTO v_ambiguous, v_last, v_rows
+    FROM public.tenant_export_rows_v1(p_organization_id, p_dataset, p_after, v_limit + 1) WITH ORDINALITY;
+  IF v_ambiguous THEN RAISE EXCEPTION 'export_cursor_ambiguous' USING ERRCODE = '22023'; END IF;
+  RETURN jsonb_build_object('rows', v_rows, 'next', v_last, 'tenant_id', p_organization_id, 'dataset', p_dataset);
 END;
 $function$;
 
