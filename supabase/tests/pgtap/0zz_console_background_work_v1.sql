@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(137);
+SELECT plan(154);
 
 CREATE TEMP TABLE bw_id (key text PRIMARY KEY, id uuid NOT NULL DEFAULT gen_random_uuid()) ON COMMIT DROP;
 INSERT INTO bw_id (key) SELECT unnest(ARRAY['org', 'other_org', 'platform_org', 'client', 'other_client', 'far_client',
@@ -349,6 +349,50 @@ SELECT is(pg_temp.call_as('owner', 'ui_retry_request_v1', jsonb_build_object('re
   'request_work_ended', e || ' is refused: its run has ended') FROM unnest(ARRAY['evt_run', 'evt_same']) e;
 SELECT is((SELECT string_agg(DISTINCT status, ',') FROM public.domain_events WHERE id IN (pg_temp.i('evt_run'), pg_temp.i('evt_same'))),
   'failed', 'and stays in the failed list');
+-- SystemWork must make the same decisions on the same real queue rows.
+CREATE FUNCTION pg_temp.work_retry(kind text, k text) RETURNS text LANGUAGE sql AS $$
+  SELECT COALESCE(r->>'status', r #>> '{error,code}') FROM pg_temp.call_as('owner', 'ui_system_work_action_v1',
+    jsonb_build_object('action','retry','reason','test','source_kind',kind,'source_id',pg_temp.i(k),'idempotency_key',k)) r
+$$;
+SELECT is(pg_temp.work_retry('domain_event', 'evt_run'), 'request_work_ended', 'no retry for an ended run');
+SELECT is(pg_temp.work_retry('domain_event', 'evt_failed'), 'retry_limit_reached', 'cannot bypass the request budget');
+SELECT is(pg_temp.work_retry('webhook_inbox', 'inbox'), 'unsupported_source', 'no inbox reset without a replay policy');
+UPDATE public.webhook_inbox SET event_type = 'shipment.create', error_message = 'missing required context'
+WHERE id = pg_temp.i('inbox');
+SELECT is(pg_temp.work_retry('webhook_inbox', 'inbox'), 'terminal_failure', 'a terminal shipment failure is refused');
+SELECT is((SELECT processing_status FROM public.webhook_inbox WHERE id = pg_temp.i('inbox')), 'failed', 'terminal state survives');
+SELECT is(pg_temp.work_retry('outbound_call', 'msg_code'), 'message_cannot_be_repeated', 'pickup codes cannot be repeated');
+INSERT INTO bw_id(key) VALUES ('booking');
+INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, body, status, shipment_id)
+VALUES (pg_temp.i('booking'), 'provider_api', 'provider', pg_temp.i('provider'), 'POST', 'https://example.com/book',
+  '{}', 'permanently_failed', pg_temp.i('shipment'));
+SELECT is(pg_temp.work_retry('outbound_call', 'booking'), 'unsupported_source', 'no duplicate provider booking');
+SELECT is(pg_temp.work_retry('outbound_call', 'hook_failed'), 'retry_limit_reached', 'delivery budget applies');
+UPDATE public.outbound_calls SET context = context - 'manual_retry_count' WHERE id = pg_temp.i('hook_failed');
+UPDATE public.outbound_calls SET status = 'completed' WHERE id = pg_temp.i('hook_third');
+SELECT is(pg_temp.work_retry('outbound_call', 'hook_failed'), 'delivery_sent_again', 'delivered sibling blocks sending');
+UPDATE public.outbound_calls SET status = 'permanently_failed' WHERE id = pg_temp.i('hook_third');
+SELECT pg_temp.updates('sender', 'sender', '{"enabled":false,"url":"https://sender.example.com/off"}');
+SELECT is(pg_temp.work_retry('outbound_call', 'hook_failed'), 'client_updates_off', 'disabled destination blocks sending');
+SELECT is((SELECT count(*)::int FROM public.system_work_action_log WHERE actor_user_id = pg_temp.i('owner')), 0,
+  'refused operations leave no success receipts');
+SELECT pg_temp.updates('sender', 'sender', '{"enabled":true,"url":"https://sender.example.com/rotated"}');
+SELECT is(pg_temp.work_retry('outbound_call', 'hook_failed'), 'retry_applied', 'the same intent can now run');
+SELECT is((SELECT url FROM public.outbound_calls WHERE id = pg_temp.i('hook_failed')),
+  'https://sender.example.com/rotated', 'the current destination wins');
+UPDATE public.label_jobs SET attempts = max_attempts, status = 'failed' WHERE id = pg_temp.i('lbl_failed');
+SELECT is(pg_temp.work_retry('label_job', 'lbl_failed'), 'retry_applied', 'an exhausted label gets a real retry');
+SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(pg_temp.i('org'), 60, 10) WHERE id = pg_temp.i('lbl_failed')),
+  1, 'the renderer can claim the exhausted label');
+SELECT public.upsert_tenant_domain_event_policy(pg_temp.i('org'), jsonb_build_object('webhook_inbox.replay_requested',
+  jsonb_build_object('workflow_template_id', current_setting('x.template'))));
+INSERT INTO bw_id(key) VALUES ('retryable_inbox');
+INSERT INTO public.webhook_inbox (id, webhook_source_id, provider_type, event_type, raw_payload, processing_status, correlation_id, organization_id)
+VALUES (pg_temp.i('retryable_inbox'), pg_temp.i('source'), 'shopify', 'order.created', '{}', 'failed', gen_random_uuid(), pg_temp.i('org'));
+SELECT is(pg_temp.work_retry('webhook_inbox', 'retryable_inbox'), 'retry_applied', 'mapped inbox uses replay');
+SELECT is((SELECT count(*)::int FROM public.domain_events WHERE resource_id = pg_temp.i('retryable_inbox')
+  AND organization_id = pg_temp.i('org') AND status = 'pending' AND event_type = 'webhook_inbox.replay_requested'),
+  1, 'replay creates exactly one claimable request');
 DELETE FROM public.domain_events WHERE id IN (pg_temp.i('evt_run'), pg_temp.i('evt_same'));
 
 SELECT ok(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND has_function_privilege('authenticated', p.oid, 'EXECUTE'),

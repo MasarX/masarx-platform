@@ -73,11 +73,11 @@
   },
   {
     "file": "20261230112612_system_work_runtime_controls_v1.sql",
-    "sha256": "c695a7edadcac599f22311fe79b273336c87763e5f3cc06523e74a30de851d6a",
+    "sha256": "a27db54a1604986b0680fddb7e0c459379a40e886e286b522146c401c4d8a32e",
     "issue": 3001,
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-30T04:58:14Z",
-    "reason": "Adds nullable canonical source bindings and a scoped uniqueness/check constraint for SystemWork projection rows. Existing rows remain valid and no rows are deleted."
+    "reason": "Requires canonical source bindings on the empty SystemWork table created in the preceding migration. The unique index includes the organization. No existing data is changed or removed."
   },
   {
     "file": "20261230101313_webhook_destination_catalog_v1.sql",

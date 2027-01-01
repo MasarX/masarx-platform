@@ -1,116 +1,134 @@
--- SYS-07 Track 2 PR 2G. Connect SystemWork controls to canonical worker queues.
--- Source marker: 'migration:20261230112612_system_work_runtime_controls_v1.sql'
--- The queue table remains a redacted projection. source_kind/source_id bind each row to the
--- canonical queue record that the worker actually claims.
+-- SYS-07. Source marker: 'migration:20261230112612_system_work_runtime_controls_v1.sql'
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE public.system_work_queue_items
-  ADD COLUMN IF NOT EXISTS source_kind TEXT,
-  ADD COLUMN IF NOT EXISTS source_id UUID;
+  ADD COLUMN source_kind TEXT NOT NULL CHECK (
+    source_kind IN ('domain_event', 'webhook_inbox', 'outbound_call', 'label_job', 'workflow_trigger_fire')
+  ),
+  ADD COLUMN source_id UUID NOT NULL;
+CREATE UNIQUE INDEX system_work_queue_items_source_uidx
+  ON public.system_work_queue_items (organization_id, source_kind, source_id);
 
-ALTER TABLE public.system_work_queue_items
-  ADD CONSTRAINT system_work_queue_items_source_kind_ck CHECK (
-    source_kind IS NULL OR source_kind IN ('domain_event', 'webhook_inbox', 'outbound_call', 'label_job', 'workflow_trigger_fire')
-  );
-CREATE UNIQUE INDEX IF NOT EXISTS system_work_queue_items_source_uidx
-  ON public.system_work_queue_items (organization_id, source_kind, source_id)
-  WHERE source_kind IS NOT NULL AND source_id IS NOT NULL;
+-- The handle is a stable identifier, never an authorization token. Neither reads nor
+-- completions need to maintain a second copy of queue state.
+CREATE FUNCTION public.system_work_live_queue_v1(p_org uuid, p_kind text DEFAULT NULL, p_id uuid DEFAULT NULL)
+RETURNS TABLE (id uuid, organization_id uuid, queue_key text, worker_name text, status text,
+  reason_code text, attempts integer, created_at timestamptz, updated_at timestamptz, source_kind text, source_id uuid)
+LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $function$
+  WITH work(org, queue, worker, state, failure, tries, created, changed, kind, source) AS (
+    SELECT e.organization_id, 'requests', 'domain_events_worker',
+      CASE e.status WHEN 'pending' THEN 'queued' WHEN 'processing' THEN 'running' ELSE 'failed' END,
+      'domain_event_failed', e.retry_count, e.created_at, e.updated_at, 'domain_event', e.id
+    FROM public.domain_events e
+    WHERE e.status IN ('pending','processing','failed')
+      AND (p_org IS NULL OR e.organization_id = p_org) AND (p_id IS NULL OR e.id = p_id)
+    UNION ALL
+    SELECT s.organization_id, 'events_received', 'webhook_processor_worker',
+      CASE w.processing_status WHEN 'pending' THEN 'queued' WHEN 'processing' THEN 'running'
+        WHEN 'dead_letter' THEN 'dlq' ELSE 'failed' END,
+      CASE WHEN w.processing_status = 'dead_letter' THEN 'webhook_dead_letter' ELSE 'webhook_failed' END,
+      w.retry_count, w.created_at, w.processed_at, 'webhook_inbox', w.id
+    FROM public.webhook_inbox w JOIN public.webhook_sources s ON s.id = w.webhook_source_id
+    WHERE w.processing_status IN ('pending','processing','failed','dead_letter')
+      AND (w.organization_id IS NULL OR w.organization_id = s.organization_id)
+      AND (p_org IS NULL OR s.organization_id = p_org) AND (p_id IS NULL OR w.id = p_id)
+    UNION ALL
+    SELECT o.organization_id, 'messages_and_calls', 'outbound_worker',
+      CASE WHEN c.status = 'permanently_failed' OR (c.status = 'failed' AND c.retry_count >= c.max_retries)
+        THEN 'dlq' WHEN c.status IN ('in_progress','in_progress_edge') THEN 'running' ELSE 'queued' END,
+      'outbound_failed', c.retry_count, c.created_at, c.completed_at, 'outbound_call', c.id
+    FROM public.outbound_calls c JOIN public.outbound_call_owner_v1 o ON o.id = c.id
+    WHERE c.status IN ('pending','pending_edge','in_progress','in_progress_edge','failed','permanently_failed')
+      AND (p_org IS NULL OR o.organization_id = p_org) AND (p_id IS NULL OR c.id = p_id)
+      AND NOT EXISTS (SELECT 1 FROM public.outbound_calls n
+        WHERE n.shipment_id = c.shipment_id AND n.context->>'resend_of' = c.id::text
+          AND EXISTS (SELECT FROM public.outbound_call_owner_v1 replacement WHERE replacement.id = n.id AND replacement.organization_id = o.organization_id))
+    UNION ALL
+    SELECT j.organization_id, 'labels', 'label_job_renderer',
+      CASE j.status WHEN 'pending' THEN 'queued' WHEN 'in_progress' THEN 'running' ELSE 'failed' END,
+      'label_job_failed', j.attempts, j.created_at, j.updated_at, 'label_job', j.id
+    FROM public.label_jobs j
+    WHERE j.status IN ('pending','in_progress','failed')
+      AND (p_org IS NULL OR j.organization_id = p_org) AND (p_id IS NULL OR j.id = p_id)
+    UNION ALL
+    SELECT f.organization_id, 'linked_runs', 'workflow_run_triggers_worker',
+      CASE f.fire_status WHEN 'pending' THEN 'queued' WHEN 'claimed' THEN 'running' ELSE 'failed' END,
+      'workflow_trigger_failed', f.attempts, f.created_at, f.updated_at, 'workflow_trigger_fire', f.id
+    FROM public.workflow_trigger_fires f
+    WHERE f.fire_status IN ('pending','claimed','error')
+      AND (p_org IS NULL OR f.organization_id = p_org) AND (p_id IS NULL OR f.id = p_id)
+  )
+  SELECT md5(w.org::text || ':' || w.kind || ':' || w.source::text)::uuid, w.org, w.queue, w.worker,
+    CASE WHEN q.id IS NOT NULL THEN 'quarantined' ELSE w.state END,
+    CASE WHEN q.id IS NOT NULL THEN 'quarantined' WHEN w.state IN ('dlq','failed') THEN w.failure END,
+    COALESCE(w.tries, 0), w.created, GREATEST(w.created, w.changed, q.updated_at), w.kind, w.source
+  FROM work w LEFT JOIN public.ops_quarantine q
+    ON q.organization_id = w.org AND q.resource_type = w.kind AND q.resource_id = w.source
+    AND q.status = 'open' AND w.state IN ('failed','dlq')
+  WHERE w.org IS NOT NULL AND (p_kind IS NULL OR w.kind = p_kind);
+$function$;
+REVOKE ALL ON FUNCTION public.system_work_live_queue_v1(uuid,text,uuid) FROM PUBLIC, anon, authenticated, service_role;
 
-COMMENT ON COLUMN public.system_work_queue_items.source_kind IS
-  'Canonical queue type whose worker consumes this projection row.';
-COMMENT ON COLUMN public.system_work_queue_items.source_id IS
-  'Canonical queue row id. Controls refuse unbound projection rows.';
-
-CREATE OR REPLACE FUNCTION public.system_work_sync_queue_projection_v1()
-RETURNS void
+-- A colliding label can appear between retry and dispatch. Carry the full partition
+-- key through the renderer claim and lock only jobs, not the optional policy join.
+CREATE OR REPLACE FUNCTION public.lease_label_jobs(
+  p_organization_id UUID DEFAULT NULL,
+  p_lease_seconds INTEGER DEFAULT 300,
+  p_max_jobs INTEGER DEFAULT 10
+)
+RETURNS SETOF label_jobs
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
+SET search_path TO public, pg_temp
+AS $$
+DECLARE
+  v_lease_interval INTERVAL := make_interval(secs => GREATEST(COALESCE(p_lease_seconds, 300), 60));
+  v_max_jobs INTEGER := LEAST(GREATEST(COALESCE(p_max_jobs, 10), 1), 100);
 BEGIN
-  INSERT INTO public.system_work_queue_items (
-    organization_id, queue_key, worker_name, status, reason_code, attempts, idempotency_key,
-    available_at, created_at, updated_at, source_kind, source_id
+  RETURN QUERY
+  WITH candidate AS (
+    SELECT lj.id, lj.organization_id
+    FROM label_jobs lj
+    LEFT JOIN LATERAL public.resolve_settings_row_from_context(
+      'label_print_policy',
+      jsonb_strip_nulls(jsonb_build_object(
+        'organization_id', lj.organization_id,
+        'client_id', lj.client_id
+      ))
+    ) policy ON lj.requested_source = 'label_print_sync'
+    WHERE lj.status = 'pending'
+      AND lj.scheduled_at <= now()
+      AND lj.attempts < lj.max_attempts
+      AND (p_organization_id IS NULL OR lj.organization_id = p_organization_id)
+      AND (
+        lj.requested_source IS DISTINCT FROM 'label_print_sync'
+        OR COALESCE(NULLIF(policy.value->>'print_sync_worker_grace_seconds', '')::INTEGER, 0) <= 0
+        OR lj.created_at <= now() - make_interval(
+          secs => GREATEST(
+            COALESCE(NULLIF(policy.value->>'print_sync_worker_grace_seconds', '')::INTEGER, 0),
+            0
+          )
+        )
+      )
+    ORDER BY lj.scheduled_at, lj.created_at
+    LIMIT v_max_jobs
+    FOR UPDATE OF lj SKIP LOCKED
   )
-  SELECT e.organization_id, 'requests', 'domain_events_worker',
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined' ELSE CASE e.status WHEN 'failed' THEN 'failed' WHEN 'pending' THEN 'queued' ELSE 'cancelled' END END,
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined_by_operator' ELSE CASE WHEN e.status = 'failed' THEN 'domain_event_failed' END END,
-    COALESCE(e.retry_count, 0), 'domain_event:' || e.id::text, e.created_at, e.created_at, now(), 'domain_event', e.id
-  FROM public.domain_events e
-  LEFT JOIN public.ops_quarantine q
-    ON q.organization_id = e.organization_id AND q.resource_type = 'domain_event' AND q.resource_id = e.id AND q.status = 'open'
-  WHERE e.status IN ('pending', 'failed')
-  ON CONFLICT (organization_id, idempotency_key) DO UPDATE SET
-    status = EXCLUDED.status, reason_code = EXCLUDED.reason_code, attempts = EXCLUDED.attempts,
-    available_at = EXCLUDED.available_at, updated_at = now(), source_kind = EXCLUDED.source_kind, source_id = EXCLUDED.source_id;
-
-  INSERT INTO public.system_work_queue_items (
-    organization_id, queue_key, worker_name, status, reason_code, attempts, idempotency_key,
-    available_at, created_at, updated_at, source_kind, source_id
-  )
-  SELECT ws.organization_id, 'events_received', 'webhook_processor_worker',
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined' ELSE CASE WHEN wi.processing_status = 'dead_letter' THEN 'dlq' WHEN wi.processing_status = 'failed' THEN 'failed' ELSE 'queued' END END,
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined_by_operator' ELSE CASE WHEN wi.processing_status = 'dead_letter' THEN 'webhook_dead_letter' ELSE 'webhook_failed' END END,
-    0, 'webhook_inbox:' || wi.id::text, wi.created_at, wi.created_at, now(), 'webhook_inbox', wi.id
-  FROM public.webhook_inbox wi
-  JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
-  LEFT JOIN public.ops_quarantine q
-    ON q.organization_id = ws.organization_id AND q.resource_type = 'webhook_inbox' AND q.resource_id = wi.id AND q.status = 'open'
-  WHERE wi.processing_status IN ('failed', 'dead_letter')
-  ON CONFLICT (organization_id, idempotency_key) DO UPDATE SET
-    status = EXCLUDED.status, reason_code = EXCLUDED.reason_code, attempts = EXCLUDED.attempts,
-    available_at = EXCLUDED.available_at, updated_at = now(), source_kind = EXCLUDED.source_kind, source_id = EXCLUDED.source_id;
-
-  INSERT INTO public.system_work_queue_items (
-    organization_id, queue_key, worker_name, status, reason_code, attempts, idempotency_key,
-    available_at, created_at, updated_at, source_kind, source_id
-  )
-  SELECT o.organization_id, 'messages_and_calls', 'outbound_worker',
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined' ELSE 'dlq' END,
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined_by_operator' ELSE 'outbound_failed' END,
-    COALESCE(oc.retry_count, 0), 'outbound_call:' || oc.id::text, oc.created_at, oc.created_at, now(), 'outbound_call', oc.id
-  FROM public.outbound_calls oc
-  JOIN public.outbound_call_owner_v1 o ON o.id = oc.id
-  LEFT JOIN public.ops_quarantine q
-    ON q.organization_id = o.organization_id AND q.resource_type = 'outbound_call' AND q.resource_id = oc.id AND q.status = 'open'
-  WHERE o.organization_id IS NOT NULL
-    AND (oc.status = 'permanently_failed' OR (oc.status = 'failed' AND oc.retry_count >= oc.max_retries))
-  ON CONFLICT (organization_id, idempotency_key) DO UPDATE SET
-    status = EXCLUDED.status, reason_code = EXCLUDED.reason_code, attempts = EXCLUDED.attempts,
-    available_at = EXCLUDED.available_at, updated_at = now(), source_kind = EXCLUDED.source_kind, source_id = EXCLUDED.source_id;
-
-  INSERT INTO public.system_work_queue_items (
-    organization_id, queue_key, worker_name, status, reason_code, attempts, idempotency_key,
-    available_at, created_at, updated_at, source_kind, source_id
-  )
-  SELECT j.organization_id, 'labels', 'label_job_renderer',
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined' WHEN j.error_reason = 'cancelled_by_operator' THEN 'cancelled' ELSE 'failed' END,
-    CASE WHEN q.id IS NOT NULL THEN 'quarantined_by_operator' WHEN j.error_reason = 'cancelled_by_operator' THEN 'cancelled_by_operator' ELSE 'label_job_failed' END,
-    j.attempts, 'label_job:' || j.id::text, j.created_at, j.created_at, now(), 'label_job', j.id
-  FROM public.label_jobs j
-  LEFT JOIN public.ops_quarantine q
-    ON q.organization_id = j.organization_id AND q.resource_type = 'label_job' AND q.resource_id = j.id AND q.status = 'open'
-  WHERE j.status = 'failed'
-  ON CONFLICT (organization_id, idempotency_key) DO UPDATE SET
-    status = EXCLUDED.status, reason_code = EXCLUDED.reason_code, attempts = EXCLUDED.attempts,
-    available_at = EXCLUDED.available_at, updated_at = now(), source_kind = EXCLUDED.source_kind, source_id = EXCLUDED.source_id;
-
-  INSERT INTO public.system_work_queue_items (
-    organization_id, queue_key, worker_name, status, reason_code, attempts, idempotency_key,
-    available_at, created_at, updated_at, source_kind, source_id
-  )
-  SELECT f.organization_id, 'linked_runs', 'workflow_run_triggers_worker', 'failed', 'workflow_trigger_failed', f.attempts,
-    'workflow_trigger_fire:' || f.id::text, f.created_at, f.created_at, now(), 'workflow_trigger_fire', f.id
-  FROM public.workflow_trigger_fires f
-  WHERE f.fire_status = 'error'
-  ON CONFLICT (organization_id, idempotency_key) DO UPDATE SET
-    status = EXCLUDED.status, reason_code = EXCLUDED.reason_code, attempts = EXCLUDED.attempts,
-    available_at = EXCLUDED.available_at, updated_at = now(), source_kind = EXCLUDED.source_kind, source_id = EXCLUDED.source_id;
+  UPDATE label_jobs lj
+  SET status = 'in_progress',
+      attempts = lj.attempts + 1,
+      last_attempt_at = now(),
+      lease_expires_at = now() + v_lease_interval
+  FROM candidate
+  WHERE lj.id = candidate.id AND lj.organization_id = candidate.organization_id
+  RETURNING lj.*;
 END;
-$function$;
+$$;
 
+-- Keep all delivery-family locks, current settings, authorization and manual retry
+-- budgets in the existing per-type RPCs. Unsupported sources never fall back to a status edit.
 CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
   p_source_kind TEXT,
   p_source_id UUID,
@@ -118,106 +136,115 @@ CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
   p_action TEXT,
   p_reason TEXT
 )
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
-  v_org UUID;
-  v_status TEXT;
-  v_projection_org UUID := p_organization_id;
-  v_quarantine_id UUID;
+  v_status text;
+  v_call_type text;
+  v_result jsonb;
+  v_quarantine_id uuid;
+  v_target uuid := p_source_id;
 BEGIN
-  IF v_projection_org IS NULL THEN
-    RAISE EXCEPTION 'Canonical work item organization is required' USING ERRCODE = '42501';
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.system_work_queue_items
-    WHERE organization_id = v_projection_org
-      AND source_kind = p_source_kind
-      AND source_id = p_source_id
-  ) THEN
+  IF p_organization_id IS NULL OR p_source_id IS NULL OR p_source_kind IS NULL THEN
     RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501';
   END IF;
-  IF p_source_kind = 'domain_event' THEN
-    SELECT organization_id, status INTO v_org, v_status FROM public.domain_events WHERE id = p_source_id AND organization_id = v_projection_org FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501'; END IF;
-    IF p_action = 'retry' AND v_status = 'failed' THEN
-      UPDATE public.domain_events SET status = 'pending', error_reason = NULL, processed_at = NULL WHERE id = p_source_id AND organization_id = v_org;
-    ELSIF p_action IN ('cancel', 'quarantine') AND v_status = 'failed' THEN
-      UPDATE public.domain_events SET status = 'skipped', error_reason = CASE WHEN p_action = 'cancel' THEN 'cancelled_by_operator' ELSE 'quarantined_by_operator' END, processed_at = now() WHERE id = p_source_id AND organization_id = v_org;
+  -- The legacy retry RPCs resolve open quarantine entries by kind and id alone.
+  IF EXISTS (SELECT FROM public.ops_quarantine WHERE resource_type = p_source_kind
+      AND resource_id = p_source_id AND status = 'open' AND organization_id <> p_organization_id FOR UPDATE) THEN
+    RAISE EXCEPTION 'Quarantine ownership mismatch' USING ERRCODE = '42501';
+  END IF;
+  IF p_source_kind = 'label_job' THEN
+    PERFORM 1 FROM public.label_jobs WHERE id = p_source_id ORDER BY organization_id FOR UPDATE;
+    IF EXISTS (SELECT FROM public.label_jobs WHERE id = p_source_id AND organization_id <> p_organization_id) THEN
+      RAISE EXCEPTION 'Canonical work item is ambiguous' USING ERRCODE = '42501';
+    END IF;
+  ELSIF p_source_kind = 'domain_event' THEN
+    PERFORM 1 FROM public.domain_events WHERE id = p_source_id AND organization_id = p_organization_id FOR UPDATE;
+  ELSIF p_source_kind = 'outbound_call' THEN
+    SELECT call_type INTO v_call_type FROM public.outbound_calls WHERE id = p_source_id;
+    IF v_call_type = 'client_webhook' THEN
+      PERFORM 1 FROM public.outbound_calls WHERE id IN (
+        SELECT * FROM public.outbound_call_deliveries_v1(p_source_id)) ORDER BY id FOR UPDATE;
     ELSE
-      RAISE EXCEPTION 'Canonical work item is not actionable' USING ERRCODE = '22023';
+      PERFORM 1 FROM public.outbound_calls WHERE id = p_source_id FOR UPDATE;
     END IF;
   ELSIF p_source_kind = 'webhook_inbox' THEN
-    SELECT ws.organization_id, wi.processing_status INTO v_org, v_status
-    FROM public.webhook_inbox wi JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id
-    WHERE wi.id = p_source_id AND ws.organization_id = v_projection_org FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501'; END IF;
-    IF p_action = 'retry' AND v_status IN ('failed', 'dead_letter') THEN
-      UPDATE public.webhook_inbox wi SET processing_status = 'pending', lease_expires_at = NULL, processed_at = NULL, error_message = NULL
-      WHERE wi.id = p_source_id AND EXISTS (SELECT 1 FROM public.webhook_sources ws WHERE ws.id = wi.webhook_source_id AND ws.organization_id = v_org);
-    ELSIF p_action IN ('cancel', 'quarantine') AND v_status IN ('failed', 'dead_letter') THEN
-      UPDATE public.webhook_inbox wi SET processing_status = 'cancelled', processed_at = now(), error_message = CASE WHEN p_action = 'cancel' THEN 'cancelled_by_operator' ELSE 'quarantined_by_operator' END
-      WHERE wi.id = p_source_id AND EXISTS (SELECT 1 FROM public.webhook_sources ws WHERE ws.id = wi.webhook_source_id AND ws.organization_id = v_org);
-    ELSE
-      RAISE EXCEPTION 'Canonical work item is not actionable' USING ERRCODE = '22023';
-    END IF;
-  ELSIF p_source_kind = 'outbound_call' THEN
-    SELECT o.organization_id, oc.status INTO v_org, v_status
-    FROM public.outbound_calls oc JOIN public.outbound_call_owner_v1 o ON o.id = oc.id
-    WHERE oc.id = p_source_id AND o.organization_id = v_projection_org FOR UPDATE OF oc;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501'; END IF;
-    IF p_action = 'retry' AND v_status IN ('failed', 'permanently_failed') THEN
-      UPDATE public.outbound_calls oc SET status = 'pending', scheduled_at = now(), lease_expires_at = NULL, completed_at = NULL, error_message = NULL
-      WHERE oc.id = p_source_id AND EXISTS (SELECT 1 FROM public.outbound_call_owner_v1 o WHERE o.id = oc.id AND o.organization_id = v_org);
-    ELSIF p_action IN ('cancel', 'quarantine') AND v_status IN ('failed', 'permanently_failed') THEN
-      UPDATE public.outbound_calls oc SET status = 'skipped', completed_at = now(), error_message = CASE WHEN p_action = 'cancel' THEN 'cancelled_by_operator' ELSE 'quarantined_by_operator' END
-      WHERE oc.id = p_source_id AND EXISTS (SELECT 1 FROM public.outbound_call_owner_v1 o WHERE o.id = oc.id AND o.organization_id = v_org);
-    ELSE
-      RAISE EXCEPTION 'Canonical work item is not actionable' USING ERRCODE = '22023';
-    END IF;
-  ELSIF p_source_kind = 'label_job' THEN
-    SELECT organization_id, status INTO v_org, v_status FROM public.label_jobs WHERE id = p_source_id AND organization_id = v_projection_org FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501'; END IF;
-    IF p_action = 'retry' AND v_status = 'failed' THEN
-      UPDATE public.label_jobs SET status = 'pending', scheduled_at = now(), lease_expires_at = NULL, completed_at = NULL, error_reason = NULL WHERE id = p_source_id AND organization_id = v_org;
-    ELSIF p_action IN ('cancel', 'quarantine') AND v_status = 'failed' THEN
-      UPDATE public.label_jobs SET error_reason = CASE WHEN p_action = 'cancel' THEN 'cancelled_by_operator' ELSE 'quarantined_by_operator' END WHERE id = p_source_id AND organization_id = v_org;
-    ELSE
-      RAISE EXCEPTION 'Canonical work item is not actionable' USING ERRCODE = '22023';
-    END IF;
-  ELSIF p_source_kind = 'workflow_trigger_fire' THEN
-    SELECT organization_id, fire_status INTO v_org, v_status FROM public.workflow_trigger_fires WHERE id = p_source_id AND organization_id = v_projection_org FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501'; END IF;
-    IF p_action = 'retry' AND v_status = 'error' THEN
-      UPDATE public.workflow_trigger_fires SET fire_status = 'pending', claimed_at = NULL, claimed_by = NULL, last_error = NULL WHERE id = p_source_id AND organization_id = v_org;
-    ELSIF p_action IN ('cancel', 'quarantine') AND v_status = 'error' THEN
-      UPDATE public.workflow_trigger_fires SET fire_status = 'skipped', last_error = CASE WHEN p_action = 'cancel' THEN 'cancelled_by_operator' ELSE 'quarantined_by_operator' END WHERE id = p_source_id AND organization_id = v_org;
-    ELSE
-      RAISE EXCEPTION 'Canonical work item is not actionable' USING ERRCODE = '22023';
-    END IF;
+    PERFORM 1 FROM public.webhook_inbox w JOIN public.webhook_sources s ON s.id = w.webhook_source_id
+      WHERE w.id = p_source_id AND s.organization_id = p_organization_id FOR UPDATE OF w, s;
   ELSE
-    RAISE EXCEPTION 'Unbound system work item' USING ERRCODE = '22023';
+    RETURN '{"ok":false,"error":{"code":"unsupported_source"}}';
   END IF;
+  BEGIN
+    SELECT status INTO STRICT v_status FROM public.system_work_live_queue_v1(p_organization_id, p_source_kind, p_source_id);
+  EXCEPTION WHEN no_data_found OR too_many_rows THEN
+    RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501';
+  END;
 
-  IF v_org <> v_projection_org THEN
-    RAISE EXCEPTION 'Canonical work item tenant mismatch' USING ERRCODE = '42501';
-  END IF;
-
-  IF p_action = 'quarantine' THEN
-    -- The shared ledger's open-entry key omits organization_id. Roll back a conflicting upsert.
-    v_quarantine_id := public.enqueue_ops_quarantine(v_org, p_source_kind, p_source_id, p_reason,
+  IF p_action = 'cancel' AND p_source_kind = 'domain_event' AND v_status = 'queued' THEN
+    v_result := public.ui_cancel_request_v1(jsonb_build_object('request_id', p_source_id, 'reason', p_reason));
+    IF v_result->>'status' = 'cancelled' AND EXISTS (SELECT FROM public.domain_events
+        WHERE organization_id = p_organization_id AND id = p_source_id AND status = 'skipped') THEN
+      RETURN v_result;
+    END IF;
+  ELSIF p_action = 'quarantine' AND v_status IN ('failed','dlq') THEN
+    v_quarantine_id := public.enqueue_ops_quarantine(p_organization_id, p_source_kind, p_source_id, p_reason,
       'manual_review', jsonb_build_object('actor_user_id', auth.uid()));
-    IF NOT EXISTS (SELECT 1 FROM public.ops_quarantine WHERE id = v_quarantine_id AND organization_id = v_org) THEN
+    IF NOT EXISTS (SELECT FROM public.ops_quarantine WHERE id = v_quarantine_id
+        AND organization_id = p_organization_id AND status = 'open') THEN
       RAISE EXCEPTION 'Quarantine ownership mismatch' USING ERRCODE = '42501';
     END IF;
+    RETURN '{"ok":true}';
+  ELSIF p_action = 'retry' THEN
+    IF v_status NOT IN ('failed','dlq','quarantined') THEN
+      RETURN '{"ok":false,"error":{"code":"item_not_retryable"}}';
+    END IF;
+    CASE
+      WHEN p_source_kind = 'domain_event' THEN
+        v_result := public.ui_retry_request_v1(jsonb_build_object('request_id', p_source_id));
+      WHEN p_source_kind = 'label_job' THEN
+        v_result := public.ui_requeue_label_job_v1(jsonb_build_object('label_job_id', p_source_id));
+      WHEN p_source_kind = 'webhook_inbox' THEN
+        -- An inbox reset alone cannot be claimed. Only replay into a configured workflow.
+        IF public.webhook_inbox_is_terminal_shipment_create_failure_v1(p_source_id) THEN
+          RETURN '{"ok":false,"error":{"code":"terminal_failure"}}';
+        END IF;
+        IF NOT EXISTS (SELECT FROM public.workflow_templates t WHERE t.status = 'active'
+          AND t.id = NULLIF(public.resolve_domain_event_policy(p_organization_id,
+            'webhook_inbox.replay_requested')->>'workflow_template_id', '')::uuid
+          AND public.workflow_template_available_v1(t.id, p_organization_id, NULL, NULL)) THEN
+          RETURN '{"ok":false,"error":{"code":"unsupported_source"}}';
+        END IF;
+        v_result := public.webhook_inbox_replay_v1(jsonb_build_object('webhook_inbox_id', p_source_id));
+        IF v_result->>'replay_queued' IS DISTINCT FROM 'true' OR NOT EXISTS (
+          SELECT FROM public.domain_events WHERE organization_id = p_organization_id AND resource_id = p_source_id
+            AND event_type = 'webhook_inbox.replay_requested' AND status = 'pending'
+            AND correlation_id = (v_result->>'correlation_id')::uuid
+        ) THEN RAISE EXCEPTION 'Replay was not queued' USING ERRCODE = '22023'; END IF;
+      WHEN v_call_type = 'client_webhook' THEN
+        v_result := public.ui_retry_webhook_delivery_v1(jsonb_build_object('delivery_id', p_source_id));
+      WHEN v_call_type IN ('comms_sms','comms_whatsapp','comms_email','comms_voice') THEN
+        v_result := public.ui_send_message_again_v1(jsonb_build_object('message_id', p_source_id));
+        v_target := (v_result->>'message_id')::uuid;
+      ELSE RETURN '{"ok":false,"error":{"code":"unsupported_source"}}';
+    END CASE;
+    IF v_result->>'ok' = 'true' AND v_result->>'status' IN ('waiting','queued','replay_queued') AND v_target IS NOT NULL AND EXISTS (
+      SELECT FROM public.system_work_live_queue_v1(p_organization_id, p_source_kind, v_target) WHERE status = 'queued'
+    ) THEN
+      UPDATE public.ops_quarantine SET status = 'replayed', resolved_at = now(), resolved_by = auth.uid()
+      WHERE resource_type = p_source_kind AND resource_id = p_source_id AND status = 'open'
+        AND organization_id = p_organization_id;
+      IF EXISTS (SELECT FROM public.ops_quarantine WHERE resource_type = p_source_kind AND resource_id = p_source_id
+          AND organization_id <> p_organization_id AND status = 'replayed' AND resolved_at = now() AND resolved_by = auth.uid()) THEN
+        RAISE EXCEPTION 'Quarantine ownership mismatch' USING ERRCODE = '42501';
+      END IF;
+      RETURN v_result;
+    END IF;
+  ELSE
+    RETURN '{"ok":false,"error":{"code":"item_not_actionable"}}';
   END IF;
+  IF v_result->>'ok' = 'false' THEN RETURN v_result; END IF;
+  RAISE EXCEPTION 'Canonical transition was not applied' USING ERRCODE = '22023';
 END;
 $function$;
-
 
 CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
   p_source_kind TEXT,
@@ -225,7 +252,7 @@ CREATE OR REPLACE FUNCTION public.system_work_apply_source_action_v1(
   p_action TEXT,
   p_reason TEXT
 )
-RETURNS void
+RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
@@ -236,26 +263,34 @@ DECLARE
 BEGIN
   SELECT count(*)::integer, min(organization_id::text)::uuid
     INTO v_match_count, v_organization_id
-  FROM public.system_work_queue_items
-  WHERE source_kind = p_source_kind AND source_id = p_source_id;
+  FROM public.system_work_live_queue_v1(NULL, p_source_kind, p_source_id);
   IF v_match_count = 0 THEN
     RAISE EXCEPTION 'Canonical work item not found' USING ERRCODE = '42501';
   ELSIF v_match_count > 1 THEN
     RAISE EXCEPTION 'Canonical work item is ambiguous' USING ERRCODE = '42501';
   END IF;
-  PERFORM public.system_work_apply_source_action_v1(
+  RETURN public.system_work_apply_source_action_v1(
     p_source_kind, p_source_id, v_organization_id, p_action, p_reason
   );
 END;
 $function$;
 
--- Lock and validate the projection, then apply each action to the canonical queue first.
+REVOKE ALL ON FUNCTION public.system_work_apply_source_action_v1(text, uuid, uuid, text, text),
+  public.system_work_apply_source_action_v1(text, uuid, text, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.system_work_apply_source_action_v1(text, uuid, uuid, text, text),
+  public.system_work_apply_source_action_v1(text, uuid, text, text) TO service_role;
+
+-- Only workers whose dispatch calls check_throttle before taking work are controllable.
+INSERT INTO public.system_work_worker_state(worker_name)
+VALUES ('domain_events_worker'), ('webhook_processor_worker'), ('workflow_run_triggers_worker');
+
+-- Serialize repeated intents on a stable binding, even after the source leaves the queue.
 CREATE OR REPLACE FUNCTION public.ui_system_work_action_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_action TEXT := lower(NULLIF(btrim(p_args->>'action'), ''));
   v_reason TEXT := NULLIF(btrim(p_args->>'reason'), '');
-  v_key TEXT := NULLIF(btrim(p_args->>'idempotency_key'), '');
+  v_key BYTEA := digest(NULLIF(btrim(p_args->>'idempotency_key'), ''), 'sha256');
   v_item_id UUID := NULLIF(p_args->>'item_id', '')::uuid;
   v_requested_org UUID := NULLIF(p_args->>'organization_id', '')::uuid;
   v_source_kind TEXT := NULLIF(btrim(p_args->>'source_kind'), '');
@@ -264,7 +299,7 @@ DECLARE
   v_scope_type TEXT := public.current_user_scope_type();
   v_org UUID := public.current_user_org_id();
   v_platform BOOLEAN := COALESCE(public.is_platform_user(), false);
-  v_item public.system_work_queue_items%ROWTYPE;
+  v_result jsonb;
   v_existing_action TEXT;
   v_action_id UUID;
   v_dedupe_scope TEXT;
@@ -286,7 +321,8 @@ BEGIN
     IF NOT v_platform OR v_worker IS NULL THEN
       RAISE EXCEPTION 'Only platform operators may control workers' USING ERRCODE = '42501';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM public.cron_config WHERE worker_name = v_worker)
+    IF NOT EXISTS (SELECT 1 FROM public.system_work_worker_state WHERE worker_name = v_worker)
+       OR NOT EXISTS (SELECT 1 FROM public.cron_config WHERE worker_name = v_worker)
        OR NOT EXISTS (SELECT 1 FROM public.worker_registry WHERE worker_name = v_worker) THEN
       RAISE EXCEPTION 'Worker is not registered' USING ERRCODE = '22023';
     END IF;
@@ -297,6 +333,7 @@ BEGIN
     v_policy_scope_id := NULLIF(p_args->>'scope_id', '')::uuid;
     v_policy_queue_key := NULLIF(btrim(p_args->>'queue_key'), '');
     IF v_policy_scope_type NOT IN ('system', 'tenant') OR v_policy_queue_key IS NULL
+       OR v_policy_queue_key NOT IN ('requests','events_received','messages_and_calls','labels','linked_runs')
        OR (v_policy_scope_type = 'system' AND v_policy_scope_id IS NOT NULL)
        OR (v_policy_scope_type = 'tenant' AND v_policy_scope_id IS NULL) THEN
       RAISE EXCEPTION 'Valid policy scope and queue_key are required' USING ERRCODE = '22023';
@@ -304,68 +341,44 @@ BEGIN
     v_dedupe_scope := format('platform:policy:%s:%s:%s', v_policy_scope_type,
       COALESCE(v_policy_scope_id::text, ''), v_policy_queue_key);
   ELSE
-    IF v_item_id IS NOT NULL THEN
-      SELECT * INTO v_item FROM public.system_work_queue_items WHERE id = v_item_id FOR UPDATE;
-      IF NOT FOUND OR (NOT v_platform AND (v_scope_type <> 'tenant' OR v_item.organization_id <> v_org)) THEN
-        RAISE EXCEPTION 'System work item not found' USING ERRCODE = '42501';
-      END IF;
-      IF v_requested_org IS NOT NULL AND v_requested_org <> v_item.organization_id THEN
-        RAISE EXCEPTION 'System work item organization mismatch' USING ERRCODE = '42501';
-      END IF;
-      IF (v_source_kind IS NOT NULL OR v_source_id IS NOT NULL)
-         AND (v_source_kind IS DISTINCT FROM v_item.source_kind OR v_source_id IS DISTINCT FROM v_item.source_id) THEN
-        RAISE EXCEPTION 'System work item source mismatch' USING ERRCODE = '42501';
-      END IF;
-      IF v_item.source_kind IS NULL OR v_item.source_id IS NULL THEN
-        RAISE EXCEPTION 'System work item is not bound to a canonical worker queue' USING ERRCODE = '22023';
-      END IF;
-      v_org := v_item.organization_id;
-      v_source_kind := v_item.source_kind;
-      v_source_id := v_item.source_id;
-      v_dedupe_scope := format('tenant:%s:source:%s:%s', v_org, v_source_kind, v_source_id);
-    ELSIF v_source_kind IS NOT NULL OR v_source_id IS NOT NULL THEN
-      IF v_source_kind IS NULL OR v_source_id IS NULL THEN RAISE EXCEPTION 'source_kind and source_id are required together' USING ERRCODE = '22023'; END IF;
-      IF NOT v_platform AND v_requested_org IS NOT NULL AND v_requested_org <> public.current_user_org_id() THEN
-        RAISE EXCEPTION 'System work item not found' USING ERRCODE = '42501';
-      END IF;
-      v_source_lookup_org := CASE
-        WHEN v_platform THEN v_requested_org
-        ELSE public.current_user_org_id()
-      END;
-      BEGIN
-        SELECT * INTO STRICT v_item FROM public.system_work_queue_items
-        WHERE source_kind = v_source_kind AND source_id = v_source_id
-          AND (v_source_lookup_org IS NULL OR organization_id = v_source_lookup_org)
-        FOR UPDATE;
-      EXCEPTION
-        WHEN no_data_found THEN RAISE EXCEPTION 'System work item not found' USING ERRCODE = '42501';
-        WHEN too_many_rows THEN RAISE EXCEPTION 'System work item source is ambiguous' USING ERRCODE = '42501';
-      END;
-      v_org := v_item.organization_id;
-      v_dedupe_scope := format('tenant:%s:source:%s:%s', v_org, v_source_kind, v_source_id);
-    ELSE
-      RAISE EXCEPTION 'item_id is required' USING ERRCODE = '22023';
+    IF (v_source_kind IS NULL) <> (v_source_id IS NULL) OR (v_item_id IS NULL AND v_source_id IS NULL) THEN
+      RAISE EXCEPTION 'An item or a complete source is required' USING ERRCODE = '22023';
     END IF;
+    IF NOT v_platform AND v_requested_org IS NOT NULL AND v_requested_org <> v_org THEN
+      RAISE EXCEPTION 'System work item not found' USING ERRCODE = '42501';
+    END IF;
+    v_source_lookup_org := CASE WHEN v_platform THEN v_requested_org ELSE v_org END;
+    BEGIN
+      WITH candidates AS (
+        SELECT id, organization_id, source_kind, source_id FROM public.system_work_queue_items
+        WHERE (v_source_lookup_org IS NULL OR organization_id = v_source_lookup_org)
+          AND (v_item_id IS NULL OR id = v_item_id)
+          AND (v_source_id IS NULL OR (source_kind = v_source_kind AND source_id = v_source_id))
+        UNION
+        SELECT id, organization_id, source_kind, source_id
+        FROM public.system_work_live_queue_v1(v_source_lookup_org, v_source_kind, v_source_id)
+        WHERE (v_item_id IS NULL OR id = v_item_id)
+      )
+      SELECT * INTO STRICT v_item_id, v_org, v_source_kind, v_source_id FROM candidates;
+    EXCEPTION
+      WHEN no_data_found THEN RAISE EXCEPTION 'System work item not found' USING ERRCODE = '42501';
+      WHEN too_many_rows THEN RAISE EXCEPTION 'System work item source is ambiguous' USING ERRCODE = '42501';
+    END;
+    INSERT INTO public.system_work_queue_items(id, organization_id, source_kind, source_id)
+    VALUES (v_item_id, v_org, v_source_kind, v_source_id)
+    ON CONFLICT (organization_id, source_kind, source_id) DO NOTHING;
+    PERFORM 1 FROM public.system_work_queue_items WHERE organization_id = v_org
+      AND source_kind = v_source_kind AND source_id = v_source_id AND id = v_item_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'System work item source mismatch' USING ERRCODE = '42501'; END IF;
+    v_dedupe_scope := format('tenant:%s:source:%s:%s', v_org, v_source_kind, v_source_id);
   END IF;
 
-  SELECT action INTO v_existing_action FROM public.system_work_action_log
-  WHERE dedupe_scope = v_dedupe_scope AND idempotency_key = v_key;
-  IF FOUND THEN
-    IF v_existing_action = v_action THEN RETURN jsonb_build_object('ok', true, 'status', 'already_applied'); END IF;
-    RAISE EXCEPTION 'Idempotency key is already used for another action' USING ERRCODE = '23505';
-  END IF;
-
-  -- A repeated key returns its original result even after the item changes state.
-  IF v_action = 'retry' AND v_item.status NOT IN ('failed', 'dlq') THEN
-    RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'item_not_retryable'));
-  END IF;
-  IF v_action IN ('cancel', 'quarantine') AND v_item.status NOT IN ('queued', 'failed', 'dlq') THEN
-    RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'item_not_actionable'));
-  END IF;
-
-  INSERT INTO public.system_work_action_log(organization_id, item_id, worker_name, dedupe_scope, action, reason, idempotency_key, actor_user_id)
-  VALUES (CASE WHEN v_action IN ('pause_worker','resume_worker','policy_upsert') THEN NULL ELSE v_org END,
-    v_item.id, v_worker, v_dedupe_scope, v_action, v_reason, v_key, auth.uid())
+  INSERT INTO public.system_work_action_log(organization_id, item_id, worker_name, dedupe_scope, action,
+    reason_digest, idempotency_key, actor_user_id)
+  VALUES (CASE WHEN v_source_id IS NOT NULL AND v_action IN ('retry','quarantine','cancel') THEN v_org END,
+    CASE WHEN v_action IN ('retry','quarantine','cancel') THEN v_item_id END,
+    CASE WHEN v_action IN ('pause_worker','resume_worker') THEN v_worker END,
+    v_dedupe_scope, v_action, digest(v_reason, 'sha256'), v_key, auth.uid())
   ON CONFLICT (dedupe_scope, idempotency_key) DO NOTHING
   RETURNING id INTO v_action_id;
   IF NOT FOUND THEN
@@ -377,30 +390,26 @@ BEGIN
   END IF;
 
   IF v_action IN ('pause_worker','resume_worker') THEN
-    INSERT INTO public.system_work_worker_state(worker_name, paused, reason, changed_by, changed_at)
-    VALUES (v_worker, v_action = 'pause_worker', v_reason, auth.uid(), now())
-    ON CONFLICT (worker_name) DO UPDATE SET paused = EXCLUDED.paused, reason = EXCLUDED.reason,
-      changed_by = EXCLUDED.changed_by, changed_at = EXCLUDED.changed_at;
+    UPDATE public.system_work_worker_state SET paused = v_action = 'pause_worker',
+      changed_by = auth.uid(), changed_at = now() WHERE worker_name = v_worker;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Unsupported worker' USING ERRCODE = '22023'; END IF;
   ELSIF v_action = 'policy_upsert' THEN
     INSERT INTO public.system_work_noisy_neighbor_policy(scope_type, scope_id, queue_key, max_inflight, max_per_minute, enabled)
-    VALUES (v_policy_scope_type, v_policy_scope_id, v_policy_queue_key, GREATEST(COALESCE((p_args->>'max_inflight')::int,100),1),
-      GREATEST(COALESCE((p_args->>'max_per_minute')::int,600),1), COALESCE((p_args->>'enabled')::boolean,true))
+    VALUES (v_policy_scope_type, v_policy_scope_id, v_policy_queue_key, COALESCE((p_args->>'max_inflight')::int,100),
+      COALESCE((p_args->>'max_per_minute')::int,600), COALESCE((p_args->>'enabled')::boolean,true))
     ON CONFLICT (scope_type, scope_id, queue_key) DO UPDATE SET max_inflight = EXCLUDED.max_inflight,
       max_per_minute = EXCLUDED.max_per_minute, enabled = EXCLUDED.enabled, updated_at = now();
   ELSE
-    PERFORM public.system_work_apply_source_action_v1(v_source_kind, v_source_id, v_org, v_action, v_reason);
-    UPDATE public.system_work_queue_items SET status = CASE v_action WHEN 'retry' THEN 'queued' WHEN 'cancel' THEN 'cancelled' ELSE 'quarantined' END,
-      reason_code = CASE v_action WHEN 'cancel' THEN 'cancelled_by_operator' WHEN 'quarantine' THEN 'quarantined_by_operator' END,
-      reason_detail = v_reason, available_at = now(), attempts = CASE WHEN v_action = 'retry' THEN attempts + 1 ELSE attempts END, updated_at = now()
-    WHERE organization_id = v_org
-      AND source_kind = v_source_kind
-      AND source_id = v_source_id;
+    v_result := public.system_work_apply_source_action_v1(v_source_kind, v_source_id, v_org, v_action, v_reason);
+    -- Roll back the intent, its binding and any partial canonical work on a refused operation.
+    IF (v_result->>'ok')::boolean IS NOT TRUE THEN RAISE SQLSTATE 'SW001'; END IF;
   END IF;
   RETURN jsonb_build_object('ok', true, 'status', v_action || '_applied', 'action_id', v_action_id);
+EXCEPTION WHEN SQLSTATE 'SW001' THEN
+  RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', v_result #>> '{error,code}'));
 END;
 $function$;
 
--- Every database worker calls check_throttle. This is the shared eligibility gate for the operator pause state.
 CREATE OR REPLACE FUNCTION public.check_throttle(p_worker_name TEXT)
 RETURNS TABLE (should_run BOOLEAN, reason TEXT, batch_size INT, interval_seconds_config INT)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
@@ -451,15 +460,8 @@ $function$;
 
 COMMENT ON FUNCTION public.check_throttle(TEXT) IS
   'Consult cron_config and SystemWork worker state for worker eligibility. Paused workers fail closed, including forced runs.';
-REVOKE ALL ON FUNCTION public.system_work_sync_queue_projection_v1(), public.system_work_apply_source_action_v1(text, uuid, uuid, text, text), public.system_work_apply_source_action_v1(text, uuid, text, text)
-  FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.system_work_sync_queue_projection_v1(), public.system_work_apply_source_action_v1(text, uuid, uuid, text, text), public.system_work_apply_source_action_v1(text, uuid, text, text) TO service_role;
-
--- Tenant reads are side-effect-free. Platform operators retain the explicit
--- on-demand refresh behavior, while the worker-only sync remains unreachable
--- from tenant scope.
 CREATE OR REPLACE FUNCTION public.ui_system_work_v1(p_args jsonb DEFAULT '{}'::jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_platform BOOLEAN := COALESCE(public.is_platform_user(), false);
   v_org UUID := public.current_user_org_id();
@@ -477,52 +479,19 @@ BEGIN
   END IF;
 
   IF v_platform THEN
-    PERFORM public.system_work_sync_queue_projection_v1();
-
-    -- Preserve the platform-only scheduled-job contract from ui_background_work_v1.
-    WITH runs AS (
-      SELECT DISTINCT ON (d.jobid) d.jobid, d.status, d.start_time, d.end_time
-      FROM (SELECT * FROM cron.job_run_details ORDER BY runid DESC LIMIT 2000) d
-      ORDER BY d.jobid, d.runid DESC
-    ), workers AS (
-      SELECT wr.worker_name, wr.is_active AND COALESCE(cc.enabled, true) AS enabled,
-        cc.interval_seconds, cc.last_run_at, wr.schedule
-      FROM public.worker_registry wr
-      LEFT JOIN public.cron_config cc ON cc.worker_name = wr.worker_name
-    ), jobs AS (
-      SELECT COALESCE(w.worker_name, j.jobname) AS name,
-        COALESCE(j.schedule, w.schedule) AS schedule,
-        COALESCE(w.enabled, true) AND COALESCE(j.active, true) AS enabled,
-        w.interval_seconds, GREATEST(w.last_run_at, r.start_time) AS last_run_at,
-        r.status AS last_status,
-        round(extract(epoch FROM r.end_time - r.start_time) * 1000)::integer AS last_duration_ms
-      FROM cron.job j
-      FULL JOIN workers w
-        ON regexp_replace(j.jobname, '(_worker)?(_tick)?$', '') = regexp_replace(w.worker_name, '_worker$', '')
-      LEFT JOIN runs r ON r.jobid = j.jobid
-    )
-    SELECT jsonb_agg(jsonb_build_object(
-      'id', name, 'schedule', schedule, 'interval_seconds', interval_seconds,
-      'last_run_at', last_run_at, 'last_duration_ms', last_duration_ms,
-      'status', CASE
-        WHEN NOT enabled THEN 'off'
-        WHEN last_status = 'failed' THEN 'failed'
-        WHEN last_run_at < now() - make_interval(secs => GREATEST(interval_seconds * 3, 600)) THEN 'late'
-        WHEN last_run_at IS NULL THEN 'unknown'
-        ELSE 'ok'
-      END
-    ) ORDER BY name) INTO v_jobs
-    FROM jobs;
+    v_jobs := public.ui_background_work_v1()->'jobs';
   END IF;
 
   WITH visible AS MATERIALIZED (
     SELECT q.id, q.organization_id, q.queue_key, q.worker_name, q.status, q.reason_code,
       q.attempts, q.created_at, q.updated_at, q.source_kind, q.source_id
-    FROM public.system_work_queue_items q
+    FROM public.system_work_live_queue_v1(CASE WHEN v_platform THEN NULL ELSE v_org END) q
     WHERE (v_platform OR q.organization_id = v_org)
       AND (v_queue IS NULL OR q.queue_key = v_queue)
       AND (v_status IS NULL OR q.status = v_status)
-    ORDER BY q.created_at DESC, q.id DESC LIMIT 1000
+  ), recent AS (
+    SELECT * FROM visible WHERE status IN ('dlq','quarantined','failed')
+    ORDER BY created_at DESC, id DESC LIMIT 1000
   ), dlq AS (
     SELECT jsonb_agg(jsonb_build_object('id', id, 'queue_key', queue_key, 'worker_name', worker_name,
       'status', status, 'attempts', attempts, 'reason_code', reason_code,
@@ -530,7 +499,7 @@ BEGIN
       'source_kind', source_kind, 'source_id', source_id,
       'organization_id', CASE WHEN v_platform THEN organization_id END)
       ORDER BY created_at DESC, id DESC) AS rows
-    FROM visible WHERE status IN ('dlq','quarantined','failed') AND source_kind IS NOT NULL
+    FROM recent
   ), queue_counts AS (
     SELECT queue_key,
       count(*) FILTER (WHERE status IN ('queued','running')) AS waiting,
@@ -544,8 +513,9 @@ BEGIN
       ORDER BY queue_key) AS rows FROM queue_counts
   ), workers AS (
     SELECT jsonb_agg(jsonb_build_object('worker_name', worker_name, 'paused', paused,
-      'reason', reason, 'changed_at', changed_at) ORDER BY worker_name) AS rows
-    FROM public.system_work_worker_state WHERE v_platform
+      'changed_at', changed_at) ORDER BY worker_name) AS rows
+    FROM public.system_work_worker_state JOIN public.worker_registry USING (worker_name)
+      JOIN public.cron_config USING (worker_name) WHERE v_platform
   ), policies AS (
     SELECT jsonb_agg(jsonb_build_object('scope_type', scope_type, 'scope_id',
       CASE WHEN v_platform THEN scope_id END, 'queue_key', queue_key,

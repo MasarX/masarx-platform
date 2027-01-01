@@ -4,29 +4,17 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS public.system_work_queue_items (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  id UUID PRIMARY KEY,
   organization_id UUID NOT NULL REFERENCES public.organizations(id),
-  queue_key TEXT NOT NULL CHECK (btrim(queue_key) <> ''),
-  worker_name TEXT NOT NULL CHECK (btrim(worker_name) <> ''),
-  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','failed','dlq','cancelled','quarantined')),
-  reason_code TEXT,
-  reason_detail TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-  idempotency_key TEXT NOT NULL,
-  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (organization_id, idempotency_key)
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS system_work_queue_items_scope_idx
-  ON public.system_work_queue_items (organization_id, queue_key, status, available_at, created_at DESC);
+COMMENT ON TABLE public.system_work_queue_items IS
+  'Stable organization and source bindings for audited actions only. Queue state is always read live.';
 
 CREATE TABLE IF NOT EXISTS public.system_work_worker_state (
   worker_name TEXT PRIMARY KEY CHECK (btrim(worker_name) <> ''),
   paused BOOLEAN NOT NULL DEFAULT FALSE,
-  reason TEXT,
-  changed_by UUID REFERENCES auth.users(id),
+  changed_by UUID,
   changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -53,9 +41,9 @@ CREATE TABLE IF NOT EXISTS public.system_work_action_log (
   worker_name TEXT,
   dedupe_scope TEXT NOT NULL,
   action TEXT NOT NULL CHECK (action IN ('retry','cancel','quarantine','pause_worker','resume_worker','policy_upsert')),
-  reason TEXT NOT NULL CHECK (btrim(reason) <> ''),
-  idempotency_key TEXT NOT NULL,
-  actor_user_id UUID REFERENCES auth.users(id),
+  reason_digest BYTEA NOT NULL,
+  idempotency_key BYTEA NOT NULL,
+  actor_user_id UUID,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (dedupe_scope, idempotency_key)
 );
@@ -78,18 +66,11 @@ CREATE POLICY system_work_action_log_read ON public.system_work_action_log FOR S
   public.is_platform_user() OR organization_id = public.current_user_org_id()
 );
 
--- Payloads are deliberately never returned. This fixed projection is the redaction boundary.
-CREATE FUNCTION public.system_work_redact_payload_v1(p_item public.system_work_queue_items)
-RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO public, pg_temp AS $$
-  SELECT jsonb_build_object('queue_key', p_item.queue_key, 'worker_name', p_item.worker_name,
-    'status', p_item.status, 'attempts', p_item.attempts,
-    'reason_code', p_item.reason_code, 'created_at', p_item.created_at,
-    'available_at', p_item.available_at);
-$$;
-
-COMMENT ON TABLE public.system_work_queue_items IS 'Redacted operational queue projection. payload is private and only system_work_redact_payload_v1 may cross the UI boundary.';
-COMMENT ON TABLE public.system_work_noisy_neighbor_policy IS 'Row-driven queue fairness limits resolved from system then tenant scope.';
-COMMENT ON FUNCTION public.system_work_redact_payload_v1(public.system_work_queue_items) IS 'Stable redaction boundary for SystemWork. Never exposes payload, reason detail, contacts, URLs, or credentials.';
+-- The log survives account erasure. Never retain operator text or caller-supplied keys here.
+COMMENT ON COLUMN public.system_work_action_log.actor_user_id IS
+  'Historical UUID independent of the lifetime of the sign-in account.';
+COMMENT ON TABLE public.system_work_noisy_neighbor_policy IS
+  'Stored policy preferences only. No claim-time limits are enforced by this resolver.';
 
 CREATE FUNCTION public.system_work_action_log_immutable_v1()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO public, pg_temp AS $$
@@ -118,6 +99,4 @@ REVOKE ALL ON TABLE public.system_work_queue_items, public.system_work_worker_st
   public.system_work_noisy_neighbor_policy, public.system_work_action_log FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE ON public.system_work_queue_items, public.system_work_worker_state,
   public.system_work_noisy_neighbor_policy, public.system_work_action_log TO service_role;
-REVOKE ALL ON FUNCTION public.system_work_redact_payload_v1(public.system_work_queue_items) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.system_work_redact_payload_v1(public.system_work_queue_items) TO service_role;
 COMMIT;
