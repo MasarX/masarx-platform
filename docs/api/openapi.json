@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-92c3ab4fa97c",
+    "version": "contract-5060026f9179",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -266,6 +266,22 @@
                       "instance": "urn:masarx:request:c35b438a-5420-4c7b-a7ed-894d613a71c1",
                       "request_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
                       "detail": "Missing signature header x-signature",
+                      "detail_ar": "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى."
+                    }
+                  },
+                  "invalidJson": {
+                    "value": {
+                      "code": "invalid_json_payload",
+                      "message": "Invalid JSON payload",
+                      "error": "Invalid JSON payload",
+                      "status": 400,
+                      "correlation_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                      "type": "https://masarx.dev/problems/invalid_json_payload",
+                      "title": "Bad Request",
+                      "instance": "urn:masarx:request:c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "request_id": "c35b438a-5420-4c7b-a7ed-894d613a71c1",
+                      "detail": "Invalid JSON payload",
                       "detail_ar": "تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى."
                     }
                   }
@@ -1440,17 +1456,26 @@
             "description": "Stable machine-readable error code emitted by MasarX."
           },
           "error": {
-            "type": "object",
-            "required": [
-              "code"
-            ],
-            "properties": {
-              "code": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "code"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "Sanitized reason code for existing clients."
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
                 "type": "string",
-                "description": "Sanitized reason code for existing clients."
+                "const": "Invalid JSON payload",
+                "description": "Legacy webhook parser error for HTTP 400 invalid_json_payload only."
               }
-            },
-            "additionalProperties": false
+            ]
           },
           "message": {
             "type": "string",
@@ -1477,7 +1502,30 @@
           }
         },
         "additionalProperties": false,
-        "description": "RFC 9457 problem detail returned for failed requests. The detail_ar extension provides Arabic copy for user-facing clients, including right-to-left interfaces."
+        "description": "RFC 9457 problem detail returned for failed requests. The detail_ar extension provides Arabic copy for user-facing clients, including right-to-left interfaces.",
+        "if": {
+          "properties": {
+            "error": {
+              "type": "string"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "status": {
+              "const": 400
+            },
+            "code": {
+              "const": "invalid_json_payload"
+            },
+            "message": {
+              "const": "Invalid JSON payload"
+            },
+            "detail": {
+              "const": "Invalid JSON payload"
+            }
+          }
+        }
       },
       "ClientShipment": {
         "type": "object",

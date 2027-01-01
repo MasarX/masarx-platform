@@ -491,7 +491,12 @@ describe('webhook full entrypoint canonical identity', () => {
     const response = await app.handler(request({ body: 'synthetic-invalid-input' }));
     expect(response.status).toBe(400);
     expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('x-request-id')).toBe(REQUEST_ID);
+    expect(response.headers.get('content-type')).toBe('application/problem+json');
     expect(await response.json()).toEqual({
+      type: 'https://masarx.dev/problems/invalid_json_payload', title: 'Bad Request',
+      instance: `urn:masarx:request:${REQUEST_ID}`, detail: 'Invalid JSON payload',
+      detail_ar: 'تعذّر فهم الطلب. تحقق من البيانات ثم حاول مرة أخرى.',
       status: 400, code: 'invalid_json_payload', error: 'Invalid JSON payload', message: 'Invalid JSON payload',
       correlation_id: REQUEST_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replaceAll('-', ''),
     });

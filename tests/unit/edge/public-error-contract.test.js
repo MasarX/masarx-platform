@@ -1,9 +1,12 @@
 const { buildCompatOperation } = require('../../../scripts/docs/generate-public-openapi');
+const Ajv2020 = require('ajv/dist/2020');
+const addFormats = require('ajv-formats');
 const fs = require('fs');
 const path = require('path');
 
 const root = path.resolve(__dirname, '../../..');
 const contract = JSON.parse(fs.readFileSync(path.join(root, 'docs/api/openapi.json'), 'utf8'));
+const validateProblem = addFormats(new Ajv2020()).compile(contract.components.schemas.ErrorResponse);
 
 describe('RFC 9457 public error contract', () => {
   test('declares required problem fields and tracing extensions', () => {
@@ -30,7 +33,7 @@ describe('RFC 9457 public error contract', () => {
         expect(problem.schema.$ref).toBe('#/components/schemas/ErrorResponse');
         for (const { value } of Object.values(problem.examples || {})) {
           expect(Object.keys(value)).toEqual(expect.arrayContaining(contract.components.schemas.ErrorResponse.required));
-          expect(value.error.code).toEqual(expect.any(String));
+          expect(validateProblem(value)).toBe(true);
           expect(value.detail).toBe(value.message);
         }
       }
@@ -38,5 +41,14 @@ describe('RFC 9457 public error contract', () => {
     expect(Object.keys(quota.headers).sort()).toEqual([
       'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'Retry-After',
     ]);
+  });
+
+  test('restricts the legacy string error to the fixed malformed webhook response', () => {
+    const { invalidJson } = contract.paths['/v1/webhook'].post.responses[400].content['application/problem+json'].examples;
+    expect(invalidJson.value.error).toBe('Invalid JSON payload');
+    expect(validateProblem(invalidJson.value)).toBe(true);
+    for (const change of [{ status: 500 }, { code: 'different' }, { error: 'Invalid JSON payload: diagnostic' }]) {
+      expect(validateProblem({ ...invalidJson.value, ...change })).toBe(false);
+    }
   });
 });

@@ -63,7 +63,7 @@ describe('Public OpenAPI contract', () => {
     );
     expect(errorSchema.properties.code.type).toBe('string');
     expect(errorSchema.properties.message.type).toBe('string');
-    expect(errorSchema.properties.error).toMatchObject({
+    expect(errorSchema.properties.error.oneOf[0]).toMatchObject({
       type: 'object', required: ['code'], properties: { code: { type: 'string' } },
     });
     expect(errorSchema.properties.status.minimum).toBe(400);

@@ -527,7 +527,8 @@ const publicProblem = (source, status) => {
     detail_ar: problemArabicDetails[status] || "تعذّر إكمال الطلب.",
     code,
     message: detail,
-    error: { code: reason },
+    // sanitizeErrorBody preserves only the fixed public webhook parser string.
+    error: typeof source.error === "string" ? source.error : { code: reason },
     correlation_id: source.correlation_id,
     request_id: source.request_id,
     trace_id: source.trace_id,
