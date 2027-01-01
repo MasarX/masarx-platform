@@ -27,9 +27,10 @@ const row = lease(1);
 const fence = { p_id: row.id, p_lease_token: row.lease_token };
 const claim = "/rest/v1/rpc/tenant_storage_claim_deletions_v1";
 const authorize = "/rest/v1/rpc/tenant_storage_authorize_deletion_v1";
-const remove = "/storage/v1/object/" + row.bucket_id;
+const storagePath = item => "/storage/v1/object/" + item.bucket_id + "/" + item.object_name;
+const remove = storagePath(row);
 const record = "/rest/v1/rpc/tenant_storage_record_deletion_v1";
-const removed = [{ name: row.object_name }];
+const removed = { message: "Successfully deleted" };
 let shared;
 let source;
 beforeAll(async () => {
@@ -42,12 +43,13 @@ beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
 function load(overrides = {}, env = {}) {
-  const settings = { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: serviceKey, TENANT_STORAGE_ERASURE_TOKEN: secret, ...env };
+  const settings = { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: serviceKey, TENANT_STORAGE_ERASURE_TOKEN: secret,
+    TENANT_STORAGE_ERASURE_BACKEND: "file", ...env };
   const answers = { [claim]: [row], [authorize]: true, [remove]: removed, [record]: true, ...overrides };
   const calls = [];
   const transport = async (input, init) => {
     const path = new URL(input).pathname;
-    const body = JSON.parse(init.body);
+    const body = init.body === undefined ? undefined : JSON.parse(init.body);
     calls.push({ url: String(input), path, ...init, headers: new Headers(init.headers), body });
     const result = answers[path];
     if (typeof result === "function") return result(body, init.signal);
@@ -106,6 +108,9 @@ test.each([
   [{ headers: { [tokenHeader]: "short" } }, { TENANT_STORAGE_ERASURE_TOKEN: "short" }, 401],
   [{}, { SUPABASE_SERVICE_ROLE_KEY: "" }, 503],
   [{}, { SUPABASE_SERVICE_ROLE_KEY: secret }, 503],
+  [{}, { TENANT_STORAGE_ERASURE_BACKEND: undefined }, 503],
+  [{}, { TENANT_STORAGE_ERASURE_BACKEND: "s3" }, 503],
+  [{}, { TENANT_STORAGE_ERASURE_BACKEND: "s3-versioned" }, 503],
   [{}, { SUPABASE_URL: "" }, 503],
   [{}, { EDGE_ENVIRONMENT: "prod" }, 503],
   [{}, { EDGE_ENVIRONMENT: "prod", EDGE_SUPABASE_URL: "http://gateway.example.test" }, 503],
@@ -122,15 +127,26 @@ test.each([
   expect(app.calls).toEqual([]);
 });
 
-test("real SDK uses only api and the configured service identity, with one exact Storage DELETE between fences", async () => {
+test("a bulk 200 naming the exact key cannot mask a failed single-object backend delete", async () => {
+  const path = "/storage/v1/object/" + row.bucket_id + "/" + row.object_name;
+  const app = load({
+    ["/storage/v1/object/" + row.bucket_id]: [{ name: row.object_name }],
+    [path]: () => Response.json({ message: "sensitive detail" }, { status: 500 }),
+  }, { TENANT_STORAGE_ERASURE_BACKEND: "s3-unversioned" });
+  expect(await app.send()).toMatchObject({ status: 502, deleted: 0, failed: 1 });
+  expect(app.calls.map(call => call.path)).toEqual([claim, authorize, path, record]);
+  expect(app.calls.at(-1).body).toEqual({ ...fence, p_success: false, p_error: "storage_delete_failed" });
+});
+
+test.each(["file", "s3-unversioned"])("one exact Storage DELETE between api fences on %s", async backend => {
   const app = load({}, { EDGE_SUPABASE_URL: url, SUPABASE_URL: "", EDGE_SUPABASE_SERVICE_ROLE_KEY: serviceKey,
-    SUPABASE_SERVICE_ROLE_KEY: "", EDGE_ENVIRONMENT: "prod" });
+    SUPABASE_SERVICE_ROLE_KEY: "", EDGE_ENVIRONMENT: "prod", TENANT_STORAGE_ERASURE_BACKEND: backend });
   expect(await app.send({ body: "{}", headers: { [leaseHeader]: lease(2).lease_token } }))
     .toMatchObject({ status: 200, ok: true, claimed: 1, deleted: 1, failed: 0 });
   expect(app.calls.map(({ path, method, body }) => [path, method, body])).toEqual([
     [claim, "POST", { p_limit: 4 }],
     [authorize, "POST", fence],
-    [remove, "DELETE", { prefixes: [row.object_name] }],
+    [remove, "DELETE", undefined],
     [record, "POST", { ...fence, p_success: true, p_error: null }],
   ]);
   for (const call of app.calls) {
@@ -177,11 +193,12 @@ test.each([
   ["fieldops-evidence", "driver-applications/" + requestId + "/file.jpg"],
   ["fieldops-evidence", "driver-applications/" + requestId.toUpperCase() + "/File.JPG"],
 ])("preserves the exact ledger-authorized legacy key in %s", async (bucket_id, object_name) => {
-  const path = "/storage/v1/object/" + bucket_id;
-  const app = load({ [claim]: [{ ...row, bucket_id, object_name }], [path]: [{ name: object_name, bucket_id }] });
+  const path = "/storage/v1/object/" + bucket_id + "/" + object_name;
+  const app = load({ [claim]: [{ ...row, bucket_id, object_name }], [path]: removed });
   expect(await app.send()).toMatchObject({ status: 200, deleted: 1 });
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, path, record]);
-  expect(app.calls[2].body).toEqual({ prefixes: [object_name] });
+  expect(app.calls[2].url).toBe(url + path);
+  expect(app.calls[2].body).toBeUndefined();
 });
 
 test("mixed-case legacy UUIDs leave adjacent canonical leases processable and all keys byte-exact", async () => {
@@ -193,16 +210,14 @@ test("mixed-case legacy UUIDs leave adjacent canonical leases processable and al
   ];
   const app = load({
     [claim]: rows,
-    ...Object.fromEntries(rows.map(({ bucket_id }) => [
-      "/storage/v1/object/" + bucket_id, ({ prefixes: [name] }) => Response.json([{ bucket_id, name }]),
-    ])),
+    ...Object.fromEntries(rows.map(item => [storagePath(item), removed])),
   });
   expect(await app.send()).toMatchObject({ status: 200, claimed: 4, deleted: 4, failed: 0, unconfirmed: 0 });
   expect(app.calls.slice(1).map(({ path, body }) => [path, body])).toEqual(rows.flatMap(item => {
     const leaseArgs = { p_id: item.id, p_lease_token: item.lease_token };
     return [
       [authorize, leaseArgs],
-      ["/storage/v1/object/" + item.bucket_id, { prefixes: [item.object_name] }],
+      [storagePath(item), undefined],
       [record, { ...leaseArgs, p_success: true, p_error: null }],
     ];
   }));
@@ -256,7 +271,11 @@ test.each([
   [[{ name: "other" }], "storage_delete_failed"],
   [[{ name: row.object_name, bucket_id: "other" }], "storage_delete_failed"],
   [[{ name: row.object_name, is_delete_marker: true }], "storage_delete_failed"],
-  [[...removed, ...removed], "storage_delete_failed"],
+  [[{ name: row.object_name }], "storage_delete_failed"],
+  [[{ name: row.object_name }, { name: row.object_name }], "storage_delete_failed"],
+  [{ message: "deleted" }, "storage_delete_failed"],
+  [{ ...removed, Errors: [{ code: "AccessDenied" }] }, "storage_delete_failed"],
+  [{ ...removed, is_delete_marker: true }, "storage_delete_failed"],
   [() => new Response(null, { status: 204 }), "storage_delete_failed"],
   [() => Response.json(removed, { status: 202 }), "storage_delete_failed"],
   [() => Response.json({ code: "NoSuchKey" }, { status: 404 }), "missing_object"],
@@ -280,7 +299,7 @@ test.each([false, "true", null, unavailable, disconnected])("a lost or rejected 
   expect(app.calls.map(call => call.path)).toEqual([claim, authorize, remove, record]);
 });
 
-test("a replay after a lost ACK needs fresh DB approval, including when the ledger reconciles absence", async () => {
+test("a replay after a lost ACK needs fresh DB approval and cannot credit unverified absence", async () => {
   const app = load({
     [claim]: jest.fn().mockReturnValueOnce(Response.json([row])).mockReturnValueOnce(Response.json([{ ...row,
       attempts: 2, lease_token: lease(2).lease_token }])),
@@ -297,11 +316,14 @@ test("revoked, failed, and healthy leases are isolated in the same batch", async
   const app = load({
     [claim]: [row, lease(2), lease(3)],
     [authorize]: ({ p_id }) => Response.json(p_id !== row.id),
-    [remove]: ({ prefixes: [name] }) => name === lease(2).object_name ? unavailable() : Response.json([{ name }]),
+    [storagePath(lease(2))]: unavailable,
+    [storagePath(lease(3))]: removed,
   });
   expect(await app.send()).toMatchObject({ status: 502, claimed: 3, deleted: 1, skipped: 1, failed: 1, unconfirmed: 0 });
-  expect(app.calls.map(call => call.path)).toEqual([claim, authorize, authorize, remove, record, authorize, remove, record]);
-  expect(app.calls.filter(call => call.path === remove).map(call => call.headers.get(leaseHeader)))
+  expect(app.calls.map(call => call.path)).toEqual([
+    claim, authorize, authorize, storagePath(lease(2)), record, authorize, storagePath(lease(3)), record,
+  ]);
+  expect(app.calls.filter(call => call.method === "DELETE").map(call => call.headers.get(leaseHeader)))
     .toEqual([lease(2).lease_token, lease(3).lease_token]);
   expect(app.calls.filter(call => call.path === record).map(call => call.body)).toEqual([
     { p_id: lease(2).id, p_lease_token: lease(2).lease_token, p_success: false, p_error: "storage_delete_failed" },
@@ -351,7 +373,10 @@ test("a full slow batch stays within the total budget and isolates independent l
     replies.push(reply);
     return reply.promise;
   };
-  const app = load({ [claim]: defer, [authorize]: defer, [remove]: hang, [record]: defer });
+  const app = load({
+    [claim]: defer, [authorize]: defer, [record]: defer,
+    ...Object.fromEntries(rows.map(item => [storagePath(item), hang])),
+  });
   const respond = async (path, value) => {
     await jest.advanceTimersByTimeAsync(1900);
     expect(app.calls.at(-1).path).toBe(path);

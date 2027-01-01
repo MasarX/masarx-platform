@@ -83,16 +83,16 @@ function authorized(req: Request): boolean {
 }
 
 async function removeObject(row: Lease, url: string, key: string, signal: AbortSignal) {
-  // Storage's multi-delete endpoint takes exact names in the JSON payload.
-  // Do not interpolate an object name into a URL or follow credential redirects.
-  const response = await fetch(`${url}/storage/v1/object/${row.bucket_id}`, {
+  // Storage v1.70.3 awaits a single backend delete inside the transaction.
+  // Multi-delete can return names despite per-key S3 errors. validLease has
+  // already rejected escaping, empty and relative path segments.
+  const response = await fetch(`${url}/storage/v1/object/${row.bucket_id}/${row.object_name}`, {
     method: "DELETE", signal, redirect: "error",
     headers: {
-      apikey: key, "content-type": "application/json",
+      apikey: key,
       "x-tenant-storage-lease": row.lease_token,
       ...(!key.startsWith("sb_secret_") && { authorization: `Bearer ${key}` }),
     },
-    body: JSON.stringify({ prefixes: [row.object_name] }),
   });
   if (response.status !== 200 && response.status !== 404) {
     await response.body?.cancel();
@@ -102,12 +102,11 @@ async function removeObject(row: Lease, url: string, key: string, signal: AbortS
     return "storage_delete_failed";
   }
   const result = await response.json();
-  // The ledger reconciles an absent object on the next authorization. A
-  // generic 404 (including a missing bucket), or [] is not proof of deletion.
+  // Missing metadata goes to reconciliation. Neither a 404 nor a bulk
+  // receipt proves that the backend removed this object's bytes.
   if (response.status === 404 && result?.code === "NoSuchKey") return "missing_object";
-  if (response.status !== 200 || !Array.isArray(result) || result.length !== 1 ||
-    result[0]?.name !== row.object_name || ("is_delete_marker" in result[0] && result[0].is_delete_marker !== false) ||
-    ("bucket_id" in result[0] && result[0].bucket_id !== row.bucket_id)) return "storage_delete_failed";
+  if (response.status !== 200 || result?.message !== "Successfully deleted" ||
+    Object.keys(result).length !== 1) return "storage_delete_failed";
   return null;
 }
 
@@ -117,6 +116,10 @@ Deno.serve(withEdgeResponseContext(async (req: Request) => {
   const end = performance.now() + runtimeMs;
   if (req.method !== "POST") return refusal(405, "method_not_allowed");
   if (!authorized(req)) return refusal(401, "authorization_failed");
+  // Only a verified deployment can declare these semantics. Versioned
+  // buckets can acknowledge a delete marker while retaining prior bytes.
+  const backend = Deno.env.get("TENANT_STORAGE_ERASURE_BACKEND");
+  if (backend !== "file" && backend !== "s3-unversioned") return refusal(503, "worker_unconfigured");
   const key = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", ["SUPABASE_SERVICE_ROLE_KEY"]);
   const url = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL"]).replace(/\/+$/, "");
   const origin = URL.parse(url);
