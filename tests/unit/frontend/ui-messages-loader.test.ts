@@ -90,6 +90,18 @@ describe("shared UI message catalog loader (#1607)", () => {
     expect(readStringAt(portalAr, "help.title")).toBe("المساعدة");
   });
 
+  test.each([
+    ["en", "Developer Hub", "API keys", "Shipment creation requests · last 7 days", "Sandbox"],
+    ["ar", "مركز المطوّرين", "مفاتيح API", "طلبات إنشاء الشحنات خلال آخر ٧ أيام", "اختبار"],
+  ])("merges shared and Portal Developer Hub messages in %s", async (locale, title, keys, logs, sandbox) => {
+    const catalog = await loadPortalMessages(locale);
+    expect(readStringAt(catalog, "portal.developer")).toMatchObject({
+      title,
+      cards: { keys, logs },
+      reference: { sandbox },
+    });
+  });
+
   test("keeps packages/config/src/messages.ts as the single runtime loader for shared UI catalogs", () => {
     const directCatalogImport = /(?:packages\/config|@masarx\/config)\/messages\/(?:en|ar)\.json/;
     const relativeConfigCatalogImport = /\.\.\/messages\/(?:en|ar)\.json/;

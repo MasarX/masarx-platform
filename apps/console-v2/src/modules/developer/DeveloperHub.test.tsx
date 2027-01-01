@@ -13,6 +13,7 @@ describe('DeveloperHub', () => {
     vi.stubEnv('VITE_API_GATEWAY_BASE_URL', 'https://live.example.test');
     vi.stubEnv('VITE_API_GATEWAY_SANDBOX_BASE_URL', '');
     renderWithProviders(<DeveloperHub />, { locale: 'en', capabilities: ['api_gateway.read'] });
+    expect(document.documentElement.dir).toBe('ltr');
     expect(screen.getByTestId('developer-hub')).toBeInTheDocument();
     expect(screen.getByTestId('developer-card-keys')).toHaveTextContent('Available');
     expect(screen.getByTestId('developer-card-events')).toHaveTextContent('Restricted');
@@ -28,6 +29,19 @@ describe('DeveloperHub', () => {
     expect(screen.getByLabelText('Generated cURL request')).toHaveTextContent('/api/v1/shipments');
     expect(screen.getByLabelText('Generated cURL request')).toHaveTextContent('$MASARX_API_KEY');
     expect(screen.getByLabelText('Generated cURL request')).not.toHaveTextContent('mxk_');
+  });
+
+  it('isolates sandbox commands in the Arabic workspace', async () => {
+    const user = userEvent.setup();
+    vi.stubEnv('VITE_API_GATEWAY_BASE_URL', 'https://live.example.test');
+    vi.stubEnv('VITE_API_GATEWAY_SANDBOX_BASE_URL', 'https://sandbox.example.test');
+    renderWithProviders(<DeveloperHub />, { locale: 'ar', capabilities: ['api_gateway.read'] });
+    expect(document.documentElement.dir).toBe('rtl');
+    await user.click(screen.getByRole('button', { name: 'مرجع API' }));
+    const command = screen.getByLabelText('طلب cURL مُنشأ');
+    expect(command.querySelector('bdi')).toHaveTextContent('https://sandbox.example.test/api/v1/shipments');
+    expect(command).toHaveTextContent('$MASARX_SANDBOX_API_KEY');
+    expect(command).not.toHaveTextContent('live.example.test');
   });
 
   it('uses authorized outbound tools and onboarding only', () => {
