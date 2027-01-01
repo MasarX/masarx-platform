@@ -18,7 +18,8 @@ const policy = {
   webauthn_ready: true,
 };
 const resistant = { ...policy, require_phishing_resistant: true };
-const success = () => vi.fn().mockResolvedValue({ error: null });
+const registrationOff = { ...policy, webauthn_ready: false, recovery_codes_enabled: false };
+const success = () => vi.fn().mockResolvedValue({ data: { access_token: factorId }, error: null });
 
 function renderMfa(hasFactor: boolean, locale = 'en', data = policy, hasKey = hasFactor) {
   const rpc = vi.fn().mockResolvedValue({ data });
@@ -134,10 +135,21 @@ describe('authenticator verification', () => {
     spy.mockRestore();
   });
 
-  it('restricts a phishing-resistant challenge to WebAuthn', async () => {
-    const { authenticate, onVerified } = renderMfa(true, 'en', resistant);
+  it.each([
+    ['phishing-resistant challenge', true, resistant],
+    ['passkey-only admin with registration off', false, registrationOff],
+    ['resistant visit with registration off', true, { ...resistant, webauthn_ready: false }],
+  ] as const)('only authenticates an existing passkey for a %s', async (_, totp, requirement) => {
+    const { authenticate, register, enroll, onVerified } = renderMfa(totp, 'en', requirement, true);
+    authenticate.mockResolvedValueOnce({ error: new Error('Unavailable') });
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    const useKey = await screen.findByRole('button', { name: 'Use a passkey' });
+    await userEvent.click(useKey);
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(onVerified).not.toHaveBeenCalled();
+    await userEvent.click(useKey);
+    expect(register).not.toHaveBeenCalled();
+    expect(enroll).not.toHaveBeenCalled();
     expect(authenticate).toHaveBeenCalledWith({ factorId: 'key' });
     expect(onVerified).toHaveBeenCalledOnce();
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -145,10 +157,14 @@ describe('authenticator verification', () => {
   });
 
   it('offers a self-only exit even when the visit requires an unavailable passkey', async () => {
-    const { rpc, onVerified } = renderMfa(false);
+    const { rpc, onVerified, register, enroll } = renderMfa(false);
     const visit = { ...resistant, webauthn_ready: false, support_session_id: 'visit' };
     rpc.mockResolvedValueOnce({ data: visit });
     await userEvent.click(screen.getByText('Continue'));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.queryByText('Set up a passkey')).toBeNull();
+    expect(enroll).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
     await userEvent.click(await screen.findByText('End support visit'));
     expect(rpc).toHaveBeenLastCalledWith('support_access_end_v1', { p_session_id: 'visit' });
     expect(onVerified).not.toHaveBeenCalled();

@@ -5,10 +5,7 @@ SET LOCAL lock_timeout = '10s';
 CREATE OR REPLACE FUNCTION request_guard.mfa_policy_allows_v1()
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $function$
 DECLARE
-  v_claims jsonb;
-  v_policy jsonb;
-  v_aal integer;
-  v_methods text[];
+  v_claims jsonb; v_policy jsonb; v_aal integer; v_methods text[];
 BEGIN
   v_claims := nullif(current_setting('request.jwt.claims', true), '')::jsonb;
   v_aal := CASE v_claims->>'aal' WHEN 'aal3' THEN 3 WHEN 'aal2' THEN 2 ELSE 1 END;
@@ -57,24 +54,18 @@ DECLARE
   v_path text := current_setting('request.path', true);
   v_method text := current_setting('request.method', true);
 BEGIN
-  IF current_user <> 'authenticated' THEN
-    RETURN;
-  END IF;
+  IF current_user <> 'authenticated' THEN RETURN; END IF;
   v_session_id := nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'session_id';
   IF v_session_id IS NOT NULL AND request_guard.session_revoked_v1(v_session_id) THEN
     RAISE EXCEPTION 'Auth session revoked' USING ERRCODE = 'PT401';
   END IF;
-  -- These self-service RPCs are the only database calls made while the
-  -- session is still at aal1 during the MFA ceremony.
   IF v_method = 'POST' AND v_path = '/rpc/tenant_user_invite_accept_v1' THEN RETURN; END IF;
-  IF (v_method = 'POST' AND v_path IN (
-    '/rpc/mfa_policy_for_user_v1',
-    '/rpc/mfa_webauthn_readiness_v1'
-  )) IS NOT TRUE AND NOT request_guard.privileged_session_allowed_v1() THEN
+  -- AAL1 discovery still respects support-session restrictions.
+  IF (v_method = 'POST' AND v_path IN ('/rpc/mfa_policy_for_user_v1', '/rpc/mfa_webauthn_readiness_v1')) IS NOT TRUE
+     AND NOT request_guard.privileged_session_allowed_v1() THEN
     RAISE EXCEPTION 'mfa_required' USING ERRCODE = 'PT403';
   END IF;
-  IF NOT request_guard.support_session_allows_v1(
-       COALESCE(v_method, ''), COALESCE(v_path, '')) THEN
+  IF NOT request_guard.support_session_allows_v1(COALESCE(v_method, ''), COALESCE(v_path, '')) THEN
     RAISE EXCEPTION 'support_access_view_only' USING ERRCODE = 'PT403';
   END IF;
 END;

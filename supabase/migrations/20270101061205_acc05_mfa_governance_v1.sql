@@ -1,5 +1,5 @@
--- ACC-05 MFA governance. Policy rows are tenant/role scoped. Recovery material is
--- belongs exclusively to Supabase Auth, which issues and verifies the session.
+-- ACC-05 follows hierarchy (#3017), assignment windows (#3013), then scoped RBAC (#3087).
+-- Supabase Auth owns recovery codes. WebAuthn readiness controls new registrations only.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS public.mfa_break_glass_approvals (
 
 CREATE OR REPLACE FUNCTION public.mfa_validate_org_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
-DECLARE v_role_org UUID; v_user_org UUID;
+DECLARE v_users UUID[];
 BEGIN
   IF TG_TABLE_NAME = 'mfa_requirement_policies' THEN
     -- Any two roles can be co-assigned. Serialize changes before checking the final rows.
@@ -79,34 +79,22 @@ BEGIN
         AND is_active HAVING bool_or(require_phishing_resistant) AND NOT bool_and(webauthn_ready)) THEN
       RAISE EXCEPTION 'Phishing resistance requires WebAuthn readiness' USING ERRCODE = '23514';
     END IF;
-    IF NEW.role_id IS NULL THEN RETURN NEW; END IF;
-    SELECT organization_id INTO v_role_org FROM public.rbac_roles WHERE id = NEW.role_id;
-    IF v_role_org IS NULL OR v_role_org IS DISTINCT FROM NEW.organization_id THEN
+    IF NEW.role_id IS NOT NULL AND NOT EXISTS (SELECT FROM public.rbac_roles WHERE id = NEW.role_id AND organization_id = NEW.organization_id) THEN
       RAISE EXCEPTION 'MFA role policy organization mismatch' USING ERRCODE = '23514';
     END IF;
   ELSIF TG_TABLE_NAME = 'mfa_backup_factors' THEN
-    SELECT organization_id INTO v_user_org FROM public.users WHERE id = NEW.user_id;
-    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
-      RAISE EXCEPTION 'MFA record organization mismatch' USING ERRCODE = '23514';
-    END IF;
+    v_users := ARRAY[NEW.user_id];
   ELSIF TG_TABLE_NAME = 'mfa_break_glass_requests' THEN
-    SELECT organization_id INTO v_user_org FROM public.users WHERE id = NEW.target_user_id;
-    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
-      RAISE EXCEPTION 'MFA record organization mismatch' USING ERRCODE = '23514';
-    END IF;
-    SELECT organization_id INTO v_user_org FROM public.users WHERE id = NEW.requested_by;
-    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
-      RAISE EXCEPTION 'MFA requester organization mismatch' USING ERRCODE = '23514';
-    END IF;
+    v_users := ARRAY[NEW.target_user_id, NEW.requested_by];
   ELSIF TG_TABLE_NAME = 'mfa_break_glass_approvals' THEN
-    SELECT organization_id INTO v_user_org FROM public.mfa_break_glass_requests WHERE id = NEW.request_id;
-    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
+    IF NOT EXISTS (SELECT FROM public.mfa_break_glass_requests WHERE id = NEW.request_id AND organization_id = NEW.organization_id) THEN
       RAISE EXCEPTION 'MFA approval request organization mismatch' USING ERRCODE = '23514';
     END IF;
-    SELECT organization_id INTO v_user_org FROM public.users WHERE id = NEW.approver_user_id;
-    IF v_user_org IS NULL OR v_user_org IS DISTINCT FROM NEW.organization_id THEN
-      RAISE EXCEPTION 'MFA approver organization mismatch' USING ERRCODE = '23514';
-    END IF;
+    v_users := ARRAY[NEW.approver_user_id];
+  END IF;
+  IF EXISTS (SELECT FROM unnest(v_users) AS person(id) WHERE NOT EXISTS (
+      SELECT FROM public.users u WHERE u.id = person.id AND u.organization_id = NEW.organization_id)) THEN
+    RAISE EXCEPTION 'MFA record organization mismatch' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END;
@@ -161,14 +149,10 @@ CREATE TRIGGER mfa_break_glass_requests_validate BEFORE INSERT OR UPDATE ON publ
 CREATE TRIGGER mfa_break_glass_approvals_validate BEFORE INSERT OR UPDATE ON public.mfa_break_glass_approvals
   FOR EACH ROW EXECUTE FUNCTION public.mfa_validate_org_v1();
 
--- ACC-04 and ACC-02 can land independently. Until ACC-04 backfills the start, use assigned_at.
-ALTER TABLE public.rbac_user_role_assignments
-  ADD COLUMN IF NOT EXISTS effective_from timestamptz,
-  ADD COLUMN IF NOT EXISTS effective_to timestamptz;
-
--- Concurrent role assignments may tighten but cannot relax the tenant minimum.
+-- Bind both RBAC projections at migration time. A scoped role tightens the session
+-- without granting tenant-wide permissions. Include branch roles by their tenant key.
 CREATE FUNCTION public.mfa_effective_policy_v1(p_org UUID, p_user UUID, p_support_org UUID DEFAULT NULL)
-RETURNS JSONB LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $function$
+RETURNS JSONB LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp RETURN (
   SELECT jsonb_build_object(
     'organization_id', p_org, 'required', coalesce(max(required_aal) >= 2 OR bool_or(require_phishing_resistant), false),
     'required_aal', coalesce(max(required_aal), 1),
@@ -178,12 +162,16 @@ RETURNS JSONB LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $fun
     'webauthn_ready', coalesce(bool_and(webauthn_ready), true)
   ) FROM public.mfa_requirement_policies p
   WHERE p.organization_id IN (p_org, p_support_org) AND p.is_active AND (p.scope_type = 'tenant' OR EXISTS (
-    SELECT 1 FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r ON r.id = a.role_id
-    WHERE a.organization_id = p.organization_id AND a.user_id = p_user AND a.role_id = p.role_id
-      AND a.revoked_at IS NULL AND coalesce(a.effective_from, a.assigned_at) <= now()
-      AND (a.effective_to IS NULL OR a.effective_to > now()) AND r.is_active AND r.organization_id = p.organization_id
+    SELECT FROM public.rbac_roles r WHERE r.id = p.role_id AND r.organization_id = p.organization_id AND r.is_active AND (
+      EXISTS (SELECT FROM public.rbac_effective_assignments_v1 a
+        WHERE a.organization_id = r.organization_id AND a.user_id = p_user AND a.role_id = r.id)
+      OR EXISTS (SELECT FROM public.rbac_scoped_assignments_v1 a
+        WHERE a.organization_id = r.organization_id AND a.user_id = p_user AND a.role_key = r.key
+          AND a.scope_node_id IS NOT NULL AND a.revoked_at IS NULL
+          AND a.effective_from <= now() AND (a.effective_to IS NULL OR a.effective_to > now()))
+    )
   ))
-$function$;
+);
 REVOKE ALL ON FUNCTION public.mfa_effective_policy_v1(UUID, UUID, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
 CREATE OR REPLACE FUNCTION public.mfa_policy_for_user_v1(p_user_id UUID DEFAULT auth.uid())

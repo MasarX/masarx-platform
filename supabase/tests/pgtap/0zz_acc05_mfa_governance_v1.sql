@@ -38,23 +38,25 @@ CREATE FUNCTION pg_temp.check_mfa() RETURNS SETOF text LANGUAGE plpgsql AS $$ DE
   first_id uuid := gen_random_uuid(); second_id uuid := gen_random_uuid();
   check_mfa_request uuid; privileged_request uuid;
   visit_id uuid := gen_random_uuid(); other_visit uuid := gen_random_uuid();
-  scope_id uuid := gen_random_uuid(); role_id uuid;
+  region uuid := gen_random_uuid(); node uuid; role_id uuid; window_case record;
   guard_sql constant text := 'SELECT request_guard.enforce_privileged_session_v1()';
 BEGIN
-  INSERT INTO public.organizations(id, name, slug) VALUES (org, 'MFA test', 'mfa-' || org);
+  INSERT INTO public.organizations(id, name, slug) SELECT id, 'MFA test', 'mfa-' || id FROM unnest(ARRAY[org, visited]) id;
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, access_scope_type, status)
     SELECT id, org, id || '@example.test', 'MFA test', 'super_admin', 'platform', 'active'
     FROM unnest(ARRAY[admin_id, first_id, second_id]) id;
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, access_scope_type, status)
     VALUES (member, org, member || '@example.test', 'MFA member', 'ops_admin', 'tenant', 'active');
-  PERFORM public.provision_rbac_roles_from_templates_v1(org, ARRAY['finance'], member);
-  SELECT id INTO STRICT role_id FROM public.rbac_roles WHERE organization_id = org AND key = 'finance';
+  SELECT r.role_id INTO STRICT role_id FROM public.provision_rbac_roles_from_templates_v1(org, ARRAY['finance'], member) r;
   INSERT INTO public.rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id)
     VALUES (org, member, role_id, member) ON CONFLICT DO NOTHING;
 
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.sign_in(admin_id, 'aal2');
-  PERFORM api.mfa_upsert_requirement_policy_v1('tenant', NULL, 2::smallint);
+  PERFORM api.mfa_upsert_requirement_policy_v1('tenant', p_webauthn_ready => false);
+  PERFORM pg_temp.sign_in(admin_id, 'aal2', 'mfa/webauthn');
+  RETURN NEXT lives_ok(guard_sql, 'registration off still accepts a verified admin passkey');
+  PERFORM api.mfa_upsert_requirement_policy_v1('tenant');
   PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 1::smallint);
   RETURN NEXT throws_ok($q$SELECT api.mfa_upsert_requirement_policy_v1('tenant', NULL, 3::smallint)$q$,
     '22023', 'Invalid MFA policy', 'cannot activate unsupported tenant AAL3');
@@ -116,18 +118,24 @@ BEGIN
   PERFORM api.mfa_upsert_requirement_policy_v1('role', role_id, 2::smallint, true);
   PERFORM pg_temp.sign_in(member, 'aal2');
   RESET ROLE;
-  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public.rbac_user_role_assignments'::regclass AND attname = 'scope_node_id') THEN
-    INSERT INTO public.hierarchy_nodes(id, organization_id, node_type, node_key, label_en, label_ar)
-      VALUES (scope_id, org, 'region', scope_id::text, 'Region', 'منطقة');
-    UPDATE public.rbac_user_role_assignments SET scope_node_id = scope_id WHERE user_id = member;
-  END IF;
-  UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 hour' WHERE user_id = member;
-  RETURN NEXT ok(request_guard.privileged_session_allowed_v1(), 'future assignment does not require passkey');
-  UPDATE public.rbac_user_role_assignments SET effective_from = now() - interval '1 hour', effective_to = now() WHERE user_id = member;
-  RETURN NEXT ok(request_guard.privileged_session_allowed_v1(), 'exclusive expiry does not require passkey');
-  UPDATE public.rbac_user_role_assignments SET effective_from = now(), effective_to = NULL WHERE user_id = member;
-  RETURN NEXT ok(NOT request_guard.privileged_session_allowed_v1(), 'active role tightens MFA even with a hierarchy scope');
-  INSERT INTO public.organizations(id, name, slug) VALUES (visited, 'Support test', 'support-' || visited);
+  INSERT INTO public.organization_memberships(organization_id, user_id, role_key) VALUES (org, member, 'member');
+  INSERT INTO public.hierarchy_nodes(id, organization_id, node_type, node_key, label_en, label_ar, source_table, source_id)
+    VALUES (region, org, 'region', region::text, 'Region', 'منطقة', NULL, NULL),
+           (member, org, 'user', member::text, 'Member', 'عضو', 'users', member);
+  INSERT INTO public.hierarchy_edges(parent_node_id, child_node_id) VALUES (region, member);
+  FOREACH node IN ARRAY ARRAY[NULL::uuid, region] LOOP
+    FOR window_case IN SELECT * FROM (VALUES
+      ('future', now() + interval '1 hour', NULL, false), ('expired', now() - interval '1 hour', now(), false),
+      ('active', now(), NULL, true)) w(label, starts, ends, expected) LOOP
+      UPDATE public.rbac_user_role_assignments SET scope_node_id = node, effective_from = window_case.starts,
+        effective_to = window_case.ends WHERE user_id = member;
+      SET LOCAL ROLE authenticated;
+      RETURN NEXT is(public.user_has_permission_v1('finance.read', org), node IS NULL AND window_case.expected, window_case.label || ' tenant permission');
+      RETURN NEXT is(public.user_has_permission_v1('finance.read', org, region), window_case.expected, window_case.label || ' region permission');
+      RETURN NEXT is(request_guard.privileged_session_allowed_v1(), NOT window_case.expected, window_case.label || ' TOTP access');
+      RESET ROLE;
+    END LOOP;
+  END LOOP;
   INSERT INTO public.mfa_requirement_policies(organization_id, require_phishing_resistant) VALUES (visited, true);
   INSERT INTO public.tenant_support_sessions(id, organization_id, staff_user_id, reason, expires_at)
     VALUES (visit_id, visited, admin_id, 'Synthetic visit', now() + interval '5 minutes'),

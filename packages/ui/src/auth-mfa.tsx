@@ -67,9 +67,9 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
     setVisit(policy.support_session_id ?? null);
     const key = data.webauthn[0]?.id;
     const resistant = policy.require_phishing_resistant;
-    if (resistant && !policy.webauthn_ready) throw new Error("WebAuthn unavailable");
+    if (!key && resistant && !policy.webauthn_ready) throw new Error("WebAuthn unavailable");
     setCanRecover(!resistant && policy.recovery_codes_enabled && data.recovery_code.length > 0);
-    if (key && policy.webauthn_ready) {
+    if (key) {
       setPasskey(key);
       if (resistant || !data.totp.length) return;
     }
@@ -83,7 +83,6 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
       return;
     }
 
-    if (key) throw new Error("WebAuthn unavailable");
     // An abandoned setup has no usable key after a reload.
     for (const factor of data.all) {
       if (factor.factor_type === "totp" && factor.status === "unverified") {
@@ -101,10 +100,10 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
   }
 
   async function verifyPasskey() {
-    const { error } = passkey
+    const { data, error } = passkey
       ? await mfa.webauthn.authenticate({ factorId: passkey })
       : await mfa.webauthn.register({ friendlyName: t("passkeyName") });
-    if (error) throw error;
+    if (error || !data?.access_token) throw new Error("WebAuthn verification failed");
     await onVerified();
   }
 
