@@ -277,6 +277,7 @@ describe('ui-resource-download workflow_runs.output_url origin and HTTPS enforce
   function buildDownloadHandler(outputUrl, env = {}) {
     const createClient = () => ({
       rpc: async (name) => {
+        if (name === 'audit_sensitive_access_v1') return { data: null, error: null };
         if (name === 'ui_get_workflow_run_output_status_v1') {
           return {
             data: {

@@ -6,7 +6,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(26);
+SELECT plan(28);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_b08_pod_identity_asset_visibility_v1()
 RETURNS SETOF TEXT
@@ -19,6 +19,7 @@ DECLARE
   v_driver UUID := gen_random_uuid();
   v_ops_user UUID := gen_random_uuid();
   v_platform_user UUID := gen_random_uuid();
+  v_correlation UUID := gen_random_uuid();
   v_foreign_user UUID := gen_random_uuid();
   v_branch UUID := gen_random_uuid();
   v_vehicle UUID := gen_random_uuid();
@@ -400,6 +401,8 @@ BEGIN
     'shipment POD asset download rejects artifacts linked to a different shipment'
   );
 
+  PERFORM set_config('request.correlation_id', '', true);
+  PERFORM set_config('request.headers', jsonb_build_object('x-correlation-id', v_correlation)::text, true);
   PERFORM set_config('request.jwt.claim.sub', v_platform_user::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object(
     'role', 'authenticated', 'sub', v_platform_user,
@@ -415,6 +418,21 @@ BEGIN
   LIMIT 1;
   RETURN NEXT ok(v_download_key LIKE '%' || 'pod-identity-photo.jpg',
     'platform caller downloads a POD asset through the visible parent shipment');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT is(
+    (SELECT count(*) FROM public.audit_events
+     WHERE correlation_id = v_correlation AND action = 'security.sensitive_downloaded'),
+    1::bigint, 'platform POD download writes exactly one correlated event'
+  );
+  RETURN NEXT ok(EXISTS (
+    SELECT 1 FROM public.audit_events
+    WHERE correlation_id = v_correlation AND action = 'security.sensitive_downloaded'
+      AND organization_id = v_org AND actor_user_id = v_platform_user
+      AND resource_type = 'pod_artifact' AND resource_id = v_photo_artifact_id::text
+      AND metadata->>'shipment_id' = v_shipment::text AND metadata->>'access_kind' = 'download'
+  ), 'platform download records the authorized shipment tenant, actor and artifact');
+  EXECUTE 'SET LOCAL ROLE authenticated';
 
   PERFORM set_config('request.jwt.claim.sub', v_foreign_user::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object(

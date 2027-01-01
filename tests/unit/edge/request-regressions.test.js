@@ -77,6 +77,7 @@ describe('organization profile branding authority and compensation', () => {
         actor_user_id: actor, organization_id: org,
         profile: { ...old, name: args.p_args.name || old.name }, logo: null,
       } };
+      if (name === 'audit_sensitive_access_v1') return { data: null, error: null };
       throw new Error('Unexpected user RPC '+name);
     });
     const serviceRpc = jest.fn(async (name) => {
@@ -505,19 +506,26 @@ describe('UI resource download storage paths', () => {
   function downloadHandler(filePath) {
     const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: 'https://storage.example.test/signed' }], error: null }));
     const from = jest.fn(() => ({ createSignedUrls }));
-    const rpc = jest.fn(async (name) => {
+    const userRpc = jest.fn(async (name) => {
       if (name === 'ui_read_registry_v1') return { data: { resources: [{
         key: 'exports', download: { bucket: 'reports', path_column: 'file_path' },
       }] }, error: null };
       if (name === 'ui_get_resource_v1') return { data: { organization_id: organizationId, file_path: filePath }, error: null };
       throw new Error(`Unexpected RPC: ${name}`);
     });
-    const createClient = jest.fn(() => ({ rpc, storage: { from } }));
+    const serviceRpc = jest.fn(async (name) => {
+      if (name === 'audit_sensitive_access_v1') return { data: null, error: null };
+      throw new Error(`Unexpected service RPC: ${name}`);
+    });
+    const createClient = jest.fn((_url, key) => ({
+      rpc: key === 'service' ? serviceRpc : userRpc,
+      storage: { from },
+    }));
     const handler = loadHandler('ui-resource-download', {
       env: { EDGE_SUPABASE_URL: 'https://api.example.test', EDGE_SUPABASE_ANON_KEY: 'anon', EDGE_SUPABASE_SERVICE_ROLE_KEY: 'service' },
       createClient,
     });
-    return { handler, from, createSignedUrls };
+    return { handler, from, createSignedUrls, createClient, userRpc, serviceRpc };
   }
 
   test.each([
@@ -537,6 +545,75 @@ describe('UI resource download storage paths', () => {
     expect(response.status).toBe(200);
     expect(from).toHaveBeenCalledWith(bucket);
     expect(createSignedUrls).toHaveBeenCalledWith([key], 900);
+  });
+
+  test.each([
+    ['ready URL', { output_url: 'https://api.example.test/report.pdf' }],
+    ['signed object', { output_file_path: `${organizationId}/report.pdf`, output_bucket: 'reports' }],
+  ])('audits the authorized workflow run despite a conflicting resource id for a %s', async (_case, output) => {
+    const workflowRunId = randomUUID();
+    const { handler, userRpc, serviceRpc } = downloadHandler();
+    userRpc.mockResolvedValueOnce({ data: { organization_id: organizationId, ...output }, error: null });
+    const response = await handler(new Request(`https://api.example.test/functions/v1/ui-resource-download?id=${randomUUID()}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer user', 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow_run_id: workflowRunId }),
+    }));
+    expect(response.status).toBe(200);
+    expect(userRpc).toHaveBeenCalledWith('ui_get_workflow_run_output_status_v1', expect.objectContaining({
+      p_workflow_run_id: workflowRunId,
+    }));
+    expect(serviceRpc).toHaveBeenCalledTimes(1);
+    expect(serviceRpc).toHaveBeenCalledWith('audit_sensitive_access_v1', expect.objectContaining({
+      p_resource_type: 'workflow_output', p_resource_id: workflowRunId, p_organization_id: organizationId,
+    }));
+  });
+
+  test('POD POST forwards the correlation ID to the authorized API call without a second audit write', async () => {
+    const shipmentId = randomUUID();
+    const artifactId = randomUUID();
+    const correlationId = randomUUID();
+    const key = `${organizationId}/pod.jpg`;
+    const { handler, createClient, userRpc, serviceRpc, createSignedUrls } = downloadHandler();
+    userRpc.mockResolvedValueOnce({ data: [{ storage_bucket: 'proofs', storage_key: key }], error: null });
+    const response = await handler(new Request('https://api.example.test/functions/v1/ui-resource-download', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user', 'content-type': 'application/json', 'x-correlation-id': correlationId },
+      body: JSON.stringify({ resource: 'shipment_pod_asset', id: artifactId, shipment_id: shipmentId }),
+    }));
+    expect(response.status).toBe(200);
+    expect(createClient.mock.calls[0][2]).toMatchObject({
+      db: { schema: 'api' }, global: { headers: { 'x-correlation-id': correlationId } },
+    });
+    expect(userRpc).toHaveBeenNthCalledWith(1, 'ui_get_shipment_pod_asset_download_v1', {
+      p_shipment_id: shipmentId, p_artifact_id: artifactId,
+    });
+    expect(userRpc).toHaveBeenCalledTimes(2);
+    expect(createSignedUrls).toHaveBeenCalledWith([key], 900);
+    expect(serviceRpc).not.toHaveBeenCalled();
+  });
+
+  test('forwards canonical correlation and target tenant to the audit RPC', async () => {
+    const correlationId = randomUUID();
+    const actorUserId = randomUUID();
+    const encoded = (value) => Buffer.from(value).toString('base64url');
+    const token = `${encoded(JSON.stringify({ alg: 'none', typ: 'JWT' }))}.${encoded(JSON.stringify({ sub: actorUserId, role: 'authenticated' }))}.signature`;
+    const { handler, createClient, userRpc, serviceRpc } = downloadHandler(`${organizationId}/report.pdf`);
+    const response = await handler(new Request('https://api.example.test/functions/v1/ui-resource-download?resource=exports&id=record', {
+      headers: { authorization: `Bearer ${token}`, 'x-correlation-id': correlationId },
+    }));
+    expect(response.status).toBe(200);
+    expect(createClient.mock.calls[0][2].global.headers).toEqual(expect.objectContaining({
+      'x-correlation-id': correlationId,
+    }));
+    expect(serviceRpc).toHaveBeenCalledWith('audit_sensitive_access_v1', expect.objectContaining({
+      p_organization_id: organizationId,
+      p_metadata: expect.objectContaining({ correlation_id: correlationId, actor_user_id: actorUserId }),
+    }));
+    expect(userRpc).not.toHaveBeenCalledWith('audit_sensitive_access_v1', expect.anything());
+    expect(createClient.mock.calls[1][2].global.headers).toEqual(expect.objectContaining({
+      'x-correlation-id': correlationId,
+    }));
   });
 
   test.each([

@@ -1,6 +1,6 @@
 import { withEdgeResponseContext } from "../_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
+import { canonicalStorageKey, decodeJwtPayload, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 
@@ -182,6 +182,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   if (!token) {
     return withCorsJson(401, { error: "Missing authorization token." }, corsHeaders);
   }
+  const tokenClaims = decodeJwtPayload(token);
+  const actorUserId = typeof tokenClaims?.sub === "string" ? tokenClaims.sub : "";
 
   let body: JsonRecord = {};
   if (req.method !== "GET") {
@@ -211,7 +213,12 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { headers: {
+      Authorization: `Bearer ${token}`,
+      "x-correlation-id": correlationId,
+      ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+      ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
+    } },
   });
 
   const expiresRaw = Number.parseInt(String(body.expires_seconds ?? url.searchParams.get("expires_seconds") ?? ""), 10);
@@ -223,7 +230,59 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const serviceClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
     db: { schema: "api" },
+    global: { headers: {
+      "x-correlation-id": correlationId,
+      ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+      ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
+    } },
   });
+
+  const emitDownloadAudit = async (
+    resourceType: string,
+    resourceId: string,
+    organizationId: string,
+    metadata: JsonRecord = {},
+  ) => {
+    const normalizedResourceType = resourceType.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^([^a-z])/, "download_$1");
+    if (!organizationId) {
+      logStructured("error", "ui_resource_download.audit_failed", {
+        service: "ui-resource-download",
+        correlation_id: correlationId,
+        trace_id: trace.trace_id,
+        resource_type: normalizedResourceType,
+        reason: "tenant_attribution_unavailable",
+      });
+      return false;
+    }
+    // The user RPCs above establish authorization and tenant scope. The audit sink is
+    // service-role-only, matching the append-only audit boundary used by other Edge code.
+    const { error } = await serviceClient.rpc("audit_sensitive_access_v1", {
+      p_action: "security.sensitive_downloaded",
+      p_resource_type: normalizedResourceType,
+      p_resource_id: resourceId,
+      p_organization_id: organizationId,
+      p_metadata: {
+        ...metadata,
+        correlation_id: correlationId,
+        ...(actorUserId ? { actor_user_id: actorUserId } : {}),
+      },
+    });
+    if (error) {
+      logStructured("error", "ui_resource_download.audit_failed", {
+        service: "ui-resource-download",
+        correlation_id: correlationId,
+        trace_id: trace.trace_id,
+        resource_type: normalizedResourceType,
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const denyWithoutAudit = async (resourceType: string, resourceId: string, organizationId: string) => {
+    const recorded = await emitDownloadAudit(resourceType, resourceId, organizationId);
+    return recorded ? null : withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
+  };
 
   if (workflowRunId) {
     const { data: status, error: statusError } = await userClient.rpc(
@@ -246,6 +305,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       if (!trustedReadyUrl) {
         return withCorsJson(403, { error: "Workflow output URL is not allowed." }, corsHeaders);
       }
+      const auditFailure = await denyWithoutAudit("workflow_output", workflowRunId, getString(statusRecord?.organization_id));
+      if (auditFailure) return auditFailure;
       return withCorsJson(200, {
         url: trustedReadyUrl,
         expires_at:
@@ -279,6 +340,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (!signedUrl) {
       return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
     }
+
+    const auditFailure = await denyWithoutAudit("workflow_output", workflowRunId, getString(statusRecord?.organization_id));
+    if (auditFailure) return auditFailure;
 
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
@@ -337,6 +401,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
     }
 
+    // The POD RPC emits its own event at the canonical read boundary.
+
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
       expires_at: signedRecord?.expires_at ?? signedRecord?.expiration ?? null,
@@ -362,6 +428,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     if (signedError || !signedUrl) {
       return withCorsJson(502, { error: checkedFile.failed }, corsHeaders);
     }
+    const auditFailure = await denyWithoutAudit(resource, id, getString(fileRecord?.organization_id));
+    if (auditFailure) return auditFailure;
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
       mime_type: getString(fileRecord?.mime_type) || null,
@@ -442,6 +510,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   if (!urlValue) {
     return withCorsJson(502, { error: "Signed URL missing." }, corsHeaders);
   }
+
+  const auditFailure = await denyWithoutAudit(resource, id, getString(recordData?.organization_id));
+  if (auditFailure) return auditFailure;
 
   return withCorsJson(200, {
     url: publicStorageUrl(urlValue),
