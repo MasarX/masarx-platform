@@ -141,7 +141,8 @@ describe.each(["en", "ar"] as const)("shared sign-in validation (%s)", (locale) 
       expect(radio.className.split(/\s+/)).toEqual(
         expect.arrayContaining(["appearance-none", "rounded-full", "forced-colors:appearance-auto"])
       );
-      // The 20px circle takes its 44px target from the wrapping label.
+      // The input itself must meet the 24px minimum even inside the larger label.
+      expect(radio.className.split(/\s+/)).toEqual(expect.arrayContaining(["size-6", "shrink-0"]));
       expect(radio.closest("label")?.className.split(/\s+/)).toContain("min-h-[44px]");
     }
   });
@@ -221,7 +222,7 @@ describe("radio outline and dot contrast (#440)", () => {
     };
 
     const ring = token(tokenOf(/^border-(ui-[\w-]+)$/));
-    const dot = token(tokenOf(/^checked:bg-(ui-[\w-]+)$/));
+    const dot = token(tokenOf(/^checked:before:bg-(ui-[\w-]+)$/));
     for (const bg of [token("--ui-paper"), token("--ui-surface")]) {
       expect(contrast(ring, bg)).toBeGreaterThanOrEqual(3);
       expect(contrast(dot, bg)).toBeGreaterThanOrEqual(3);

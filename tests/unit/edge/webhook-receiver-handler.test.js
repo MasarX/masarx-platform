@@ -12,6 +12,9 @@ const INBOX_ID = '22222222-2222-4222-8222-222222222222';
 const CANONICAL_ID = '33333333-3333-4333-8333-333333333333';
 const BODY_ID = '44444444-4444-4444-8444-444444444444';
 
+// Cache only transpiled source. Each handler still gets a fresh VM and module state.
+const compiledCache = new Map();
+
 // Run the complete production entrypoint and its actual local shared modules.
 // Only the environment, HTTP boundary and background lifetime are substituted.
 function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchStatus = 200, rpcError, backgroundGate, rejectDbJwtStatus, entrypointName = 'webhook-receiver', fetchImpl } = {}) {
@@ -73,10 +76,14 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
     if (cache.has(resolved)) return cache.get(resolved).exports;
     const module = { exports: {} };
     cache.set(resolved, module);
-    const compiled = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
-      fileName: resolved.replace(/\.mjs$/, '.ts'),
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText;
+    let compiled = compiledCache.get(resolved);
+    if (!compiled) {
+      compiled = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
+        fileName: resolved.replace(/\.mjs$/, '.ts'),
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      compiledCache.set(resolved, compiled);
+    }
     const execute = vm.runInContext('(function(require,module,exports){\n' + compiled + '\n})', sandbox, {
       filename: resolved, timeout: 1000,
     });
@@ -132,7 +139,7 @@ describe('gateway full entrypoint auth composition', () => {
     const response = await app.handler(req);
     expect(response.status).toBe(500);
     expect(app.logs.find(log => log.event === 'edge.rpc.intake_failed')).toMatchObject({
-      trace_id: REQUEST_ID.replace(/-/g, ''), request_id: null, rpc_status: 502,
+      trace_id: REQUEST_ID.replace(/-/g, ''), request_id: REQUEST_ID, rpc_status: 502,
     });
     expect(JSON.stringify(app.logs)).not.toContain(personalValue);
   });
@@ -191,7 +198,7 @@ describe('gateway full entrypoint auth composition', () => {
     expect(response.status).toBe(500);
     expect(app.calls).toHaveLength(1);
     expect(app.calls[0].headers.get('apikey')).toBe('fixture.db.jwt');
-    expect(await response.text()).toContain('Failed to process API gateway intake');
+    expect(await response.text()).toContain('\"error\":{\"code\":\"http_500\"}');
   });
 
   test.each(['transport-error', 'null-body', 'failed-response'])('gateway safely handles %s intake', async mode => {
@@ -205,7 +212,7 @@ describe('gateway full entrypoint auth composition', () => {
     expect(app.calls).toHaveLength(1);
     expect(new URL(app.calls[0].url).pathname).toBe(intake);
     const exposed = await response.text();
-    expect(exposed).toContain('Failed to process API gateway intake');
+    expect(exposed).toContain('\"error\":{\"code\":\"http_500\"}');
     for (const text of ['fixture upstream failure', 'fixture transport unavailable', 'fixture.db.jwt', 'sb_secret_fixture']) expect(exposed).not.toContain(text);
   });
 
@@ -304,7 +311,7 @@ describe('gateway full entrypoint auth composition', () => {
     const response = await app.handler(gatewayRequest());
     expect(response.status).toBe(429);
     expect(response.headers.get('retry-after')).toBe('120');
-    await expect(response.json()).resolves.toMatchObject({ error: 'rate_limited' });
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'rate_limited' } });
   });
 
   test.each(['application/json', 'text/plain'])('gateway answers 413 to an oversize %s body before intake', async contentType => {
@@ -355,7 +362,7 @@ describe('gateway full entrypoint auth composition', () => {
         : call('/api/v1/shipments/ORDER-1?token=' + key));
       expect(response.status).toBe(401);
       const text = await response.text();
-      expect(text).toContain('Send the API key in a header');
+      expect(text).toContain('\"error\":{\"code\":\"http_401\"}');
       expect(app.calls).toEqual([]);
       expect(JSON.stringify(app.logs) + text).not.toContain(key);
     });
@@ -370,7 +377,7 @@ describe('gateway full entrypoint auth composition', () => {
       const app = gateway(() => json({ action: 'error', status: 401, body: { error: 'invalid_token' } }));
       const response = await app.handler(call('/api/v1/shipments/ORDER-1', { authorization: 'Bearer ' + clientKey() }));
       expect(response.status).toBe(401);
-      await expect(response.json()).resolves.toMatchObject({ error: 'invalid_token' });
+      await expect(response.json()).resolves.toMatchObject({ error: { code: 'invalid_token' } });
     });
   });
 
@@ -407,13 +414,51 @@ describe('webhook full entrypoint intake timeout', () => {
       expect(app.calls).toHaveLength(1);
       expect(response.status).toBe(500);
       const exposed = await response.text() + JSON.stringify(app.logs);
-      expect(exposed).toContain('Failed to process webhook intake');
+      expect(exposed).toContain('\"error\":{\"code\":\"http_500\"}');
       expect(exposed).not.toContain('fixture.db.jwt');
       expect(exposed).not.toContain('fixture-source-token');
     } finally { clearTimeout(guard); }
   });
 });
 describe('webhook full entrypoint canonical identity', () => {
+  test.each([
+    [202, { status: 'accepted_async', workflow_run_id: BODY_ID, followup_workflow_run_id: INBOX_ID }],
+    [200, { provider_receipt: 'stored', items: [1, 2] }],
+  ])('preserves the stored %i ACK across distinct deliveries and traces', async (status, body) => {
+    const receipts = [];
+    for (const [ack, id] of [['ack_sent', REQUEST_ID], ['ack_replayed', BODY_ID]]) {
+      const app = loadHandler({ result: { status, body, correlation_id: CANONICAL_ID, ack_outcome: ack } });
+      const response = await app.handler(request({ headers: { 'x-correlation-id': id } }));
+      expect(response.status).toBe(status);
+      expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+      expect(response.headers.get('x-request-id')).toBe(id);
+      expect(response.headers.get('traceparent').split('-')[1]).toBe(id.replaceAll('-', ''));
+      receipts.push(await response.text());
+    }
+    expect(receipts[1]).toBe(receipts[0]);
+    expect(JSON.parse(receipts[0])).toEqual({ ...body, correlation_id: CANONICAL_ID });
+  });
+
+  test('malformed JSON returns the fixed public error without parser input or an intake call', async () => {
+    const app = loadHandler();
+    const response = await app.handler(request({ body: 'synthetic-invalid-input' }));
+    expect(response.status).toBe(400);
+    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(await response.json()).toEqual({
+      status: 400, code: 'invalid_json_payload', error: 'Invalid JSON payload', message: 'Invalid JSON payload',
+      correlation_id: REQUEST_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replaceAll('-', ''),
+    });
+    expect(JSON.stringify(app.logs)).not.toContain('synthetic-invalid-input');
+    expect(app.calls).toEqual([]);
+  });
+
+  test('invalid persisted correlation cannot override a validated request ID', async () => {
+    const app = loadHandler({ result: { status: 200, body: { ok: true }, correlation_id: 'forged' } });
+    const response = await app.handler(request());
+    expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
+    expect(await response.json()).toEqual({ ok: true, correlation_id: REQUEST_ID });
+  });
+
   test.each([
     ['async default', 202, { status: 'accepted_async', correlation_id: BODY_ID }, 'ack_sent'],
     ['sync default', 200, { status: 'accepted' }, 'ack_sent'],
@@ -464,7 +509,7 @@ describe('webhook full entrypoint canonical identity', () => {
 
     expect(response.status).toBe(202);
     expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
-    expect(await response.json()).toEqual(body);
+    expect(await response.json()).toMatchObject(body);
   });
 
   test.each([
@@ -476,6 +521,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const response = await app.handler(request());
     await app.drain();
     expect(response.headers.get('x-correlation-id')).toBe(expected);
+    expect((await response.json()).correlation_id).toBe(expected);
     expect(app.calls).toHaveLength(1);
   });
 
@@ -589,8 +635,8 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(response.status).toBe(401);
     const body = await response.json();
     expect(body).toEqual({
-      code: 'edge.response.error', error: 'Unauthorized webhook source', message: 'Unauthorized webhook source',
-      status: 401, correlation_id: CANONICAL_ID, request_id: null, trace_id: REQUEST_ID.replace(/-/g, ''),
+      code: 'edge.response.error', error: { code: 'http_401' },
+      status: 401, correlation_id: CANONICAL_ID, request_id: REQUEST_ID, trace_id: REQUEST_ID.replace(/-/g, ''),
     });
     expect(body).not.toHaveProperty('auth_rejection_logging');
     expect(app.calls).toHaveLength(1);
@@ -672,7 +718,7 @@ describe('webhook full entrypoint canonical identity', () => {
     const body = await response.json();
     await app.drain();
     expect(response.status).toBe(202);
-    expect(body).toEqual({ status: 'accepted_async', correlation_id: CANONICAL_ID });
+    expect(body).toMatchObject({ status: 'accepted_async', correlation_id: CANONICAL_ID });
     expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
     expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
       '/rest/v1/rpc/workflow_intake_webhook', '/rest/v1/rpc/workflow_intake_webhook',
@@ -859,7 +905,7 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
     expect(app.calls[0].body.p_headers['x-signature']).toBe(signature);
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({ error: 'HMAC signature mismatch' });
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'http_400' } });
   });
 
   test('passes a rate limit with Retry-After through', async () => {
@@ -870,7 +916,7 @@ describe('webhook full entrypoint canonical identity', () => {
     await app.drain();
     expect(response.status).toBe(429);
     expect(response.headers.get('retry-after')).toBe('120');
-    await expect(response.json()).resolves.toMatchObject({ error: 'rate_limited' });
+    await expect(response.json()).resolves.toMatchObject({ error: { code: 'rate_limited' } });
   });
 
   test('answers 413 to an oversize body before intake', async () => {

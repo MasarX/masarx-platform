@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { DOMParser } from "npm:@xmldom/xmldom@0.9.12";
 import { isPngContainer, isJpegContainer } from "./_shared/raster-images.mjs";
-import { canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
+import { canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 
 type JsonRecord = Record<string, unknown>;
@@ -417,7 +417,7 @@ type RequestBody =
   }
   | { mode: "delete"; user_jwt: string; path: string };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const cors = resolveCorsPolicy(req, {
@@ -629,4 +629,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch (error) {
     return rejectWithLog(500, "internal_error", "Could not complete asset request", error);
   }
-});
+}));

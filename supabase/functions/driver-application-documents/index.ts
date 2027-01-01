@@ -1,6 +1,6 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { readEnv } from "./_shared/mod.mjs";
+import { readEnv, withEdgeResponseContext } from "./_shared/mod.mjs";
 import {
   asString,
   readClientIp,
@@ -205,7 +205,7 @@ const committedResult = (result: JsonRecord | null | undefined) => result?.ok ==
   && result.status === "pending" && result.application_state === "documents_resubmitted"
   && uuidRegex.test(asString(result.attempt_id));
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
   if (!cors.ok) return json(cors.status, cors.body, cors.headers);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors.headers });
@@ -396,4 +396,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     } catch { /* Durable pending cleanup manifest remains authoritative. */ }
   }
   return replyState(await readback());
-});
+}));

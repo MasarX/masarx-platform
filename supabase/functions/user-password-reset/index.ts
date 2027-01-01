@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
+import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy } from "./_shared/cors.mjs";
 import {
   AUTH_CALLBACK_PATH,
@@ -57,7 +57,7 @@ const refusal = (code: string | undefined): [number, string] => {
   return [403, "password_reset_forbidden"];
 };
 
-Deno.serve(async (req: Request): Promise<Response> => {
+Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const trace = resolveTraceContext(req, correlationId);
   const corsPolicy = resolveCorsPolicy(req, {
@@ -183,4 +183,4 @@ Deno.serve(async (req: Request): Promise<Response> => {
     sessions_ended: request.sessions_ended ?? 0,
     correlation_id: request.correlation_id,
   });
-});
+}));

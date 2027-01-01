@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError, UUID } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -161,6 +162,14 @@ function makeRequest(name, body = {}) {
   });
 }
 
+function expectLeadReceipt(response, body, id) {
+  const requestId = response.headers.get('x-request-id');
+  expect(requestId).toMatch(UUID);
+  expect(response.headers.get('x-correlation-id')).toBe(requestId);
+  expect(response.headers.get('traceparent').split('-')[1]).toBe(requestId.replaceAll('-', ''));
+  expect(body).toEqual({ ok: true, id });
+}
+
 describe('public intake deduplication boundaries', () => {
   test.each([
     [true, 'pending'],
@@ -197,14 +206,16 @@ describe('public intake deduplication boundaries', () => {
       expect(dedupedRes.status).toBe(200);
       const freshBody = await freshRes.json();
       const dedupedBody = await dedupedRes.json();
-      expect(dedupedBody).toEqual(freshBody);
-      expect(dedupedBody).toEqual({
-        ok: true,
-        status: 'pending',
-        queue_status: 'pending',
-        request_id: ATTEMPT_ID,
-        auto_approve: autoApprove,
-        auto_approve_applied: false,
+      const stableFresh = { ...freshBody, correlation_id: undefined, request_id: undefined, trace_id: undefined };
+      const stableDeduped = { ...dedupedBody, correlation_id: undefined, request_id: undefined, trace_id: undefined };
+      expect(stableDeduped).toEqual(stableFresh);
+      expectEdgeEnvelope(freshBody, {
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
+        auto_approve: autoApprove, auto_approve_applied: false,
+      });
+      expectEdgeEnvelope(dedupedBody, {
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
+        auto_approve: autoApprove, auto_approve_applied: false,
       });
       // New requests in auto mode schedule auto-approval via waitUntil after replying.
       expect(freshApp.waitUntilTasks).toHaveLength(autoApprove ? 1 : 0);
@@ -231,13 +242,9 @@ describe('public intake deduplication boundaries', () => {
 
     const res = await app.handler(makeRequest('tenant-signup-intake'));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      ok: true,
-      status: 'pending',
-      queue_status: 'pending',
-      request_id: ATTEMPT_ID,
-      auto_approve: true,
-      auto_approve_applied: false,
+    expectEdgeEnvelope(await res.json(), {
+      ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
+      auto_approve: true, auto_approve_applied: false,
     });
     // Response returned before approval completed (review_apply has not run while invite is blocked).
     expect(app.waitUntilTasks).toHaveLength(1);
@@ -288,13 +295,9 @@ describe('public intake deduplication boundaries', () => {
 
       const res = await app.handler(makeRequest('tenant-signup-intake'));
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({
-        ok: true,
-        status: 'pending',
-        queue_status: 'pending',
-        request_id: ATTEMPT_ID,
-        auto_approve: true,
-        auto_approve_applied: false,
+      expectEdgeEnvelope(await res.json(), {
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
+        auto_approve: true, auto_approve_applied: false,
       });
 
       expect(app.waitUntilTasks).toHaveLength(1);
@@ -307,7 +310,7 @@ describe('public intake deduplication boundaries', () => {
       expect(failureLog).toMatchObject({
         level: 'error',
         event: 'tenant_signup_auto_approve_failed',
-        request_id: ATTEMPT_ID,
+        request_id: expect.any(String),
         code: expectedCode,
       });
       expect(JSON.stringify(failureLog)).not.toContain('person@example.test');
@@ -341,13 +344,9 @@ describe('public intake deduplication boundaries', () => {
 
       const res = await app.handler(makeRequest('tenant-signup-intake'));
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({
-        ok: true,
-        status: 'pending',
-        queue_status: 'pending',
-        request_id: ATTEMPT_ID,
-        auto_approve: true,
-        auto_approve_applied: false,
+      expectEdgeEnvelope(await res.json(), {
+        ok: true, status: 'pending', queue_status: 'pending', request_id: expect.any(String),
+        auto_approve: true, auto_approve_applied: false,
       });
 
       expect(app.waitUntilTasks).toHaveLength(1);
@@ -360,7 +359,7 @@ describe('public intake deduplication boundaries', () => {
       expect(inviteFailureLog).toMatchObject({
         level: 'error',
         event: 'tenant_signup_auto_approve_invite_failed',
-        request_id: ATTEMPT_ID,
+        request_id: expect.any(String),
         code: 'invite_email_failed',
       });
       const serialized = JSON.stringify(inviteFailureLog);
@@ -417,7 +416,7 @@ describe('public intake deduplication boundaries', () => {
       expect(errorRecords).toContainEqual(expect.objectContaining({
         level: 'error',
         event: 'tenant_signup_auto_approve_failed',
-        request_id: ATTEMPT_ID,
+        request_id: expect.any(String),
         code: 'create_auth_user_failed',
       }));
       expect(unhandled).toEqual([]);
@@ -437,7 +436,7 @@ describe('public intake deduplication boundaries', () => {
     const app = loadHandler('marketing-lead-intake', { marketingRpcBody });
     const res = await app.handler(makeRequest('marketing-lead-intake'));
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: { code: 'rpc_failed' } });
+    expectEdgeError(await res.json(), 'rpc_failed');
   });
 
   test('marketing-lead-intake hides deduplication and internal workflow IDs with uniform shape', async () => {
@@ -470,8 +469,8 @@ describe('public intake deduplication boundaries', () => {
     const freshBody = await freshRes.json();
     const dedupedBody = await dedupedRes.json();
 
-    expect(freshBody).toEqual({ ok: true, id: ATTEMPT_ID });
-    expect(dedupedBody).toEqual(freshBody);
+    expectLeadReceipt(freshRes, freshBody, ATTEMPT_ID);
+    expectLeadReceipt(dedupedRes, dedupedBody, ATTEMPT_ID);
     expect(dedupedBody.id).not.toBe(EXISTING_ID);
     expect(dedupedBody).not.toHaveProperty('deduped');
     expect(dedupedBody).not.toHaveProperty('task_id');
@@ -493,7 +492,7 @@ describe('public intake deduplication boundaries', () => {
     const res = await dedupedApp.handler(makeRequest('marketing-lead-intake'));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(Object.keys(body).sort()).toEqual(['id', 'ok']);
+    expectLeadReceipt(res, body, expect.stringMatching(UUID));
     expect(body.ok).toBe(true);
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/i);
     expect(body.id).not.toBe(EXISTING_ID);

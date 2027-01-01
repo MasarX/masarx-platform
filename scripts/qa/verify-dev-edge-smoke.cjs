@@ -62,7 +62,7 @@ async function verifySmoke(projectRef, anonKey, origins, probe = fetch, { functi
         else {
           reason = 'unexpected-body';
           const payload = await response.json();
-          const marker = entry.field === 'error.code' ? payload?.error?.code : payload?.[entry.field];
+          const marker = entry.field.split('.').reduce((current, key) => current?.[key], payload);
           if (marker === entry.value) reason = undefined;
         }
         if (reason && !response.bodyUsed) await response.body?.cancel();

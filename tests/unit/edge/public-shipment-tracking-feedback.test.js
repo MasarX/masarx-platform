@@ -1,3 +1,4 @@
+const { expectEdgeEnvelope, expectEdgeError } = require('./response-contract-helpers');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -70,7 +71,7 @@ describe('public shipment tracking feedback route', () => {
     }));
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ...receipt, turnstile_error_codes: null });
+    expectEdgeEnvelope(await response.json(), { ...receipt, turnstile_error_codes: null });
     expect(app.fetch).not.toHaveBeenCalled();
     expect(app.rpc).toHaveBeenCalledTimes(1);
     const [name, { p_input: input }] = app.rpc.mock.calls[0];
@@ -95,7 +96,7 @@ describe('public shipment tracking feedback route', () => {
     const response = await app.handler(submit({ session_token: randomUUID(), rating: 5 }));
 
     expect(response.status).toBe(status);
-    expect(await response.json()).toEqual({ ok: false, error: { code }, turnstile_error_codes: null });
+    expectEdgeError(await response.json(), code, { turnstile_error_codes: null });
     expect(app.rpc.mock.calls[0][0]).toBe('public_tracking_submit_feedback_v1');
   });
 });
