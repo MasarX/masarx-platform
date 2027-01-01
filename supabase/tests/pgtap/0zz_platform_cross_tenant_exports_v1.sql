@@ -174,7 +174,7 @@ BEGIN
 
   -- Upload as the service, complete with the same scope, then try the underlying
   -- Storage SELECT directly as the object owner. A browser signer needs SELECT.
-  export_key := 'platform-exports/' || redaction_job || '/rows.jsonl';
+  export_key := 'platform-exports/' || redaction_job || '/export.json';
   expiry := clock_timestamp() + interval '30 minutes';
   artifact := jsonb_build_object('job_id', redaction_job, 'artifact_bucket', 'platform-exports',
     'artifact_key', export_key, 'artifact_expires_at', expiry, 'row_count', 1);
@@ -188,6 +188,7 @@ BEGIN
   RETURN NEXT throws_like(format(complete_job, artifact || jsonb_build_object('artifact_expires_at', expiry + interval '1 day')),
     'signed_artifact_invalid%', 'a worker cannot set more than a day of availability');
   RETURN NEXT throws_like(format(complete_job, artifact), 'export_artifact_unavailable%', 'a missing file cannot be published');
+  PERFORM set_config('request.method', 'POST', true);
   INSERT INTO storage.objects (bucket_id, name, owner, owner_id) VALUES ('platform-exports', export_key, staff, staff::text);
   RETURN NEXT throws_ok(format(complete_job, artifact || jsonb_build_object('artifact_expires_at', now() - interval '1 second')),
     '22023', 'signed_artifact_invalid', 'an uploaded but expired artifact cannot be published');
