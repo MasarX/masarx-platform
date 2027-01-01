@@ -135,7 +135,7 @@ WHERE status IN ('pending_edge', 'failed') AND COALESCE(scheduled_at, now()) <= 
 
 The scheduled `outbound-wake` also invokes `platform-export-worker` with the internal API caller JWT. Export admission runs independently of partner dispatch. Look up `platform_export_worker` in `worker_registry` and check `cron_config.enabled` and `last_run_at`. A stale timestamp points to a missed wake, a disabled worker or failed admission. Check the Edge status and verify the `platform-exports` bucket is private. Keep credentials, job reasons and exported rows out of logs.
 
-Each sweep claims one queued job. The artifact contains a JSON `pages` array with the selected tenant, dataset, redacted rows and cursor for each page. Exports fail without publishing partial results if they exceed 8 MiB, 1,000 pages or the 55-second work budget. Request a smaller selection if needed. A later sweep fails claims older than five minutes and removes cancelled, failed and expired objects through Storage. Completed artifacts expire after one hour.
+Each sweep claims one queued job. The artifact contains a JSON `pages` array with the selected tenant, dataset, redacted rows and cursor for each page. Exports fail without publishing partial results if they exceed 8 MiB, 1,000 pages or the 55-second work budget. Request a smaller selection if needed. A later sweep fails claims older than five minutes and removes cancelled, failed, expired and orphaned exports through Storage. Completed artifacts expire after one hour.
 
 ## Label renderer
 

@@ -19,6 +19,7 @@ test('concurrent worker wakes publish one redacted private export, then reap it 
     global: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(5000) }) },
   }).storage.from(bucket);
   const files = storage(SUPABASE_SERVICE_ROLE_KEY);
+  const orphan = bucket + '/' + randomUUID() + '/export.json';
   const invoke = async token => {
     const response = await fetch(new URL('/functions/v1/platform-export-worker', SUPABASE_URL), {
       method: 'POST', headers: { authorization: 'Bearer ' + token, apikey: SUPABASE_ANON_KEY },
@@ -73,14 +74,17 @@ test('concurrent worker wakes publish one redacted private export, then reap it 
 
     await db.query(`UPDATE public.platform_export_jobs SET created_at = now() - interval '2 hours',
       artifact_expires_at = now() - interval '1 hour' WHERE id = $1`, [job.id]);
+    const uploaded = await files.upload(orphan, new Blob(['{}'], { type: 'application/json' }), { upsert: false });
+    expect(uploaded.error).toBeNull();
     await allowSweep();
     expect(await invoke(API_CALLER_DB_JWT)).toBe(204);
-    expect((await db.query('SELECT 1 FROM storage.objects WHERE bucket_id = $1 AND name = $2', [bucket, key])).rowCount).toBe(0);
+    expect((await db.query('SELECT 1 FROM storage.objects WHERE bucket_id = $1 AND name = ANY($2::text[])',
+      [bucket, [key, orphan]])).rowCount).toBe(0);
   } finally {
     try {
       await db.query('ROLLBACK');
       if (key) {
-        const { error } = await files.remove([key]);
+        const { error } = await files.remove([key, orphan]);
         if (error) throw new Error('Export fixture cleanup failed');
       }
       await db.query('DELETE FROM public.platform_export_jobs WHERE requested_by = $1', [staff]);

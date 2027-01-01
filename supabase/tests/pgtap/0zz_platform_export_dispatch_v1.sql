@@ -15,6 +15,7 @@ DECLARE
   abandoned uuid := gen_random_uuid();
   pending uuid := gen_random_uuid();
   stopped uuid := gen_random_uuid();
+  orphan uuid := gen_random_uuid();
   result jsonb;
 BEGIN
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
@@ -36,6 +37,12 @@ BEGIN
   INSERT INTO public.platform_export_job_datasets (job_id, dataset)
     SELECT id, 'clients' FROM public.platform_export_jobs WHERE requested_by = actor;
   UPDATE public.platform_export_redaction_policies SET active = false WHERE policy_key = 'standard';
+  INSERT INTO storage.objects (bucket_id, name)
+    SELECT 'platform-exports', 'platform-exports/' || id::text || '/export.json'
+    FROM unnest(ARRAY[abandoned, stopped, orphan]) id;
+  INSERT INTO storage.objects (bucket_id, name) VALUES
+    ('platform-exports', 'platform-exports/' || gen_random_uuid()::text || '/other.json'),
+    ('platform-exports', 'platform-exports/invalid/export.json');
   UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'platform_export_worker';
 
   SET LOCAL ROLE service_role;
@@ -45,6 +52,9 @@ BEGIN
   RETURN NEXT is(result->'job', jsonb_build_object('id', pending, 'status', 'processing',
     'tenant_ids', jsonb_build_array(org), 'datasets', jsonb_build_array('clients')),
     'a revoked request cannot starve eligible jobs or expose request metadata');
+  RETURN NEXT ok(result->'cleanup' @> jsonb_build_array(abandoned, stopped, orphan)
+    AND jsonb_array_length(result->'cleanup') = 3,
+    'clean only exact worker keys for abandoned, cancelled and deleted jobs');
   RETURN NEXT is(api.platform_export_dispatch_v1(), '{}'::jsonb, 'duplicate wakes share the throttle');
   RESET ROLE;
   RETURN NEXT is((SELECT error_code FROM public.platform_export_jobs WHERE id = denied),
@@ -53,9 +63,14 @@ BEGIN
     'worker_timeout', 'a lost worker does not strand a processing job');
   RETURN NEXT is((SELECT status FROM public.platform_export_jobs WHERE id = stopped),
     'cancelled', 'cancelled jobs stay cancelled');
+  INSERT INTO storage.objects (bucket_id, name)
+    VALUES ('platform-exports', 'platform-exports/' || pending::text || '/export.json');
   UPDATE public.cron_config SET last_run_at = NULL WHERE worker_name = 'platform_export_worker';
   SET LOCAL ROLE service_role;
-  RETURN NEXT is(api.platform_export_dispatch_v1()->'job', 'null'::jsonb, 'later wake cannot steal a live claim');
+  result := api.platform_export_dispatch_v1();
+  RETURN NEXT is(result->'job', 'null'::jsonb, 'later wake cannot steal a live claim');
+  RETURN NEXT ok(NOT (result->'cleanup' ? pending::text) AND result->'cleanup' ? orphan::text,
+    'retry orphan cleanup without touching an in-flight upload');
   RESET ROLE;
   RETURN NEXT is((SELECT count(*) FROM public.platform_export_job_events
     WHERE job_id = pending AND event_type = 'started'), 1::bigint, 'one claim creates one start event');

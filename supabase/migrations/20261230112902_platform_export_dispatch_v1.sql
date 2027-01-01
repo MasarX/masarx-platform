@@ -41,13 +41,18 @@ BEGIN
   END LOOP;
 
   -- Storage is the retry ledger. A cancelled upload that finishes late or a
-  -- failed DELETE remains visible for the next sweep. Never delete live keys.
+  -- failed DELETE remains visible for the next sweep. Only consider our exact
+  -- upload path, even if the associated job has since been removed.
   SELECT coalesce(jsonb_agg(stale.id), '[]'::jsonb) INTO v_cleanup
   FROM (
-    SELECT j.id FROM storage.objects o
-    JOIN public.platform_export_jobs j ON o.name = 'platform-exports/' || j.id::text || '/export.json'
-    WHERE o.bucket_id = 'platform-exports'
-      AND (j.status IN ('failed','cancelled','expired')
+    SELECT o.id FROM (
+      SELECT created_at, substring(name COLLATE "C" FROM
+        '^platform-exports/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/export[.]json$')::uuid AS id
+      FROM storage.objects WHERE bucket_id = 'platform-exports'
+    ) o
+    LEFT JOIN public.platform_export_jobs j ON j.id = o.id
+    WHERE o.id IS NOT NULL
+      AND (j.id IS NULL OR j.status IN ('failed','cancelled','expired')
         OR (j.status = 'ready' AND j.artifact_expires_at <= statement_timestamp()))
     ORDER BY o.created_at LIMIT v_batch
   ) stale;
