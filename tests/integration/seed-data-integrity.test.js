@@ -153,6 +153,58 @@ async function enrollment(db, slotId) {
   return { environment: 'dev', synthetic: true, slotId, systemIdentifier: slot.system_identifier, release };
 }
 
+// Only this disposable adapter translates the profile origin to the verified loopback
+// stack. Exercise the real Auth session, PostgREST policies and Edge PDF renderer.
+async function rehearseLabel(db, target, passwords, local, senderId) {
+  const { verifyDevSlotLabel } = await import('../../scripts/deploy/dev-slot-label.mjs');
+  const { REPOSITORY, readProfile, sha256 } = await import('../../config/ops/images/dev-runtime/profile.mjs');
+  const hosts = Object.fromEntries(['console', 'console-v2', 'kong', 'landing', 'portal'].map(k => [k, k + '.example.test']));
+  const profile = JSON.stringify({ hosts, anon_key: local.SUPABASE_ANON_KEY });
+  const manifest = { kind: 'dev-runtime', schema_version: 1, repository: REPOSITORY, ref: 'refs/heads/main',
+    commit: target.release, public_config_sha256: sha256(readProfile(profile).bytes) };
+  const inputs = { manifest, profile, attemptId: randomUUID(), passwords };
+  const run = () => verifyDevSlotLabel(db, target, inputs);
+  const query = db.query;
+  const sessions = async () => (await query(`SELECT s.id FROM auth.sessions s
+    JOIN public.users u ON u.id = s.user_id WHERE u.access_scope_type = 'sender' AND u.access_scope_id = $1
+    ORDER BY s.id`, [senderId])).rows;
+  const before = await sessions();
+  expect(before.length).toBeGreaterThan(0);
+  const request = global.fetch;
+  let bearer;
+  const gateway = jest.spyOn(global, 'fetch').mockImplementation((input, options) => {
+    const url = new URL(input);
+    if (url.origin !== 'https://' + hosts.kong || options.redirect !== 'error') throw new Error('Unexpected transport');
+    if (url.pathname === '/functions/v1/label-renderer') bearer = options.headers.authorization;
+    return request(new URL(url.pathname + url.search, local.SUPABASE_URL), options);
+  });
+  try {
+    db.query = (sql, args) => {
+      if (sql.includes('DELETE FROM public.label_design_drafts')) throw new Error('Interrupted cleanup');
+      return query(sql, args);
+    };
+    await expect(run()).rejects.toThrow(/cleanup$/);
+    db.query = query;
+    const draft = () => query('SELECT scope_type, scope_id FROM public.label_design_drafts WHERE id = $1', [inputs.attemptId]);
+    expect((await draft()).rows).toEqual([{ scope_type: 'sender', scope_id: senderId }]);
+    expect(await sessions()).toEqual(before);
+    await expect(run()).resolves.toMatchObject({ authenticated: true, cleaned: true, pdfBytes: expect.any(Number) });
+    expect((await draft()).rowCount).toBe(0);
+    expect(await sessions()).toEqual(before);
+    expect(Boolean(bearer)).toBe(true);
+    const denied = await request(new URL('/rest/v1/rpc/ui_me_v1', local.SUPABASE_URL), {
+      method: 'POST', headers: { apikey: local.SUPABASE_ANON_KEY, authorization: bearer,
+        'content-type': 'application/json', 'content-profile': 'api' },
+      body: '{}', redirect: 'error', signal: AbortSignal.timeout(5000),
+    });
+    expect(denied.status).toBe(401);
+    expect((await denied.json()).code).toBe('PT401');
+  } finally {
+    db.query = query;
+    gateway.mockRestore();
+  }
+}
+
 test('committed DEV sweep logins can sign in with their exact scopes and survive a repeated seed', async () => {
   const { journeyFixture } = await import('../../scripts/deploy/dev-sweep-users.mjs');
   const { seedDevSlotJourneys } = await import('../../scripts/deploy/dev-slot-journeys.mjs');
@@ -219,6 +271,7 @@ test('committed DEV sweep logins can sign in with their exact scopes and survive
       expect(data.capabilities).toEqual(expect.arrayContaining(roles[role].required));
       expect(data.capabilities.every(cap => [...roles[role].required, ...roles[role].optional].includes(cap))).toBe(true);
     }
+    await rehearseLabel(db, target, passwords, local, fixture.senderId);
     const after = await query('SELECT id, xmin FROM auth.users WHERE email = ANY($1) ORDER BY id', [emails]);
     const changed = { ...JSON.parse(passwords), dispatcher: randomBytes(28).toString('hex') };
     await expect(seedDevSlotJourneys(db, target, JSON.stringify(changed))).rejects.toThrow(/ownership/);
