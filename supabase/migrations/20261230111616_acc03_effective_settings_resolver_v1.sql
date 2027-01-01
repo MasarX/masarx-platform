@@ -9,10 +9,17 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
+-- A nullable FK would skip the platform node. Give every node a non-null
+-- owner key so PostgreSQL protects even closed history during concurrent moves.
+ALTER TABLE public.hierarchy_nodes
+  ADD COLUMN settings_owner_key TEXT GENERATED ALWAYS AS (COALESCE(organization_id::text, 'platform')) STORED NOT NULL,
+  ADD CONSTRAINT hierarchy_nodes_settings_owner_uq UNIQUE (id, settings_owner_key);
+
 CREATE TABLE public.effective_settings_versions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   category TEXT NOT NULL,
-  hierarchy_node_id UUID NOT NULL REFERENCES public.hierarchy_nodes(id) ON DELETE CASCADE,
+  hierarchy_node_id UUID NOT NULL,
+  settings_owner_key TEXT NOT NULL,
   version INTEGER NOT NULL,
   value JSONB NOT NULL,
   schema_version INTEGER NOT NULL DEFAULT 1,
@@ -21,6 +28,8 @@ CREATE TABLE public.effective_settings_versions (
   effective_until TIMESTAMPTZ,
   created_by_user_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT effective_settings_versions_owner_fk FOREIGN KEY (hierarchy_node_id, settings_owner_key)
+    REFERENCES public.hierarchy_nodes(id, settings_owner_key) ON UPDATE NO ACTION ON DELETE CASCADE,
   CONSTRAINT effective_settings_versions_category_ck CHECK (btrim(category) <> ''),
   CONSTRAINT effective_settings_versions_version_ck CHECK (version > 0 AND schema_version > 0),
   CONSTRAINT effective_settings_versions_value_ck CHECK (value IS NOT NULL),
@@ -32,7 +41,9 @@ CREATE UNIQUE INDEX effective_settings_versions_current_idx
   ON public.effective_settings_versions (category, hierarchy_node_id)
   WHERE effective_until IS NULL;
 CREATE INDEX effective_settings_versions_node_idx
-  ON public.effective_settings_versions (hierarchy_node_id, category, effective_until);
+  ON public.effective_settings_versions (hierarchy_node_id, settings_owner_key);
+CREATE INDEX effective_settings_versions_creator_idx
+  ON public.effective_settings_versions (created_by_user_id);
 
 CREATE TABLE public.effective_settings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -50,8 +61,8 @@ CREATE TABLE public.effective_settings (
   CONSTRAINT effective_settings_value_ck CHECK (cached_value IS NOT NULL),
   CONSTRAINT effective_settings_unique_node_category UNIQUE (category, hierarchy_node_id)
 );
-CREATE INDEX effective_settings_category_node_idx
-  ON public.effective_settings (category, hierarchy_node_id);
+CREATE INDEX effective_settings_node_idx ON public.effective_settings (hierarchy_node_id);
+CREATE INDEX effective_settings_version_idx ON public.effective_settings (settings_version_id);
 
 COMMENT ON TABLE public.effective_settings_versions IS
   'Append-only settings values attached to hierarchy nodes, including parent lock state.';
@@ -70,13 +81,18 @@ DECLARE
   v_node public.hierarchy_nodes;
   v_schema_version INTEGER;
 BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.hierarchy_node_id IS DISTINCT FROM OLD.hierarchy_node_id THEN
+    RAISE EXCEPTION 'effective settings version cannot change hierarchy node' USING ERRCODE = '23514';
+  END IF;
+  -- Direct inserts and the service/governance writers take the same node lock.
   SELECT * INTO v_node
     FROM public.hierarchy_nodes
-   WHERE id = NEW.hierarchy_node_id AND is_active;
+   WHERE id = NEW.hierarchy_node_id AND is_active FOR SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'effective settings require an active hierarchy node %', NEW.hierarchy_node_id
       USING ERRCODE = '23514';
   END IF;
+  NEW.settings_owner_key := v_node.settings_owner_key;
 
   SELECT max(sr.version) INTO v_schema_version
     FROM public.schema_registry sr
