@@ -47,6 +47,9 @@ CREATE TABLE public.saas_payment_checkout_sessions (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (organization_id, idempotency_key)
 );
+CREATE TRIGGER saas_payment_checkout_intent_immutable
+  BEFORE UPDATE OF id, organization_id, invoice_id, provider_key, idempotency_key, amount, currency, provider_session_id, token_hash
+  ON public.saas_payment_checkout_sessions FOR EACH ROW EXECUTE FUNCTION public.immutable_ledger_block_mutation_trg_v1('Checkout intent');
 CREATE INDEX saas_payment_checkout_invoice_idx ON public.saas_payment_checkout_sessions (invoice_id, created_at DESC);
 CREATE INDEX saas_payment_checkout_pending_idx ON public.saas_payment_checkout_sessions (status, expires_at) WHERE status = 'pending';
 
@@ -201,43 +204,37 @@ BEGIN
   IF v_org IS NULL OR v_key = '' OR length(v_key) > 200 OR v_provider = '' THEN
     RAISE EXCEPTION 'payment_request_invalid' USING ERRCODE = '22023';
   END IF;
+  SELECT * INTO v_invoice FROM public.saas_invoices
+    WHERE id = p_invoice_id AND organization_id = v_org FOR UPDATE;
   SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
     WHERE organization_id = v_org AND idempotency_key = v_key;
-  IF FOUND THEN
-    IF v_existing.provider_key <> v_provider OR v_existing.invoice_id IS DISTINCT FROM p_invoice_id THEN
-      RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
-    END IF;
-    RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
-      'provider_session_id', v_existing.provider_session_id, 'status', v_existing.status,
-      'expires_at', v_existing.expires_at, 'replayed', TRUE);
-  END IF;
-  SELECT * INTO v_adapter FROM public.saas_payment_adapters WHERE provider_key = v_provider AND enabled;
-  IF NOT FOUND THEN RAISE EXCEPTION 'payment_provider_unknown' USING ERRCODE = '22023'; END IF;
-  SELECT * INTO v_invoice FROM public.saas_invoices
-    WHERE id = p_invoice_id AND organization_id = v_org AND status = 'open' FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'invoice_not_open' USING ERRCODE = 'P0002'; END IF;
-  v_token := encode(gen_random_bytes(32), 'hex');
-  INSERT INTO public.saas_payment_checkout_sessions
-    (organization_id, invoice_id, provider_key, idempotency_key, provider_session_id, token_hash,
-     amount, currency, expires_at)
-  VALUES (v_org, v_invoice.id, v_provider, v_key, v_provider || '_' || gen_random_uuid()::text,
-    encode(digest(v_token, 'sha256'), 'hex'), v_invoice.total, v_invoice.currency, v_expires)
-  ON CONFLICT (organization_id, idempotency_key) DO NOTHING
-  RETURNING id, provider_session_id INTO v_id, v_provider_session_id;
   IF NOT FOUND THEN
-    SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
-      WHERE organization_id = v_org AND idempotency_key = v_key
-      FOR UPDATE;
-    IF NOT FOUND OR v_existing.provider_key <> v_provider OR v_existing.invoice_id IS DISTINCT FROM p_invoice_id THEN
-      RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
+    IF v_invoice.status IS DISTINCT FROM 'open' THEN RAISE EXCEPTION 'invoice_not_open' USING ERRCODE = 'P0002'; END IF;
+    SELECT * INTO v_adapter FROM public.saas_payment_adapters WHERE provider_key = v_provider AND enabled;
+    IF NOT FOUND THEN RAISE EXCEPTION 'payment_provider_unknown' USING ERRCODE = '22023'; END IF;
+    v_token := encode(gen_random_bytes(32), 'hex');
+    INSERT INTO public.saas_payment_checkout_sessions
+      (organization_id, invoice_id, provider_key, idempotency_key, provider_session_id, token_hash, amount, currency, expires_at)
+    VALUES (v_org, v_invoice.id, v_provider, v_key, v_provider || '_' || gen_random_uuid()::text,
+      encode(digest(v_token, 'sha256'), 'hex'), v_invoice.total, v_invoice.currency, v_expires)
+    ON CONFLICT (organization_id, idempotency_key) DO NOTHING
+    RETURNING id, provider_session_id INTO v_id, v_provider_session_id;
+    IF FOUND THEN
+      RETURN jsonb_build_object('id', v_id, 'provider', v_provider, 'provider_session_id', v_provider_session_id,
+        'checkout_token', v_token, 'checkout_url', COALESCE(v_adapter.config->>'checkout_url_prefix', 'payment://checkout/') || v_id::text,
+        'status', 'pending', 'expires_at', v_expires);
     END IF;
-    RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
-      'provider_session_id', v_existing.provider_session_id, 'status', v_existing.status,
-      'expires_at', v_existing.expires_at, 'replayed', TRUE);
+    -- A concurrent insert may only become visible after ON CONFLICT finishes.
+    SELECT * INTO v_existing FROM public.saas_payment_checkout_sessions
+      WHERE organization_id = v_org AND idempotency_key = v_key;
   END IF;
-  RETURN jsonb_build_object('id', v_id, 'provider', v_provider,
-    'provider_session_id', v_provider_session_id, 'checkout_token', v_token,
-    'checkout_url', COALESCE(v_adapter.config->>'checkout_url_prefix', 'payment://checkout/') || v_id::text, 'status', 'pending', 'expires_at', v_expires);
+  IF NOT FOUND OR (v_existing.provider_key, v_existing.invoice_id, v_existing.amount, v_existing.currency)
+    IS DISTINCT FROM (v_provider, v_invoice.id, v_invoice.total, v_invoice.currency) THEN
+    RAISE EXCEPTION 'payment_idempotency_conflict' USING ERRCODE = '23505';
+  END IF;
+  RETURN jsonb_build_object('id', v_existing.id, 'provider', v_existing.provider_key,
+    'provider_session_id', v_existing.provider_session_id, 'status', v_existing.status,
+    'expires_at', v_existing.expires_at, 'replayed', TRUE);
 END;
 $function$;
 
@@ -308,7 +305,9 @@ BEGIN
     UPDATE public.saas_payment_event_ledger SET status = 'rejected', error_code = 'invoice_not_open', processed_at = now() WHERE id = v_ledger.id;
     RETURN jsonb_build_object('accepted', FALSE, 'code', 'invoice_not_open');
   END IF;
-  IF v_currency <> v_invoice.currency OR v_reference = '' THEN
+  IF (v_session.amount, v_session.currency) IS DISTINCT FROM (v_invoice.total, v_invoice.currency) THEN
+    v_outcome := 'rejected'; v_reason := 'checkout_invoice_changed';
+  ELSIF v_currency <> v_invoice.currency OR v_reference = '' THEN
     v_reason := CASE WHEN v_currency <> v_invoice.currency THEN 'payment_currency_mismatch' ELSE 'payment_payload_invalid' END;
     v_outcome := 'rejected';
   ELSE
@@ -324,7 +323,7 @@ BEGIN
   INSERT INTO public.saas_payment_reconciliation
     (event_ledger_id, organization_id, invoice_id, provider_reference, outcome, expected_amount, received_amount, currency, reason_code)
   VALUES (v_ledger.id, v_session.organization_id, v_session.invoice_id, COALESCE(NULLIF(v_reference, ''), v_event_id), v_outcome,
-    v_invoice.total, v_amount, v_invoice.currency, v_reason)
+    v_session.amount, v_amount, v_session.currency, v_reason)
   RETURNING id INTO v_reconciliation_id;
   IF v_outcome = 'matched' THEN
     -- A manual bank-transfer report leaves one unreviewed row protected by

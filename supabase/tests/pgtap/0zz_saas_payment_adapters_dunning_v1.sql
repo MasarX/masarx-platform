@@ -21,7 +21,8 @@ CREATE FUNCTION pg_temp.uid(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS
   $$ SELECT ('00000000-0000-4000-8000-5aa50700000' || n)::uuid $$;
 INSERT INTO organizations (id, name, slug) VALUES (pg_temp.uid(1), 'Retry A', 'retry-a'), (pg_temp.uid(2), 'Retry B', 'retry-b');
 INSERT INTO users (id, organization_id, email, full_name, user_type, access_scope_type)
-VALUES (pg_temp.uid(3), pg_temp.uid(1), 'retry@example.test', 'Retry A', 'ops_admin', 'tenant');
+VALUES (pg_temp.uid(3), pg_temp.uid(1), 'retry@example.test', 'Retry A', 'ops_admin', 'tenant'),
+       (pg_temp.uid(6), pg_temp.uid(2), 'retry-b@example.test', 'Retry B', 'ops_admin', 'tenant');
 INSERT INTO saas_plans (id, plan_key, name_en, name_ar) VALUES (pg_temp.uid(4), 'retry_test', 'Retry', 'اختبار');
 INSERT INTO saas_plan_versions (id, plan_id, version, price_month, published_at) VALUES (pg_temp.uid(5), pg_temp.uid(4), 1, 100, now());
 SELECT saas_start_subscription_v1(pg_temp.uid(n), pg_temp.uid(5), 'month', NULL, 0, true, now() - interval '31 days') FROM generate_series(1,2) n;
@@ -34,14 +35,40 @@ SET LOCAL ROLE authenticated;
 SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(id, 'synthetic', 'other') FROM bills WHERE organization_id = pg_temp.uid(2) $$,
   'P0002', 'invoice_not_open', 'cannot check out a different tenant invoice');
 CREATE TEMP TABLE checkout AS SELECT api.saas_payment_checkout_v1(id, 'synthetic', 'retry') AS session,
-  total, currency, id FROM bills WHERE organization_id = pg_temp.uid(1);
+  id FROM bills WHERE organization_id = pg_temp.uid(1);
+SELECT ok(r = ((session - 'checkout_token' - 'checkout_url') || '{"replayed":true}'::jsonb), 'exact retry returns only safe metadata')
+  FROM checkout c CROSS JOIN LATERAL api.saas_payment_checkout_v1(c.id, 'synthetic', 'retry') r;
+SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(NULL, 'synthetic', 'retry') $$, '23505', 'payment_idempotency_conflict', 'NULL invoice');
+SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(id, 'bank_transfer', 'retry') FROM checkout $$, '23505', 'payment_idempotency_conflict', 'provider changed');
+SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(id, NULL, 'retry') FROM checkout $$, '22023', 'payment_request_invalid', 'NULL provider');
+SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(id, 'synthetic', NULL) FROM checkout $$, '22023', 'payment_request_invalid', 'NULL key');
+SELECT ok(api.saas_payment_checkout_v1(id, 'synthetic', 'new')->>'id' <> session->>'id', 'distinct key creates its own session') FROM checkout;
+SELECT set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.uid(6), 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claim.sub', pg_temp.uid(6)::text, true);
+SELECT ok(api.saas_payment_checkout_v1(id, 'synthetic', 'retry') ? 'checkout_token', 'another tenant owns its own key')
+  FROM bills WHERE organization_id = pg_temp.uid(2);
 RESET ROLE;
 
+SELECT throws_ok($$ UPDATE saas_payment_checkout_sessions SET amount = amount + 1 WHERE invoice_id = (SELECT id FROM checkout) $$,
+  '2F003', NULL, 'stored checkout intent is immutable');
 CREATE FUNCTION pg_temp.event(event_key text, kind text) RETURNS jsonb LANGUAGE sql AS $$
   SELECT saas_payment_ingest_webhook_v1('synthetic', event_key, jsonb_build_object(
     'event_id', event_key, 'type', kind, 'checkout_session_id', session->>'id', 'checkout_token', session->>'checkout_token',
-    'amount', total, 'currency', currency, 'provider_reference', 'synthetic-retry')) FROM checkout
+    'amount', i.total, 'currency', i.currency, 'provider_reference', 'synthetic-retry')) FROM checkout JOIN saas_invoices i USING (id)
 $$;
+SELECT set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.uid(3), 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claim.sub', pg_temp.uid(3)::text, true);
+UPDATE saas_invoices SET total = total + 1, subtotal = subtotal + 1 WHERE id = (SELECT id FROM checkout);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(id, 'synthetic', 'retry') FROM checkout $$, '23505', 'payment_idempotency_conflict', 'amount changed');
+RESET ROLE;
+SELECT is(pg_temp.event('amount', 'payment.succeeded')->>'code', 'checkout_invoice_changed', 'cannot settle the revised total');
+UPDATE saas_invoices SET total = total - 1, subtotal = subtotal - 1, currency = 'USD' WHERE id = (SELECT id FROM checkout);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$ SELECT api.saas_payment_checkout_v1(id, 'synthetic', 'retry') FROM checkout $$, '23505', 'payment_idempotency_conflict', 'currency changed');
+RESET ROLE;
+SELECT is(pg_temp.event('currency', 'payment.succeeded')->>'code', 'checkout_invoice_changed', 'cannot settle in a different currency');
+UPDATE saas_invoices i SET currency = b.currency FROM bills b WHERE i.id = b.id AND i.id = (SELECT id FROM checkout);
 CREATE TEMP VIEW retry AS SELECT d.* FROM saas_payment_dunning d JOIN checkout c ON c.id = d.invoice_id;
 SELECT is(pg_temp.event('decline', 'payment.failed')->>'accepted', 'false', 'decline schedules collection');
 SELECT is((SELECT state FROM retry), 'due', 'declined invoice is due');

@@ -1,47 +1,15 @@
-import { withEdgeResponseContext } from "./_shared/mod.mjs";
+import { readEnv, readRequestText, withEdgeResponseContext } from "./_shared/mod.mjs";
 import { verifyWebhookSignature } from "./_shared/payment-adapter.ts";
 
 type JsonRecord = Record<string, unknown>;
-const SUPABASE_URL =
-  Deno.env.get("EDGE_SUPABASE_URL") || Deno.env.get("SUPABASE_URL") || "";
-const SERVICE_KEY =
-  Deno.env.get("EDGE_SUPABASE_SECRET_KEY") ||
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
-  Deno.env.get("SERVICE_ROLE_KEY") ||
-  "";
+const SUPABASE_URL = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL"]);
+const SERVICE_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY"]);
 const MAX_BODY_BYTES = 1024 * 1024;
 const RPC_TIMEOUT_MS = 10_000;
 
-const reply = (status: number, body: JsonRecord) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-    },
-  });
-
+const headers = { "cache-control": "no-store" };
 const fail = (status: number, code: string) =>
-  reply(status, { ok: false, error: { code } });
-
-async function readRawBody(req: Request): Promise<string> {
-  if (!req.body) throw new Error("invalid_body");
-  const reader = req.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let raw = "";
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    size += part.value.byteLength;
-    if (size > MAX_BODY_BYTES) {
-      await reader.cancel();
-      throw new Error("body_too_large");
-    }
-    raw += decoder.decode(part.value, { stream: true });
-  }
-  return raw + decoder.decode();
-}
+  Response.json({ ok: false, error: { code } }, { status, headers });
 
 async function callRpc(name: string, args: JsonRecord): Promise<unknown> {
   if (!SUPABASE_URL || !SERVICE_KEY) throw new Error("server_misconfigured");
@@ -64,7 +32,7 @@ function objectValue(value: unknown): JsonRecord | null {
   return value && typeof value === "object" ? (value as JsonRecord) : null;
 }
 
-Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseContext : (handler => handler))(async (req: Request) => {
+Deno.serve(withEdgeResponseContext(async (req: Request) => {
   if (req.method !== "POST") return fail(405, "method_not_allowed");
   const provider = (req.headers.get("x-payment-provider") || "")
     .trim()
@@ -75,9 +43,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return fail(401, "payment_signature_required");
   let rawBody: string;
   try {
-    rawBody = await readRawBody(req);
+    if (!req.body) return fail(400, "payment_body_invalid");
+    rawBody = await readRequestText(req, MAX_BODY_BYTES);
   } catch (error) {
-    return error instanceof Error && error.message === "body_too_large"
+    return error instanceof Error && "status" in error && error.status === 413
       ? fail(413, "payment_body_too_large")
       : fail(400, "payment_body_invalid");
   }
@@ -120,10 +89,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     );
     if (!result)
       return fail(502, "payment_reconciliation_unavailable");
-    return reply(result.accepted === false ? 422 : 200, {
-      ok: result.accepted !== false,
-      ...result,
-    });
+    const ok = result.accepted !== false;
+    return Response.json({ ok, ...result }, { status: ok ? 200 : 422, headers });
   } catch (error) {
     const code =
       error instanceof Error && error.message === "server_misconfigured"
