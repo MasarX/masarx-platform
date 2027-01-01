@@ -290,13 +290,15 @@ BEGIN
   INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id)
     SELECT c,bucket_id,name,id FROM storage.objects WHERE bucket_id = 'label-render-assets' AND name = legacy
     RETURNING id INTO stale;
+  -- Give the synthetic shared logo a known bare key, so ownership alone must deny it.
+  UPDATE tenant_storage_deletion_ledger_v1 SET object_version_captured = true WHERE id = stale;
   UPDATE tenant_storage_requests_v1 SET failure_count=0,scan_complete=false,requested_by=NULL,request_reason=NULL,next_run_at=NULL WHERE organization_id=other;
   SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1(1);
   RETURN NEXT is(next_lease.id,stale,'a confirmed neighbor gets the limited slot ahead of unconfirmed work');
   RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(stale,next_lease.lease_token),
     'a stale sole claim does not authorize a shared legacy logo');
-  RETURN NEXT is((SELECT status FROM tenant_storage_deletion_ledger_v1 WHERE id = stale),'dead',
-    'unsafe stale claims cannot repeatedly consume the claim window');
+  RETURN NEXT ok((SELECT status = 'dead' AND last_error = 'ownership_changed'
+    FROM tenant_storage_deletion_ledger_v1 WHERE id = stale),'unsafe stale claims cannot repeatedly consume the claim window');
   INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,status,
       attempts,lease_token,lease_until,next_attempt_at)
     VALUES (c,bucket,c || '/support','processing',8,gen_random_uuid(),'-infinity','-infinity')
@@ -320,10 +322,14 @@ BEGIN
     lease_token = ack_token, lease_until = clock_timestamp() + interval '1 minute',deleted_at = NULL,
     delete_authorized_at = clock_timestamp(), object_id = gen_random_uuid()
     WHERE object_name = b || '/gone' RETURNING id INTO ack_id;
+  RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(ack_id,ack_token,TRUE),
+    'a legacy permit without version evidence cannot acknowledge absent metadata');
+  UPDATE tenant_storage_deletion_ledger_v1 SET status = 'processing', object_version_captured = true,
+    lease_token = ack_token, lease_until = 'infinity', delete_authorized_at = clock_timestamp() WHERE id = ack_id;
   RETURN NEXT ok(api.tenant_storage_record_deletion_v1(ack_id,ack_token,TRUE),'authorized absent object acknowledged');
   RETURN NEXT ok(NOT api.tenant_storage_record_deletion_v1(ack_id,ack_token,TRUE),'token consumed exactly once');
   UPDATE tenant_storage_deletion_ledger_v1 SET status = 'processing', attempts = 1,lease_token = gen_random_uuid(),
-    lease_until = '-infinity',next_attempt_at = '-infinity',deleted_at = NULL,object_id = gen_random_uuid()
+    lease_until = '-infinity',next_attempt_at = '-infinity',deleted_at = NULL,object_id = gen_random_uuid(),object_version_captured = true
     WHERE object_name = b || '/crash';
   SELECT * INTO STRICT next_lease FROM api.tenant_storage_claim_deletions_v1();
   RETURN NEXT ok(NOT api.tenant_storage_authorize_deletion_v1(next_lease.id,next_lease.lease_token),
@@ -351,6 +357,10 @@ BEGIN
   END LOOP;
   PERFORM set_config('test.export_ready',b::text,TRUE);
   RETURN NEXT ok(tenant_storage_ready_v1(b),'every object confirmed absent and every lease resolved');
+  UPDATE tenant_storage_deletion_ledger_v1 SET object_version_captured = false WHERE id = ack_id;
+  RETURN NEXT ok(NOT tenant_storage_ready_v1(b),'a pre-upgrade success with no payload evidence blocks readiness');
+  UPDATE tenant_storage_deletion_ledger_v1 SET object_version_captured = true WHERE id = ack_id;
+  RETURN NEXT ok(tenant_storage_ready_v1(b),'a captured unversioned payload is distinct from missing evidence');
   RETURN NEXT throws_ok(format('INSERT INTO storage.objects(bucket_id,name) VALUES (%L,%L)',bucket,b || '/gone'),
     '42501','storage_path_reserved_for_erasure','terminal paths stay reserved against delayed API requests');
   UPDATE organization_lifecycle SET changed_at = changed_at + interval '1 day' WHERE organization_id = b;

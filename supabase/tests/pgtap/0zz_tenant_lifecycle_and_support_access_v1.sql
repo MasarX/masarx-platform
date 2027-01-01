@@ -353,8 +353,9 @@ BEGIN
   PERFORM public.tenant_storage_orphan_scan_v1(acme);
   INSERT INTO tenant_storage_requests_v1(organization_id,closed_at)
     SELECT acme,changed_at FROM organization_lifecycle WHERE organization_id = acme;
-  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id,status,lease_token,lease_until,delete_authorized_at)
-    SELECT acme,bucket_id,name,id,'processing',gen_random_uuid(),'infinity',now() FROM storage.objects WHERE name = acme || '/pod/photo.jpg'
+  INSERT INTO tenant_storage_deletion_ledger_v1(organization_id,bucket_id,object_name,object_id,object_version,object_version_captured,
+      status,lease_token,lease_until,delete_authorized_at)
+    SELECT acme,bucket_id,name,id,version,true,'processing',gen_random_uuid(),'infinity',now() FROM storage.objects WHERE name = acme || '/pod/photo.jpg'
     RETURNING * INTO STRICT lease;
   PERFORM set_config('storage.operation','storage.object.delete',true),set_config('storage.allow_delete_query','true',true),set_config('request.method','DELETE',true),
     set_config('request.jwt.claim.role','service_role',true),set_config('request.headers',jsonb_build_object('x-tenant-storage-lease',lease.lease_token)::text,true);

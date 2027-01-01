@@ -103,10 +103,10 @@ test('a worker cannot race retry suspension, reclaim, ownership quarantine or pa
     // Model a worker holding authorization issued before a preflight outage.
     if (!hasPreflight) await writer.query('UPDATE public.tenant_storage_requests_v1 SET scan_complete=true WHERE organization_id=$1', [org]);
     await writer.query(`INSERT INTO public.tenant_storage_deletion_ledger_v1
-        (organization_id,bucket_id,object_name,object_id,status,attempts,lease_token,lease_until,next_attempt_at,delete_authorized_at)
-       VALUES ($1,'labels',$2,$3,'processing',1,$4,'infinity','infinity',clock_timestamp())
+        (organization_id,bucket_id,object_name,object_id,object_version_captured,status,attempts,lease_token,lease_until,next_attempt_at,delete_authorized_at)
+       VALUES ($1,'labels',$2,$3,true,'processing',1,$4,'infinity','infinity',clock_timestamp())
        ON CONFLICT (bucket_id,object_name) DO UPDATE SET
-         object_id=$3,status='processing',attempts=1,lease_token=$4,lease_until='infinity',
+         object_id=$3,object_version_captured=true,status='processing',attempts=1,lease_token=$4,lease_until='infinity',
          next_attempt_at='infinity',delete_authorized_at=clock_timestamp(),deleted_at=NULL`,
       [org, heldKey, objectId, hold]);
     await denied(attempt(worker));
