@@ -1,0 +1,189 @@
+-- Exercise the deployed API wrappers and the ordinary SQL worker in one window.
+BEGIN;
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+SELECT no_plan();
+
+SELECT ok(bool_and(has_function_privilege('service_role', sig, 'EXECUTE')
+    AND has_function_privilege('edge_api_caller_role', sig, 'EXECUTE')
+    AND NOT has_function_privilege('anon', sig, 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', sig, 'EXECUTE')),
+  'both API and public claims retain their worker-only grants')
+FROM unnest(ARRAY['public.claim_pending_edge_job_ids_v1(integer)', 'public.claim_edge_job_by_id_v1(uuid)',
+                  'api.claim_pending_edge_job_ids_v1(integer)', 'api.claim_edge_job_by_id_v1(uuid)']) sig;
+SELECT ok(bool_and(NOT has_function_privilege(r,
+  'public.lease_outbound_edge_turn_v1(uuid,uuid,timestamptz,boolean)', 'EXECUTE')),
+  'no external role can bypass the scheduler via the lease helper')
+FROM unnest(ARRAY['anon','authenticated','edge_api_caller_role','service_role','ui_rpc_executor']) r;
+
+UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day'
+WHERE status IN ('pending','pending_edge','failed') AND organization_id IS NOT NULL AND scheduled_at <= now();
+CREATE TEMP TABLE edge_test_tenants AS SELECT gen_random_uuid() AS org, n FROM (VALUES (8), (1)) t(n);
+INSERT INTO public.organizations(id, name, slug)
+SELECT org, 'Edge fairness fixture', 'edge-fair-' || org FROM edge_test_tenants;
+SELECT public.upsert_settings_value_v1('async_queue_fairness_policy', 'tenant', org,
+  '{"queues":{"outbound_calls":{"weight":2,"max_concurrency":2,"token_budget":{"tokens":3,"window_seconds":60}}}}'::jsonb,
+  'test:edge-fairness', 1, 'Synthetic outbound override') FROM edge_test_tenants WHERE n = 8;
+
+CREATE TEMP TABLE edge_test_jobs AS
+SELECT org, n, i, gen_random_uuid() AS id FROM edge_test_tenants CROSS JOIN LATERAL generate_series(1,n) i;
+INSERT INTO public.outbound_calls(id, organization_id, call_type, target_type, target_id, method, url,
+  status, priority, scheduled_at, retry_count, max_retries)
+SELECT id, org, 'provider_api', 'organization', org, 'GET', 'https://example.test/fair',
+  CASE WHEN i = 3 THEN 'failed' ELSE 'pending_edge' END, n * 100 - i, now(), 0, 2 FROM edge_test_jobs;
+
+CREATE TEMP TABLE edge_test_leases (job_id uuid PRIMARY KEY, lease_token uuid UNIQUE NOT NULL);
+GRANT SELECT, INSERT ON edge_test_leases TO edge_api_caller_role;
+GRANT SELECT ON edge_test_jobs TO edge_api_caller_role;
+SET LOCAL ROLE edge_api_caller_role;
+INSERT INTO edge_test_leases SELECT * FROM api.claim_pending_edge_job_ids_v1(0);
+RESET ROLE;
+SELECT is((SELECT count(*) FROM edge_test_leases), 0::bigint, 'invalid batch is idle');
+SET LOCAL ROLE edge_api_caller_role;
+INSERT INTO edge_test_leases SELECT * FROM api.claim_pending_edge_job_ids_v1(100);
+RESET ROLE;
+SELECT is((SELECT count(*) FROM edge_test_leases), 1::bigint, 'one worker starts only one lease');
+INSERT INTO edge_test_leases SELECT * FROM api.claim_pending_edge_job_ids_v1(1);
+SELECT results_eq(
+  $$SELECT j.id FROM edge_test_jobs j JOIN edge_test_leases l ON l.job_id = j.id ORDER BY j.id$$,
+  $$SELECT id FROM edge_test_jobs WHERE i = 1 ORDER BY id$$,
+  'the low-priority small tenant gets a turn before the noisy tenant repeats');
+SELECT ok(count(*) = 2 AND bool_and(o.status = 'in_progress_edge'
+    AND o.lease_expires_at = now() + interval '12 minutes' AND o.edge_lease_token = l.lease_token),
+  'the ownership envelope matches both 12-minute leases')
+FROM edge_test_leases l JOIN public.outbound_calls o ON o.id = l.job_id;
+
+CREATE FUNCTION pg_temp.denied(p_id uuid, p_description text) RETURNS text LANGUAGE sql AS $$
+  SELECT throws_ok(format('SELECT * FROM api.claim_edge_job_by_id_v1(%L::uuid)', p_id),
+    'P0001', format('claim_edge_job_by_id_v1: outbound call %s is not claimable', p_id), p_description);
+$$;
+SELECT pg_temp.denied(id, 'a duplicate targeted attempt cannot rotate a live token') FROM edge_test_jobs WHERE i = 1 AND n = 8;
+SET LOCAL ROLE edge_api_caller_role;
+INSERT INTO edge_test_leases SELECT l.* FROM edge_test_jobs j CROSS JOIN LATERAL api.claim_edge_job_by_id_v1(j.id) l WHERE j.i = 3;
+RESET ROLE;
+SELECT ok(EXISTS (SELECT FROM edge_test_leases l JOIN edge_test_jobs j ON j.id = l.job_id WHERE j.i = 3),
+  'targeting leases the requested retryable failure without substituting a higher priority row');
+SELECT ok(tokens_used = 2 AND virtual_finish = 1, 'one debit per attempt at the configured weight')
+FROM public.async_queue_fairness_state s JOIN edge_test_tenants t ON t.org = s.organization_id
+WHERE s.queue_name = 'outbound_calls' AND n = 8;
+UPDATE public.outbound_calls SET status = 'pending' WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 4);
+SELECT is_empty('SELECT * FROM public.claim_pending_jobs(1)', 'two Edge leases fill SQL capacity');
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'two Edge leases fill batch capacity');
+SELECT pg_temp.denied(id, 'the targeted path also observes the concurrency cap') FROM edge_test_jobs WHERE i = 2;
+
+UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second'
+WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 3);
+SELECT results_eq('SELECT job_id FROM public.claim_pending_jobs(1)', 'SELECT id FROM edge_test_jobs WHERE i = 4',
+  'SQL can use the released slot and the last token');
+SELECT pg_temp.denied(id, 'SQL plus Edge occupy the shared slots') FROM edge_test_jobs WHERE i = 2;
+SELECT public.handoff_outbound_call_to_edge_v1(id, 'GET', '{}', 3) FROM edge_test_jobs WHERE i = 4;
+SELECT pg_temp.denied(id, 'an unrelated job cannot spend the handoff credit') FROM edge_test_jobs WHERE i = 2;
+INSERT INTO edge_test_leases SELECT * FROM api.claim_pending_edge_job_ids_v1(1);
+SELECT ok(EXISTS (SELECT FROM edge_test_jobs j JOIN edge_test_leases l ON j.id = l.job_id
+    JOIN public.outbound_calls o ON o.id = l.job_id
+    WHERE j.i = 4 AND o.queue_lease_token IS NULL AND o.queue_budget_window_started_at IS NULL
+      AND o.edge_lease_token = l.lease_token), 'the paid handoff still runs after the final token');
+SELECT ok(tokens_used = 3 AND virtual_finish = 1.5, 'handoff does not double-charge tokens or weight')
+FROM public.async_queue_fairness_state s JOIN edge_test_tenants t ON t.org = s.organization_id
+WHERE s.queue_name = 'outbound_calls' AND n = 8;
+UPDATE public.outbound_calls SET status = 'failed', retry_count = 1, lease_expires_at = NULL, edge_lease_token = NULL
+WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 4);
+SELECT pg_temp.denied(id, 'a failed attempt cannot reuse a spent handoff') FROM edge_test_jobs WHERE i = 4;
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'no tokens left for a new batch job');
+
+UPDATE public.async_queue_fairness_state SET window_started_at = now() - interval '61 seconds'
+WHERE organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8) AND queue_name = 'outbound_calls';
+INSERT INTO public.organization_lifecycle (organization_id, status, reason)
+SELECT org, 'suspended', 'Synthetic pause' FROM edge_test_tenants WHERE n = 8;
+SELECT pg_temp.denied(id, 'paused organization cannot request a job') FROM edge_test_jobs WHERE i = 2;
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'paused organization receives no batch turn');
+UPDATE public.organization_lifecycle SET status = 'active' WHERE organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8);
+UPDATE public.outbound_calls SET context = COALESCE(context, '{}'::jsonb) || '{"source":"user_notice","channel":"email"}'
+WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 2);
+SELECT pg_temp.denied(id, 'a targeted attempt cannot send a suppressed notice') FROM edge_test_jobs WHERE i = 2;
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'suppressed work returns no lease');
+SELECT is((SELECT status::text FROM public.outbound_calls WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 2)),
+  'skipped', 'batch suppression is persisted without a transport call');
+SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT id FROM edge_test_jobs WHERE i = 4',
+  'a retry can use the replenished window');
+SELECT is((SELECT tokens_used FROM public.async_queue_fairness_state WHERE queue_name = 'outbound_calls'
+  AND organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8)), 1, 'only a successful admission consumes a new token');
+
+-- Legacy imports could share a shipment UUID across client partitions.
+-- Each provider job has its own verified workflow and no job-context tenant.
+UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day' WHERE id IN (SELECT id FROM edge_test_jobs);
+CREATE TEMP TABLE edge_test_partners AS
+SELECT gen_random_uuid() AS org, gen_random_uuid() AS client, gen_random_uuid() AS template,
+       gen_random_uuid() AS job, n FROM generate_series(1, 2) n;
+CREATE TEMP TABLE edge_test_shared_refs AS SELECT gen_random_uuid() AS shipment, gen_random_uuid() AS provider;
+INSERT INTO public.organizations(id, name, slug)
+SELECT org, 'Edge partner', 'partner-' || org FROM edge_test_partners;
+INSERT INTO public.clients(id, organization_id, name, slug, status)
+SELECT client, org, 'Queue client', 'qc-' || client, 'active' FROM edge_test_partners;
+INSERT INTO public.providers(id, organization_id, name, provider_type, health_status)
+SELECT provider, '00000000-0000-0000-0000-000000000000', 'Shared ' || provider, 'http', 'healthy' FROM edge_test_shared_refs;
+ALTER TABLE public.shipments DISABLE TRIGGER trg_zz_shipments_keep_id_unique;
+INSERT INTO public.shipments(id, organization_id, client_id, service_type, tracking_number, status)
+SELECT shipment, org, client, 'delivery', gen_random_uuid()::text, 'pending' FROM edge_test_partners CROSS JOIN edge_test_shared_refs;
+ALTER TABLE public.shipments ENABLE TRIGGER trg_zz_shipments_keep_id_unique;
+INSERT INTO public.workflow_templates(id, name, status, scope_type, scope_id)
+SELECT template, 'queue_' || template, 'active', 'tenant', org FROM edge_test_partners;
+INSERT INTO public.workflow_template_steps(workflow_template_id, sequence_order, operation_name, transition_condition, handler_key)
+SELECT template, 1, 'call_supplier_api', 'success', 'outbound_http' FROM edge_test_partners;
+DO $fixture$
+DECLARE
+  v_partner record;
+  v_run uuid;
+  v_step uuid;
+BEGIN
+  FOR v_partner IN SELECT * FROM edge_test_partners LOOP
+    v_run := public.start_workflow_run(v_partner.template, jsonb_build_object('organization_id', v_partner.org));
+    SELECT id INTO STRICT v_step FROM public.workflow_run_steps WHERE workflow_run_id = v_run;
+    PERFORM set_config('app.workflow_run_id', v_run::text, true), set_config('app.workflow_run_step_id', v_step::text, true);
+    INSERT INTO public.outbound_calls(id, call_type, target_type, target_id, method, url, status,
+      workflow_run_step_id, shipment_id, context)
+    SELECT v_partner.job, 'provider_api', 'provider', provider, 'GET', 'https://example.test/shared',
+      'pending_edge', v_step, shipment, '{}' FROM edge_test_shared_refs;
+  END LOOP;
+END;
+$fixture$;
+INSERT INTO public.organization_lifecycle (organization_id, status, reason)
+SELECT org, 'suspended', 'Synthetic pause' FROM edge_test_partners WHERE n = 1;
+SELECT pg_temp.denied(job, 'matching shipment in another tenant cannot unpause a shared-provider job')
+FROM edge_test_partners WHERE n = 1;
+SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT job FROM edge_test_partners WHERE n = 2',
+  'batch uses the independently proven active tenant despite duplicate shipment IDs');
+UPDATE public.organization_lifecycle SET status = 'active' WHERE organization_id = (SELECT org FROM edge_test_partners WHERE n = 1);
+SELECT results_eq('SELECT job_id FROM api.claim_edge_job_by_id_v1((SELECT job FROM edge_test_partners WHERE n = 1))',
+  'SELECT job FROM edge_test_partners WHERE n = 1', 'reactivated shared-provider job is directly claimable');
+SELECT is((SELECT count(*) FROM public.async_queue_fairness_state s JOIN edge_test_partners p ON p.org = s.organization_id
+           WHERE s.queue_name = 'outbound_calls' AND s.tokens_used = 1), 2::bigint,
+  'the shared provider consumes one token from each verified tenant');
+
+-- Renderer jobs carry a Vault reference as target_id. Their leases must not
+-- expose it to the SQL transport or return it in the admission envelope.
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SELECT set_config('request.jwt.claim.role', 'service_role', true);
+SELECT public.upsert_label_provider_settings_v1('global', NULL,
+  jsonb_build_object('version', 1, 'providers', jsonb_build_array(jsonb_build_object(
+    'name', 'edge-turn-fixture', 'invoke_url', 'https://renderer.example.test/functions/v1/label-renderer',
+    'invoke_secret', encode(gen_random_bytes(20), 'hex')))), 'Synthetic renderer admission');
+CREATE TEMP TABLE edge_test_render_jobs AS
+SELECT (public.invoke_label_renderer(1)->>'edge_job_id')::uuid AS id, 'global' AS kind
+UNION ALL
+SELECT (public.invoke_label_renderer_print_sync_v1(gen_random_uuid(), gen_random_uuid(),
+  jsonb_build_object('organization_id', org, 'execute_dispatch_mode', 'sync_wait'))->>'edge_job_id')::uuid, 'tenant'
+FROM edge_test_partners WHERE n = 1;
+SELECT is_empty('SELECT * FROM public.claim_pending_jobs(1)', 'SQL cannot acquire renderer jobs');
+CREATE TEMP TABLE edge_test_render_leases AS
+SELECT * FROM api.claim_edge_job_by_id_v1((SELECT id FROM edge_test_render_jobs WHERE kind = 'tenant'));
+INSERT INTO edge_test_render_leases SELECT * FROM api.claim_pending_edge_job_ids_v1(1);
+SELECT ok(count(*) = 2 AND bool_and(o.renderer_credential_ref IS NOT NULL
+  AND o.edge_lease_token = l.lease_token AND o.lease_expires_at = now() + interval '12 minutes'
+  AND public.async_queue_active_count_v1('outbound_calls', o.organization_id) > 0
+  AND to_jsonb(l) - 'lease_token' - 'job_id' = '{}'::jsonb),
+  'both renderer scopes get fenced, counted leases without secrets')
+FROM edge_test_render_leases l JOIN edge_test_render_jobs j ON j.id = l.job_id JOIN public.outbound_calls o ON o.id = j.id;
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'idle batch never reissues active leases');
+
+SELECT * FROM finish();
+ROLLBACK;
