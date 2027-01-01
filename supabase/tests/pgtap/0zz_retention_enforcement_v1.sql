@@ -1,25 +1,44 @@
 BEGIN;
+SET LOCAL timezone TO 'UTC';
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(51);
 
 SELECT has_table('public', 'retention_policy_rules', 'retention policy catalog exists');
 SELECT has_table('public', 'retention_legal_holds', 'legal holds table exists');
-SELECT has_table('public', 'retention_backup_expiry', 'backup expiry metadata exists');
-SELECT has_table('public', 'retention_backup_inventory', 'backup inventory exists');
-SELECT has_table('public', 'retention_restore_replays', 'durable restore replay metadata exists');
 SELECT has_function('public', 'run_retention_enforcement_v1', ARRAY['integer','timestamp with time zone'], 'retention worker exists');
 SELECT has_function('public', 'retention_delete_batch_v1', ARRAY['text','integer','timestamp with time zone'], 'screened retention delete helper exists');
-SELECT has_function('public', 'expire_backup_metadata_v1', ARRAY['integer','timestamp with time zone'], 'backup expiry worker exists');
-SELECT has_function('public', 'expire_archive_partitions_v1', ARRAY['timestamp with time zone'], 'archive expiry worker exists');
-SELECT has_function('public', 'replay_erasure_after_restore_v1', ARRAY['uuid','timestamp with time zone'], 'restore replay exists');
 
-SELECT ok(
-  has_function_privilege('service_role', 'public.run_retention_enforcement_v1(integer,timestamptz)', 'EXECUTE')
-  AND NOT has_function_privilege('anon', 'public.run_retention_enforcement_v1(integer,timestamptz)', 'EXECUTE')
-  AND NOT has_function_privilege('authenticated', 'public.run_retention_enforcement_v1(integer,timestamptz)', 'EXECUTE'),
-  'retention worker is service-only'
-);
+SELECT has_table('public', 'retention_erasure_replay', 'erasure events exist');
+SELECT is((SELECT array_agg(rule_key ORDER BY rule_key) FROM public.retention_policy_rules WHERE enabled),
+  ARRAY['address_code_registry'], 'only pre-existing cache expiry is active');
+SELECT ok(NOT EXISTS (SELECT FROM cron.job WHERE command ILIKE '%run_retention_enforcement_v1%'),
+  'no new destructive worker is scheduled');
+SELECT ok((SELECT count(*) = 3 AND bool_and(c.relrowsecurity AND
+  NOT has_table_privilege('anon', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AND
+  NOT has_table_privilege('authenticated', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'))
+  FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
+    AND c.relname IN ('retention_policy_rules','retention_legal_holds','retention_erasure_replay')),
+  'all retention tables are private with RLS');
+SELECT ok(NOT has_table_privilege('service_role', 'public.retention_policy_rules', 'INSERT,UPDATE,DELETE,TRUNCATE')
+  AND NOT has_table_privilege('service_role', 'public.retention_erasure_replay', 'INSERT,UPDATE,DELETE,TRUNCATE')
+  AND has_table_privilege('service_role', 'public.retention_legal_holds', 'INSERT')
+  AND has_table_privilege('service_role', 'public.retention_legal_holds', 'UPDATE'),
+  'service can manage holds without repointing deletion or changing the ledger');
+SELECT ok((SELECT count(*) = 3 AND bool_and(p.prosecdef
+  AND has_function_privilege('service_role', p.oid, 'EXECUTE')
+  AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+    AND p.proname IN ('run_retention_enforcement_v1','retention_delete_batch_v1','cleanup_expired_address_code_registry_v1')),
+  'all three definers are service-only');
+SELECT ok((SELECT count(*) = 5 AND bool_and(
+  NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+    AND p.proname IN ('retention_is_shared_v1','retention_is_held_v1','retention_record_key_v1',
+                      'validate_retention_policy_rule_v1','guard_retention_closure_v1')),
+  'client roles cannot execute helper or trigger functions');
 SELECT ok(
   (SELECT count(*) FROM public.retention_policy_rules WHERE rule_key IN (
     'demo_requests','bank_accounts','marketplace_disputes','message_templates',
@@ -45,7 +64,7 @@ SELECT throws_ok(
 );
 
 SELECT throws_ok(
-  $$UPDATE public.retention_policy_rules SET timestamp_column = 'company' WHERE rule_key = 'demo_requests'$$,
+  $$UPDATE public.retention_policy_rules SET enabled = TRUE, timestamp_column = 'company' WHERE rule_key = 'demo_requests'$$,
   '22023', 'Invalid retention table, UUID id, timestamp or state column: demo_requests',
   'an existing non-timestamp column cannot drive deletion'
 );
@@ -63,28 +82,45 @@ DELETE FROM retention_shared_child;
 SELECT ok(NOT public.retention_is_shared_v1('pg_temp.retention_shared_parent'::regclass, (SELECT id FROM retention_shared_parent)),
   'shared-record guard releases an unreferenced row');
 
+INSERT INTO public.address_code_registry(country_code,code_type,code_value,coordinates,resolved_at,expires_at)
+  VALUES ('ZZ','retention','HELD',ST_SetSRID(ST_MakePoint(46.7,24.7),4326)::geography,'1999-01-01Z','1999-01-02Z');
+INSERT INTO public.retention_legal_holds(relation_name, record_id, reason, starts_at)
+  SELECT 'public.address_code_registry', id, 'cache hold', '2000-01-01Z'
+  FROM public.address_code_registry WHERE country_code = 'ZZ' AND code_type = 'retention' AND code_value = 'HELD';
+SELECT is(public.cleanup_expired_address_code_registry_v1(10, '1999-12-01Z'), 0,
+  'a backdated cutoff cannot bypass a currently active hold');
+UPDATE public.retention_legal_holds SET released_at = '2000-01-02Z' WHERE relation_name = 'public.address_code_registry';
+SELECT is(public.cleanup_expired_address_code_registry_v1(10, '2000-01-03Z'), 1,
+  'the existing cache path expires a released row');
+SELECT ok(EXISTS (SELECT FROM public.retention_erasure_replay e JOIN public.retention_legal_holds h
+  ON e.record_id = h.record_id AND e.relation_name = h.relation_name WHERE e.record_key = jsonb_build_object('id', h.record_id)
+    AND e.relation_name = 'public.address_code_registry' AND e.organization_id IS NULL),
+  'a cache event contains only the stable UUID key');
+
 CREATE TEMP TABLE retention_demo_ids(kind TEXT PRIMARY KEY, id UUID NOT NULL);
 INSERT INTO public.marketing_demo_requests(id, created_at, email, company, notes)
 VALUES
-  (gen_random_uuid(), '2026-11-16T12:00:00Z', 'due@example.test', 'Synthetic', 'due'),
-  (gen_random_uuid(), '2026-11-17T12:00:00Z', 'boundary@example.test', 'Synthetic', 'boundary'),
-  (gen_random_uuid(), '2026-11-18T12:00:00Z', 'fresh@example.test', 'Synthetic', 'fresh')
+  (gen_random_uuid(), '2000-11-16T12:00:00Z', 'due@example.test', 'Synthetic', 'due'),
+  (gen_random_uuid(), '2000-11-17T12:00:00Z', 'boundary@example.test', 'Synthetic', 'boundary'),
+  (gen_random_uuid(), '2000-11-18T12:00:00Z', 'fresh@example.test', 'Synthetic', 'fresh')
 RETURNING id;
 UPDATE public.marketing_demo_requests SET retention_closed_at = created_at
 WHERE email IN ('due@example.test', 'fresh@example.test', 'boundary@example.test');
-INSERT INTO public.marketing_demo_requests(created_at, email, company) VALUES ('2020-01-01Z', 'open@example.test', 'Synthetic');
+INSERT INTO public.marketing_demo_requests(created_at, email, company) VALUES ('1999-01-01Z', 'open@example.test', 'Synthetic');
 INSERT INTO retention_demo_ids(kind, id)
 SELECT CASE notes WHEN 'due' THEN 'due' WHEN 'boundary' THEN 'boundary' ELSE 'fresh' END, id
 FROM public.marketing_demo_requests WHERE email LIKE '%@example.test' AND notes IN ('due','boundary','fresh');
 INSERT INTO public.retention_legal_holds(relation_name, record_id, reason, starts_at)
-SELECT 'public.marketing_demo_requests', id, 'synthetic dispute hold', '2026-12-01Z'
+SELECT 'public.marketing_demo_requests', id, 'synthetic dispute hold', '2000-12-01Z'
 FROM retention_demo_ids WHERE kind = 'boundary';
 
 UPDATE public.retention_policy_rules SET enabled = FALSE WHERE rule_key = 'demo_requests';
-SELECT is(public.retention_delete_batch_v1('demo_requests', 5, '2026-12-17T12:00:00Z'), 0, 'disabled rule cannot delete');
+SELECT is(public.retention_delete_batch_v1('demo_requests', 5, '2000-12-17T12:00:00Z'), 0, 'disabled rule cannot delete');
 UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'demo_requests';
-SELECT lives_ok($$SELECT public.run_retention_enforcement_v1(50000, '2026-12-17T12:00:00Z'::timestamptz)$$,
+SET LOCAL ROLE service_role;
+SELECT lives_ok($$SELECT public.run_retention_enforcement_v1(50000, '2000-12-17T12:00:00Z'::timestamptz)$$,
   'retention worker processes fixed-clock synthetic intake rows');
+RESET ROLE;
 SELECT ok(EXISTS (SELECT 1 FROM public.marketing_demo_requests WHERE email = 'open@example.test'),
   'an old open request is still needed');
 SELECT is((SELECT count(*) FROM public.marketing_demo_requests r JOIN retention_demo_ids i ON i.id = r.id WHERE i.kind = 'due'), 0::bigint,
@@ -93,119 +129,128 @@ SELECT is((SELECT count(*) FROM public.marketing_demo_requests r JOIN retention_
   'held boundary demo request is retained');
 SELECT is((SELECT count(*) FROM public.marketing_demo_requests r JOIN retention_demo_ids i ON i.id = r.id WHERE i.kind = 'fresh'), 1::bigint,
   'fresh demo request is retained');
-UPDATE public.retention_legal_holds SET released_at = '2026-12-17T12:01:00Z' WHERE relation_name = 'public.marketing_demo_requests';
+UPDATE public.retention_legal_holds SET released_at = '2000-12-17T12:01:00Z' WHERE relation_name = 'public.marketing_demo_requests';
 SELECT is((SELECT count(*) FROM public.retention_erasure_replay e JOIN retention_demo_ids i ON i.id = e.record_id WHERE i.kind = 'due'), 1::bigint,
   'erasure replay ledger records the erased tenant row');
-SELECT ok(
-  (SELECT position('replayed_at IS NULL' IN pg_get_functiondef('public.replay_erasure_after_restore_v1(uuid,timestamptz)'::regprocedure)) = 0),
-  'restore replay remains repeatable for every isolated restore');
+SELECT is(public.retention_delete_batch_v1('demo_requests', 5, '2000-12-17T12:01:00Z'), 1,
+  'boundary request expires on release');
+SELECT is(public.retention_delete_batch_v1('demo_requests', 5, '2000-12-17T12:01:00Z'), 0,
+  'no new events on an empty retry');
 
-SELECT throws_ok(
-  $$SELECT public.register_backup_expiry_v1('synthetic','database_snapshot','too-long','2026-12-01T00:00:00Z','2026-12-31T00:00:01Z')$$,
-  '22023', 'Backup expiry must be no later than 30 days after creation',
-  'backup metadata rejects expiry beyond the approved window'
-);
-SELECT lives_ok(
-  $$SELECT public.register_backup_expiry_v1('synthetic','database_snapshot','due','2026-11-01T00:00:00Z','2026-11-20T00:00:00Z')$$,
-  'backup metadata accepts a bounded expiry'
-);
-SELECT is((SELECT count(*) FROM public.retention_backup_inventory i JOIN public.retention_backup_expiry b ON i.backup_id = b.id WHERE provider = 'synthetic' AND source_id = 'due'), 1::bigint,
-  'backup registration creates a current-copy inventory row');
-SELECT throws_ok(
-  $$SELECT public.expire_backup_metadata_v1(1, '2026-12-01Z')$$,
-  'XX001', 'Backup inventory is missing or removal is unverified', 'elapsed time alone cannot confirm destruction');
-UPDATE public.retention_backup_inventory SET verified_absent_at = '2026-11-25Z'
-WHERE backup_id = (SELECT id FROM public.retention_backup_expiry WHERE provider = 'synthetic' AND source_id = 'due');
-INSERT INTO public.retention_legal_holds(relation_name, record_id, reason, starts_at)
-SELECT 'public.retention_backup_expiry', id, 'synthetic backup hold', '2026-11-15Z'
-FROM public.retention_backup_expiry WHERE provider = 'synthetic' AND source_id = 'due';
-SELECT is(public.expire_backup_metadata_v1(1, '2026-12-01Z'), 0, 'a held copy stays in inventory');
-UPDATE public.retention_legal_holds SET released_at = now() WHERE relation_name = 'public.retention_backup_expiry';
-SELECT is(public.expire_backup_metadata_v1(50000, '2026-12-01T00:00:00Z'::timestamptz), 1,
-  'expired backup inventory is destroyed');
-SELECT is((SELECT count(*) FROM public.retention_backup_inventory i JOIN public.retention_backup_expiry b ON i.backup_id = b.id WHERE provider = 'synthetic' AND source_id = 'due'), 0::bigint,
-  'expired backup is removed from the current-copy inventory');
-SELECT ok((SELECT destroyed_at IS NOT NULL FROM public.retention_backup_expiry WHERE provider = 'synthetic' AND source_id = 'due'),
-  'expired backup keeps an auditable destruction timestamp');
-SELECT lives_ok(
-  $$SELECT public.register_backup_expiry_v1('synthetic','database_snapshot','missing-inventory','2026-11-01T00:00:00Z','2026-11-20T00:00:00Z')$$,
-  'backup inventory failure fixture is registered'
-);
-DELETE FROM public.retention_backup_inventory WHERE backup_id = (
-  SELECT id FROM public.retention_backup_expiry WHERE provider = 'synthetic' AND source_id = 'missing-inventory'
-);
-SELECT throws_ok(
-  $$SELECT public.expire_backup_metadata_v1(50000, '2026-12-01T00:00:00Z'::timestamptz)$$,
-  'XX001', 'Backup inventory is missing or removal is unverified',
-  'backup expiry fails closed when its current-copy inventory is incomplete'
-);
+-- Real composite keys, same UUID, tenant and leaf. Recreate an erased row
+-- and erase it again alongside a second due timestamp in the same batch.
+CREATE TABLE public.audit_table_changes_retention_jan PARTITION OF public.audit_table_changes_p0
+  FOR VALUES FROM ('2001-01-01') TO ('2001-02-01');
+CREATE TABLE public.settings_resolution_log_retention_jan PARTITION OF public.settings_resolution_log_p0
+  FOR VALUES FROM ('2001-01-01') TO ('2001-02-01');
+CREATE TABLE public.finance_events_retention_jan PARTITION OF public.finance_events_p0
+  FOR VALUES FROM ('2001-01-01') TO ('2001-02-01');
 
-INSERT INTO public.partitioning_config(table_name, partition_strategy, partition_key, config)
-VALUES ('synthetic_retention', 'RANGE', 'created_at', '{"archive_retention_days":30}');
-CREATE TABLE archive.retention_expiry_fixture (id UUID PRIMARY KEY);
-INSERT INTO public.archiving_history(table_name, partition_name, action, retention_months, policy, partition_end, outcome, executed_at)
-VALUES ('synthetic_retention', 'retention_expiry_fixture', 'archive', 1, 'archive', '2020-01-01T00:00:00Z', 'success', '2026-11-01Z');
-SELECT is((SELECT count(*) FROM public.expire_archive_partitions_v1('2026-12-17T12:00:00Z') WHERE dropped), 1::bigint,
-  'expired archive-schema partition is dropped');
-SELECT is(to_regclass('archive.retention_expiry_fixture')::text, NULL::text,
-  'expired archive partition is absent after expiry');
-
-CREATE TABLE archive.retention_hold_fixture (id UUID PRIMARY KEY);
-INSERT INTO public.archiving_history(table_name, partition_name, action, retention_months, policy, partition_end, outcome, executed_at)
-VALUES ('synthetic_retention', 'retention_hold_fixture', 'archive', 1, 'archive', '2020-01-01T00:00:00Z', 'success', '2026-11-01Z');
-INSERT INTO public.retention_legal_holds(relation_name, record_id, reason, starts_at)
-VALUES ('archive.retention_hold_fixture', gen_random_uuid(), 'synthetic archive hold', '2026-12-01Z');
-SELECT is((SELECT reason FROM public.expire_archive_partitions_v1('2026-12-17T12:00:00Z') WHERE partition_name = 'retention_hold_fixture'), 'legal_hold',
-  'archive expiry honors a scoped legal hold');
-UPDATE public.retention_legal_holds SET released_at = now() WHERE relation_name = 'archive.retention_hold_fixture';
-SELECT is((SELECT count(*) FROM public.expire_archive_partitions_v1('2026-12-17T12:00:00Z') WHERE partition_name = 'retention_hold_fixture' AND dropped), 1::bigint,
-  'archive partition expires after its hold is released');
-
-INSERT INTO public.archiving_history(table_name, partition_name, action, outcome, executed_at)
-VALUES ('synthetic_retention', 'retention_missing', 'archive', 'success', '2026-11-01Z');
-SELECT throws_ok(
-  $$SELECT public.expire_archive_partitions_v1('2026-12-17Z')$$,
-  '22023', 'Archive partition drop target failed catalog screening: retention_missing',
-  'missing archive copy without a deletion receipt fails loudly');
-
-INSERT INTO public.marketing_demo_requests(id, created_at, email, company)
-SELECT id, '2026-11-16Z', 'restored@example.test', 'Synthetic' FROM retention_demo_ids WHERE kind = 'due';
-CREATE TEMP TABLE restore_test AS SELECT public.start_retention_restore_v1('2026-12-16Z') AS id;
-SELECT ok(
-  (SELECT proof->>'proof' = 'synthetic_restore_erasure_replay'
-      AND proof->>'durable_replay_metadata' = 'true' AND proof->>'rows_deleted' = '2'
-      AND proof->>'post_snapshot_event_replayed' = 'true'
-   FROM (SELECT public.prove_retention_restore_replay_v1() AS proof) synthetic),
-  'synthetic restore replay proves erased tenant rows cannot resurrect');
-SELECT ok((SELECT count(*) = 0 FROM public.retention_legal_holds WHERE released_at IS NULL AND relation_name = 'public.marketing_demo_requests'),
-  'released legal hold is no longer active');
-SELECT ok(EXISTS (SELECT 1 FROM public.marketing_demo_requests WHERE email = 'restored@example.test'),
-  'synthetic proof leaves other pending erasures untouched');
-SELECT is(public.replay_erasure_after_restore_v1((SELECT id FROM restore_test))->>'rows_deleted', '1',
-  'replay erases the restored record');
-SELECT is(public.replay_erasure_after_restore_v1((SELECT id FROM restore_test))->>'rows_deleted', '1',
-  'idempotent replay reports the durable count');
--- The same record ID may exist under different organizations on a partition.
-CREATE TABLE public.retention_scoped (id UUID, organization_id UUID, closed_at TIMESTAMPTZ)
-  PARTITION BY HASH (organization_id);
-CREATE TABLE public.retention_scoped_leaf PARTITION OF public.retention_scoped FOR VALUES WITH (modulus 1, remainder 0);
-INSERT INTO public.retention_policy_rules(rule_key, category, relation_name, timestamp_column, retention_days)
-VALUES ('synthetic_scoped', 'synthetic', 'public.retention_scoped', 'closed_at', 30);
-CREATE TEMP TABLE tenant_pair AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS held, gen_random_uuid() AS due;
-INSERT INTO public.retention_scoped SELECT id, held, '2026-10-01Z' FROM tenant_pair;
-INSERT INTO public.retention_scoped SELECT id, due, '2026-10-01Z' FROM tenant_pair;
+CREATE TEMP TABLE tenant_pair AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS held,
+  gen_random_uuid() AS due, gen_random_uuid() AS reporter, gen_random_uuid() AS incident;
+GRANT SELECT ON tenant_pair TO authenticated;
+INSERT INTO public.organizations(id, name, slug)
+  SELECT held, 'Hold fixture', 'hold-' || held FROM tenant_pair
+  UNION ALL SELECT due, 'Due fixture', 'due-' || due FROM tenant_pair;
+INSERT INTO public.audit_table_changes(id, organization_id, schema_name, table_name, op, created_at)
+  SELECT p.id, p.due, 'public', 'test', 'UPDATE', d.at_time
+  FROM tenant_pair p CROSS JOIN (VALUES ('2001-01-01Z'::timestamptz), ('2001-01-31Z'::timestamptz)) d(at_time)
+  UNION ALL SELECT id, held, 'public', 'test', 'UPDATE', '2001-01-01Z' FROM tenant_pair;
 INSERT INTO public.retention_legal_holds(relation_name, record_id, organization_id, reason, starts_at)
-SELECT 'public.retention_scoped', id, held, 'scoped test', '2026-11-01Z' FROM tenant_pair;
-SELECT is(public.retention_delete_batch_v1('synthetic_scoped', 10, '2026-12-17Z'), 1,
-  'only the unheld organization is eligible');
-SELECT ok(EXISTS (SELECT 1 FROM public.retention_erasure_replay e JOIN tenant_pair p
-  ON e.record_id = p.id AND e.organization_id = p.due WHERE e.relation_name = 'public.retention_scoped_leaf'),
-  'erasure identifies both the physical partition and organization');
-INSERT INTO public.retention_scoped SELECT id, due, '2026-10-01Z' FROM tenant_pair;
-UPDATE public.retention_legal_holds SET released_at = now() WHERE relation_name = 'public.retention_scoped';
-SELECT is(public.replay_erasure_after_restore_v1((SELECT id FROM restore_test))->>'rows_deleted', '2',
-  'a later erasure is added to the durable count');
-SELECT is((SELECT organization_id FROM public.retention_scoped), (SELECT held FROM tenant_pair),
-  'replay preserves the other organization even after hold release');
+  SELECT 'public.audit_table_changes', id, held, 'tenant root hold', '2001-02-01Z' FROM tenant_pair
+  UNION ALL SELECT 'public.audit_table_changes_retention_jan', id, due, 'leaf hold', '2001-02-01Z' FROM tenant_pair;
+UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key IN ('audit_metadata','settings_metadata');
+SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, '2001-04-15Z'), 0,
+  'both root and physical partition holds protect the matching tenant');
+UPDATE public.retention_legal_holds SET released_at = '2001-04-14Z' WHERE relation_name = 'public.audit_table_changes_retention_jan';
+SET LOCAL timezone TO 'Asia/Riyadh';
+SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, '2001-04-15Z'), 1,
+  'only one timestamp in the released tenant is due');
+SET LOCAL timezone TO 'UTC';
+SELECT ok(EXISTS (SELECT FROM public.retention_erasure_replay e JOIN tenant_pair p ON p.id = e.record_id
+  WHERE e.organization_id = p.due AND e.relation_name = 'public.audit_table_changes_retention_jan'
+    AND e.root_relation_name = 'public.audit_table_changes' AND e.record_key =
+      jsonb_build_object('id', p.id, 'organization_id', p.due, 'created_at', '2001-01-01Z'::timestamptz)),
+  'audit event stores the exact UTC key, tenant and physical partition');
+SELECT is((SELECT count(*) FROM public.audit_table_changes_retention_jan t
+  JOIN public.retention_erasure_replay e ON e.record_key = public.retention_record_key_v1('public.audit_table_changes', to_jsonb(t))),
+  0::bigint, 'no erased key matches the fresh timestamp or held tenant');
+INSERT INTO public.audit_table_changes(id, organization_id, schema_name, table_name, op, created_at)
+  SELECT id, due, 'public', 'test', 'UPDATE', '2001-01-01Z' FROM tenant_pair;
+SELECT is(public.retention_delete_batch_v1('audit_metadata', 10, '2001-05-15Z'), 2,
+  'two due timestamps in one leaf do not conflict');
+SELECT ok((SELECT count(DISTINCT e.id) = 3 AND count(DISTINCT e.record_key) = 2
+  FROM public.retention_erasure_replay e JOIN tenant_pair p ON p.id = e.record_id AND p.due = e.organization_id),
+  'a later erasure of the identical key gets a new event ID');
+SELECT is((SELECT organization_id FROM public.audit_table_changes_retention_jan), (SELECT held FROM tenant_pair),
+  'the other organization remains held');
+
+INSERT INTO public.settings_resolution_log(id, organization_id, category, winning_scope_type, resolved_at)
+  SELECT p.id, p.due, 'test', 'tenant', d.at_time FROM tenant_pair p
+  CROSS JOIN (VALUES ('2001-01-01Z'::timestamptz), ('2001-01-31Z'::timestamptz)) d(at_time);
+SELECT is(public.retention_delete_batch_v1('settings_metadata', 10, '2001-04-15Z'), 1,
+  'only the older settings resolution is due');
+SELECT is((SELECT record_key FROM public.retention_erasure_replay WHERE relation_name = 'public.settings_resolution_log_retention_jan'),
+  (SELECT jsonb_build_object('id', id, 'organization_id', due, 'resolved_at', '2001-01-01Z'::timestamptz) FROM tenant_pair),
+  'settings ledger includes the distinct resolved_at primary key column');
+SELECT is((SELECT resolved_at FROM public.settings_resolution_log_retention_jan), '2001-01-31Z'::timestamptz,
+  'fresh resolution survives');
+SELECT throws_ok($$SELECT public.retention_record_key_v1('public.settings_resolution_log', jsonb_build_object('id', gen_random_uuid()))$$,
+  '22023', NULL, 'partial primary keys are rejected');
+
+-- The normal same-tenant writer can submit incidents, even with arbitrary metadata.
+INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type)
+  SELECT reporter, due, reporter || '@example.test', 'Operator', 'ops_admin', 'active', 'tenant' FROM tenant_pair;
+SELECT set_config('request.jwt.claims', jsonb_build_object('sub', reporter, 'role', 'authenticated')::text, true),
+       set_config('request.jwt.claim.sub', reporter::text, true), set_config('request.jwt.claim.role', 'authenticated', true)
+  FROM tenant_pair;
+SET LOCAL ROLE authenticated;
+SELECT ok(public.user_can_write(), 'the incident reporter has write access');
+SELECT throws_ok($$INSERT INTO public.fieldops_v2_incidents
+  (organization_id,reported_by_user_id,type_id,severity,metadata,retention_closed_at)
+  SELECT due, reporter, 'breakdown','low','{"retention_state":"closed"}','1998-01-01Z' FROM tenant_pair$$,
+  '42501', 'Retention closure cannot be supplied on intake', 'an authorized reporter cannot backdate closure');
+SELECT lives_ok($$INSERT INTO public.fieldops_v2_incidents
+  (id,organization_id,reported_by_user_id,type_id,severity,metadata,created_at)
+  SELECT incident, due, reporter, 'breakdown','low','{"retention_state":"closed"}','1999-01-01Z' FROM tenant_pair$$,
+  'ordinary intake succeeds');
+RESET ROLE;
+UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'field_incidents';
+SELECT is(public.retention_delete_batch_v1('field_incidents', 10, '2001-04-15Z'), 0,
+  'caller metadata and age alone cannot close an investigation');
+SET LOCAL ROLE service_role;
+SELECT throws_ok($$UPDATE public.fieldops_v2_incidents SET retention_closed_at = '1998-01-01Z'
+  WHERE created_at = '1999-01-01Z'$$, '22023', 'Retention closure outside record lifetime', 'closure must follow intake');
+UPDATE public.fieldops_v2_incidents SET retention_closed_at = '2000-01-01Z' WHERE created_at = '1999-01-01Z';
+SELECT is(public.retention_delete_batch_v1('field_incidents', 10, '2001-04-15Z'), 1,
+  'a trusted closure can qualify after the retention period');
+RESET ROLE;
+
+-- Real polymorphic bank references, including the historical balance alias.
+SELECT throws_ok($$UPDATE public.retention_policy_rules SET config = '{"preserve_reconciled":false}'
+  WHERE rule_key = 'bank_accounts'$$, '22023', 'Bank retention must preserve reconciliation records',
+  'a policy cannot turn off finance protection');
+UPDATE public.retention_policy_rules SET enabled = TRUE WHERE rule_key = 'bank_accounts';
+INSERT INTO public.bank_accounts(organization_id, key, currency, is_active, created_at, updated_at)
+  SELECT due, key, 'sar', key = 'active', '2000-01-01Z', '2000-02-01Z' FROM tenant_pair
+  CROSS JOIN unnest(ARRAY['account','subject','legacy','reconciled','active','unused']) key;
+INSERT INTO public.finance_events(organization_id,event_type,direction,amount,currency,
+  account_type,account_id,subject_type,subject_id,occurred_at)
+  SELECT b.organization_id, 'bank_statement', 'in', 1, 'sar',
+    CASE b.key WHEN 'legacy' THEN 'bank' ELSE 'bank_account' END,
+    CASE WHEN b.key <> 'subject' THEN b.id END,
+    'bank_account', CASE WHEN b.key = 'subject' THEN b.id END, '2001-01-01Z'
+  FROM public.bank_accounts b JOIN tenant_pair p ON p.due = b.organization_id
+  WHERE b.key IN ('account','subject','legacy');
+INSERT INTO public.bank_recon_matches(organization_id,bank_statement_event_id,bank_statement_occurred_at,
+  resource_type,resource_id,matched_amount,currency)
+  SELECT b.organization_id, f.id, f.occurred_at, 'bank_account', b.id, 1, 'sar'
+  FROM public.bank_accounts b JOIN public.finance_events_retention_jan f ON f.organization_id = b.organization_id
+  WHERE b.key = 'reconciled' AND f.account_type = 'bank';
+SELECT is(public.retention_delete_batch_v1('bank_accounts', 10, '2001-04-15Z'), 1,
+  'only the unreferenced inactive account is eligible');
+SELECT is((SELECT array_agg(b.key ORDER BY b.key) FROM public.bank_accounts b JOIN tenant_pair p ON b.organization_id = p.due),
+  ARRAY['account','active','legacy','reconciled','subject'], 'account, subject, reconciliation and active records survive');
+
 SELECT * FROM finish();
 ROLLBACK;
