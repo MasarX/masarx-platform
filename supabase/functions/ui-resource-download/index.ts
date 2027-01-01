@@ -1,6 +1,6 @@
-import { withEdgeResponseContext } from "../_shared/mod.mjs";
+import { normalizeUuid, withEdgeResponseContext } from "../_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, decodeJwtPayload, normalizeUuid, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
+import { canonicalStorageKey, decodeJwtPayload, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 
@@ -203,6 +203,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const workflowRunId = getString(url.searchParams.get("workflow_run_id") ?? body.workflow_run_id);
   const resource = getString(url.searchParams.get("resource") ?? body.resource);
   const id = getString(url.searchParams.get("id") ?? body.id);
+  if (workflowRunId && resource === "platform_export") {
+    return withCorsJson(400, { error: "Conflicting download resources." }, corsHeaders);
+  }
   const shipmentId = getString(url.searchParams.get("shipment_id") ?? body.shipment_id);
   const outputUrlPaths = Array.isArray(body.output_url_paths)
     ? body.output_url_paths.map((entry) => getString(entry)).filter(Boolean)
@@ -224,47 +227,6 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     auth: { persistSession: false },
     db: { schema: "api" },
   });
-
-  if (resource === "platform_export") {
-    const jobId = normalizeUuid(id);
-    if (!jobId || workflowRunId) {
-      return withCorsJson(400, { error: "A platform export job id is required." }, corsHeaders);
-    }
-    const { data, error } = await userClient.rpc("platform_export_download_v1", { p_job_id: jobId });
-    const artifact = asRecord(data);
-    const bucket = "platform-exports";
-    const key = artifact?.key;
-    const deadline = Date.parse(getString(artifact?.expires_at));
-    // Unlike generic downloads there is no client TTL or minimum lifetime.
-    const seconds = Math.min(120, Math.floor((deadline - Date.now()) / 1000));
-    if (error || artifact?.job_id !== jobId || artifact.bucket !== bucket ||
-        typeof key !== "string" || !key.startsWith(bucket + "/") ||
-        !canonicalStorageKey(key.slice(bucket.length + 1), jobId, { write: true }) ||
-        !Number.isFinite(seconds) || seconds < 1) {
-      return withCorsJson(404, { error: "Platform export is unavailable." }, corsHeaders);
-    }
-
-    const { data: signed, error: signingError } = await serviceClient.storage.from(bucket)
-      .createSignedUrls([key], seconds);
-    const signedUrl = signed?.[0]?.signedUrl;
-    const failed = () => withCorsJson(502, { error: "Platform export could not be opened." }, corsHeaders);
-    if (signingError || !signedUrl || !URL.canParse(signedUrl)) return failed();
-
-    // Storage starts its relative TTL when it signs. Check its actual expiry after the round trip.
-    const link = new URL(signedUrl);
-    const exp = decodeJwtPayload(link.searchParams.get("token"))?.exp;
-    if (link.origin !== new URL(SUPABASE_URL).origin ||
-        link.pathname !== `/storage/v1/object/sign/${bucket}/${key}` ||
-        !Number.isSafeInteger(exp) || exp * 1000 <= Date.now() || exp * 1000 > deadline) return failed();
-    const audit = await serviceClient.rpc("platform_export_audit_download_v1", { p_job_id: jobId });
-    if (audit.error || audit.data !== true || exp * 1000 <= Date.now()) {
-      return withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
-    }
-    return withCorsJson(200, {
-      url: publicStorageUrl(signedUrl),
-      expires_at: new Date(exp * 1000).toISOString(),
-    }, { ...corsHeaders, "cache-control": "no-store" });
-  }
 
   if (workflowRunId) {
     const { data: status, error: statusError } = await userClient.rpc(
@@ -329,6 +291,47 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
 
   if (!resource || !id) {
     return withCorsJson(400, { error: "resource and id are required." }, corsHeaders);
+  }
+
+  if (resource === "platform_export") {
+    const jobId = normalizeUuid(id);
+    if (!jobId) {
+      return withCorsJson(400, { error: "A platform export job id is required." }, corsHeaders);
+    }
+    const { data, error } = await userClient.rpc("platform_export_download_v1", { p_job_id: jobId });
+    const artifact = asRecord(data);
+    const bucket = "platform-exports";
+    const key = artifact?.key;
+    const deadline = Date.parse(getString(artifact?.expires_at));
+    // Unlike generic downloads there is no client TTL or minimum lifetime.
+    const seconds = Math.min(120, Math.floor((deadline - Date.now()) / 1000));
+    if (error || artifact?.job_id !== jobId || artifact.bucket !== bucket ||
+        typeof key !== "string" || !key.startsWith(bucket + "/") ||
+        !canonicalStorageKey(key.slice(bucket.length + 1), jobId, { write: true }) ||
+        !Number.isFinite(seconds) || seconds < 1) {
+      return withCorsJson(404, { error: "Platform export is unavailable." }, corsHeaders);
+    }
+
+    const { data: signed, error: signingError } = await serviceClient.storage.from(bucket)
+      .createSignedUrls([key], seconds);
+    const signedUrl = signed?.[0]?.signedUrl;
+    const failed = () => withCorsJson(502, { error: "Platform export could not be opened." }, corsHeaders);
+    if (signingError || !signedUrl || !URL.canParse(signedUrl)) return failed();
+
+    // Storage starts its relative TTL when it signs. Check its actual expiry after the round trip.
+    const link = new URL(signedUrl);
+    const exp = decodeJwtPayload(link.searchParams.get("token"))?.exp;
+    if (link.origin !== new URL(SUPABASE_URL).origin ||
+        link.pathname !== `/storage/v1/object/sign/${bucket}/${key}` ||
+        !Number.isSafeInteger(exp) || exp * 1000 <= Date.now() || exp * 1000 > deadline) return failed();
+    const audit = await serviceClient.rpc("platform_export_audit_download_v1", { p_job_id: jobId });
+    if (audit.error || audit.data !== true || exp * 1000 <= Date.now()) {
+      return withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
+    }
+    return withCorsJson(200, {
+      url: publicStorageUrl(signedUrl),
+      expires_at: new Date(exp * 1000).toISOString(),
+    }, { ...corsHeaders, "cache-control": "no-store" });
   }
 
   if (resource === "shipment_pod_asset") {
