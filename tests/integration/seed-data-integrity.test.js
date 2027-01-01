@@ -171,26 +171,8 @@ async function rehearseLabel(db, target, passwords, local, senderId) {
   const before = await sessions();
   expect(before.length).toBeGreaterThan(0);
   const request = global.fetch;
-  let bearer;
-  const gateway = jest.spyOn(global, 'fetch').mockImplementation((input, options) => {
-    const url = new URL(input);
-    if (url.origin !== 'https://' + hosts.kong || options.redirect !== 'error') throw new Error('Unexpected transport');
-    if (url.pathname === '/functions/v1/label-renderer') bearer = options.headers.authorization;
-    return request(new URL(url.pathname + url.search, local.SUPABASE_URL), options);
-  });
-  try {
-    db.query = (sql, args) => {
-      if (sql.includes('DELETE FROM public.label_design_drafts')) throw new Error('Interrupted cleanup');
-      return query(sql, args);
-    };
-    await expect(run()).rejects.toThrow(/cleanup$/);
-    db.query = query;
-    const draft = () => query('SELECT scope_type, scope_id FROM public.label_design_drafts WHERE id = $1', [inputs.attemptId]);
-    expect((await draft()).rows).toEqual([{ scope_type: 'sender', scope_id: senderId }]);
-    expect(await sessions()).toEqual(before);
-    await expect(run()).resolves.toMatchObject({ authenticated: true, cleaned: true, pdfBytes: expect.any(Number) });
-    expect((await draft()).rowCount).toBe(0);
-    expect(await sessions()).toEqual(before);
+  let bearer, draftVersion;
+  async function expectRevoked() {
     expect(Boolean(bearer)).toBe(true);
     const denied = await request(new URL('/rest/v1/rpc/ui_me_v1', local.SUPABASE_URL), {
       method: 'POST', headers: { apikey: local.SUPABASE_ANON_KEY, authorization: bearer,
@@ -199,9 +181,47 @@ async function rehearseLabel(db, target, passwords, local, senderId) {
     });
     expect(denied.status).toBe(401);
     expect((await denied.json()).code).toBe('PT401');
+  }
+  const gateway = jest.spyOn(global, 'fetch').mockImplementation((input, options) => {
+    const url = new URL(input);
+    if (url.origin !== 'https://' + hosts.kong || options.redirect !== 'error') throw new Error('Unexpected transport');
+    if (url.pathname === '/functions/v1/label-renderer') bearer = options.headers.authorization;
+    return request(new URL(url.pathname + url.search, local.SUPABASE_URL), options);
+  });
+  try {
+    let interruptRevoke = true, interruptDelete = true;
+    db.query = async (sql, args) => {
+      if (interruptRevoke && sql.includes('end_user_sessions_v1')) throw new Error('Interrupted revoke');
+      if (interruptDelete && sql.includes('DELETE FROM public.label_design_drafts')) throw new Error('Interrupted removal');
+      if (sql.includes('INSERT INTO public.label_design_drafts')) {
+        const result = await query(sql + ' RETURNING xmin', args);
+        draftVersion = result.rows[0].xmin;
+        return result;
+      }
+      return query(sql, args);
+    };
+    await expect(run()).rejects.toThrow(/cleanup$/);
+    const draft = () => query('SELECT scope_type, scope_id FROM public.label_design_drafts WHERE id = $1', [inputs.attemptId]);
+    expect((await draft()).rows).toEqual([{ scope_type: 'sender', scope_id: senderId }]);
+    expect(await sessions()).toHaveLength(before.length + 1);
+    interruptRevoke = false;
+    await expect(run()).rejects.toThrow(/ownership$/);
+    expect((await draft()).rowCount).toBe(1);
+    expect(await sessions()).toEqual(before);
+    await expectRevoked();
+    bearer = undefined;
+    interruptDelete = false;
+    await expect(run()).resolves.toMatchObject({ authenticated: true, cleaned: true, pdfBytes: expect.any(Number) });
+    expect((await draft()).rowCount).toBe(0);
+    expect(await sessions()).toEqual(before);
+    expect((await query('SELECT digest FROM masarx_dev_slot.label_session')).rowCount).toBe(0);
+    await expectRevoked();
   } finally {
     db.query = query;
     gateway.mockRestore();
+    // Before creator teardown, remove only the unchanged row returned by this test's INSERT.
+    if (draftVersion) await query(`DELETE FROM public.label_design_drafts WHERE id = $1 AND xmin = $2::xid
+      AND scope_type = 'sender' AND scope_id = $3 AND status = 'draft'`, [inputs.attemptId, draftVersion, senderId]);
   }
 }
 
@@ -230,7 +250,8 @@ test('committed DEV sweep logins can sign in with their exact scopes and survive
     let fail = true;
     db.query = (sql, args) => {
       if (fail && sql.includes('INSERT INTO public.users')) throw new Error('Injected after Auth insert');
-      return query(sql.replaceAll('masarx_dev_slot.', 'pg_temp.'), args);
+      return query(sql.replace('CREATE TABLE IF NOT EXISTS masarx_dev_slot.', 'CREATE TEMP TABLE IF NOT EXISTS ')
+        .replaceAll('masarx_dev_slot.', 'pg_temp.'), args);
     };
     const run = () => seedDevSlotJourneys(db, target, passwords);
     await expect(run()).rejects.toThrow(/membership/);

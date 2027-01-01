@@ -42,8 +42,11 @@ async function fixture() {
   const capabilities = [...sender.required, 'label_design.read'];
   const state = { db, target, inputs, sender, shipment, receipt, expected, capabilities, writes: [], calls: [], ended: [],
     run: () => verify(db, target, inputs), locked: true, released: true, exact: true, revoked: true };
+  let snapshot;
   db.query = async (sql, params = []) => {
     state.calls.push(sql);
+    if (sql === 'BEGIN') snapshot = { digest: state.digest, draft: state.draft, session: state.session, ended: [...state.ended] };
+    if (sql === 'ROLLBACK') Object.assign(state, snapshot);
     if (state.fail && sql.includes(state.fail)) throw new Error(passwords);
     if (sql.includes('pg_try_advisory')) return { rows: [{ locked: state.locked && params[0] === runtime.LOCK }] };
     if (sql.includes('pg_advisory_unlock')) return { rows: [{ released: state.released && params[0] === runtime.LOCK }] };
@@ -64,6 +67,21 @@ async function fixture() {
       user_id: u.id, provider_id: u.id, sub: u.id, provider: 'email', email: u.email,
     })) };
     if (sql.includes('shipment_label_payload_v')) return { rows: state.samples };
+    if (sql.includes('INSERT INTO masarx_dev_slot.label_session')) {
+      if (state.digest) throw new Error('Conflicting receipt');
+      [state.digest] = params;
+      return { rows: [] };
+    }
+    if (sql.includes('DELETE FROM masarx_dev_slot.label_session')) {
+      if (!state.digest || state.digest !== params[0]) throw new Error('Missing receipt');
+      state.digest = undefined;
+      return { rows: [{ digest: params[0] }] };
+    }
+    if (sql.includes('SELECT digest FROM masarx_dev_slot.label_session')) return { rows: state.digest ? [{ digest: state.digest }] : [] };
+    if (sql.includes('SELECT r.session_id FROM auth.refresh_tokens')) {
+      const match = params[2] == null || params[2] === runtime.sha256(state.refresh);
+      return { rows: match ? [{ session_id: state.issued }] : [] };
+    }
     if (sql.includes('end_user_sessions_v1')) {
       if (!state.session || params[0] !== sender.id || params[1] !== state.session.id) throw new Error(passwords);
       state.ended.push(state.session.id);
@@ -107,9 +125,13 @@ async function fixture() {
     const path = new URL(url).pathname;
     if (path === '/auth/v1/token') {
       state.session = { id: randomUUID(), user_agent: options.headers['user-agent'] };
+      state.issued = state.session.id;
+      const refresh = randomBytes(24).toString('hex');
+      state.refresh = refresh;
       state.jwt = token({ role: 'authenticated', sub: sender.id, session_id: state.session.id, ...state.claims });
+      state.onLogin?.();
       if (state.lostLogin) throw new Error(passwords);
-      return Response.json({ access_token: state.jwt, user: { id: sender.id, email: sender.email, app_metadata: sender.metadata } });
+      return Response.json({ access_token: state.jwt, refresh_token: refresh, user: { id: sender.id, email: sender.email, app_metadata: sender.metadata } });
     }
     if (path === '/rest/v1/rpc/ui_me_v1') return Response.json(state.me);
     if (path === '/rest/v1/rpc/label_designer_whoami') return Response.json(state.who);
@@ -144,7 +166,8 @@ test('only the primary scoped sender previews the existing shipment and one owne
   expect(s.ended).toHaveLength(1);
   expect(s.draft).toBeUndefined();
   expect(s.calls.at(-1)).toContain('pg_advisory_unlock');
-  expect(s.calls.join(' ')).not.toMatch(/GRANT |INSERT INTO (?!public.label_design_drafts)|DELETE FROM (?!public.label_design_drafts)/);
+  expect(s.digest).toBeUndefined();
+  expect(s.calls.join(' ')).not.toMatch(/GRANT |(?:INSERT INTO|DELETE FROM) (?!public.label_design_drafts|masarx_dev_slot.label_session)/);
 });
 
 test.each([
@@ -219,7 +242,7 @@ test('changed draft refuses deletion independently of session revocation', async
   s.onPreview = () => { s.draft.pristine = false; };
   await expect(s.run()).rejects.toThrow(/at cleanup$/);
   expect(s.ended).toHaveLength(1);
-  expect(s.calls.join(' ')).not.toMatch(/DELETE FROM/);
+  expect(s.calls.join(' ')).not.toMatch(/DELETE FROM public.label_design_drafts/);
 });
 
 test.each([{ revoked: false }, { exact: false }, { released: false }])('cannot pass without readback %j', async override => {
@@ -240,12 +263,77 @@ test('a lost revocation reply does not block draft cleanup and the same attempt 
   expect(s.session).toBeUndefined();
 });
 
+test('a fresh replacement before recording the login cannot be adopted or recovered', async () => {
+  const s = await fixture();
+  s.onLogin = () => {
+    s.issued = s.session.id = randomUUID();
+    s.refresh = randomBytes(24).toString('hex');
+  };
+  await expect(s.run()).rejects.toThrow(/at cleanup$/);
+  expect(s.digest).toBeUndefined();
+  expect(s.ended).toHaveLength(0);
+  const replacement = s.session;
+  s.fetch.mockClear();
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  expect(s.session).toBe(replacement);
+  expect(s.ended).toHaveLength(0);
+  expect(s.fetch).not.toHaveBeenCalled();
+});
+
 test('never revokes a replacement session even if its agent matches', async () => {
   const s = await fixture();
-  s.onPreview = () => { s.session.id = randomUUID(); };
+  s.onPreview = () => { s.session = { ...s.session, id: randomUUID() }; };
   await expect(s.run()).rejects.toThrow(/at cleanup$/);
   expect(s.ended).toHaveLength(0);
   expect(s.draft).toBeUndefined();
+  const replacement = s.session;
+  s.fetch.mockClear();
+  s.calls.length = 0;
+  s.onPreview = null;
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  expect(s.session).toBe(replacement);
+  expect(s.ended).toHaveLength(0);
+  expect(s.fetch).not.toHaveBeenCalled();
+  expect(s.calls.join(' ')).not.toMatch(/auth\.users|end_user_sessions_v1|DELETE FROM/);
+});
+
+test.each(['draft', 'session', 'receipt'])('stale %s fences both interrupted artifacts before credentials', async artifact => {
+  const s = await fixture();
+  s.onPreview = () => { s.receipt.current_commit = randomBytes(20).toString('hex'); };
+  await expect(s.run()).rejects.toThrow(/at cleanup$/);
+  expect(s.draft.id).toBe(s.inputs.attemptId);
+  expect(s.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  s.receipt.current_commit = s.target.release;
+  if (artifact === 'draft') s.draft.pristine = false;
+  if (artifact === 'session') s.session.id = randomUUID();
+  if (artifact === 'receipt') s.digest = undefined;
+  s.fetch.mockClear();
+  s.calls.length = 0;
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  expect(s.draft.id).toBe(s.inputs.attemptId);
+  expect(s.session).toBeDefined();
+  expect(s.ended).toHaveLength(0);
+  expect(s.fetch).not.toHaveBeenCalled();
+  expect(s.calls.join(' ')).not.toMatch(/auth\.users|end_user_sessions_v1|DELETE FROM/);
+});
+
+test('recovery commits revocation even if deleting the interrupted draft rolls back', async () => {
+  const s = await fixture();
+  s.onPreview = () => { s.receipt.current_commit = randomBytes(20).toString('hex'); };
+  await expect(s.run()).rejects.toThrow(/at cleanup$/);
+  const { id } = s.session;
+  expect(s.draft.id).toBe(s.inputs.attemptId);
+  s.onPreview = null;
+  s.receipt.current_commit = s.target.release;
+  s.fail = 'DELETE FROM public.label_design_drafts';
+  s.fetch.mockClear();
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  expect(s.draft.id).toBe(s.inputs.attemptId);
+  expect(s.ended).toEqual([id]);
+  expect(s.session).toBeUndefined();
+  expect(s.fetch).not.toHaveBeenCalled();
+  s.fail = null;
+  await expect(s.run()).resolves.toMatchObject({ cleaned: true });
 });
 
 test('a stale release after sign-in fences cleanup until the original release is restored', async () => {

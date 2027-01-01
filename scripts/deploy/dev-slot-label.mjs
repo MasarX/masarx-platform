@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { seal, sha256 } from '../../config/ops/images/dev-runtime/profile.mjs';
@@ -28,8 +29,8 @@ function labelFixture({ slotId, systemIdentifier, release, attemptId, expected, 
       })),
     } } },
   };
-  // GoTrue records the agent even if the login reply never reaches the operator.
-  const agent = 'dev-label/' + seal(['session', binding]).slice(7);
+  // Unique to one login, even when retrying the same attempt.
+  const agent = 'dev-label/' + randomUUID();
   return { sender, shipment, draft, agent, gateway };
 }
 
@@ -61,18 +62,54 @@ async function removeDraft(query, fixture) {
   requireMatch(effects?.exact === true);
 }
 
-async function session(query, { sender, agent }) {
+async function session(query, { sender }) {
   const rows = await query(`SELECT id, user_agent FROM auth.sessions
     WHERE user_id = $1 AND user_agent LIKE 'dev-label/%' LIMIT 2 FOR UPDATE`, [sender.id]);
-  requireMatch(!rows.length || (rows.length === 1 && rows[0].user_agent === agent && uuid.test(rows[0].id)));
-  return rows[0]?.id;
+  requireMatch(!rows.length || (rows.length === 1 && uuid.test(rows[0].id)));
+  return rows[0];
 }
 
-async function revoke(query, fixture, id) {
-  if (!id) {
+function sessionDigest({ draft }, row) {
+  return seal([draft.draft_name, row.id, row.user_agent]);
+}
+
+// Only the private slot can attest to the session originally observed at sign-in.
+// An Auth client can copy a user agent, including the per-login nonce.
+async function pendingSession(query, fixture) {
+  const rows = await query('SELECT digest FROM masarx_dev_slot.label_session LIMIT 2 FOR UPDATE');
+  const row = await session(query, fixture);
+  requireMatch(row ? rows.length === 1 && rows[0].digest === sessionDigest(fixture, row) : !rows.length);
+  return row;
+}
+
+async function recordLogin(query, fixture, sessionId, reply) {
+  const row = await session(query, fixture);
+  if (!row) {
+    requireMatch(!sessionId);
+    return;
+  }
+  requireMatch(row.user_agent === fixture.agent);
+  if (row.id !== sessionId) {
+    // Only the active login can recover a lost reply. Require the original
+    // issuance transaction. A conflicting reply also needs independent token proof.
+    requireMatch(!reply || (typeof reply.refresh_token === 'string' && reply.refresh_token.length > 0));
+    const digest = reply ? sha256(reply.refresh_token) : null;
+    const [issued] = await query(`SELECT r.session_id FROM auth.refresh_tokens r JOIN auth.sessions s ON s.id = r.session_id
+      WHERE s.user_id = $1 AND r.user_id = $1::uuid::text AND s.id = $2 AND s.xmin = r.xmin AND NOT r.revoked
+        AND ($3::text IS NULL OR 'sha256:' || encode(sha256(convert_to(r.token, 'UTF8')), 'hex') = $3) LIMIT 1`,
+    [fixture.sender.id, row.id, digest]);
+    requireMatch(issued?.session_id === row.id);
+  }
+  await query('INSERT INTO masarx_dev_slot.label_session (digest) VALUES ($1)', [sessionDigest(fixture, row)]);
+  fixture.sessionId = row.id;
+}
+
+async function revoke(query, fixture, row) {
+  if (!row) {
     requireMatch(!fixture.sessionId);
     return;
   }
+  const { id } = row;
   requireMatch(!fixture.sessionId || fixture.sessionId === id);
   // Use the application's targeted revocation path so the access JWT is denied
   // immediately as well as removing the session and its refresh tokens.
@@ -83,13 +120,18 @@ async function revoke(query, fixture, id) {
     AND NOT EXISTS (SELECT FROM auth.refresh_tokens WHERE session_id = $1::uuid)
     AND request_guard.session_revoked_v1($1::uuid::text) AS revoked`, [id]);
   requireMatch(check?.revoked === true);
+  const digest = sessionDigest(fixture, row);
+  const removed = await query('DELETE FROM masarx_dev_slot.label_session WHERE digest = $1 RETURNING digest', [digest]);
+  requireMatch(removed.length === 1 && removed[0].digest === digest);
 }
 
 async function prepare(query, expected, fixture) {
   const { sender, shipment } = fixture;
   // Recovery must recognize both markers before reading any stored password hash.
   const recovering = await ownedDraft(query, fixture);
-  const interruptedSession = await session(query, fixture);
+  await query(`CREATE TABLE IF NOT EXISTS masarx_dev_slot.label_session (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), digest text NOT NULL)`);
+  const interruptedSession = await pendingSession(query, fixture);
   requireMatch(!(await inspect(query, expected, false)).needsSeed);
   await checkExistingPolicies(query, expected.identities);
   // The payload view left joins boxes. This seed has exactly one unboxed sample.
@@ -98,7 +140,7 @@ async function prepare(query, expected, fixture) {
   requireMatch(isDeepStrictEqual(samples, [{ shipment_id: shipment.id, organization_id: expected.organizationId,
     client_id: expected.clientId, sender_id: sender.scopeId, tracking_number: shipment.tracking_number, shipment_box_id: null }]));
   await revoke(query, fixture, interruptedSession);
-  if (recovering) await removeDraft(query, fixture);
+  return recovering;
 }
 
 async function post(fixture, path, body, jwt) {
@@ -120,16 +162,23 @@ async function post(fixture, path, body, jwt) {
   return new Response(Buffer.concat(chunks), { status: response.status, headers: response.headers });
 }
 
-async function signIn(fixture) {
+async function signIn(fixture, apply) {
   const { sender } = fixture;
-  const login = await post(fixture, '/auth/v1/token?grant_type=password', { email: sender.email, password: sender.password });
-  requireMatch(login.status === 200);
-  const { access_token: jwt, user } = JSON.parse(await login.text());
-  const claims = decodeJwtPayload(jwt);
+  let reply, claims;
+  try {
+    const login = await post(fixture, '/auth/v1/token?grant_type=password', { email: sender.email, password: sender.password });
+    requireMatch(login.status === 200);
+    reply = JSON.parse(await login.text());
+    claims = decodeJwtPayload(reply.access_token);
+  } finally {
+    await apply(query => recordLogin(query, fixture, claims?.session_id, reply));
+  }
+  const { access_token: jwt, user } = reply;
   requireMatch(typeof jwt === 'string' && claims?.role === 'authenticated' && claims.sub === sender.id
+    && fixture.sessionId === claims.session_id
     && typeof claims.session_id === 'string' && uuid.test(claims.session_id) && user?.id === sender.id
     && user.email === sender.email && isDeepStrictEqual(user.app_metadata, sender.metadata));
-  return { jwt, sessionId: claims.session_id };
+  return jwt;
 }
 
 async function verifySender(fixture, jwt) {
@@ -185,14 +234,19 @@ export async function verifyDevSlotLabel(db, target, inputs) {
     stage = 'lock';
     return await withSlotLock(db, slot, async apply => {
       stage = 'ownership';
-      await apply(query => prepare(query, slot.expected, fixture));
+      const recovering = await apply(query => prepare(query, slot.expected, fixture));
+      // A failed removal must never roll back a verified revocation.
+      if (recovering) await apply(async query => {
+        requireMatch(!await pendingSession(query, fixture));
+        await inspect(query, slot.expected, true);
+        await checkExistingPolicies(query, slot.expected.identities);
+        await removeDraft(query, fixture);
+      });
       let inserted = false;
       let pdfBytes;
       try {
         stage = 'authentication';
-        const { jwt, sessionId } = await signIn(fixture);
-        await apply(async query => requireMatch(await session(query, fixture) === sessionId));
-        fixture.sessionId = sessionId;
+        const jwt = await signIn(fixture, apply);
         stage = 'sender';
         await verifySender(fixture, jwt);
         stage = 'draft';
@@ -216,7 +270,7 @@ export async function verifyDevSlotLabel(db, target, inputs) {
         const previous = stage;
         stage = 'cleanup';
         try {
-          await apply(async query => revoke(query, fixture, await session(query, fixture)));
+          await apply(async query => revoke(query, fixture, await pendingSession(query, fixture)));
         } finally {
           if (inserted) await apply(query => removeDraft(query, fixture));
         }
@@ -225,7 +279,7 @@ export async function verifyDevSlotLabel(db, target, inputs) {
       // Commit cleanup independently so permission drift can never restore a temporary draft.
       stage = 'readback';
       await apply(async query => {
-        requireMatch(!await ownedDraft(query, fixture) && !await session(query, fixture));
+        requireMatch(!await ownedDraft(query, fixture) && !await pendingSession(query, fixture));
         await inspect(query, slot.expected, true);
         await checkExistingPolicies(query, slot.expected.identities);
       });
