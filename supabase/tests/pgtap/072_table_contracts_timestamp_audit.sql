@@ -133,17 +133,21 @@ SELECT ok(
           SELECT 1
           FROM pg_catalog.pg_trigger tg
           WHERE tg.tgrelid = c.oid
-            AND tg.tgname = 'audit_row_change'
+            AND tg.tgname = 'audit_row_change' AND tg.tgtype = 29
+            AND tg.tgfoid = 'public.audit_capture_row_change()'::regprocedure
+            AND NOT tg.tgisinternal AND tg.tgenabled IN ('O', 'A')
         )
         OR NOT EXISTS (
           SELECT 1
           FROM pg_catalog.pg_trigger tg
           WHERE tg.tgrelid = c.oid
-            AND tg.tgname = 'audit_truncate_change'
+            AND tg.tgname = 'audit_truncate_change' AND tg.tgtype = 32
+            AND tg.tgfoid = 'public.audit_capture_row_change()'::regprocedure
+            AND NOT tg.tgisinternal AND tg.tgenabled IN ('O', 'A')
         )
       )
   ),
-  'Audit-enabled tables have audit triggers'
+  'Audit-enabled tables have active AFTER row and statement TRUNCATE audit triggers'
 );
 
 SELECT finish();
