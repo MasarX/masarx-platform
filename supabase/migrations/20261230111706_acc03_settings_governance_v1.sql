@@ -9,10 +9,13 @@ ALTER TABLE public.effective_settings_versions
   ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.effective_settings
   ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN NOT NULL DEFAULT FALSE;
-COMMENT ON COLUMN public.effective_settings_versions.is_pinned IS
-  'A pinned parent is the mandatory inherited value for every descendant.';
-COMMENT ON COLUMN public.effective_settings.is_pinned IS
-  'Current projection of the pinned-parent governance state.';
+
+-- Apply the organization store's category checks to every hierarchy writer.
+CREATE TRIGGER validate_organization_setting_v1
+  BEFORE INSERT OR UPDATE OF category, value ON public.effective_settings_versions
+  FOR EACH ROW WHEN (NEW.category IN ('tenant_currency', 'tenant_default_timezone',
+                                      'organization_business_profile', 'organization_sign_in_policy'))
+  EXECUTE FUNCTION public.validate_organization_setting_v1();
 
 CREATE OR REPLACE FUNCTION public.effective_settings_projection_validate_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
@@ -42,13 +45,14 @@ $function$;
 -- Only the three authenticated commands below may call these invoker helpers.
 -- The six-argument service writer and its caller/actor checks stay unchanged.
 CREATE FUNCTION public.assert_effective_setting_change_v1(
-  p_category TEXT, p_target_node_id UUID, p_govern BOOLEAN
+  p_category TEXT, p_target_node_id UUID, p_govern BOOLEAN, p_expected_version_id UUID
 )
 RETURNS UUID LANGUAGE plpgsql SECURITY INVOKER SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_org UUID;
   v_rule RECORD;
+  v_effective RECORD;
   v_ancestor UUID;
 BEGIN
   SELECT n.organization_id INTO v_org FROM public.hierarchy_nodes n
@@ -70,7 +74,7 @@ BEGIN
     RAISE EXCEPTION 'organization_setting:approval_required' USING ERRCODE = '42501';
   END IF;
 
-  -- Serialize parent governance with descendant mutations in root-to-leaf order.
+  -- Hold shared ancestor locks and the exclusive target lock through the write.
   FOR v_ancestor IN
     SELECT x.node_id FROM jsonb_to_recordset(public.resolve_effective_settings_lineage_v1(p_target_node_id))
       AS x(node_id UUID, depth INTEGER) WHERE x.depth > 0 ORDER BY x.depth DESC, x.node_id
@@ -78,13 +82,12 @@ BEGIN
     PERFORM pg_advisory_xact_lock_shared(hashtextextended(p_category || ':' || v_ancestor::text, 0));
   END LOOP;
   PERFORM pg_advisory_xact_lock(hashtextextended(p_category || ':' || p_target_node_id::text, 0));
-  IF EXISTS (
-    SELECT 1 FROM jsonb_to_recordset(public.resolve_effective_settings_lineage_v1(p_target_node_id))
-      AS x(node_id UUID, depth INTEGER)
-    JOIN public.effective_settings s ON s.hierarchy_node_id = x.node_id AND s.category = p_category
-    WHERE (x.depth > 0 OR NOT p_govern) AND (s.is_locked OR s.is_pinned)
-  ) THEN
+  SELECT * INTO STRICT v_effective FROM public.resolve_effective_settings_v1(p_category, p_target_node_id);
+  IF v_effective.locked AND (NOT p_govern OR v_effective.lock_node_id IS DISTINCT FROM p_target_node_id) THEN
     RAISE EXCEPTION 'effective settings parent is locked or pinned' USING ERRCODE = '42501';
+  END IF;
+  IF v_effective.settings_version_id IS DISTINCT FROM p_expected_version_id THEN
+    RAISE EXCEPTION 'organization_setting:version_changed' USING ERRCODE = '40001';
   END IF;
   RETURN v_org;
 END;
@@ -154,13 +157,22 @@ BEGIN
   IF jsonb_array_length(v_lineage) = 0 THEN
     RAISE EXCEPTION 'effective settings target node % was not found', p_target_node_id USING ERRCODE = '22023';
   END IF;
-  -- A higher locked or pinned ancestor must outrank any pre-existing child lock.
-  SELECT s.id, s.settings_version_id, s.cached_value, s.version, x.node_id, x.layer, x.depth,
-         s.is_locked OR s.is_pinned AS governed
-    INTO v_winner
-    FROM jsonb_to_recordset(v_lineage) AS x(node_id UUID, layer TEXT, depth INTEGER)
-    JOIN public.effective_settings s ON s.hierarchy_node_id = x.node_id AND s.category = p_category
-   ORDER BY CASE WHEN s.is_locked OR s.is_pinned THEN -x.depth - 1 ELSE x.depth END,
+  -- Shortcuts change distance, never ancestry. Walk only active edges inside
+  -- the resolved lineage, including intermediate nodes without settings.
+  WITH RECURSIVE nodes AS (
+    SELECT x.*, s.id, s.settings_version_id, s.cached_value, s.version, s.is_locked OR s.is_pinned AS governed
+      FROM jsonb_to_recordset(v_lineage) AS x(node_id UUID, layer TEXT, depth INTEGER)
+      LEFT JOIN public.effective_settings s ON s.hierarchy_node_id = x.node_id AND s.category = p_category
+  ), dominated(node_id) AS (
+    SELECT n.node_id FROM nodes n JOIN public.hierarchy_edges e ON e.child_node_id = n.node_id AND e.is_active
+      JOIN nodes parent ON parent.node_id = e.parent_node_id AND parent.governed
+    UNION
+    SELECT n.node_id FROM nodes n JOIN public.hierarchy_edges e ON e.child_node_id = n.node_id AND e.is_active
+      JOIN dominated d ON d.node_id = e.parent_node_id
+  )
+  SELECT x.* INTO v_winner FROM nodes x
+   WHERE x.id IS NOT NULL AND NOT EXISTS (SELECT FROM dominated d WHERE d.node_id = x.node_id)
+   ORDER BY CASE WHEN x.governed THEN -x.depth - 1 ELSE x.depth END,
      CASE x.layer WHEN 'user' THEN 70 WHEN 'team' THEN 60 WHEN 'client' THEN 50
        WHEN 'site' THEN 40 WHEN 'branch' THEN 30 WHEN 'region' THEN 20
        WHEN 'org' THEN 10 WHEN 'system' THEN 0 ELSE -1 END DESC, x.node_id
@@ -177,7 +189,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.effective_setting_override_v1(
   p_category TEXT, p_target_node_id UUID, p_value JSONB,
-  p_schema_version INTEGER DEFAULT 1, p_change_reason TEXT DEFAULT NULL
+  p_schema_version INTEGER DEFAULT 1, p_change_reason TEXT DEFAULT NULL, p_expected_version_id UUID DEFAULT NULL
 )
 RETURNS TABLE (settings_id UUID, settings_version_id UUID, version INTEGER)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
@@ -186,7 +198,7 @@ DECLARE
   v_org UUID;
   v_result RECORD;
 BEGIN
-  v_org := public.assert_effective_setting_change_v1(p_category, p_target_node_id, FALSE);
+  v_org := public.assert_effective_setting_change_v1(p_category, p_target_node_id, FALSE, p_expected_version_id);
   SELECT * INTO v_result FROM public.append_effective_setting_v1(
     p_category, p_target_node_id, p_value, p_schema_version, FALSE, FALSE
   );
@@ -199,7 +211,7 @@ END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.effective_setting_reset_v1(
-  p_category TEXT, p_target_node_id UUID, p_change_reason TEXT DEFAULT NULL
+  p_category TEXT, p_target_node_id UUID, p_change_reason TEXT DEFAULT NULL, p_expected_version_id UUID DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
@@ -208,7 +220,7 @@ DECLARE
   v_org UUID;
   v_current public.effective_settings%ROWTYPE;
 BEGIN
-  v_org := public.assert_effective_setting_change_v1(p_category, p_target_node_id, FALSE);
+  v_org := public.assert_effective_setting_change_v1(p_category, p_target_node_id, FALSE, p_expected_version_id);
   SELECT * INTO v_current FROM public.effective_settings
    WHERE category = p_category AND hierarchy_node_id = p_target_node_id FOR UPDATE;
   IF NOT FOUND THEN RETURN jsonb_build_object('ok', TRUE, 'outcome', 'not_set'); END IF;
@@ -225,7 +237,7 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.effective_setting_governance_v1(
   p_category TEXT, p_target_node_id UUID, p_is_locked BOOLEAN,
-  p_is_pinned BOOLEAN, p_change_reason TEXT DEFAULT NULL
+  p_is_pinned BOOLEAN, p_change_reason TEXT DEFAULT NULL, p_expected_version_id UUID DEFAULT NULL
 )
 RETURNS TABLE (settings_id UUID, settings_version_id UUID, version INTEGER)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
@@ -235,9 +247,9 @@ DECLARE
   v_current public.effective_settings%ROWTYPE;
   v_result RECORD;
 BEGIN
-  v_org := public.assert_effective_setting_change_v1(p_category, p_target_node_id, TRUE);
-  IF p_is_locked IS NULL OR p_is_pinned IS NULL THEN
-    RAISE EXCEPTION 'lock and pin state required' USING ERRCODE = '22023';
+  v_org := public.assert_effective_setting_change_v1(p_category, p_target_node_id, TRUE, p_expected_version_id);
+  IF p_is_locked IS NULL OR p_is_pinned IS NULL OR p_expected_version_id IS NULL THEN
+    RAISE EXCEPTION 'version, lock and pin state required' USING ERRCODE = '22023';
   END IF;
   SELECT * INTO STRICT v_current FROM public.effective_settings
    WHERE category = p_category AND hierarchy_node_id = p_target_node_id;
@@ -256,7 +268,8 @@ $function$;
 
 CREATE OR REPLACE FUNCTION api.organization_settings_hierarchy_read_v1(p_categories TEXT[] DEFAULT NULL)
 RETURNS TABLE (
-  category TEXT, target_node_id UUID, lineage JSONB, winning_node_id UUID, winning_layer TEXT,
+  category TEXT, target_node_id UUID, settings_version_id UUID, value JSONB, value_redacted BOOLEAN,
+  schema_version INTEGER, lineage JSONB, winning_node_id UUID, winning_layer TEXT,
   inherited BOOLEAN, locked BOOLEAN, lock_node_id UUID, lock_layer TEXT,
   pinned BOOLEAN, pin_node_id UUID, pin_layer TEXT, can_override BOOLEAN, can_reset BOOLEAN, can_govern BOOLEAN
 )
@@ -273,14 +286,18 @@ BEGIN
      AND n.source_table = 'organizations' AND n.source_id = v_org;
   IF v_target IS NULL THEN RETURN; END IF;
   RETURN QUERY
-  SELECT r.category, v_target, path.steps, res.winning_node_id, res.winning_layer,
+  SELECT r.category, v_target, res.settings_version_id, public.settings_preview_redact_v1(res.value),
+         public.settings_preview_redact_v1(res.value) IS DISTINCT FROM res.value, winner.schema_version,
+         path.steps, res.winning_node_id, res.winning_layer,
          res.inherited, res.locked, res.lock_node_id, res.lock_layer,
-         path.pin_id IS NOT NULL, path.pin_id, path.pin_layer,
+         COALESCE(winner.is_pinned, FALSE), CASE WHEN winner.is_pinned THEN res.winning_node_id END,
+         CASE WHEN winner.is_pinned THEN res.winning_layer END,
          rights.manage AND NOT res.locked,
          rights.manage AND NOT res.locked AND path.has_own,
          rights.manage AND path.has_own AND (NOT res.locked OR res.lock_node_id = v_target)
     FROM api.organization_settings_read_v1(p_categories) r
     CROSS JOIN LATERAL public.resolve_effective_settings_v1(r.category, v_target) res
+    LEFT JOIN public.effective_settings winner ON winner.id = res.settings_id
     CROSS JOIN LATERAL (
       SELECT r.can_change IS TRUE AND r.requires_approval IS FALSE
          AND public.organization_membership_can_manage_v1(v_org) IS TRUE AS manage
@@ -290,9 +307,7 @@ BEGIN
         'layer', x.layer, 'depth', x.depth, 'label_en', n.label_en, 'label_ar', n.label_ar,
         'has_value', s.id IS NOT NULL, 'is_locked', COALESCE(s.is_locked, FALSE),
         'is_pinned', COALESCE(s.is_pinned, FALSE)) ORDER BY x.depth, n.id) AS steps,
-        bool_or(n.id = v_target AND s.id IS NOT NULL) AS has_own,
-        (array_agg(n.id ORDER BY x.depth DESC, n.id) FILTER (WHERE s.is_pinned))[1] AS pin_id,
-        (array_agg(x.layer ORDER BY x.depth DESC, n.id) FILTER (WHERE s.is_pinned))[1] AS pin_layer
+        bool_or(n.id = v_target AND s.id IS NOT NULL) AS has_own
       FROM jsonb_to_recordset(res.lineage) x(node_id UUID, layer TEXT, depth INTEGER)
       JOIN public.hierarchy_nodes n ON n.id = x.node_id
       LEFT JOIN public.effective_settings s ON s.hierarchy_node_id = n.id AND s.category = r.category
@@ -300,37 +315,37 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION api.effective_setting_reset_v1(p_category TEXT, p_target_node_id UUID, p_change_reason TEXT DEFAULT NULL)
+CREATE OR REPLACE FUNCTION api.effective_setting_reset_v1(p_category TEXT, p_target_node_id UUID, p_change_reason TEXT DEFAULT NULL, p_expected_version_id UUID DEFAULT NULL)
 RETURNS JSONB LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp
-AS $function$ SELECT public.effective_setting_reset_v1($1, $2, $3); $function$;
+AS $function$ SELECT public.effective_setting_reset_v1($1, $2, $3, $4); $function$;
 CREATE OR REPLACE FUNCTION api.effective_setting_override_v1(
   p_category TEXT, p_target_node_id UUID, p_value JSONB, p_schema_version INTEGER DEFAULT 1,
-  p_change_reason TEXT DEFAULT NULL
+  p_change_reason TEXT DEFAULT NULL, p_expected_version_id UUID DEFAULT NULL
 )
 RETURNS TABLE (settings_id UUID, settings_version_id UUID, version INTEGER)
 LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp
-AS $function$ SELECT * FROM public.effective_setting_override_v1($1, $2, $3, $4, $5); $function$;
+AS $function$ SELECT * FROM public.effective_setting_override_v1($1, $2, $3, $4, $5, $6); $function$;
 CREATE OR REPLACE FUNCTION api.effective_setting_governance_v1(
   p_category TEXT, p_target_node_id UUID, p_is_locked BOOLEAN, p_is_pinned BOOLEAN,
-  p_change_reason TEXT DEFAULT NULL
+  p_change_reason TEXT DEFAULT NULL, p_expected_version_id UUID DEFAULT NULL
 )
 RETURNS TABLE (settings_id UUID, settings_version_id UUID, version INTEGER)
 LANGUAGE sql SECURITY INVOKER SET search_path TO public, extensions, pg_temp
-AS $function$ SELECT * FROM public.effective_setting_governance_v1($1, $2, $3, $4, $5); $function$;
+AS $function$ SELECT * FROM public.effective_setting_governance_v1($1, $2, $3, $4, $5, $6); $function$;
 
-REVOKE ALL ON FUNCTION public.assert_effective_setting_change_v1(TEXT, UUID, BOOLEAN),
+REVOKE ALL ON FUNCTION public.assert_effective_setting_change_v1(TEXT, UUID, BOOLEAN, UUID),
   public.append_effective_setting_v1(TEXT, UUID, JSONB, INTEGER, BOOLEAN, BOOLEAN) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON FUNCTION public.effective_settings_projection_validate_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION public.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION public.effective_setting_reset_v1(TEXT, UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION public.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.effective_setting_reset_v1(TEXT, UUID, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 REVOKE ALL ON FUNCTION api.organization_settings_hierarchy_read_v1(TEXT[]) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION api.effective_setting_reset_v1(TEXT, UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION api.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-REVOKE ALL ON FUNCTION api.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-GRANT EXECUTE ON FUNCTION public.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT), public.effective_setting_reset_v1(TEXT, UUID, TEXT), public.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT) TO authenticated;
+REVOKE ALL ON FUNCTION api.effective_setting_reset_v1(TEXT, UUID, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION api.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION api.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT, UUID), public.effective_setting_reset_v1(TEXT, UUID, TEXT, UUID), public.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT, UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION api.organization_settings_hierarchy_read_v1(TEXT[]) TO authenticated;
-GRANT EXECUTE ON FUNCTION api.effective_setting_reset_v1(TEXT, UUID, TEXT), api.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT), api.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION api.effective_setting_reset_v1(TEXT, UUID, TEXT, UUID), api.effective_setting_override_v1(TEXT, UUID, JSONB, INTEGER, TEXT, UUID), api.effective_setting_governance_v1(TEXT, UUID, BOOLEAN, BOOLEAN, TEXT, UUID) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

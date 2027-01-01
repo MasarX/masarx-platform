@@ -32,18 +32,14 @@ export function useResetOrganizationSetting() {
   });
 }
 
-export function useGovernEffectiveSetting() {
+export function useEffectiveSettingChange(category: string, current?: hierarchy.EffectiveSettingHierarchy) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: {
-      category: string;
-      nodeId: string;
-      isLocked: boolean;
-      isPinned: boolean;
-      reason?: string;
-    }) =>
-      hierarchy.governEffectiveSetting(args.category, args.nodeId, args.isLocked, args.isPinned, args.reason),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.organizationSettings() }),
+    mutationFn: (args: Parameters<typeof hierarchy.changeEffectiveSetting>[2]) => {
+      if (!current) throw new Error('Missing settings version');
+      return hierarchy.changeEffectiveSetting(category, current, args);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.organizationSettings() }),
   });
 }
 

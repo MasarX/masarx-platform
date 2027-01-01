@@ -2,7 +2,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(60);
+SELECT plan(66);
 
 SELECT ok(to_regclass('public.effective_settings_versions') IS NOT NULL, 'effective settings versions table exists');
 SELECT ok(to_regclass('public.effective_settings') IS NOT NULL, 'effective settings projection exists');
@@ -26,6 +26,10 @@ SELECT ok(NOT has_function_privilege('authenticated', 'public.resolve_effective_
           AND NOT has_function_privilege('authenticated', 'public.upsert_effective_setting_v1(text,uuid,jsonb,integer,boolean,text)', 'EXECUTE')
           AND NOT has_function_privilege('anon', 'public.resolve_effective_settings_v1(text,uuid)', 'EXECUTE'),
           'callers cannot bypass the resolver through raw lineage or service writes');
+
+CREATE FUNCTION pg_temp.currency_version(target uuid) RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT settings_version_id FROM public.resolve_effective_settings_v1('tenant_currency', target)
+$$;
 
 DO $fixture$
 DECLARE
@@ -182,24 +186,53 @@ SELECT throws_ok(
 SELECT is((SELECT version FROM api.effective_setting_override_v1(
   'tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001', '{"iso_code":"AED"}')),
   1, 'an owner can override a direct-change category in their active organization');
+SELECT throws_ok(
+  $$SELECT * FROM api.effective_setting_override_v1('tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001',
+    '{"iso_code":"ZZZ"}', 1, NULL, pg_temp.currency_version('8a7b1c0d-4001-4001-8001-000000000001'))$$,
+  '22023', 'organization_setting:unknown_currency', 'the hierarchy enforces the currency policy');
+SELECT results_eq(
+  $$SELECT version, value, effective_until IS NULL FROM public.effective_settings_versions
+    WHERE category = 'tenant_currency' AND hierarchy_node_id = '8a7b1c0d-4001-4001-8001-000000000001'$$,
+  $$VALUES (1, '{"iso_code":"AED"}'::jsonb, true)$$, 'invalid input leaves the original history open and unchanged');
+SELECT throws_ok(
+  $$SELECT * FROM api.effective_setting_governance_v1('tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001', true, false,
+    NULL, gen_random_uuid())$$, '40001', 'organization_setting:version_changed', 'a stale card cannot lock a replacement value');
 SELECT is((SELECT version FROM api.effective_setting_override_v1(
-  'tenant_currency', '8a7b1c0d-4005-4005-8005-000000000005', '{"iso_code":"SAR"}')),
+  'tenant_currency', '8a7b1c0d-4005-4005-8005-000000000005', '{"iso_code":"SAR"}',
+  p_expected_version_id => pg_temp.currency_version('8a7b1c0d-4005-4005-8005-000000000005'))),
   1, 'an in-scope descendant may initially override');
 SELECT is((SELECT version FROM api.effective_setting_governance_v1(
-  'tenant_currency', '8a7b1c0d-4005-4005-8005-000000000005', true, false)),
+  'tenant_currency', '8a7b1c0d-4005-4005-8005-000000000005', true, false,
+  p_expected_version_id => pg_temp.currency_version('8a7b1c0d-4005-4005-8005-000000000005'))),
   2, 'an in-scope descendant can lock its own value');
 SELECT is((SELECT version FROM api.effective_setting_governance_v1(
-  'tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001', false, true, 'pin test')),
+  'tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001', false, true, 'pin test',
+  p_expected_version_id => pg_temp.currency_version('8a7b1c0d-4001-4001-8001-000000000001'))),
   2, 'a pin appends a version without setting the lock flag');
 SELECT results_eq(
   $$SELECT value, winning_layer, inherited, locked, lock_layer FROM public.resolve_effective_settings_v1(
     'tenant_currency', '8a7b1c0d-4007-4007-8007-000000000007')$$,
   $$VALUES ('{"iso_code":"AED"}'::jsonb, 'org'::text, true, true, 'org'::text)$$,
   'the pinned ancestor wins over the existing child lock');
+RESET ROLE;
+INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id) VALUES ('8a7b1c0d-4001-4001-8001-000000000001', '8a7b1c0d-4007-4007-8007-000000000007');
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT winning_layer FROM public.resolve_effective_settings_v1('tenant_currency', '8a7b1c0d-4007-4007-8007-000000000007')),
+  'org', 'an org shortcut cannot promote a more distant client lock over its ancestor');
+RESET ROLE;
+INSERT INTO public.hierarchy_edges (parent_node_id, child_node_id) VALUES ('8a7b1c0d-4005-4005-8005-000000000005', '8a7b1c0d-4007-4007-8007-000000000007');
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT winning_layer FROM public.resolve_effective_settings_v1('tenant_currency', '8a7b1c0d-4007-4007-8007-000000000007')),
+  'org', 'an ancestor still wins when both governed nodes are one hop away');
+RESET ROLE;
+DELETE FROM public.hierarchy_edges WHERE child_node_id = '8a7b1c0d-4007-4007-8007-000000000007'
+  AND parent_node_id IN ('8a7b1c0d-4001-4001-8001-000000000001', '8a7b1c0d-4005-4005-8005-000000000005');
+SET LOCAL ROLE authenticated;
 SELECT results_eq(
-  $$SELECT pinned, pin_layer, can_govern, can_override, can_reset, lineage->0->>'label_ar'
+  $$SELECT value, value_redacted, settings_version_id = pg_temp.currency_version('8a7b1c0d-4001-4001-8001-000000000001'),
+           pinned, pin_layer, can_govern, can_override, can_reset, lineage->0->>'label_ar'
     FROM api.organization_settings_hierarchy_read_v1(ARRAY['tenant_currency'])$$,
-  $$VALUES (true, 'org'::text, true, false, false, 'المنظمة'::text)$$,
+  $$VALUES ('{"iso_code":"AED"}'::jsonb, false, true, true, 'org'::text, true, false, false, 'المنظمة'::text)$$,
   'the owner can remove a local pin and sees the Arabic lineage');
 SELECT throws_ok(
   $$SELECT * FROM api.effective_setting_override_v1('tenant_currency', '8a7b1c0d-4007-4007-8007-000000000007', '{}')$$,
@@ -211,10 +244,14 @@ SELECT throws_ok(
   $$SELECT api.effective_setting_reset_v1('tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001')$$,
   '42501', 'effective settings parent is locked or pinned', 'a reset cannot clear a pin');
 SELECT is((SELECT version FROM api.effective_setting_governance_v1(
-  'tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001', false, false)),
+  'tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001', false, false,
+  p_expected_version_id => pg_temp.currency_version('8a7b1c0d-4001-4001-8001-000000000001'))),
   3, 'the owner can remove the pin');
-SELECT is(api.effective_setting_reset_v1('tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001')->>'outcome',
+SELECT is(api.effective_setting_reset_v1('tenant_currency', '8a7b1c0d-4001-4001-8001-000000000001',
+  NULL, pg_temp.currency_version('8a7b1c0d-4001-4001-8001-000000000001'))->>'outcome',
           'removed', 'reset returns the target to inheritance');
+SELECT ok((SELECT settings_version_id IS NULL AND value IS NULL AND NOT can_govern
+  FROM api.organization_settings_hierarchy_read_v1(ARRAY['tenant_currency'])), 'reset clears the effective card version');
 SELECT is((SELECT count(*) FROM public.effective_settings_versions
    WHERE category = 'tenant_currency' AND hierarchy_node_id = '8a7b1c0d-4001-4001-8001-000000000001'
      AND effective_until IS NOT NULL AND created_by_user_id = auth.uid()), 3::bigint,
@@ -227,7 +264,8 @@ SELECT is((SELECT count(*) FROM public.audit_events
    'the governance audit keeps the reason, actor and organization');
 SET LOCAL ROLE authenticated;
 SELECT is((SELECT version FROM api.effective_setting_governance_v1(
-  'tenant_currency', '8a7b1c0d-4005-4005-8005-000000000005', false, true)),
+  'tenant_currency', '8a7b1c0d-4005-4005-8005-000000000005', false, true,
+  p_expected_version_id => pg_temp.currency_version('8a7b1c0d-4005-4005-8005-000000000005'))),
   3, 'a child may govern again after its parent returns to inheritance');
 SELECT set_config('request.jwt.claim.role', 'anon', true);
 SELECT set_config('request.jwt.claims', '{"sub":"8a7b1c0d-4aaa-4aaa-8aaa-aaaaaaaaaaaa","role":"anon"}', true);

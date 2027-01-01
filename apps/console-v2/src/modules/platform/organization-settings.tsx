@@ -62,7 +62,7 @@ function SettingCards({ categories, organizationId }: { categories: string[]; or
     <OrganizationSettingCard
       key={row.category}
       row={row}
-      hierarchy={hierarchy.data?.[row.category] ?? null}
+      hierarchy={hierarchy.data[row.category]}
       organizationId={organizationId}
       editing={editing === row.category}
       onEdit={setEditing}

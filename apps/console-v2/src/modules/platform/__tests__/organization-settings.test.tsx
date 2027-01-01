@@ -3,7 +3,6 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import * as ds from '@/lib/data-source';
-import * as hierarchy from '@/lib/data-source/settings-hierarchy';
 import type { OrganizationSettingRow } from '@/lib/api';
 import ar from '@/lib/seed-raw/i18n/areas/ar/platform-organization-settings';
 import { OrganizationSettingsModule } from '../organization-settings';
@@ -11,8 +10,7 @@ import { OrganizationSettingsModule } from '../organization-settings';
 const READ = vi.spyOn(ds, 'readOrganizationSettings');
 const APPLY = vi.spyOn(ds, 'applySettingsValue');
 const RESET = vi.spyOn(ds, 'resetOrganizationSetting');
-const HIERARCHY = vi.spyOn(hierarchy, 'readOrganizationSettingsHierarchy');
-const GOVERN = vi.spyOn(hierarchy, 'governEffectiveSetting');
+const RPC = vi.spyOn(ds, 'liveRpc');
 
 const row = (category: string, over: Partial<OrganizationSettingRow> = {}): OrganizationSettingRow => ({
   category,
@@ -30,6 +28,7 @@ const row = (category: string, over: Partial<OrganizationSettingRow> = {}): Orga
 function open(section: string, options: { locale?: 'ar' | 'en'; capabilities?: string[] } = {}) {
   window.history.pushState(null, '', `/platform/organization-settings?section=${section}`);
   return renderWithProviders(<OrganizationSettingsModule />, {
+    locale: 'en',
     capabilities: ['settings.read', 'settings.write', 'system.write'],
     ...options,
   });
@@ -39,8 +38,7 @@ beforeEach(() => {
   READ.mockReset();
   APPLY.mockReset().mockResolvedValue({ ok: true } as never);
   RESET.mockReset().mockResolvedValue(undefined);
-  GOVERN.mockReset().mockResolvedValue(undefined);
-  HIERARCHY.mockReset().mockResolvedValue({});
+  RPC.mockReset().mockResolvedValue({ data: [] });
 });
 
 describe('OrganizationSettingsModule', () => {
@@ -131,51 +129,55 @@ describe('OrganizationSettingsModule', () => {
     expect(findUntranslated(text.closest('.page')!, [])).toEqual([]);
   });
 
-  const lockedHierarchy = {
-    tenant_currency: {
-      target_node_id: 'org-1',
-      lineage: [
-        {
-          node_id: 'platform',
-          node_type: 'platform',
-          layer: 'system',
-          depth: 1,
-          label_en: 'Platform',
-          label_ar: 'المنصة',
-          has_value: true,
-          is_locked: true,
-          is_pinned: true,
-        },
-        {
-          node_id: 'org-1',
-          node_type: 'org',
-          layer: 'org',
-          depth: 0,
-          label_en: 'Organization',
-          label_ar: 'المؤسسة',
-          has_value: true,
-          is_locked: false,
-          is_pinned: false,
-        },
-      ],
-      winning_node_id: 'platform',
-      winning_layer: 'system',
-      inherited: true,
-      locked: true,
-      lock_node_id: 'platform',
-      lock_layer: 'system',
-      pinned: true,
-      pin_node_id: 'platform',
-      pin_layer: 'system',
-      can_override: false,
-      can_reset: false,
-      can_govern: false,
-    },
+  const local = {
+    node_id: 'org-1',
+    layer: 'org',
+    has_value: true,
+    is_locked: false,
+    is_pinned: false,
+  };
+  const own = {
+    category: 'tenant_currency',
+    target_node_id: local.node_id,
+    settings_version_id: 'v1',
+    schema_version: 1,
+    value: { iso_code: 'AED' },
+    value_redacted: false,
+    lineage: [local],
+    winning_node_id: local.node_id,
+    inherited: false,
+    locked: false,
+    lock_node_id: null,
+    can_override: true,
+    can_reset: true,
+    can_govern: true,
+  };
+  const parent = {
+    ...own,
+    winning_node_id: 'platform',
+    inherited: true,
+    locked: true,
+    lock_node_id: 'platform',
+    can_override: false,
+    can_reset: false,
+    can_govern: false,
+    lineage: [
+      local,
+      {
+        ...local,
+        node_id: 'platform',
+        layer: 'system',
+        label_en: 'Platform',
+        label_ar: 'المنصة',
+        is_locked: true,
+        is_pinned: true,
+      },
+    ],
   };
 
   it('shows the server-provided hierarchy lineage and lock state', async () => {
     READ.mockResolvedValue([row('tenant_currency', { value: { iso_code: 'SAR' } })]);
-    HIERARCHY.mockResolvedValue(lockedHierarchy);
+    RPC.mockResolvedValue({ data: [parent] });
     open('regional', { locale: 'en' });
     const card = await screen.findByTestId('organization-setting-tenant_currency');
     expect(within(card).getByTestId('organization-setting-inheritance')).toBeInTheDocument();
@@ -187,7 +189,7 @@ describe('OrganizationSettingsModule', () => {
 
   it('uses the Arabic name of the governing parent', async () => {
     READ.mockResolvedValue([row('tenant_currency')]);
-    HIERARCHY.mockResolvedValue(lockedHierarchy);
+    RPC.mockResolvedValue({ data: [parent] });
     open('regional', { locale: 'ar' });
     const path = await screen.findByTestId('organization-setting-inheritance');
     expect(within(path).getByText('تخضع التغييرات لمستوى المنصة.')).toBeInTheDocument();
@@ -195,23 +197,67 @@ describe('OrganizationSettingsModule', () => {
   });
 
   it.each([true, false])('removes a local pin and preserves lock state %s', async (isLocked) => {
-    READ.mockResolvedValue([row('tenant_currency')]);
-    const parent = lockedHierarchy.tenant_currency;
-    HIERARCHY.mockResolvedValue({
-      tenant_currency: {
-        ...parent,
-        can_govern: true,
-        inherited: false,
-        winning_node_id: 'org-1',
-        lock_node_id: 'org-1',
-        pin_node_id: 'org-1',
-        lineage: [{ ...parent.lineage[1], is_locked: isLocked, is_pinned: true }],
-      },
-    });
-    open('regional', { locale: 'en' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Unpin value' }));
+    READ.mockResolvedValue([row('tenant_currency', { value: { iso_code: 'SAR' } })]);
+    const lineage = [{ ...local, is_locked: isLocked, is_pinned: true }];
+    RPC.mockResolvedValue({ data: [{ ...own, locked: true, lock_node_id: local.node_id, lineage }] });
+    open('regional');
+    expect(await screen.findByText(/\(AED\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/\(SAR\)/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin value' }));
     await waitFor(() =>
-      expect(GOVERN).toHaveBeenCalledWith('tenant_currency', 'org-1', isLocked, false, undefined),
+      expect(RPC).toHaveBeenCalledWith('effective_setting_governance_v1', {
+        p_category: 'tenant_currency',
+        p_target_node_id: 'org-1',
+        p_expected_version_id: 'v1',
+        p_is_locked: isLocked,
+        p_is_pinned: false,
+      }),
     );
+  });
+
+  it('never substitutes a visible legacy value for a hidden winner', async () => {
+    READ.mockResolvedValue([row('tenant_currency', { value: { iso_code: 'SAR' } })]);
+    RPC.mockResolvedValue({ data: [{ ...own, value_redacted: true }] });
+    open('regional');
+    expect(await screen.findByText(/hidden for your role/)).toBeInTheDocument();
+    expect(screen.queryByText(/SAR|AED/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pin value' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Change/ })).toBeDisabled();
+  });
+
+  it('edits, saves and resets the displayed version, reading back each change', async () => {
+    const category = 'organization_sign_in_policy';
+    const value = (domain: string) => ({ allowed_email_domains: [domain] });
+    READ.mockResolvedValue([row(category, { value: value('legacy.test') })]);
+    RPC.mockResolvedValueOnce({ data: [{ ...own, category, value: value('first.test') }] })
+      .mockResolvedValueOnce({ data: [{ settings_version_id: 'v2' }] })
+      .mockResolvedValueOnce({
+        data: [{ ...own, category, settings_version_id: 'v2', value: value('saved.test') }],
+      })
+      .mockResolvedValueOnce({ data: { outcome: 'removed' } })
+      .mockResolvedValue({ data: [{ ...parent, category, value: value('parent.test') }] });
+    open('sign_in');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change Who can join' }));
+    fireEvent.change(screen.getByDisplayValue('first.test'), { target: { value: 'saved.test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('saved.test', { selector: 'bdi' })).toBeInTheDocument();
+    expect(RPC).toHaveBeenCalledWith('effective_setting_override_v1', {
+      p_category: category,
+      p_target_node_id: 'org-1',
+      p_expected_version_id: 'v1',
+      p_value: value('saved.test'),
+      p_schema_version: 1,
+    });
+    const reset = { name: 'Remove override' };
+    fireEvent.click(screen.getByRole('button', reset));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', reset));
+    expect(await screen.findByText('parent.test')).toBeInTheDocument();
+    expect(RPC).toHaveBeenCalledWith('effective_setting_reset_v1', {
+      p_category: category,
+      p_target_node_id: 'org-1',
+      p_expected_version_id: 'v2',
+    });
+    expect(APPLY).not.toHaveBeenCalled();
+    expect(RESET).not.toHaveBeenCalled();
   });
 });
