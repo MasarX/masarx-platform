@@ -1,3 +1,4 @@
+import { AUDIT_SWEEP_HEADER } from "../_shared/inline-outbound-wake.mjs";
 import { MAX_BATCH_SIZE } from "../api-caller/invocation.mjs";
 
 // Leave five seconds for delivery jitter between minute sweeps.
@@ -41,7 +42,7 @@ export function createOutboundWakeHandler({ supabaseUrl, anonKey, dbJwt, waitUnt
       stage = "dispatch";
       const options = {
         method: "POST",
-        headers,
+        headers: inline ? headers : { ...headers, [AUDIT_SWEEP_HEADER]: "1" },
         body: JSON.stringify({ batch: MAX_BATCH_SIZE }),
         redirect: "error",
         // Bound the entire drain to the existing job lease window.

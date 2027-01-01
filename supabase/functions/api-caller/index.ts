@@ -1,6 +1,7 @@
 import { withEdgeResponseContext } from "./_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { authorizeApiCallerOperation, authorizeEdgeRequest } from "./auth.mjs";
+import { drainAuditDeliveries } from "./audit-delivery.mjs";
 import { clientSignatureHeaders } from "./client-signature.mjs";
 import { executeBoundedEgress } from "./egress.mjs";
 import { createGuardedProxyFetch } from "./proxy.mjs";
@@ -722,6 +723,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     const payload = invocation.payload as CallRequest;
 
     if (invocation.operation === "batch" && payload.batch) {
+      await drainAuditDeliveries({
+        client: ensureSupabase(), request: req, batch: payload.batch,
+        resolveEgressPolicy, enforceEgressPolicy, resolveDns: resolveDnsForEgress, guardedFetch: guardedProxyFetch,
+      });
       const concurrency = clampInt(
         payload.concurrency,
         getJobConcurrencyDefault(),

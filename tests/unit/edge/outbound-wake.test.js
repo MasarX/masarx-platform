@@ -99,7 +99,7 @@ describe('outbound wake relay', () => {
       })],
       [`${baseUrl}/functions/v1/api-caller`, expect.objectContaining({
         method: 'POST', redirect: 'error', body: '{"batch":10}',
-        headers: { authorization: `Bearer ${dbJwt}`, 'content-type': 'application/json' },
+        headers: { authorization: `Bearer ${dbJwt}`, 'content-type': 'application/json', 'x-masarx-audit-sweep': '1' },
       })],
     ]);
   });
