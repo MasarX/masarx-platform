@@ -2,19 +2,14 @@
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
-INSERT INTO public.settings_category_registry (
-  category, description, requires_schema, requires_global_default,
-  side_effecting, safe_missing_behavior, allowed_scopes
-) VALUES (
-  'tenant_support_access_policy',
-  'Break-glass support access limits and resource scopes.',
-  TRUE, TRUE, FALSE, 'hard_fail', '["global"]'::jsonb
-)
+INSERT INTO public.settings_category_registry
+  (category, description, requires_schema, requires_global_default, side_effecting, safe_missing_behavior, allowed_scopes)
+VALUES ('tenant_support_access_policy', 'Break-glass support access limits and resource scopes.',
+  TRUE, TRUE, FALSE, 'hard_fail', '["global"]'::jsonb)
 ON CONFLICT (category) DO NOTHING;
 
 INSERT INTO public.schema_registry (category, version, schema, description, examples, is_active)
-VALUES (
-  'tenant_support_access_policy', 1,
+VALUES ('tenant_support_access_policy', 1,
   '{
     "$schema":"http://json-schema.org/draft-07/schema#",
     "type":"object",
@@ -29,14 +24,13 @@ VALUES (
   }'::jsonb,
   'JIT support access policy. Denied scopes remain blocked even for change-enabled visits.',
   '[{"version":1,"max_minutes":240,"default_resource_scopes":["support.read"],"denied_resource_scopes":["tenant.export","tenant.closure","cross_tenant"]}]'::jsonb,
-  TRUE
-)
+  TRUE)
 ON CONFLICT (category, version) DO NOTHING;
 
 SELECT public.upsert_settings_value_v1(
   'tenant_support_access_policy', 'global', NULL,
   '{"version":1,"max_minutes":240,"default_resource_scopes":["support.read"],"denied_resource_scopes":["tenant.export","tenant.closure","cross_tenant"]}'::jsonb,
-  'migration:20261230112202_jit_support_access_policy_v1.sql', 1,
+  'migration:20270101033002_jit_support_access_policy_v1.sql', 1,
   'Default JIT support access policy'
 );
 
@@ -250,8 +244,7 @@ REVOKE ALL ON FUNCTION public.support_access_request_v1(jsonb), public.support_a
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.support_access_request_v1(jsonb), public.support_access_approve_v1(uuid), public.support_access_revoke_v1(uuid) TO authenticated;
 
--- The batch persists erase_after even on its final call. A migration saving a
--- resume cursor is bookkeeping only. Scrub once on the next real checkpoint.
+-- Scrub on the first real checkpoint, even if the batch has reached log cleanup.
 ALTER TABLE public.organization_lifecycle ADD COLUMN support_scrubbed boolean NOT NULL DEFAULT false;
 CREATE FUNCTION public.erase_support_requests_v1() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
@@ -259,9 +252,9 @@ BEGIN
   IF to_jsonb(NEW)->>'erase_resume_step' IS NOT NULL AND to_jsonb(OLD)->>'erase_resume_step' IS NULL THEN
     RETURN NEW;
   END IF;
-  IF to_regclass('public.retention_legal_holds') IS NULL
+  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL
     OR to_regprocedure('public.retention_is_held_v1(text,uuid,uuid,timestamptz)') IS NULL
-    OR to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN
+    OR to_regclass('public.retention_legal_holds') IS NULL THEN
     RAISE EXCEPTION 'tenant_erasure_preflight_unavailable' USING ERRCODE = '55000';
   END IF;
   PERFORM public.tenant_assert_erasure_unheld_v1(NEW.organization_id);
@@ -283,10 +276,7 @@ CREATE TRIGGER erase_support_requests BEFORE UPDATE OF erase_after ON public.org
 
 -- The same ticket can also occur in nested decision inputs.
 CREATE OR REPLACE FUNCTION public.jsonb_without_personal_data_v1(p_value jsonb)
- RETURNS jsonb
- LANGUAGE plpgsql
- IMMUTABLE
- SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SET search_path TO pg_catalog, public, pg_temp
 AS $function$
 BEGIN
   RETURN CASE jsonb_typeof(p_value)
