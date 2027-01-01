@@ -19,7 +19,13 @@
     {
       "name": "auth-audit-ingest",
       "auth_mode": "public_no_jwt",
-      "enabled": true
+      "enabled": true,
+      "surface": "internal",
+      "route": {
+        "path": "/functions/v1/auth-audit-ingest", "methods": ["POST"], "version": "v1",
+        "auth": "public_no_jwt", "deprecated": false, "sunset": null,
+        "description": "Receives GoTrue audit log inserts from the database webhook and verifies the internal webhook token before recording events."
+      }
     },
     {
       "name": "label-renderer",

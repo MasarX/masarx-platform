@@ -8,6 +8,7 @@ const {
 } = require('../../../scripts/deploy/verify-auth-audit-webhook.cjs');
 
 const config = loadWebhookConfig();
+const registry = require('../../../config/edge/functions.json');
 const definition = `CREATE TRIGGER "${config.trigger_name}" AFTER INSERT ON "auth"."audit_log_entries"
 FOR EACH ROW EXECUTE FUNCTION "supabase_functions"."http_request"(
   'https://abcdefghijklmnopqrst.supabase.co/functions/v1/auth-audit-ingest', 'POST',
@@ -24,6 +25,24 @@ test('the auth audit webhook contract requires the managed INSERT source and tar
     trigger_definition: definition,
   }, config)).toBe(true);
   expect(buildVerificationQuery(config)).toContain("source_ns.nspname = 'auth'");
+});
+
+test('the managed GoTrue webhook targets a single internal POST route', () => {
+  const { target } = config;
+  const entry = registry.functions.find(({ name }) => name === target.function);
+  expect(target.method).toBe('POST');
+  expect(entry).toMatchObject({ enabled: true, surface: 'internal', auth_mode: 'public_no_jwt' });
+  expect(entry.route).toEqual({
+    path: target.path,
+    methods: [target.method],
+    version: 'v1',
+    auth: entry.auth_mode,
+    deprecated: false,
+    sunset: null,
+    description: expect.stringMatching(/\S/),
+  });
+  expect(entry.routes ?? []).toEqual([]);
+  expect(registry.public_api_catalog ?? []).not.toContainEqual(expect.objectContaining({ name: target.function }));
 });
 
 test('the release verifier fails closed when the managed source is absent', async () => {
