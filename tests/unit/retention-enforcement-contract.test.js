@@ -40,3 +40,51 @@ test('each physical deletion appends a new event with the full key', () => {
   expect(batch).toContain('SELECT physical_name, id, org, $6, record_key FROM erased');
   expect(batch).not.toMatch(/ON CONFLICT/i);
 });
+
+const lifecycle = fs.readFileSync(
+  path.join(root, 'supabase/migrations/20270101024808_retention_lifecycle_v1.sql'),
+  'utf8',
+);
+
+test('lifecycle migration leaves deletion and scheduling untouched', () => {
+  expect(lifecycle).not.toMatch(/\bDELETE\s+FROM\b|\bTRUNCATE\b|cron\.|\benabled\s*=\s*true|retention_delete_batch_v1/i);
+  expect(lifecycle).toContain("config = config - 'state_key'");
+  expect(lifecycle).toContain("short.retention_days < long.retention_days");
+  expect(lifecycle).toContain("long.retention_days = approved.retention_days");
+  expect(schedule).toContain('20270101024808_retention_lifecycle_v1.sql');
+});
+
+test.each([
+  ['set_recipient_use_v1', 'public.retention_is_shared_v1'],
+  ['record_demo_disposition_v1', 'public.workflow_binding_dispatches'],
+  ['set_incident_investigation_v1', 'public.fieldops_supervisor_decisions'],
+])('%s checks a locked revision and operational evidence before closing', (name, evidence) => {
+  const definition = lifecycle.split('CREATE FUNCTION public.' + name + '(')[1];
+  const [body, grants] = definition.split('$function$;');
+  const lockedRead = body.split(';').find((sql) => sql.includes('retention_revision IS NOT DISTINCT FROM p_revision'));
+  expect(lockedRead).toMatch(/FOR (NO KEY )?UPDATE$/);
+  if (name === 'record_demo_disposition_v1') {
+    expect(lockedRead).toContain('retention_review_org_id = p_org');
+    expect(body).toContain('t.version = p_version');
+  }
+  expect(body).toContain(evidence);
+  expect(body).toContain('statement_timestamp()');
+  expect(body).not.toMatch(/\bmetadata\b|p_closed_at|p_timestamp/i);
+  expect(grants).toContain('REVOKE ALL ON FUNCTION public.' + name);
+  expect(grants).toContain('FROM PUBLIC, anon, authenticated');
+  expect(grants).toContain('GRANT EXECUTE ON FUNCTION public.' + name);
+  expect(grants).toContain('TO service_role');
+});
+
+test('new recipient references serialize with retirement before inspecting the clock', () => {
+  const trigger = lifecycle.split('CREATE FUNCTION public.reopen_referenced_recipient_v1()')[1]
+    .split('$function$;')[0];
+  expect(trigger).toMatch(/FOR NO KEY UPDATE;\s+IF v_closed IS NOT NULL THEN/);
+  for (const relation of [
+    'shipments', 'tracking_sessions', 'feedback_events', 'fieldops_hub_pickups',
+    'comms_reply_sessions', 'recipient_preferences', 'recipient_channel_sessions',
+    'outbound_calls', 'logistics_migration_items',
+  ]) {
+    expect(lifecycle).toContain('ON public.' + relation + '\n  FOR EACH ROW');
+  }
+});

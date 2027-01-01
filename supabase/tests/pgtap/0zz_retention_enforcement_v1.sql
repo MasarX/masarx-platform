@@ -136,7 +136,8 @@ VALUES
   (gen_random_uuid(), '2000-11-17T12:00:00Z', 'boundary@example.test', 'Synthetic', 'boundary'),
   (gen_random_uuid(), '2000-11-18T12:00:00Z', 'fresh@example.test', 'Synthetic', 'fresh')
 RETURNING id;
-UPDATE public.marketing_demo_requests SET retention_closed_at = created_at
+-- Synthetic historical fixture for the unqualified cohort.
+UPDATE public.marketing_demo_requests SET retention_closed_at = created_at, retention_outcome = 'unqualified'
 WHERE email IN ('due@example.test', 'fresh@example.test', 'boundary@example.test');
 INSERT INTO public.marketing_demo_requests(created_at, email, company) VALUES ('1999-01-01Z', 'open@example.test', 'Synthetic');
 INSERT INTO retention_demo_ids(kind, id)
@@ -261,8 +262,16 @@ SELECT is(public.retention_delete_batch_v1('field_incidents', 10, '2001-04-15Z')
 SET LOCAL ROLE service_role;
 SELECT throws_ok($$UPDATE public.fieldops_v2_incidents SET retention_closed_at = '1998-01-01Z'
   WHERE created_at = '1999-01-01Z'$$, '22023', 'Retention closure outside record lifetime', 'closure must follow intake');
-UPDATE public.fieldops_v2_incidents SET retention_closed_at = '2000-01-01Z' WHERE created_at = '1999-01-01Z';
-SELECT is(public.retention_delete_batch_v1('field_incidents', 10, '2001-04-15Z'), 1,
+RESET ROLE;
+INSERT INTO public.fieldops_supervisor_decisions(organization_id, resource_type, resource_id, action, decision_log_id)
+  SELECT due, 'fieldops_incident', incident, 'approve', id FROM tenant_pair;
+GRANT SELECT ON tenant_pair TO service_role;
+SET LOCAL ROLE service_role;
+SELECT public.set_incident_investigation_v1(p.due, p.incident, i.retention_revision, p.id, TRUE)
+FROM tenant_pair p JOIN public.fieldops_v2_incidents i ON i.id = p.incident;
+SELECT is(public.retention_delete_batch_v1('field_incidents', 10,
+  (SELECT retention_closed_at FROM public.fieldops_v2_incidents WHERE id = (SELECT incident FROM tenant_pair))
+    + interval '365 days'), 1,
   'a trusted closure can qualify after the retention period');
 RESET ROLE;
 
