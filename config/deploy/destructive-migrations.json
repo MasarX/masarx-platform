@@ -88,6 +88,14 @@
     "reason": "Recreates only API views whose definitions or columns were damaged by the landed refresh. No tables, rows, or tenant data are dropped, and the migration restores the reviewed security-invoker projections and grants in one transaction."
   },
   {
+    "file": "20270101032001_saas_invoice_tax_zatca_lifecycle_v1.sql",
+    "sha256": "f8404007eabc2a79f9ddffa0b8d015d951f032b6a03d20fa1c9be93a6e639b79",
+    "issue": 3000,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2027-01-01T04:25:41Z",
+    "reason": "Adds tenant VAT and ZATCA snapshots after #3059, backfills legacy tax lines from recorded amounts, and preserves invoice identity, paging, FX policy and renewal receipts. No existing invoice or payment is removed."
+  },
+  {
     "file": "20261230101913_webhook_catalog_contracts_v1.sql",
     "sha256": "2aad0ebcbe585fe3c948c57b2422b8deadb62217e04f74095ef45bfbe8501fc6",
     "issue": 3002,

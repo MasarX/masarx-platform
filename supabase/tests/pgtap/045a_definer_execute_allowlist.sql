@@ -29,6 +29,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.saas_save_billing_profile_v1(jsonb)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_save_billing_settings_v1(jsonb,boolean)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_save_plan_v1(jsonb)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_save_tax_configuration_v1(jsonb)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_set_cancellation_v1(boolean,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
   ('api.saas_set_plan_state_v1(uuid,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.acknowledge_ops_alert_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
