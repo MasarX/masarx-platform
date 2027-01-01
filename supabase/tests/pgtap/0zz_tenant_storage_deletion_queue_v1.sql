@@ -13,6 +13,8 @@ SELECT ok(NOT EXISTS (
   WHERE n.nspname IN ('public','api') AND (p.proname LIKE 'tenant_storage_%' OR p.proname = 'storage_path_tenant_v1')
     AND has_function_privilege(caller,p.oid,'EXECUTE')
 ), 'no client can invoke an internal helper or worker API');
+SELECT ok(NOT has_function_privilege('service_role','public.tenant_storage_dispatchable_v1(public.tenant_storage_requests_v1)',
+  'EXECUTE'),'dispatch eligibility is private to the queue');
 SELECT is((SELECT array_agg(p.oid::regprocedure::text ORDER BY p.proname) FROM pg_proc p WHERE p.pronamespace = 'api'::regnamespace
            AND p.proname LIKE 'tenant_storage_%' AND has_function_privilege('service_role',p.oid,'EXECUTE')),
           ARRAY['api.tenant_storage_authorize_deletion_v1(uuid,uuid)','api.tenant_storage_claim_deletions_v1(integer)',
@@ -91,6 +93,7 @@ BEGIN
   RETURN NEXT is((SELECT scan_complete FROM tenant_storage_requests_v1 WHERE organization_id = a),
     FALSE,'unfinished scan recorded durably');
   RETURN NEXT ok(NOT tenant_storage_ready_v1(a),'partial page blocks completion after release');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM api.tenant_storage_claim_deletions_v1(1)),'unfinished scan cannot consume a lease');
   RETURN NEXT throws_ok(format('UPDATE storage.objects SET name=%L WHERE bucket_id=%L AND name=%L',
     b || '/escaped',bucket,a || '/third'),'42501','storage_path_reserved_for_erasure','unscanned source cannot move');
   RETURN NEXT is(tenant_storage_orphan_scan_v1(a,1),1,'remaining orphan classified without enqueueing more');
