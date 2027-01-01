@@ -45,6 +45,8 @@ export async function GET(request: NextRequest) {
   if (progress.success)
     return Response.json(progress.data, { status: 202, headers });
   if (data.status === "expired") return failure(410);
+  if (data.status === "failed" && data.error_code === "access_revoked")
+    return failure(403);
   if (data.status === "failed" && data.error_code === "export_row_limit")
     return Response.json({ error: "narrowFilters" }, { status: 422, headers });
   const ready = z

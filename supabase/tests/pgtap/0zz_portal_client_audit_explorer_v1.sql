@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(36);
+SELECT plan(40);
 
 SELECT has_function('public', 'portal_audit_client_id_v1', ARRAY['public.audit_events'], 'client resolver exists');
 SELECT has_function('public', 'portal_client_audit_actor_v1', ARRAY[]::text[], 'client actor guard exists');
@@ -69,21 +69,8 @@ SELECT throws_ok($$UPDATE public.audit_export_jobs SET client_id = NULL WHERE id
   '23514', NULL, 'client scope cannot be removed');
 SELECT throws_ok($$SELECT api.ui_create_audit_export_v1('{}','csv')$$, '42501', NULL, 'clients cannot queue tenant exports');
 
--- Run without the original user or organization in the service session.
-SELECT set_config('request.jwt.claim.role','service_role',true), set_config('request.jwt.claim.sub','',true),
-  set_config('request.jwt.claims','{"role":"service_role"}',true);
-SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'audit_export_signing_key') IS NOT NULL;
-SET LOCAL ROLE service_role;
-SELECT is(public.process_audit_export_jobs_v1(3), 3, 'the same service worker renders all three client jobs');
-RESET ROLE;
-SELECT is((SELECT count(DISTINCT line::jsonb->>'id') FROM jobs, public.audit_export_jobs j,
-  LATERAL unnest(string_to_array(j.content, chr(10))) line WHERE j.id = bulk),
-  10001::bigint, 'all rows beyond the old synchronous cap are present exactly once');
-SELECT ok(row_count = 1 AND strpos(content, ','' =1+2,') > 0 AND strpos(content, f.person_id::text) = 0
-  AND strpos(content, 'organization_id') = 0, 'CSV preserves masking and guards whitespace formulas')
-  FROM public.audit_export_jobs j, jobs, audit_fx f WHERE j.id = csv;
-INSERT INTO public.clients (id, organization_id, name, slug, status)
-  SELECT other_client, org_id, 'Sibling fixture', 'audit-' || other_client, 'active' FROM audit_fx;
+-- Revoke a second requester's capability while the job is waiting. Put that job
+-- first so the assertion also proves that the worker continues to healthy jobs.
 INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
   SELECT peer, org_id, peer || '@example.test', 'Peer fixture', 'client_admin', 'active', 'client', client_id FROM audit_fx, jobs;
 CREATE FUNCTION pg_temp.act(uid UUID) RETURNS VOID LANGUAGE plpgsql AS $$
@@ -92,6 +79,36 @@ BEGIN
     set_config('request.jwt.claims', jsonb_build_object('role','authenticated','sub',uid)::text,true);
 END $$;
 SELECT pg_temp.act(peer) FROM jobs;
+CREATE TEMP TABLE revoked AS SELECT (api.ui_create_portal_audit_export_v1('{"category":"fixture"}','jsonl')->>'id')::uuid AS job_id;
+UPDATE public.audit_export_jobs SET created_at = now() - interval '1 minute' FROM revoked WHERE id = job_id;
+UPDATE public.users SET user_type = 'driver' FROM jobs WHERE id = peer;
+SELECT is(public.user_has_capability_v1('client_audit.read', 'client', client_id), false,
+  'queued requester lost client audit read access') FROM audit_fx;
+
+-- Run without the original user or organization in the service session.
+SELECT set_config('request.jwt.claim.role','service_role',true), set_config('request.jwt.claim.sub','',true),
+  set_config('request.jwt.claims','{"role":"service_role"}',true);
+SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'audit_export_signing_key') IS NOT NULL;
+SET LOCAL ROLE service_role;
+SELECT is(public.process_audit_export_jobs_v1(4), 3, 'worker skips the revoked request and completes all three healthy jobs');
+RESET ROLE;
+SELECT ok(j.status = 'failed' AND j.error_code = 'access_revoked' AND j.row_count = 0 AND j.content IS NULL
+  AND j.checksum_sha256 IS NULL AND j.manifest IS NULL AND j.downloaded_at IS NULL,
+  'revoked job has no signed or partial artifact') FROM public.audit_export_jobs j, revoked WHERE j.id = job_id;
+SELECT results_eq($$SELECT action FROM public.audit_events, revoked WHERE resource_id = job_id::text AND outcome = 'success'$$,
+  ARRAY['audit.export_requested'], 'revocation leaves only the original request success, never a completion or download');
+SELECT is((SELECT count(DISTINCT line::jsonb->>'id') FROM jobs, public.audit_export_jobs j,
+  LATERAL unnest(string_to_array(j.content, chr(10))) line WHERE j.id = bulk),
+  10001::bigint, 'all rows beyond the old synchronous cap are present exactly once');
+SELECT ok(row_count = 1 AND strpos(content, ','' =1+2,') > 0 AND strpos(content, f.person_id::text) = 0
+  AND strpos(content, 'organization_id') = 0, 'CSV preserves masking and guards whitespace formulas')
+  FROM public.audit_export_jobs j, jobs, audit_fx f WHERE j.id = csv;
+INSERT INTO public.clients (id, organization_id, name, slug, status)
+  SELECT other_client, org_id, 'Sibling fixture', 'audit-' || other_client, 'active' FROM audit_fx;
+UPDATE public.users SET user_type = 'client_admin' FROM jobs WHERE id = peer;
+SELECT pg_temp.act(peer) FROM jobs;
+SELECT is(api.ui_get_portal_audit_export_v1(job_id)->>'status', 'failed',
+  'restoring access does not resurrect a revoked job') FROM revoked;
 SELECT throws_ok($$SELECT api.ui_get_portal_audit_export_v1(one) FROM jobs$$, '22023', NULL, 'same-client peer denied');
 SELECT pg_temp.act(person_id) FROM audit_fx;
 UPDATE public.users SET access_scope_id = other_client FROM audit_fx WHERE id = person_id;

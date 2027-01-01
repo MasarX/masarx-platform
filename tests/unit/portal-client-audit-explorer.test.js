@@ -94,6 +94,7 @@ test.each(["csv", "jsonl"])(
 test.each([
   [{ status: "failed", error_code: "export_row_limit" }, 422],
   [{ status: "expired" }, 410],
+  [{ status: "failed", error_code: "access_revoked" }, 403],
   [{ status: "failed", error_code: "signing_unavailable" }, 500],
   [{ status: "ready", format: "csv" }, 500],
   [{ rows: [row], truncated: true }, 500],

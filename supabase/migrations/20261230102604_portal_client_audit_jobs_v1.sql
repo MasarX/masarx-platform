@@ -100,6 +100,24 @@ RETURNS JSONB LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO public, 
   SELECT public.ui_create_portal_audit_export_v1(p_filters, 'jsonl');
 $function$;
 
+-- Evaluate the stored person, never the cron/service actor. The person evaluator
+-- checks active status, exact client membership and the current client policy.
+CREATE FUNCTION public.assert_portal_audit_export_requester_v1(p_job public.audit_export_jobs)
+RETURNS VOID LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO public, extensions, pg_temp AS $function$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.clients c
+    WHERE c.id = p_job.client_id AND c.organization_id = p_job.organization_id AND c.status = 'active'
+      AND public.organization_access_open_v1(c.organization_id)
+      AND public.client_api_keys_person_may_v1(p_job.requested_by, c.id, 'client_audit.read')
+  ) THEN
+    RAISE EXCEPTION 'Audit export permission revoked' USING ERRCODE = 'PAX03';
+  END IF;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.assert_portal_audit_export_requester_v1(public.audit_export_jobs)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.process_audit_export_jobs_v1(p_limit INTEGER DEFAULT 4)
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
@@ -140,6 +158,7 @@ BEGIN
       v_job.filters_snapshot := public.audit_export_validate_filters_v1(v_job.filters_snapshot);
       v_columns := v_all_columns;
       IF v_job.client_id IS NOT NULL THEN
+        PERFORM public.assert_portal_audit_export_requester_v1(v_job);
         v_columns := array_remove(v_columns, 'organization_id');
       END IF;
       v_cursor := NULL;
@@ -188,6 +207,10 @@ BEGIN
       SELECT last_hash INTO v_chain_hash FROM public.audit_trail_heads WHERE organization_id = v_job.organization_id;
       v_chain_hash := COALESCE(v_chain_hash, '');
       v_manifest := v_manifest || jsonb_build_object('chain_hash', v_chain_hash);
+      -- A long render can outlive an assignment or an organization suspension.
+      IF v_job.client_id IS NOT NULL THEN
+        PERFORM public.assert_portal_audit_export_requester_v1(v_job);
+      END IF;
       v_signature := public.audit_export_signature_v1(v_manifest::text, v_chain_hash);
       v_manifest := v_manifest || jsonb_build_object('signature', v_signature,
         'signature_algorithm', 'HMAC-SHA256');
@@ -206,6 +229,7 @@ BEGIN
       -- Never expose SQL details or poison the remaining queue. Stable codes are safe for clients and logs.
       v_error_code := CASE
         WHEN SQLSTATE = 'PAX01' THEN 'signing_unavailable'
+        WHEN SQLSTATE = 'PAX03' THEN 'access_revoked'
         WHEN SQLSTATE LIKE '22%' THEN 'invalid_filter'
         WHEN SQLSTATE = '54000' THEN 'export_row_limit'
         ELSE 'export_failed'
