@@ -406,6 +406,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.client_api_keys_switch_v1(jsonb)', '{authenticated}', 'reviewed: client API keys; api_gateway.write in the own organization; pgTAP 0zz_client_api_keys_v1', 'postgres'),
   ('public.client_create_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_reactivate_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.client_shipment_requests_v1()', '{authenticated}', 'reviewed: client_api_keys.manage for the caller''s own client and organization, successful shipment IDs and timestamps only', 'postgres'),
   ('public.client_suspend_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_tax_number_save_v1(jsonb)', '{authenticated}', 'reviewed: client tax number; own organization and clients.write', 'postgres'),
   ('public.client_tax_number_v1(uuid)', '{authenticated}', 'reviewed: client tax number; own organization and clients.read', 'postgres'),
