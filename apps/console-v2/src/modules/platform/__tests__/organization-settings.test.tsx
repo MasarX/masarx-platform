@@ -10,6 +10,7 @@ import { OrganizationSettingsModule } from '../organization-settings';
 const READ = vi.spyOn(ds, 'readOrganizationSettings');
 const APPLY = vi.spyOn(ds, 'applySettingsValue');
 const RESET = vi.spyOn(ds, 'resetOrganizationSetting');
+const LIST = vi.spyOn(ds, 'ui_list_resource_v1');
 
 const row = (category: string, over: Partial<OrganizationSettingRow> = {}): OrganizationSettingRow => ({
   category,
@@ -36,6 +37,7 @@ beforeEach(() => {
   READ.mockReset();
   APPLY.mockReset().mockResolvedValue({ ok: true } as never);
   RESET.mockReset().mockResolvedValue(undefined);
+  LIST.mockReset().mockResolvedValue({ rows: [], total: 0 });
 });
 
 describe('OrganizationSettingsModule', () => {
@@ -90,6 +92,23 @@ describe('OrganizationSettingsModule', () => {
     );
   });
 
+  it('shows verified domains and SAML/OIDC connection registries in sign-in settings', async () => {
+    READ.mockResolvedValue([row('organization_sign_in_policy', { value: { allowed_email_domains: [] } })]);
+    open('sign_in');
+    expect(await screen.findByText('Verified domains')).toBeInTheDocument();
+    expect(screen.getByText('Enterprise SSO connections')).toBeInTheDocument();
+    expect(await screen.findByText('No verified domains yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No Enterprise SSO connections yet.')).toBeInTheDocument();
+    expect(LIST).toHaveBeenCalledWith(
+      'verified_domains',
+      expect.objectContaining({ filter: { organization_id: expect.any(String) } }),
+    );
+    expect(LIST).toHaveBeenCalledWith(
+      'enterprise_identity_connections',
+      expect.objectContaining({ filter: { organization_id: expect.any(String) } }),
+    );
+  });
+
   it('keeps the form open with a plain reason when the server refuses', async () => {
     APPLY.mockRejectedValue(new Error('organization_setting:invalid_email_domain'));
     READ.mockResolvedValue([row('organization_sign_in_policy', { value: { allowed_email_domains: [] } })]);
@@ -124,5 +143,33 @@ describe('OrganizationSettingsModule', () => {
     open('sign_in', { locale: 'ar' });
     const text = await screen.findByText(ar.platformOrganizationSettings.anyDomain);
     expect(findUntranslated(text.closest('.page')!, [])).toEqual([]);
+  });
+
+  it('renders DNS, HTTPS and both provider protocols in Arabic sign-in settings', async () => {
+    READ.mockResolvedValue([]);
+    LIST.mockImplementation(async (key) => {
+      const rows =
+        key === 'verified_domains'
+          ? [
+              { domain: 'one.example', verification_method: 'dns_txt', status: 'verified' },
+              { domain: 'two.example', verification_method: 'http_well_known', status: 'pending' },
+            ]
+          : [
+              { display_name: 'One', protocol: 'saml_2_0', status: 'active', enabled: true },
+              { display_name: 'Two', protocol: 'oidc', status: 'draft', enabled: false },
+            ];
+      return { rows, total: rows.length };
+    });
+    open('sign_in', { locale: 'ar' });
+    const { methods, protocols, statuses } = ar.platformOrganizationSettings.identity;
+    for (const label of [
+      ...Object.values(methods),
+      ...Object.values(protocols),
+      statuses.verified,
+      statuses.draft,
+    ]) {
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    }
+    expect(document.documentElement.dir).toBe('rtl');
   });
 });

@@ -26,6 +26,12 @@ export const provider_auth_configs = [
   { id: 'pac_twilio', provider_id: 'prv_twilio', auth_type: 'api_key', status: 'active', last_rotated_at: '2026-03-15T00:00:00Z', expires_at: '2026-09-15T00:00:00Z' },
 ];
 
+
+// ACC-06 demo projection. Evidence is deliberately represented by status and
+// timestamps only, matching the redacted live views.
+export const enterprise_verified_domains = [];
+export const enterprise_identity_connections = [];
+
 // W18-4 schema-drift closure (see __audit__/SCHEMA-DRIFT/INTEGRATIONS.md §7):
 // Aligned to canonical `public.integration_plugins` columns
 // (supabase/migrations/202602220010_integration_plugin_control_plane_v1.sql:445-468):

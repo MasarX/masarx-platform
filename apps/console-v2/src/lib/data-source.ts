@@ -5543,6 +5543,9 @@ const buildSeedResourceMap = (): ResourceMap => ({
   provider_health_latest: seed.provider_health_metrics,
   circuit_breaker_dashboard: seed.circuit_breaker_state,
   provider_auth_configs: _projectIntegrationCredentialDirectory(seed),
+  // ACC-06 — redacted verified-domain and Enterprise SSO registry projections.
+  verified_domains: seed.enterprise_verified_domains,
+  enterprise_identity_connections: seed.enterprise_identity_connections,
   providers: seed.providers,
   mapping_configs: seed.mapping_configs,
   workflow_bindings: seed.workflow_bindings,
