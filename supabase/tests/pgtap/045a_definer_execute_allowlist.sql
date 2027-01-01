@@ -921,6 +921,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_apply_settings_value_v1(text,text,uuid,jsonb,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_archive_webhook_source_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_assert_cod_closeout_scope_v1(text,jsonb,boolean)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.ui_system_work_v1(jsonb)', '{authenticated}', 'observability.read with organization isolation and platform-only worker and job details', 'postgres'),
+  ('public.ui_system_work_action_v1(jsonb)', '{authenticated}', 'system.write with organization-bound queue actions and platform-only worker and policy controls', 'postgres'),
   ('public.ui_background_work_v1()', '{authenticated}', 'reviewed: observability.read; tenant scope counts its own queues, platform scope also gets scheduled jobs', 'postgres'),
   ('public.ui_audit_event_options_v1(uuid)', '{authenticated}', 'audit trail reader; audit_reader_org_v1 checks audit_log.read and the organization', 'postgres'),
   ('public.ui_bind_provider_account_credential_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

@@ -21,3 +21,10 @@ test('each new migration source names the file that writes it', () => {
   }
   expect(mismatches).toEqual([]);
 });
+
+test('the SystemWork runtime controls migration keeps its source marker current', () => {
+  const file = '20261230112612_system_work_runtime_controls_v1.sql';
+  const sql = fs.readFileSync(path.join(migrations, file), 'utf8');
+
+  expect(sql).toContain(`'migration:${file}'`);
+});
