@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(94);
+SELECT plan(95);
 SELECT has_table('public', 'system_work_queue_items', 'queue projection exists');
 SELECT has_table('public', 'system_work_action_log', 'append-only action ledger exists');
 SELECT has_function('public', 'ui_system_work_v1', ARRAY['jsonb'], 'redacted projection function exists');
@@ -143,7 +143,11 @@ SELECT is((SELECT count(*)::integer FROM public.system_work_action_log WHERE ide
   1, 'retry writes one audit entry');
 SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 0,
   'blocked retries leave no claimable job') FROM system_work_collision_ids;
-UPDATE public.label_jobs SET id = gen_random_uuid(), status = 'pending', max_attempts = 4
+UPDATE public.label_jobs SET status = 'pending', max_attempts = 4
+WHERE id = auth.uid() AND organization_id = (SELECT organization_a FROM system_work_collision_ids);
+SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 0,
+  'a failed sibling in another organization blocks even a scoped batch claim') FROM system_work_collision_ids;
+UPDATE public.label_jobs SET id = gen_random_uuid()
 WHERE id = auth.uid() AND organization_id = (SELECT organization_a FROM system_work_collision_ids);
 SELECT is((SELECT count(*)::int FROM public.lease_label_jobs(organization_a, 60, 1)), 1,
   'the renderer can claim the rekeyed job') FROM system_work_collision_ids;

@@ -71,18 +71,15 @@ LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $function$
 $function$;
 REVOKE ALL ON FUNCTION public.system_work_live_queue_v1(uuid,text,uuid) FROM PUBLIC, anon, authenticated, service_role;
 
--- A colliding label can appear between retry and dispatch. Carry the full partition
--- key through the renderer claim and lock only jobs, not the optional policy join.
+-- Composition consumes IDs alone. Even a terminal or locked sibling outside the
+-- requested tenant makes an ID ambiguous, so exclude it before filling the batch.
 CREATE OR REPLACE FUNCTION public.lease_label_jobs(
   p_organization_id UUID DEFAULT NULL,
   p_lease_seconds INTEGER DEFAULT 300,
   p_max_jobs INTEGER DEFAULT 10
 )
-RETURNS SETOF label_jobs
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO public, pg_temp
-AS $$
+RETURNS SETOF public.label_jobs LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO public, pg_temp AS $$
 DECLARE
   v_lease_interval INTERVAL := make_interval(secs => GREATEST(COALESCE(p_lease_seconds, 300), 60));
   v_max_jobs INTEGER := LEAST(GREATEST(COALESCE(p_max_jobs, 10), 1), 100);
@@ -90,28 +87,22 @@ BEGIN
   RETURN QUERY
   WITH candidate AS (
     SELECT lj.id, lj.organization_id
-    FROM label_jobs lj
-    LEFT JOIN LATERAL public.resolve_settings_row_from_context(
-      'label_print_policy',
-      jsonb_strip_nulls(jsonb_build_object(
-        'organization_id', lj.organization_id,
-        'client_id', lj.client_id
-      ))
-    ) policy ON lj.requested_source = 'label_print_sync'
+    FROM public.label_jobs lj
     WHERE lj.status = 'pending'
       AND lj.scheduled_at <= now()
       AND lj.attempts < lj.max_attempts
       AND (p_organization_id IS NULL OR lj.organization_id = p_organization_id)
-      AND (
-        lj.requested_source IS DISTINCT FROM 'label_print_sync'
-        OR COALESCE(NULLIF(policy.value->>'print_sync_worker_grace_seconds', '')::INTEGER, 0) <= 0
-        OR lj.created_at <= now() - make_interval(
-          secs => GREATEST(
-            COALESCE(NULLIF(policy.value->>'print_sync_worker_grace_seconds', '')::INTEGER, 0),
-            0
-          )
-        )
+      AND NOT EXISTS (
+        SELECT FROM public.label_jobs sibling
+        WHERE sibling.id = lj.id AND sibling.organization_id <> lj.organization_id
       )
+      AND CASE WHEN lj.requested_source = 'label_print_sync' THEN COALESCE((
+        SELECT grace.seconds <= 0 OR lj.created_at <= now() - make_interval(secs => grace.seconds)
+        FROM public.resolve_settings_row_from_context('label_print_policy',
+          jsonb_strip_nulls(jsonb_build_object('organization_id', lj.organization_id, 'client_id', lj.client_id))
+        ) policy
+        CROSS JOIN LATERAL (SELECT NULLIF(policy.value->>'print_sync_worker_grace_seconds', '')::integer) grace(seconds)
+      ), true) ELSE true END
     ORDER BY lj.scheduled_at, lj.created_at
     LIMIT v_max_jobs
     FOR UPDATE OF lj SKIP LOCKED

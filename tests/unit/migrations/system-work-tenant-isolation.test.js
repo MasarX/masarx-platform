@@ -33,6 +33,9 @@ describe('SystemWork tenant isolation', () => {
   test('renderer claims keep both parts of the job key', () => {
     const lease = migration.split('FUNCTION public.lease_label_jobs(')[1].split('$$;')[0];
     expect(lease).toContain('SELECT lj.id, lj.organization_id');
+    expect(lease.split('LIMIT v_max_jobs')[0]).toMatch(
+      /NOT EXISTS \(\s*SELECT FROM public\.label_jobs sibling\s+WHERE sibling\.id = lj\.id AND sibling\.organization_id <> lj\.organization_id\s*\)/,
+    );
     expect(lease).toContain('WHERE lj.id = candidate.id AND lj.organization_id = candidate.organization_id');
   });
 
