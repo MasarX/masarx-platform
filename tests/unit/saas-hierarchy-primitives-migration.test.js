@@ -3,12 +3,12 @@ const path = require('path');
 
 const migrationPath = path.resolve(
   __dirname,
-  '../../supabase/migrations/20261230101616_saas_hierarchy_primitives_v1.sql',
+  '../../supabase/migrations/20261230101806_saas_hierarchy_primitives_v1.sql',
 );
 const migration = fs.readFileSync(migrationPath, 'utf8');
 
 test('ACC-01 hierarchy migration keeps the multi-tenant contract', () => {
-  expect(path.basename(migrationPath)).toMatch(/^20261230101616_/);
+  expect(path.basename(migrationPath)).toMatch(/^20261230101806_/);
   expect(migration).toContain('CREATE TABLE public.organization_memberships');
   expect(migration).toContain('CREATE TABLE public.hierarchy_nodes');
   expect(migration).toContain('CREATE TABLE public.hierarchy_edges');

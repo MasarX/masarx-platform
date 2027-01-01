@@ -3,7 +3,7 @@
 -- make additional organization memberships and arbitrary configured hierarchy levels
 -- explicit without changing existing shipment, branch, or client contracts.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261230101616_saas_hierarchy_primitives_v1'));
+SELECT pg_advisory_lock(hashtext('20261230101806_saas_hierarchy_primitives_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -108,7 +108,7 @@ CREATE TABLE public.hierarchy_closure (
 CREATE INDEX hierarchy_closure_descendant_idx ON public.hierarchy_closure (descendant_node_id, depth);
 
 CREATE OR REPLACE FUNCTION public.organization_membership_is_active_v1(p_user_id UUID, p_org_id UUID)
-RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, pg_temp
 AS $function$
   SELECT EXISTS (
     SELECT 1 FROM public.organization_memberships m
@@ -264,7 +264,7 @@ BEGIN
 END;
 $function$;
 CREATE OR REPLACE FUNCTION public.is_in_scope_v1(p_scope_node_id UUID)
-RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY INVOKER SET search_path TO public, pg_temp
 AS $function$ SELECT public.is_in_scope_v1(p_scope_node_id, auth.uid()); $function$;
 
 -- Safe, idempotent compatibility backfill. Branch memberships take precedence for
@@ -354,13 +354,16 @@ CREATE POLICY hierarchy_nodes_write ON public.hierarchy_nodes FOR ALL TO authent
   WITH CHECK (public.ui_rpc_request_is_service_v1() OR (organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(organization_id)));
 CREATE POLICY hierarchy_edges_service ON public.hierarchy_edges FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY hierarchy_edges_read ON public.hierarchy_edges FOR SELECT TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND (n.node_type = 'platform' OR public.is_in_scope_v1(n.id))));
+  -- A common ancestor (including the platform root) grants no sibling access.
+  USING (public.ui_rpc_request_is_service_v1() OR
+         (public.is_in_scope_v1(parent_node_id) AND public.is_in_scope_v1(child_node_id)));
 CREATE POLICY hierarchy_edges_write ON public.hierarchy_edges FOR ALL TO authenticated, ui_rpc_executor
   USING (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)))
   WITH CHECK (public.ui_rpc_request_is_service_v1() OR EXISTS (SELECT 1 FROM public.hierarchy_nodes n WHERE n.id = parent_node_id AND n.organization_id IS NOT NULL AND public.organization_membership_can_manage_v1(n.organization_id)));
 CREATE POLICY hierarchy_closure_service ON public.hierarchy_closure FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY hierarchy_closure_read ON public.hierarchy_closure FOR SELECT TO authenticated, ui_rpc_executor
-  USING (public.ui_rpc_request_is_service_v1() OR public.is_in_scope_v1(ancestor_node_id));
+  USING (public.ui_rpc_request_is_service_v1() OR
+         (public.is_in_scope_v1(ancestor_node_id) AND public.is_in_scope_v1(descendant_node_id)));
 
 -- Legacy fixtures used both spellings. Simple views preserve those read/insert
 -- contracts while the canonical storage remains organization_memberships.
@@ -369,6 +372,7 @@ CREATE VIEW public.user_org_membership WITH (security_invoker = true) AS
          created_by_user_id, updated_by_user_id, created_at, updated_at
     FROM public.organization_memberships;
 CREATE VIEW public.organization_members WITH (security_invoker = true) AS SELECT * FROM public.user_org_membership;
+REVOKE ALL ON public.user_org_membership, public.organization_members FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_org_membership, public.organization_members TO authenticated, ui_rpc_executor;
 GRANT ALL ON public.user_org_membership, public.organization_members TO service_role;
 
@@ -382,9 +386,11 @@ VALUES
   ('public', 'organization_members', FALSE, FALSE, FALSE, 'Compatibility view over organization_memberships.')
 ON CONFLICT (table_schema, table_name) DO NOTHING;
 
-REVOKE ALL ON FUNCTION public.organization_memberships_set_audit_v1(), public.hierarchy_node_validate_v1(), public.hierarchy_rebuild_closure_v1(), public.hierarchy_edge_validate_v1(), public.hierarchy_edges_rebuild_closure_v1() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.organization_membership_is_active_v1(UUID, UUID), public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.organization_membership_is_active_v1(UUID, UUID), public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) TO authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.organization_memberships_set_audit_v1(), public.hierarchy_node_validate_v1(), public.hierarchy_rebuild_closure_v1(), public.hierarchy_edge_validate_v1(), public.hierarchy_edges_rebuild_closure_v1(),
+  public.organization_membership_is_active_v1(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+REVOKE ALL ON FUNCTION public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) FROM PUBLIC, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.organization_membership_can_manage_v1(UUID), public.is_in_scope_v1(UUID), public.is_in_scope_v1(UUID, UUID) TO authenticated, ui_rpc_executor;
 
-SELECT pg_advisory_unlock(hashtext('20261230101616_saas_hierarchy_primitives_v1'));
+SELECT public.refresh_api_contract_views_v1();
+SELECT pg_advisory_unlock(hashtext('20261230101806_saas_hierarchy_primitives_v1'));
 COMMIT;
