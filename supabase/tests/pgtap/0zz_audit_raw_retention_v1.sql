@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SET LOCAL timezone TO 'UTC';
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(45);
+SELECT plan(56);
 
 -- A fresh range also exercises automatic row-trigger cloning. Use the
 -- production partition maintenance hook for non-inherited grants and TRUNCATE.
@@ -10,8 +10,10 @@ CREATE TABLE public.audit_raw_fixture PARTITION OF public.audit_table_changes_p0
   FOR VALUES FROM ('1901-01-01') TO ('1901-02-01');
 SELECT public.enforce_service_only_rls_v1('public.audit_raw_fixture');
 CREATE TABLE public.audit_raw_source(id uuid) PARTITION BY HASH(id);
-CREATE TABLE public.audit_raw_source_leaf PARTITION OF public.audit_raw_source
-  FOR VALUES WITH (MODULUS 1, REMAINDER 0);
+CREATE TABLE public.audit_raw_source_hash PARTITION OF public.audit_raw_source
+  FOR VALUES WITH (MODULUS 1, REMAINDER 0) PARTITION BY RANGE(id);
+CREATE TABLE public.audit_raw_source_leaf PARTITION OF public.audit_raw_source_hash
+  FOR VALUES FROM (MINVALUE) TO (MAXVALUE);
 SELECT public.enforce_service_only_rls_v1('public.audit_raw_source_leaf');
 SELECT ok(has_table_privilege('service_role', 'public.audit_raw_source_leaf', 'DELETE'),
   'unrelated partitions keep existing grants');
@@ -110,7 +112,39 @@ SELECT ok((SELECT public.audit_raw_held_v1(
   a.tableoid, now()) FROM public.audit_table_changes a JOIN fx USING (id) LIMIT 1),
   'unattributed audit snapshots honor a scoped source hold');
 UPDATE public.retention_legal_holds SET organization_id = (SELECT org FROM fx) WHERE reason = 'raw fixture';
-ALTER TABLE public.audit_raw_source DETACH PARTITION public.audit_raw_source_leaf;
+-- Both moves leave a valid but misleading root. Neither goes through the archiver.
+ALTER TABLE public.audit_raw_source DETACH PARTITION public.audit_raw_source_hash;
+SELECT is(pg_partition_root('public.audit_raw_source_leaf'), 'public.audit_raw_source_hash'::regclass,
+  'the range leaf is still attached to the detached hash partition');
+SELECT ok(NOT EXISTS (SELECT FROM public.archiving_history
+  WHERE partition_name IN ('audit_raw_source_hash', 'audit_raw_source_leaf')),
+  'no archive history records the detached subtree');
+SELECT ok((SELECT count(*) = 3 AND bool_and(held) FROM raw_rows),
+  'prefix selection sees the original root hold after subtree detachment');
+SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
+  'the original hold prevents deletion with the detached hash partition as live root');
+ALTER TABLE public.audit_raw_source_hash DETACH PARTITION public.audit_raw_source_leaf;
+CREATE TABLE public.audit_raw_new_root(id uuid) PARTITION BY RANGE(id);
+ALTER TABLE public.audit_raw_new_root ATTACH PARTITION public.audit_raw_source_leaf
+  FOR VALUES FROM (MINVALUE) TO (MAXVALUE);
+SELECT is(pg_partition_root('public.audit_raw_source_leaf'), 'public.audit_raw_new_root'::regclass,
+  'the original leaf is attached to a different root');
+SELECT ok(NOT EXISTS (SELECT FROM public.archiving_history WHERE partition_name = 'audit_raw_source_leaf'),
+  'the leaf changed roots without an archive history entry');
+SELECT throws_ok($$DELETE FROM public.audit_table_changes WHERE id = (SELECT id FROM fx)$$,
+  '55000', 'Raw audit record is held', 'reattachment cannot hide the original root hold');
+UPDATE public.retention_legal_holds SET organization_id = (SELECT other_org FROM fx) WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'reattached sources ignore another tenant’s hold');
+UPDATE public.retention_legal_holds SET organization_id = NULL, released_at = now() + interval '1 day'
+  WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(held) FROM raw_rows), 'global source holds survive reattachment until release');
+UPDATE public.retention_legal_holds SET released_at = now() - interval '1 minute' WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'released source holds no longer block the reattached leaf');
+UPDATE public.retention_legal_holds SET released_at = NULL, organization_id = (SELECT org FROM fx),
+  record_id = gen_random_uuid() WHERE reason = 'raw fixture';
+SELECT ok((SELECT bool_and(NOT held) FROM raw_rows), 'other source UUIDs remain unaffected after reattachment');
+UPDATE public.retention_legal_holds SET record_id = (SELECT source_id FROM fx) WHERE reason = 'raw fixture';
+ALTER TABLE public.audit_raw_new_root DETACH PARTITION public.audit_raw_source_leaf;
 SELECT throws_ok('DELETE FROM public.audit_raw_fixture', '55000', 'Raw audit record is held',
   'bare detachment cannot lose a source root hold even without archive history');
 ALTER TABLE public.audit_raw_source_leaf SET SCHEMA archive;

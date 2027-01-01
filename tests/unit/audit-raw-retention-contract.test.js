@@ -21,18 +21,24 @@ test('raw deletes require current, serialized custody checks independent of seal
 
 test('hold windows use the shared predicate for audit and captured source identities', () => {
   const predicate = body('audit_raw_held_v1');
-  for (const relation of ["'public.audit_table_changes'", 'p_leaf::text', 'source_name', 'source_root::text']) {
-    expect(predicate).toContain(`public.retention_is_held_v1(${relation},`);
+  for (const [relation, id] of [
+    ["'public.audit_table_changes'", 'p_row.id'],
+    ['p_leaf::text', 'p_row.id'],
+    ["'public.organizations'", 'p_row.organization_id'],
+    ["'public.organization_lifecycle'", 'p_row.organization_id'],
+    ['h.relation_name', 'source_id'],
+  ]) {
+    expect(predicate).toContain(`public.retention_is_held_v1(${relation}, ${id}, scope_id, p_now) IS NOT FALSE`);
   }
   expect(predicate).not.toMatch(/starts_at|ends_at|released_at/);
 });
 
-test('a detached source cannot lose its root hold when the live tree changes', () => {
+test('all source UUID holds remain candidates even with a different live root and no archive history', () => {
   const predicate = body('audit_raw_held_v1');
-  expect(predicate).toContain('h.record_id = source_id');
-  expect(predicate).toContain('source_root IS NULL');
-  expect(predicate).toContain('a.partition_name = p_row.table_name');
-  expect(predicate).toContain('public.retention_is_held_v1(h.relation_name, source_id, scope_id, p_now)');
+  expect(migration).toMatch(/CREATE INDEX \w+ ON public\.retention_legal_holds \(record_id\)/);
+  expect(predicate).toContain("source_id := (p_row.pk->>'id')::uuid;");
+  expect(predicate).not.toMatch(/to_regclass|archiving_history|p_row\.(schema_name|table_name)/i);
+  expect(predicate).toMatch(/RETURN EXISTS \(\s+SELECT FROM public\.retention_legal_holds h\s+WHERE h\.record_id = source_id\s+AND public\.retention_is_held_v1\(h\.relation_name, source_id, scope_id, p_now\) IS NOT FALSE\s+\);/);
 });
 
 test.each(['audit_raw_held_v1', 'audit_raw_replay_v1'])('%s pins qualified identifier formatting', name => {

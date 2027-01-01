@@ -6,13 +6,12 @@ SET LOCAL search_path TO pg_catalog, pg_temp;
 -- Refuse a partial install before changing privileges or installing triggers.
 SELECT 'public.retention_legal_holds'::regclass,
        'public.retention_erasure_replay'::regclass,
-       'public.archiving_history'::regclass,
        'public.retention_is_held_v1(text,uuid,uuid,timestamptz)'::regprocedure,
        'public.retention_record_key_v1(regclass,jsonb)'::regprocedure,
        'public.tenant_assert_erasure_unheld_v1(uuid)'::regprocedure;
 
--- A missing root requires a record-first lookup. The existing index leads
--- with relation_name, which is exactly what we cannot assume in that case.
+-- A captured source UUID can be held under a historical relation name.
+-- The shared lookup index leads with relation_name, which is unknown here.
 CREATE INDEX retention_legal_holds_record_idx ON public.retention_legal_holds (record_id);
 
 -- Pin qualification and quoting for both hold names and replay events.
@@ -25,8 +24,6 @@ LANGUAGE plpgsql STABLE SECURITY INVOKER
 SET search_path TO pg_catalog, pg_temp SET quote_all_identifiers TO off AS $$
 DECLARE
   scope_id uuid := nullif(p_row.organization_id, '00000000-0000-0000-0000-000000000000'::uuid);
-  source_name text;
-  source_root regclass;
   source_id uuid;
 BEGIN
   IF p_row.id IS NULL OR p_row.organization_id IS NULL OR p_now IS NULL
@@ -46,28 +43,12 @@ BEGIN
   -- Some audited tables have composite or non-UUID keys without a holdable id.
   IF pg_input_is_valid(p_row.pk->>'id', 'uuid') IS NOT TRUE THEN RETURN false; END IF;
   source_id := (p_row.pk->>'id')::uuid;
-  source_name := format('%I.%I', p_row.schema_name, p_row.table_name);
-  IF public.retention_is_held_v1(source_name, source_id, scope_id, p_now) IS NOT FALSE THEN
-    RETURN true;
-  END IF;
-  source_root := pg_partition_root(to_regclass(source_name));
-  IF source_root IS NOT NULL AND source_root::text <> source_name
-     AND public.retention_is_held_v1(source_root::text, source_id, scope_id, p_now) IS NOT FALSE THEN
-    RETURN true;
-  END IF;
 
-  -- A detached leaf looks like a standalone table. Without a provable root,
-  -- conservatively honor every in-scope hold on this UUID. A reused partition
-  -- name can also have a different live root, so retain prior archive roots.
+  -- Neither the current partition tree nor archive history proves ownership
+  -- at capture. Check every candidate relation for this UUID within scope.
   RETURN EXISTS (
     SELECT FROM public.retention_legal_holds h
     WHERE h.record_id = source_id
-      AND (source_root IS NULL OR source_root::text = source_name OR EXISTS (
-        SELECT FROM public.archiving_history a
-        WHERE p_row.schema_name = 'public' AND a.partition_name = p_row.table_name
-          AND a.action IN ('archive', 'delete') AND a.outcome = 'success'
-          AND format('public.%I', a.table_name) = h.relation_name
-      ))
       AND public.retention_is_held_v1(h.relation_name, source_id, scope_id, p_now) IS NOT FALSE
   );
 END $$;
