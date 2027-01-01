@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { createUiClient } from "@masarx/api";
+import { confirmBrowserExport, createUiClient } from "@masarx/api";
 import { cn, CopyFieldButton, useToast } from "@masarx/ui/client";
 import { downloadBlob } from "../../../../../packages/ui/src/file-download";
 import { formatJsonForUi, isWorkflowRunLogStepIssue, normalizeWorkflowRunLogSteps, type WorkflowRunLogStep } from "../../../../../packages/ui/src/workflow-run-logs-model";
@@ -255,9 +255,9 @@ function StepRow({ step, stopped }: { step: WorkflowRunLogStep; stopped: boolean
 function DownloadSteps({ runId, run, steps }: { runId: string; run: Record<string, unknown>; steps: Record<string, unknown>[] }) {
   const t = useTranslations("portal.runs");
   const { toast } = useToast();
-  const download = () => {
+  const download = async () => {
     const json = formatJsonForUi({ run, steps });
-    const saved = json && downloadBlob(new Blob([json], { type: "application/json;charset=utf-8" }), `run-${runId}.json`);
+    const saved = json && await confirmBrowserExport("workflow_logs_json") && downloadBlob(new Blob([json], { type: "application/json;charset=utf-8" }), `run-${runId}.json`);
     if (!saved) toast({ tone: "error", title: t("downloadFailed") });
   };
   return <ActionButton size="sm" icon="download" onClick={download}>{t("download")}</ActionButton>;

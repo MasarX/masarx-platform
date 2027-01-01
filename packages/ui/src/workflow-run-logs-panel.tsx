@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmBrowserExport } from "@masarx/api";
 import * as React from "react";
 import { Badge } from "./badge";
 import { Button } from "./button";
@@ -444,11 +445,11 @@ function AdvancedLogView({
     }
   };
 
-  const handleDownloadJson = () => {
+  const handleDownloadJson = async () => {
     if (!exportJson) return;
     const name = `workflow-run-logs-${new Date().toISOString().slice(0, 10)}.json`;
     const blob = new Blob([exportJson], { type: "application/json;charset=utf-8;" });
-    const ok = downloadBlob(blob, name);
+    const ok = await confirmBrowserExport("workflow_logs_json") && downloadBlob(blob, name);
     if (!ok) {
       toast({
         title: labels.actions.downloadFailedTitle,

@@ -101,6 +101,8 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Resolves only the flags of the caller''s own organization and scope from authenticated claims.'),
   ('api.mark_releases_seen_v1()',
    'Writes only the caller''s own release view row.'),
+  ('api.request_browser_export_v1(text)',
+   'Records only the active caller''s own request with session scope. Grants no resource reads or file access.'),
   ('api.mark_all_notifications_read_v1()',
    'Writes only the caller''s own organization read watermark after requiring an authenticated caller.'),
   ('api.mark_notification_read_v1(text)',

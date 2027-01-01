@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { Modal, ModalContent, ModalTitle } from "@masarx/ui/client";
+import { Modal, ModalContent, ModalTitle, useBrowserExport } from "@masarx/ui/client";
 import type { ResourceImportRun } from "@masarx/api";
 import { resolveTrustedExternalDataUrl } from "../../../../../../packages/ui/src/url-guard";
 import {
@@ -87,6 +87,7 @@ export function RunPanel({
   testId: string;
 }) {
   const t = useTranslations("portal.import");
+  const requestExport = useBrowserExport();
   const words = useUploadWords();
   const format = useFormat();
   const heading = React.useRef<HTMLHeadingElement>(null);
@@ -158,7 +159,8 @@ export function RunPanel({
     rowReasons(row)
       .map((entry) => words.problem(entry.code, entry.message))
       .join(" · ");
-  const saveBad = () => {
+  const saveBad = async () => {
+    if (!(await requestExport("import_errors_csv"))) return;
     const headings = [
       ...new Set(
         bad.flatMap((row) =>

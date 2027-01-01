@@ -42,6 +42,7 @@ const messages: CatalogShape<typeof English> = {
       settings: 'الإعدادات',
     },
     event: {
+      browser_export_request: 'طُلب تصدير ملف من المتصفح',
       audit_log_exported: 'تصدير سجل التدقيق',
     },
     actorType: {

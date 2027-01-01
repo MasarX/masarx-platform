@@ -16,14 +16,10 @@
 //     The affordance is REMOVED to avoid silent no-ops; it will return as
 //     a wired action when the canonical public-callable wrapper (or an
 //     edge function intermediary) lands.
-//   • The "Export ledger" bulk affordance previously emitted an `Exported N
-//     ledger rows` toast without producing a download. Replaced with a real
-//     client-side CSV export using `Blob` + `URL.createObjectURL` — no
-//     canonical RPC required for a read-only journal export.
-
 // Current COD closeout slice wires Reverse to the canonical API-wrapper path;
 // toast-only reversal simulations stay absent.
 
+import { downloadBrowserExport } from '@/lib/browser-export';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { toCsvRow } from '@masarx/ui/csv';
 import { Button } from '@/components/Button';
@@ -251,15 +247,7 @@ export function LedgerModule() {
     return undefined;
   }
 
-  // W58-Finance+Support REDO closure: real client-side CSV export. Replaces
-  // the prior toast-only `Export ledger` simulation. The DataTable bulk
-  // action passes `rs` (the selected rows). We project canonical fields
-  // (id, occurred_at, account_id, direction, amount, event_type,
-  // settlement_batch_id) to a CSV blob and trigger an anchor-click download.
-  // The hidden anchor is rendered below; revoking the object URL on the
-  // next animation frame prevents the leak.
-  const downloadAnchorRef = useRef<HTMLAnchorElement | null>(null);
-  function exportLedgerCsv(selected: FinanceEventRow[]) {
+  async function exportLedgerCsv(selected: FinanceEventRow[]) {
     if (selected.length === 0) {
       pushToast(t('ledger.toast.selectRows'), 'warn');
       return;
@@ -279,24 +267,10 @@ export function LedgerModule() {
         ]),
       ),
     ];
-    const csv = lines.join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = downloadAnchorRef.current;
-    if (anchor) {
-      anchor.href = url;
-      anchor.download = `finance-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
-      anchor.click();
-      // Revoke on the next tick so the click handler completes first.
-      const revoke = () => URL.revokeObjectURL(url);
-      if (typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(revoke);
-      } else {
-        // eslint-disable-next-line console-v2/no-untracked-component-timeout -- Revoke the download URL after the click even if the ledger unmounts.
-        window.setTimeout(revoke, 0);
-      }
-    }
-    pushToast(tCount('ledger.toast.exported', selected.length), 'good');
+    const saved = await downloadBrowserExport(
+      t, 'ledger_csv', `finance-ledger-${new Date().toISOString().slice(0, 10)}.csv`, lines.join('\n'),
+    );
+    if (saved) pushToast(tCount('ledger.toast.exported', selected.length), 'good');
   }
 
   async function reverseEvent(row: FinanceEventRow, reason: string): Promise<boolean> {
@@ -593,11 +567,6 @@ export function LedgerModule() {
             ]}
           />
           {modal.node}
-          {/* Hidden anchor used by the CSV export bulk action. Refs through
-              `downloadAnchorRef` so the click handler can mutate `href` +
-              `download` at export time and trigger a real browser download
-              (no canonical RPC required for read-only journal export). */}
-          <a ref={downloadAnchorRef} style={{ display: 'none' }} aria-hidden="true" />
           <div
             className="card mono"
             style={{

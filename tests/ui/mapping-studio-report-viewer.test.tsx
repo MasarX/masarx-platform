@@ -1,10 +1,15 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { confirmBrowserExport } from "@masarx/api";
 import { OperationReportViewer } from "../../packages/ui/src/mapping-studio/operation-report-viewer";
 import { copyTextToClipboard } from "../../packages/ui/src/clipboard";
 import { buildDownloadBlob } from "../../packages/ui/src/mapping-studio/utils";
 import * as en from "../../packages/config/messages/en.json";
 import * as ar from "../../packages/config/messages/ar.json";
 
+jest.mock("@masarx/api", () => ({
+  ...jest.requireActual("@masarx/api"),
+  confirmBrowserExport: jest.fn(),
+}));
 jest.mock("../../packages/ui/src/clipboard", () => ({ copyTextToClipboard: jest.fn() }));
 jest.mock("../../packages/ui/src/mapping-studio/utils", () => ({
   ...jest.requireActual("../../packages/ui/src/mapping-studio/utils"),
@@ -87,7 +92,14 @@ describe("OperationReportViewer", () => {
     expect(screen.getByText(/Retained diagnostic/)).toHaveTextContent("[redacted]");
     expect(screen.getByText(/Retained diagnostic/)).not.toHaveTextContent("runtime-secret");
 
-    fireEvent.click(screen.getByRole("button", { name: "Download JSON" }));
+    jest.mocked(confirmBrowserExport).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const download = screen.getByRole("button", { name: "Download JSON" });
+    await act(async () => fireEvent.click(download));
+    expect(screen.getByRole("alert")).toHaveTextContent("The export did not finish.");
+    expect(buildDownloadBlob).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(download));
+    expect(jest.mocked(confirmBrowserExport).mock.calls).toEqual([["mapping_report_json"], ["mapping_report_json"]]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(buildDownloadBlob).toHaveBeenCalledWith("report-2.json", report);
   });
 

@@ -1,10 +1,11 @@
 // list.tsx: `/platform/records/$resource`, one list for any resource in the read registry. The server
 // filters, sorts and pages; this page only asks and shows.
+import { downloadBrowserExport } from '@/lib/browser-export';
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { toCsvRow } from '@masarx/ui/csv';
-import { downloadCsv, phoneSlots } from '@/components/DataTable';
+import { phoneSlots } from '@/components/DataTable';
 import { Icon } from '@/components/Icon';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
@@ -330,10 +331,13 @@ function RecordsList({ resource }: { resource: RecordResource }) {
         const safe = objectRecord(redactJsonForOperator(row));
         return toCsvRow(columns.map((field) => csvValue(safe[field.key])));
       });
-      downloadCsv(
+      const saved = await downloadBrowserExport(
+        t,
+        'records_csv',
         `${resource.key}.csv`,
         [toCsvRow(columns.map((field) => field.label)), ...lines].join('\n'),
       );
+      if (!saved) return;
       const count = fmtNumber(result.rows.length);
       pushToast(
         fill(t(result.isCut ? 'platformRecords.exportCut' : 'platformRecords.exported'), { count }),

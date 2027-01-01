@@ -15,6 +15,7 @@ jest.mock("../../packages/api/src/ui-client", () => ({
 
 import { getPublicConfig } from "@masarx/config";
 import {
+  confirmBrowserExport,
   requestUiResourceDownload,
   requestUiWorkflowRunOutputDownload,
 } from "../../packages/api/src/index";
@@ -45,6 +46,20 @@ describe("ui resource download API client contract", () => {
     delete (global as any).fetch;
   });
 
+  test("requires an explicit acknowledgement and never replays an uncertain export write", async () => {
+    const rpc = jest.fn()
+      .mockResolvedValueOnce({ data: true, error: null })
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ data: true, error: { message: "denied" } })
+      .mockResolvedValueOnce({ data: "true", error: null });
+    createBrowserClient.mockReturnValue({ rpc });
+    for (const expected of [true, false, false, false]) {
+      await expect(confirmBrowserExport("records_csv")).resolves.toBe(expected);
+    }
+    expect(rpc.mock.calls).toEqual(Array(4).fill(["request_browser_export_v1", { p_kind: "records_csv" }]));
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   test("posts resource download requests to ui-resource-download and trims blank extra params", async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce(
       buildJsonResponse(200, {
@@ -66,6 +81,7 @@ describe("ui resource download API client contract", () => {
       },
     });
 
+    expect(createBrowserClient).not.toHaveBeenCalled();
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(global.fetch).toHaveBeenCalledWith(
       "https://project.example.invalid/functions/v1/ui-resource-download",

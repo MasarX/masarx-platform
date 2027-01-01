@@ -31,6 +31,7 @@
 // (useDrawer / useModal / usePalette). Each table instance owns its overlays
 // and renders the overlay nodes inside its wrapper.
 
+import { downloadBrowserExport } from '@/lib/browser-export';
 import {
   isValidElement,
   memo,
@@ -521,34 +522,6 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
   return <Chip label={localizedLookupLabel(category, row, locale)} kind={tone} size="xs" />;
 }
 
-// ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
-
-export function downloadCsv(filename: string, csv: string): void {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-function exportSelectionCsv<T extends Record<string, unknown>>(
-  rows: T[],
-  cols: Array<DataTableColumn<T>>,
-  tCount: (path: string, count: number) => string
-): void {
-  if (!rows.length) return;
-  const visible = cols.filter((c) => !c.hidden);
-  const head = toCsvRow(visible.map((c) => c.label));
-  const lines = rows.map((r) => toCsvRow(visible.map((c) => r[c.key])));
-  const csv = [head, ...lines].join('\n');
-  downloadCsv(`selection-${Date.now()}.csv`, csv);
-  pushToast(tCount('shell.table.exported', rows.length), 'good');
-}
-
 // ---------- Palette item shape (re-uses canonical Palette type so any
 // extra fields like `value` / `disabled` flow through unchanged). ----------
 
@@ -1016,13 +989,28 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
     [rowActions0, universalRowActions]
   );
 
+  const exportRows = useCallback(async (items: T[], selection: boolean) => {
+    if (selection && !items.length) return;
+    const csv = [
+      toCsvRow(visibleColumns.map((c) => c.label)),
+      ...items.map((row) => toCsvRow(visibleColumns.map((c) => row[c.key]))),
+    ].join('\n');
+    const saved = await downloadBrowserExport(
+      t,
+      selection ? 'table_selected_csv' : 'table_visible_csv',
+      `${selection ? 'selection' : viewKey || 'table'}-${Date.now()}.csv`,
+      csv,
+    );
+    if (saved) pushToast(tCount('shell.table.exported', items.length), 'good');
+  }, [t, tCount, viewKey, visibleColumns]);
+
   const universalBulkActions = useMemo<Array<DataTableBulkAction<T>>>(
     () => [
       {
         label: t('shell.table.exportSelected'),
         icon: 'download',
         kind: 'ghost',
-        onClick: (rs) => exportSelectionCsv(rs, columns, tCount),
+        onClick: (rs) => exportRows(rs, true),
       },
       {
         label: t('shell.table.copyReferences'),
@@ -1039,7 +1027,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         },
       },
     ],
-    [columns, displayReferenceForRow, t, tCount]
+    [displayReferenceForRow, exportRows, t, tCount]
   );
 
   const allBulkActions = useMemo<Array<DataTableBulkAction<T>>>(
@@ -1576,19 +1564,6 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
     return fmtNumber(typeof v === 'number' ? +v.toFixed(2) : v);
   }
 
-  // ---------- CSV (full table) ----------
-
-  function exportCsv() {
-    const cols = visibleColumns;
-    const head = toCsvRow(cols.map((c) => c.label));
-    const lines = processed.map((r) =>
-      toCsvRow(cols.map((c) => (r as Record<string, unknown>)[c.key]))
-    );
-    const csv = [head, ...lines].join('\n');
-    downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);
-    pushToast(tCount('shell.table.exported', processed.length), 'good');
-  }
-
   function saveCurrentToView() {
     if (saved.data && activeViewId !== 'default') {
       const name = getActiveView().name ?? '';
@@ -1743,7 +1718,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
           t('shell.table.density')
         )}
         <span className="dt-tb-divider" />
-        {serverSearch ? null : ibtn('download', t('shell.table.exportCsv'), false, exportCsv, t('shell.table.export'))}
+        {serverSearch ? null : ibtn('download', t('shell.table.exportCsv'), false, () => void exportRows(processed, false), t('shell.table.export'))}
         {ibtn('save', t('shell.table.saveView'), false, saveCurrentToView, t('shell.table.save'))}
         <span className="dt-tb-count mono">
           {processed.length}/{rows.length}

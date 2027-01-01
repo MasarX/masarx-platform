@@ -6,6 +6,7 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./browser-export": "./src/browser-export.ts",
     "./mobile": "./src/mobile.ts",
     "./server": "./src/server.ts",
     "./webhook-catalog": "./src/webhook-catalog.ts"

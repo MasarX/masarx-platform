@@ -1,12 +1,14 @@
 jest.mock("@masarx/api", () => ({
   ...jest.requireActual("@masarx/api"),
   createUiClient: jest.fn(),
+  confirmBrowserExport: jest.fn(),
 }));
 
-import { screen, waitFor } from "@testing-library/react";
-import { createUiClient } from "@masarx/api";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { confirmBrowserExport, createUiClient } from "@masarx/api";
 import { PortalContextProvider } from "../../apps/portal/app/_kit/portal-context";
 import { Workbench, type Row } from "../../apps/portal/app/_kit/workbench";
+import { messages } from "../../apps/portal/i18n/ar";
 import { renderWithIntl } from "./test-utils";
 
 const mockedCreateUiClient = createUiClient as unknown as jest.Mock;
@@ -21,11 +23,55 @@ const portal = {
   capabilities: [],
 };
 
-describe("Portal Workbench virtualization", () => {
+describe("Portal Workbench", () => {
   beforeEach(() => {
     mockedCreateUiClient.mockReturnValue({
       savedViews: jest.fn().mockResolvedValue({ views: [] }),
     });
+  });
+
+  it("blocks unconfirmed exports in Arabic and downloads only the selected rows on approval", async () => {
+    const confirm = jest.mocked(confirmBrowserExport).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    const create = jest.fn((_blob: Blob | MediaSource) => "blob:csv");
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = jest.fn();
+    try {
+      renderWithIntl(
+        <PortalContextProvider value={portal}>
+          <Workbench
+            id="shipments"
+            label="Shipments"
+            source={{ rows: [{ id: "MX-1" }, { id: "MX-2" }] }}
+            columns={[{ key: "id", label: "Tracking" }]}
+            rowId={(row) => String(row.id)}
+            title={(row) => String(row.id)}
+            bulk={[]}
+          />
+        </PortalContextProvider>,
+        { locale: "ar", messages },
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "تصدير" }));
+      expect(await screen.findByText("لم يكتمل التصدير. حاول مرة أخرى.")).toBeVisible();
+      expect(create).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("checkbox", { name: "تحديد MX-1" }));
+      const selection = screen.getByTestId("portal-list-shipments-selection-bar");
+      fireEvent.click(within(selection).getByRole("button", { name: "تصدير" }));
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+      expect(confirm.mock.calls).toEqual([["table_visible_csv"], ["table_selected_csv"]]);
+      const csv = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsText(create.mock.calls[0]![0] as Blob);
+      });
+      expect(csv).toContain("MX-1");
+      expect(csv).not.toContain("MX-2");
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = original.create;
+      URL.revokeObjectURL = original.revoke;
+    }
   });
 
   it("keeps a synthetic 10k-row list bounded to the viewport", async () => {

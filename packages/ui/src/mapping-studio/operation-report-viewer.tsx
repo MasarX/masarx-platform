@@ -3,7 +3,7 @@
 import { formatReferenceValue } from "../resource-utils";
 
 import * as React from "react";
-import type { MappingOperationReport } from "@masarx/api";
+import { confirmBrowserExport, type MappingOperationReport } from "@masarx/api";
 import { Badge } from "../badge";
 import { Button } from "../button";
 import { copyTextToClipboard } from "../clipboard";
@@ -37,8 +37,14 @@ export function OperationReportViewer({
     }
   };
 
-  const onDownload = React.useCallback(() => {
+  const [downloadFailed, setDownloadFailed] = React.useState(false);
+  const onDownload = React.useCallback(async () => {
     if (!report) return;
+    setDownloadFailed(false);
+    if (!(await confirmBrowserExport("mapping_report_json"))) {
+      setDownloadFailed(true);
+      return;
+    }
     buildDownloadBlob(buildReportFilename(report), report);
   }, [report]);
 
@@ -123,6 +129,7 @@ export function OperationReportViewer({
           </Button>
         ) : null}
       </div>
+      {downloadFailed ? <p role="alert">{createUiTranslator("ui.resourceTable.export")("failed")}</p> : null}
       <span role="status" className="text-xs text-ui-muted">{copyFeedback ? t(copyFeedback) : ""}</span>
 
       <details className="rounded-xl border border-ui-border/40 bg-ui-paper/70 p-4">

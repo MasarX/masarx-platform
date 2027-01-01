@@ -2890,6 +2890,7 @@
         "metrics": "Export metrics",
         "csv": "Export CSV",
         "excel": "Export Excel",
+        "failed": "The export did not finish. Try again.",
         "sheetName": "Data"
       },
       "detail": {

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
@@ -50,6 +51,24 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
     await expect(ready.locator('a[href="/resources/shipments/new"]')).toBeVisible();
     await expect(ready.locator('a[href="/imports/new"]')).toBeVisible();
     await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
+
+    if (state === "rows" && test.info().project.use.hasTouch !== true) {
+      const [receipt, file] = await Promise.all([
+        page.waitForResponse((response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname.endsWith("/rpc/request_browser_export_v1")
+        ),
+        page.waitForEvent("download"),
+        list.getByRole("button", { name: "Export", exact: true }).click(),
+      ]);
+      expect(receipt.request().postDataJSON()).toEqual({ p_kind: "table_visible_csv" });
+      expect(await receipt.json()).toBe(true);
+      expect(file.suggestedFilename()).toBe("shipments.csv");
+      const csv = await readFile(await file.path(), "utf8");
+      expect(Boolean(reference && csv.includes(reference))).toBe(true);
+      expect(Boolean(excludedReference && csv.includes(excludedReference))).toBe(false);
+      await file.delete();
+    }
 
     if (state !== "other-rows") {
       await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state, servedSha });

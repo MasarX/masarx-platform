@@ -394,7 +394,7 @@ async function captureFullLayout(page: Page, mask: Locator[], imagePath: string)
     fs.writeFileSync(imagePath, image);
     return { viewport, maskBoxes };
   } finally {
-    await style.evaluate((element) => element.remove()).catch(() => undefined);
+    await style.evaluate((element) => { element.parentNode?.removeChild(element); }).catch(() => undefined);
     await page.setViewportSize(original).catch(() => undefined);
   }
 }

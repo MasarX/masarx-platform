@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { formatResourceValue } from "../resource-utils";
+import { useBrowserExport } from "../use-browser-export";
 import { downloadBlob } from "../file-download";
 import { reportClientError } from "../reporting";
 import { buildExcelExportBlob } from "../tabular-file";
@@ -45,6 +46,7 @@ export function useTableExport({
   columnsByKey,
   resourceKey,
 }: TableExportOptions): TableExportHandlers {
+  const requestExport = useBrowserExport();
   const [excelExporting, setExcelExporting] = React.useState(false);
   const exportDisabled = sortedItems.length === 0 || displayColumns.length === 0;
   const metricsExportDisabled = metricKeys.length === 0 || !pageMetrics;
@@ -59,17 +61,18 @@ export function useTableExport({
     : `metrics-${new Date().toISOString().slice(0, 10)}.csv`;
   const excelExportDisabled = exportDisabled || excelExporting;
 
-  const onExportCsv = React.useCallback(() => {
-    if (exportDisabled) return;
+  const onExportCsv = React.useCallback(async () => {
+    if (exportDisabled || !(await requestExport("table_visible_csv"))) return;
     const csv = buildCsv(sortedItems, displayColumns);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     downloadBlob(blob, exportName);
-  }, [displayColumns, exportDisabled, exportName, sortedItems]);
+  }, [displayColumns, exportDisabled, exportName, requestExport, sortedItems]);
 
   const onExportExcel = React.useCallback(async () => {
     if (excelExportDisabled) return;
     setExcelExporting(true);
     try {
+      if (!(await requestExport("table_excel"))) return;
       const header = displayColumns.map((column) => resolveColumnLabel(column));
       const rows = sortedItems.map((item) =>
         displayColumns.map((column) =>
@@ -97,12 +100,13 @@ export function useTableExport({
     displayColumns,
     excelExportDisabled,
     excelExportName,
+    requestExport,
     sortedItems,
     t,
   ]);
 
-  const onExportMetrics = React.useCallback(() => {
-    if (metricsExportDisabled || !pageMetrics) return;
+  const onExportMetrics = React.useCallback(async () => {
+    if (metricsExportDisabled || !pageMetrics || !(await requestExport("table_metrics_csv"))) return;
     const csv = buildMetricsCsv(
       metricKeys,
       pageMetrics,
@@ -118,6 +122,7 @@ export function useTableExport({
     metricsExportDisabled,
     metricsExportName,
     pageMetrics,
+    requestExport,
   ]);
 
   return {

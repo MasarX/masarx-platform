@@ -489,6 +489,7 @@ const messages = {
       group: 'Group',
       columnsCount: 'Columns · {shown}/{total}',
       densityActive: 'Density · {density}',
+      exportFailed: 'The export did not finish. Try again.',
       exportCsv: 'Export CSV',
       saveView: 'Save current settings to view',
       views: 'Views',
