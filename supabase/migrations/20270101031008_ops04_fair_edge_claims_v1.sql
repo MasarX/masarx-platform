@@ -21,42 +21,72 @@ CREATE INDEX IF NOT EXISTS outbound_calls_active_lease_by_tenant_idx
   ON public.outbound_calls (organization_id, lease_expires_at)
   WHERE status IN ('pending', 'in_progress_edge') AND lease_expires_at IS NOT NULL;
 
--- Count workflow reservations even after ACK changes the inbox status.
--- reconcile-function: 20261231192008_webhook_workflow_fairness_v1.sql
-CREATE OR REPLACE FUNCTION public.async_queue_active_count_v1(
-  p_queue_name TEXT,
-  p_organization_id UUID
-)
-RETURNS INTEGER
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path TO public, extensions, pg_temp
-AS $function$
-DECLARE v_count INTEGER;
+-- Transport turns progress independently of SQL preparation. A tenant with
+-- many paid handoffs must still compete by deliveries actually started.
+ALTER TABLE public.async_queue_fairness_state ADD COLUMN edge_virtual_finish numeric(30,12) NOT NULL DEFAULT 0;
+
+-- Keep the original Edge fence and invalidate a SQL payment on failure or requeue.
+CREATE OR REPLACE FUNCTION public.clear_stale_edge_lease_token_v1()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $function$
 BEGIN
-  IF p_queue_name = 'outbound_calls' THEN
-    SELECT count(*) INTO v_count FROM public.outbound_calls
-     WHERE organization_id = p_organization_id AND status IN ('pending', 'in_progress_edge')
-       AND lease_expires_at > now();
-  ELSIF p_queue_name = 'webhook_inbox' THEN
-    SELECT count(*) INTO v_count FROM public.webhook_inbox
-     WHERE organization_id = p_organization_id
-       AND queue_lease_expires_at > now();
-  ELSIF p_queue_name = 'tabular_import' THEN
-    SELECT count(*) INTO v_count FROM public.tabular_import_runs
-     WHERE organization_id = p_organization_id AND status = 'processing'
-       AND queue_lease_expires_at > now();
-  ELSE
-    RETURN 0;
+  IF OLD.edge_lease_token IS NOT NULL AND NEW.edge_lease_token IS NOT DISTINCT FROM OLD.edge_lease_token
+     AND (NEW.status IS DISTINCT FROM OLD.status OR (OLD.lease_expires_at IS NOT NULL AND NEW.lease_expires_at IS NULL)) THEN
+    NEW.edge_lease_token := NULL;
   END IF;
-  RETURN COALESCE(v_count, 0);
+  IF OLD.queue_lease_token IS NOT NULL AND NEW.queue_lease_token = OLD.queue_lease_token AND
+     (NEW.retry_count <> OLD.retry_count OR NEW.status NOT IN ('pending','pending_edge')
+      OR (OLD.status <> NEW.status AND (OLD.status, NEW.status) <> ('pending','pending_edge'))) THEN
+    NEW.queue_lease_token := NULL;
+    NEW.queue_budget_window_started_at := NULL;
+    NEW.queue_claimed_by := NULL;
+  END IF;
+  RETURN NEW;
 END;
 $function$;
+REVOKE ALL ON FUNCTION public.clear_stale_edge_lease_token_v1() FROM PUBLIC, anon, authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID)
-  FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID) TO service_role;
+-- Preserve post-ACK workflow reservations.
+-- reconcile-function: 20261231192008_webhook_workflow_fairness_v1.sql
+CREATE OR REPLACE FUNCTION public.async_queue_active_count_v1(p_queue_name text, p_organization_id uuid)
+RETURNS integer LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $function$
+  SELECT CASE p_queue_name
+    WHEN 'outbound_calls' THEN (SELECT count(*) FROM public.outbound_calls WHERE organization_id = p_organization_id
+      AND status IN ('pending', 'in_progress_edge') AND lease_expires_at > now())
+    WHEN 'webhook_inbox' THEN (SELECT count(*) FROM public.webhook_inbox
+      WHERE organization_id = p_organization_id AND queue_lease_expires_at > now())
+    WHEN 'tabular_import' THEN (SELECT count(*) FROM public.tabular_import_runs
+      WHERE organization_id = p_organization_id AND status = 'processing' AND queue_lease_expires_at > now())
+    ELSE 0 END::integer;
+$function$;
+REVOKE ALL ON FUNCTION public.async_queue_active_count_v1(text, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.async_queue_active_count_v1(text, uuid) TO service_role;
+
+-- The legacy opt-out check falls back by shipment ID alone. Resolve only
+-- within the job tenant and reject foreign or ambiguous recipients before picking.
+CREATE FUNCTION public.outbound_queue_optout_context_v1(j public.outbound_calls)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO pg_catalog, pg_temp AS $function$
+DECLARE
+  recipient uuid;
+  matches uuid[];
+BEGIN
+  IF NULLIF(j.context->>'recipient_id','') IS NOT NULL THEN
+    recipient := public.mapping_studio_try_uuid_v1(j.context->>'recipient_id');
+  ELSIF j.call_type = 'comms_whatsapp' AND j.shipment_id IS NOT NULL THEN
+    SELECT array_agg(DISTINCT s.recipient_id) INTO matches FROM public.shipments s
+     WHERE s.id = j.shipment_id AND s.organization_id = j.organization_id;
+    IF cardinality(matches) = 1 THEN recipient := matches[1]; END IF;
+  ELSE
+    RETURN COALESCE(j.context, '{}');
+  END IF;
+  IF EXISTS (SELECT FROM public.recipients r WHERE r.id = recipient AND r.organization_id = j.organization_id) THEN
+    RETURN COALESCE(j.context, '{}') || jsonb_build_object('recipient_id', recipient);
+  END IF;
+  RETURN NULL;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.outbound_queue_optout_context_v1(public.outbound_calls)
+  FROM PUBLIC, anon, authenticated, service_role, edge_api_caller_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.outbound_queue_optout_context_v1(public.outbound_calls) TO postgres;
 
 -- Called only while the scheduler owns the tenant state row. No spec, secret
 -- or payload crosses the Edge claim boundary. A blocked head is never retried
@@ -73,9 +103,8 @@ DECLARE
   v_effective_context jsonb;
   v_failover_candidate jsonb;
   v_optout jsonb;
-  v_recipients uuid[];
 BEGIN
-  SELECT oc.id, oc.call_type, oc.url, oc.renderer_credential_ref, oc.shipment_id,
+  SELECT oc.id, oc.call_type, oc.url, oc.renderer_credential_ref,
          oc.status = 'pending_edge' AND oc.queue_lease_token IS NOT NULL
            AND oc.queue_budget_window_started_at <= p_window AS paid
     INTO v_candidate
@@ -88,6 +117,7 @@ BEGIN
      AND (oc.lease_expires_at IS NULL OR oc.lease_expires_at < now())
      AND (p_has_tokens OR (oc.status = 'pending_edge' AND oc.queue_lease_token IS NOT NULL
           AND oc.queue_budget_window_started_at <= p_window))
+     AND public.outbound_queue_optout_context_v1(oc) IS NOT NULL
      -- Match the materialization guard before locking. A partial renderer
      -- binding must never fall through to ordinary provider resolution.
      AND CASE WHEN oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL THEN
@@ -120,26 +150,16 @@ BEGIN
     END IF;
   END IF;
 
-  SELECT COALESCE(oc.context, '{}'::jsonb) INTO STRICT v_effective_context
+  SELECT public.outbound_queue_optout_context_v1(oc) INTO STRICT v_effective_context
     FROM public.outbound_calls oc WHERE oc.id = v_candidate.id AND oc.organization_id = p_org;
-  -- The legacy opt-out fallback looks up a shipment by ID alone. Supply
-  -- the tenant's recipient explicitly so old duplicate IDs cannot cross it.
-  IF v_candidate.call_type = 'comms_whatsapp' AND v_candidate.shipment_id IS NOT NULL
-     AND public.mapping_studio_try_uuid_v1(v_effective_context->>'recipient_id') IS NULL THEN
-    SELECT array_agg(DISTINCT s.recipient_id) INTO v_recipients FROM public.shipments s
-     WHERE s.id = v_candidate.shipment_id AND s.organization_id = p_org;
-    IF cardinality(v_recipients) IS DISTINCT FROM 1 THEN RETURN; END IF;
-    v_effective_context := v_effective_context || jsonb_build_object('recipient_id', v_recipients[1]);
-  END IF;
-  v_optout := public.should_skip_outbound_call_for_opt_out(
-    v_candidate.call_type, CASE WHEN v_recipients IS NULL THEN v_candidate.shipment_id END,
-    v_effective_context);
+  IF v_effective_context IS NULL THEN RETURN; END IF;
+  v_optout := public.should_skip_outbound_call_for_opt_out(v_candidate.call_type, NULL, v_effective_context);
   IF COALESCE((v_optout->>'skip')::boolean, false) THEN
     UPDATE public.outbound_calls
        SET status = 'skipped', error_message = COALESCE(v_optout->>'reason', 'skipped'),
            completed_at = now(), lease_expires_at = NULL, edge_lease_token = NULL,
            queue_lease_token = NULL, queue_budget_window_started_at = NULL, queue_claimed_by = NULL
-     WHERE id = v_candidate.id;
+     WHERE id = v_candidate.id AND organization_id = p_org;
     PERFORM public.log_decision(
       p_organization_id := p_org,
       p_decision_category := 'outbound_call',
@@ -181,7 +201,7 @@ SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_limit INTEGER := GREATEST(COALESCE(p_batch_size, 1), 1);
+  v_limit INTEGER := p_batch_size;
   v_org UUID;
   v_state public.async_queue_fairness_state%ROWTYPE;
   v_policy JSONB;
@@ -201,14 +221,12 @@ DECLARE
   v_window INTEGER;
   v_weight NUMERIC;
   v_payload JSONB;
-  v_claimed BOOLEAN;
   v_placeholder_id UUID;
   v_scope_to_caller BOOLEAN := current_setting('role', TRUE) = 'authenticated'
     AND NOT COALESCE(public.is_platform_user(), FALSE);
   v_caller_org UUID := CASE WHEN v_scope_to_caller THEN public.current_user_org_id() END;
   v_import_task_id UUID;
   v_import_run_id UUID;
-  v_import_transition JSONB;
   v_target_run_id UUID;
   v_target_org UUID;
   v_skipped_orgs UUID[] := ARRAY[]::UUID[];
@@ -232,34 +250,13 @@ BEGIN
     RAISE EXCEPTION 'batch size must be between 1 and 1000' USING ERRCODE = '22023';
   END IF;
 
-  BEGIN
-    v_target_run_id := NULLIF(current_setting('ops.fair_target_run_id', TRUE), '')::UUID;
-  EXCEPTION WHEN OTHERS THEN
-    v_target_run_id := NULL;
-  END;
+  v_target_run_id := NULLIF(current_setting('ops.fair_target_run_id', TRUE), '')::UUID;
   IF v_target_run_id IS NOT NULL THEN
     IF p_queue_name <> 'tabular_import' THEN
       RAISE EXCEPTION 'target run IDs are valid only for tabular_import' USING ERRCODE = '22023';
     END IF;
-    SELECT r.organization_id INTO v_target_org
-      FROM public.tabular_import_runs r
-      JOIN public.tasks t ON t.id = r.task_id AND t.resource_id = r.id
-     WHERE r.id = v_target_run_id
-       AND r.task_id = t.id
-       AND r.organization_id = t.organization_id
-       AND (
-         (r.status = 'queued' AND t.status IN ('open', 'queued')
-          AND (r.queue_lease_expires_at IS NULL OR r.queue_lease_expires_at <= now()))
-         OR (r.status = 'processing' AND (
-           (t.status IN ('open', 'queued') AND r.queue_lease_expires_at IS NULL)
-           OR (t.status IN ('open', 'queued', 'in_progress')
-               AND r.queue_lease_expires_at IS NOT NULL
-               AND r.queue_lease_expires_at <= now())
-         ))
-       );
-    IF v_target_org IS NULL THEN
-      RETURN;
-    END IF;
+    SELECT organization_id INTO v_target_org FROM public.tabular_import_runs WHERE id = v_target_run_id;
+    IF v_target_org IS NULL THEN RETURN; END IF;
   END IF;
 
   IF v_edge THEN
@@ -295,82 +292,44 @@ BEGIN
     END LOOP;
   END IF;
 
-  IF v_system_key IS NULL THEN
-    INSERT INTO public.async_queue_fairness_state (organization_id, queue_name)
-    SELECT c.organization_id, p_queue_name
-    FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
-    WHERE public.async_queue_policy_v1(c.organization_id, p_queue_name) IS NOT NULL
-      AND (v_target_org IS NULL OR c.organization_id = v_target_org)
-    ON CONFLICT (organization_id, queue_name) DO NOTHING;
-  ELSIF NOT v_edge THEN
+  IF NOT v_edge THEN
     SELECT array_agg(c.organization_id) INTO v_candidates
       FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
      WHERE v_target_org IS NULL OR c.organization_id = v_target_org;
   END IF;
 
   WHILE v_i < v_limit LOOP
-    v_org := NULL;
-    IF v_system_key IS NOT NULL THEN
-      -- Rank once per successful turn. A full, locked or empty tenant
-      -- advances the cursor without rescanning or sorting the backlog.
-      IF v_turn = 0 THEN
-        SELECT array_agg(c.organization_id ORDER BY COALESCE(s.virtual_finish, 0),
-                         s.last_claimed_at NULLS FIRST, c.organization_id) INTO v_ranked
-          FROM unnest(v_candidates) c(organization_id)
-          LEFT JOIN public.async_queue_fairness_state s
-            ON s.organization_id = c.organization_id AND s.queue_name = p_queue_name
-         WHERE NOT (c.organization_id = ANY(v_skipped_orgs));
-      END IF;
-      v_turn := v_turn + 1;
-      v_org := v_ranked[v_turn];
-      EXIT WHEN v_org IS NULL;
-      IF public.system_work_try_lock_v1(v_system_key, v_org) IS NOT TRUE THEN
-        v_skipped_orgs := array_append(v_skipped_orgs, v_org);
-        CONTINUE;
-      END IF;
-
-      SELECT * INTO v_state FROM public.async_queue_fairness_state s
-       WHERE s.organization_id = v_org AND s.queue_name = p_queue_name
-       FOR UPDATE SKIP LOCKED;
-      IF NOT FOUND THEN
-        -- A bulk ON CONFLICT can wait on an uncommitted first claim. Only
-        -- the worker winning the cold-start lock may create this state row.
-        IF EXISTS (SELECT FROM public.async_queue_fairness_state s
-                   WHERE s.organization_id = v_org AND s.queue_name = p_queue_name)
-           OR NOT pg_try_advisory_xact_lock(hashtextextended(p_queue_name || ':' || v_org::text, 0))
-        THEN CONTINUE; END IF;
-        INSERT INTO public.async_queue_fairness_state (organization_id, queue_name)
-        VALUES (v_org, p_queue_name)
-        ON CONFLICT (organization_id, queue_name) DO NOTHING RETURNING * INTO v_state;
-        IF NOT FOUND THEN CONTINUE; END IF;
-      END IF;
-    ELSE
-      SELECT s.organization_id INTO v_org
-      FROM public.async_queue_fairness_state s
-      WHERE s.queue_name = p_queue_name
-        AND NOT (s.organization_id = ANY(v_skipped_orgs))
-        AND EXISTS (
-          SELECT 1 FROM public.async_queue_claimable_organizations_v1(p_queue_name) c
-          WHERE c.organization_id = s.organization_id
-            AND (v_target_org IS NULL OR c.organization_id = v_target_org)
-        )
-        AND public.async_queue_policy_v1(s.organization_id, p_queue_name) IS NOT NULL
-        AND public.async_queue_active_count_v1(p_queue_name, s.organization_id) <
-            (public.async_queue_policy_v1(s.organization_id, p_queue_name)->>'max_concurrency')::INTEGER
-        AND (CASE WHEN now() >= s.window_started_at + make_interval(secs =>
-            (public.async_queue_policy_v1(s.organization_id, p_queue_name)->>'window_seconds')::INTEGER)
-          THEN 0 ELSE s.tokens_used END) <
-            (public.async_queue_policy_v1(s.organization_id, p_queue_name)->>'tokens')::INTEGER
-      ORDER BY s.virtual_finish, s.last_claimed_at NULLS FIRST, s.organization_id
-      FOR UPDATE SKIP LOCKED LIMIT 1;
-      IF v_org IS NULL THEN EXIT; END IF;
-      SELECT * INTO v_state FROM public.async_queue_fairness_state
-       WHERE organization_id = v_org AND queue_name = p_queue_name FOR UPDATE;
+    -- Rank once per successful turn. Skip blocked tenants without rescanning the backlog.
+    IF v_turn = 0 THEN
+      SELECT array_agg(c.organization_id ORDER BY
+               COALESCE(CASE WHEN v_edge THEN s.edge_virtual_finish ELSE s.virtual_finish END, 0),
+               s.last_claimed_at NULLS FIRST, c.organization_id) INTO v_ranked
+        FROM unnest(v_candidates) c(organization_id)
+        LEFT JOIN public.async_queue_fairness_state s
+          ON s.organization_id = c.organization_id AND s.queue_name = p_queue_name
+       WHERE NOT (c.organization_id = ANY(v_skipped_orgs));
     END IF;
-    v_policy := public.async_queue_policy_v1(v_org, p_queue_name);
-    IF v_policy IS NULL THEN
+    v_turn := v_turn + 1;
+    v_org := v_ranked[v_turn];
+    EXIT WHEN v_org IS NULL;
+    IF v_system_key IS NOT NULL AND public.system_work_try_lock_v1(v_system_key, v_org) IS NOT TRUE THEN
       v_skipped_orgs := array_append(v_skipped_orgs, v_org);
       CONTINUE;
+    END IF;
+    v_policy := public.async_queue_policy_v1(v_org, p_queue_name);
+    IF v_policy IS NULL THEN CONTINUE; END IF;
+    SELECT * INTO v_state FROM public.async_queue_fairness_state s
+     WHERE s.organization_id = v_org AND s.queue_name = p_queue_name FOR UPDATE SKIP LOCKED;
+    IF NOT FOUND THEN
+      -- Never wait on a locked state row or an uncommitted first claim.
+      IF EXISTS (SELECT FROM public.async_queue_fairness_state s
+                 WHERE s.organization_id = v_org AND s.queue_name = p_queue_name)
+         OR NOT pg_try_advisory_xact_lock(hashtextextended(p_queue_name || ':' || v_org::text, 0))
+      THEN CONTINUE; END IF;
+      INSERT INTO public.async_queue_fairness_state (organization_id, queue_name)
+      VALUES (v_org, p_queue_name)
+      ON CONFLICT (organization_id, queue_name) DO NOTHING RETURNING * INTO v_state;
+      IF NOT FOUND THEN CONTINUE; END IF;
     END IF;
     v_token_limit := (v_policy->>'tokens')::INTEGER;
     v_window := (v_policy->>'window_seconds')::INTEGER;
@@ -396,13 +355,12 @@ BEGIN
       CONTINUE;
     END IF;
 
-    v_claimed := FALSE;
+    v_payload := NULL;
     IF v_edge THEN
       SELECT jsonb_build_object('job_id', l.job_id, 'lease_token', l.lease_token), l.prepaid
         INTO v_payload, v_prepaid
         FROM public.lease_outbound_edge_turn_v1(v_org, v_edge_job, v_state.window_started_at,
           v_capacity = 1 AND v_state.tokens_used < v_token_limit) l;
-      v_claimed := FOUND;
     ELSIF p_queue_name = 'outbound_calls' THEN
       WITH picked AS (
         SELECT oc.id FROM public.outbound_calls oc
@@ -411,6 +369,7 @@ BEGIN
            AND (NOT v_scope_to_caller OR public.outbound_job_matches_organization_v1(oc.id, v_caller_org))
            AND public.async_queue_outbound_scope_valid_v1(oc.organization_id, oc.target_type, oc.target_id,
                  oc.shipment_id, oc.workflow_run_step_id)
+           AND public.outbound_queue_optout_context_v1(oc) IS NOT NULL
            AND (public.outbound_placeholder_url_v1(oc.url) IS NOT TRUE OR oc.context ? 'async_request_id')
            AND (oc.lease_expires_at IS NULL OR oc.lease_expires_at <= now())
          ORDER BY oc.priority DESC, oc.scheduled_at, oc.id FOR UPDATE SKIP LOCKED LIMIT 1
@@ -424,8 +383,8 @@ BEGIN
          'target_type', q.target_type, 'target_id', q.target_id, 'method', q.method,
          'url', q.url, 'headers', q.headers, 'body', q.body, 'priority', q.priority,
          'retry_count', q.retry_count, 'max_retries', q.max_retries, 'correlation_id', q.correlation_id,
-         'shipment_id', q.shipment_id, 'context', q.context) INTO v_payload;
-      v_claimed := v_payload IS NOT NULL;
+         'shipment_id', q.shipment_id, 'context', CASE WHEN q.call_type = 'comms_whatsapp'
+           THEN public.outbound_queue_optout_context_v1(q) ELSE q.context END) INTO v_payload;
     ELSIF p_queue_name = 'webhook_inbox' THEN
       WITH picked AS (
         SELECT wi.id FROM public.webhook_inbox wi
@@ -443,10 +402,7 @@ BEGIN
        RETURNING jsonb_build_object('queue_name', p_queue_name, 'organization_id', q.organization_id,
          'webhook_id', q.id, 'lease_token', q.queue_lease_token, 'webhook_source_id', q.webhook_source_id,
          'processing_status', q.processing_status, 'correlation_id', q.correlation_id) INTO v_payload;
-      v_claimed := v_payload IS NOT NULL;
     ELSE
-      v_import_task_id := NULL;
-      v_import_run_id := NULL;
       SELECT r.id, t.id
         INTO v_import_run_id, v_import_task_id
         FROM public.tabular_import_runs r
@@ -471,13 +427,10 @@ BEGIN
        LIMIT 1;
 
       IF v_import_task_id IS NOT NULL THEN
-        v_import_transition := public.tabular_import_transition_task_system_v1(
-          v_import_task_id,
-          'in_progress',
-          'tabular_import_claimed',
+        PERFORM public.tabular_import_transition_task_system_v1(
+          v_import_task_id, 'in_progress', 'tabular_import_claimed',
           jsonb_strip_nulls(jsonb_build_object('worker_id', NULLIF(btrim(p_worker_id), ''))),
-          'tabular_import_worker'
-        );
+          'tabular_import_worker');
         UPDATE public.tabular_import_runs r
            SET queue_lease_expires_at = now() + interval '30 seconds',
                queue_lease_token = gen_random_uuid(),
@@ -493,23 +446,17 @@ BEGIN
           INTO v_payload
           FROM public.tabular_import_runs r JOIN public.tasks t ON t.id = r.task_id
          WHERE r.id = v_import_run_id;
-        v_claimed := v_payload IS NOT NULL;
-      ELSE
-        v_claimed := FALSE;
       END IF;
     END IF;
 
-    IF v_claimed THEN
-      IF v_edge AND v_prepaid THEN
-        RETURN NEXT v_payload;
-        RETURN;
-      END IF;
-      IF v_system_key IS NOT NULL THEN
+    IF v_payload IS NOT NULL THEN
+      IF v_system_key IS NOT NULL AND NOT v_prepaid THEN
         PERFORM public.system_work_charge_v1(v_system_key, v_org, 1);
       END IF;
       UPDATE public.async_queue_fairness_state
-         SET virtual_finish = virtual_finish + (1 / v_weight),
-             tokens_used = CASE WHEN now() >= window_started_at + make_interval(secs => v_window) THEN 1 ELSE tokens_used + 1 END,
+         SET edge_virtual_finish = edge_virtual_finish + CASE WHEN v_edge THEN 1 / v_weight ELSE 0 END,
+             virtual_finish = virtual_finish + CASE WHEN v_prepaid THEN 0 ELSE 1 / v_weight END,
+             tokens_used = tokens_used + CASE WHEN v_prepaid THEN 0 ELSE 1 END,
              last_claimed_at = now(), updated_at = now()
        WHERE organization_id = v_org AND queue_name = p_queue_name;
       RETURN NEXT v_payload;
@@ -517,7 +464,6 @@ BEGIN
       v_turn := 0;
     ELSE
       v_skipped_orgs := array_append(v_skipped_orgs, v_org);
-      CONTINUE;
     END IF;
   END LOOP;
 END;

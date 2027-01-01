@@ -11,7 +11,8 @@ SELECT ok(bool_and(has_function_privilege('service_role', sig, 'EXECUTE')
 FROM unnest(ARRAY['public.claim_pending_edge_job_ids_v1(integer)', 'public.claim_edge_job_by_id_v1(uuid)',
                   'api.claim_pending_edge_job_ids_v1(integer)', 'api.claim_edge_job_by_id_v1(uuid)']) sig;
 SELECT ok(bool_and(NOT has_function_privilege(r,
-  'public.lease_outbound_edge_turn_v1(uuid,uuid,timestamptz,boolean)', 'EXECUTE')),
+  'public.lease_outbound_edge_turn_v1(uuid,uuid,timestamptz,boolean)', 'EXECUTE')
+  AND NOT has_function_privilege(r, 'public.outbound_queue_optout_context_v1(public.outbound_calls)', 'EXECUTE')),
   'no external role can bypass the scheduler via the lease helper')
 FROM unnest(ARRAY['anon','authenticated','edge_api_caller_role','service_role','ui_rpc_executor']) r;
 
@@ -157,7 +158,7 @@ SELECT is((SELECT tokens_used FROM public.async_queue_fairness_state WHERE queue
 UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day' WHERE id IN (SELECT id FROM edge_test_jobs);
 CREATE TEMP TABLE edge_test_partners AS
 SELECT gen_random_uuid() AS org, gen_random_uuid() AS client, gen_random_uuid() AS template,
-       gen_random_uuid() AS job, n FROM generate_series(1, 2) n;
+       gen_random_uuid() AS job, gen_random_uuid() AS recipient, n FROM generate_series(1, 2) n;
 CREATE TEMP TABLE edge_test_shared_refs AS SELECT gen_random_uuid() AS shipment, gen_random_uuid() AS provider;
 INSERT INTO public.organizations(id, name, slug)
 SELECT org, 'Edge partner', 'partner-' || org FROM edge_test_partners;
@@ -165,9 +166,13 @@ INSERT INTO public.clients(id, organization_id, name, slug, status)
 SELECT client, org, 'Queue client', 'qc-' || client, 'active' FROM edge_test_partners;
 INSERT INTO public.providers(id, organization_id, name, provider_type, health_status)
 SELECT provider, '00000000-0000-0000-0000-000000000000', 'Shared ' || provider, 'http', 'healthy' FROM edge_test_shared_refs;
+INSERT INTO public.recipients(id, organization_id, client_id, name, phone_number)
+SELECT recipient, org, client, 'Synthetic', '+96650000440' || n FROM edge_test_partners;
+INSERT INTO public.recipient_preferences(recipient_id, channel, language, opted_out, opted_out_at)
+SELECT recipient, 'whatsapp', 'en', true, now() FROM edge_test_partners WHERE n = 1;
 ALTER TABLE public.shipments DISABLE TRIGGER trg_zz_shipments_keep_id_unique;
-INSERT INTO public.shipments(id, organization_id, client_id, service_type, tracking_number, status)
-SELECT shipment, org, client, 'delivery', gen_random_uuid()::text, 'pending' FROM edge_test_partners CROSS JOIN edge_test_shared_refs;
+INSERT INTO public.shipments(id, organization_id, client_id, recipient_id, service_type, tracking_number, status)
+SELECT shipment, org, client, recipient, 'delivery', gen_random_uuid()::text, 'pending' FROM edge_test_partners CROSS JOIN edge_test_shared_refs;
 ALTER TABLE public.shipments ENABLE TRIGGER trg_zz_shipments_keep_id_unique;
 INSERT INTO public.workflow_templates(id, name, status, scope_type, scope_id)
 SELECT template, 'queue_' || template, 'active', 'tenant', org FROM edge_test_partners;
@@ -203,6 +208,34 @@ SELECT results_eq('SELECT job_id FROM api.claim_edge_job_by_id_v1((SELECT job FR
 SELECT is((SELECT count(*) FROM public.async_queue_fairness_state s JOIN edge_test_partners p ON p.org = s.organization_id
            WHERE s.queue_name = 'outbound_calls' AND s.tokens_used = 1), 2::bigint,
   'the shared provider consumes one token from each verified tenant');
+
+-- Both tenants have one delivery. Two SQL turns must not move A behind B's second delivery.
+CREATE TEMP TABLE mixed_jobs AS SELECT gen_random_uuid() id, p.*, i FROM edge_test_partners p CROSS JOIN generate_series(1,2) i;
+INSERT INTO public.outbound_calls(id, call_type, target_type, target_id, method, url, status, priority)
+SELECT id, 'provider_api', 'client', client, 'GET', 'https://example.test/mixed',
+       CASE n WHEN 2 THEN 'pending' ELSE 'pending_edge' END, i FROM mixed_jobs;
+SELECT results_eq('SELECT job_id FROM public.claim_pending_jobs(2)', 'SELECT id FROM mixed_jobs WHERE n=2 ORDER BY i DESC',
+  'A has two paid SQL attempts');
+SELECT public.handoff_outbound_call_to_edge_v1(id,'GET','{}',3) FROM mixed_jobs WHERE n=2 AND i=1;
+SELECT * FROM api.claim_edge_job_by_id_v1((SELECT id FROM mixed_jobs WHERE n=1 AND i=1));
+SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT id FROM mixed_jobs WHERE n=2 AND i=1',
+  'A receives its paid transport turn before B repeats');
+UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day' WHERE id IN (SELECT id FROM mixed_jobs WHERE n=1);
+
+SELECT public.mark_outbound_call_failure_v2(id,503,'{}','{}','synthetic','test',NULL) FROM mixed_jobs WHERE n=2 AND i=2;
+UPDATE public.outbound_calls SET scheduled_at = now() WHERE id IN (SELECT id FROM mixed_jobs WHERE n=2 AND i=2);
+UPDATE public.async_queue_fairness_state SET tokens_used = 100
+WHERE organization_id = (SELECT org FROM edge_test_partners WHERE n=2) AND queue_name='outbound_calls';
+SELECT is(public.dispatch_outbound_call_inline(id,
+  '{"timeout_seconds":3,"poll_max_seconds":0,"poll_interval_ms":10,"pending_reschedule_seconds":1,"lease_seconds":30}')->>'status',
+  'pending','inline redispatch really hands the failed SQL attempt back to Edge') FROM mixed_jobs WHERE n=2 AND i=2;
+SELECT ok(status='pending_edge' AND retry_count=1 AND queue_lease_token IS NULL AND queue_budget_window_started_at IS NULL,
+  'SQL failure cancels its payment before inline handoff') FROM public.outbound_calls WHERE id=(SELECT id FROM mixed_jobs WHERE n=2 AND i=2);
+SELECT pg_temp.denied(id,'redispatch cannot reuse the failed SQL admission') FROM mixed_jobs WHERE n=2 AND i=2;
+UPDATE public.async_queue_fairness_state SET window_started_at = now() - interval '61 seconds'
+WHERE organization_id = (SELECT org FROM edge_test_partners WHERE n=2) AND queue_name='outbound_calls';
+SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT id FROM mixed_jobs WHERE n=2 AND i=2',
+  'the inline retry can start once the budget replenishes');
 
 -- Renderer jobs carry a Vault reference as target_id. Their leases must not
 -- expose it to the SQL transport or return it in the admission envelope.
@@ -288,6 +321,37 @@ SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SE
 SELECT is((SELECT sum(units) FROM public.system_work_charges
            WHERE queue_key = 'messages_and_calls' AND organization_id = (SELECT org FROM edge_test_system)
              AND charged_at > now() - interval '60 seconds'), 1::bigint, 'the new batch lease costs one unit');
+
+SELECT set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
+CREATE TEMP TABLE notices AS SELECT gen_random_uuid() id, p.* FROM edge_test_partners p;
+INSERT INTO public.outbound_calls(id, call_type, target_type, target_id, shipment_id, method, url, status, context)
+SELECT a.id, 'comms_whatsapp', 'recipient', a.recipient, shipment, 'POST', 'https://example.test/notice',
+       'pending_edge', jsonb_build_object('recipient_id', b.recipient)
+FROM notices a JOIN notices b ON a.n <> b.n CROSS JOIN edge_test_shared_refs;
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'foreign opt-in cannot authorize a delivery');
+SELECT pg_temp.denied(id,'foreign opt-in cannot authorize a targeted delivery') FROM notices WHERE n=1;
+SELECT ok(count(*)=2 AND bool_and(o.status='pending_edge' AND d.id IS NULL),
+  'foreign opt-out cannot suppress work or enter the audit')
+FROM notices j JOIN public.outbound_calls o USING(id)
+LEFT JOIN public.decision_log d ON d.resource_id=j.id AND d.decision_point='opt_out_enforcement';
+UPDATE public.outbound_calls SET status='pending' WHERE id IN (SELECT id FROM notices);
+SELECT is_empty('SELECT * FROM public.claim_pending_jobs(1)','SQL cannot consult a foreign recipient either');
+UPDATE public.outbound_calls SET status='pending_edge', context='{}' WHERE id IN (SELECT id FROM notices);
+-- Legacy inconsistent shipment references cannot import another tenant's preferences.
+SET LOCAL session_replication_role = replica;
+UPDATE public.shipments SET recipient_id=(SELECT recipient FROM notices WHERE n=2) WHERE client_id=(SELECT client FROM notices WHERE n=1);
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.denied(id,'a foreign fallback cannot authorize delivery') FROM notices WHERE n=1;
+SET LOCAL session_replication_role = replica;
+UPDATE public.shipments s SET recipient_id=j.recipient FROM notices j WHERE s.client_id=j.client AND j.n=1;
+SET LOCAL session_replication_role = origin;
+UPDATE public.outbound_calls o SET context=jsonb_build_object('recipient_id',j.recipient) FROM notices j WHERE o.id=j.id AND j.n=1;
+SELECT results_eq('SELECT job_id FROM api.claim_edge_job_by_id_v1((SELECT id FROM notices WHERE n=2))',
+  'SELECT id FROM notices WHERE n=2','shipment fallback resolves only the local recipient despite duplicate shipment IDs');
+SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'local opt-out suppresses delivery');
+SELECT is((SELECT d.decision_inputs->>'recipient_id' FROM public.decision_log d JOIN notices j ON d.resource_id=j.id
+  WHERE j.n=1 AND d.organization_id=j.org AND d.decision_point='opt_out_enforcement'),
+  (SELECT recipient::text FROM notices WHERE n=1), 'only the verified recipient enters the suppression audit');
 
 SELECT * FROM finish();
 ROLLBACK;
