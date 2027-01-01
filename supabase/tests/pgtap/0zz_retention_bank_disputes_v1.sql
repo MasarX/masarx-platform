@@ -20,7 +20,7 @@ SELECT throws_ok($$INSERT INTO public.retention_policy_rules(rule_key,category,r
   'created_at',0,true)$$, '23514', NULL, 'no generic dispute alias');
 SELECT ok(NOT EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
   AND p.proname IN ('guard_financial_retention_review_v1','guard_bank_ledger_reference_v1','retention_bank_eligible_v1','retention_dispute_eligible_v1',
-    'retention_financial_candidates_v1','retention_finance_history_missing_v1')
+    'retention_financial_candidates_v1','retention_finance_history_missing_v1','validate_financial_retention_rule_v1')
   AND (has_function_privilege('authenticated', p.oid, 'EXECUTE') OR has_function_privilege('anon', p.oid, 'EXECUTE')
        OR has_function_privilege('service_role', p.oid, 'EXECUTE'))), 'no direct access to internal eligibility helpers');
 
@@ -59,6 +59,9 @@ INSERT INTO public.bank_accounts(id,organization_id,key,currency,is_active,metad
     CASE key WHEN 'unknown' THEN '{"external_copy":true}'::jsonb WHEN 'vat' THEN '{"vat_required":true}'::jsonb
       WHEN 'disabled' THEN '{"retention_closed_at":"1999-01-01"}'::jsonb ELSE '{}'::jsonb END,
     '1998-12-01Z','1999-01-01Z' FROM bank_cases;
+CREATE TEMP TABLE bank_snapshot AS
+  SELECT b.* FROM public.bank_accounts b JOIN closed_tenants c ON c.tenant = b.organization_id
+  WHERE c.key = 'due';
 SELECT throws_ok($$UPDATE public.bank_accounts SET retention_closed_at = '1999-01-02Z'
   WHERE id IN (SELECT id FROM bank_cases WHERE key = 'active')$$, '22023','Active bank account',
   'an active account cannot receive clearance');
@@ -213,6 +216,8 @@ INSERT INTO public.marketplace_disputes(id,request_id,contract_id,work_package_i
     CASE kind WHEN 'leap' THEN 'rejected' WHEN 'open' THEN 'open' ELSE 'resolved' END,
     kind,actor,ended,'1998-12-01Z',ended,CASE WHEN kind = 'unknown' THEN '{"evidence":"external"}'::jsonb
       ELSE '{}'::jsonb END FROM cases,parties;
+CREATE TEMP TABLE dispute_snapshot AS
+  SELECT d.* FROM public.marketplace_disputes d JOIN cases x ON x.dispute = d.id WHERE x.kind = 'leap';
 SELECT throws_ok($$UPDATE public.marketplace_disputes SET retention_closed_at = resolved_at
   WHERE id = (SELECT dispute FROM cases WHERE kind = 'open')$$, '22023',
   'Unconfirmed dispute resolution','stale resolution on an open dispute cannot qualify');
@@ -305,5 +310,50 @@ SELECT is((SELECT count(*) FROM cases x JOIN public.marketplace_disputes d ON d.
   1::bigint, 'the production opening event and its otherwise expired dispute survive every batch');
 SELECT is((SELECT count(*) FROM public.artifact_links l JOIN public.artifacts a ON a.id = l.artifact_id
   JOIN parties p ON a.organization_id = p.owner_id),2::bigint,'shared bank and dispute evidence remains intact');
+
+-- Restore two pre-review rows. Keep the actual five ledger entries written
+-- by the live batches above, including the supplier-opened dispute.
+INSERT INTO public.bank_accounts TABLE bank_snapshot;
+UPDATE public.bank_accounts b SET retention_closed_at = l.changed_at
+  FROM public.organization_lifecycle l JOIN bank_snapshot s ON s.organization_id = l.organization_id
+  WHERE b.id = s.id;
+INSERT INTO public.marketplace_disputes TABLE dispute_snapshot;
+UPDATE public.marketplace_disputes SET retention_closed_at = resolved_at WHERE id IN (SELECT id FROM dispute_snapshot);
+SELECT results_eq($$
+  SELECT e.record_id FROM public.retention_erasure_replay e JOIN (
+    SELECT id FROM public.retention_financial_candidates_v1('public.bank_accounts',statement_timestamp(),90,NULL)
+    UNION ALL
+    SELECT id FROM public.retention_financial_candidates_v1('public.marketplace_disputes',statement_timestamp(),0,12)
+  ) eligible ON eligible.id = e.record_id ORDER BY 1$$,
+  $$SELECT id FROM bank_snapshot UNION ALL SELECT id FROM dispute_snapshot ORDER BY 1$$,
+  'only both restored records qualify against the real erasure ledger');
+
+-- The restore workflow ships independently. Exercise it whenever installed,
+-- without synthesizing its receipts, manifest or financial identities.
+CREATE FUNCTION pg_temp.check_financial_restore() RETURNS SETOF text
+LANGUAGE plpgsql AS $function$
+DECLARE
+  cutoff pg_snapshot := format('%1$s:%1$s:', pg_current_xact_id())::pg_snapshot;
+  session_id uuid;
+  digest bytea;
+  result jsonb;
+BEGIN
+  IF to_regclass('public.retention_restore_sessions') IS NULL THEN RETURN; END IF;
+  session_id := public.start_retention_restore_v1(public.register_backup_expiry_v1(
+    'test','database_snapshot','financial',now() - interval '1 day',now() + interval '1 day',
+    'inventory',NULL,cutoff),'isolated','offline');
+  digest := public.retention_replay_manifest_v1(cutoff);
+  result := public.replay_erasure_after_restore_v1(session_id,digest);
+  RETURN NEXT is(result,jsonb_build_object('restore_id',session_id,'events_seen',5,
+    'rows_deleted',2,'status','verified'),'restore verifies both live erasure keys and three absent records');
+  RETURN NEXT ok(NOT EXISTS (SELECT FROM public.bank_accounts JOIN bank_snapshot USING (id))
+    AND NOT EXISTS (SELECT FROM public.marketplace_disputes JOIN dispute_snapshot USING (id))
+    AND EXISTS (SELECT FROM public.bank_accounts b JOIN parties p ON b.organization_id = p.other_id WHERE b.key = 'due'),
+    'replay removes both restored rows and preserves the same bank key in another tenant');
+  RETURN NEXT is(public.replay_erasure_after_restore_v1(session_id,digest),result,
+    'replaying the same manifest does not double-count the receipts');
+END;
+$function$;
+SELECT * FROM pg_temp.check_financial_restore();
 SELECT * FROM finish();
 ROLLBACK;

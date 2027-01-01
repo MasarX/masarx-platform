@@ -322,26 +322,39 @@ REVOKE ALL ON FUNCTION public.retention_financial_candidates_v1(text, timestampt
 
 -- Preserve #3062's catalog and defaults, including service read-only access.
 -- Prevent new aliases or re-pointing a rule to the other deletion contract.
+-- Extend the catalog's write-time validation without constraining unrelated
+-- existing rows. AFTER sees the final values from the base validator.
+CREATE FUNCTION public.validate_financial_retention_rule_v1()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF NEW.timestamp_column <> 'retention_closed_at' OR NOT (
+    (NEW.rule_key = 'bank_accounts' AND NEW.relation_name = 'public.bank_accounts'
+     AND NEW.retention_days = 90 AND NEW.state_column IS NOT DISTINCT FROM 'is_active'
+     AND NEW.state_values = ARRAY['false'] AND NEW.config = '{"preserve_reconciled":true}')
+    OR (NEW.rule_key = 'marketplace_disputes' AND NEW.relation_name = 'public.marketplace_disputes'
+     AND NEW.retention_days = 0 AND NEW.state_column IS NOT DISTINCT FROM 'status'
+     AND NEW.state_values = ARRAY['resolved','rejected'] AND NEW.config = '{"retention_months":12}')
+  ) THEN
+    RAISE EXCEPTION 'Invalid financial retention policy: %', NEW.rule_key USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.validate_financial_retention_rule_v1() FROM PUBLIC, anon, authenticated, service_role;
+CREATE TRIGGER retention_financial_policy_guard AFTER INSERT OR UPDATE ON public.retention_policy_rules
+  FOR EACH ROW WHEN (NEW.rule_key IN ('bank_accounts','marketplace_disputes')
+    OR NEW.relation_name IN ('public.bank_accounts','public.marketplace_disputes'))
+  EXECUTE FUNCTION public.validate_financial_retention_rule_v1();
+
+-- Validate every existing route, including any alias, in this transaction.
 UPDATE public.retention_policy_rules
 SET timestamp_column = 'retention_closed_at', enabled = false,
     retention_days = CASE WHEN rule_key = 'bank_accounts' THEN 90 ELSE 0 END,
     config = CASE WHEN rule_key = 'bank_accounts' THEN '{"preserve_reconciled":true}'::jsonb
                   ELSE '{"retention_months":12}'::jsonb END
-WHERE rule_key IN ('bank_accounts','marketplace_disputes');
-
-ALTER TABLE public.retention_policy_rules ADD CONSTRAINT retention_financial_policy_guard CHECK (
-  CASE WHEN rule_key = 'bank_accounts' OR relation_name = 'public.bank_accounts' THEN
-    rule_key = 'bank_accounts' AND relation_name = 'public.bank_accounts'
-    AND timestamp_column = 'retention_closed_at' AND retention_days = 90
-    AND state_column IS NOT DISTINCT FROM 'is_active' AND state_values = ARRAY['false']
-    AND config = '{"preserve_reconciled":true}'
-  WHEN rule_key = 'marketplace_disputes' OR relation_name = 'public.marketplace_disputes' THEN
-    rule_key = 'marketplace_disputes' AND relation_name = 'public.marketplace_disputes'
-    AND timestamp_column = 'retention_closed_at' AND retention_days = 0
-    AND state_column IS NOT DISTINCT FROM 'status' AND state_values = ARRAY['resolved','rejected']
-    AND config = '{"retention_months":12}'
-  ELSE true END
-);
+WHERE rule_key IN ('bank_accounts','marketplace_disputes')
+   OR relation_name IN ('public.bank_accounts','public.marketplace_disputes');
 
 -- Keep the same guarded delete and physical replay write. Check dependencies
 -- before LIMIT so an older blocked account cannot starve a later eligible one.
