@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIdentity } from './identity';
 import * as source from './data-source/client-api-keys';
 
 const KEYS = ['client_api_keys'] as const;
 
-export function useClientApiKeys(scope: source.ClientApiKeyScope, enabled: boolean) {
+export function useClientApiKeys(scope: source.ClientApiKeyScope) {
+  const { user } = useIdentity();
   return useQuery({
-    queryKey: [...KEYS, scope.organizationId, scope.clientId ?? null],
+    queryKey: [...KEYS, user.id, scope.organizationId, scope.clientId ?? null],
     queryFn: () => source.listClientApiKeys(scope),
-    enabled,
   });
 }
 

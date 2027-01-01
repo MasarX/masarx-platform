@@ -2,8 +2,16 @@
 
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
+import {
+  apiKeyFacts,
+  apiKeyLabels,
+  ApiKeyUsage,
+  type ApiKeyLimits,
+  type ApiKeyScopeLabel,
+} from "@masarx/ui/client-api-key-usage";
+import { keyLimits, MAX_NETWORKS, MAX_QUOTA } from "./api-key-limits";
 import { CopyFieldButton } from "@masarx/ui/client";
 import {
   ActionButton,
@@ -22,7 +30,8 @@ import { useFormat, usePortal, Workbench } from "../../_kit/client";
 import { AccountDenied, AccountHead, API_KEYS } from "./account-head";
 import { useRefusal } from "./refusal";
 
-type ApiKey = {
+type ApiKey = ApiKeyLimits & {
+  client_id?: string;
   id: string;
   name: string;
   prefix: string;
@@ -44,6 +53,7 @@ type KeyList = {
   total: number;
   items: ApiKey[];
   rights: string[];
+  scopes?: ApiKeyScopeLabel[];
   senders: { id: string; name: string }[];
 };
 type Secret = { name: string; value: string; replaces?: string };
@@ -54,12 +64,16 @@ const SHOWN = 200;
 const OVERLAPS = ["0", "1", "24", "168"];
 const ADDRESS = `${(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "")}/functions/v1/api-gateway/api/v1/shipments`;
 /** Message keys cannot hold a dot. */
-const rightKey = (right: string) => `rightNames.${right.replace(".", "_")}`;
+const rightKey = (right: string) => `rightNames.${right.replaceAll(".", "_")}`;
 
 /** The keys one client's own system uses to create shipments and read their status. */
 export function ApiKeys() {
-  const { can } = usePortal();
-  return can(API_KEYS) ? <Keys /> : <AccountDenied current="keys" />;
+  const { can, userId, organization, scopeId } = usePortal();
+  return can(API_KEYS) ? (
+    <Keys key={JSON.stringify([userId, organization?.id, scopeId])} />
+  ) : (
+    <AccountDenied current="keys" />
+  );
 }
 
 function Keys() {
@@ -70,26 +84,27 @@ function Keys() {
   const [adding, setAdding] = React.useState(false);
   const [secret, setSecret] = React.useState<Secret | null>(null);
   const [stopped, setStopped] = React.useState<string | null>(null);
+  const { userId, organization, scopeId } = usePortal();
+  const locale = useLocale();
   const keys = useQuery({
-    queryKey: KEY,
+    queryKey: [...KEY, userId, organization?.id, scopeId],
     queryFn: () =>
       createUiClient().rpc<KeyList>("client_api_keys_list_v1", {
         p_args: { limit: SHOWN },
       }),
   });
-  const data = keys.data;
-  const canMake = Boolean(data?.enabled && data.rights.length);
+  const data = keys.isError ? undefined : keys.data;
+  const scopeLabel = apiKeyLabels(data?.scopes, locale, (right) =>
+    t.has(rightKey(right)) ? t(rightKey(right)) : right,
+  );
+  const canMake = Boolean(data?.enabled && data.rights?.length);
   const state = (row: ApiKey): { label: string; tone: Tone } =>
     row.problem
       ? { label: t("notWorking"), tone: "neutral" }
       : row.replaced
         ? { label: t("replaced"), tone: "warning" }
         : { label: t("working"), tone: "success" };
-  const rights = (row: ApiKey) =>
-    row.rights
-      .filter((right) => t.has(rightKey(right)))
-      .map((right) => t(rightKey(right)))
-      .join(" · ");
+  const rights = (row: ApiKey) => row.rights.map(scopeLabel).join(" · ");
 
   return (
     <Screen data-testid="portal-keys-ready">
@@ -139,13 +154,16 @@ function Keys() {
         <>
           {!data.enabled ? (
             <Notice role="status">{t("off")}</Notice>
-          ) : !data.rights.length ? (
+          ) : !data.rights?.length ? (
             <Notice role="status">{t("noRights")}</Notice>
           ) : (
             <p className="text-ui-muted">{t("about")}</p>
           )}
           {adding && canMake ? (
             <CreateForm
+              key={JSON.stringify([data.rights, Array.isArray(data.scopes)])}
+              scopeLabel={scopeLabel}
+              supportsLimits={Array.isArray(data.scopes)}
               rights={data.rights}
               senders={data.senders}
               onClose={(made) => {
@@ -217,6 +235,7 @@ function Keys() {
                   key={row.id}
                   row={row}
                   rights={rights(row)}
+                  scopeLabel={scopeLabel}
                   onReplaced={(made) => {
                     setStopped(null);
                     setSecret(made);
@@ -272,10 +291,14 @@ function OnceOnly({ secret, onDone }: { secret: Secret; onDone: () => void }) {
 }
 
 function CreateForm({
+  scopeLabel,
+  supportsLimits,
   rights,
   senders,
   onClose,
 }: {
+  scopeLabel: (key: string) => string;
+  supportsLimits: boolean;
   rights: string[];
   senders: KeyList["senders"];
   onClose: (made: Secret | null) => void;
@@ -283,6 +306,9 @@ function CreateForm({
   const t = useTranslations("portal.account.keys");
   const refusal = useRefusal();
   const queries = useQueryClient();
+  const format = useFormat();
+  const [input, setInput] = React.useState({ networks: "", hour: "", day: "" });
+  const limits = React.useMemo(() => keyLimits(input), [input]);
   const [name, setName] = React.useState("");
   const [chosen, setChosen] = React.useState<string[]>([]);
   const [sender, setSender] = React.useState("");
@@ -291,9 +317,20 @@ function CreateForm({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const submit = async (event: React.FormEvent) => {
+  const networkError = limits.tooMany
+    ? t("tooManyRanges", { max: format.number(MAX_NETWORKS) })
+    : limits.invalid >= 0
+      ? t("badRange", { index: format.number(limits.invalid + 1) })
+      : undefined;
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setChecked(true);
+    if (!limits.args) {
+      const details = event.currentTarget.querySelector("details");
+      if (details) details.open = true;
+      return;
+    }
     if (busy || !name.trim() || !chosen.length) return;
     setBusy(true);
     setError(null);
@@ -303,6 +340,7 @@ function CreateForm({
         "client_api_keys_create_v1",
         {
           p_args: {
+            ...limits.args,
             name: name.trim(),
             rights: chosen,
             sender_id: sender || null,
@@ -353,28 +391,23 @@ function CreateForm({
         </Field>
         <fieldset>
           <legend className="mb-1 font-medium">{t("rights")}</legend>
-          {rights
-            .filter((right) => t.has(rightKey(right)))
-            .map((right) => (
-              <label
-                key={right}
-                className="flex min-h-[44px] items-center gap-2"
-              >
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 accent-[rgb(var(--ui-accent))]"
-                  checked={chosen.includes(right)}
-                  onChange={(event) =>
-                    setChosen(
-                      event.target.checked
-                        ? [...chosen, right]
-                        : chosen.filter((entry) => entry !== right),
-                    )
-                  }
-                />
-                {t(rightKey(right))}
-              </label>
-            ))}
+          {rights.map((right) => (
+            <label key={right} className="flex min-h-[44px] items-center gap-2">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-[rgb(var(--ui-accent))]"
+                checked={chosen.includes(right)}
+                onChange={(event) =>
+                  setChosen(
+                    event.target.checked
+                      ? [...chosen, right]
+                      : chosen.filter((entry) => entry !== right),
+                  )
+                }
+              />
+              <bdi className="min-w-0 break-words">{scopeLabel(right)}</bdi>
+            </label>
+          ))}
           {checked && !chosen.length ? (
             <p role="alert" className="text-[13px] text-ui-danger">
               {t("chooseRight")}
@@ -395,6 +428,57 @@ function CreateForm({
             ))}
           </select>
         </Field>
+        {supportsLimits && (
+          <div className="sm:col-span-2">
+            <Technical label={t("limits")}>
+              <div className="grid gap-4 pt-2 sm:grid-cols-2">
+                <Field
+                  htmlFor="key-networks"
+                  className="sm:col-span-2"
+                  label={t("allowedRanges")}
+                  optional={t("optional")}
+                  hint={t("networkHint")}
+                  error={checked ? networkError : undefined}
+                >
+                  <textarea
+                    rows={3}
+                    autoComplete="off"
+                    spellCheck={false}
+                    dir="auto"
+                    className={fieldClasses}
+                    value={input.networks}
+                    onChange={(event) =>
+                      setInput({ ...input, networks: event.target.value })
+                    }
+                  />
+                </Field>
+                {(["hour", "day"] as const).map((period) => (
+                  <Field
+                    key={period}
+                    htmlFor={`key-${period}`}
+                    label={t(`${period}Quota`)}
+                    optional={t("optional")}
+                    error={
+                      checked && limits[period] === null
+                        ? t("badQuota", { max: format.number(MAX_QUOTA) })
+                        : undefined
+                    }
+                  >
+                    <input
+                      inputMode="numeric"
+                      autoComplete="off"
+                      className={fieldClasses}
+                      value={input[period]}
+                      onChange={(event) =>
+                        setInput({ ...input, [period]: event.target.value })
+                      }
+                    />
+                  </Field>
+                ))}
+              </div>
+            </Technical>
+          </div>
+        )}
         {error ? (
           <Notice tone="danger" role="alert" className="sm:col-span-2">
             {error}
@@ -414,12 +498,14 @@ function CreateForm({
 }
 
 function KeyPanel({
+  scopeLabel,
   row,
   rights,
   onReplaced,
   onStopped,
   notice,
 }: {
+  scopeLabel: (key: string) => string;
   row: ApiKey;
   rights: string;
   onReplaced: (made: Secret) => void;
@@ -430,6 +516,7 @@ function KeyPanel({
   const refusal = useRefusal();
   const format = useFormat();
   const queries = useQueryClient();
+  const { userId, organization, scopeId } = usePortal();
   const [asking, setAsking] = React.useState<"replace" | "stop" | null>(null);
   const [overlap, setOverlap] = React.useState("0");
   const [busy, setBusy] = React.useState(false);
@@ -493,7 +580,30 @@ function KeyPanel({
           { label: t("created"), value: format.dateTime(row.created_at) },
           { label: t("by"), value: row.owner_name },
           { label: t("limit"), value: format.number(row.rate_limit_per_hour) },
+          ...apiKeyFacts(row, format.number, t),
         ].filter((fact) => fact.value)}
+      />
+      <ApiKeyUsage
+        row={row}
+        organizationId={organization?.id}
+        clientId={row.client_id ?? scopeId ?? ""}
+        userId={userId}
+        load={(p_args) =>
+          createUiClient().rpc(
+            "client_api_keys_usage_v1",
+            { p_args },
+            { retries: 0 },
+          )
+        }
+        scopeLabel={scopeLabel}
+        t={t}
+        number={format.number}
+        dateTime={format.dateTime}
+        button={(label, onClick, disabled) => (
+          <ActionButton size="sm" disabled={disabled} onClick={onClick}>
+            {label}
+          </ActionButton>
+        )}
       />
       {error ? (
         <Notice tone="danger" role="alert">
