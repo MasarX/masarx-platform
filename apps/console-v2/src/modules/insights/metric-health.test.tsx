@@ -29,6 +29,7 @@ describe('metric health owner drilldowns', () => {
     vi.spyOn(supabase, 'rpc').mockResolvedValue([row]);
     renderWithProviders(<MetricHealthModule />, { capabilities: ['observability.read'], locale: 'en' });
     expect(await screen.findByText(en.insightsMetrics.columns.metric)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Metric health' })).toBeVisible();
     fireEvent.click(await screen.findByText('request_latency'));
     expect(await screen.findByTestId('metric-health-drawer')).toHaveTextContent('P50 / P95 / P99');
     expect(screen.getByTestId('metric-health-drawer')).toHaveTextContent('org-a');

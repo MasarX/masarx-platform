@@ -2,7 +2,7 @@
 -- Raw observations are redacted, append-only inputs. Rollup and alert behavior
 -- is controlled by rows so a tenant can tune thresholds without code changes.
 BEGIN;
-SELECT pg_advisory_lock(hashtext('20261231165005_track5_metric_rollups_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261231165005_track5_metric_rollups_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS public.ops_metric_alerts (
 CREATE INDEX IF NOT EXISTS ops_metric_alerts_owner_idx
   ON public.ops_metric_alerts (organization_id, status, created_at DESC);
 
+CREATE TRIGGER trg_ops_metric_rollup_config_set_updated_at BEFORE UPDATE ON public.ops_metric_rollup_config
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
+VALUES ('public', 'ops_metric_rollup_config', true, true, false, 'Metric windows and tenant thresholds.'),
+       ('public', 'ops_metric_observations', true, false, false, 'Redacted service observations.'),
+       ('public', 'ops_metric_rollups', false, false, false, 'Derived windows timestamped by generated_at.'),
+       ('public', 'ops_metric_alerts', true, false, false, 'Per-resource threshold crossings.');
+
 INSERT INTO public.ops_metric_rollup_config
   (organization_id, metric_key, window_seconds, min_samples, warn_threshold, critical_threshold, threshold_field)
 VALUES
@@ -103,8 +111,10 @@ ALTER TABLE public.ops_metric_observations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ops_metric_rollups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ops_metric_alerts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.ops_metric_rollup_config, public.ops_metric_observations,
-  public.ops_metric_rollups, public.ops_metric_alerts FROM PUBLIC, anon, authenticated;
-GRANT ALL ON TABLE public.ops_metric_rollup_config, public.ops_metric_observations,
+  public.ops_metric_rollups, public.ops_metric_alerts FROM PUBLIC, anon, authenticated, ui_rpc_executor;
+REVOKE ALL ON TABLE public.ops_metric_observations FROM service_role;
+GRANT SELECT, INSERT ON TABLE public.ops_metric_observations TO service_role;
+GRANT ALL ON TABLE public.ops_metric_rollup_config,
   public.ops_metric_rollups, public.ops_metric_alerts TO service_role;
 
 CREATE POLICY ops_metric_config_tenant_read ON public.ops_metric_rollup_config FOR SELECT TO authenticated, ui_rpc_executor
@@ -134,12 +144,13 @@ BEGIN
   END IF;
   INSERT INTO public.ops_metric_observations(organization_id, metric_key, value, outcome, dimensions, source, dedupe_key, observed_at)
   VALUES (p_organization_id, v_metric, p_value, lower(trim(p_outcome)), COALESCE(p_dimensions, '{}'::jsonb), 'runtime',
-    'runtime:' || coalesce(p_organization_id::text, 'global') || ':' || v_metric || ':' || p_dedupe_key, COALESCE(p_observed_at, now()))
+    CASE WHEN p_dedupe_key IS NOT NULL THEN 'runtime:' || jsonb_build_array(p_organization_id, v_metric,
+      p_dimensions->>'resource_key', p_dedupe_key)::text END, COALESCE(p_observed_at, now()))
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING RETURNING id INTO v_id;
   RETURN v_id;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon, authenticated, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.run_ops_metric_rollup_worker_v1()
@@ -205,9 +216,7 @@ BEGIN
       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
     $edge$;
   END IF;
-  -- Derive each tenant's highest plan-resource utilization from the canonical
-  -- subscription entitlements and usage meter. The resource key remains in
-  -- dimensions so noisy-neighbor alerts are actionable without exposing rows.
+  -- Keep each metered entitlement distinct, even inside one tenant window.
   IF to_regclass('public.saas_subscriptions') IS NOT NULL
      AND to_regclass('public.saas_plan_versions') IS NOT NULL
      AND to_regprocedure('public.saas_entitlement_usage_v1(uuid,text)') IS NOT NULL THEN
@@ -222,7 +231,7 @@ BEGIN
       JOIN public.saas_plan_versions pv ON pv.id = s.plan_version_id
       CROSS JOIN LATERAL jsonb_each(pv.entitlements) item
       JOIN public.saas_entitlements e ON e.key = item.key AND e.kind IN ('meter', 'gauge')
-      WHERE s.status NOT IN ('canceled', 'suspended')
+      WHERE s.status NOT IN ('canceled', 'suspended') AND length(item.key) <= 128
         AND item.value::text ~ '^[0-9]+([.][0-9]+)?$'
       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
     $tenant_resource$;
@@ -314,7 +323,7 @@ CREATE OR REPLACE FUNCTION api.record_ops_metric_observation_v1(
 RETURNS uuid LANGUAGE sql VOLATILE SET search_path TO public, extensions, pg_temp AS $$
   SELECT public.record_ops_metric_observation_v1(p_metric_key, p_value, p_organization_id, p_outcome, p_dimensions, p_observed_at, p_dedupe_key);
 $$;
-REVOKE ALL ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) FROM PUBLIC, anon, authenticated, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION api.record_ops_metric_observation_v1(text,numeric,uuid,text,jsonb,timestamptz,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION api.get_ops_metric_owner_rollups_v1(
@@ -379,5 +388,4 @@ END $menu$;
 COMMENT ON TABLE public.ops_metric_rollup_config IS 'Row-driven metric windows and noisy-neighbor thresholds.';
 COMMENT ON TABLE public.ops_metric_observations IS 'Redacted append-only metric observations. Never store request bodies, URLs, names or contacts.';
 COMMENT ON TABLE public.ops_metric_rollups IS 'Continuous tenant-safe metric projections for owner drilldowns.';
-SELECT pg_advisory_unlock(hashtext('20261231165005_track5_metric_rollups_v1'));
 COMMIT;

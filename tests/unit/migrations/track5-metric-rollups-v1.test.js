@@ -61,6 +61,7 @@ describe('Track 5 metric rollups migration contract', () => {
 
   test('schedules a bounded continuous worker and registers the Console route', () => {
     expect(sql).toContain("cron.schedule('ops_metric_rollup_tick','* * * * *'");
+    expect(sql).toMatch(/IF to_regclass\('public\.edge_invocation_metrics'\) IS NOT NULL THEN\s+EXECUTE \$edge\$[^$]+FROM public\.edge_invocation_metrics/);
     expect(sql).toContain("'/insights/metric-health'");
     expect(sql).toContain('observability.read');
     expect(sql).toContain('saas_entitlement_usage_v1');

@@ -5,6 +5,5 @@ test('Metric health owner drilldown route renders its capability-gated shell', a
   await gotoSurface(page, '/insights/metric-health');
 
   await expect(page.getByTestId('metric-health-page')).toBeVisible();
-  await expect(page.getByText('Metric', { exact: true })).toBeVisible();
-  await expect(page.getByText('health', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Metric health', exact: true })).toBeVisible();
 });

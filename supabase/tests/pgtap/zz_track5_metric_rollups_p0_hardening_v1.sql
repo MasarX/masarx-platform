@@ -1,7 +1,7 @@
 -- pgTAP: Track 5 metric rollup P0 authorization and alert dedupe contracts.
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
-SELECT plan(18);
+SELECT plan(21);
 
 DO $$
 DECLARE
@@ -49,10 +49,27 @@ SELECT throws_ok($$SELECT api.record_ops_metric_observation_v1('request_latency'
   '23514', NULL, 'rejects arbitrary dimensions');
 SELECT throws_ok($$SELECT public.record_ops_metric_observation_v1('request_latency', 1, NULL, 'ok',
   jsonb_build_object('resource_key', repeat('a',129)))$$, '23514', NULL, 'rejects oversized resource keys');
-SELECT ok(api.record_ops_metric_observation_v1('request_latency', 1, NULL, 'ok', '{"resource_key":"users.active"}') IS NOT NULL,
+SELECT ok(api.record_ops_metric_observation_v1('request_latency', 1, NULL, 'ok', '{"resource_key":"users.active"}', now(), 'sample') IS NOT NULL,
   'service can record a bounded resource');
+SELECT ok(api.record_ops_metric_observation_v1('request_latency', 1, NULL, 'ok', '{"resource_key":"users.active"}', now(), 'sample') IS NULL,
+  'a duplicate sample is ignored');
+SELECT ok(api.record_ops_metric_observation_v1('request_latency', 1, NULL, 'ok', '{"resource_key":"drivers.active"}', now(), 'sample') IS NOT NULL,
+  'sample identifiers can be reused across resources');
 SELECT lives_ok($$SELECT public.run_ops_metric_rollup_worker_v1()$$, 'worker rolls up the noisy-neighbor fixtures');
+RESET ROLE;
+-- Exercise the optional ledger even when Edge instrumentation has not landed.
+CREATE TABLE IF NOT EXISTS public.edge_invocation_metrics (
+  id uuid DEFAULT gen_random_uuid(), organization_id uuid, created_at timestamptz DEFAULT now(), duration_ms integer,
+  service text, operation text, status_code integer, trace_id text, correlation_id uuid, sampled boolean,
+  outcome text GENERATED ALWAYS AS (CASE WHEN status_code >= 400 THEN 'error' ELSE 'ok' END) STORED);
+INSERT INTO public.edge_invocation_metrics (organization_id, duration_ms, service, operation, status_code, trace_id, correlation_id, sampled)
+VALUES (current_setting('test.track5_metric_org')::uuid, 42, 'test', 'POST', 503, repeat('a',32), gen_random_uuid(), true);
+SET LOCAL ROLE service_role;
 SELECT lives_ok($$SELECT public.run_ops_metric_rollup_worker_v1()$$, 'repeating the worker is idempotent');
+SELECT results_eq(
+  $$SELECT sample_count, p95, error_rate FROM public.ops_metric_rollups
+    WHERE organization_id = current_setting('test.track5_metric_org')::uuid AND metric_key = 'edge_invocation'$$,
+  $$VALUES (1,42::numeric,1::numeric)$$, 'worker picks up tenant-scoped Edge durations and outcomes');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claim.sub', current_setting('test.track5_metric_denied'), true);
@@ -105,24 +122,14 @@ SELECT is(
   2,
   'same-minute resource dimensions retain two independent alerts'
 );
-SELECT is(
-  (SELECT severity FROM public.ops_metric_alerts
-   WHERE organization_id = current_setting('test.track5_metric_org')::uuid
-     AND metric_key = 'noisy_test_metric'
-     AND dedupe_key LIKE '%resource-a%'
-   LIMIT 1),
-  'critical',
-  'resource-a retains its critical severity'
-);
-SELECT is(
-  (SELECT severity FROM public.ops_metric_alerts
-   WHERE organization_id = current_setting('test.track5_metric_org')::uuid
-     AND metric_key = 'noisy_test_metric'
-     AND dedupe_key LIKE '%resource-b%'
-   LIMIT 1),
-  'warning',
-  'resource-b retains its warning severity'
-);
+SELECT is((SELECT severity FROM public.ops_metric_alerts
+  WHERE organization_id = current_setting('test.track5_metric_org')::uuid
+    AND metric_key = 'noisy_test_metric' AND dedupe_key LIKE '%resource-a%'),
+  'critical', 'resource-a retains its critical severity');
+SELECT is((SELECT severity FROM public.ops_metric_alerts
+  WHERE organization_id = current_setting('test.track5_metric_org')::uuid
+    AND metric_key = 'noisy_test_metric' AND dedupe_key LIKE '%resource-b%'),
+  'warning', 'resource-b retains its warning severity');
 SELECT is(
   (SELECT count(DISTINCT dedupe_key)::integer FROM public.ops_metric_alerts
    WHERE organization_id = current_setting('test.track5_metric_org')::uuid
