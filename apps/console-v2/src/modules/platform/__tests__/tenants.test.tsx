@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createClient } from '@supabase/supabase-js';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
@@ -207,6 +208,42 @@ describe('TenantsModule', () => {
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(go).not.toHaveBeenCalled();
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { mine: false, method: 'support_access_approve_v1', message: 'support_access_request_not_pending' },
+    {
+      mine: true,
+      method: 'support_access_start_approved_v1',
+      message: 'support_access_request_not_approved',
+    },
+  ])('refreshes after a PostgREST 403 on replay of $method', async ({ mine, method, message }) => {
+    const { user, dialog, read } = await openRequest({
+      ...pending,
+      mine,
+      status: mine ? 'approved' : 'pending',
+      on_behalf_of_user_id: member,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ ok: false, code: '42501', message, details: null, hint: null }, { status: 403 }),
+    );
+    const client = createClient('https://support.example.test', crypto.randomUUID(), {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch },
+    });
+    vi.spyOn(supabase, 'getSupabaseClient').mockReturnValue(client);
+    read.mockResolvedValue([]);
+    await user.click(dialog.getByRole('button', { name: mine ? 'Open as support' : 'Approve' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Could not confirm support access');
+    await waitFor(() => expect(dialog.queryByText(member)).toBeNull());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      `https://support.example.test/rest/v1/rpc/${method}`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(dialog.getByRole('alert')).not.toHaveTextContent(message);
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(go).not.toHaveBeenCalled();
   });
 
   it('shows the member before starting the exact approved request', async () => {
