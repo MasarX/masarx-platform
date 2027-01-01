@@ -82,6 +82,7 @@ SELECT throws_ok(format('SELECT tenant_erase_logs_v1(%L)', pg_temp.i('org_a')), 
 SELECT ok(NOT has_function_privilege(r, 'public.tenant_erase_logs_v1(uuid,integer)', 'EXECUTE'), r || ' cannot erase logs directly') FROM unnest(ARRAY['authenticated', 'service_role']) r;
 INSERT INTO organization_lifecycle(organization_id, status) VALUES (pg_temp.i('org_a'), 'closed') ON CONFLICT (organization_id) DO UPDATE SET status = 'closed';
 SELECT set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.i('staff'), 'role', 'authenticated')::text, true), set_config('request.jwt.claim.sub', pg_temp.i('staff')::text, true), set_config('request.jwt.claim.role', 'authenticated', true);
+\ir ../helpers/tenant_storage_fixture.psql
 \ir ../helpers/tenant_erasure_fixture.psql
 -- A mixed export can lose its cleanup proof between phases. Keep the real
 -- storage readiness check and vary only the private export response.

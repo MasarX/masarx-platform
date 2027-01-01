@@ -3,6 +3,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SELECT no_plan();
+\ir ../helpers/tenant_storage_fixture.psql
 \ir ../helpers/tenant_erasure_fixture.psql
 SELECT ok(NOT has_function_privilege(r, 'public.tenant_erasure_tick_v1()', 'EXECUTE')
   AND NOT has_function_privilege(r, 'public.tenant_storage_enqueue_v1(uuid,integer)', 'EXECUTE')

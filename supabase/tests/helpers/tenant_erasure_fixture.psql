@@ -1,5 +1,4 @@
--- Transaction-local dependency fixtures for stacked branches. Prefer real
--- OPS-01 and relational helpers as soon as their migrations are present.
+-- Transaction-local audit dependencies and scheduler for rollback-only tests.
 DO $fixture$
 BEGIN
   IF to_regprocedure('public.audit_support_read_v1(uuid,text,uuid)') IS NULL THEN
@@ -7,28 +6,6 @@ BEGIN
       BEGIN RAISE EXCEPTION 'unexpected inline read audit'; END $fn$;
     CREATE FUNCTION public.audit_support_denied_v1(uuid,text,uuid,text,text) RETURNS jsonb LANGUAGE plpgsql AS $fn$
       BEGIN RAISE EXCEPTION 'unexpected inline denial audit'; END $fn$;
-  END IF;
-  IF to_regclass('public.retention_legal_holds') IS NULL THEN
-    CREATE TABLE public.retention_legal_holds (
-      relation_name text, record_id uuid, organization_id uuid, reason text,
-      starts_at timestamptz DEFAULT now(), ends_at timestamptz, released_at timestamptz
-    );
-    CREATE FUNCTION public.retention_is_held_v1(text,uuid,uuid,timestamptz)
-    RETURNS boolean LANGUAGE sql AS $fn$
-      SELECT EXISTS (SELECT FROM public.retention_legal_holds WHERE relation_name = $1 AND record_id = $2
-        AND (organization_id IS NULL OR organization_id = $3) AND (released_at IS NULL OR released_at > $4 OR released_at > statement_timestamp()));
-    $fn$;
-  END IF;
-  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NULL THEN
-    CREATE FUNCTION public.tenant_assert_erasure_unheld_v1(uuid)
-    RETURNS void LANGUAGE plpgsql AS $fn$
-    BEGIN
-      IF EXISTS (SELECT FROM public.retention_legal_holds h WHERE h.relation_name = 'public.organizations'
-          AND h.record_id = $1 AND public.retention_is_held_v1(h.relation_name,$1,h.organization_id,clock_timestamp())) THEN
-        RAISE EXCEPTION 'tenant_erasure_legal_hold' USING ERRCODE = '55000';
-      END IF;
-    END;
-    $fn$;
   END IF;
   PERFORM cron.alter_job(jobid, active := true, database := current_database())
     FROM cron.job WHERE jobname = 'tenant_erasure_tick';
