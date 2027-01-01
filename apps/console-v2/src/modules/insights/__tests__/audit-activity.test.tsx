@@ -1,9 +1,10 @@
 // The audit trail tab: readable entries, server-side filters and search, the entry panel, export and the check.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import userEvent from '@testing-library/user-event';
 import type { AuditEvent } from '@/lib/api';
+import * as source from '@/lib/data-source';
 import * as insights from '@/lib/data-source/insights';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
@@ -59,6 +60,7 @@ describe('AuditActivity', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
   const open = async (locale: 'en' | 'ar' = 'en', address = '/') => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     const router = createRouter({
       routeTree: createRootRoute({ component: AuditModule }),
       history: createMemoryHistory({ initialEntries: [address] }),
@@ -142,8 +144,8 @@ describe('AuditActivity', () => {
     expect(await screen.findByText(/altered at entry 12/)).toBeInTheDocument();
   });
 
-  it('queues JSONL exports with the selected format', async () => {
-    const save = vi.spyOn(insights, 'exportAuditEvents');
+  it('polls the queued JSONL job for the same organization before downloading', async () => {
+    vi.spyOn(source, 'getCurrentScope').mockReturnValue({ tenant: { id: 'org_1' } });
     URL.createObjectURL = vi.fn(() => 'blob:audit-jsonl');
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -151,9 +153,32 @@ describe('AuditActivity', () => {
     await open();
     await screen.findByText('Role changed');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Format' }), 'jsonl');
-    await user.click(screen.getByRole('button', { name: 'Export' }));
-    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
-    expect(save.mock.lastCall?.[2]).toBe('jsonl');
+    const job = { id: 'export_1', format: 'jsonl' };
+    const rpc = vi
+      .spyOn(source, 'liveRpc')
+      .mockResolvedValueOnce({ data: { ...job, status: 'queued' } })
+      .mockResolvedValueOnce({ data: { ...job, status: 'ready', content: '{"seq":7}' } });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      await vi.dynamicImportSettled();
+      expect(rpc).toHaveBeenCalledWith(
+        'ui_create_audit_export_v1',
+        expect.objectContaining({ p_format: 'jsonl', p_organization_id: 'org_1' }),
+      );
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        await vi.dynamicImportSettled();
+      });
+      expect(rpc).toHaveBeenLastCalledWith('ui_get_audit_export_v1', {
+        p_id: job.id,
+        p_organization_id: 'org_1',
+      });
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('loads the next page', async () => {

@@ -3294,7 +3294,7 @@ export const api = {
   resolve_access_control_policy_v1,
   user_capability_eval_v1,
   listDecisionLog, listResolutionLog, listAuditLog, listUiEventLog, streamEvidence,
-  listAuditEvents, auditEventOptions, exportAuditEvents, verifyAuditTrail,
+  listAuditEvents, auditEventOptions, exportAuditEvents, getAuditExport, verifyAuditTrail,
   listProjectItems, listExecutionCards, listWorkerClaims, getAuthEmailUrlPolicy,
   listTasks, transition_task_v1, resolve_manual_review_task_v1,
   ui_get_shipment_timeline_v1, ui_create_shipment_v1, ui_execute_onboarding_bootstrap_v1,
