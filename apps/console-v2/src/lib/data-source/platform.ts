@@ -964,6 +964,38 @@ export async function ui_execute_user_device_revoke_v1(
   };
 }
 
+type SeedSessionKey = [lastSeen: number, created: number, id: string];
+
+function seedSessionKey(row: UserSessionRow): SeedSessionKey {
+  const created = Date.parse(row.created_at ?? row.updated_at ?? '') || 0;
+  const seen = Date.parse(row.last_seen_at ?? row.updated_at ?? '');
+  return [Number.isFinite(seen) ? seen : created, created, row.id];
+}
+
+function compareSessionKeys(a: SeedSessionKey, b: SeedSessionKey) {
+  return b[0] - a[0] || b[1] - a[1] || (a[2] < b[2] ? 1 : a[2] > b[2] ? -1 : 0);
+}
+
+function parseSeedSessionCursor(cursor: string): SeedSessionKey {
+  let key: unknown;
+  try {
+    key = JSON.parse(cursor);
+  } catch {
+    throw new Error('ui_list_user_sessions_v1 cursor is invalid');
+  }
+  if (
+    !Array.isArray(key) ||
+    key.length !== 3 ||
+    !Number.isFinite(key[0]) ||
+    !Number.isFinite(key[1]) ||
+    typeof key[2] !== 'string' ||
+    !key[2]
+  ) {
+    throw new Error('ui_list_user_sessions_v1 cursor is invalid');
+  }
+  return [key[0], key[1], key[2]];
+}
+
 export async function ui_list_user_sessions_v1(
   targetUserId?: string | null,
   limit = 50,
@@ -977,16 +1009,24 @@ export async function ui_list_user_sessions_v1(
   });
   if (live) return normalizeLiveListResult<UserSessionRow>(live.data, 0, pageSize);
 
-  const rows = ((seed as { user_sessions?: Array<UserSessionRow> }).user_sessions ?? [])
-    .filter((row) => !targetUserId || row.user_id === targetUserId)
-    .slice()
-    .sort((a, b) => {
-      const aTime = Date.parse(String(a.updated_at ?? a.last_seen_at ?? a.created_at ?? ''));
-      const bTime = Date.parse(String(b.updated_at ?? b.last_seen_at ?? b.created_at ?? ''));
-      return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
-    })
-    .slice(0, pageSize);
-  return { rows, total: rows.length, page: 0, page_size: pageSize };
+  const boundary = cursor?.trim() ? parseSeedSessionCursor(cursor) : null;
+  const scoped = ((seed as { user_sessions?: UserSessionRow[] }).user_sessions ?? []).filter(
+    (row) => !targetUserId || row.user_id === targetUserId,
+  );
+  const remaining = scoped
+    .map((row) => ({ row, key: seedSessionKey(row) }))
+    .filter(({ key }) => !boundary || compareSessionKeys(key, boundary) > 0)
+    .sort((a, b) => compareSessionKeys(a.key, b.key));
+  const page = remaining.slice(0, pageSize);
+  const hasMore = remaining.length > page.length;
+  return {
+    rows: page.map(({ row }) => row),
+    total: scoped.length,
+    page: 0,
+    page_size: pageSize,
+    has_more: hasMore,
+    next_cursor: hasMore ? JSON.stringify(page[page.length - 1].key) : null,
+  };
 }
 
 export async function ui_list_user_security_actions_v1(
