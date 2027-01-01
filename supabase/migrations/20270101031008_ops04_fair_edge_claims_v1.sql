@@ -1,6 +1,6 @@
 -- OPS-04: admission and transport share one outbound tenant turn.
--- The SQL worker can hand a paid job to Edge. Bind its credit to that exact
--- window, consume it on transfer, and make a later retry compete normally.
+-- SQL and its Edge handoff are one admission even across a window rollover.
+-- Spend the reservation once on transfer. A retry needs a fresh admission.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -70,7 +70,7 @@ DECLARE
 BEGIN
   SELECT oc.id, oc.call_type, oc.url, oc.renderer_credential_ref, oc.shipment_id,
          oc.status = 'pending_edge' AND oc.queue_lease_token IS NOT NULL
-           AND oc.queue_budget_window_started_at = p_window AS paid
+           AND oc.queue_budget_window_started_at <= p_window AS paid
     INTO v_candidate
     FROM public.outbound_calls oc
    WHERE oc.organization_id = p_org
@@ -82,7 +82,7 @@ BEGIN
      AND oc.scheduled_at <= now()
      AND (oc.lease_expires_at IS NULL OR oc.lease_expires_at < now())
      AND (p_has_tokens OR (oc.status = 'pending_edge' AND oc.queue_lease_token IS NOT NULL
-          AND oc.queue_budget_window_started_at = p_window))
+          AND oc.queue_budget_window_started_at <= p_window))
      AND CASE WHEN oc.renderer_credential_ref IS NULL THEN
            public.async_queue_outbound_scope_valid_v1(oc.organization_id, oc.target_type,
              oc.target_id, oc.shipment_id, oc.workflow_run_step_id)

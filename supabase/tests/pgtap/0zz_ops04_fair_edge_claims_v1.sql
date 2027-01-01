@@ -105,6 +105,9 @@ UPDATE public.webhook_inbox SET queue_lease_expires_at = now() - interval '1 sec
 WHERE organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8) AND queue_lease_token IS NOT NULL;
 SELECT is(public.claim_next_webhook_inbox_v1('mixed'), NULL::jsonb,
   'an expired lease cannot replenish the system minute budget');
+SELECT is((SELECT sum(units) FROM public.system_work_charges
+           WHERE organization_id = (SELECT org FROM edge_test_tenants WHERE n = 8)
+             AND queue_key = 'events_received'), 1::bigint, 'only the successful inbox lease incurred a debit');
 
 UPDATE public.outbound_calls SET status = 'pending' WHERE id = (SELECT id FROM edge_test_jobs WHERE i = 4);
 SELECT is_empty('SELECT * FROM public.claim_pending_jobs(1)', 'two Edge leases fill SQL capacity');
@@ -187,6 +190,7 @@ BEGIN
   END LOOP;
 END;
 $fixture$;
+SELECT set_config('app.workflow_run_id', '', true), set_config('app.workflow_run_step_id', '', true);
 INSERT INTO public.organization_lifecycle (organization_id, status, reason)
 SELECT org, 'suspended', 'Synthetic pause' FROM edge_test_partners WHERE n = 1;
 SELECT pg_temp.denied(job, 'matching shipment in another tenant cannot unpause a shared-provider job')
@@ -247,6 +251,11 @@ SELECT pg_temp.denied(sql_job, 'even a paid handoff must wait for the system slo
 UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second'
 WHERE id = (SELECT direct_job FROM edge_test_system);
 SELECT pg_temp.denied(next_job, 'a new attempt cannot spend the paid reservation') FROM edge_test_system;
+-- A fairness window can roll while the independent system minute is still full.
+UPDATE public.outbound_calls SET queue_budget_window_started_at = now() - interval '61 seconds'
+WHERE id = (SELECT sql_job FROM edge_test_system);
+UPDATE public.async_queue_fairness_state SET window_started_at = now() - interval '61 seconds'
+WHERE queue_name = 'outbound_calls' AND organization_id = (SELECT org FROM edge_test_system);
 SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT sql_job FROM edge_test_system',
   'a paid transfer resumes without an extra system charge');
 UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second'
@@ -254,10 +263,16 @@ WHERE id = (SELECT sql_job FROM edge_test_system);
 UPDATE public.async_queue_fairness_state SET window_started_at = now() - interval '61 seconds'
 WHERE queue_name = 'outbound_calls' AND organization_id = (SELECT org FROM edge_test_system);
 SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'a new fairness window cannot reset the system minute');
-UPDATE public.system_work_noisy_neighbor_policy SET max_per_minute = 3
-WHERE queue_key = 'messages_and_calls' AND scope_id = (SELECT org FROM edge_test_system);
+SELECT is((SELECT sum(units) FROM public.system_work_charges
+           WHERE queue_key = 'messages_and_calls' AND organization_id = (SELECT org FROM edge_test_system)),
+          2::bigint, 'one SQL-to-Edge admission and one direct claim cost exactly two units');
+UPDATE public.system_work_charges SET charged_at = charged_at - interval '61 seconds'
+WHERE queue_key = 'messages_and_calls' AND organization_id = (SELECT org FROM edge_test_system);
 SELECT results_eq('SELECT job_id FROM api.claim_pending_edge_job_ids_v1(1)', 'SELECT next_job FROM edge_test_system',
-  'raising the cap by one releases exactly one job after the single-debit transfer');
+  'the independent rolling minute replenishes once the old charges expire');
+SELECT is((SELECT sum(units) FROM public.system_work_charges
+           WHERE queue_key = 'messages_and_calls' AND organization_id = (SELECT org FROM edge_test_system)
+             AND charged_at > now() - interval '60 seconds'), 1::bigint, 'the new batch lease costs one unit');
 
 SELECT * FROM finish();
 ROLLBACK;
