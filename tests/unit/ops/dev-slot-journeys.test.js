@@ -112,7 +112,7 @@ test('slot-scoped client ID is stable and distinct from the tenant, senders and 
 });
 
 function store() {
-  const { db, target, passwords, calls } = fixture();
+  const { db, target, passwords, calls, receipt } = fixture();
   const { organizationId, clientId, shipmentKey } = sweepFixtureKeys(target.slotId);
   const { formatUuid } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
   const roles = require('../../../config/dev/sweep-roles.json');
@@ -180,7 +180,7 @@ function store() {
     else if (sql.includes('FROM auth.identities')) return { rows: links };
     return { rows: rows[/FROM public\.(\w+)/.exec(sql)?.[1]] ?? [] };
   };
-  return { db, target, passwords, calls, organizationId, clientId, shipmentKey, accounts, rows, auth, links,
+  return { db, target, passwords, calls, receipt, organizationId, clientId, shipmentKey, accounts, rows, auth, links,
     get writes() { return writes; }, get exposed() { return exposed; }, set financeGrants(value) { financeGrants = value; } };
 }
 
@@ -326,7 +326,7 @@ function driverGateway(state, data) {
       user_type: 'driver' }, org: { id: organizationId },
       capabilities: ['tasks.read'], access_scope: { scope_type: 'tenant', scope_id: null } });
     const code = state.shipmentKey.toUpperCase();
-    if (endpoint === 'resolve_fieldops_tasks_v1') {
+    if (endpoint === 'resolve_fieldops_tasks_v2') {
       if (data.fault === 'oversized') return Response.json('x'.repeat(262145));
       if (data.fault === 'empty') return Response.json([]);
       if (data.fault === 'wrong client') meta.client_id = randomUUID();
@@ -336,6 +336,7 @@ function driverGateway(state, data) {
     if (assigned || data.fault === 'detail leak') return Response.json({ trackingCode: code, meta });
     if (data.fault === 'network') throw new Error(state.passwords);
     if (data.fault === 'drift') data.digest = randomBytes(32).toString('hex');
+    if (data.fault === 'policy drift') state.financeGrants = ['saas_billing.write'];
     if (data.fault === 'forbidden') return Response.json({ code: '42501', message: 'permission denied' }, { status: 403 });
     return Response.json({ code: '42501', message: `resolve_fieldops_stop_detail_v1: stop ${stop.id} is not assigned to caller` },
       { status: 403 });
@@ -343,9 +344,8 @@ function driverGateway(state, data) {
 }
 
 // The existing seed test exercises real bcrypt. Keep repeated API failure cases in memory and fast.
-test('FieldOps checks both sessions, rejects false denials and resumes only its own interrupted attempt', async () => {
+async function withDrivers(proof) {
   const state = store();
-  const { db, target, passwords, calls } = state;
   const data = fieldStore(state);
   const transport = driverGateway(state, data);
   const { default: bcrypt } = await import('bcryptjs');
@@ -353,7 +353,64 @@ test('FieldOps checks both sessions, rejects false denials and resumes only its 
   const hash = jest.spyOn(bcrypt, 'hash').mockImplementation(async v => fakeHash(v));
   const compare = jest.spyOn(bcrypt, 'compare').mockImplementation(async (v, h) => h === fakeHash(v));
   try {
-    const initial = await seed(db, target, passwords);
+    const initial = await seed(state.db, state.target, state.passwords);
+    await proof(state, data, transport, initial);
+  } finally {
+    for (const spy of [hash, compare, transport]) spy.mockRestore();
+  }
+}
+
+test.each(['release', 'gateway', 'permissions'])('interrupted FieldOps refuses changed %s before sign-in or removal', mode =>
+  withDrivers(async (state, data, transport) => {
+    const { db, target, receipt } = state;
+    const inputs = inputsFor(state);
+    data.fault = 'drift';
+    await expect(verify(db, target, inputs)).rejects.toThrow(/cleanup$/);
+    data.digest = data.run[0].metadata.shipment;
+    data.fault = null;
+    transport.mockClear();
+    const retry = { ...inputs, manifest: { ...inputs.manifest } };
+    if (mode === 'release') {
+      receipt.current_commit = randomBytes(20).toString('hex');
+      retry.manifest.commit = receipt.current_commit;
+    }
+    if (mode === 'gateway') {
+      retry.profile = inputs.profile.replace('kong.example', 'other.example');
+      retry.manifest.public_config_sha256 = 'sha256:' + require('node:crypto').createHash('sha256').update(retry.profile).digest('hex');
+    }
+    if (mode === 'permissions') state.financeGrants = ['*'];
+    await expect(verify(db, { ...target, release: receipt.current_commit }, retry)).rejects.toThrow(/fixture$/);
+    expect(transport).not.toHaveBeenCalled();
+    expect(data.deletes).toHaveLength(0);
+    receipt.current_commit = target.release;
+    state.financeGrants = ['saas_billing.read'];
+    await expect(verify(db, target, { ...inputs, profile: JSON.stringify(JSON.parse(inputs.profile)) }))
+      .resolves.toMatchObject({ cleaned: true });
+  }));
+
+test('FieldOps rejects disallowed finance grants before provisioning', () =>
+  withDrivers(async (state, data, transport) => {
+    state.financeGrants = ['saas_billing.read', 'saas_billing.write'];
+    await expect(verify(state.db, state.target, inputsFor(state))).rejects.toThrow(/fixture$/);
+    expect(state.writes).toBe(accountKeys.length);
+    expect(transport).not.toHaveBeenCalled();
+    expect(data.deletes).toHaveLength(0);
+  }));
+
+test('FieldOps commits exact cleanup but refuses success on policy drift during HTTP', () =>
+  withDrivers(async (state, data, transport) => {
+    const before = JSON.stringify(state.rows);
+    data.fault = 'policy drift';
+    await expect(verify(state.db, state.target, inputsFor(state))).rejects.toThrow(/cleanup$/);
+    expect(transport).toHaveBeenCalledTimes(8);
+    expect(data.deletes).toEqual(['public.route_stops', 'public.route_runs', 'public.users', 'auth.users']);
+    expect(state.calls.filter(sql => sql === 'COMMIT')).toHaveLength(3);
+    expect(JSON.stringify(state.rows) === before).toBe(true);
+  }));
+
+test('FieldOps checks both sessions, rejects false denials and resumes only its own interrupted attempt', () =>
+  withDrivers(async (state, data, transport, initial) => {
+    const { db, target, passwords, calls } = state;
     const before = JSON.stringify(state.rows);
     data.run.push({ id: randomUUID(), driver_user_id: randomUUID() });
     await expect(verify(db, target, inputsFor(state))).rejects.toThrow(/fixture$/);
@@ -403,7 +460,4 @@ test('FieldOps checks both sessions, rejects false denials and resumes only its 
     data.exact = false;
     await expect(verify(db, target, inputsFor(state))).rejects.toThrow(/cleanup$/);
     expect(calls.at(-1)).toBe('ROLLBACK');
-  } finally {
-    for (const spy of [hash, compare, transport]) spy.mockRestore();
-  }
-});
+  }));

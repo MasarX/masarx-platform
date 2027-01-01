@@ -173,6 +173,12 @@ async function slotQuery(db) {
   return query;
 }
 
+async function checkExistingPolicies(query, identities, missing) {
+  for (const identity of identities) {
+    if (!missing?.has(identity.id)) await checkRolePolicy(query, identity);
+  }
+}
+
 export async function seedDevSlotJourneys(db, target, passwords) {
   let stage = 'configuration';
   try {
@@ -185,9 +191,7 @@ export async function seedDevSlotJourneys(db, target, passwords) {
       stage = 'ownership';
       const { missing, needsSeed } = await inspect(query, expected, false);
       // Refuse an overprivileged or stale existing account before provisioning any missing rows.
-      for (const identity of expected.identities) {
-        if (!missing.has(identity.id)) await checkRolePolicy(query, identity);
-      }
+      await checkExistingPolicies(query, expected.identities, missing);
       if (!needsSeed) {
         stage = 'commit';
         return expected.receipt;
@@ -215,16 +219,16 @@ export async function seedDevSlotJourneys(db, target, passwords) {
   }
 }
 
-// Keep the attempt binding outside the database. Only the same protected inputs can
-// resume a committed fixture after an interrupted API call or a lost commit reply.
+// Bind the committed route to the attempt and verified destination without storing credentials.
 function fieldOpsFixture(slot, { attemptId, driverPasswords, profile, manifest }) {
   const { slotId, release, expected } = slot;
   const { organizationId, clientId } = expected;
   requireMatch(typeof profile === 'string');
   const gateway = readProfile(profile);
+  const profileDigest = sha256(gateway.bytes);
   requireMatch(manifest.kind === 'dev-runtime' && manifest.schema_version === 1
     && manifest.repository === REPOSITORY && manifest.ref === 'refs/heads/main'
-    && manifest.commit === release && manifest.public_config_sha256 === sha256(gateway.bytes)
+    && manifest.commit === release && manifest.public_config_sha256 === profileDigest
     && typeof attemptId === 'string' && uuid.test(attemptId) && attemptId[14] === '4' && /[89ab]/.test(attemptId[19])
     && Array.isArray(driverPasswords) && driverPasswords.length === 2 && isSweepPassword(driverPasswords[0])
     && isSweepPassword(driverPasswords[1])
@@ -243,6 +247,7 @@ function fieldOpsFixture(slot, { attemptId, driverPasswords, profile, manifest }
     identities: [...expected.identities, ...drivers] };
   const shipment = expected.shipments.find(row => row.sender_id === expected.receipt.senderId);
   return { gateway, drivers, active, organizationId, clientId, shipmentId: shipment.id,
+    marker: { dev_fieldops: attemptId, release, public_config_sha256: profileDigest },
     tracking: shipment.tracking_number, runId: attemptId, stopId: idFor('stop') };
 }
 
@@ -254,7 +259,7 @@ async function verifyRoute(query, fixture, present) {
     FROM public.shipments s WHERE organization_id = $1 AND client_id = $2 AND id = $3 FOR UPDATE`,
   [organizationId, clientId, shipmentId]);
   requireMatch(/^[a-f0-9]{64}$/.test(shipment?.digest));
-  fixture.marker ??= { dev_fieldops: runId, shipment: shipment.digest };
+  fixture.marker.shipment ??= shipment.digest;
   requireMatch(fixture.marker.shipment === shipment.digest);
   const runs = await query(`SELECT id, organization_id, driver_user_id, status, metadata,
       created_at = updated_at AND ROW(branch_id, vehicle_id, route_plan_id, idempotency_key, idempotency_hash,
@@ -275,6 +280,7 @@ async function verifyRoute(query, fixture, present) {
 async function prepareFieldOps(query, expected, fixture) {
   const { active, drivers, organizationId, clientId, shipmentId, runId, stopId } = fixture;
   const { missing, needsSeed } = await inspect(query, active, false);
+  await checkExistingPolicies(query, expected.identities);
   if (needsSeed) {
     requireMatch(missing.size === 2 && drivers.every(d => missing.has(d.id)));
     await inspect(query, expected, true);
@@ -290,7 +296,7 @@ async function prepareFieldOps(query, expected, fixture) {
       VALUES ($1,$2,$3,$4,$5,'delivery',1,$6)`, [stopId, organizationId, runId, clientId, shipmentId, fixture.marker]);
   }
   await inspect(query, active, true);
-  for (const driver of drivers) await checkRolePolicy(query, driver);
+  await checkExistingPolicies(query, drivers);
   await verifyRoute(query, fixture, true);
 }
 
@@ -351,7 +357,7 @@ async function proveDriver(fixture, driver) {
     && me.access_scope?.scope_type === 'tenant' && me.access_scope.scope_id === null && me.support_session == null
     && Array.isArray(me.capabilities) && me.capabilities.includes('tasks.read') && !me.capabilities.includes('*'));
   const role = { p_active_role: 'driver', p_context: {} };
-  const tasks = await api.rpc('resolve_fieldops_tasks_v1', role);
+  const tasks = await api.rpc('resolve_fieldops_tasks_v2', role);
   requireMatch(!tasks.error && tasks.status === 200 && Array.isArray(tasks.data) && tasks.data.length === (assigned ? 1 : 0));
   const matches = meta => meta?.route_run_id === runId && meta.shipment_id === shipmentId && meta.client_id === clientId;
   if (assigned) {
@@ -398,6 +404,8 @@ export async function verifyDevSlotFieldOps(db, target, inputs) {
         const previous = stage;
         stage = 'cleanup';
         await apply(removeFieldOps);
+        // Commit exact removal first so a policy refusal cannot restore the temporary logins.
+        await apply((query, expected) => checkExistingPolicies(query, expected.identities));
         stage = previous;
       }
     } finally {
