@@ -124,7 +124,7 @@ CREATE OR REPLACE FUNCTION public.ui_active_announcements_v1(p_product TEXT DEFA
 RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   WITH rows AS (
     SELECT a.id, 'announcement'::text AS kind, a.organization_id, a.title_en, a.title_ar, a.body_en, a.body_ar,
-      a.severity, a.starts_at, a.ends_at, a.timezone, a.audience, a.requires_ack, a.auto_clear,
+      a.severity, a.starts_at, a.ends_at, a.timezone, a.audience - 'user_ids' AS audience, a.requires_ack, a.auto_clear,
       (ack.announcement_id IS NOT NULL) AS acknowledged
     FROM public.platform_announcements a
     LEFT JOIN public.platform_announcement_acknowledgements ack ON ack.announcement_id = a.id AND ack.user_id = auth.uid()
@@ -133,7 +133,7 @@ RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_
       AND (NOT a.requires_ack OR ack.announcement_id IS NULL)
     UNION ALL
     SELECT m.id, 'maintenance'::text, m.organization_id, m.title_en, m.title_ar, m.body_en, m.body_ar,
-      'warning'::text, m.starts_at, m.ends_at, m.timezone, m.audience, m.requires_ack, m.auto_clear,
+      'warning'::text, m.starts_at, m.ends_at, m.timezone, m.audience - 'user_ids', m.requires_ack, m.auto_clear,
       (ack.maintenance_window_id IS NOT NULL)
     FROM public.maintenance_windows m
     LEFT JOIN public.platform_announcement_acknowledgements ack ON ack.maintenance_window_id = m.id AND ack.user_id = auth.uid()

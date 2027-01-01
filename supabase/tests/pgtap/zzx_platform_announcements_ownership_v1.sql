@@ -278,5 +278,32 @@ SELECT is((SELECT count(*) FROM public.platform_announcement_acknowledgements ac
   ON ack.user_id = f.tenant_a AND (ack.announcement_id = f.tenant_announcement OR ack.maintenance_window_id = f.tenant_maintenance)),
   2::bigint, 'exactly one receipt per row and account');
 
+-- A global audience can span tenants. Each recipient should see both notices but no recipient list.
+UPDATE public.platform_announcements a SET ends_at = now() + interval '1 hour',
+  audience = jsonb_build_object('products', jsonb_build_array('console'), 'user_ids', jsonb_build_array(f.tenant_a, f.tenant_b))
+FROM announcement_fixture f WHERE a.id = f.global_announcement;
+UPDATE public.maintenance_windows m SET audience = a.audience
+FROM announcement_fixture f JOIN public.platform_announcements a ON a.id = f.global_announcement
+WHERE m.id = f.global_maintenance;
+
+CREATE FUNCTION pg_temp.private_global_notices(p_other_user UUID) RETURNS BOOLEAN LANGUAGE sql AS $$
+  SELECT count(DISTINCT notice->>'kind') = 2 AND bool_and(
+    (notice->'audience' IS NOT DISTINCT FROM '{"products":["console"]}'::jsonb)
+    AND strpos(notice::text, p_other_user::text) = 0
+  )
+  FROM announcement_fixture f, jsonb_array_elements(api.ui_active_announcements_v1('console')) notice
+  WHERE (notice->>'kind' = 'announcement' AND notice->>'id' = f.global_announcement::text)
+     OR (notice->>'kind' = 'maintenance' AND notice->>'id' = f.global_maintenance::text);
+$$;
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act(tenant_a) FROM announcement_fixture;
+SELECT ok(pg_temp.private_global_notices(tenant_b),
+  'tenant A receives both global notices without the account ID of tenant B') FROM announcement_fixture;
+SELECT pg_temp.act(tenant_b) FROM announcement_fixture;
+SELECT ok(pg_temp.private_global_notices(tenant_a),
+  'tenant B receives both global notices without the account ID of tenant A') FROM announcement_fixture;
+RESET ROLE;
+
 SELECT * FROM finish();
 ROLLBACK;
