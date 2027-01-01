@@ -22,9 +22,9 @@ SET search_path TO pg_catalog, pg_temp AS $$
   WHERE d.organization_id = p_org AND d.client_id = p_client AND d.enabled AND d.circuit_state = 'closed'
     AND EXISTS (
       SELECT FROM public.webhook_subscriptions s
-      JOIN public.webhook_event_schema_catalog e ON (e.event_key,e.version) = (s.event_key,s.schema_version)
       WHERE (s.destination_id,s.organization_id,s.client_id) = (d.id,d.organization_id,d.client_id)
-        AND s.enabled AND e.is_active AND (p_event IS NULL OR s.event_key = p_event))
+        AND s.enabled AND NOT s.test_only AND public.webhook_live_schema_supported_v1(s.event_key,s.schema_version)
+        AND (p_event IS NULL OR s.event_key = p_event))
   ORDER BY d.created_at,d.id;
 $$;
 REVOKE ALL ON FUNCTION public.webhook_routes_v1(uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
@@ -57,7 +57,9 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT FROM public.webhook_destinations d JOIN public.webhook_subscriptions s
     ON (s.destination_id,s.organization_id,s.client_id) = (d.id,d.organization_id,d.client_id)
     WHERE d.organization_id = p_org AND d.client_id = p_client
-      AND s.event_key = 'shipment.status_changed' AND (d.endpoint_url = p_url
+      AND s.event_key = 'shipment.status_changed' AND NOT s.test_only
+      AND public.webhook_live_schema_supported_v1(s.event_key,s.schema_version)
+      AND (d.endpoint_url = p_url
         OR public.webhook_http_target_v1(d.endpoint_url) = public.webhook_http_target_v1(p_url)));
 $$;
 REVOKE ALL ON FUNCTION public.webhook_owns_status_url_v1(uuid,uuid,text) FROM PUBLIC, anon, authenticated, service_role;
@@ -90,6 +92,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
     END
   FROM public.provider_auth_configs a JOIN public.providers p ON p.id = a.provider_id
   WHERE a.id = p_dest.auth_config_id AND a.credentials_vault_id IS NOT NULL
+    AND lower(COALESCE(a.credentials->>'revoked','false')) IN ('false','f','no','n','0','off')
     AND COALESCE(a.owner_organization_id,p.organization_id) = p_dest.organization_id;
 $$;
 REVOKE ALL ON FUNCTION public.webhook_auth_reference_v1(public.webhook_destinations) FROM PUBLIC, anon, authenticated, service_role;
@@ -137,13 +140,13 @@ DECLARE
   v_payload jsonb;
 BEGIN
   IF NOT EXISTS (SELECT FROM public.webhook_subscriptions s WHERE s.organization_id = NEW.organization_id
-      AND s.client_id = NEW.client_id AND s.event_key = v_event AND s.enabled) THEN RETURN NULL; END IF;
+      AND s.client_id = NEW.client_id AND s.event_key = v_event AND s.enabled AND NOT s.test_only) THEN RETURN NULL; END IF;
   v_payload := jsonb_build_object('event_id',gen_random_uuid(),'event_key',v_event,
     'occurred_at',COALESCE(NEW.status_updated_at,now()),'shipment',jsonb_build_object('id',NEW.id,'status',NEW.status));
   FOR d IN
     SELECT r.* FROM public.webhook_routes_v1(NEW.organization_id,NEW.client_id,v_event) r
     JOIN public.webhook_subscriptions s ON s.destination_id = r.id AND s.event_key = v_event
-    WHERE s.schema_version = 1 AND public.webhook_status_matches_v1(s.filter,NEW.status)
+    WHERE public.webhook_status_matches_v1(s.filter,NEW.status)
   LOOP
     BEGIN
       PERFORM public.enqueue_webhook_delivery_v1(d,v_payload,NEW.id);
@@ -206,9 +209,8 @@ REVOKE ALL ON FUNCTION public.record_webhook_delivery_result_v1(uuid,boolean,tex
 CREATE FUNCTION public.webhook_probe_subscribed_v1(d public.webhook_destinations)
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT FROM public.webhook_subscriptions s
-    JOIN public.webhook_event_schema_catalog e ON (e.event_key,e.version) = (s.event_key,s.schema_version)
     WHERE (s.destination_id,s.organization_id,s.client_id) = (d.id,d.organization_id,d.client_id)
-      AND s.enabled AND e.is_active);
+      AND s.enabled AND NOT s.test_only AND public.webhook_live_schema_supported_v1(s.event_key,s.schema_version));
 $$;
 REVOKE ALL ON FUNCTION public.webhook_probe_subscribed_v1(public.webhook_destinations)
   FROM PUBLIC, anon, authenticated, service_role;
@@ -247,6 +249,8 @@ BEGIN
       OR (circuit_state = 'half_open' AND (probe_event_id IS NULL OR probe_in_flight_at IS NULL
          OR probe_in_flight_at < now() - make_interval(secs => recovery_probe_after_seconds))))
       AND public.organization_access_open_v1(organization_id)
+      -- Revocation can invalidate even a cooldown UPDATE. Exclude before taking a slot.
+      AND (auth_config_id IS NULL OR public.webhook_auth_reference_v1(candidate) IS NOT NULL)
     ORDER BY COALESCE(next_probe_at,probe_in_flight_at),id LIMIT p_limit FOR UPDATE SKIP LOCKED
   LOOP
     BEGIN
@@ -325,9 +329,9 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       ELSE d.circuit_state = 'closed' AND d.recovered_at IS NOT DISTINCT FROM (j.context->>'recovered_at')::timestamptz
         AND j.body#>>'{shipment,id}' = j.shipment_id::text AND j.body#>>'{shipment,status}' = j.context->>'canonical_status'
         AND EXISTS (SELECT FROM public.webhook_subscriptions s
-          JOIN public.webhook_event_schema_catalog e ON (e.event_key,e.version) = (s.event_key,s.schema_version)
           WHERE (s.destination_id,s.organization_id,s.client_id) = (d.id,d.organization_id,d.client_id)
-            AND s.enabled AND e.is_active AND s.event_key = j.context->>'event_key'
+            AND s.enabled AND NOT s.test_only AND s.event_key = j.context->>'event_key'
+            AND public.webhook_live_schema_supported_v1(s.event_key,s.schema_version)
             AND s.schema_version::text = j.context->>'schema_version'
             AND public.webhook_status_matches_v1(s.filter,j.context->>'canonical_status'))
         AND EXISTS (SELECT FROM public.shipments sh WHERE (sh.id,sh.organization_id,sh.client_id) =
@@ -362,6 +366,9 @@ BEGIN
     RETURN 'webhook_destination_inactive';
   END IF;
   IF NOT public.webhook_delivery_current_v1(j) THEN RETURN 'webhook_delivery_changed'; END IF;
+  -- Automatic dispatch waits for refresh. A manual retry must not spend a try on an expired key.
+  IF EXISTS (SELECT FROM public.provider_auth_configs WHERE id = (j.context#>>'{auth,auth_config_id}')::uuid
+      AND expires_at <= now()) THEN RETURN 'credential_expired'; END IF;
   RETURN NULL;
 END;
 $$;
@@ -411,6 +418,10 @@ BEGIN
           FROM public.cron_config c WHERE c.worker_name = 'outbound_worker' AND c.enabled AND c.batch_size > 0;
       END IF;
       $add$),
+    -- The general reaper grants a second attempt even with max_retries=1.
+    ('public.requeue_expired_edge_jobs(integer)', 'v_creates OR v_attempts >= GREATEST(v_record.max_retries, 2)',
+      $add$COALESCE(v_record.call_type = 'client_webhook' AND v_record.context @>
+        '{"source":"webhook_catalog","event_key":"recovery_probe"}'::jsonb,false) OR $add$),
     -- The outer SELECT snapshot predates a probe inserted by the claimant.
     -- Keep the lease and read the auto-attached step in a fresh statement.
     ('public.run_outbound_worker()', 'JOIN public.outbound_calls oc ON oc.id = cpj.job_id', 'LEFT '),

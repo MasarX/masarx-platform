@@ -87,7 +87,7 @@ DECLARE
   org uuid := gen_random_uuid(); other_org uuid := gen_random_uuid();
   client uuid := gen_random_uuid(); peer uuid := gen_random_uuid(); other_client uuid := gen_random_uuid();
   shipment uuid := gen_random_uuid(); sender uuid := gen_random_uuid();
-  a uuid := gen_random_uuid(); b uuid := gen_random_uuid();
+  a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); other_dest uuid := gen_random_uuid();
   job uuid; late uuid; probe uuid; stale uuid; token uuid; spec jsonb; dest public.webhook_destinations;
   provider uuid := gen_random_uuid(); credential uuid := gen_random_uuid();
   synthetic text := encode(gen_random_bytes(20),'hex');
@@ -108,13 +108,14 @@ BEGIN
     (a,org,client,'a','https://hooks.example.test/a',2,'{"Idempotency-Key":"operator","x-idempotency-key":"operator"}'),
     (b,org,client,'b','https://hooks.example.test/b',2,'{}'),
     (gen_random_uuid(),org,peer,'peer','https://hooks.example.test/peer',2,'{}'),
-    (gen_random_uuid(),other_org,other_client,'other','https://hooks.example.test/other',2,'{}'),
+    (other_dest,other_org,other_client,'other','https://hooks.example.test/other',2,'{}'),
     (gen_random_uuid(),org,client,'filtered','https://hooks.example.test/filtered',2,'{}'),
     (gen_random_uuid(),org,client,'off','https://hooks.example.test/off',2,'{}');
   INSERT INTO public.providers(id,organization_id,name,provider_type,enabled,metadata)
     VALUES (provider,org,'Webhook provider','http',true,'{}');
-  INSERT INTO public.provider_auth_configs(id,provider_id,auth_type,credentials)
-    VALUES (credential,provider,'api_key',jsonb_build_object('api_key',synthetic));
+  INSERT INTO public.provider_auth_configs(id,provider_id,auth_type,credentials,credentials_vault_id)
+    VALUES (credential,provider,'api_key',NULL,vault.create_secret(jsonb_build_object('api_key',synthetic)::text,
+      'provider_auth_configs/'||credential,'Rollback-only webhook fixture',NULL));
   UPDATE public.webhook_destinations SET auth_config_id = credential WHERE id = b;
   RETURN NEXT throws_ok(format('UPDATE public.webhook_destinations SET auth_config_id=%L WHERE client_id=%L',credential,other_client),
     '42501','webhook_destination_auth_scope_invalid','a different tenant cannot bind this credential');
@@ -140,6 +141,12 @@ BEGIN
   RETURN NEXT ok((SELECT context#>>'{auth,auth_config_id}' = credential::text
     AND position(synthetic IN (headers || body || context)::text) = 0 FROM public.outbound_calls WHERE id = job),
     'queue stores only an auth reference');
+  UPDATE public.provider_auth_configs SET expires_at = now() WHERE id = credential;
+  RETURN NEXT is(pg_temp.deliver(job,204),NULL::jsonb,'automatic dispatch defers expired credentials');
+  RETURN NEXT ok((SELECT status = 'pending_edge' AND scheduled_at > now() AND error_message = 'credential_expired'
+    FROM public.outbound_calls WHERE id = job),'automatic repair waits for refresh');
+  UPDATE public.provider_auth_configs SET expires_at = NULL WHERE id = credential;
+  UPDATE public.outbound_calls SET scheduled_at = now() WHERE id = job;
   spec := pg_temp.deliver(job,204);
   RETURN NEXT ok(spec#>>'{headers,x-api-key}' = synthetic,'only the leased call resolves the Vault value');
   RETURN NEXT is((SELECT status FROM public.outbound_calls WHERE id = job),'completed','healthy sibling delivered normally');
@@ -259,6 +266,19 @@ BEGIN
     UPDATE public.webhook_destinations SET auth_config_id = credential, enabled = false WHERE id = b;
     RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'webhook_destination_inactive',replay_path || ' respects disabled destinations');
     UPDATE public.webhook_destinations SET enabled = true WHERE id = b;
+    UPDATE public.webhook_subscriptions SET test_only = true WHERE destination_id = b;
+    RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'webhook_delivery_changed',replay_path || ' refuses a test-only v1 binding');
+    UPDATE public.webhook_subscriptions SET test_only = false WHERE destination_id = b;
+    UPDATE public.provider_auth_configs SET expires_at = now() WHERE id = credential;
+    RETURN NEXT is(pg_temp.replay(replay_path,job,org,client),'credential_expired',replay_path || ' refuses expired credentials');
+    RETURN NEXT ok((SELECT status = original.status AND context = original.context AND retry_count = original.retry_count
+      FROM public.outbound_calls WHERE id = job),replay_path || ' refusals spend no retry');
+    RETURN NEXT ok((public.ui_list_webhook_deliveries_v1('{"direction":"sent"}')->'rows') @>
+      jsonb_build_array(jsonb_build_object('id',job,'can_retry',false,'retry_block_reason','credential_expired'))
+      AND (public.client_updates_deliveries_v1(jsonb_build_object('client_id',client))->'items') @>
+      jsonb_build_array(jsonb_build_object('id',job,'can_retry',false,'retry_block_reason','credential_expired')),
+      'staff and Portal agree on expiry');
+    UPDATE public.provider_auth_configs SET expires_at = NULL WHERE id = credential;
     SELECT x INTO STRICT details FROM jsonb_array_elements(public.client_updates_deliveries_v1(
       jsonb_build_object('client_id',client))->'items') x WHERE x->>'id' = job::text;
     RETURN NEXT ok(details @> '{"can_retry":true,"retry_block_reason":null}',replay_path || ' exposes an eligible retry');
@@ -273,6 +293,37 @@ BEGIN
   END LOOP;
   UPDATE public.webhook_destinations SET endpoint_url = 'https://hooks.example.test/changed' WHERE id = b;
   RETURN NEXT is(pg_temp.deliver(queued,200),NULL::jsonb,'endpoint changes invalidate a queued credential-bearing send');
+  INSERT INTO public.webhook_event_schema_catalog(event_key,version,title_en,title_ar,schema,sample_payload)
+    SELECT event_key,2,title_en,title_ar,schema,sample_payload FROM public.webhook_event_schema_catalog
+    WHERE event_key = 'shipment.status_changed' AND version = 1 ON CONFLICT (event_key,version) DO UPDATE SET is_active = true;
+  UPDATE public.webhook_subscriptions SET schema_version = 2, test_only = true WHERE destination_id = b;
+  IF to_regprocedure('api.send_webhook_test_event_v1(uuid,text,jsonb,text,integer)') IS NOT NULL THEN
+    job := (api.send_webhook_test_event_v1(b,'shipment.status_changed','{"test":true}',gen_random_uuid()::text,2)->>'outbound_call_id')::uuid;
+    RETURN NEXT is(pg_temp.deliver(job,200)->'body','{"test":true}'::jsonb,'versioned v2 test sends still work');
+  END IF;
+  UPDATE public.webhook_destinations SET circuit_state = 'disabled', next_probe_at = now() - interval '1 day' WHERE id = b;
+  RETURN NEXT is(public.claim_webhook_destination_probe_v1(b),NULL::jsonb,'test-only subscriptions do not trigger probes');
+  UPDATE public.webhook_subscriptions SET schema_version = 1, test_only = false WHERE destination_id = b;
+  UPDATE public.provider_auth_configs SET credentials_vault_id = NULL, credentials = '{"revoked":true}', expires_at = now()
+    WHERE id = credential;
+  UPDATE public.webhook_destinations SET circuit_state = 'disabled', next_probe_at = now(), recovery_probe_after_seconds = 86400
+    WHERE id = other_dest;
+  PERFORM public.queue_due_webhook_probes_v1(1);
+  SELECT oc.id INTO STRICT probe FROM public.outbound_calls oc JOIN public.webhook_destinations d
+    ON d.probe_event_id::text = oc.context->>'event_id' WHERE d.id = other_dest;
+  RETURN NEXT ok((SELECT target_id = other_client FROM public.outbound_calls WHERE id = probe),
+    'oldest revoked credential cannot starve another tenant with batch size one');
+  PERFORM public.handoff_outbound_call_to_edge_v1(id,method,headers,NULL) FROM public.outbound_calls WHERE id = probe;
+  SELECT lease_token INTO token FROM public.claim_edge_job_by_id_v1(probe);
+  RETURN NEXT ok(public.get_claimed_edge_job_call_spec_v1(probe,token) IS NOT NULL,'long-window probe starts');
+  UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 minute' WHERE id = probe;
+  PERFORM public.requeue_expired_edge_jobs();
+  RETURN NEXT ok((SELECT status = 'permanently_failed' AND retry_count = 1 AND edge_lease_token IS NULL
+    FROM public.outbound_calls WHERE id = probe) AND (SELECT circuit_state = 'disabled' AND next_probe_at > now()
+    FROM public.webhook_destinations WHERE id = other_dest),'lease expiry ends the probe even inside the recovery window');
+  UPDATE public.outbound_calls SET scheduled_at = now() WHERE id = probe;
+  RETURN NEXT throws_ok(format('SELECT * FROM public.claim_edge_job_by_id_v1(%L)',probe),'P0001',
+    format('claim_edge_job_by_id_v1: outbound call %s is not claimable',probe),'expired probe cannot be dispatched twice');
 END;
 $$;
 SELECT * FROM pg_temp.delivery_checks();

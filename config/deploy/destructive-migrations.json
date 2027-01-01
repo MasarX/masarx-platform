@@ -97,10 +97,10 @@
   },
   {
     "file": "20270101031113_webhook_destination_delivery_v1.sql",
-    "sha256": "ef35f2bac9960782b1a0cd990308ced5e9b74b273f5336081b6ff83bdfc88704",
+    "sha256": "7953b5f13431b12a9c5f937a98eba34a5aef0d9609eef42dfec2ccd660527db8",
     "issue": 3002,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:36:02Z",
-    "reason": "Patch shipment, worker, retry and read functions only at unique anchors, preserving the installed scheduler and role checks. Reseal the executor receipt only for the two named webhook triggers if required by the live plan. Restrict direct circuit writes. No table, column or tenant data is removed."
+    "approvedAt": "2027-01-01T05:00:52Z",
+    "reason": "Patch shipment, worker, lease reaper, retry and read functions only at unique anchors. Preserve the installed scheduler and role checks, and end expired recovery probes after one attempt. Reseal the executor receipt only for the two named webhook triggers if required by the live plan. Restrict direct circuit writes. No table, column or tenant data is removed."
   }
 ]

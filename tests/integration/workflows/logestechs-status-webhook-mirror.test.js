@@ -261,7 +261,7 @@ describe('logestechs status webhook mirror', () => {
     await client.query('ROLLBACK');
   });
 
-  test.each(['distinct', 'overlap', 'disabled'])('internal change respects %s legacy routing', async (mode) => {
+  test.each(['distinct', 'overlap', 'disabled', 'paused', 'filtered', 'v2', 'sample-v2', 'sample-v1'])('internal change respects %s legacy routing', async (mode) => {
     const ids = buildIds();
     await seedBase(client, ids);
     await seedShipment(client, ids);
@@ -271,7 +271,18 @@ describe('logestechs status webhook mirror', () => {
     await applyClientWebhookPolicy(client, ids.clientId, policy);
     const url = mode === 'distinct' ? 'https://hooks.example.test/a' : policy.url;
     await subscribeToStatus(client, ids, [url]);
-    if (mode === 'disabled') {
+    if (mode === 'v2' || mode === 'sample-v2') {
+      await client.query(`INSERT INTO webhook_event_schema_catalog(event_key, version, title_en, title_ar, schema, sample_payload)
+        SELECT event_key, 2, title_en, title_ar, schema, sample_payload FROM webhook_event_schema_catalog
+        WHERE event_key = 'shipment.status_changed' AND version = 1 ON CONFLICT (event_key, version) DO UPDATE SET is_active = true`);
+      await client.query('UPDATE webhook_subscriptions SET schema_version = 2, test_only = $2 WHERE client_id = $1', [ids.clientId, mode === 'sample-v2']);
+    } else if (mode === 'sample-v1') {
+      await client.query('UPDATE webhook_subscriptions SET test_only = true WHERE client_id = $1', [ids.clientId]);
+    } else if (mode === 'paused') {
+      await client.query('UPDATE webhook_subscriptions SET enabled = false WHERE client_id = $1', [ids.clientId]);
+    } else if (mode === 'filtered') {
+      await client.query('UPDATE webhook_subscriptions SET filter = $2 WHERE client_id = $1', [ids.clientId, { mode: 'allowlist', statuses: ['delivered'] }]);
+    } else if (mode === 'disabled') {
       await client.query("UPDATE webhook_destinations SET circuit_state = 'disabled' WHERE client_id = $1", [ids.clientId]);
     }
     await client.query("UPDATE shipments SET status = 'in_transit' WHERE id = $1", [ids.shipmentId]);
@@ -281,8 +292,9 @@ describe('logestechs status webhook mirror', () => {
        WHERE shipment_id = $1 AND call_type = 'client_webhook' ORDER BY source`,
       [ids.shipmentId]
     );
-    const expected = mode === 'disabled' ? [] : [{ url, source: 'webhook_catalog' }];
-    if (mode === 'distinct') expected.unshift({ url: policy.url, source: 'client_updates' });
+    const expected = [];
+    if (['distinct', 'v2', 'sample-v2', 'sample-v1'].includes(mode)) expected.push({ url: policy.url, source: 'client_updates' });
+    if (['distinct', 'overlap'].includes(mode)) expected.push({ url, source: 'webhook_catalog' });
     expect(rows).toEqual(expected);
   });
 
