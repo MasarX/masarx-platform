@@ -69,15 +69,40 @@ test('tracking POSTs stay on the verified Edge origin even on redirects', async 
   const { launch, page } = mockPublication();
   await checkTracking(origin, project, fixture, {}, launch);
   const [, handle] = page.route.mock.calls[0];
-  const attempt = (url, status) => ({
-    request: () => ({ url: () => url }),
-    fetch: jest.fn(async () => ({ status: () => status })),
-    abort: jest.fn(), fulfill: jest.fn(),
+  const preflight = jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(null, {
+    status: 204, headers: { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'POST',
+      'access-control-allow-headers': 'content-type, apikey, authorization' },
+  }));
+  const attempt = (url, status, headers = { 'access-control-allow-origin': origin }) => ({
+    request: () => ({ url: () => url, method: () => 'POST', headers: () => ({
+      origin, 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer synthetic', apikey: 'synthetic',
+    }) }),
+    fetch: jest.fn(async () => ({ status: () => status, headers: () => headers })),
+    abort: jest.fn(async () => {}), fulfill: jest.fn(),
   });
   const external = attempt('https://other.example.test/functions/v1/public-shipment-tracking/verify', 200);
   const redirect = attempt(endpoint + 'lookup', 307);
   const direct = attempt(endpoint + 'verify', 200);
-  for (const route of [external, redirect, direct]) await handle(route);
+  const missing = attempt(endpoint + 'lookup', 200, {});
+  const denied = attempt(endpoint + 'verify', 200, { 'access-control-allow-origin': project });
+  const blocked = attempt(endpoint + 'lookup', 200);
+  try {
+    for (const route of [external, redirect, direct, missing, denied]) await handle(route);
+    preflight.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await handle(blocked);
+    expect(preflight).toHaveBeenCalledTimes(5);
+    expect(preflight).toHaveBeenCalledWith(endpoint + 'verify', expect.objectContaining({
+      method: 'OPTIONS', redirect: 'manual', headers: { origin, 'access-control-request-method': 'POST',
+        'access-control-request-headers': 'apikey,authorization,content-type' },
+    }));
+  } finally {
+    preflight.mockRestore();
+  }
+  for (const route of [missing, denied, blocked]) {
+    expect(route.abort).toHaveBeenCalledTimes(1);
+    expect(route.fulfill).not.toHaveBeenCalled();
+  }
+  expect(blocked.fetch).not.toHaveBeenCalled();
   expect(external.fetch).not.toHaveBeenCalled();
   expect(external.abort).toHaveBeenCalledTimes(1);
   expect(redirect.fetch).toHaveBeenCalledWith(expect.objectContaining({ maxRedirects: 0 }));

@@ -37,6 +37,10 @@ async function verifyRelease(query, { slotId, systemIdentifier, release }) {
     && history.length === ledger.length && history.every(({ version }, i) => version === ledger[i].version));
 }
 
+export function slotUserId(slotId, accountKey) {
+  return formatUuid(createHash('sha256').update(`dev-design-sweep-user:${slotId}:${accountKey}`).digest('hex').slice(0, 32));
+}
+
 function expectedRows(slotId, accounts) {
   const { organizationId, clientId, senderKey } = sweepFixtureKeys(slotId);
   const { namespace, name, suffix, recipient, tracking } = journeyFixture(slotId);
@@ -46,7 +50,7 @@ function expectedRows(slotId, accounts) {
   const senders = portalFixtures(accounts);
   const identities = journeyIdentities(slotId, { organizationId, senderId }, accountKeys, accounts).map(identity => ({
     ...identity,
-    id: formatUuid(createHash('sha256').update(`dev-design-sweep-user:${slotId}:${identity.accountKey}`).digest('hex').slice(0, 32)),
+    id: slotUserId(slotId, identity.accountKey),
     metadata: { provider: 'email', providers: ['email'], [identity.marker]: identity.accountKey },
   }));
   return {

@@ -2,10 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { chromium, expect } from '@playwright/test';
 import { COMMIT, PRODUCTS, REPOSITORY, readProfile, sha256 } from '../../config/ops/images/dev-runtime/profile.mjs';
+import { checkGatewayOrigin, forwardGateway, gatewayPreflight } from '../ci-hosted/browser-gateway.mjs';
 import { checkTracking } from '../ci-hosted/stg-journeys.mjs';
 import { decodeJwtPayload } from '../utils/jwt.js';
 import { verifyDispatcher } from './console-v2-dev.mjs';
 import { journeyAccounts, sweepFixtureKeys } from './dev-journey-accounts.cjs';
+import { slotUserId } from './dev-slot-journeys.mjs';
 import { journeyFixture, uuid } from './dev-sweep-users.mjs';
 import { request } from './dev-synthetic-fixture.cjs';
 
@@ -36,7 +38,7 @@ function bind({ target, manifest, profile, receipt, passwords }) {
   requireMatch(isDeepStrictEqual(receipt, {
     organizationId, clientId, senderId: accounts.sender_user.scopeId, ...tracking,
   }));
-  return { origins, key, accounts, release, organizationId, clientId, tracking };
+  return { origins, key, accounts, slotId, release, organizationId, clientId, tracking };
 }
 
 async function readFrontend(url) {
@@ -64,17 +66,25 @@ async function verifyFrontends({ origins, release }) {
   }
 }
 
-async function issueSession(binding, role, remember) {
+async function issueSession(binding, role, req, origin, remember) {
   const { accounts, key, origins: { kong }, organizationId } = binding;
   const { email, password } = accounts[role];
-  const response = await request(kong + grantPath, { apikey: key }, 'POST', { email, password });
+  const requestHeaders = await gatewayPreflight(req, origin);
+  requireMatch(/^application\/json(?:;|$)/i.test(requestHeaders['content-type']));
+  const response = await request(kong + grantPath, { ...requestHeaders, origin }, 'POST', { email, password });
   requireMatch(response.ok);
-  const session = await response.json();
+  const body = await response.text();
+  const session = JSON.parse(body);
   const { access_token: token, refresh_token: refresh, user } = session;
   requireMatch(typeof token === 'string' && token);
   remember(token);
+  const headers = Object.fromEntries([...response.headers].filter(([name]) =>
+    name === 'content-type' || name === 'access-control-allow-origin'));
+  checkGatewayOrigin(headers['access-control-allow-origin'], origin);
+  requireMatch(/^application\/json(?:;|$)/i.test(headers['content-type']));
   const claims = decodeJwtPayload(token);
-  requireMatch(typeof refresh === 'string' && refresh && uuid.test(user.id) && user.email === email
+  requireMatch(typeof refresh === 'string' && refresh && user.email === email
+    && user.id === slotUserId(binding.slotId, role)
     && user.role === 'authenticated' && user.app_metadata?.dev_design_sweep === role
     && claims?.role === 'authenticated' && claims.sub === user.id);
   if (role === 'dispatcher') {
@@ -86,7 +96,7 @@ async function issueSession(binding, role, remember) {
       return result.json();
     }, organizationId);
   }
-  return session;
+  return { session, reply: { status: response.status, headers, body } };
 }
 
 async function withAccount(browser, binding, role, journey) {
@@ -121,12 +131,13 @@ async function withAccount(browser, binding, role, journey) {
             && req.frame() === page.mainFrame() && req.headers().apikey === key
             && body.email === form.email && body.password === form.password);
           // Keep the persistent password in Node. Only hand the browser a verified, live session.
-          grant = issueSession(binding, role, value => { token = value; });
-          const session = await grant;
+          grant = issueSession(binding, role, req, origin, value => { token = value; });
+          const { reply } = await grant;
           checkPage();
           requireMatch(!closing);
-          return await route.fulfill({ status: 200, json: session, headers: { 'access-control-allow-origin': origin } });
+          return await route.fulfill(reply);
         }
+        if (url.origin === origins.kong) return await forwardGateway(route, origin, 20_000);
         // Playwright only routes the first hop of a redirect chain. Never continue a 30x
         // carrying a bearer token, cookies or a form body to an unverified destination.
         const response = await route.fetch({ maxRedirects: 0, timeout: 20_000 });
@@ -137,9 +148,9 @@ async function withAccount(browser, binding, role, journey) {
         await route.abort().catch(() => {});
       }
     });
-    const session = () => {
+    const session = async () => {
       requireMatch(grant);
-      return grant;
+      return (await grant).session;
     };
     await journey({ page, origin, form, checkPage, session, binding, role });
     checkPage();

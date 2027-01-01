@@ -19,6 +19,7 @@ const receipt = {
   reference: accounts.sender_user.shipment.tracking_number,
 };
 let proveDevSlotBrowser;
+let slotUserId;
 let sha256;
 let manifest;
 
@@ -46,6 +47,7 @@ beforeAll(async () => {
   jest.doMock('@playwright/test', playwright);
   jest.unstable_mockModule('@playwright/test', playwright);
   ({ proveDevSlotBrowser } = await import('../../../scripts/deploy/dev-slot-browser.mjs'));
+  ({ slotUserId } = await import('../../../scripts/deploy/dev-slot-journeys.mjs'));
   const { journeyFixture } = await import('../../../scripts/deploy/dev-sweep-users.mjs');
   receipt.phoneLast3 = journeyFixture(slotId).tracking.phoneLast3;
   const runtime = await import('../../../config/ops/images/dev-runtime/profile.mjs');
@@ -66,6 +68,13 @@ afterEach(() => jest.restoreAllMocks());
 
 function fixture(fault) {
   const grants = [];
+  const handoffs = [];
+  const preflights = [];
+  const consoleOrigin = 'https://' + hosts['console-v2'];
+  const portalOrigin = 'https://' + hosts.portal;
+  const landingOrigin = 'https://' + hosts.landing;
+  const cors = (origin, kind) => fault === kind + ' missing' ? {}
+    : { 'access-control-allow-origin': fault === kind + ' denied' ? gateway : fault === 'wildcard' ? '*' : origin };
   const logouts = [];
   const markers = [];
   const contexts = [];
@@ -90,18 +99,32 @@ function fixture(fault) {
         headers: { location: fault === 'redirect' && pathname !== '/' ? destination + '?next=other' : destination } });
     }
     expect(url.startsWith(gateway + '/')).toBe(true);
+    if (options.method === 'OPTIONS') {
+      const { origin, 'access-control-request-headers': names } = options.headers;
+      preflights.push([origin, pathname, names]);
+      expect(options.headers).toEqual({ origin, 'access-control-request-method': 'POST', 'access-control-request-headers': names });
+      const kind = pathname.startsWith('/functions') ? 'tracking' : pathname.startsWith('/rest') ? 'rpc'
+        : origin === portalOrigin ? 'portal' : 'auth';
+      return new Response(null, { status: fault === kind + ' OPTIONS' ? 403 : fault === 'OPTIONS redirect' ? 307 : 204,
+        headers: { ...cors(origin, kind + ' preflight'), 'access-control-allow-methods': fault === 'method' ? 'GET' : 'POST, OPTIONS',
+          'access-control-allow-headers': fault === 'headers' ? 'apikey,content-type'
+            : fault === 'no authorization' ? '*' : names.toUpperCase() } });
+    }
     expect(options.headers.apikey).toBe(key);
     if (pathname === '/auth/v1/token') {
       const role = roles[grants.length];
       const { email, password } = accounts[role];
       expect(JSON.parse(options.body)).toEqual({ email, password });
-      const id = randomUUID();
+      const id = fault === 'user' || (fault === 'sender id' && role === 'sender_user_other')
+        ? randomUUID() : slotUserId(slotId, role);
       session = {
         user: { email, id, role: 'authenticated', app_metadata: { dev_design_sweep: fault === 'role' ? 'other' : role } },
-        access_token: token({ sub: id, role: 'authenticated' }), refresh_token: randomBytes(20).toString('hex'),
+        access_token: token({ sub: fault === 'subject' ? randomUUID() : id, role: 'authenticated' }),
+        refresh_token: randomBytes(20).toString('hex'),
       };
       grants.push(session.access_token);
-      return Response.json(session);
+      const origin = role === 'dispatcher' ? consoleOrigin : portalOrigin;
+      return Response.json(session, { headers: cors(origin, role === 'dispatcher' ? 'auth' : 'portal') });
     }
     expect(options.headers.authorization).toBe('Bearer ' + session.access_token);
     if (pathname === '/auth/v1/logout') {
@@ -114,6 +137,16 @@ function fixture(fault) {
       scope_id: organizationId, role_keys: ['dispatcher'], granted_capabilities: dispatcher.required } });
   });
 
+  async function routed(handle, req, kind) {
+    let forwarded = false;
+    const response = { status: () => 200, headers: () => cors(req.headers().origin, kind) };
+    await handle({ request: () => req, abort: jest.fn(), fetch: async ({ maxRedirects }) => {
+      expect(maxRedirects).toBe(0);
+      return response;
+    }, fulfill: result => { forwarded = result.response === response; } });
+    if (!forwarded) throw new Error('request refused');
+  }
+
   function newContext(options) {
     expect(options).toEqual({ acceptDownloads: false, serviceWorkers: 'block' });
     const role = roles[contexts.length];
@@ -125,15 +158,17 @@ function fixture(fault) {
     let currentUrl;
     let route;
     const fields = {};
-    const headers = () => ({ apikey: key, 'content-profile': 'api',
+    const origin = consoleApp ? consoleOrigin : portalOrigin;
+    const headers = () => ({ origin, apikey: key, 'content-type': 'application/json', 'content-profile': 'api',
       authorization: 'Bearer ' + (fault === 'session' ? key : session.access_token) });
-    function emit(name, payload, resource) {
+    async function emit(name, payload, resource) {
       const result = {
         url: () => gateway + '/rest/v1/rpc/' + name,
-        request: () => ({ method: () => 'POST', frame: () => frame, headers, allHeaders: headers,
-          postDataJSON: () => ({ p_resource: resource }) }),
+        request: () => ({ url: result.url, isNavigationRequest: () => false, method: () => 'POST',
+          frame: () => frame, headers, allHeaders: headers, postDataJSON: () => ({ p_resource: resource }) }),
         ok: () => true, json: () => payload,
       };
+      await routed(route, result.request(), 'rpc');
       const waiter = waiters.find(entry => entry.match(result));
       if (!waiter) throw new Error('RPC did not match');
       waiter.resolve(result);
@@ -149,16 +184,23 @@ function fixture(fault) {
       if (fault === 'nonempty' && role === 'sender_user_empty') items.push({});
       if (fault === 'sibling' && role === 'sender_user_other') items[0].sender_id = receipt.senderId;
       const resource = consoleApp ? 'shipments' : 'shipment_directory';
-      emit('ui_list_resource_v1', { resource, offset: 0, total: items.length, has_more: false, items }, resource);
+      return emit('ui_list_resource_v1', { resource, offset: 0, total: items.length, has_more: false, items }, resource);
     }
     async function click() {
       expect(fields.email).toBe(account.email);
       expect(fields.password).not.toBe(account.password);
       const url = (fault === 'origin' ? 'https://other.example.test' : gateway) + '/auth/v1/token?grant_type=password';
       const req = { method: () => 'POST', url: () => url, frame: () => frame, isNavigationRequest: () => false,
-        postDataJSON: () => fields, headers: () => ({ apikey: key }) };
+        postDataJSON: () => fields, headers: () => ({ origin: fault === 'foreign origin' ? landingOrigin : origin,
+          apikey: key, authorization: 'Bearer ' + key, 'content-type': 'application/json;charset=UTF-8',
+          'x-client-info': 'fixture', 'x-supabase-api-version': 'fixture', 'sec-fetch-mode': 'cors', accept: '*/*' }) };
       let handedOff = false;
-      const attempt = { request: () => req, abort: jest.fn(async () => {}), fulfill: ({ json }) => { handedOff = json?.user.id === session.user.id; } };
+      const attempt = { request: () => req, abort: jest.fn(async () => {}), fulfill: ({ status, body, headers }) => {
+        handoffs.push(role);
+        expect(status).toBe(200);
+        expect(headers['access-control-allow-origin']).toBe(fault === 'wildcard' ? '*' : origin);
+        handedOff = body === JSON.stringify(session);
+      } };
       const pending = route(attempt);
       if (fault === 'late grant') throw new Error(passwords);
       await pending;
@@ -169,9 +211,9 @@ function fixture(fault) {
           fetch: async ({ maxRedirects }) => ({ status: () => maxRedirects === 0 ? 307 : 200 }) });
       }
       if (consoleApp) {
-        emit('ui_me_v1', { user: { ...session.user, user_type: role }, org: { id: fault === 'org' ? randomUUID() : organizationId },
+        await emit('ui_me_v1', { user: { ...session.user, user_type: role }, org: { id: fault === 'org' ? randomUUID() : organizationId },
           access_scope: { scope_type: 'tenant', scope_id: null }, support_session: null });
-        list();
+        await list();
       }
     }
     const locator = selector => ({
@@ -191,7 +233,7 @@ function fixture(fault) {
     const page = {
       setDefaultTimeout: jest.fn(), locator, getByTestId: locator, getByRole: locator, getByLabel: locator, keyboard: { press: () => {} },
       mainFrame: () => frame, context: () => context, url: () => currentUrl,
-      goto: async url => { currentUrl = url; if (url.endsWith('/resources/shipments')) list(); },
+      goto: async url => { currentUrl = url; if (url.endsWith('/resources/shipments')) await list(); },
       waitForURL: url => expect(currentUrl).toBe(url),
       waitForResponse: match => new Promise(resolve => waiters.push({ match, resolve })),
     };
@@ -208,15 +250,18 @@ function fixture(fault) {
     route: jest.fn(), goto: async () => ({ ok: () => true }), url: () => 'https://' + hosts.landing + '/track/',
     locator: () => ({ locator: () => ({ fill: value => tracking.push(value), click: jest.fn() }) }),
     waitForFunction: jest.fn(async () => { if (fault === 'challenge') throw new Error(passwords); }),
-    waitForResponse: match => {
+    waitForResponse: async match => {
       const result = { url: () => gateway + '/functions/v1/public-shipment-tracking/' + (tracking.length === 1 ? 'lookup' : 'verify'),
-        request: () => ({ method: () => 'POST' }), ok: () => true, json: () => ({ ok: true }) };
+        request: () => ({ url: result.url, method: () => 'POST', headers: () => ({ origin: landingOrigin,
+          'content-type': 'application/json', apikey: key, authorization: 'Bearer ' + key }) }),
+        ok: () => true, json: () => ({ ok: true }) };
+      await routed(page.route.mock.calls[0][1], result.request(), 'tracking');
       expect(match(result)).toBe(true);
       return result;
     },
   };
   const launch = jest.fn(async () => ({ newContext, newPage: () => page, close: closed }));
-  return { network, markers, grants, logouts, launch, tracking, contexts, closed, calls };
+  return { network, markers, grants, handoffs, preflights, logouts, launch, tracking, contexts, closed, calls };
 }
 
 test('binds both marker passes, four distinct sessions, exact authenticated rows and real tracking steps', async () => {
@@ -227,11 +272,30 @@ test('binds both marker passes, four distinct sessions, exact authenticated rows
   expect(run.markers).toEqual([...Array(2)].flatMap(() => ['console', 'console-v2', 'portal', 'landing']));
   expect(run.launch.mock.calls).toEqual([[{ env: {} }], [{ env: {} }]]);
   expect(new Set(run.grants).size).toBe(4);
+  expect(run.handoffs).toEqual(roles);
+  const auth = ['/auth/v1/token', 'apikey,authorization,content-type,x-client-info,x-supabase-api-version'];
+  const rpc = name => ['/rest/v1/rpc/' + name, 'apikey,authorization,content-profile,content-type'];
+  expect(run.preflights).toEqual([
+    ...[auth, rpc('ui_me_v1'), rpc('ui_list_resource_v1')].map(row => ['https://' + hosts['console-v2'], ...row]),
+    ...Array(3).fill([auth, rpc('ui_list_resource_v1')]).flat().map(row => ['https://' + hosts.portal, ...row]),
+    ...['lookup', 'verify'].map(action => ['https://' + hosts.landing,
+      '/functions/v1/public-shipment-tracking/' + action, 'apikey,authorization,content-type']),
+  ]);
+  const requests = run.network.mock.calls.filter(([url, options]) => url.includes('/token?') && options.method === 'POST');
+  expect(requests.map(([, options]) => options.headers.origin)).toEqual(roles.map(role =>
+    'https://' + (role === 'dispatcher' ? hosts['console-v2'] : hosts.portal)));
   expect(run.logouts).toEqual(run.grants);
   expect(run.calls).toEqual(['ui_me_v1', ...Array(4).fill('ui_list_resource_v1')]);
   expect(run.tracking).toEqual([receipt.reference, receipt.phoneLast3]);
   expect(run.closed).toHaveBeenCalledTimes(2);
   for (const context of run.contexts) expect(context.close).toHaveBeenCalledTimes(1);
+});
+
+test('preserves gateway wildcard origins on requests without ambient credentials', async () => {
+  const run = fixture('wildcard');
+  await proveDevSlotBrowser(input(), run.launch);
+  expect(run.handoffs).toEqual(roles);
+  expect(run.logouts).toEqual(run.grants);
 });
 
 test.each([
@@ -258,6 +322,14 @@ test.each([
 test.each([
   ...['initial', 'service', 'status', 'redirect'].map(fault => [fault, 'initial frontend verification', 0]),
   ['origin', 'dispatcher', 0],
+  ...['auth OPTIONS', 'OPTIONS redirect', 'auth preflight missing', 'auth preflight denied', 'method', 'headers',
+    'foreign origin', 'no authorization']
+    .map(fault => [fault, 'dispatcher', 0]),
+  ...['user', 'subject', 'auth missing', 'auth denied', 'rpc OPTIONS', 'rpc missing', 'rpc denied']
+    .map(fault => [fault, 'dispatcher', 1]),
+  ['portal OPTIONS', 'sender_user', 1], ['portal denied', 'sender_user', 2], ['sender id', 'sender_user_other', 3],
+  ...['tracking OPTIONS', 'tracking preflight denied', 'tracking missing', 'tracking denied']
+    .map(fault => [fault, 'tracking', 4]),
   ...['org', 'session', 'role', 'policy', 'repeat', 'forward', 'late grant', 'wrong client', 'duplicate', 'close', 'logout']
     .map(fault => [fault, 'dispatcher', 1]),
   ['scope', 'sender_user', 2], ['leak', 'sender_user', 2], ['sibling', 'sender_user_other', 3],
@@ -266,6 +338,9 @@ test.each([
   const run = fixture(fault);
   await expect(proveDevSlotBrowser(input(), run.launch)).rejects.toEqual(new Error('Synthetic DEV browser proof failed at ' + stage));
   expect(run.grants).toHaveLength(count);
+  if (['user', 'subject', 'sender id', 'auth missing', 'auth denied', 'portal denied'].includes(fault)) {
+    expect(run.handoffs).toEqual(roles.slice(0, count - 1));
+  }
   expect(run.logouts).toEqual(run.grants);
   expect(run.closed).toHaveBeenCalledTimes(stage === 'initial frontend verification' ? 0 : count < 4 || stage === 'sender_user_empty' ? 1 : 2);
   for (const context of run.contexts) expect(context.close).toHaveBeenCalledTimes(1);

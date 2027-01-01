@@ -2,6 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, request as playwrightRequest } from '@playwright/test';
+import { forwardGateway } from './browser-gateway.mjs';
 import { isPreviewOrigin } from './dev-e2e-previews.cjs';
 import { readServedSha, runPublishedJourneys } from './dev-journeys.cjs';
 import { provisionStagingJourneys } from '../deploy/dev-sweep-users.mjs';
@@ -72,11 +73,8 @@ export async function checkTracking(origin, projectOrigin, { reference, phoneLas
     await page.route(url => url.pathname.startsWith(edgePath), async route => {
       const url = new URL(route.request().url());
       if (url.origin !== projectOrigin || url.username || url.password) return route.abort();
-      // A continued POST can follow a 307 outside Playwright's route interception.
       try {
-        const response = await route.fetch({ maxRedirects: 0, timeout: 15_000 });
-        if (response.status() >= 300 && response.status() < 400) return await route.abort();
-        await route.fulfill({ response });
+        await forwardGateway(route, origin, 15_000);
       } catch {
         await route.abort().catch(() => {});
       }
