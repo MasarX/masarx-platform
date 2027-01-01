@@ -1,6 +1,6 @@
-import { withEdgeResponseContext } from "../_shared/mod.mjs";
+import { normalizeUuid, withEdgeResponseContext } from "../_shared/mod.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
+import { canonicalStorageKey, decodeJwtPayload, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { AUTHENTICATED_BROWSER_CORS_HEADERS, resolveCorsPolicy, withCorsJson } from "../_shared/cors.mjs";
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 
@@ -203,6 +203,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
   const workflowRunId = getString(url.searchParams.get("workflow_run_id") ?? body.workflow_run_id);
   const resource = getString(url.searchParams.get("resource") ?? body.resource);
   const id = getString(url.searchParams.get("id") ?? body.id);
+  if (resource === "platform_export") corsHeaders["cache-control"] = "private, no-store";
+  if (workflowRunId && resource === "platform_export") {
+    return withCorsJson(400, { error: "Conflicting download resources." }, corsHeaders);
+  }
   const shipmentId = getString(url.searchParams.get("shipment_id") ?? body.shipment_id);
   const outputUrlPaths = Array.isArray(body.output_url_paths)
     ? body.output_url_paths.map((entry) => getString(entry)).filter(Boolean)
@@ -288,6 +292,40 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
 
   if (!resource || !id) {
     return withCorsJson(400, { error: "resource and id are required." }, corsHeaders);
+  }
+
+  if (resource === "platform_export") {
+    const jobId = normalizeUuid(id);
+    if (!jobId) return withCorsJson(400, { error: "A platform export job id is required." }, corsHeaders);
+    const { data, error } = await userClient.rpc("platform_export_download_v1", { p_job_id: jobId });
+    const artifact = asRecord(data);
+    const bucket = "platform-exports";
+    const key = `${bucket}/${jobId}/export.json`;
+    const deadline = Date.parse(getString(artifact?.expires_at));
+    const seconds = Math.min(120, Math.floor((deadline - Date.now()) / 1000));
+    if (error || artifact?.job_id !== jobId || artifact.bucket !== bucket ||
+        artifact.key !== key || !Number.isFinite(seconds) || seconds < 1) {
+      return withCorsJson(404, { error: "Platform export is unavailable." }, corsHeaders);
+    }
+
+    const { data: signed, error: signingError } = await serviceClient.storage.from(bucket)
+      .createSignedUrls([key], seconds);
+    const signedUrl = signed?.[0]?.signedUrl;
+    const failed = () => withCorsJson(502, { error: "Platform export could not be opened." }, corsHeaders);
+    if (signingError || !signedUrl || !URL.canParse(signedUrl)) return failed();
+
+    const link = new URL(signedUrl);
+    const exp = decodeJwtPayload(link.searchParams.get("token"))?.exp;
+    const now = Date.now();
+    if (link.origin !== new URL(SUPABASE_URL).origin ||
+        link.pathname !== `/storage/v1/object/sign/${bucket}/${key}` ||
+        !Number.isSafeInteger(exp) || exp * 1000 <= now || exp * 1000 > Math.min(deadline, now + seconds * 1000)) return failed();
+    const audit = await serviceClient.rpc("platform_export_audit_download_v1", { p_job_id: jobId });
+    if (audit.error || audit.data !== true || exp * 1000 <= Date.now()) {
+      return withCorsJson(503, { error: "Download audit is unavailable." }, corsHeaders);
+    }
+    const expiresAt = new Date(exp * 1000).toISOString();
+    return withCorsJson(200, { url: publicStorageUrl(signedUrl), expires_at: expiresAt }, corsHeaders);
   }
 
   if (resource === "shipment_pod_asset") {

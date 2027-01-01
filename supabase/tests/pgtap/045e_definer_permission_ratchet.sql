@@ -28,6 +28,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Raises unless the caller manages users in the target''s organization, and lets only platform users act on platform users (20261226155000_session_revocation_takes_effect_v1.sql:135).'),
   ('assert_platform_staff_v1',
    'Requires platform scope and the capability, and raises on denial (20261226150000_tenant_lifecycle_and_support_access_v1.sql).'),
+  ('platform_export_staff_v1',
+   'Requires platform staff with platform_exports.create, a privileged AAL2 session and no support session (20261230112802_platform_cross_tenant_export_jobs_v1.sql).'),
   ('assert_own_tenant_v1',
    'Requires a tenant user with the capability outside a support session, and raises on denial (20261226150000_tenant_lifecycle_and_support_access_v1.sql).'),
   ('user_has_permission_v1',

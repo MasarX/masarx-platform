@@ -318,6 +318,11 @@
       "file": "supabase/migrations/20261230101717_api_contract_views_repair_v1.sql",
       "sha256": "60ba2d18f465eb0829aab00521759c729b4d5bf862a6b0127ce1fc5d47412053",
       "reason": "Reviewed catalog-selected API contract repair. Dynamic view and application-role grants are required to preserve the generic refresh contract while excluding specialized projections and managed schemas."
+    },
+    {
+      "file": "supabase/migrations/20261230112802_platform_cross_tenant_export_jobs_v1.sql",
+      "sha256": "2837d0fb7ca4ec6f9407fa024d7aacccdb7c0c47f6cb792a6e43f4ba4b28ff5a",
+      "reason": "Restrictive policies on storage.objects and storage.buckets deny direct access to platform-exports for anon, authenticated and ui_rpc_executor. No ownership or managed role grants change."
     }
   ]
 }

@@ -15,6 +15,10 @@ CREATE TEMP TABLE definer_execute_allowlist (
 -- A role reachable through PUBLIC or role membership is an EXECUTE grant here.
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
   ('api.check_my_plan_entitlement_v1(text)', '{authenticated}', 'reviewed: answers yes or no for the caller''s own organization', 'postgres'),
+  ('api.platform_export_enqueue_v1(jsonb)', '{authenticated}', 'platform_exports.create, privileged platform session and requester only', 'postgres'),
+  ('api.platform_export_cancel_v1(jsonb)', '{authenticated}', 'platform_exports.create, privileged platform session and requester only', 'postgres'),
+  ('api.platform_export_download_v1(uuid)', '{authenticated}', 'platform_exports.create, privileged platform session and requester only', 'postgres'),
+  ('api.ui_platform_export_jobs_v1()', '{authenticated}', 'platform_exports.create, privileged platform session and requester only', 'postgres'),
   ('api.saas_admin_organization_v1(uuid)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_admin_overview_v1()', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.saas_assign_plan_v1(jsonb)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
