@@ -33,19 +33,22 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_te
 DECLARE v_job public.platform_export_jobs;
 BEGIN
   PERFORM public.platform_export_assert_worker_v1();
-  UPDATE public.platform_export_jobs SET status = 'processing', started_at = COALESCE(started_at, statement_timestamp()), updated_at = statement_timestamp()
-    WHERE id = p_job_id AND status = 'queued' RETURNING * INTO v_job;
-  IF v_job.id IS NULL THEN
-    SELECT * INTO v_job FROM public.platform_export_jobs WHERE id = p_job_id;
-    IF v_job.id IS NULL THEN RAISE EXCEPTION 'export_job_not_found' USING ERRCODE = 'P0002'; END IF;
-    IF v_job.status <> 'processing' THEN RAISE EXCEPTION 'export_job_not_claimable' USING ERRCODE = '22023'; END IF;
-  ELSE
-    INSERT INTO public.platform_export_job_events (job_id, event_type, metadata)
-    VALUES (v_job.id, 'started', jsonb_build_object('worker', current_user));
+  -- Only the transaction that made the queued-to-processing transition owns the work.
+  UPDATE public.platform_export_jobs
+     SET status = 'processing', started_at = statement_timestamp(), updated_at = statement_timestamp()
+   WHERE id = p_job_id AND status = 'queued'
+   RETURNING * INTO v_job;
+  IF NOT FOUND THEN
+    IF NOT EXISTS (SELECT 1 FROM public.platform_export_jobs WHERE id = p_job_id) THEN
+      RAISE EXCEPTION 'export_job_not_found' USING ERRCODE = 'P0002';
+    END IF;
+    RAISE EXCEPTION 'export_job_not_claimable' USING ERRCODE = '22023';
   END IF;
   IF NOT public.platform_export_scope_open_v1(p_job_id) THEN
     RAISE EXCEPTION 'export_scope_unavailable' USING ERRCODE = '42501';
   END IF;
+  INSERT INTO public.platform_export_job_events (job_id, event_type, metadata)
+  VALUES (v_job.id, 'started', jsonb_build_object('worker', auth.role()));
   RETURN public.platform_export_job_json_v1(v_job.id);
 END;
 $function$;

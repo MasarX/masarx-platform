@@ -103,7 +103,9 @@ BEGIN
   redaction_job := (result ->> 'id')::uuid;
   SET LOCAL ROLE service_role;
   PERFORM pg_temp.act_as(NULL, 'service_role');
-  PERFORM api.platform_export_claim_v1(redaction_job);
+  RETURN NEXT is(api.platform_export_claim_v1(redaction_job) ->> 'status', 'processing', 'first claim starts the job');
+  RETURN NEXT throws_ok(format('SELECT api.platform_export_claim_v1(%L)', redaction_job),
+    '22023', 'export_job_not_claimable', 'a duplicate delivery cannot also claim in-progress work');
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, outsider, 'addresses'), 'export_scope_not_selected%', 'a worker cannot read an unselected tenant');
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, target, 'users'), 'export_scope_not_selected%', 'a worker cannot read an unselected dataset');
   result := api.platform_export_read_page_v1(redaction_job, target, 'addresses');
@@ -111,6 +113,8 @@ BEGIN
   RETURN NEXT is(redacted ->> 'id', address::text, 'the selected address is returned');
   RETURN NEXT ok(NOT (redacted ?| address_fields), 'address exports remove address and derived coordinate keys');
   RESET ROLE;
+  RETURN NEXT is((SELECT count(*) FROM public.platform_export_job_events
+    WHERE job_id = redaction_job AND event_type = 'started'), 1::bigint, 'a job starts only once');
   UPDATE public.platform_export_redaction_policies SET active = false WHERE policy_key = 'standard';
   SET LOCAL ROLE service_role;
   RETURN NEXT throws_like(format('SELECT api.platform_export_read_page_v1(%L,%L,%L)', redaction_job, target, 'addresses'), 'redaction_policy_unknown%', 'inactive policies stop page reads');
@@ -147,6 +151,16 @@ BEGIN
     'signed_artifact_invalid%', 'a worker cannot set more than a day of availability');
   RETURN NEXT throws_like(format(complete_job, artifact), 'export_artifact_unavailable%', 'a missing file cannot be published');
   INSERT INTO storage.objects (bucket_id, name, owner, owner_id) VALUES ('platform-exports', export_key, staff, staff::text);
+  RETURN NEXT throws_ok(format(complete_job, artifact || jsonb_build_object('artifact_expires_at', now() - interval '1 second')),
+    '22023', 'signed_artifact_invalid', 'an uploaded but expired artifact cannot be published');
+  RESET ROLE;
+  UPDATE public.platform_export_redaction_policies SET active = false WHERE policy_key = 'standard';
+  SET LOCAL ROLE service_role;
+  RETURN NEXT throws_ok(format(complete_job, artifact), '42501', 'export_scope_unavailable',
+    'a policy disabled after upload blocks publication');
+  RESET ROLE;
+  UPDATE public.platform_export_redaction_policies SET active = true WHERE policy_key = 'standard';
+  SET LOCAL ROLE service_role;
   RETURN NEXT is(api.platform_export_complete_v1(artifact) ->> 'status', 'ready', 'a scoped artifact can be published');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(admin);
