@@ -11,10 +11,8 @@ const MANIFEST_PATH = path.join(ROOT, 'docs', 'api', 'operation-manifest.json');
 const LLMS_PATH = path.join(ROOT, 'docs', 'api', 'llms.txt');
 const SURFACE_DOC_PATH = path.join(ROOT, 'docs', 'api', 'public-surface.md');
 const AUDIT_PATH = path.join(ROOT, 'config', 'edge', 'public-surface-audit.json');
-const SURFACES = new Set(['public', 'compatibility', 'browser-only', 'internal']);
-const METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'trace']);
+const { SURFACES, METHODS, parseUtcDate, validateVersionedLink, listRoutes, resolveCatalog } = require('../edge/functions-registry');
 const PUBLIC_SURFACES = new Set(['public']);
-const VERSIONED_PATH = /(?:^|\/)v[0-9]+(?:\/|$)/;
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
@@ -35,69 +33,8 @@ function writeOrCheck(filePath, content, check) {
   fs.writeFileSync(filePath, output, 'utf8');
 }
 
-function parseUtcDate(value, label) {
-  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} must be an ISO-8601 UTC timestamp`);
-  const raw = value.trim();
-  if (!/(?:Z|[+\-]00:00)$/.test(raw)) throw new Error(`${label} must use UTC (Z or +00:00)`);
-  const timestamp = Date.parse(raw);
-  if (!Number.isFinite(timestamp)) throw new Error(`${label} must be an ISO-8601 UTC timestamp`);
-  return new Date(timestamp);
-}
-
-function validateVersionedLink(value, label = 'route.deprecation_link') {
-  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required for deprecated routes`);
-  const raw = value.trim();
-  let parsed;
-  try { parsed = new URL(raw, 'https://docs.masarx.example.invalid'); } catch { throw new Error(`${label} must be a valid URL or path`); }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(`${label} must use http(s)`);
-  if (!VERSIONED_PATH.test(parsed.pathname)) throw new Error(`${label} must include a versioned path such as /v1/`);
-  return raw;
-}
-
-function validateRoute(route, name) {
-  if (!route || typeof route.path !== 'string' || !route.path.startsWith('/')) throw new Error(`${name}: route.path is required`);
-  if (!Array.isArray(route.methods) || route.methods.length === 0) throw new Error(`${name}: route.methods is required`);
-  for (const method of route.methods) {
-    if (!METHODS.has(String(method).toLowerCase())) throw new Error(`${name}: invalid route method ${method}`);
-  }
-  if (route.version !== 'v1') throw new Error(`${name}: route.version must be v1`);
-  if (typeof route.deprecated !== 'boolean') throw new Error(`${name}: route.deprecated must be boolean`);
-  if (route.deprecated) {
-    const sunset = parseUtcDate(route.sunset, `${name}: route.sunset`);
-    validateVersionedLink(route.deprecation_link, `${name}: route.deprecation_link`);
-    route.sunset = sunset.toISOString();
-  } else if (route.sunset !== null && route.sunset !== undefined) {
-    throw new Error(`${name}: non-deprecated routes must set sunset to null`);
-  }
-}
-
 function loadRegistry(registryPath = REGISTRY_PATH) {
-  const registry = readJson(registryPath);
-  if (!Array.isArray(registry.functions)) throw new Error('config/edge/functions.json must contain functions[]');
-  const catalogByName = new Map(
-    Array.isArray(registry.public_api_catalog)
-      ? registry.public_api_catalog.map((entry) => [entry.name, entry])
-      : [],
-  );
-  const names = new Set();
-  for (const sourceEntry of registry.functions) {
-    const entry = { ...sourceEntry, ...(catalogByName.get(sourceEntry.name) || {}) };
-    if (!entry || typeof entry.name !== 'string' || !entry.name) throw new Error('Every Edge Function needs a name');
-    if (names.has(entry.name)) throw new Error(`Duplicate Edge Function: ${entry.name}`);
-    names.add(entry.name);
-    if (!SURFACES.has(entry.surface)) throw new Error(`${entry.name}: surface must be public, compatibility, browser-only, or internal`);
-    const routes = listRoutes(entry);
-    if (routes.length === 0) throw new Error(`${entry.name}: at least one route is required`);
-    routes.forEach((route) => validateRoute(route, entry.name));
-  }
-  return registry.functions.map((sourceEntry) => ({
-    ...sourceEntry,
-    ...(catalogByName.get(sourceEntry.name) || {}),
-  }));
-}
-
-function listRoutes(entry) {
-  return [entry.route, ...(Array.isArray(entry.routes) ? entry.routes : []), ...(Array.isArray(entry.route?.subroutes) ? entry.route.subroutes : [])].filter(Boolean);
+  return resolveCatalog(readJson(registryPath));
 }
 
 function operationId(entry, method, route = entry.route) {
@@ -283,10 +220,9 @@ function buildLlms(manifest) {
 function buildSurfaceDoc(entries) {
   const lines = ['# Public API surface', '', '> Generated from `config/edge/functions.json`. Browser-only and internal classifications remain in the private audit artifact.', '', '| Edge Function | Surface | Route | Auth | Published | English boundary | الحد العربي |', '| --- | --- | --- | --- | --- | --- | --- |'];
   for (const entry of entries) {
-    if (!PUBLIC_SURFACES.has(entry.surface)) continue;
     for (const route of listRoutes(entry)) {
-      const boundary = entry.surface === 'compatibility' ? 'Compatibility adapter' : 'Tenant and role scoped';
-      lines.push(`| \`${entry.name}\` | ${entry.surface} | \`${route.path}\` | ${entry.auth_mode} | yes | ${boundary} | ${entry.surface === 'compatibility' ? 'مسار توافق' : 'محدد بالمستأجر والصلاحية'} |`);
+      if (!isPublished(entry, route)) continue;
+      lines.push(`| \`${entry.name}\` | ${entry.surface} | \`${route.path}\` | ${entry.auth_mode} | yes | Tenant and role scoped | محدد بالمستأجر والصلاحية |`);
     }
   }
   lines.push('', 'Browser-only and internal routes are omitted from all public artifacts. Their full classification is retained in `config/edge/public-surface-audit.json` for private audit and drift checks.');
@@ -299,8 +235,7 @@ function buildArtifacts(entries, spec) {
 }
 
 function checkSource(entries) {
-  const registry = { functions: entries, public_api_catalog: entries };
-  const failures = sourceInventory.checkSourceAgainstRegistry(registry);
+  const failures = sourceInventory.checkSourceAgainstRegistry({ functions: entries });
   if (failures.length) throw new Error(`Source/catalog drift detected:\n- ${failures.join('\n- ')}`);
 }
 
