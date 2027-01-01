@@ -177,7 +177,7 @@ async function maybeVisible(locator: Locator): Promise<boolean> {
   }
 }
 
-async function signInThroughConsoleUi(
+export async function signInThroughConsoleUi(
   page: Page,
   credentials = resolveLiveAuthCredentials(),
   beforeSignIn?: () => void,

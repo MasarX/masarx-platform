@@ -1,3 +1,4 @@
+import { assertSenderScope, portalShipmentList } from "./utils/signed-in-browser";
 import { expect, test } from "@playwright/test";
 import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
@@ -10,34 +11,14 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
   test(`Portal sender sees the loaded shipment list (${state})`, async ({ context }) => {
     const servedSha = readServedAppSha("portal");
     const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
-    const accountMenu = page.getByTestId("portal-app-shell-account-menu");
-    const assertSenderScope = async () => {
-      const trigger = page.getByTestId("ui-context-strip-details-trigger");
-      const details = page.getByTestId("ui-context-strip-details");
-
-      await page.getByTestId("portal-app-shell-account-open").click();
-      await trigger.click();
-      await expect(details).toHaveAttribute("open", "");
-      await expect(page.getByTestId("ui-context-strip-detail-scopeType")).toHaveText("sender");
-      expect(await page.getByTestId("ui-context-strip-detail-scopeId").textContent()).toBe(scopeId);
-      await trigger.click();
-      await expect(details).not.toHaveAttribute("open");
-      await page.keyboard.press("Escape");
-      await expect(accountMenu).toHaveCount(0);
-    };
     const ready = page.getByRole("main").getByTestId("portal-resource-ready");
-    const list = ready.locator(`[data-testid="portal-resource-table"][data-state="${reference ? "ready" : "empty"}"]`);
-    // One row per shipment: a table row on a wide screen, a link to the shipment on a phone.
-    const rows = list.locator('tbody tr, a[href*="id="]');
-    const content = reference
-      ? rows.getByText(reference, { exact: true })
-      : list.getByText("No shipments yet.", { exact: true });
+    const { rows, content } = portalShipmentList(ready, reference);
 
-    await assertSenderScope();
+    await assertSenderScope(page, scopeId);
     const target = new URL(route, page.url()).href;
     await page.goto(target, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(target);
-    await assertSenderScope();
+    await assertSenderScope(page, scopeId);
     await expect(ready).toBeVisible();
     await expect(content).toBeVisible();
     await expect(rows).toHaveCount(reference ? 1 : 0);

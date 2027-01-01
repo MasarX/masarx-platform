@@ -7,7 +7,7 @@ const project = 'https://' + ['a'.repeat(20), 'supabase', 'co'].join('.');
 const fixture = { reference: 'F'.repeat(32), phoneLast3: String(123) };
 const endpoint = project + '/functions/v1/public-shipment-tracking/';
 
-function mockPublication({ wrongResult = false, wrongTarget = false } = {}) {
+function mockPublication({ wrongResult = false, wrongTarget = false, unauthorized = false } = {}) {
   let action;
   const calls = [];
   const page = {
@@ -39,7 +39,7 @@ function mockPublication({ wrongResult = false, wrongTarget = false } = {}) {
       const response = {
         url: () => (wrongTarget ? 'https://other.example.invalid' + new URL(endpoint).pathname : endpoint) + action,
         request: () => ({ method: () => 'POST' }),
-        ok: () => true,
+        ok: () => !(unauthorized && action === 'verify'),
         json: async () => ({ ok: true }),
       };
       if (!predicate(response)) throw new Error('unexpected tracking publication');
@@ -64,9 +64,121 @@ test('requires both real publication requests and the exact rendered synthetic t
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+const trackingHeaders = {
+  origin, 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer synthetic', apikey: 'synthetic',
+};
+const preflightHeaders = { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'POST',
+  'access-control-allow-headers': 'content-type, apikey, authorization' };
+function trackingRoute(url, body, headers = trackingHeaders) {
+  return {
+    request: () => ({ url: () => url, method: () => 'POST', headers: () => headers, postDataBuffer: () => body }),
+    abort: jest.fn(async () => {}), fulfill: jest.fn(),
+  };
+}
+
+test.each([undefined, 'ambient=present'])('tracking omits browser cookies across lookup and verification (initial %s)', async initial => {
+  const { checkTracking } = await import('../../../scripts/ci-hosted/stg-journeys.mjs');
+  const { launch, page } = mockPublication();
+  await checkTracking(origin, project, fixture, {}, launch);
+  const [, handle] = page.route.mock.calls[0];
+  const seen = [];
+  let cookie = initial;
+  const gateway = (url, headers) => {
+    seen.push(headers.cookie);
+    const lookup = url === endpoint + 'lookup';
+    const status = headers.cookie ? 403 : lookup ? 201 : 200;
+    return Response.json({ ok: status < 400 }, { status, headers: {
+      'access-control-allow-origin': origin, 'content-encoding': 'gzip', 'content-length': '100',
+      ...(lookup && { 'set-cookie': 'lookup=present; Secure; HttpOnly' }),
+    } });
+  };
+  const network = jest.spyOn(global, 'fetch').mockImplementation(async (url, options) => options.method === 'OPTIONS'
+    ? new Response(null, { status: 204, headers: preflightHeaders }) : gateway(url, options.headers));
+  const routes = ['lookup', 'verify'].map(action => trackingRoute(endpoint + action, Buffer.from(' { "action": "' + action + '" } ')));
+  try {
+    for (const route of routes) {
+      // Playwright's API request context attaches and stores cookies even for credentials: 'omit'.
+      route.fetch = async () => {
+        const response = gateway(route.request().url(), { ...trackingHeaders, cookie });
+        cookie = response.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+        return { status: () => response.status, headers: () => Object.fromEntries(response.headers) };
+      };
+      await handle(route);
+    }
+    expect(seen).toEqual([undefined, undefined]);
+    expect(cookie).toBe(initial);
+    for (const [index, route] of routes.entries()) {
+      const req = route.request();
+      expect(network).toHaveBeenCalledWith(req.url(), expect.objectContaining({
+        method: 'POST', headers: trackingHeaders, body: req.postDataBuffer(),
+        credentials: 'omit', redirect: 'manual', signal: expect.any(AbortSignal),
+      }));
+      expect(route.fulfill).toHaveBeenCalledWith({
+        status: index ? 200 : 201, body: Buffer.from('{"ok":true}'),
+        headers: { 'access-control-allow-origin': origin, 'content-type': 'application/json' },
+      });
+    }
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test('tracking POSTs stay on the verified Edge origin even on redirects', async () => {
+  const { checkTracking } = await import('../../../scripts/ci-hosted/stg-journeys.mjs');
+  const { launch, page } = mockPublication();
+  await checkTracking(origin, project, fixture, {}, launch);
+  const [, handle] = page.route.mock.calls[0];
+  const attempt = url => trackingRoute(url, Buffer.from('{}'));
+  const external = attempt('https://other.example.test/functions/v1/public-shipment-tracking/verify');
+  const cookie = trackingRoute(endpoint + 'lookup', Buffer.from('{}'), { ...trackingHeaders, cookie: 'ambient=present' });
+  const redirect = attempt(endpoint + 'lookup');
+  const direct = attempt(endpoint + 'verify');
+  const missing = attempt(endpoint + 'lookup');
+  const denied = attempt(endpoint + 'verify');
+  const blocked = attempt(endpoint + 'lookup');
+  const unauthorized = attempt(endpoint + 'verify');
+  const responses = [
+    new Response(null, { status: 307, headers: { location: external.request().url(), 'access-control-allow-origin': origin } }),
+    Response.json({ ok: true }, { headers: { 'access-control-allow-origin': origin } }),
+    Response.json({ ok: true }),
+    Response.json({ ok: true }, { headers: { 'access-control-allow-origin': project } }),
+    Response.json({ ok: false }, { status: 401, headers: { 'access-control-allow-origin': origin, 'set-cookie': 'failed=yes' } }),
+  ];
+  const network = jest.spyOn(global, 'fetch').mockImplementation(async (_, options) => options.method === 'OPTIONS'
+    ? new Response(null, { status: 204, headers: preflightHeaders }) : responses.shift());
+  try {
+    await handle(external);
+    await handle(cookie);
+    expect(network).not.toHaveBeenCalled();
+    for (const route of [redirect, direct, missing, denied, unauthorized]) await handle(route);
+    network.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await handle(blocked);
+    expect(network.mock.calls.map(([, options]) => options.method)).toEqual([
+      ...Array(5).fill(['OPTIONS', 'POST']).flat(), 'OPTIONS',
+    ]);
+    expect(network).toHaveBeenCalledWith(endpoint + 'verify', expect.objectContaining({
+      method: 'OPTIONS', redirect: 'manual', headers: { origin, 'access-control-request-method': 'POST',
+        'access-control-request-headers': 'apikey,authorization,content-type' },
+    }));
+    expect(network.mock.calls.every(([url]) => url.startsWith(endpoint))).toBe(true);
+  } finally {
+    network.mockRestore();
+  }
+  for (const route of [external, cookie, redirect, missing, denied, blocked]) {
+    expect(route.abort).toHaveBeenCalledTimes(1);
+    expect(route.fulfill).not.toHaveBeenCalled();
+  }
+  expect(direct.fulfill).toHaveBeenCalledTimes(1);
+  expect(unauthorized.fulfill).toHaveBeenCalledWith({
+    status: 401, body: Buffer.from('{"ok":false}'),
+    headers: { 'access-control-allow-origin': origin, 'content-type': 'application/json' },
+  });
+});
+
 test.each([
   [{ wrongResult: true }, 'incorrect rendered tracking result'],
   [{ wrongTarget: true }, 'unexpected tracking publication'],
+  [{ unauthorized: true }, 'published tracking verify'],
 ])('fails a broken candidate tracking publication (%j)', async (options, expected) => {
   const { checkTracking } = await import('../../../scripts/ci-hosted/stg-journeys.mjs');
   const { launch, close } = mockPublication(options);
