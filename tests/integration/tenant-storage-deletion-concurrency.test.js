@@ -1,8 +1,56 @@
 const { randomUUID } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { Client } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
 
-test('a worker cannot race a reclaim, ownership quarantine or path reservation', async () => {
+const locked = query => expect(query).rejects.toMatchObject({ code: '55P03' });
+const denied = query => expect(query).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
+const attempt = worker => worker.query('DELETE FROM pg_temp.deletion_probe');
+
+async function checkRetrySuspension(writer, worker, org, objectId) {
+  // Use the same rollback-only preflight as pgTAP on stacks awaiting retention.
+  await worker.query("BEGIN; RESET ROLE; SET LOCAL lock_timeout = '2s'");
+  await worker.query(readFileSync(join(__dirname, '../../supabase/tests/helpers/tenant_storage_fixture.psql'), 'utf8'));
+  const { rows: [{ pid }] } = await worker.query('SELECT pg_backend_pid() AS pid');
+  await worker.query('SET LOCAL ROLE service_role; SAVEPOINT before_delete');
+
+  // The scheduler owns the request before taking the lifecycle lock. The old
+  // guard read eligibility without locking and then blocked only on lifecycle.
+  await writer.query('BEGIN');
+  await writer.query('SELECT FROM public.tenant_storage_requests_v1 WHERE organization_id=$1 FOR UPDATE', [org]);
+  await writer.query('SELECT FROM public.organization_lifecycle WHERE organization_id=$1 FOR UPDATE', [org]);
+  const suspend = () => writer.query(`UPDATE public.tenant_storage_requests_v1
+    SET failure_count=1, scan_complete=false, next_run_at=clock_timestamp()+interval '5 minutes'
+    WHERE organization_id=$1`, [org]);
+  let finished = false;
+  const pending = Promise.allSettled([attempt(worker)]).finally(() => { finished = true; });
+  let blocked = false;
+  while (!finished && !blocked) {
+    const { rows: [lock] } = await writer.query('SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked', [pid]);
+    blocked = lock.blocked;
+  }
+  expect(blocked).toBe(true);
+  expect((await suspend()).rowCount).toBe(1);
+  await writer.query('COMMIT');
+  expect(await pending).toMatchObject([{
+    status: 'rejected', reason: { code: '42501', message: 'storage_delete_permit_invalid' },
+  }]);
+  await worker.query('ROLLBACK TO before_delete; RESET ROLE');
+  expect((await worker.query('SELECT id FROM pg_temp.deletion_probe')).rows).toEqual([{ id: objectId }]);
+
+  // The same permit works once eligible, and suspension cannot overtake it.
+  await writer.query(`UPDATE public.tenant_storage_requests_v1 SET failure_count=0, scan_complete=true,
+    next_run_at=clock_timestamp() WHERE organization_id=$1`, [org]);
+  await worker.query('SET LOCAL ROLE service_role');
+  expect((await attempt(worker)).rowCount).toBe(1);
+  await writer.query("BEGIN; SET LOCAL lock_timeout = '200ms'");
+  await locked(suspend());
+  await writer.query('ROLLBACK');
+  await worker.query('ROLLBACK');
+}
+
+test('a worker cannot race retry suspension, reclaim, ownership quarantine or path reservation', async () => {
   const { DATABASE_URL } = process.env;
   if (!DATABASE_URL) throw new Error('DATABASE_URL is required for queue concurrency');
   assertLoopbackOnly({ DATABASE_URL }, 'tenant storage lease fixture');
@@ -11,8 +59,6 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
   const key = org + '/race';
   const heldKey = org + '/held';
   let hasPreflight = false;
-  const locked = query => expect(query).rejects.toMatchObject({ code: '55P03' });
-  const denied = query => expect(query).rejects.toMatchObject({ code: '42501', message: 'storage_delete_permit_invalid' });
   const authorize = token => worker.query('SELECT public.tenant_storage_authorize_deletion_v1($1,$2) AS allowed', [id, token]);
   const acknowledge = token => worker.query('SELECT api.tenant_storage_record_deletion_v1($1,$2,true) AS accepted', [id, token]);
   const register = () => worker.query("SELECT public.register_storage_object_ownership_v1('labels',$1,$2,'artifacts',$3)", [key, org, randomUUID()]);
@@ -47,10 +93,9 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
     await worker.query('CREATE TEMP TABLE deletion_probe(id uuid, bucket_id text, name text)');
     await worker.query('CREATE TRIGGER guard BEFORE DELETE ON deletion_probe FOR EACH ROW EXECUTE FUNCTION public.tenant_storage_guard_delete_v1()');
     await worker.query("INSERT INTO deletion_probe VALUES ($1,'labels',$2)", [objectId, heldKey]);
-    const attempt = () => worker.query('DELETE FROM pg_temp.deletion_probe');
     await worker.query('GRANT DELETE ON pg_temp.deletion_probe TO service_role; SET ROLE service_role');
     await worker.query("SET request.method='DELETE'; SET storage.operation='storage.object.delete'; SET request.jwt.claim.role='service_role'; SET request.headers=''");
-    await locked(attempt());
+    await locked(attempt(worker));
     await locked(register());
     await writer.query('COMMIT');
     await expect(register()).rejects.toMatchObject({ code: '42501', message: 'storage_path_reserved_for_erasure' });
@@ -64,21 +109,22 @@ test('a worker cannot race a reclaim, ownership quarantine or path reservation',
          object_id=$3,status='processing',attempts=1,lease_token=$4,lease_until='infinity',
          next_attempt_at='infinity',delete_authorized_at=clock_timestamp(),deleted_at=NULL`,
       [org, heldKey, objectId, hold]);
-    await denied(attempt());
+    await denied(attempt(worker));
     await worker.query("SELECT set_config('request.headers',$1,false)", [JSON.stringify({ 'x-tenant-storage-lease': hold })]);
+    await checkRetrySuspension(writer, worker, org, objectId);
     if (!hasPreflight) {
-      await denied(attempt());
+      await denied(attempt(worker));
     } else {
       await writer.query("SET lock_timeout = '200ms'; BEGIN");
       await writer.query(`INSERT INTO public.retention_legal_holds(id,relation_name,record_id,organization_id,reason,released_at)
          VALUES ($1,'storage.objects',$2,$3,'synthetic concurrent hold',clock_timestamp()+interval '1 day')`,
         [hold, objectId, org]);
-      await locked(attempt());
+      await locked(attempt(worker));
       await writer.query('COMMIT');
-      await denied(attempt());
+      await denied(attempt(worker));
       await writer.query('UPDATE public.retention_legal_holds SET released_at=statement_timestamp() WHERE id=$1', [hold]);
       await worker.query('BEGIN');
-      expect((await attempt()).rowCount).toBe(1);
+      expect((await attempt(worker)).rowCount).toBe(1);
       const reapply = () => writer.query('UPDATE public.retention_legal_holds SET released_at=NULL WHERE id=$1', [hold]);
       await locked(reapply());
       await worker.query('COMMIT');
