@@ -74,6 +74,9 @@ fi
 openssl rand -hex 32 | docker run -i "${common[@]}" -e MASARX_PG_SYSTEM_IDENTIFIER -e MASARX_SLOT_ID \
   "$image" /usr/local/bin/masarx-migrate enroll
 docker run "${common[@]}" "$image"
+# A same-release replay skips receipt preflight. Check the CLI-created receipt with the packaged preflight too.
+docker run --rm --network "$network" -e PGPASSWORD -e MASARX_RUN_MIGRATION_ENTRYPOINT=0 "$image" \
+  node -e 'require("./migrate.cjs").verifyExecutorReceipt(process.env.PGPASSWORD)'
 docker run "${common[@]}" "$image"
 [[ "$(db_query 'SELECT slot_id FROM masarx_dev_slot.identity')" == "$MASARX_SLOT_ID" ]]
 [[ "$(db_query 'SHOW cron.launch_active_jobs')" == on ]]
