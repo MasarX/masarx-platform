@@ -151,6 +151,19 @@ $function$;
 REVOKE ALL ON FUNCTION public.support_access_requested_scopes_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.support_access_requested_scopes_v1(jsonb) TO postgres;
 
+-- Use the lifecycle writer's lock order: organization before approval or session.
+CREATE FUNCTION public.lock_support_tenant_v1(v_org uuid) RETURNS void
+LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM 1 FROM public.organizations WHERE id = v_org FOR SHARE;
+  IF NOT FOUND OR EXISTS (SELECT FROM public.organization_lifecycle WHERE organization_id = v_org AND status IN ('closed', 'erased')) THEN
+    RAISE EXCEPTION 'tenant_not_available' USING ERRCODE = 'P0002';
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.lock_support_tenant_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.lock_support_tenant_v1(uuid) TO postgres;
+
 CREATE OR REPLACE FUNCTION public.support_access_request_v1(p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp
 AS $function$
@@ -171,11 +184,7 @@ BEGIN
   IF v_ticket IS NULL OR jsonb_typeof(p_args -> 'ticket_reference') <> 'string' THEN
     RAISE EXCEPTION 'support_access_ticket_required' USING ERRCODE = '22023';
   END IF;
-  -- Serialize new free text with closure, including the first lifecycle transition.
-  PERFORM 1 FROM public.organizations WHERE id = v_org FOR SHARE;
-  IF NOT FOUND OR EXISTS (SELECT FROM public.organization_lifecycle WHERE organization_id = v_org AND status IN ('closed', 'erased')) THEN
-    RAISE EXCEPTION 'tenant_not_available' USING ERRCODE = 'P0002';
-  END IF;
+  PERFORM public.lock_support_tenant_v1(v_org);
   IF v_case IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.support_cases c WHERE c.id = v_case AND c.organization_id = v_org) THEN
     RAISE EXCEPTION 'support_access_case_not_found' USING ERRCODE = '42501';
   END IF;
@@ -195,7 +204,7 @@ BEGIN
   RETURNING id INTO v_id;
   PERFORM public.log_decision(v_org, 'tenant_support_access', 'tenant_support_access_request', v_id,
     'request', 'pending', 'support_access_request_v1', public.current_correlation_id(),
-    jsonb_build_object('actor_user_id', v_actor, 'ticket_reference', v_ticket, 'resource_scopes', v_scopes), v_reason);
+    jsonb_build_object('actor_user_id', v_actor, 'resource_scopes', v_scopes));
   RETURN jsonb_build_object('ok', true, 'request_id', v_id, 'status', 'pending');
 END;
 $function$;
@@ -207,6 +216,7 @@ DECLARE
   v_actor uuid := public.assert_platform_staff_v1('organizations.write');
   v_request public.tenant_support_access_requests;
 BEGIN
+  PERFORM public.lock_support_tenant_v1(organization_id) FROM public.tenant_support_access_requests WHERE id = p_request_id;
   SELECT * INTO v_request FROM public.tenant_support_access_requests WHERE id = p_request_id FOR UPDATE;
   IF v_request.id IS NULL OR v_request.status <> 'pending'
      OR v_request.requested_by = v_actor OR v_request.created_at + make_interval(mins => v_request.minutes) <= statement_timestamp() THEN RAISE EXCEPTION 'support_access_request_not_pending' USING ERRCODE = '42501'; END IF;
@@ -215,7 +225,7 @@ BEGIN
   WHERE id = p_request_id RETURNING * INTO v_request;
   PERFORM public.log_decision(v_request.organization_id, 'tenant_support_access', 'tenant_support_access_request', p_request_id,
     'approve', 'approved', 'support_access_approve_v1', public.current_correlation_id(),
-    jsonb_build_object('actor_user_id', v_actor, 'ticket_reference', v_request.ticket_reference));
+    jsonb_build_object('actor_user_id', v_actor));
   RETURN jsonb_build_object('ok', true, 'request_id', p_request_id, 'status', v_request.status);
 END;
 $function$;
@@ -252,20 +262,34 @@ REVOKE ALL ON FUNCTION public.support_access_request_v1(jsonb), public.support_a
 GRANT EXECUTE ON FUNCTION public.support_access_request_v1(jsonb), public.support_access_approve_v1(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.support_access_revoke_v1(uuid) TO authenticated;
 
--- Start with the first data step of tenant_erase_batch_v1, after storage cleanup.
--- Keep its persisted step numbers stable and retain the approval history.
+-- The batch persists erase_after even on its final call. A migration saving a
+-- resume cursor is bookkeeping only. Scrub once on the next real checkpoint.
+ALTER TABLE public.organization_lifecycle ADD COLUMN support_scrubbed boolean NOT NULL DEFAULT false;
 CREATE FUNCTION public.erase_support_requests_v1() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
+  IF to_jsonb(NEW)->>'erase_resume_step' IS NOT NULL AND to_jsonb(OLD)->>'erase_resume_step' IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF to_regprocedure('public.tenant_assert_erasure_unheld_v1(uuid)') IS NOT NULL THEN
+    PERFORM public.tenant_assert_erasure_unheld_v1(NEW.organization_id);
+  ELSIF to_regclass('public.retention_legal_holds') IS NOT NULL THEN
+    RAISE EXCEPTION 'tenant_erasure_preflight_unavailable' USING ERRCODE = '55000';
+  END IF;
   UPDATE public.tenant_support_access_requests SET reason = 'Erased', ticket_reference = 'Erased'
   WHERE organization_id = NEW.organization_id;
+  -- A resumed batch may already have passed the decision log.
+  UPDATE public.decision_log SET decision_reason = CASE WHEN decision_reason IS NOT NULL THEN 'Erased' END,
+    decision_inputs = public.jsonb_without_personal_data_v1(decision_inputs)
+  WHERE organization_id = NEW.organization_id AND resource_type = 'tenant_support_access_request';
+  NEW.support_scrubbed := true;
   RETURN NEW;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.erase_support_requests_v1() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.erase_support_requests_v1() TO postgres;
-CREATE TRIGGER erase_support_requests AFTER UPDATE OF erase_step ON public.organization_lifecycle
-  FOR EACH ROW WHEN (NEW.status = 'closed' AND OLD.erase_step = 0 AND NEW.erase_step > 0)
+CREATE TRIGGER erase_support_requests BEFORE UPDATE OF erase_after ON public.organization_lifecycle
+  FOR EACH ROW WHEN (NEW.status = 'closed' AND NEW.erase_step > 0 AND NOT OLD.support_scrubbed)
   EXECUTE FUNCTION public.erase_support_requests_v1();
 
 -- The same ticket can also occur in nested decision inputs.
