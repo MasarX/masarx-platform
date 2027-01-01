@@ -29,5 +29,9 @@
   "noChanges": "No field changes recorded.",
   "context": "Context",
   "noReason": "No reason recorded.",
-  "empty": "No audit events match these filters."
+  "empty": "No audit events match these filters.",
+  "next": "Next page",
+  "narrowFilters": "Too many events to export. Narrow the date range or add filters and try again.",
+  "exportFailed": "Could not export audit events. Try again.",
+  "loadFailed": "Could not load audit events. Check your filters and try again."
 }

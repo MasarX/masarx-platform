@@ -1,78 +1,67 @@
 import { createServerClient } from "@masarx/auth/server";
-import { NextRequest } from "next/server";
+import { toCsvRow } from "@masarx/ui/csv";
+import type { NextRequest } from "next/server";
+import { auditFilters } from "../../../audit/query";
 
-const keys = [
-  "q",
-  "category",
+const columns = [
+  "created_at",
   "action",
   "outcome",
   "resource_type",
+  "resource_id",
+  "actor_type",
+  "reason",
   "correlation_id",
-  "from",
-  "to",
+  "changes",
 ];
-const csv = (value: unknown) =>
-  `"${String(value ?? "").replaceAll('"', '""')}"`;
+const headers = { "cache-control": "private, no-store" };
 
 export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const format = query.get("format") === "jsonl" ? "jsonl" : "csv";
-  const filters = Object.fromEntries(
-    keys.map((key) => [key, query.get(key) ?? ""]).filter(([, value]) => value),
-  );
   const client = createServerClient({ allowCookieSet: false });
   const { data, error } = await client.rpc("ui_export_portal_client_audit_v1", {
-    p_filters: filters,
+    p_filters: auditFilters((key) => query.get(key)),
   });
-  if (error)
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: error.code === "42501" ? 403 : 500,
-      headers: { "content-type": "application/json" },
-    });
-  const rows = Array.isArray((data as { rows?: unknown[] } | null)?.rows)
-    ? (data as { rows: unknown[] }).rows
-    : [];
-  if (format === "jsonl")
-    return new Response(
-      rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
-      {
-        headers: {
-          "content-type": "application/x-ndjson; charset=utf-8",
-          "content-disposition": 'attachment; filename="audit.jsonl"',
-        },
-      },
+  const result = data as {
+    rows?: Record<string, unknown>[];
+    truncated?: boolean;
+  } | null;
+  if (!error && result?.truncated === true)
+    return Response.json({ error: "narrowFilters" }, { status: 422, headers });
+  if (
+    error ||
+    result?.truncated !== false ||
+    !Array.isArray(result.rows) ||
+    !result.rows.every(
+      (row) => row && typeof row === "object" && !Array.isArray(row),
+    )
+  )
+    return Response.json(
+      { error: "exportFailed" },
+      { status: error?.code === "42501" ? 403 : 500, headers },
     );
-  const columns = [
-    "created_at",
-    "action",
-    "outcome",
-    "resource_type",
-    "resource_id",
-    "actor_type",
-    "reason",
-    "correlation_id",
-    "changes",
-  ];
-  const body =
-    [
-      columns.join(","),
-      ...rows.map((row) => {
-        const item = row as Record<string, unknown>;
-        return columns
-          .map((column) =>
-            csv(
-              column === "changes"
-                ? JSON.stringify(item[column] ?? null)
-                : item[column],
+
+  const lines =
+    format === "jsonl"
+      ? result.rows.map((row) => JSON.stringify(row))
+      : [
+          toCsvRow(columns),
+          ...result.rows.map((row) =>
+            toCsvRow(
+              columns.map((column) =>
+                column === "changes"
+                  ? JSON.stringify(row[column] ?? null)
+                  : row[column],
+              ),
             ),
-          )
-          .join(",");
-      }),
-    ].join("\n") + "\n";
-  return new Response(body, {
+          ),
+        ];
+  return new Response(lines.length ? lines.join("\n") + "\n" : "", {
     headers: {
-      "content-type": "text/csv; charset=utf-8",
-      "content-disposition": 'attachment; filename="audit.csv"',
+      ...headers,
+      "content-type": `${format === "jsonl" ? "application/x-ndjson" : "text/csv"}; charset=utf-8`,
+      "content-disposition": `attachment; filename="audit.${format}"`,
     },
   });
 }

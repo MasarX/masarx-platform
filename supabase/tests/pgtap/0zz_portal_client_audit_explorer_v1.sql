@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(9);
+SELECT plan(13);
 
 SELECT has_function('public', 'portal_audit_client_id_v1', ARRAY['public.audit_events'], 'client resolver exists');
 SELECT has_function('public', 'portal_client_audit_actor_v1', ARRAY[]::text[], 'client actor guard exists');
@@ -38,6 +38,23 @@ SELECT ok(NOT has_function_privilege('authenticated',
   'callers cannot select a client directly');
 SELECT ok(NOT has_function_privilege('anon', 'api.ui_export_portal_client_audit_v1(jsonb)', 'EXECUTE'),
   'anonymous callers cannot export client audit events');
+
+-- The same timestamp forces paging to use the UUID tie-breaker.
+INSERT INTO public.audit_events (organization_id, category, action, outcome, actor_type, resource_type, metadata)
+  SELECT org_id, 'bulk', 'bulk.visible', 'success', 'user', 'client', jsonb_build_object('client_id', client_id)
+  FROM audit_fx CROSS JOIN generate_series(1, 10001);
+WITH first_page AS (SELECT api.ui_portal_client_audit_v1('{"category":"bulk"}', 100) AS page),
+  second_page AS (SELECT api.ui_portal_client_audit_v1('{"category":"bulk"}', 100, page->'next_cursor') AS page FROM first_page)
+SELECT is((SELECT count(DISTINCT item->>'id') FROM (SELECT page FROM first_page UNION ALL SELECT page FROM second_page) pages,
+  jsonb_array_elements(page->'rows') item), 200::bigint, 'two pages have no missing or repeated rows');
+SELECT is(api.ui_export_portal_client_audit_v1('{"category":"bulk"}'),
+  '{"truncated":true,"rows":[]}'::jsonb, 'an oversized export returns no partial data');
+SELECT is(api.ui_export_portal_client_audit_v1('{"category":"fixture"}') #>> '{rows,0,action}',
+  'fixture.visible', 'narrowing filters returns the matching row');
+SELECT results_eq(
+  $$SELECT metadata->>'rows' FROM public.audit_events WHERE organization_id = (SELECT org_id FROM audit_fx)
+    AND action = 'audit.client_exported' AND outcome = 'success'$$,
+  ARRAY['1'], 'only the completed export records success');
 
 SELECT * FROM finish();
 ROLLBACK;

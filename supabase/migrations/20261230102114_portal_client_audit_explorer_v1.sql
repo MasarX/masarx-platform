@@ -161,14 +161,16 @@ $function$;
 CREATE FUNCTION public.ui_export_portal_client_audit_v1(p_filters JSONB DEFAULT '{}'::jsonb)
 RETURNS JSONB LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO public, extensions, pg_temp
 AS $function$
-DECLARE c UUID := public.portal_client_audit_actor_v1(); rows JSONB; count INTEGER;
+DECLARE c UUID := public.portal_client_audit_actor_v1(); rows JSONB; max_rows CONSTANT INTEGER := 10000;
 BEGIN
   SELECT COALESCE(jsonb_agg(x.event ORDER BY x.created_at DESC, x.id DESC), '[]'::jsonb) INTO rows
-  FROM public.portal_client_audit_page_v1(c, COALESCE(p_filters, '{}'::jsonb), 10001) x;
-  count := LEAST(jsonb_array_length(rows), 10000);
+  FROM public.portal_client_audit_page_v1(c, COALESCE(p_filters, '{}'::jsonb), max_rows + 1) x;
+  IF jsonb_array_length(rows) > max_rows THEN
+    RETURN jsonb_build_object('rows', '[]'::jsonb, 'truncated', true);
+  END IF;
   PERFORM public.audit_append_v1(public.current_user_org_id(), 'audit.client_exported', 'success', 'audit_log', NULL, NULL, NULL,
-    jsonb_build_object('client_id', c, 'rows', count, 'filters', COALESCE(p_filters, '{}'::jsonb)), NULL, NULL);
-  RETURN jsonb_build_object('rows', rows - 10000, 'truncated', jsonb_array_length(rows) > 10000);
+    jsonb_build_object('client_id', c, 'rows', jsonb_array_length(rows), 'filters', COALESCE(p_filters, '{}'::jsonb)), NULL, NULL);
+  RETURN jsonb_build_object('rows', rows, 'truncated', false);
 END;
 $function$;
 

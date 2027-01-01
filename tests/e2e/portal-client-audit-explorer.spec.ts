@@ -15,10 +15,10 @@ test("Portal client audit explorer exposes scoped filters and export controls", 
       explorer.getByRole("heading", { name: /audit explorer|مستكشف التدقيق/i }),
     ).toBeVisible();
     await expect(
-      explorer.getByRole("link", { name: /export csv|تصدير csv/i }),
+      explorer.getByRole("button", { name: /export csv|تصدير csv/i }),
     ).toBeVisible();
     await expect(
-      explorer.getByRole("link", { name: /export jsonl|تصدير jsonl/i }),
+      explorer.getByRole("button", { name: /export jsonl|تصدير jsonl/i }),
     ).toBeVisible();
   }
 });

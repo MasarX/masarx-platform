@@ -2,7 +2,9 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { ActionLink, Chip } from "../../_kit";
+import { downloadBlob } from "../../../../../packages/ui/src/file-download";
+import { ActionButton, ActionLink, Chip, Notice } from "../../_kit";
+import { usePortal } from "../../_kit/portal-context";
 
 export type AuditEvent = {
   id: string;
@@ -31,7 +33,8 @@ type Props = {
     actions?: string[];
     resource_types?: string[];
   };
-  error: string | null;
+  error: boolean;
+  nextHref: string | null;
 };
 const value = (input: unknown) =>
   input === undefined || input === null
@@ -39,14 +42,40 @@ const value = (input: unknown) =>
     : typeof input === "string"
       ? input
       : JSON.stringify(input);
-const csvParam = (filters: Record<string, string>, format: "csv" | "jsonl") => {
-  const query = new URLSearchParams({ format });
-  Object.entries(filters).forEach(([key, item]) => query.set(key, item));
-  return `/api/audit/export?${query.toString()}`;
-};
 
-export function AuditExplorer({ rows, filters, options, error }: Props) {
+export function AuditExplorer({
+  rows,
+  filters,
+  options,
+  error,
+  nextHref,
+}: Props) {
+  const { href } = usePortal();
   const t = useTranslations("portal.clientAudit");
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [failure, setFailure] = React.useState<string | null>(null);
+  async function download(format: "csv" | "jsonl") {
+    setBusy(format);
+    setFailure(null);
+    try {
+      const query = new URLSearchParams({ ...filters, format });
+      const response = await fetch(href(`/api/audit/export?${query}`), {
+        redirect: "error",
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (response.status === 422) return setFailure(t("narrowFilters"));
+      if (
+        !response.ok ||
+        !response.headers.get("content-disposition")?.startsWith("attachment;")
+      )
+        return setFailure(t("exportFailed"));
+      downloadBlob(await response.blob(), `audit.${format}`);
+    } catch {
+      setFailure(t("exportFailed"));
+    } finally {
+      setBusy(null);
+    }
+  }
   const [open, setOpen] = React.useState<string | null>(null);
   const fields = [
     ["q", t("search")],
@@ -66,21 +95,17 @@ export function AuditExplorer({ rows, filters, options, error }: Props) {
           </p>
           <h1 className="text-2xl font-semibold">{t("title")}</h1>
         </div>
-        <div className="flex gap-2">
-          <ActionLink
-            href={csvParam(filters, "csv")}
-            kind="line"
-            download="audit.csv"
-          >
-            {t("csv")}
-          </ActionLink>
-          <ActionLink
-            href={csvParam(filters, "jsonl")}
-            kind="line"
-            download="audit.jsonl"
-          >
-            {t("jsonl")}
-          </ActionLink>
+        <div className="flex flex-wrap gap-2">
+          {(["csv", "jsonl"] as const).map((format) => (
+            <ActionButton
+              key={format}
+              busy={busy === format}
+              disabled={!!busy || error}
+              onClick={() => download(format)}
+            >
+              {t(format)}
+            </ActionButton>
+          ))}
         </div>
       </header>
       <form
@@ -97,45 +122,27 @@ export function AuditExplorer({ rows, filters, options, error }: Props) {
             />
           </label>
         ))}
-        <label className="grid gap-1 text-sm">
-          <span>{t("category")}</span>
-          <select
-            name="category"
-            defaultValue={filters.category ?? ""}
-            className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
-          >
-            <option value="">{t("all")}</option>
-            {(options.categories ?? []).map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          <span>{t("action")}</span>
-          <select
-            name="action"
-            defaultValue={filters.action ?? ""}
-            className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
-          >
-            <option value="">{t("all")}</option>
-            {(options.actions ?? []).map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          <span>{t("resource")}</span>
-          <select
-            name="resource_type"
-            defaultValue={filters.resource_type ?? ""}
-            className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
-          >
-            <option value="">{t("all")}</option>
-            {(options.resource_types ?? []).map((item) => (
-              <option key={item}>{item}</option>
-            ))}
-          </select>
-        </label>
+        {(
+          [
+            ["category", t("category"), options.categories],
+            ["action", t("action"), options.actions],
+            ["resource_type", t("resource"), options.resource_types],
+          ] as const
+        ).map(([key, label, items]) => (
+          <label key={key} className="grid gap-1 text-sm">
+            <span>{label}</span>
+            <select
+              name={key}
+              defaultValue={filters[key] ?? ""}
+              className="rounded border border-ui-border bg-ui-paper px-2 py-1.5"
+            >
+              <option value="">{t("all")}</option>
+              {(items ?? []).map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+        ))}
         <label className="grid gap-1 text-sm">
           <span>{t("outcome")}</span>
           <select
@@ -158,13 +165,10 @@ export function AuditExplorer({ rows, filters, options, error }: Props) {
           </button>
         </div>
       </form>
-      {error ? (
-        <p
-          role="alert"
-          className="rounded border border-ui-danger/40 bg-ui-danger/10 p-3 text-sm"
-        >
-          {error}
-        </p>
+      {error || failure ? (
+        <Notice role="alert" tone="danger">
+          {error ? t("loadFailed") : failure}
+        </Notice>
       ) : null}
       <div className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface">
         <table className="w-full min-w-[780px] text-start text-sm">
@@ -301,6 +305,9 @@ export function AuditExplorer({ rows, filters, options, error }: Props) {
           </tbody>
         </table>
       </div>
+      {nextHref && !error ? (
+        <ActionLink href={nextHref}>{t("next")}</ActionLink>
+      ) : null}
     </main>
   );
 }
