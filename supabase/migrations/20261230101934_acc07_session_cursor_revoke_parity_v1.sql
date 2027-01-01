@@ -170,6 +170,7 @@ BEGIN
       LEFT JOIN LATERAL (
         SELECT latest.* FROM public.revocation_audit latest
          WHERE latest.target_user_id = s.user_id
+           AND latest.organization_id = u.organization_id
            AND (latest.session_id = s.id::text OR (latest.session_id IS NULL AND latest.created_at >= s.created_at))
          ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
       ) ra ON true
@@ -178,7 +179,8 @@ BEGIN
            NULL::text, NULL::text, NULL::text, NULL::uuid, ra.created_at, ra.processed_at,
            coalesce(ra.processed_at, ra.created_at), NULL::timestamptz, ra.session_id = v_current_session_id, ra.id, ra.status, ra.reason,
            ra.created_at, ra.processed_at, ra.correlation_id
-      FROM public.revocation_audit ra JOIN visible_users u ON u.id = ra.target_user_id
+      FROM public.revocation_audit ra
+      JOIN visible_users u ON u.id = ra.target_user_id AND u.organization_id = ra.organization_id
      WHERE ra.status = 'completed' AND ra.session_id IS NOT NULL
        AND ra.created_at > statement_timestamp() - interval '1 hour'
        AND NOT EXISTS (SELECT 1 FROM auth.sessions s WHERE s.user_id = ra.target_user_id AND s.id::text = ra.session_id)

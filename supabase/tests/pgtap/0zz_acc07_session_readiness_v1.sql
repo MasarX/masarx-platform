@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(28);
+SELECT plan(32);
 
 SELECT has_function('public', 'revoke_all_sessions_v1', ARRAY['jsonb'], 'explicit revoke-all RPC exists');
 SELECT has_function('api', 'revoke_all_sessions_v1', ARRAY['jsonb'], 'api revoke-all wrapper exists');
@@ -122,6 +122,50 @@ SELECT is((SELECT count(*) FROM request_guard.revoked_sessions WHERE session_id 
 SELECT is((SELECT count(*) FROM public.revocation_audit WHERE target_user_id = '00000000-0000-4000-8000-0000000070b2'
   AND status = 'completed' AND session_id IS NULL AND reason = 'rotation'), 1::bigint, 'one audited all-sessions action');
 SELECT ok(EXISTS (SELECT FROM auth.sessions WHERE id = '00000000-0000-4000-8000-0000000070c3'), 'other tenant remains signed in');
+
+-- A transfer ends existing sessions. A new sign-in can share the timestamp of
+-- the former organization's revoke-all, which must never decorate the new row.
+INSERT INTO public.revocation_audit (organization_id, target_user_id, session_id, status, reason, processed_at)
+SELECT organization_id, id, session_id, 'completed', 'former tenant', now()
+FROM public.users CROSS JOIN (VALUES (NULL::text), ('00000000-0000-4000-8000-0000000070c3')) AS old(session_id)
+WHERE id = '00000000-0000-4000-8000-0000000070b3';
+UPDATE public.users SET organization_id = '00000000-0000-4000-8000-0000000070a1'
+ WHERE id = '00000000-0000-4000-8000-0000000070b3';
+INSERT INTO auth.sessions (id, user_id, created_at, updated_at) VALUES
+  ('00000000-0000-4000-8000-0000000070c5', '00000000-0000-4000-8000-0000000070b3', now(), now());
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sign_in('70b1', '70c4', 3600);
+WITH listed AS (SELECT api.ui_list_user_sessions_v1('00000000-0000-4000-8000-0000000070b3', 1) AS result)
+SELECT ok(result->'rows' @> '[{"id":"00000000-0000-4000-8000-0000000070c5","revocation_audit_id":null,
+  "revocation_status":null,"revocation_reason":null,"revocation_correlation_id":null,
+  "revocation_requested_at":null,"revocation_processed_at":null}]',
+  'the legacy list never attaches the former tenant revoke-all to a live session') FROM listed;
+SELECT ok(api.ui_list_user_sessions_v1(NULL, 1, NULL) @> '{"total":1,"has_more":false,"next_cursor":null}',
+  'former tenant history contributes neither a count nor a cursor to the tenant list');
+RESET ROLE;
+
+-- A newer foreign audit must not mask the matching live evidence. Only the
+-- current organization's completed session can appear on the second page.
+INSERT INTO public.revocation_audit (organization_id, target_user_id, session_id, status, reason, created_at)
+SELECT organization_id, id, session_id, status_code, 'current tenant', now() - interval '1 minute'
+FROM public.users CROSS JOIN (VALUES
+  ('00000000-0000-4000-8000-0000000070c5', 'pending'),
+  ('00000000-0000-4000-8000-0000000070c6', 'completed')
+) AS current_audit(session_id, status_code)
+WHERE id = '00000000-0000-4000-8000-0000000070b3';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.sign_in('70b1', '70c4', 3600);
+WITH listed AS (SELECT api.ui_list_user_sessions_v1('00000000-0000-4000-8000-0000000070b3', 1, NULL) AS result)
+SELECT ok(result @> '{"total":2,"has_more":true,"rows":[{"id":"00000000-0000-4000-8000-0000000070c5",
+    "revocation_status":"pending","revocation_reason":"current tenant"}]}',
+  'the latest matching live audit wins before pagination') FROM listed;
+WITH first_page AS (SELECT api.ui_list_user_sessions_v1(NULL, 1, NULL) AS result)
+SELECT ok(api.ui_list_user_sessions_v1(NULL, 1, result->>'next_cursor') @>
+  '{"total":2,"has_more":false,"next_cursor":null,"rows":[{"id":"00000000-0000-4000-8000-0000000070c6",
+    "revocation_status":"completed","revocation_reason":"current tenant"}]}',
+  'only the current tenant completed session remains in history on the final page') FROM first_page;
+RESET ROLE;
 
 SELECT * FROM finish();
 ROLLBACK;
