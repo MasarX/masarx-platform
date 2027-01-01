@@ -1,6 +1,18 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
+-- Bound the combined key below the 8 KiB page's B-tree entry limit, including
+-- the tenant UUID. Keep oversized legacy evidence only in the digest index.
+CREATE FUNCTION public.valid_storage_location_v1(p_bucket TEXT, p_key TEXT)
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
+  SELECT COALESCE(octet_length(p_bucket) + octet_length(p_key) <= 2048
+    AND p_bucket COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' AND p_bucket <> 'external_url'
+    AND p_key COLLATE "C" ~ '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+    AND p_key !~ '(^|/)[.]{1,2}(/|$)', FALSE);
+$$;
+REVOKE ALL ON FUNCTION public.valid_storage_location_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.valid_storage_location_v1(TEXT, TEXT) TO service_role;
+
 CREATE TABLE public.storage_object_ownership_v1 (
   bucket_id TEXT NOT NULL,
   object_name TEXT NOT NULL,
@@ -9,8 +21,7 @@ CREATE TABLE public.storage_object_ownership_v1 (
   source_id UUID,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (bucket_id, object_name),
-  CONSTRAINT storage_object_ownership_v1_bucket_ck CHECK (btrim(bucket_id) <> ''),
-  CONSTRAINT storage_object_ownership_v1_name_ck CHECK (btrim(object_name) <> '')
+  CHECK (public.valid_storage_location_v1(bucket_id, object_name))
 );
 
 CREATE INDEX storage_object_ownership_v1_org_idx
@@ -26,12 +37,12 @@ CREATE TABLE public.storage_object_ambiguity_v1 (
   source_table TEXT NOT NULL DEFAULT 'unknown',
   source_id UUID,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (bucket_id, object_name, organization_id),
-  CONSTRAINT storage_object_ambiguity_v1_bucket_ck CHECK (btrim(bucket_id) <> ''),
-  CONSTRAINT storage_object_ambiguity_v1_name_ck CHECK (btrim(object_name) <> '')
+  bucket_hash BYTEA GENERATED ALWAYS AS (extensions.digest(bucket_id, 'sha256')) STORED,
+  name_hash BYTEA GENERATED ALWAYS AS (extensions.digest(object_name, 'sha256')) STORED,
+  PRIMARY KEY (bucket_hash, name_hash, organization_id)
 );
 CREATE INDEX storage_object_ambiguity_v1_org_idx
-  ON public.storage_object_ambiguity_v1 (organization_id, bucket_id, object_name);
+  ON public.storage_object_ambiguity_v1 (organization_id);
 
 ALTER TABLE public.storage_object_ownership_v1 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.storage_object_ambiguity_v1 ENABLE ROW LEVEL SECURITY;
@@ -46,8 +57,8 @@ CREATE POLICY storage_object_ambiguity_v1_service ON public.storage_object_ambig
 CREATE FUNCTION public.assert_canonical_storage_reference_v1(
   p_organization_id UUID, p_bucket TEXT, p_key TEXT
 ) RETURNS BOOLEAN LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
-  SELECT COALESCE(p_bucket COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._-]*$'
-    AND p_bucket <> 'external_url' AND public.is_organization_storage_key_v1(p_organization_id, p_key), FALSE);
+  SELECT public.valid_storage_location_v1(p_bucket, p_key)
+    AND public.is_organization_storage_key_v1(p_organization_id, p_key);
 $$;
 REVOKE ALL ON FUNCTION public.assert_canonical_storage_reference_v1(UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.assert_canonical_storage_reference_v1(UUID, TEXT, TEXT) TO service_role;
@@ -59,8 +70,11 @@ BEGIN
   IF NOT public.assert_canonical_storage_reference_v1(p_organization_id, p_bucket, p_key) THEN
     RAISE EXCEPTION 'storage_reference_not_canonical' USING ERRCODE = '42501';
   END IF;
+  -- Serialize reclassification against registrations, not other writers.
+  LOCK TABLE public.storage_object_ownership_v1 IN ROW EXCLUSIVE MODE;
   IF EXISTS (SELECT FROM public.storage_object_ambiguity_v1
-              WHERE bucket_id = p_bucket AND object_name = p_key) THEN
+              WHERE bucket_hash = extensions.digest(p_bucket, 'sha256')
+                AND name_hash = extensions.digest(p_key, 'sha256')) THEN
     RAISE EXCEPTION 'storage_object_ownership_ambiguous' USING ERRCODE = '42501';
   END IF;
   -- Compare under the unique key lock, including when two first writers race.
@@ -77,11 +91,27 @@ $$;
 REVOKE ALL ON FUNCTION public.register_storage_object_ownership_v1(TEXT, TEXT, UUID, TEXT, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.register_storage_object_ownership_v1(TEXT, TEXT, UUID, TEXT, UUID) TO service_role;
 
+-- Keep this invoker query inlineable for single-artifact checks and bulk upgrades.
+CREATE FUNCTION public.storage_artifact_references_v1()
+RETURNS TABLE (artifact_id UUID, organization_id UUID, source_table TEXT, source_id UUID)
+LANGUAGE sql STABLE AS $$
+  SELECT artifact_id, organization_id, 'support_messages', id FROM public.support_messages
+  UNION ALL SELECT source_artifact_id, organization_id, 'tabular_import_runs', id FROM public.tabular_import_runs
+  UNION ALL SELECT error_artifact_id, organization_id, 'tabular_import_runs', id FROM public.tabular_import_runs
+  UNION ALL SELECT signature_artifact_id, organization_id, 'contactless_pod_submissions', id FROM public.contactless_pod_submissions
+  UNION ALL SELECT artifact_id, organization_id, 'artifact_links', id FROM public.artifact_links;
+$$;
+REVOKE ALL ON FUNCTION public.storage_artifact_references_v1() FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.capture_artifact_storage_ownership_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD.organization_id IS DISTINCT FROM NEW.organization_id THEN
     RAISE EXCEPTION 'artifact_organization_immutable' USING ERRCODE = '42501';
+  END IF;
+  IF TG_OP = 'UPDATE' AND EXISTS (SELECT FROM public.storage_artifact_references_v1() r
+      WHERE r.artifact_id = NEW.id AND r.organization_id <> NEW.organization_id) THEN
+    RAISE EXCEPTION 'artifact_storage_reference_invalid' USING ERRCODE = '42501';
   END IF;
   -- A remote URL is not an object and can never acquire a Storage owner.
   IF TG_OP = 'UPDATE' AND (OLD.storage_bucket = 'external_url') <> (NEW.storage_bucket = 'external_url') THEN
@@ -198,6 +228,19 @@ CREATE TRIGGER trg_fieldops_v2_vehicle_photos_storage_key_v1
   AFTER INSERT OR UPDATE OF organization_id, angle_paths ON public.fieldops_v2_vehicle_photos
   FOR EACH ROW EXECUTE FUNCTION public.capture_fieldops_vehicle_photo_storage_ownership_v1();
 
+-- Inline template resolution copies shared fonts and global catalog logos.
+CREATE FUNCTION public.shared_label_storage_path_v1(p_path TEXT)
+RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT public.valid_storage_location_v1('label-render-assets', p_path)
+    AND p_path COLLATE "C" ~ '^[A-Za-z][A-Za-z0-9._-]*/' AND p_path !~* '^[0-9a-f-]{36}/'
+    AND (p_path ~ '^(fonts|global)/' OR EXISTS (
+      SELECT FROM public.label_template_specs s
+      WHERE s.organization_id = public.marketplace_system_org_id_v1() AND s.template_scope_type = 'global'
+        AND (s.asset_refs || COALESCE(s.renderer_config->'assets', '[]'))
+            @> jsonb_build_array(jsonb_build_object('path', p_path))));
+$$;
+REVOKE ALL ON FUNCTION public.shared_label_storage_path_v1(TEXT) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.assert_label_template_asset_refs_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE v_path TEXT;
@@ -206,16 +249,18 @@ BEGIN
     SELECT DISTINCT ref->>'path'
       FROM jsonb_array_elements(NEW.asset_refs || COALESCE(NEW.renderer_config->'assets', '[]')) ref
   LOOP
-    -- Inline template resolution copies assets from global specifications.
-    -- Shared defaults must never become tenant-owned, including older logos.
-    IF v_path COLLATE "C" ~ '^[A-Za-z][A-Za-z0-9._-]*(/[A-Za-z0-9._-]+)+$'
-       AND v_path !~ '(^|/)[.]{1,2}(/|$)' AND v_path !~* '^[0-9a-f-]{36}/'
-       AND (v_path ~ '^(fonts|global)/' OR EXISTS (
-         SELECT FROM public.label_template_specs s
-         WHERE s.organization_id = public.marketplace_system_org_id_v1() AND s.template_scope_type = 'global'
-           AND s.id <> NEW.id AND s.asset_refs @> jsonb_build_array(jsonb_build_object('path', v_path))
-       )) THEN
+    IF public.shared_label_storage_path_v1(v_path) THEN
+      IF EXISTS (SELECT FROM public.storage_object_ownership_v1
+                  WHERE bucket_id = 'label-render-assets' AND object_name = v_path)
+         OR EXISTS (SELECT FROM public.storage_object_ambiguity_v1
+                    WHERE bucket_hash = extensions.digest('label-render-assets'::text, 'sha256')
+                      AND name_hash = extensions.digest(v_path, 'sha256')) THEN
+        RAISE EXCEPTION 'storage_object_ownership_conflict' USING ERRCODE = '42501';
+      END IF;
       CONTINUE;
+    END IF;
+    IF NEW.template_scope_type = 'global' THEN
+      RAISE EXCEPTION 'storage_reference_not_canonical' USING ERRCODE = '42501';
     END IF;
     PERFORM public.register_storage_object_ownership_v1(
       'label-render-assets', v_path, NEW.organization_id, 'label_template_specs', NEW.id);
@@ -225,7 +270,7 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.assert_label_template_asset_refs_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE TRIGGER trg_label_template_asset_refs_v1
-  AFTER INSERT OR UPDATE OF organization_id, asset_refs, renderer_config ON public.label_template_specs
+  AFTER INSERT OR UPDATE OF organization_id, template_scope_type, asset_refs, renderer_config ON public.label_template_specs
   FOR EACH ROW EXECUTE FUNCTION public.assert_label_template_asset_refs_v1();
 
 -- Driver-application document reservation now emits the same canonical tenant prefix as every other Storage writer.
@@ -322,11 +367,16 @@ CREATE FUNCTION public.resolve_fieldops_legacy_storage_ownership_v1()
 RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE v_count INTEGER;
 BEGIN
-  WITH refs(bucket_id, object_name, organization_id, source_table, source_id) AS (
+  LOCK TABLE public.storage_object_ownership_v1 IN SHARE ROW EXCLUSIVE MODE;
+  WITH object_refs(bucket_id, object_name, organization_id, source_table, source_id) AS (
     SELECT bucket_id, object_name, organization_id, source_table, source_id FROM public.storage_object_ownership_v1
     UNION ALL
     SELECT storage_bucket, storage_key, organization_id, 'artifacts', id
-      FROM public.artifacts WHERE storage_bucket <> 'external_url'
+      FROM public.artifacts WHERE storage_bucket <> 'external_url' OR storage_key !~* '^https?://[^[:space:]]+$'
+    UNION ALL
+    SELECT a.storage_bucket, a.storage_key, r.organization_id, r.source_table, r.source_id
+      FROM public.storage_artifact_references_v1() r JOIN public.artifacts a ON a.id = r.artifact_id
+     WHERE a.storage_bucket <> 'external_url' OR a.storage_key !~* '^https?://[^[:space:]]+$'
     UNION ALL
     SELECT 'labels', file_url, organization_id, 'labels', id FROM public.labels
     UNION ALL
@@ -347,43 +397,51 @@ BEGIN
     SELECT 'fieldops-evidence', photo_storage_path, organization_id, 'shipment_holds', id FROM public.shipment_holds
 
     UNION ALL
-    SELECT 'fieldops-evidence', path.value, p.organization_id, 'fieldops_v2_vehicle_photos', p.id
+    SELECT 'fieldops-evidence', COALESCE(path.value, ''), p.organization_id, 'fieldops_v2_vehicle_photos', p.id
       FROM public.fieldops_v2_vehicle_photos p CROSS JOIN LATERAL jsonb_each_text(p.angle_paths) path
     UNION ALL
-    SELECT 'label-render-assets', ref->>'path', s.organization_id, 'label_template_specs', s.id
-      FROM public.label_template_specs s CROSS JOIN LATERAL jsonb_array_elements(
-        s.asset_refs || COALESCE(s.renderer_config->'assets', '[]')) ref
-     WHERE ref->>'path' ~* '^[0-9a-f-]{36}/'
-    UNION ALL
-    SELECT d->>'storage_bucket', d->>'storage_key',
+    SELECT COALESCE(d->>'storage_bucket', ''), COALESCE(d->>'storage_key', ''),
            COALESCE(r.approved_organization_id, r.requested_organization_id, public.marketplace_system_org_id_v1()),
            'driver_application_document_attempts', a.id
       FROM public.driver_application_document_attempts a
       JOIN public.marketplace_participant_requests r ON r.id = a.request_id
       CROSS JOIN LATERAL jsonb_array_elements(a.manifest) d
+  ), refs AS (
+    SELECT *, NULL::text AS template_scope FROM object_refs
+    UNION ALL
+    SELECT 'label-render-assets', COALESCE(ref->>'path', ''), s.organization_id,
+           'label_template_specs', s.id, s.template_scope_type
+      FROM public.label_template_specs s CROSS JOIN LATERAL jsonb_array_elements(
+        s.asset_refs || COALESCE(s.renderer_config->'assets', '[]')) ref
   ), owners AS (
-    SELECT DISTINCT ON (bucket_id, object_name, organization_id) *
-      FROM refs WHERE NULLIF(btrim(object_name), '') IS NOT NULL AND NULLIF(btrim(bucket_id), '') IS NOT NULL
+    SELECT DISTINCT ON (bucket_id, object_name, organization_id) *,
+      bool_and(template_scope IS NOT NULL) OVER asset AS templates_only,
+      bool_or(template_scope IS NOT DISTINCT FROM 'global') OVER asset AS global_asset
+      FROM refs WHERE object_name IS NOT NULL
+      WINDOW asset AS (PARTITION BY bucket_id, object_name)
       ORDER BY bucket_id, object_name, organization_id, source_table, source_id
   ), classified AS (
     SELECT o.*, count(*) OVER (PARTITION BY bucket_id, object_name) > 1
-      OR (object_name ~* '^[0-9a-f-]{36}/' AND NOT public.is_organization_storage_key_v1(organization_id, object_name))
-      OR object_name COLLATE "C" !~ '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
-      OR object_name ~ '(^|/)[.]{1,2}(/|$)' AS blocked
+      OR NOT public.valid_storage_location_v1(bucket_id, object_name) OR global_asset
+      OR ((bucket_id = 'label-render-assets' OR object_name ~* '^[0-9a-f-]{36}(/|$)')
+          AND NOT public.is_organization_storage_key_v1(organization_id, object_name)) AS blocked
     FROM owners o
+    -- A normal copied default is neither tenant data nor an erasure blocker.
+    WHERE NOT (templates_only AND public.shared_label_storage_path_v1(object_name))
   ), blocked AS (
     INSERT INTO public.storage_object_ambiguity_v1(bucket_id, object_name, organization_id, source_table, source_id)
     SELECT bucket_id, object_name, organization_id, source_table, source_id FROM classified WHERE blocked
-    ON CONFLICT DO NOTHING RETURNING bucket_id, object_name
+    ON CONFLICT DO NOTHING RETURNING 1
   ), quarantined AS (
     -- A later import may reveal a second owner. Revoke only the derived claim.
-    DELETE FROM public.storage_object_ownership_v1 o USING blocked b
-      WHERE o.bucket_id = b.bucket_id AND o.object_name = b.object_name
+    DELETE FROM public.storage_object_ownership_v1 o USING classified b
+      WHERE b.blocked AND o.bucket_id = b.bucket_id AND o.object_name = b.object_name
   ), recorded AS (
     INSERT INTO public.storage_object_ownership_v1(bucket_id, object_name, organization_id, source_table, source_id)
     SELECT c.bucket_id, c.object_name, c.organization_id, c.source_table, c.source_id FROM classified c
      WHERE NOT c.blocked AND NOT EXISTS (
-       SELECT FROM public.storage_object_ambiguity_v1 a WHERE a.bucket_id = c.bucket_id AND a.object_name = c.object_name)
+       SELECT FROM public.storage_object_ambiguity_v1 a
+       WHERE a.bucket_hash = extensions.digest(c.bucket_id, 'sha256') AND a.name_hash = extensions.digest(c.object_name, 'sha256'))
     ON CONFLICT DO NOTHING RETURNING 1
   )
   SELECT (SELECT count(*) FROM blocked) + (SELECT count(*) FROM recorded) INTO v_count;
