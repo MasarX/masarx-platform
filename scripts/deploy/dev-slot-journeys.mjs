@@ -168,6 +168,12 @@ async function slotQuery(db) {
   return query;
 }
 
+export async function checkExistingPolicies(query, identities, missing) {
+  for (const identity of identities) {
+    if (!missing?.has(identity.id)) await checkRolePolicy(query, identity);
+  }
+}
+
 export async function seedDevSlotJourneys(db, target, passwords) {
   let stage = 'configuration';
   try {
@@ -180,9 +186,7 @@ export async function seedDevSlotJourneys(db, target, passwords) {
       stage = 'ownership';
       const { missing, needsSeed } = await inspect(query, expected, false);
       // Refuse an overprivileged or stale existing account before provisioning any missing rows.
-      for (const identity of expected.identities) {
-        if (!missing.has(identity.id)) await checkRolePolicy(query, identity);
-      }
+      await checkExistingPolicies(query, expected.identities, missing);
       if (!needsSeed) {
         stage = 'commit';
         return expected.receipt;

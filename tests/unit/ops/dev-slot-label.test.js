@@ -51,7 +51,12 @@ async function fixture() {
     if (sql.includes('migration_ledger')) return { rows: ledger };
     if (sql.includes('schema_migrations')) return { rows: [{ version: '1' }] };
     if (sql.includes('organization_access_open_v1')) return { rows: [{ allowed: true }] };
-    if (sql.includes('resolve_role_keys_v1')) return { rows: [{ roles: [sender.key], capabilities: state.capabilities }] };
+    if (sql.includes('SELECT 1 FROM public.rbac_user_role_assignments') && state.assigned) return { rows: [{ active: true }] };
+    if (sql.includes('resolve_role_keys_v1')) {
+      const identity = expected.identities.find(u => u.id === params[2]);
+      const grants = identity === sender ? state.capabilities : identity.required;
+      return { rows: [{ roles: [identity.key], capabilities: state.drift === identity.accountKey ? ['*'] : grants }] };
+    }
     if (sql.includes('FROM auth.users')) return { rows: expected.identities.map(u => ({
       id: u.id, email: u.email, raw_app_meta_data: u.metadata, valid: true, encrypted_password: '$2b$10$' + u.password,
     })) };
@@ -108,7 +113,10 @@ async function fixture() {
     }
     if (path === '/rest/v1/rpc/ui_me_v1') return Response.json(state.me);
     if (path === '/rest/v1/rpc/label_designer_whoami') return Response.json(state.who);
-    if (path === '/rest/v1/rpc/label_designer_get_sample_payload') return Response.json(state.sample);
+    if (path === '/rest/v1/rpc/label_designer_get_sample_payload') {
+      state.onSample?.();
+      return Response.json(state.sample);
+    }
     if (path !== '/functions/v1/label-renderer') throw new Error(passwords);
     state.onPreview?.();
     return Response.json(state.result, { headers: state.headers, status: state.status ?? 200 });
@@ -251,4 +259,58 @@ test('a stale release after sign-in fences cleanup until the original release is
   await expect(s.run()).resolves.toMatchObject({ cleaned: true });
   expect(s.ended).toHaveLength(2);
   expect(s.draft).toBeUndefined();
+});
+
+test.each(['draft', 'session'])('interrupted %s refuses a jointly replaced profile or release before credential access', async artifact => {
+  const s = await fixture();
+  s.fail = artifact === 'draft' ? 'DELETE FROM public.label_design_drafts' : 'end_user_sessions_v1';
+  await expect(s.run()).rejects.toThrow(/at cleanup$/);
+  const id = s[artifact].id;
+  s.fail = null;
+  s.fetch.mockClear();
+  s.calls.length = 0;
+  const { profile, manifest } = s.inputs;
+  const { release } = s.target;
+  s.inputs.profile = profile.replace('kong.example.test', 'new.example.test');
+  manifest.public_config_sha256 = runtime.sha256(runtime.readProfile(s.inputs.profile).bytes);
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  s.inputs.profile = profile;
+  manifest.public_config_sha256 = runtime.sha256(runtime.readProfile(profile).bytes);
+  s.target.release = manifest.commit = s.receipt.current_commit = randomBytes(20).toString('hex');
+  await expect(s.run()).rejects.toThrow(/at ownership$/);
+  expect(s[artifact].id).toBe(id);
+  expect(s.fetch).not.toHaveBeenCalled();
+  expect(s.calls.join(' ')).not.toMatch(/auth\.users|end_user_sessions_v1|DELETE FROM|INSERT INTO/);
+  s.target.release = manifest.commit = s.receipt.current_commit = release;
+  s.inputs.profile = JSON.stringify(JSON.parse(profile), null, 2);
+  await expect(s.run()).resolves.toMatchObject({ cleaned: true });
+});
+
+test.each(['dispatcher', 'finance_viewer', 'sender_user_other', 'sender_user_empty'])(
+  'rejects an overprivileged %s before sign-in', async key => {
+    const s = await fixture();
+    s.drift = key;
+    await expect(s.run()).rejects.toThrow(/at ownership$/);
+    expect(s.fetch).not.toHaveBeenCalled();
+    expect(s.writes).toHaveLength(0);
+  },
+);
+
+test('rechecks the primary read capability immediately before provisioning', async () => {
+  const s = await fixture();
+  s.onSample = () => { s.capabilities = s.sender.required; };
+  await expect(s.run()).rejects.toThrow(/at draft$/);
+  expect(s.writes).toHaveLength(0);
+  expect(s.ended).toHaveLength(1);
+});
+
+test.each([{ drift: 'sender_user_other' }, { assigned: true }])('drift during preview denies success after cleanup %j', async drift => {
+  const s = await fixture();
+  s.onPreview = () => Object.assign(s, drift);
+  await expect(s.run()).rejects.toThrow(/at readback$/);
+  expect(s.ended).toHaveLength(1);
+  expect(s.draft).toBeUndefined();
+  const deletion = s.calls.findIndex(sql => sql.includes('DELETE FROM public.label_design_drafts'));
+  expect(deletion).toBeGreaterThan(0);
+  expect(s.calls.slice(deletion).filter(sql => ['COMMIT', 'ROLLBACK'].includes(sql))).toEqual(['COMMIT', 'ROLLBACK']);
 });

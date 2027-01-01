@@ -3,8 +3,8 @@ import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib
 import { seal, sha256 } from '../../config/ops/images/dev-runtime/profile.mjs';
 import { decodeJwtPayload } from '../utils/jwt.js';
 import { renderPreview } from './dev-label-render-probe.cjs';
-import { inspect, proofSlot, requireMatch, withSlotLock } from './dev-slot-journeys.mjs';
-import { checkRolePolicy, uuid } from './dev-sweep-users.mjs';
+import { checkExistingPolicies, inspect, proofSlot, requireMatch, withSlotLock } from './dev-slot-journeys.mjs';
+import { uuid } from './dev-sweep-users.mjs';
 
 const labelType = 'shipping';
 const labelRead = 'label_design.read';
@@ -14,6 +14,8 @@ function labelFixture({ slotId, systemIdentifier, release, attemptId, expected, 
   const shipment = expected.shipments.find(s => s.sender_id === expected.receipt.senderId);
   requireMatch(sender.scope === 'sender' && sender.scopeId === shipment.sender_id
     && shipment.tracking_number === expected.receipt.reference);
+  // Strengthen this proof's primary identity only, leaving the shared sweep policy intact.
+  sender.required = [...sender.required, labelRead];
   const binding = seal([slotId, systemIdentifier, release, sha256(gateway.bytes), attemptId, sender.id, shipment.id]);
   const draft = {
     id: attemptId, organization_id: expected.organizationId, scope_type: sender.scope, scope_id: sender.scopeId,
@@ -66,8 +68,7 @@ async function session(query, { sender, agent }) {
   return rows[0]?.id;
 }
 
-async function revoke(query, fixture) {
-  const id = await session(query, fixture);
+async function revoke(query, fixture, id) {
   if (!id) {
     requireMatch(!fixture.sessionId);
     return;
@@ -86,15 +87,17 @@ async function revoke(query, fixture) {
 
 async function prepare(query, expected, fixture) {
   const { sender, shipment } = fixture;
+  // Recovery must recognize both markers before reading any stored password hash.
+  const recovering = await ownedDraft(query, fixture);
+  const interruptedSession = await session(query, fixture);
   requireMatch(!(await inspect(query, expected, false)).needsSeed);
-  await checkRolePolicy(query, { ...sender, required: [...sender.required, labelRead] });
+  await checkExistingPolicies(query, expected.identities);
   // The payload view left joins boxes. This seed has exactly one unboxed sample.
   const samples = await query(`SELECT shipment_id, organization_id, client_id, sender_id, tracking_number, shipment_box_id
     FROM public.shipment_label_payload_v WHERE shipment_id = $1 LIMIT 2`, [shipment.id]);
   requireMatch(isDeepStrictEqual(samples, [{ shipment_id: shipment.id, organization_id: expected.organizationId,
     client_id: expected.clientId, sender_id: sender.scopeId, tracking_number: shipment.tracking_number, shipment_box_id: null }]));
-  const recovering = await ownedDraft(query, fixture);
-  await revoke(query, fixture);
+  await revoke(query, fixture, interruptedSession);
   if (recovering) await removeDraft(query, fixture);
 }
 
@@ -140,7 +143,7 @@ async function verifySender(fixture, jwt) {
   requireMatch(me?.user?.id === sender.id && me.user.user_type === sender.key && me.org?.id === sender.organizationId
     && me.access_scope?.scope_type === sender.scope && me.access_scope.scope_id === sender.scopeId
     && me.support_session == null && Array.isArray(me.capabilities)
-    && [...sender.required, labelRead].every(cap => me.capabilities.includes(cap))
+    && sender.required.every(cap => me.capabilities.includes(cap))
     && me.capabilities.every(cap => sender.required.includes(cap) || sender.optional.includes(cap)));
   const who = await rpc('label_designer_whoami');
   requireMatch(who?.ok === true && who.user_id === sender.id && who.organization_id === sender.organizationId
@@ -195,6 +198,7 @@ export async function verifyDevSlotLabel(db, target, inputs) {
         stage = 'draft';
         await apply(async query => {
           await inspect(query, slot.expected, true);
+          await checkExistingPolicies(query, slot.expected.identities);
           requireMatch(!await ownedDraft(query, fixture));
           await query(`INSERT INTO public.label_design_drafts
             (id, organization_id, scope_type, scope_id, label_type, created_by, draft_name, draft_value)
@@ -212,15 +216,19 @@ export async function verifyDevSlotLabel(db, target, inputs) {
         const previous = stage;
         stage = 'cleanup';
         try {
-          await apply(query => revoke(query, fixture));
+          await apply(async query => revoke(query, fixture, await session(query, fixture)));
         } finally {
-          if (inserted) await apply(async query => {
-            await removeDraft(query, fixture);
-            await inspect(query, slot.expected, true);
-          });
+          if (inserted) await apply(query => removeDraft(query, fixture));
         }
         stage = previous;
       }
+      // Commit cleanup independently so permission drift can never restore a temporary draft.
+      stage = 'readback';
+      await apply(async query => {
+        requireMatch(!await ownedDraft(query, fixture) && !await session(query, fixture));
+        await inspect(query, slot.expected, true);
+        await checkExistingPolicies(query, slot.expected.identities);
+      });
       stage = 'unlock';
       return { authenticated: true, pdfBytes, cleaned: true };
     });
