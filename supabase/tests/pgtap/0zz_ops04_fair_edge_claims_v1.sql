@@ -218,6 +218,18 @@ UNION ALL
 SELECT (public.invoke_label_renderer_print_sync_v1(gen_random_uuid(), gen_random_uuid(),
   jsonb_build_object('organization_id', org, 'execute_dispatch_mode', 'sync_wait'))->>'edge_job_id')::uuid, 'tenant'
 FROM edge_test_partners WHERE n = 1;
+UPDATE public.outbound_calls SET status = 'failed', retry_count = 0, max_retries = 1, scheduled_at = now()
+WHERE id = (SELECT id FROM edge_test_render_jobs WHERE kind = 'global');
+-- A legacy receipt can have the right bridge and Vault reference but a URL
+-- absent from every approved version. It must not abort a valid retry behind it.
+CREATE TEMP TABLE edge_test_invalid_renderer AS
+SELECT (public.invoke_label_renderer(1)->>'edge_job_id')::uuid AS id;
+SET LOCAL session_replication_role = replica;
+UPDATE public.outbound_calls SET url = 'https://unapproved.example.test/renderer', priority = 1000
+WHERE id = (SELECT id FROM edge_test_invalid_renderer);
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.denied(id, 'targeting cannot lease a renderer outside its approved binding')
+FROM edge_test_invalid_renderer;
 SELECT is_empty('SELECT * FROM public.claim_pending_jobs(1)', 'SQL cannot acquire renderer jobs');
 CREATE TEMP TABLE edge_test_render_leases AS
 SELECT * FROM api.claim_edge_job_by_id_v1((SELECT id FROM edge_test_render_jobs WHERE kind = 'tenant'));
@@ -228,6 +240,9 @@ SELECT ok(count(*) = 2 AND bool_and(o.renderer_credential_ref IS NOT NULL
   AND to_jsonb(l) - 'lease_token' - 'job_id' = '{}'::jsonb),
   'both renderer scopes get fenced, counted leases without secrets')
 FROM edge_test_render_leases l JOIN edge_test_render_jobs j ON j.id = l.job_id JOIN public.outbound_calls o ON o.id = j.id;
+SELECT ok(EXISTS (SELECT FROM edge_test_invalid_renderer i JOIN public.outbound_calls o USING (id)
+  WHERE o.status = 'pending_edge' AND o.edge_lease_token IS NULL AND o.lease_expires_at IS NULL),
+  'batch skipped the invalid receipt without mutating it');
 SELECT is_empty('SELECT * FROM api.claim_pending_edge_job_ids_v1(1)', 'idle batch never reissues active leases');
 
 -- No active leases yet. Queued attempts alone cannot consume concurrency.

@@ -4,7 +4,14 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT pg_advisory_lock(hashtext('20270101031008_ops04_fair_edge_claims_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20270101031008_ops04_fair_edge_claims_v1'));
+
+-- PL/pgSQL defers resolution until the first claim. Reject a partial rollout
+-- before replacing either live transport entrypoint.
+SELECT 'public.outbound_queue_renderer_organization_v1(public.outbound_calls)'::regprocedure,
+       'public.system_work_try_lock_v1(text,uuid)'::regprocedure,
+       'public.system_work_capacity_v1(text,uuid,integer,integer)'::regprocedure,
+       'public.system_work_charge_v1(text,uuid,integer)'::regprocedure;
 
 ALTER TABLE public.outbound_calls ADD COLUMN IF NOT EXISTS queue_budget_window_started_at timestamptz;
 CREATE INDEX IF NOT EXISTS outbound_calls_edge_due_by_tenant_idx
@@ -75,35 +82,31 @@ BEGIN
     FROM public.outbound_calls oc
    WHERE oc.organization_id = p_org
      AND (p_job_id IS NULL OR oc.id = p_job_id)
-     AND COALESCE(public.outbound_call_organization_v1(oc.workflow_run_step_id, NULL),
-                  p_org::text) = p_org::text
      AND oc.status IN ('pending_edge', 'failed')
      AND (oc.status <> 'failed' OR oc.retry_count < oc.max_retries)
      AND oc.scheduled_at <= now()
      AND (oc.lease_expires_at IS NULL OR oc.lease_expires_at < now())
      AND (p_has_tokens OR (oc.status = 'pending_edge' AND oc.queue_lease_token IS NOT NULL
           AND oc.queue_budget_window_started_at <= p_window))
-     AND CASE WHEN oc.renderer_credential_ref IS NULL THEN
+     -- Match the materialization guard before locking. A partial renderer
+     -- binding must never fall through to ordinary provider resolution.
+     AND CASE WHEN oc.renderer_request_id IS NOT NULL OR oc.renderer_credential_ref IS NOT NULL THEN
+           public.outbound_queue_renderer_organization_v1(oc) = oc.organization_id
+         ELSE
            public.async_queue_outbound_scope_valid_v1(oc.organization_id, oc.target_type,
              oc.target_id, oc.shipment_id, oc.workflow_run_step_id)
-         ELSE
-           -- Renderers target a Vault reference, never a providers row. The
-           -- leased spec resolver separately verifies the current secret pin.
-           oc.target_type = 'provider' AND oc.target_id = oc.renderer_credential_ref
-           AND oc.renderer_request_id IS NOT NULL AND oc.shipment_id IS NULL
-           AND EXISTS (
-             SELECT FROM public.workflow_run_steps step
-             JOIN public.workflow_runs run ON run.id = step.workflow_run_id
-             WHERE step.id = oc.workflow_run_step_id
-               AND COALESCE(public.workflow_run_organization_v1(run.context, run.workflow_template_id),
-                            public.marketplace_system_org_id_v1()::text) = p_org::text
-           )
+           -- Preserve the workflow pause boundary without resolving a
+           -- historical shipment UUID outside its tenant.
+           AND COALESCE(public.outbound_call_organization_v1(oc.workflow_run_step_id, NULL),
+                        p_org::text) = p_org::text
          END
    ORDER BY oc.priority DESC, oc.scheduled_at, oc.id
    LIMIT 1 FOR UPDATE SKIP LOCKED;
   IF NOT FOUND THEN RETURN; END IF;
 
-  IF public.outbound_placeholder_url_v1(v_candidate.url) THEN
+  -- A targeted caller settles invalid URLs in get_claimed_edge_job_call_spec_v1.
+  -- Raising "not claimable" here would roll back that terminal result.
+  IF p_job_id IS NULL AND public.outbound_placeholder_url_v1(v_candidate.url) THEN
     PERFORM public.mark_outbound_url_invalid_v1(v_candidate.id, 'claim_pending_edge_job_ids_v1');
     RETURN;
   END IF;
@@ -276,7 +279,7 @@ BEGIN
     FOR v_placeholder_id IN
       SELECT q.id FROM public.outbound_calls q
        WHERE q.status = 'pending' AND q.scheduled_at <= now()
-         AND q.renderer_credential_ref IS NULL
+         AND q.renderer_request_id IS NULL AND q.renderer_credential_ref IS NULL
          AND q.organization_id IS NOT NULL
          AND (q.lease_expires_at IS NULL OR q.lease_expires_at <= now())
          AND (NOT v_scope_to_caller OR (q.organization_id = v_caller_org
@@ -404,7 +407,7 @@ BEGIN
       WITH picked AS (
         SELECT oc.id FROM public.outbound_calls oc
          WHERE oc.organization_id = v_org AND oc.status = 'pending' AND oc.scheduled_at <= now()
-           AND oc.renderer_credential_ref IS NULL
+           AND oc.renderer_request_id IS NULL AND oc.renderer_credential_ref IS NULL
            AND (NOT v_scope_to_caller OR public.outbound_job_matches_organization_v1(oc.id, v_caller_org))
            AND public.async_queue_outbound_scope_valid_v1(oc.organization_id, oc.target_type, oc.target_id,
                  oc.shipment_id, oc.workflow_run_step_id)
@@ -559,5 +562,4 @@ $function$;
 REVOKE ALL ON FUNCTION public.claim_edge_job_by_id_v1(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_edge_job_by_id_v1(uuid) TO service_role, edge_api_caller_role;
 
-SELECT pg_advisory_unlock(hashtext('20270101031008_ops04_fair_edge_claims_v1'));
 COMMIT;
