@@ -16,8 +16,6 @@ CREATE TEMP TABLE definer_permission_helpers (
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('mfa_policy_for_user_v1', 'Requires the caller’s own user and organization.'),
   ('mfa_webauthn_readiness_v1', 'Uses the self-only MFA policy resolver.'),
-  ('mfa_issue_recovery_codes_v1', 'Checks identity and the effective recovery policy before issuing codes.'),
-  ('mfa_consume_recovery_code_v1', 'Requires the caller’s own unused code and active recovery policy.'),
   ('mfa_register_backup_factor_v1', 'Registers inventory only for the authenticated caller in their organization.'),
   ('mfa_revoke_backup_factor_v1', 'Revokes only caller-owned inventory in the current organization.'),
   ('mfa_upsert_requirement_policy_v1', 'Requires settings.write or settings.approve in the current organization.'),

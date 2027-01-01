@@ -28,6 +28,8 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
   const [factorId, setFactorId] = React.useState("");
   const [code, setCode] = React.useState("");
   const [passkey, setPasskey] = React.useState<string | null>(null);
+  const [visit, setVisit] = React.useState<string | null>(null);
+  const [authorizePasskey, setAuthorizePasskey] = React.useState(false);
   const [canRecover, setCanRecover] = React.useState(false);
   const [recovering, setRecovering] = React.useState(false);
   const [pending, setPending] = React.useState(false);
@@ -62,23 +64,26 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
     if (listError || policyError || typeof policy?.require_phishing_resistant !== "boolean" ||
         typeof policy.recovery_codes_enabled !== "boolean" || typeof policy.webauthn_ready !== "boolean" ||
         ![1, 2].includes(policy.required_aal)) throw new Error("MFA policy unavailable");
+    setVisit(policy.support_session_id ?? null);
     const key = data.webauthn[0]?.id;
-    const recoveryAllowed = !policy.require_phishing_resistant && policy.recovery_codes_enabled && data.recovery_code.length > 0;
-    if (policy.require_phishing_resistant || (key && !data.totp.length)) {
-      if (policy.webauthn_ready !== true) throw new Error("WebAuthn unavailable");
-      setCanRecover(recoveryAllowed);
-      setPasskey(key ?? "");
-      return;
+    const resistant = policy.require_phishing_resistant;
+    if (resistant && !policy.webauthn_ready) throw new Error("WebAuthn unavailable");
+    setCanRecover(!resistant && policy.recovery_codes_enabled && data.recovery_code.length > 0);
+    if (key && policy.webauthn_ready) {
+      setPasskey(key);
+      if (resistant || !data.totp.length) return;
     }
-    if (key && policy.webauthn_ready === true) setPasskey(key);
     const firstFactor = data.totp[0];
+    if (resistant && !firstFactor) return setPasskey("");
     if (firstFactor) {
-      setCanRecover(recoveryAllowed);
+      // Auth requires AAL2 before adding a second factor. Only WebAuthn unlocks access.
+      setAuthorizePasskey(resistant);
       setFactors(data.totp);
       setFactorId(firstFactor.id);
       return;
     }
 
+    if (key) throw new Error("WebAuthn unavailable");
     // An abandoned setup has no usable key after a reload.
     for (const factor of data.all) {
       if (factor.factor_type === "totp" && factor.status === "unverified") {
@@ -120,6 +125,10 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
       setCode("");
       const { error: verifyError } = await mfa.challengeAndVerify({ factorId, code: suppliedCode });
       if (verifyError) throw verifyError;
+      if (authorizePasskey) {
+        setFactorId("");
+        return setPasskey("");
+      }
       setEnrollment(null);
       await onVerified();
     }, "verificationFailed");
@@ -128,7 +137,7 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
   return (
     <div className="space-y-4" data-testid="auth-mfa">
       <h1 className="text-xl font-semibold">{t("title")}</h1>
-      {!factorId && passkey === null ? (
+      {!factorId && !recovering && passkey === null ? (
         <div className="space-y-3">
           <p>{t("description")}</p>
           <Button type="button" loading={pending} onClick={() => void run(prepare, "setupFailed")}>
@@ -137,6 +146,7 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
         </div>
       ) : factorId || recovering ? (
         <form onSubmit={verify} className="space-y-3">
+          {authorizePasskey ? <p>{t("authorizePasskey")}</p> : null}
           {enrollment ? (
             <div className="space-y-2">
               <p>{t("setupInstructions")}</p>
@@ -187,6 +197,13 @@ export function AuthMfa({ client, onVerified, onSignOut }: AuthMfaProps) {
         <Button type="button" variant="soft" disabled={pending} onClick={() => void run(verifyPasskey, "passkeyFailed")}>
           {t(passkey ? "usePasskey" : "registerPasskey")}
         </Button>
+      ) : null}
+      {visit ? (
+        <Button type="button" variant="soft" disabled={pending} onClick={() => void run(async () => {
+          const { data, error } = await client.rpc("support_access_end_v1", { p_session_id: visit });
+          if (error || data?.ok !== true) throw new Error("Exit denied");
+          window.location.reload();
+        }, "exitFailed")}>{t("endVisit")}</Button>
       ) : null}
       {error ? <p role="alert">{t(error)}</p> : null}
       <Button type="button" variant="ghost" disabled={pending} onClick={() => void run(onSignOut, "signOutFailed")}>

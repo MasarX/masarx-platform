@@ -5,6 +5,7 @@ import { Drawer } from '@/components/Drawer';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import { selfServiceRefusal, type MyAccount } from '@/lib/data-source/self-service';
+import { getConsoleAuthClient } from '@/lib/auth';
 import { useI18n } from '@/lib/i18n';
 import {
   useConfirmPhoneCode,
@@ -38,7 +39,49 @@ export function MyAccountDrawer({ open, onClose }: { open: boolean; onClose: () 
         <StateView kind="loading" />
       )}
       {account.data ? <MyTimeZoneField enabled={open} /> : null}
+      {open && account.data ? <RecoveryCodes /> : null}
     </Drawer>
+  );
+}
+
+function RecoveryCodes() {
+  const { t } = useI18n();
+  const client = getConsoleAuthClient();
+  const [replace, setReplace] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [codes, setCodes] = useState<string[]>([]);
+  if (!client) return null;
+  async function issue() {
+    if (!client || pending) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      const { data, error } = await client.rpc('mfa_policy_for_user_v1');
+      if (error || data?.recovery_codes_enabled !== true || data.require_phishing_resistant !== false) {
+        return setFailed(true);
+      }
+      const recovery = client.auth.mfa.recoveryCodes;
+      const result = replace ? await recovery.regenerate() : await recovery.generate();
+      if (!replace && result.error?.code === 'mfa_verified_factor_exists') return setReplace(true);
+      if (result.error) throw result.error;
+      setCodes(result.data.codes);
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return codes.length ? (
+    <div className="field">
+      <p role="status">{t(`${ROOT}.saveCodes`)}</p>
+      <pre dir="ltr">{codes.join('\n')}</pre>
+    </div>
+  ) : (
+    <div className="field">
+      <Button disabled={pending} onClick={() => void issue()}>{t(`${ROOT}.${replace ? 'replaceCodes' : 'issueCodes'}`)}</Button>
+      {failed ? <p role="alert">{t(`${ROOT}.codesUnavailable`)}</p> : null}
+    </div>
   );
 }
 
