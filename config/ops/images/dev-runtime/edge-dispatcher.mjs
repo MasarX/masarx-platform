@@ -60,6 +60,7 @@ const workerKeys = {
   'ui-resource-download': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
   'user-password-reset': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', localIngressCors, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
   'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN', localIngressCors],
+  healthz: ['HEALTHZ_QUEUE_URL', 'HEALTHZ_CRON_URL'],
 };
 
 function reply(status, body, headers = {}) {

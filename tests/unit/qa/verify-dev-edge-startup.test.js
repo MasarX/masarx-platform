@@ -25,6 +25,22 @@ test('checks every enabled DEV function with a read-only request and uses the an
   expect(results.every(result => !result.passed)).toBe(true);
 });
 
+test('includes the public healthz route in the read-only startup contract', async () => {
+  const trace = '00000000-0000-4000-8000-000000000000';
+  const probe = jest.fn(async url => url.endsWith('/healthz')
+    ? new Response(null, { status: 200, headers: { 'x-deno-execution-id': trace } })
+    : new Response(null, { status: 404 }));
+
+  const results = await verifyStartup(ref, jwt('anon'), probe);
+
+  expect(results.find(result => result.name === 'healthz')).toEqual({
+    name: 'healthz', status: 200, tracePresent: true, passed: true,
+  });
+  const [, request] = probe.mock.calls.find(([url]) => url.endsWith('/healthz'));
+  expect(request).toMatchObject({ method: 'OPTIONS', redirect: 'error' });
+  expect(request.headers).toEqual({});
+});
+
 test.each([
   [204, true, false, true],
   [204, false, false, false],

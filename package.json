@@ -111,6 +111,7 @@
     "deps:shared": "node scripts/ops/shared-node-modules.cjs --prepare",
     "deps:shared:status": "node scripts/ops/shared-node-modules.cjs --status",
     "workspace:reset": "node scripts/ops/workspace/reset.js",
+    "worker:service-slo": "node scripts/ops/service-slo-probe-worker.js",
     "worker:tabular-import": "node scripts/workers/tabular-import-worker.js",
     "templates:validate": "node scripts/templates/validate-label-templates.js",
     "templates:layout": "node scripts/templates/layout-validator.js",

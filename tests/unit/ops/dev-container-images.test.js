@@ -827,6 +827,7 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
     'ui-resource-download': [serviceRole, gatewayCors, localIngressCors, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
     'user-password-reset': [serviceRole, gatewayCors, localIngressCors, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
     'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN', localIngressCors],
+    healthz: ['HEALTHZ_QUEUE_URL', 'HEALTHZ_CRON_URL'],
   };
   const common = {
     SUPABASE_URL: 'https://gateway.example.test',

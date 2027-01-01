@@ -36,6 +36,8 @@ const expectedStatus = {
   'user-password-reset': [204],
   'integration-plugin-studio': [204],
   'integration-connection-oauth': [204],
+  // healthz is public and accepts the verifier's read-only OPTIONS probe.
+  'healthz': [200],
 };
 
 const maxAttempts = 3;

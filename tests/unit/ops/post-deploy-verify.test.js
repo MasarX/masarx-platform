@@ -34,6 +34,11 @@ afterEach(() => {
 });
 
 describe('Web and worker /healthz readiness endpoints', () => {
+  const request = method => new Request('https://example.test/healthz', { method });
+  beforeEach(() => {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async url => url.pathname === '/functions/v1/api-gateway'
+      ? Response.json({ error: { code: 'http_401' } }, { status: 401 }) : Response.json({}));
+  });
   const validEnv = {
     NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co',
     NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
@@ -48,14 +53,14 @@ describe('Web and worker /healthz readiness endpoints', () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = validEnv.NEXT_PUBLIC_SUPABASE_URL;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = validEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     try {
-      const getRes = route.GET();
+      const getRes = await route.GET(request('GET'));
       expect(getRes.status).toBe(200);
       expect(getRes.headers.get('cache-control')).toBe('no-store');
       expect(getRes.headers.get('content-type')).toBe('application/json; charset=utf-8');
       expect(getRes.headers.get('x-content-type-options')).toBe('nosniff');
-      await expect(getRes.json()).resolves.toEqual({ ok: true, service });
+      await expect(getRes.json()).resolves.toMatchObject({ ok: true, service, contract: 'healthz.v1', checks: { db: { ok: true }, auth: { ok: true }, edge: { ok: true } } });
 
-      const headRes = route.HEAD();
+      const headRes = await route.HEAD(request('HEAD'));
       expect(headRes.status).toBe(200);
       expect(headRes.headers.get('cache-control')).toBe('no-store');
       expect(await headRes.text()).toBe('');
@@ -82,6 +87,7 @@ describe('Web and worker /healthz readiness endpoints', () => {
 
     const sandboxModule = { exports: {} };
     vm.runInNewContext(outputText, {
+      require: key => require(join(root, 'apps/shared', key)),
       module: sandboxModule,
       exports: sandboxModule.exports,
       Response,
@@ -89,9 +95,9 @@ describe('Web and worker /healthz readiness endpoints', () => {
       process: { env: {} }, // Runtime process.env cleared
     });
 
-    const res = sandboxModule.exports.buildWebHealthResponse('console', 'GET');
+    const res = await sandboxModule.exports.buildWebHealthResponse('console', request('GET'));
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ ok: true, service: 'console' });
+    await expect(res.json()).resolves.toMatchObject({ ok: true, service: 'console', contract: 'healthz.v1' });
   });
 
   test.each([
@@ -100,10 +106,10 @@ describe('Web and worker /healthz readiness endpoints', () => {
     ['credentialed URL', { ...validEnv, NEXT_PUBLIC_SUPABASE_URL: 'https://user:pass@example.invalid' }],
     ['non-http URL', { ...validEnv, NEXT_PUBLIC_SUPABASE_URL: 'ftp://example.invalid' }],
   ])('buildWebHealthResponse fails closed with 503 on %s', async (_label, env) => {
-    const res = buildWebHealthResponse('console', 'GET', env);
+    const res = await buildWebHealthResponse('console', request('GET'), env);
     expect(res.status).toBe(503);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    await expect(res.json()).resolves.toEqual({ ok: false, service: 'console' });
+    await expect(res.json()).resolves.toMatchObject({ ok: false, service: 'console', checks: { auth: { ok: false }, db: { ok: false } } });
   });
 
   test('console-v2 worker /healthz returns 200 when bindings are configured and 503 when missing', async () => {
