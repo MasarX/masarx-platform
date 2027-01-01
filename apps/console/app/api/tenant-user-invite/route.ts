@@ -72,7 +72,9 @@ export async function POST(request: Request) {
     return response(400, { ok: false, code: "invalid_request" });
   }
   const requestId = String(args.request_id || "");
-  if (!uuid.test(requestId) || !["invite", "resend"].includes(String(args.action)) || args.send_email === false) {
+  // Dropping an unsupported role scope from the RPC would request an unscoped grant.
+  if (args.scope_node_id != null || !uuid.test(requestId) || args.send_email === false
+      || (args.action !== "invite" && args.action !== "resend")) {
     return response(400, { ok: false, code: "invalid_request" });
   }
   // The SQL contract derives tenant/actor and validates both capability and RBAC subsets.

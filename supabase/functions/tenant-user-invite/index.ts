@@ -261,6 +261,9 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return json(400, { ok: false, error: { code: "invalid_json" } });
   }
 
+  // Dropping an unsupported role scope from the RPC would request an unscoped grant.
+  if (payload.scope_node_id != null) return unavailable(json);
+
   const email = asString(payload.email).toLowerCase();
   const fullName = asString(payload.full_name);
   const roleKey = asString(payload.role_key).toLowerCase();
@@ -387,9 +390,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } });
   }
 
+  const isResend = Boolean(existingUserId) && sendInviteEmail && resendExistingInvite;
   let authUser;
   if (existingUserId) {
-    if (sendInviteEmail && resendExistingInvite) {
+    if (isResend) {
       const { error: resendAssertError } = await serviceClient.rpc(
         "tenant_user_invite_resend_assert_v1",
         {
@@ -443,6 +447,8 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         invite_redirect_to: effectiveInviteRedirectTo || null,
         auth_user_id: authUser.authUserId,
         invite_email_sent: authUser.inviteEmailSent,
+        // Apply must recheck the existing grant after delivery, even if it has since been revoked.
+        ...(isResend ? { action: "resend" } : {}),
       },
     },
   );

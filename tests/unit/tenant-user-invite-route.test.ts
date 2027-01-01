@@ -24,7 +24,7 @@ const targetId = "ea53ab2d-c6b5-4142-ad93-1c90660a6846";
 const payload = { request_id: requestId, action: "invite", email: "new@example.test", full_name: "Example Person",
   user_type: "account_manager", role_id: "9c78866b-1746-48d5-a31a-72179ced9b99", access_scope_type: "tenant" };
 const publicResponse = { ok: true, request_id: requestId, code: "invite_request_recorded" };
-const request = (body = payload) => new Request("https://unjijvxjrwurjgsnokovrvom.example.invalid/api/tenant-user-invite", {
+const request = (body: Record<string, unknown> = payload) => new Request("https://unjijvxjrwurjgsnokovrvom.example.invalid/api/tenant-user-invite", {
   method: "POST", headers: { "content-type": "application/json", origin: "https://unjijvxjrwurjgsnokovrvom.example.invalid" }, body: JSON.stringify(body),
 });
 function streamedRequest(chunks: Uint8Array[], contentLength?: string) {
@@ -125,7 +125,7 @@ describe("tenant user invite route (fake provider only)", () => {
   test("uses the same verified client, strips supplied authority and configures only the server callback", async () => {
     const result = await POST(request({ ...payload, actor_user_id: "forged", organization_id: "forged",
       invite_redirect_to: "https://attacker.example.test", tenant_user_invite_confirm_url: "https://attacker.example.test",
-      data: { tenant_user_invite_confirm_url: "https://attacker.example.test", role: "platform_admin" } } as typeof payload));
+      data: { tenant_user_invite_confirm_url: "https://attacker.example.test", role: "platform_admin" } }));
     expect(result.status).toBe(202);
     expect(userRpc.mock.calls[0]).toEqual(["tenant_user_invite_prepare_v1", { p_request_id: requestId,
       p_args: { action: "invite", email: payload.email, full_name: payload.full_name, user_type: payload.user_type,
@@ -365,8 +365,36 @@ describe("tenant user invite route (fake provider only)", () => {
     });
   });
 
+  test.each([
+    { action: "invite", scope_node_id: targetId },
+    { action: "resend", scope_node_id: targetId },
+    { action: "invite", scope_node_id: "" },
+    { action: "resend", scope_node_id: false },
+  ])("rejects unsupported role scope before preparing or sending ($action, $scope_node_id)", async (args) => {
+    const body = { ...payload, target_user_id: targetId, ...args };
+    const result = await POST(request(body));
+    expect(result.status).toBe(400);
+    expect(await result.json()).toEqual({ ok: false, code: "invalid_request" });
+    expect(userRpc).not.toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+    expect(finalRpc).not.toHaveBeenCalled();
+  });
+
+  test("a null role scope still allows an ordinary invite", async () => {
+    const body = { ...payload, scope_node_id: null };
+    expect((await POST(request(body))).status).toBe(202);
+    expect(resetPasswordForEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test("a non-string resend action cannot fall through to a new invite", async () => {
+    const body = { ...payload, action: ["resend"], target_user_id: targetId };
+    expect((await POST(request(body))).status).toBe(400);
+    expect(userRpc).not.toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
   test("explicit resend accepts target only; browser grants cannot change existing membership", async () => {
-    await POST(request({ ...payload, action: "resend", target_user_id: targetId } as typeof payload));
+    await POST(request({ ...payload, action: "resend", target_user_id: targetId }));
     expect(userRpc.mock.calls[0]).toEqual(["tenant_user_invite_prepare_v1", {
       p_request_id: requestId, p_args: { action: "resend", target_user_id: targetId },
     }]);
@@ -441,7 +469,7 @@ describe("tenant user invite route (fake provider only)", () => {
   });
 
   test("does not expose no-email provisioning to the caller", async () => {
-    expect((await POST(request({ ...payload, send_email: false } as typeof payload))).status).toBe(400);
+    expect((await POST(request({ ...payload, send_email: false }))).status).toBe(400);
     expect(createClient).not.toHaveBeenCalled();
   });
 

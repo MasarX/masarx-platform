@@ -119,6 +119,66 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(fn.rpcs.find(call => call.name === 'tenant_user_invite_assert_operator_v1').as).toBe('user');
   });
 
+  test('rejects unsupported role scope before reservation or Auth, including resends', async () => {
+    const fn = inviteWithPreflight(INVITEE);
+    for (const args of [
+      { scope_node_id: INVITEE },
+      { scope_node_id: INVITEE, resend_existing_invite: true },
+      { scope_node_id: '', send_invite_email: false },
+      { scope_node_id: false, resend_existing_invite: true },
+    ]) {
+      const { status, body } = await fn.send({ ...invitation, ...args });
+      expect(status).toBe(400);
+      expect(body).toMatchObject({ ok: false, error: { code: 'tenant_user_invite_unavailable' } });
+      expect(fn.calls).toEqual([]);
+    }
+  });
+
+  function inviteWithPreflight(existing, apply = { data: { ok: true, user_id: INVITEE } }) {
+    return loadFunction('tenant-user-invite', { rpc: {
+      tenant_user_invite_reserve_v1: { data: { ok: true, reservation_id: existing ? null : 'seat' } },
+      tenant_user_invite_apply_v1: ({ p_args }) => p_args.preflight_only
+        ? { data: { ok: true, existing_user_id: existing } }
+        : apply,
+    } });
+  }
+
+  test.each([
+    [INVITEE, true, true, true],
+    [INVITEE, false, true, false],
+    [INVITEE, true, false, false],
+    [null, true, true, false],
+    [null, false, true, false],
+  ])('marks only a delivered existing-user resend at apply (existing=%s, resend=%s, send=%s)',
+    async (existing, resend, send, isResend) => {
+      const fn = inviteWithPreflight(existing);
+      const { status } = await fn.send({
+        ...invitation, scope_node_id: null, resend_existing_invite: resend, send_invite_email: send,
+        action: isResend ? 'invite' : 'resend',
+      });
+      expect(status).toBe(200);
+      const applies = fn.rpcs.filter(call => call.name === 'tenant_user_invite_apply_v1');
+      expect(applies).toHaveLength(2);
+      expect(applies[0].args.p_args).not.toHaveProperty('action');
+      expect(applies[1].args.p_args.action).toBe(isResend ? 'resend' : undefined);
+      expect(applies[1].args.p_args).toMatchObject({
+        actor_user_id: ACTOR, organization_id: ORG, auth_user_id: INVITEE, invite_email_sent: !existing || isResend,
+      });
+      expect(fn.calls.includes('tenant_user_invite_resend_assert_v1')).toBe(isResend);
+      expect(fn.admin.inviteUserByEmail).toHaveBeenCalledTimes(!existing || isResend ? 1 : 0);
+    });
+
+  test('a revoked grant at resend apply fails privately without falling back to a new invite', async () => {
+    const fn = inviteWithPreflight(INVITEE, { error: { code: '42501', message: 'private grant refusal' } });
+    const { status, body } = await fn.send({ ...invitation, resend_existing_invite: true });
+    expect(status).toBe(400);
+    expect(body.error.code).toBe('tenant_user_invite_unavailable');
+    expect(JSON.stringify(body)).not.toContain('private grant refusal');
+    expect(fn.admin.inviteUserByEmail).toHaveBeenCalledTimes(1);
+    const applies = fn.rpcs.filter(call => call.name === 'tenant_user_invite_apply_v1');
+    expect(applies.map(call => call.args.p_args.action)).toEqual([undefined, 'resend']);
+  });
+
   test('a password chosen before the invitation is replaced before the email, so its link stays valid', async () => {
     const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_unproven_login_v1: { data: INVITEE } } });
     await fn.send(invitation);
