@@ -326,6 +326,61 @@ $function$;
 REVOKE ALL ON FUNCTION public.revoke_user_role_v1(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.revoke_user_role_v1(jsonb) TO authenticated, service_role;
 
+-- A second required PostgREST argument makes a scoped write fail on older
+-- servers before they can dispatch to a jsonb-only RPC that ignores scope.
+-- Delegate to the existing entry points so privileges and audit stay identical.
+CREATE FUNCTION api.rbac_grant_role_v1(p_args jsonb, p_scope_node_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF p_scope_node_id IS NULL OR lower(p_args->>'scope_node_id') IS DISTINCT FROM p_scope_node_id::text THEN
+    RAISE EXCEPTION 'scope_node_id must match p_scope_node_id' USING ERRCODE = '22023';
+  END IF;
+  RETURN api.rbac_grant_role_v1(p_args);
+END;
+$function$;
+REVOKE ALL ON FUNCTION api.rbac_grant_role_v1(jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION api.rbac_grant_role_v1(jsonb, uuid) TO authenticated, service_role;
+
+CREATE FUNCTION api.rbac_revoke_role_v1(p_args jsonb, p_scope_node_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF p_scope_node_id IS NULL OR lower(p_args->>'scope_node_id') IS DISTINCT FROM p_scope_node_id::text THEN
+    RAISE EXCEPTION 'scope_node_id must match p_scope_node_id' USING ERRCODE = '22023';
+  END IF;
+  RETURN api.rbac_revoke_role_v1(p_args);
+END;
+$function$;
+REVOKE ALL ON FUNCTION api.rbac_revoke_role_v1(jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION api.rbac_revoke_role_v1(jsonb, uuid) TO authenticated, service_role;
+
+CREATE FUNCTION api.grant_user_role_v1(p_args jsonb, p_scope_node_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF p_scope_node_id IS NULL OR lower(p_args->>'scope_node_id') IS DISTINCT FROM p_scope_node_id::text THEN
+    RAISE EXCEPTION 'scope_node_id must match p_scope_node_id' USING ERRCODE = '22023';
+  END IF;
+  RETURN api.grant_user_role_v1(p_args);
+END;
+$function$;
+REVOKE ALL ON FUNCTION api.grant_user_role_v1(jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION api.grant_user_role_v1(jsonb, uuid) TO authenticated, service_role;
+
+CREATE FUNCTION api.revoke_user_role_v1(p_args jsonb, p_scope_node_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog, pg_temp
+AS $function$
+BEGIN
+  IF p_scope_node_id IS NULL OR lower(p_args->>'scope_node_id') IS DISTINCT FROM p_scope_node_id::text THEN
+    RAISE EXCEPTION 'scope_node_id must match p_scope_node_id' USING ERRCODE = '22023';
+  END IF;
+  RETURN api.revoke_user_role_v1(p_args);
+END;
+$function$;
+REVOKE ALL ON FUNCTION api.revoke_user_role_v1(jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION api.revoke_user_role_v1(jsonb, uuid) TO authenticated, service_role;
+
 COMMENT ON FUNCTION public.rbac_grant_role_v1(jsonb) IS
   'access_policy.approve: grant user_id + role_id in the exact scope_node_id (omitted/null for tenant). A scoped grant may set effective_to. Revoke first to change scope.';
 COMMENT ON FUNCTION public.rbac_revoke_role_v1(jsonb) IS

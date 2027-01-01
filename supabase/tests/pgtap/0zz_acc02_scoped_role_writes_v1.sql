@@ -91,6 +91,8 @@ BEGIN
     ('rbac_grant_role_v1',by_id),('rbac_revoke_role_v1',by_id),
     ('grant_user_role_v1',by_key),('revoke_user_role_v1',by_key)) calls(rpc,args)
   LOOP
+    RETURN NEXT throws_ok(format('SELECT api.%I(p_args => %L::jsonb, p_scope_node_id => %L::uuid)',
+      item.rpc, item.args || at_first, first_node), '42501',NULL,item.rpc || ' overload keeps the capability gate');
     RETURN NEXT throws_ok(format('SELECT api.%I(%L::jsonb)',item.rpc,item.args || at_first),
       '42501',NULL,item.rpc || ' denies a reachable member without administration authority');
   END LOOP;
@@ -98,6 +100,22 @@ BEGIN
 
   PERFORM pg_temp.act(admin_id);
   SET LOCAL ROLE authenticated;
+  FOR item IN SELECT * FROM (VALUES
+    ('rbac_grant_role_v1',by_id),('rbac_revoke_role_v1',by_id),
+    ('grant_user_role_v1',by_key),('revoke_user_role_v1',by_key)) calls(rpc,args)
+  LOOP
+    RETURN NEXT ok(NOT has_function_privilege('anon',format('api.%I(jsonb,uuid)',item.rpc),'EXECUTE')
+      AND NOT has_function_privilege('ui_rpc_executor',format('api.%I(jsonb,uuid)',item.rpc),'EXECUTE')
+      AND has_function_privilege('service_role',format('api.%I(jsonb,uuid)',item.rpc),'EXECUTE'),
+      item.rpc || ' overload preserves the API caller boundary');
+    RETURN NEXT throws_ok(format('SELECT api.%I(p_args => %L::jsonb, p_scope_node_id => %L::uuid)',
+      item.rpc, item.args || at_first, sibling), '22023', 'scope_node_id must match p_scope_node_id',
+      item.rpc || ' rejects conflicting selectors before dispatch');
+    RETURN NEXT throws_ok(format('SELECT api.%I(%L::jsonb, NULL::uuid)',item.rpc,item.args || at_first),
+      '22023',NULL,item.rpc || ' rejects a null handshake');
+    RETURN NEXT throws_ok(format('SELECT api.%I(%L::jsonb, %L::uuid)',item.rpc,item.args,first_node),
+      '22023',NULL,item.rpc || ' requires the same scope inside p_args');
+  END LOOP;
   FOREACH bad IN ARRAY ARRAY[
     '{"scope_node_id":""}'::jsonb,'{"scope_node_id":"invalid"}','{"scope_node_id":{}}',
     '{"scope_node_id":[]}','{"scope_node_id":false}','{"scopeId":null}','{"scope_type":"branch"}',
@@ -158,7 +176,8 @@ BEGIN
     'refused calls leave no assignments, role decisions or role events');
 
   SET LOCAL ROLE authenticated;
-  result := api.rbac_grant_role_v1(by_id || at_first || jsonb_build_object('reason','initial','effective_to',window_end));
+  result := api.rbac_grant_role_v1(p_args => by_id || at_first || jsonb_build_object('reason','initial','effective_to',window_end),
+    p_scope_node_id => first_node);
   original := (result->>'rbac_user_role_assignment_id')::uuid;
   exact := at_first || jsonb_build_object('assignment_id',original);
   replay := api.grant_user_role_v1(by_key || at_first || '{"reason":"retry"}');
@@ -264,7 +283,8 @@ BEGIN
     'all rejected changes preserve the occupied slot and audit counts');
 
   SET LOCAL ROLE authenticated;
-  result := api.grant_user_role_v1(by_key || at_first || jsonb_build_object('reason','renew','effective_to',window_end));
+  result := api.grant_user_role_v1(p_args => by_key || at_first || jsonb_build_object('reason','renew','effective_to',window_end),
+    p_scope_node_id => first_node);
   renewed := (result->>'rbac_user_role_assignment_id')::uuid;
   RESET ROLE;
   RETURN NEXT pg_temp.receipt(result,renewed,first_node,'granted','grant_user_role_v1',
@@ -287,7 +307,8 @@ BEGIN
     '42501',NULL,'the retired ID cannot revoke the replacement in the same scope');
   RETURN NEXT throws_ok(format('SELECT api.rbac_revoke_role_v1(%L)',exact),
     '42501',NULL,'a stale assignment-only revoke cannot claim success on the replacement');
-  result := api.revoke_user_role_v1(by_key || at_first || jsonb_build_object('assignment_id',renewed,'reason','finish'));
+  result := api.revoke_user_role_v1(p_args => by_key || at_first || jsonb_build_object('assignment_id',renewed,'reason','finish'),
+    p_scope_node_id => first_node);
   replay := api.rbac_revoke_role_v1(at_first || jsonb_build_object('assignment_id',renewed,'reason','repeat'));
   RESET ROLE;
   RETURN NEXT pg_temp.receipt(result,renewed,first_node,'revoked','revoke_user_role_v1',
@@ -313,7 +334,8 @@ BEGIN
   RESET ROLE;
   PERFORM pg_temp.act(admin_id);
   SET LOCAL ROLE authenticated;
-  result := api.rbac_revoke_role_v1(at_sibling || jsonb_build_object('assignment_id',moved,'reason','remove'));
+  result := api.rbac_revoke_role_v1(p_args => at_sibling || jsonb_build_object('assignment_id',moved,'reason','remove'),
+    p_scope_node_id => sibling);
   RESET ROLE;
   RETURN NEXT pg_temp.receipt(result,moved,sibling,'revoked','rbac_revoke_role_v1',
     'access_policy.rbac_revoke_role','rbac_user_role_assignment.revoked','remove');
