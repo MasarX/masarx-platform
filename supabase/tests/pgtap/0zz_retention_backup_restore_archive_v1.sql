@@ -11,7 +11,7 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL search_path = public, extensions, pgtap, pg_temp;
 SET LOCAL timezone = 'UTC';
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(96);
+SELECT plan(97);
 
 SELECT ok((SELECT count(*) = 5 AND bool_and(c.relrowsecurity)
     AND bool_and(NOT has_table_privilege('service_role', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE'))
@@ -327,6 +327,8 @@ ROLLBACK TO missing_leaf;
 ALTER TABLE public.replay_fixture DETACH PARTITION public.replay_jan;
 ALTER TABLE public.replay_jan SET SCHEMA archive;
 CREATE TEMP TABLE movement AS SELECT gen_random_uuid() AS id;
+CREATE TEMP VIEW expire_one AS SELECT expire_archive_partitions_v1(id,'replay_fixture',1) FROM movement;
+CREATE TEMP VIEW expire_all AS SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement;
 INSERT INTO public.archiving_history(id,table_name,partition_name,parent_name,action,policy,partition_end,outcome,executed_at)
   SELECT id,'replay_fixture','replay_jan','replay_fixture','archive','archive','2001-02-01Z','success','2001-03-01Z'
   FROM movement;
@@ -334,12 +336,10 @@ SELECT is((SELECT leaf_oid FROM retention_archive_copies WHERE history_id=(SELEC
   'archive.replay_jan'::regclass::oid,'a trusted archive move binds the physical table');
 SELECT throws_ok($$SELECT expire_archive_partitions_v1(gen_random_uuid(),'replay_fixture')$$,
   '22023', NULL, 'unknown archive history is insufficient');
-SELECT throws_ok($$SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement$$,
-  '22023', NULL, 'an enabled live policy alone cannot expire an archive');
+SELECT throws_ok('TABLE expire_all', '22023', NULL, 'an enabled live policy alone cannot expire an archive');
 UPDATE retention_policy_rules SET config='{"archive_approval":{"days":30,"column":"created_at","reference":"test"}}'
   WHERE rule_key='replay_fixture';
-SELECT throws_ok($$SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement$$,
-  '22023', NULL, 'a stale approval cannot authorize a changed period');
+SELECT throws_ok('TABLE expire_all', '22023', NULL, 'a stale approval cannot authorize a changed period');
 UPDATE retention_policy_rules SET config=jsonb_set(config,'{archive_approval,days}','90') WHERE rule_key='replay_fixture';
 -- Simulate restored policies that were never checked by the current trigger.
 SAVEPOINT stale_audit_rule;
@@ -365,21 +365,24 @@ SAVEPOINT mixed;
 INSERT INTO retention_legal_holds(relation_name,record_id,organization_id,reason,starts_at)
   SELECT 'public.replay_fixture',gen_random_uuid(),other,'different record','2001-01-01Z' FROM sample;
 INSERT INTO archive.replay_jan SELECT id,other,'2001-01-15Z' FROM sample;
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture',1) FROM movement),'pending',
-  'a held tenant and an unrelated root hold do not starve an eligible tenant');
+SELECT is((TABLE expire_one),'pending', 'a held tenant and an unrelated root hold do not starve an eligible tenant');
 SELECT results_eq($$SELECT * FROM archive.replay_jan$$,$$TABLE original$$,'only the held copy survives');
 ROLLBACK TO mixed;
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'blocked',
-  'original public leaf hold survives the archive move');
+SAVEPOINT post_start;
+WITH late_hold AS (
+  UPDATE retention_legal_holds SET starts_at=clock_timestamp() WHERE reason='before move' RETURNING starts_at
+)
+SELECT ok(starts_at > statement_timestamp() AND expire_archive_partitions_v1(id,'replay_fixture')='blocked',
+  'a hold starting after statement time is visible at the custody check') FROM late_hold CROSS JOIN movement;
+ROLLBACK TO post_start;
+SELECT is((TABLE expire_all),'blocked', 'original public leaf hold survives the archive move');
 SELECT throws_ok('TABLE replay_current',
   'XX001','Erasure replay incomplete','public leaf hold also blocks replay after archive move');
 UPDATE retention_legal_holds SET relation_name='archive.replay_jan' WHERE reason='before move';
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'blocked',
-  'current archive leaf hold protects the copy');
+SELECT is((TABLE expire_all),'blocked', 'current archive leaf hold protects the copy');
 SELECT throws_ok('TABLE replay_current', 'XX001','Erasure replay incomplete','archive leaf hold blocks replay');
 UPDATE retention_legal_holds SET relation_name='public.replay_fixture' WHERE reason='before move';
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement),'blocked',
-  'root hold protects a detached copy');
+SELECT is((TABLE expire_all),'blocked', 'root hold protects a detached copy');
 UPDATE retention_legal_holds SET released_at=now() WHERE reason='before move';
 UPDATE proof SET digest=retention_replay_manifest_v1(cutoff);
 SELECT is((SELECT replay_erasure_after_restore_v1(id,digest)->>'rows_deleted' FROM proof),'4',
@@ -412,24 +415,19 @@ SELECT throws_ok('TABLE replay_saved', '55000','Unbound archive history','an unv
 ROLLBACK TO rerouted;
 SAVEPOINT missing_archive;
 DROP TABLE archive.replay_jan;
-SELECT throws_ok($$SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement$$,
-  '42P01', NULL, 'missing archive without a receipt fails closed');
+SELECT throws_ok('TABLE expire_all', '42P01', NULL, 'missing archive without a receipt fails closed');
 CREATE TABLE archive.replay_jan (LIKE public.replay_fixture INCLUDING ALL);
-SELECT throws_ok($$SELECT expire_archive_partitions_v1(id,'replay_fixture') FROM movement$$,
-  '55000', NULL, 'a table reusing a detached name cannot be dropped');
+SELECT throws_ok('TABLE expire_all', '55000', NULL, 'a table reusing a detached name cannot be dropped');
 ROLLBACK TO missing_archive;
 INSERT INTO archive.replay_jan SELECT id,org,t FROM sample
   CROSS JOIN unnest(ARRAY['2001-01-07Z'::timestamptz,'2001-01-15Z']) t;
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture',1) FROM movement),'pending',
-  'one archive batch cannot prematurely report expiry');
+SELECT is((TABLE expire_one),'pending', 'one archive batch cannot prematurely report expiry');
 SELECT is((SELECT count(*) FROM archive.replay_jan),1::bigint,'one physical row per batch');
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture',1) FROM movement),'expired',
-  'the last batch expires an empty, detached partition');
+SELECT is((TABLE expire_one),'expired', 'the last batch expires an empty, detached partition');
 SELECT is(to_regclass('archive.replay_jan'),NULL::regclass,'archive is actually gone');
 SELECT is((SELECT count(*) FROM retention_erasure_replay WHERE relation_name='archive.replay_jan'),2::bigint,
   'both full archive keys have durable erasures');
-SELECT is((SELECT expire_archive_partitions_v1(id,'replay_fixture',1) FROM movement),'already_expired',
-  'durable receipt prevents repeated expiry');
+SELECT is((TABLE expire_one),'already_expired', 'durable receipt prevents repeated expiry');
 SELECT is((SELECT count(*) FROM archiving_history WHERE partition_name='replay_jan' AND action='delete'
   AND outcome='success'),1::bigint,'a retry cannot duplicate archive history');
 SELECT * FROM finish();

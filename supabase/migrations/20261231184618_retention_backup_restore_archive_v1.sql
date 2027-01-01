@@ -220,12 +220,13 @@ BEGIN
          AND h.partition_end = a.partition_end AND h.executed_at = a.archived_at) THEN
     RAISE EXCEPTION 'Archive identity or dependency check failed' USING ERRCODE = '55000';
   END IF;
+  -- Check holds at statement start and once more after both locks, without advancing the cutoff.
   EXECUTE format($q$
     WITH candidates AS MATERIALIZED (
       SELECT t.ctid, t.id FROM ONLY archive.%1$I t
       WHERE t.%2$I < $1 AND NOT public.retention_is_shared_v1($2, t.id)
         AND NOT EXISTS (SELECT FROM unnest(ARRAY[$4, $5, $6]) h(rel)
-          WHERE public.retention_is_held_v1(h.rel, t.id, (to_jsonb(t)->>'organization_id')::uuid, statement_timestamp()))
+          WHERE public.retention_is_held_v1(h.rel, t.id, (to_jsonb(t)->>'organization_id')::uuid, $7))
       ORDER BY t.%2$I, t.id LIMIT $3
     ), erased AS (
       DELETE FROM ONLY archive.%1$I t USING candidates c WHERE t.ctid = c.ctid
@@ -236,7 +237,8 @@ BEGIN
       (root_relation_name, relation_name, record_id, organization_id, record_key)
     SELECT $4, $5, id, org, record_key FROM erased
   $q$, a.leaf_name, r.timestamp_column)
-  USING a.partition_end, a.root_oid::regclass, p_limit, r.relation_name, 'archive.' || a.leaf_name, 'public.' || a.leaf_name;
+  USING a.partition_end, a.root_oid::regclass, p_limit, r.relation_name,
+        'archive.' || a.leaf_name, 'public.' || a.leaf_name, clock_timestamp();
   GET DIAGNOSTICS v_count = ROW_COUNT;
   UPDATE public.retention_archive_copies SET expiry_rule = p_rule, approval = v_approval WHERE history_id = p_history;
   EXECUTE format('SELECT EXISTS (SELECT FROM ONLY archive.%I)', a.leaf_name) INTO v_remaining;
