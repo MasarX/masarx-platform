@@ -184,9 +184,10 @@ CREATE INDEX saas_payment_dunning_org_recent_idx
 
 CREATE FUNCTION api.saas_billing_operations_dashboard_v1()
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
-DECLARE v_org UUID := public.saas_usage_org_v1(); v_result JSONB;
+DECLARE v_org UUID := public.saas_usage_org_v1(); v_result JSONB; v_can_write BOOLEAN;
 BEGIN
   PERFORM public.assert_capability_v1('saas_billing.read', 'tenant', v_org);
+  v_can_write := (public.user_capability_eval_v1('saas_billing.write', 'tenant', v_org)->>'allowed')::boolean;
   WITH receipts AS MATERIALIZED (
     SELECT id, subscription_period_end, status, attempt_count, next_attempt_at, completed_at,
       CASE WHEN last_error_code ~ '^[0-9A-Z]{5}$' THEN last_error_code END AS last_error_code
@@ -198,12 +199,11 @@ BEGIN
     ORDER BY updated_at DESC, invoice_id LIMIT 50
   ), unpaid AS (
     SELECT d.invoice_id, i.invoice_number, d.state, d.attempt_no, d.next_attempt_at, d.grace_until, d.updated_at,
-      (i.due_at <= now() AND d.state = 'retrying' AND d.next_attempt_at > now()
-        AND policy.attempt_no <= adapter.max_retries AND adapter.enabled) IS TRUE AS can_replay
+      (v_can_write AND i.due_at <= now() AND d.state = 'retrying' AND d.grace_until IS NULL
+        AND d.next_attempt_at <= now() AND step.attempt_no IS NOT NULL) IS TRUE AS can_replay
     FROM recent d JOIN public.saas_invoices i ON i.id = d.invoice_id AND i.organization_id = v_org AND i.status = 'open'
-    JOIN public.saas_payment_adapters adapter ON adapter.provider_key = d.provider_key
-    LEFT JOIN public.saas_payment_retry_policies policy
-      ON policy.provider_key = d.provider_key AND policy.attempt_no = d.attempt_no + 1
+    LEFT JOIN public.saas_payment_retry_steps_v1 step
+      ON step.provider_key = d.provider_key AND step.attempt_no = d.attempt_no + 1
   )
   SELECT jsonb_build_object(
     'next_renewal', (SELECT current_period_end FROM public.saas_subscriptions WHERE organization_id = v_org
@@ -220,7 +220,7 @@ BEGIN
 END;
 $function$;
 
--- Release a scheduled retry once. Only the payment worker advances the attempt or applies grace.
+-- Lock the invoice before rechecking the attempt. The hourly worker skips locked invoices.
 CREATE FUNCTION api.saas_billing_dunning_replay_v1(p_invoice_id UUID, p_attempt_no INTEGER)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
 DECLARE v_org UUID := public.current_user_org_id(); v_result JSONB;
@@ -231,13 +231,11 @@ BEGIN
   END IF;
   PERFORM 1 FROM public.saas_invoices WHERE organization_id = v_org AND id = p_invoice_id AND status = 'open' AND due_at <= now() FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'dunning_replay_unavailable' USING ERRCODE = 'P0002'; END IF;
-  UPDATE public.saas_payment_dunning d SET state = 'due', next_attempt_at = now(), updated_at = now()
-  FROM public.saas_payment_retry_policies policy
-  JOIN public.saas_payment_adapters adapter ON adapter.provider_key = policy.provider_key
-    AND adapter.enabled AND policy.attempt_no <= adapter.max_retries
+  UPDATE public.saas_payment_dunning d SET state = 'due', updated_at = now()
+  FROM public.saas_payment_retry_steps_v1 step
   WHERE d.organization_id = v_org AND d.invoice_id = p_invoice_id AND d.state = 'retrying'
-    AND d.next_attempt_at > now() AND d.attempt_no = p_attempt_no
-    AND policy.provider_key = d.provider_key AND policy.attempt_no = d.attempt_no + 1
+    AND d.grace_until IS NULL AND d.next_attempt_at <= now() AND d.attempt_no = p_attempt_no
+    AND step.provider_key = d.provider_key AND step.attempt_no = d.attempt_no + 1
   RETURNING jsonb_build_object('invoice_id', d.invoice_id, 'state', d.state, 'attempt_no', d.attempt_no) INTO v_result;
   IF NOT FOUND THEN RAISE EXCEPTION 'dunning_replay_unavailable' USING ERRCODE = 'P0002'; END IF;
   RETURN v_result;

@@ -21,9 +21,10 @@ records from #3057. Success share counts successful receipts over all sampled ru
 measures seconds from the scheduled boundary to successful completion. The dashboard returns the
 95th percentile or null when there are no completed successes. Errors expose only valid SQLSTATE codes.
 
-`saas_billing.write` can queue a pending retry on an open, due invoice. The invoice, tenant, current attempt,
-enabled adapter and next policy step must match. Repeated or stale submissions cannot consume attempts.
-The existing payment scheduler advances attempts and applies grace. Neither runner is replaced.
+With `saas_billing.write`, a tenant can queue the current retry once both the open invoice and retry are
+due. Only retrying records outside grace with an enabled provider and a remaining policy step qualify.
+The request preserves the schedule. Only the hourly worker advances attempts and applies grace.
+Billing run receipts, including exhausted runs, are read-only.
 
 ## Catalog
 

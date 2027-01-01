@@ -63,12 +63,33 @@ SELECT pg_temp.uid(31), pg_temp.uid(1), 73077001, 'TEST-3077', id, '[]', 'SAR', 
 INSERT INTO saas_payment_dunning (organization_id, invoice_id, provider_key, state, attempt_no, next_attempt_at)
 VALUES (pg_temp.uid(1), pg_temp.uid(31), 'synthetic', 'retrying', 1, now() + interval '1 hour');
 
+SELECT pg_temp.act_as(11);
+SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'false', 'future retry is not actionable');
+SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'cannot accelerate a future retry');
+RESET ROLE;
+SELECT is((SELECT next_attempt_at FROM saas_payment_dunning WHERE invoice_id = pg_temp.uid(31)), now() + interval '1 hour', 'schedule preserved');
+UPDATE saas_payment_dunning SET next_attempt_at = now() WHERE invoice_id = pg_temp.uid(31);
 UPDATE saas_payment_adapters SET enabled = false WHERE provider_key = 'synthetic';
 SELECT pg_temp.act_as(11);
 SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'false', 'disabled adapter hides replay');
 SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'disabled adapter blocks replay');
 RESET ROLE;
-UPDATE saas_payment_adapters SET enabled = true WHERE provider_key = 'synthetic';
+UPDATE saas_payment_adapters SET enabled = true, max_retries = 1 WHERE provider_key = 'synthetic';
+SELECT pg_temp.act_as(11);
+SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'false', 'lowered retry cap hides the existing policy step');
+SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'attempt cap exhausted');
+RESET ROLE;
+UPDATE saas_payment_adapters SET max_retries = 3 WHERE provider_key = 'synthetic';
+UPDATE saas_payment_dunning SET grace_until = now() + interval '1 day' WHERE invoice_id = pg_temp.uid(31);
+SELECT pg_temp.act_as(11);
+SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'grace blocks even a retrying row');
+RESET ROLE;
+UPDATE saas_payment_dunning SET state = 'suspended', grace_until = NULL WHERE invoice_id = pg_temp.uid(31);
+SELECT pg_temp.act_as(11);
+SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'false', 'suspended is terminal even with a due timestamp');
+SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'cannot restart terminal collection');
+RESET ROLE;
+UPDATE saas_payment_dunning SET state = 'retrying' WHERE invoice_id = pg_temp.uid(31);
 UPDATE saas_invoices SET due_at = now() + interval '1 day' WHERE id = pg_temp.uid(31);
 SELECT pg_temp.act_as(11);
 SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'future invoice blocks replay');
@@ -84,6 +105,7 @@ SELECT is(api.saas_billing_operations_dashboard_v1()->'renewals', '[]'::jsonb, '
 SELECT is(api.saas_billing_operations_dashboard_v1()->'dunning', '[]'::jsonb, 'no foreign payment state');
 SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'no foreign replay');
 SELECT pg_temp.act_as(13);
+SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'false', 'readers see no action on a due retry');
 SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', '42501', NULL, 'readers cannot replay');
 SELECT pg_temp.act_as(11);
 SELECT throws_ok($$SELECT api.saas_usage_history_v1(1, '{"id":"bad"}')$$, '22023', 'usage_cursor_invalid', 'invalid id');
@@ -96,6 +118,8 @@ SELECT is(api.saas_usage_history_v1(4, first_page->'cursor')->'cursor', 'null'::
 SELECT is(api.saas_usage_projection_v1(t, t + interval '2 days', t)->'rows', '[]'::jsonb, 'no elapsed time') FROM window_start;
 SELECT is((api.saas_usage_projection_v1(t, t + interval '2 days', t + interval '1 day')#>>'{rows,1,projected_quantity}')::numeric,
   12::numeric, 'UTC halfway doubles only own count units before cutoff') FROM window_start;
+SELECT is((api.saas_usage_projection_v1(t, t + interval '2 days', t + interval '1 day')#>>'{rows,0,projected_quantity}')::numeric,
+  22::numeric, 'bytes for the same metric are projected separately') FROM window_start;
 SELECT is((api.saas_usage_projection_v1(t, t + interval '2 days', t + interval '3 days')#>>'{rows,1,projected_quantity}')::numeric,
   14::numeric, 'completed period excludes end and returns actual') FROM window_start;
 SELECT is((api.saas_usage_projection_v1('2024-02-01T00:00:00Z', NULL, '2024-02-01T00:00:00Z')->>'period_end')::timestamptz,
@@ -104,7 +128,7 @@ SELECT throws_ok($$SELECT api.saas_usage_projection_v1(now(), now(), now())$$, '
 SELECT is(api.saas_billing_operations_dashboard_v1()->'metrics',
   '{"runs":3,"succeeded":1,"retry":1,"dead_letter":1,"p95_delay_seconds":30}'::jsonb, 'real receipt outcomes and lag');
 SELECT ok(api.saas_billing_operations_dashboard_v1()::text NOT LIKE '%private detail%', 'private errors stay internal');
-SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'true', 'scheduled retry is actionable');
+SELECT is(api.saas_billing_operations_dashboard_v1()#>>'{dunning,0,can_replay}', 'true', 'retry becomes actionable at the due instant');
 SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 0)', 'P0002', NULL, 'stale retry rejected');
 SELECT is(api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)->>'state', 'due', 'release retry for the worker');
 SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 1)', 'P0002', NULL, 'cannot release twice');
@@ -114,5 +138,11 @@ SELECT is(saas_payment_dunning_tick_v1(now()), 1, 'the existing scheduler consum
 SELECT is(saas_payment_dunning_tick_v1(now()), 0, 'a second tick cannot consume it twice');
 SELECT ok((SELECT state = 'retrying' AND attempt_no = 2 AND next_attempt_at = now() + interval '6 hours'
   FROM saas_payment_dunning WHERE invoice_id = pg_temp.uid(31)), 'the adapter policy controls the next retry');
+UPDATE saas_payment_dunning SET next_attempt_at = now() WHERE invoice_id = pg_temp.uid(31);
+UPDATE saas_invoices SET status = 'paid', paid_at = now() WHERE id = pg_temp.uid(31);
+SELECT pg_temp.act_as(11);
+SELECT is(api.saas_billing_operations_dashboard_v1()->'dunning', '[]'::jsonb, 'paid invoice hidden even with outstanding retry');
+SELECT throws_ok('SELECT api.saas_billing_dunning_replay_v1(pg_temp.uid(31), 2)', 'P0002', NULL, 'paid invoice blocks due retry');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

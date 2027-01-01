@@ -1,11 +1,11 @@
 [
   {
     "file": "20261231160001_saas_usage_billing_operations_v1.sql",
-    "sha256": "4647eec4e1998215f952579b811410a3a069c7e30b5e30f6e2b68596b6036913",
+    "sha256": "19513228dec233a01cd6b12aa2f8e87cb386ca5125e33fbff615d56c799308ff",
     "issue": 3000,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T03:31:29Z",
-    "reason": "Adds private metering catalog rows, ledger and active retry indexes, scoped usage and receipt reads, and an attempt-checked payment retry RPC. No existing tables, columns or data are removed."
+    "approvedAt": "2027-01-01T05:11:43Z",
+    "reason": "Adds a private metering catalog, ledger and retry indexes, scoped usage and receipt reads, and a due-only payment retry request. No existing tables, columns or data are removed."
   },
   {
     "file": "20261130173718_public_tracking_live_cell_expiry_v1.sql",
