@@ -1,5 +1,7 @@
 // tenants.tsx: platform staff see every tenant's health and usage, change its status and open it as support.
 import { useMemo, useState, type ReactNode } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import * as tenants from '@/lib/data-source/tenants';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
@@ -187,15 +189,54 @@ function SupportForm({
   const durations = [...DURATIONS.filter((value) => value < maxMinutes), maxMinutes];
   const [minutes, setMinutes] = useState(Math.min(60, maxMinutes));
   const [allowChanges, setAllowChanges] = useState(false);
+  const [ticket, setTicket] = useState('');
+  const { user } = useIdentity();
+  const requests = useQuery({
+    queryKey: ['tenant_admin', 'requests', user.id, tenant.id],
+    queryFn: () => tenants.ui_support_requests_v1(tenant.id),
+    refetchInterval: 30_000,
+  });
+  const approve = useMutation({
+    mutationFn: tenants.support_access_approve_v1,
+    onSuccess: () => requests.refetch(),
+    onError: () => pushToast(t('platformTenants.form.failed'), 'danger'),
+  });
   const start = useSupportAccessStart();
   const refreshScope = useScopeRefresh();
   const go = useConsoleNavigator();
-  return (
+  if (requests.isError) return <p role="alert">{t('platformTenants.sessionsFailed')}</p>;
+  if (!requests.data) return <p role="status">{t('platformTenants.form.loading')}</p>;
+  const enter = async (request: tenants.SupportRequest) => {
+    try {
+      const { reason, minutes, allow_changes } = request;
+      await start.mutateAsync({ organization_id: tenant.id, reason, minutes, allow_changes });
+      onClose();
+      await refreshScope();
+      go('/');
+    } catch {
+      pushToast(t('platformTenants.form.failed'), 'danger');
+      void requests.refetch();
+    }
+  };
+  const requestForm = (
     <ReasonForm
       action="support_access"
+      submitLabel={t('platformTenants.form.request')}
       explain={t('platformTenants.explain.support_access')}
       extra={
         <>
+          <div className="field">
+            <label className="field__label" htmlFor="support-ticket">
+              {t('platformTenants.form.ticket')}
+            </label>
+            <input
+              id="support-ticket"
+              required
+              pattern=".*\S.*"
+              value={ticket}
+              onChange={(event) => setTicket(event.target.value)}
+            />
+          </div>
           <div className="field">
             <label className="field__label" htmlFor="support-minutes">
               {t('platformTenants.form.duration')}
@@ -224,12 +265,47 @@ function SupportForm({
       }
       onCancel={onClose}
       onSubmit={async (reason) => {
-        await start.mutateAsync({ organization_id: tenant.id, reason, minutes, allow_changes: allowChanges });
-        onClose();
-        await refreshScope();
-        go('/');
+        await tenants.support_access_request_v1({
+          organization_id: tenant.id,
+          reason,
+          minutes,
+          allow_changes: allowChanges,
+          ticket_reference: ticket.trim(),
+        });
+        await requests.refetch();
       }}
     />
+  );
+  return (
+    <>
+      {requests.data.map((request) => (
+        <div className="tenant-actions" key={request.id}>
+          <span>
+            <bdi>{request.staff_name}</bdi> · <bdi>{request.ticket_reference}</bdi> ·{' '}
+            <bdi>{request.reason}</bdi> · {tCount('platformTenants.form.minutes', request.minutes)} ·{' '}
+            {t(`platformTenants.access.${request.allow_changes ? 'changes' : 'view'}`)}
+          </span>
+          {request.mine ? (
+            request.status === 'approved' ? (
+              <Button
+                label={t('platformTenants.action.support_access')}
+                disabled={start.isPending}
+                onClick={() => void enter(request)}
+              />
+            ) : (
+              <span role="status">{t('platformTenants.form.waiting')}</span>
+            )
+          ) : (
+            <Button
+              label={t('platformTenants.form.approve')}
+              disabled={approve.isPending}
+              onClick={() => approve.mutate(request.id)}
+            />
+          )}
+        </div>
+      ))}
+      {!requests.data.some((request) => request.mine) && requestForm}
+    </>
   );
 }
 
