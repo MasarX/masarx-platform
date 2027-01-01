@@ -18,6 +18,14 @@ ALTER TABLE public.tenant_storage_requests_v1
 CREATE INDEX tenant_erasure_due_v1 ON public.tenant_storage_requests_v1(next_run_at,organization_id)
   WHERE next_run_at IS NOT NULL;
 
+-- Check confirmation and retry state before the claim limit and at each use of a lease.
+CREATE OR REPLACE FUNCTION public.tenant_storage_dispatchable_v1(r public.tenant_storage_requests_v1)
+RETURNS boolean LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT r.scan_complete AND r.requested_by IS NOT NULL AND r.next_run_at IS NOT NULL AND r.failure_count = 0;
+$$;
+REVOKE ALL ON FUNCTION public.tenant_storage_dispatchable_v1(public.tenant_storage_requests_v1)
+  FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor, edge_api_caller_role;
+
 -- Authenticated claims establish worker liveness only.
 CREATE TABLE public.tenant_erasure_worker_v1 (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),

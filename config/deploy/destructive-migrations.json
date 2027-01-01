@@ -89,10 +89,10 @@
   },
   {
     "file": "20270101042808_tenant_erasure_continuation_v1.sql",
-    "sha256": "86fdd9fc6fef9b978b2128cf74c918de339385bc87ca0bc1259afc20fe227005",
+    "sha256": "807a4c6f94ad94277c2b0ea2fb4ca309eafee9447beb3c35c00587e32a4524f8",
     "issue": 3007,
     "actor": "tree-publisher[bot]",
-    "approvedAt": "2027-01-01T04:29:57Z",
+    "approvedAt": "2027-01-01T05:15:01Z",
     "reason": "Invalidates legacy scan approvals and constrains scan_complete to live staff-confirmed requests so stale leases cannot authorize deletion. No rows or objects are deleted by migration. Keep both switches off and correct eligibility by rolling forward."
   },
   {

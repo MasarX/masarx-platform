@@ -1,7 +1,6 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
--- Enqueue is the only operation that requests erasure. Bind that request to
--- this closure so a later close cannot revive a previous request.
+-- Bind each explicit enqueue to this closure so a later close cannot revive it.
 CREATE TABLE public.tenant_storage_requests_v1 (
   organization_id UUID PRIMARY KEY REFERENCES public.organizations(id),
   closed_at TIMESTAMPTZ NOT NULL,
@@ -70,9 +69,7 @@ BEGIN
   IF v_part ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN RETURN v_part::uuid; END IF;
   RETURN NULL;
 END; $$;
--- An ownership row alone is insufficient evidence for legacy keys, notably
--- shared logos and global defaults. Only two legacy namespaces encode a
--- tenant or request. Use the same bounded key check as the owner registry.
+-- Legacy ownership alone cannot prove exclusivity. Require a tenant or request in the key.
 CREATE FUNCTION public.tenant_storage_path_safe_v1(p_org UUID, p_bucket TEXT, p_name TEXT)
 RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT COALESCE(p_bucket <> 'platform-exports' AND public.valid_storage_location_v1(p_bucket,p_name) AND (
@@ -82,8 +79,7 @@ RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       AND split_part(p_name,'/',3) <> ''
       AND public.storage_path_tenant_v1(p_bucket,p_name) = p_org)), FALSE);
 $$;
--- Recheck indirect historical references even if the derived registry
--- predates conflict classification. New writes use the ownership triggers.
+-- Historical references may predate the ownership triggers and conflict classification.
 CREATE FUNCTION public.tenant_storage_reference_conflict_v1(p_org UUID,p_bucket TEXT,p_name TEXT)
 RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (
@@ -199,8 +195,7 @@ CREATE TRIGGER tenant_storage_guard_approval_v1 AFTER UPDATE ON public.marketpla
     IS DISTINCT FROM COALESCE(NEW.approved_organization_id,NEW.requested_organization_id))
   EXECUTE FUNCTION public.tenant_storage_guard_approval_v1();
 SELECT public.tenant_storage_reconcile_driver_v1(NULL);
--- The foundation classified historical source references. Page only actual
--- objects for this namespace which still need an owner or quarantine entry.
+-- Page actual tenant objects still missing an owner or quarantine entry.
 CREATE FUNCTION public.tenant_storage_unclassified_v1(p_org UUID, p_limit INTEGER)
 RETURNS TABLE(bucket_id TEXT, object_name TEXT, object_id UUID, owner_id UUID, unsafe BOOLEAN)
 LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
@@ -257,8 +252,7 @@ BEGIN
   -- Include holds committed while this worker waited for its lease.
   IF current_setting('transaction_isolation') NOT IN ('read committed','read uncommitted') THEN RETURN FALSE; END IF;
   LOCK TABLE public.retention_legal_holds IN SHARE MODE;
-  -- Relational ownership, archived copies and outstanding reconciliation
-  -- are decided by the same preflight as the later erasure steps.
+  -- Reuse the relational preflight for archived copies and outstanding reconciliation.
   BEGIN
     PERFORM public.tenant_assert_erasure_unheld_v1(p_org);
   EXCEPTION WHEN SQLSTATE '55000' THEN
@@ -313,6 +307,9 @@ BEGIN
   RETURN v_count;
 END; $$;
 
+CREATE FUNCTION public.tenant_storage_dispatchable_v1(r public.tenant_storage_requests_v1)
+RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$ SELECT r.scan_complete $$;
+
 CREATE FUNCTION public.tenant_storage_claim_deletions_v1(p_limit INTEGER DEFAULT 100)
 RETURNS TABLE(id UUID, organization_id UUID, bucket_id TEXT, object_name TEXT, attempts INTEGER, lease_token UUID)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
@@ -328,7 +325,7 @@ BEGIN
     JOIN public.organization_lifecycle l ON l.organization_id = r.organization_id
     WHERE d.status IN ('pending','failed','processing') AND d.next_attempt_at <= v_now
       AND (d.lease_until IS NULL OR d.lease_until <= v_now)
-      AND l.status = 'closed' AND l.changed_at = r.closed_at AND r.scan_complete
+      AND l.status = 'closed' AND l.changed_at = r.closed_at AND public.tenant_storage_dispatchable_v1(r)
       AND public.tenant_storage_clear_v1(r.organization_id)
     ORDER BY d.next_attempt_at,d.id LIMIT p_limit FOR UPDATE OF d SKIP LOCKED
   ), claimed AS (
@@ -344,8 +341,7 @@ BEGIN
   SELECT c.id,c.organization_id,c.bucket_id,c.object_name,c.attempts,c.lease_token
     FROM claimed c WHERE c.status = 'processing';
 END; $$;
--- One lock order and one eligibility check for both ends of a Storage
--- request. Look up the owner AFTER waiting on the lifecycle and lease locks.
+-- Recheck ownership after acquiring lifecycle and lease locks at both ends of a Storage request.
 CREATE FUNCTION public.tenant_storage_lease_v1(p_id UUID, p_token UUID)
 RETURNS public.tenant_storage_deletion_ledger_v1
 LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp AS $$
@@ -355,7 +351,7 @@ BEGIN
     JOIN public.tenant_storage_requests_v1 r ON r.organization_id = l.organization_id
     JOIN public.tenant_storage_deletion_ledger_v1 q ON q.organization_id = l.organization_id
    WHERE q.id = p_id AND q.lease_token = p_token AND l.status = 'closed'
-     AND r.closed_at = l.changed_at AND r.scan_complete FOR UPDATE OF l;
+     AND r.closed_at = l.changed_at AND public.tenant_storage_dispatchable_v1(r) FOR UPDATE OF l;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO d FROM public.tenant_storage_deletion_ledger_v1
     WHERE id = p_id AND status = 'processing' AND lease_token = p_token FOR UPDATE;
@@ -495,6 +491,7 @@ REVOKE ALL ON FUNCTION public.storage_path_tenant_v1(TEXT,TEXT), public.tenant_s
   public.tenant_storage_ambiguous_v1(TEXT,TEXT,UUID), public.tenant_storage_path_safe_v1(UUID,TEXT,TEXT),
   public.tenant_storage_reference_conflict_v1(UUID,TEXT,TEXT), public.tenant_storage_exclusive_v1(UUID,TEXT,TEXT),
   public.tenant_storage_unclassified_v1(UUID,INTEGER), public.tenant_storage_clear_v1(UUID),
+  public.tenant_storage_dispatchable_v1(public.tenant_storage_requests_v1),
   public.tenant_storage_reconcile_driver_v1(UUID), public.tenant_storage_guard_approval_v1(),
   public.tenant_storage_lease_v1(UUID,UUID), public.tenant_storage_guard_delete_v1()
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;

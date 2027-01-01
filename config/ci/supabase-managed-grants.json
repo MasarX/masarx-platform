@@ -326,7 +326,7 @@
     },
     {
       "file": "supabase/migrations/20261231193008_tenant_storage_deletion_queue_v1.sql",
-      "sha256": "c919bd476fe93629b4d7e483e5a3ef3ae3cfc15d0dc67f998f8530241df1b9a2",
+      "sha256": "ba8b44a14965bc9aac66554e7d4e95ed00b4a6579d0040ff5e6218a62697fba4",
       "reason": "Two storage.objects triggers only. Protect reserved tenant paths on writes and validate the authorized lease and legal holds inside Storage's delete transaction before any bytes are removed. No direct deletes, managed grants, ownership or role changes."
     }
   ]
