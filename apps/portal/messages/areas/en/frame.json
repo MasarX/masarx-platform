@@ -1,5 +1,10 @@
 {
   "home": "Home",
+  "announcements": {
+    "details": "Show details",
+    "acknowledge": "Acknowledge",
+    "failed": "Could not acknowledge. Try again."
+  },
   "menu": {
     "label": "Main menu",
     "open": "Open menu",

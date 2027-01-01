@@ -1947,6 +1947,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         >
         {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
         <MobileV2NativeShell
+          announcementScope={offlineScopeKey}
           key={offlineScopeKey}
           supabase={client}
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}

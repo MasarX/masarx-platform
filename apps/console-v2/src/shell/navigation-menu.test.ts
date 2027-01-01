@@ -8,7 +8,7 @@ import { CAP } from '@/lib/capabilities';
 import { ROUTE_TITLES, type RoutePath } from '@/lib/route-meta';
 // @ts-expect-error seed-raw is untyped JS
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
-import { loadNavigation } from './navigation';
+import { canAccessNavItem, loadNavigation } from './navigation';
 
 const root = resolve(__dirname, '../../../..');
 const menuTest = readFileSync(
@@ -91,6 +91,12 @@ describe('the stored Console menu', () => {
     expect(constant).toBeDefined();
     expect(pageSource(route)).toMatch(new RegExp(`CAP\\.${constant}\\b`));
   });
+});
+
+it('requires system.write even when a custom announcements item grants read access', () => {
+  const [item] = load([{ route: '/platform/announcements', capability: 'settings.read' }]);
+  expect(canAccessNavItem(item, { hasCapability: (cap) => cap === CAP.SETTINGS_READ })).toBe(false);
+  expect(canAccessNavItem(item, { hasCapability: (cap) => cap === CAP.SYSTEM_WRITE })).toBe(true);
 });
 
 it('the demo menu reaches every page too', () => {

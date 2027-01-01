@@ -9,6 +9,8 @@ import { Frame, type FrameProps } from "../../apps/portal/app/_frame/frame";
 import { PageError } from "../../apps/portal/app/_frame/page-error";
 import { ToastHost } from "../../packages/ui/src/use-toast";
 
+const mockRpc = jest.fn();
+jest.mock("@masarx/auth/browser", () => ({ createBrowserClient: () => ({ rpc: mockRpc }) }));
 let mockRegistry: UiReadRegistry = { resources: [], scopes: null };
 const mockRefresh = jest.fn();
 jest.mock("next/navigation", () => ({ usePathname: () => "/tracking", useRouter: () => ({ push: jest.fn(), refresh: mockRefresh }) }));
@@ -54,8 +56,29 @@ const show = (node: React.ReactNode, locale: "en" | "ar" = "en") => {
 };
 
 beforeEach(() => {
+  mockRpc.mockReset().mockResolvedValue({ data: [], error: null });
   window.localStorage.clear();
   mockRegistry = { resources: [], scopes: null };
+});
+
+test.each(["en", "ar"] as const)("Portal shows targeted announcements in %s until acknowledged", async (locale) => {
+  const strings = locale === "ar" ? ar.announcements : en.announcements;
+  const title = locale === "ar" ? "إشعار" : "Notice";
+  const body = locale === "ar" ? "المحتوى" : "Notice body";
+  const row = { id: "a1", kind: "announcement", title_en: "Notice", title_ar: "إشعار",
+    body_en: "Notice body", body_ar: "المحتوى", requires_ack: true };
+  mockRpc.mockImplementation(async (name) => ({ data: name === "ui_active_announcements_v1" ? [row] : [], error: null }));
+  show(<Frame {...props} locale={locale} />, locale);
+  expect(await screen.findByText(title)).toBeVisible();
+  expect(mockRpc).toHaveBeenCalledWith("ui_active_announcements_v1", { p_product: "portal" });
+  expect(screen.getByTestId("portal-announcement-banners")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+  expect(screen.getByText(body)).not.toBeVisible();
+  fireEvent.click(screen.getByText(strings.details));
+  expect(screen.getByText(body)).toBeVisible();
+  mockRpc.mockResolvedValue({ data: [], error: null });
+  fireEvent.click(screen.getByText(strings.acknowledge));
+  await waitFor(() => expect(screen.queryByTestId("portal-announcement-banners")).toBeNull());
+  expect(mockRpc).toHaveBeenCalledWith("ui_announcement_acknowledge_v1", { p_id: "a1", p_kind: "announcement" });
 });
 
 test("the menu marks the open page and leaves out pages the person cannot open", () => {

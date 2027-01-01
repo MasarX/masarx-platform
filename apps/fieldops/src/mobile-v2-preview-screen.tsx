@@ -29,6 +29,7 @@ import { StatusBar } from "expo-status-bar";
 import type { MobileDisplayPolicy, MobileThemeMode } from "./mobile-shell-display";
 import type { AppliedTheme, ThemeTokens } from "./mobile-theme";
 
+import { ScopedAnnouncementBanner } from "./components/ScopedAnnouncementBanner";
 import { FxIcon } from "./mobile-v2-icon";
 import {
   FxButton,
@@ -9519,6 +9520,7 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
+  readonly announcementScope?: string;
   readonly timeZone: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
@@ -10364,6 +10366,7 @@ export function MobileV2NativeShell(
         <MobileV2RpcProvider value={rpcContext}>
           <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
+            {props.announcementScope && <ScopedAnnouncementBanner client={props.supabase} scopeKey={props.announcementScope} />}
             <MobileV2NativeShellBody
               timeZone={props.timeZone}
               outbox={observableOutbox}

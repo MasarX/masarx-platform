@@ -1578,3 +1578,15 @@ a.btn:hover { text-decoration: none; }
   .kpi-strip--compact > .kpi:not(:nth-last-child(-n + 2)) { border-bottom: 1px solid var(--line); }
   .kpi-strip--compact .kpi__value { font-size: var(--text-lg); }
 }
+
+/* SYS-05 / UI-12: one scoped, progressive-disclosure banner stack. */
+.scoped-announcements { display: grid; gap: 8px; margin: 0 16px 12px; }
+.scoped-announcement { border: 1px solid var(--accent); border-radius: 12px; overflow-wrap: anywhere; padding: 10px 12px; background: var(--paper); }
+.scoped-announcement--warning { border-color: var(--warn); }
+.scoped-announcement--critical { border-color: var(--danger); }
+.scoped-announcement__heading, .scoped-announcement__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.scoped-announcement__meta { color: var(--muted); font-size: 12px; }
+.scoped-announcement details { margin-top: 4px; color: var(--muted); }
+.scoped-announcement summary { cursor: pointer; min-height: var(--s-6); font-size: 12px; }
+.scoped-announcement p { margin: 8px 0; color: var(--ink); white-space: pre-line; }
+.scoped-announcement time { font-size: 11px; }

@@ -55,6 +55,19 @@ export const ui_list_user_sessions_v1 = (
 ): Promise<ListResult<UserSessionRow>> =>
   ds.ui_list_user_sessions_v1(targetUserId, limit);
 
+// SYS-05 / UI-12 — scoped announcement and maintenance contract.
+export type PlatformAnnouncementRow = import('./data-source').PlatformAnnouncementRow;
+export const ui_active_announcements_v1 = (product = 'console') =>
+  ds.ui_active_announcements_v1(product);
+export const ui_announcement_acknowledge_v1 = (
+  id: string,
+  kind: PlatformAnnouncementRow['kind'],
+) => ds.ui_announcement_acknowledge_v1(id, kind);
+export const ui_platform_announcement_upsert_v1 = (args: Record<string, unknown>) =>
+  ds.ui_platform_announcement_upsert_v1(args);
+export const ui_maintenance_window_upsert_v1 = (args: Record<string, unknown>) =>
+  ds.ui_maintenance_window_upsert_v1(args);
+
 // ---------- Driver HOS (canonical accessor) ----------
 // W34c — typed facade for the driver HOS map. Modules import this instead
 // of pulling `seed-raw/fleet-drivers.js` directly. Live cutover swaps the
