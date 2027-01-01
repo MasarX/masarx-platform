@@ -14,6 +14,7 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('component_health_scope_v1', 'Requires the supplied capability via assert_platform_staff_v1 or assert_own_tenant_v1.'),
   ('assert_feature_flags_write_v1',
    'Raises unless the caller is platform staff with feature_flags.write (20261225114700_feature_flag_rollout_v1.sql).'),
   ('assert_capability_v1',
@@ -79,6 +80,7 @@ CREATE TEMP TABLE definer_permission_no_check (
 );
 
 INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('api.public_status_page_v1()', 'Projects only published global components, current status, active incidents and scheduled maintenance without internal identifiers.'),
   ('public.support_message_is_customer_facing_v1(text,text)',
    'RLS helper derives the caller organization from the authenticated session and reads only customer-facing lookup metadata; no organization ID is accepted from the caller.'),
   ('api.check_my_plan_entitlement_v1(text)',

@@ -1,5 +1,5 @@
 -- Plan: PLAN-202601-schema-reaudit-v2 / Step: S95
--- Test: `anon` has access only to the exact public tracking API facade.
+-- Test: `anon` has access only to the tracking and status RPCs.
 --
 -- Rationale
 -- - Enterprise default: no unauthenticated access to application data.
@@ -13,7 +13,7 @@ SELECT plan(4);
 
 SELECT ok(
   has_schema_privilege('anon', 'api', 'usage'),
-  'anon has api schema USAGE for the exact public tracking facade'
+  'anon has api schema USAGE for the tracking and status RPCs'
 );
 
 SELECT is(
@@ -41,10 +41,10 @@ SELECT is(
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'api'
       AND has_function_privilege('anon', p.oid, 'execute')
-      AND p.oid <> 'api.public_tracking_config_v1()'::regprocedure
+      AND p.oid NOT IN ('api.public_tracking_config_v1()'::regprocedure, 'api.public_status_page_v1()'::regprocedure)
   ),
   0::bigint,
-  'anon has no EXECUTE on api functions outside the public tracking facade'
+  'anon has no EXECUTE on api functions outside the tracking and status RPCs'
 );
 
 SELECT ok(
