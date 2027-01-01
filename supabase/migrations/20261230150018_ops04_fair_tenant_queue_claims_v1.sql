@@ -1,8 +1,7 @@
 -- Migration: OPS-04 fair multi-tenant queue claims
 -- Purpose: weighted fair claims with tenant-scoped concurrency and token budgets.
--- A prior migration may materialize authoritative organization_id values. This
--- migration remains independently deployable by adding the scope columns when
--- absent, backfilling resolvable rows, and rejecting rows without validated scope.
+-- Tenant scope is validated and materialized by 20261230150008. Unresolved
+-- historical jobs must remain untouched, including during placeholder handling.
 
 BEGIN;
 SELECT pg_advisory_lock(hashtext('20261230150018_ops04_fair_tenant_queue_claims_v1'));
@@ -12,11 +11,9 @@ SET LOCAL lock_timeout = '30s';
 -- These additive lease columns make webhook and import claims idempotent across
 -- worker retries. outbound_calls already has lease_expires_at.
 ALTER TABLE public.outbound_calls
-  ADD COLUMN IF NOT EXISTS organization_id UUID,
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
 ALTER TABLE public.webhook_inbox
-  ADD COLUMN IF NOT EXISTS organization_id UUID,
   ADD COLUMN IF NOT EXISTS queue_lease_expires_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
@@ -24,37 +21,6 @@ ALTER TABLE public.tabular_import_runs
   ADD COLUMN IF NOT EXISTS queue_lease_expires_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS queue_lease_token UUID,
   ADD COLUMN IF NOT EXISTS queue_claimed_by TEXT;
-
--- With the materialization guard installed, unresolved history must stay
--- untouched. On standalone replay require the same target, context and shipment.
-WITH candidates AS (
-  SELECT oc.id, oc.shipment_id, s.organization_id AS shipment_org,
-         NULLIF(btrim(oc.context->>'organization_id'), '') AS context_org,
-         COALESCE(o.id, p.organization_id, c.organization_id, r.organization_id) AS target_org
-  FROM public.outbound_calls oc
-  LEFT JOIN public.organizations o ON oc.target_type = 'organization' AND o.id = oc.target_id
-  LEFT JOIN public.providers p ON oc.target_type = 'provider' AND p.id = oc.target_id
-  LEFT JOIN public.clients c ON oc.target_type = 'client' AND c.id = oc.target_id
-  LEFT JOIN public.recipients r ON oc.target_type = 'recipient' AND r.id = oc.target_id
-  LEFT JOIN public.shipments s ON s.id = oc.shipment_id
-  WHERE oc.organization_id IS NULL
-    AND NOT EXISTS (
-      SELECT FROM pg_trigger WHERE tgrelid = 'public.outbound_calls'::regclass
-        AND tgname = 'a000_materialize_organization_id'
-    )
-)
-UPDATE public.outbound_calls oc
-SET organization_id = c.target_org
-FROM candidates c
-WHERE oc.id = c.id AND c.target_org IS NOT NULL
-  AND (c.shipment_id IS NULL OR c.shipment_org = c.target_org)
-  AND (c.context_org IS NULL OR public.mapping_studio_try_uuid_v1(c.context_org) = c.target_org);
-
-UPDATE public.webhook_inbox wi
-SET organization_id = ws.organization_id
-FROM public.webhook_sources ws
-WHERE wi.webhook_source_id = ws.id
-  AND wi.organization_id IS NULL;
 
 CREATE INDEX IF NOT EXISTS outbound_calls_fair_queue_idx
   ON public.outbound_calls (organization_id, scheduled_at, priority DESC)
@@ -232,6 +198,32 @@ REVOKE ALL ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.async_queue_active_count_v1(TEXT, UUID) TO service_role;
 
+-- A platform provider can serve many tenants. Recheck live relationships
+-- against the job's verified tenant before updating or claiming the row.
+CREATE OR REPLACE FUNCTION public.async_queue_outbound_scope_valid_v1(
+  p_organization_id UUID, p_target_type TEXT, p_target_id UUID, p_shipment_id UUID, p_step_id UUID
+)
+RETURNS BOOLEAN LANGUAGE sql STABLE
+SET search_path TO public, pg_temp
+AS $function$
+  SELECT EXISTS (SELECT FROM public.organizations o WHERE o.id = p_organization_id)
+    AND CASE p_target_type
+      WHEN 'provider' THEN public.outbound_provider_in_organization_v1(p_target_id, p_organization_id)
+        AND public.outbound_queue_provider_organization_v1(p_target_id, p_step_id) = p_organization_id
+      WHEN 'organization' THEN p_target_id = p_organization_id
+      WHEN 'client' THEN EXISTS (
+        SELECT FROM public.clients c WHERE c.id = p_target_id AND c.organization_id = p_organization_id)
+      WHEN 'recipient' THEN EXISTS (
+        SELECT FROM public.recipients r WHERE r.id = p_target_id AND r.organization_id = p_organization_id)
+      ELSE FALSE
+    END
+    AND (p_shipment_id IS NULL OR EXISTS (
+      SELECT FROM public.shipments s WHERE s.id = p_shipment_id AND s.organization_id = p_organization_id));
+$function$;
+REVOKE ALL ON FUNCTION public.async_queue_outbound_scope_valid_v1(UUID, TEXT, UUID, UUID, UUID)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.async_queue_outbound_scope_valid_v1(UUID, TEXT, UUID, UUID, UUID) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.async_queue_claimable_organizations_v1(p_queue_name TEXT)
 RETURNS TABLE (organization_id UUID)
 LANGUAGE plpgsql
@@ -246,26 +238,8 @@ BEGIN
     RETURN QUERY SELECT DISTINCT q.organization_id FROM public.outbound_calls q
       WHERE q.organization_id IS NOT NULL AND q.status = 'pending'
         AND q.renderer_credential_ref IS NULL
-        AND EXISTS (
-          SELECT 1 FROM (
-            SELECT o.id AS organization_id FROM public.organizations o
-             WHERE q.target_type = 'organization' AND o.id = q.target_id
-            UNION ALL
-            SELECT p.organization_id FROM public.providers p
-             WHERE q.target_type = 'provider' AND p.id = q.target_id
-            UNION ALL
-            SELECT c.organization_id FROM public.clients c
-             WHERE q.target_type = 'client' AND c.id = q.target_id
-            UNION ALL
-            SELECT r.organization_id FROM public.recipients r
-             WHERE q.target_type = 'recipient' AND r.id = q.target_id
-          ) resolved
-          WHERE resolved.organization_id = q.organization_id
-        )
-        AND (q.shipment_id IS NULL OR EXISTS (
-          SELECT 1 FROM public.shipments s
-          WHERE s.id = q.shipment_id AND s.organization_id = q.organization_id
-        ))
+        AND public.async_queue_outbound_scope_valid_v1(q.organization_id, q.target_type, q.target_id,
+              q.shipment_id, q.workflow_run_step_id)
         AND (v_paused IS NULL OR q.organization_id::TEXT = ANY(v_paused) IS NOT TRUE)
         AND (public.outbound_placeholder_url_v1(q.url) IS NOT TRUE OR q.context ? 'async_request_id')
         AND q.scheduled_at <= now() AND (q.lease_expires_at IS NULL OR q.lease_expires_at <= now());
@@ -384,7 +358,10 @@ BEGIN
          AND q.renderer_credential_ref IS NULL
          AND q.organization_id IS NOT NULL
          AND (q.lease_expires_at IS NULL OR q.lease_expires_at <= now())
-         AND (NOT v_scope_to_caller OR public.outbound_job_matches_organization_v1(q.id, v_caller_org))
+         AND (NOT v_scope_to_caller OR (q.organization_id = v_caller_org
+              AND public.outbound_job_matches_organization_v1(q.id, v_caller_org)))
+         AND public.async_queue_outbound_scope_valid_v1(q.organization_id, q.target_type, q.target_id,
+              q.shipment_id, q.workflow_run_step_id)
          AND public.outbound_placeholder_url_v1(q.url)
          AND NOT COALESCE(q.context ? 'async_request_id', FALSE)
        ORDER BY q.priority DESC, q.scheduled_at, q.id
@@ -451,27 +428,8 @@ BEGIN
          WHERE oc.organization_id = v_org AND oc.status = 'pending' AND oc.scheduled_at <= now()
            AND oc.renderer_credential_ref IS NULL
            AND (NOT v_scope_to_caller OR public.outbound_job_matches_organization_v1(oc.id, v_caller_org))
-           AND EXISTS (
-             SELECT 1 FROM (
-               SELECT o.id AS organization_id FROM public.organizations o
-                WHERE oc.target_type = 'organization' AND o.id = oc.target_id
-               UNION ALL
-               SELECT p.organization_id FROM public.providers p
-                WHERE oc.target_type = 'provider' AND p.id = oc.target_id
-               UNION ALL
-               SELECT c.organization_id FROM public.clients c
-                WHERE oc.target_type = 'client' AND c.id = oc.target_id
-               UNION ALL
-               SELECT r.organization_id FROM public.recipients r
-                WHERE oc.target_type = 'recipient' AND r.id = oc.target_id
-             ) resolved
-             WHERE resolved.organization_id = oc.organization_id
-           )
-           AND (oc.shipment_id IS NULL OR EXISTS (
-             SELECT 1 FROM public.shipments s
-             WHERE s.id = oc.shipment_id
-               AND s.organization_id = oc.organization_id
-           ))
+           AND public.async_queue_outbound_scope_valid_v1(oc.organization_id, oc.target_type, oc.target_id,
+                 oc.shipment_id, oc.workflow_run_step_id)
            AND (public.outbound_placeholder_url_v1(oc.url) IS NOT TRUE OR oc.context ? 'async_request_id')
            AND (oc.lease_expires_at IS NULL OR oc.lease_expires_at <= now())
          ORDER BY oc.priority DESC, oc.scheduled_at, oc.id FOR UPDATE SKIP LOCKED LIMIT 1

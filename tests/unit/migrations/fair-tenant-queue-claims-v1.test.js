@@ -39,6 +39,7 @@ describe('OPS-04 fair tenant queue claims migration', () => {
   test('keeps worker-only SECURITY DEFINER functions out of application roles', () => {
     const workerOnlyFunctions = [
       'async_queue_policy_v1(UUID, TEXT)',
+      'async_queue_outbound_scope_valid_v1(UUID, TEXT, UUID, UUID, UUID)',
       'async_queue_active_count_v1(TEXT, UUID)',
       'async_queue_claimable_organizations_v1(TEXT)',
       'claim_fair_tenant_queue_v1(TEXT, INTEGER, TEXT)',
@@ -55,14 +56,15 @@ describe('OPS-04 fair tenant queue claims migration', () => {
     expect(sql).not.toMatch(/DROP\s+(?:POLICY|TRIGGER)/i);
   });
 
-  test('uses an additive tenant-scope path when PR #3029 is absent', () => {
-    expect(sql).toContain('ADD COLUMN IF NOT EXISTS organization_id UUID');
-    expect(sql).toContain('WITH candidates AS');
-    expect(sql).toContain("tgname = 'a000_materialize_organization_id'");
-    expect(sql).toContain('c.shipment_org = c.target_org');
-    expect(sql).toContain('public.mapping_studio_try_uuid_v1(c.context_org) = c.target_org');
-    expect(sql).not.toContain('requires PR #3029 tenant materialization');
-    expect(sql).not.toMatch(/DROP\s+(?:POLICY|TRIGGER)/i);
+  test('validates the materialized job tenant before discovery, placeholder handling and leasing', () => {
+    expect(sql).not.toMatch(/ADD COLUMN IF NOT EXISTS organization_id|SET organization_id =/i);
+    expect(sql).toContain('public.outbound_provider_in_organization_v1(p_target_id, p_organization_id)');
+    expect(sql).toContain('public.outbound_queue_provider_organization_v1(p_target_id, p_step_id) = p_organization_id');
+    expect(sql).toContain('s.id = p_shipment_id AND s.organization_id = p_organization_id');
+    expect(sql.match(/public\.async_queue_outbound_scope_valid_v1\(q\.organization_id,/g)).toHaveLength(2);
+    expect(sql).toContain('public.async_queue_outbound_scope_valid_v1(oc.organization_id,');
+    expect(sql).toContain('q.organization_id = v_caller_org');
+    expect(sql).toContain('public.outbound_job_matches_organization_v1(q.id, v_caller_org)');
   });
 
   test('keeps renderer-only work out of the generic queue and records import transitions', () => {
