@@ -56,7 +56,7 @@ async function overlap(first, second) {
   try {
     waiter = await pool.connect();
     await holder.query('BEGIN');
-    const result = await mutate(first, holder);
+    const result = typeof first === 'function' ? await first(holder) : await mutate(first, holder);
     pending = Promise.allSettled([mutate(second, waiter)]);
     const deadline = performance.now() + 5000;
     let blocked = false;
@@ -127,4 +127,46 @@ test('overlapping removal of the last two same-role memberships revokes the live
   const members = await pool.query('SELECT 1 FROM public.enterprise_scim_group_members WHERE organization_id = $1 AND user_id = $2',
     [org, user]);
   expect(members.rows).toHaveLength(0);
+});
+
+// Change only the assignment. Waiting on this writer proves SCIM locks the
+// occupied tuple itself, independently of its group and user locks.
+async function postponeGrant(db) {
+  const result = await db.query(
+    `UPDATE public.rbac_user_role_assignments SET effective_from = now() + interval '1 day'
+      WHERE organization_id = $1 AND user_id = $2 AND role_id = $3 AND revoked_at IS NULL`,
+    [org, user, role]);
+  expect(result.rowCount).toBe(1);
+}
+
+test.each(['group.create', 'group.update'])('%s rechecks eligibility after a concurrent edit', async operation => {
+  await mutate(group('scim-original'));
+  const request = group('scim-conflict');
+  if (operation === 'group.update') {
+    const empty = group('scim-empty');
+    empty.payload.members = [];
+    request.id = (await mutate(empty)).body.id;
+    request.operation = operation;
+    request.payload = { operations: [{ op: 'add', path: 'members', value: [{ value: user }] }] };
+  }
+  await expect(overlap(postponeGrant, request)).rejects.toMatchObject({ code: '23505' });
+  expect(await effects(operation, [request.key])).toEqual({ active: 1, revoked: 0, audits: 0, claims: 0 });
+  const { rows } = await pool.query(
+    `SELECT g.external_id FROM public.enterprise_scim_groups g
+       JOIN public.enterprise_scim_group_members gm ON gm.organization_id = g.organization_id AND gm.group_id = g.id
+      WHERE g.organization_id = $1 AND gm.user_id = $2`, [org, user]);
+  expect(rows).toEqual([{ external_id: 'scim-original' }]);
+});
+
+test('last group deletion cannot revoke a concurrently postponed grant', async () => {
+  const { body } = await mutate(group('scim-original'));
+  const request = { key: 'scim-remove', operation: 'group.delete', id: body.id, payload: {} };
+  const [, result] = await overlap(postponeGrant, request);
+  expect(result).toEqual({ status: 204, body: {} });
+  expect(await effects(request.operation, [request.key])).toEqual({ active: 1, revoked: 0, audits: 1, claims: 1 });
+  const { rows } = await pool.query(
+    `SELECT effective_from > now() AS future, metadata->>'idempotency_key' AS key
+       FROM public.rbac_user_role_assignments WHERE organization_id = $1 AND user_id = $2 AND role_id = $3`,
+    [org, user, role]);
+  expect(rows).toEqual([{ future: true, key: 'scim-original' }]);
 });

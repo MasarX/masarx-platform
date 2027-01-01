@@ -29,7 +29,7 @@ test("SCIM function never returns a bearer token except at rotation", () => {
   assert.equal((edge.match(/token: raw/g) ?? []).length, 1);
 });
 
-test("SCIM DELETE and retry send the same mutation and both return an empty 204", async () => {
+async function scimHandler(mutationResult) {
   const ts = require("typescript");
   const { randomUUID, webcrypto } = require("node:crypto");
   const shared = await import("../../supabase/functions/_shared/mod.mjs");
@@ -38,8 +38,8 @@ test("SCIM DELETE and retry send the same mutation and both return an empty 204"
   const client = {
     select() { return this; }, eq() { return this; }, from() { return this; },
     maybeSingle: async () => ({ data: { id } }),
-    rpc: jest.fn(async name => ({ data: name === "enterprise_scim_authenticate_token_v1"
-      ? [auth] : { status: 204, body: {} } })),
+    rpc: jest.fn(async name => name === "enterprise_scim_authenticate_token_v1"
+      ? { data: [auth] } : mutationResult),
   };
   const code = ts.transpileModule(edge, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -50,6 +50,11 @@ test("SCIM DELETE and retry send the same mutation and both return an empty 204"
     crypto: webcrypto, TextEncoder, Response, URL,
   })(specifier => specifier === "./_shared/mod.mjs" ? shared : { createClient: () => client }, {});
   const headers = { authorization: `Bearer ${randomUUID()}`, "idempotency-key": randomUUID() };
+  return { client, handler, headers, id, auth };
+}
+
+test("SCIM DELETE and retry send the same mutation and both return an empty 204", async () => {
+  const { client, handler, headers, id, auth } = await scimHandler({ data: { status: 204, body: {} } });
   for (let i = 0; i < 2; i++) {
     const response = await handler(new Request(`https://example.test/scim/v2.0/Users/${id}`, { method: "DELETE", headers }));
     expect(response.status).toBe(204);
@@ -62,3 +67,26 @@ test("SCIM DELETE and retry send the same mutation and both return an empty 204"
     p_idempotency_key: headers["idempotency-key"], p_operation: "user.delete", p_resource_id: id });
   expect(calls[1]).toEqual(calls[0]);
 });
+
+test.each([["POST", "group.create"], ["PATCH", "group.update"]])(
+  "%s membership conflicts return a safe SCIM 409",
+  async (method, operation) => {
+    const { handler, headers, id, client } = await scimHandler({
+      error: { code: "23505", message: "private assignment detail" },
+    });
+    const members = [{ value: require("node:crypto").randomUUID() }];
+    const body = method === "POST"
+      ? { externalId: id, displayName: "Group", roleKey: "operator", members }
+      : { Operations: [{ op: "add", path: "members", value: members }] };
+    const path = method === "POST" ? "Groups" : `Groups/${id}`;
+    const response = await handler(new Request(`https://example.test/scim/v2.0/${path}`, {
+      method, headers, body: JSON.stringify(body),
+    }));
+    expect(client.rpc).toHaveBeenCalledWith("enterprise_scim_mutate_v1",
+      expect.objectContaining({ p_operation: operation }));
+    expect(response.status).toBe(409);
+    const error = await response.json();
+    expect(error).toMatchObject({ status: "409", scimType: "uniqueness" });
+    expect(JSON.stringify(error)).not.toContain("private assignment detail");
+  },
+);
