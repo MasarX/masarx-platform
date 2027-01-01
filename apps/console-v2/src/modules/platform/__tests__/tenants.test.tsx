@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
+import { seed } from '@/lib/data-source';
 import * as tenants from '@/lib/data-source/tenants';
 import * as supabase from '@/lib/supabase';
 import { TenantsModule } from '@/modules/platform/tenants';
@@ -41,6 +42,28 @@ describe('TenantsModule', () => {
     });
     expect(await screen.findByText('Only platform staff can manage tenants.')).toBeInTheDocument();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('uses the configured failed-work limit inclusively in the seed directory', async () => {
+    const policy = seed.settings_versions.find(
+      (row: { category: string }) => row.category === 'tenant_health_score_policy',
+    ).value;
+    const failures = policy.dimensions.failed_work;
+    const original = failures.count_limit;
+    expect(original).toBe(5);
+    try {
+      for (const countLimit of [12, 11]) {
+        failures.count_limit = countLimit;
+        tenants.resetTenantSeed();
+        const { tenants: rows } = await tenants.ui_platform_tenants_v1();
+        const row = rows.find((tenant) => tenant.failed_webhooks_7d + tenant.failed_runs_7d === 11)!;
+        expect(row.health).toBe(countLimit === 12 ? 'good' : 'attention');
+        expect(row.health_reason_codes?.includes('failed_work_high')).toBe(countLimit === 11);
+      }
+    } finally {
+      failures.count_limit = original;
+      tenants.resetTenantSeed();
+    }
   });
 
   it('filters the list by group', async () => {

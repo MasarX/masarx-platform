@@ -631,7 +631,7 @@ for (const [locale, labels] of [
     await expect(page.locator('html')).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr');
 
     const row = page.getByRole('row', { name: /Najd Couriers/ });
-    const score = `${labels.health.blocked} · ${new Intl.NumberFormat(locale).format(20)}`;
+    const score = `${labels.health.blocked} · ${new Intl.NumberFormat(locale).format(27)}`;
     await expect(row.getByText(score, { exact: true })).toBeVisible();
     await row.click();
     const panel = page.getByTestId('tenant-panel');

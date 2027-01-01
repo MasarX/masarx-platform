@@ -136,7 +136,7 @@ interface HealthPolicy {
   dimensions: {
     access: { enabled?: boolean; weight: number; reason_code: string };
     volume: { enabled?: boolean; weight: number; ratio_min?: number; reason_code: string };
-    failed_work: { enabled?: boolean; weight: number; count_limit?: number; reason_code: string };
+    failed_work: { enabled?: boolean; weight: number; count_limit: number; reason_code: string };
     exceptions: { enabled?: boolean; weight: number; count_limit?: number; reason_code: string };
   };
   thresholds: { good_min: number; attention_min: number };
@@ -165,10 +165,7 @@ function scoreHealth(metrics: {
       metrics.recent >= metrics.previous * (policy.dimensions.volume.ratio_min ?? 0.5)
         ? 100
         : 0,
-    failed_work: Math.max(
-      0,
-      100 - (metrics.failed * 100) / Math.max(policy.dimensions.failed_work.count_limit ?? 10, 1),
-    ),
+    failed_work: metrics.failed >= policy.dimensions.failed_work.count_limit ? 0 : 100,
     exceptions: Math.max(
       0,
       100 - (metrics.exceptions * 100) / Math.max(policy.dimensions.exceptions.count_limit ?? 10, 1),

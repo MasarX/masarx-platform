@@ -13,7 +13,7 @@ SELECT ok(
 );
 SELECT is(
   (SELECT cached_value #>> '{thresholds,good_min}' FROM public.settings WHERE category = 'tenant_health_score_policy' AND scope_type = 'global' AND scope_id IS NULL),
-  '81',
+  '83',
   'global policy seeds the good threshold'
 );
 SELECT is(
@@ -65,6 +65,7 @@ DECLARE
   reader uuid := gen_random_uuid();
   other_writer uuid := gen_random_uuid();
   defaults jsonb;
+  failure_limit integer := public.tenant_lifecycle_policy_v1('attention_failed_work_7d');
   volume_only jsonb;
   invalid jsonb;
   baseline jsonb;
@@ -81,6 +82,8 @@ DECLARE
 BEGIN
   SELECT cached_value INTO STRICT defaults FROM public.settings
     WHERE category = 'tenant_health_score_policy' AND scope_type = 'global';
+  RETURN NEXT is((defaults #>> '{dimensions,failed_work,count_limit}')::integer, failure_limit,
+    'the initial health policy carries over the configured lifecycle threshold');
   volume_only := public.deep_merge_jsonb(defaults, jsonb_set(disabled, '{dimensions,volume,enabled}', 'true'));
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations(id, name, slug) VALUES
@@ -131,7 +134,7 @@ BEGIN
     '{"dimensions":{"access":{"reason_code":null}}}', '{"dimensions":{"access":{"reason_code":12}}}',
     '{"dimensions":{"access":{"reason_code":"  "}}}', jsonb_set(patch, '{dimensions,access,reason_code}', to_jsonb(repeat('x', 81))),
     '{"thresholds":{"other":20}}', '{"thresholds":{"good_min":"90"}}', '{"thresholds":{"good_min":101}}',
-    '{"thresholds":{"good_min":40}}', '{"thresholds":{"attention_min":82}}', disabled,
+    '{"thresholds":{"good_min":40}}', '{"thresholds":{"attention_min":84}}', disabled,
     '{"dimensions":{"access":{"weight":0},"volume":{"weight":0},"failed_work":{"weight":0},"exceptions":{"weight":0}}}'
   ] LOOP
     RETURN NEXT throws_ok(format('SELECT pg_temp.apply_health(%L, %L)', a, invalid), '23514', NULL, 'refuse ' || invalid::text);
@@ -189,6 +192,42 @@ BEGIN
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT is(api.ui_platform_tenant_detail_v1(a) #>> '{tenant,health_policy_scope}', 'global', 'removal restores inheritance');
   RETURN NEXT ok(pg_temp.apply_health(NULL, defaults), 'platform staff can apply valid defaults');
+
+  -- Synthetic failures across both sources. No workflow or webhook is dispatched.
+  RESET ROLE;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO public.workflow_runs (workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  SELECT gen_random_uuid(), 1, 'manual', 'failed', jsonb_build_object('organization_id', a)
+  FROM generate_series(1, failure_limit - 1);
+  SET LOCAL session_replication_role = origin;
+  SET LOCAL ROLE authenticated;
+  detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
+  RETURN NEXT ok((detail->>'failed_runs_7d')::integer = failure_limit - 1
+    AND detail @> '{"health":"good","health_score":100}' AND detail->'health_reason_codes' = '[]',
+    'one below the carried limit is still healthy without a failed-work reason');
+  RESET ROLE;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO public.webhook_inbox (organization_id, webhook_source_id, provider_type, raw_payload, processing_status, correlation_id)
+  VALUES (a, gen_random_uuid(), 'generic', '{}', 'failed', gen_random_uuid());
+  SET LOCAL session_replication_role = origin;
+  SET LOCAL ROLE authenticated;
+  detail := api.ui_platform_tenant_detail_v1(a)->'tenant';
+  attention := api.ui_platform_tenants_v1(term, p_group => 'attention');
+  RETURN NEXT ok(detail @> '{"health":"attention","health_score":82,"failed_webhooks_7d":1,
+    "health_dimensions":[{"key":"failed_work","score":0,"triggered":true}]}'
+    AND detail->'health_reason_codes' = '["failed_work_high"]', 'the combined failures trigger at the carried limit');
+  RETURN NEXT ok(attention#>>'{counts,attention}' = '1' AND attention->'tenants' = jsonb_build_array(detail),
+    'the attention count, filtered page and detail agree at the limit');
+  RETURN NEXT ok(pg_temp.apply_health(NULL, jsonb_set(defaults, '{dimensions,failed_work,count_limit}', to_jsonb(failure_limit + 1))),
+    'platform staff can raise the inherited failure limit');
+  RETURN NEXT is(api.ui_platform_tenants_v1(term, p_group => 'attention')->'tenants', '[]'::jsonb,
+    'the health setting supersedes the original lifecycle threshold');
+  PERFORM pg_temp.act_as(writer);
+  RETURN NEXT ok(pg_temp.apply_health(a, '{"dimensions":{"failed_work":{"count_limit":1}}}'),
+    'a tenant override can lower the global failure limit');
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT is(api.ui_platform_tenant_detail_v1(a)#>>'{tenant,health}', 'attention',
+    'the tenant limit wins over the raised default');
 
   -- Simulate an old, unscorable snapshot only in this rolled-back synthetic fixture.
   RESET ROLE;

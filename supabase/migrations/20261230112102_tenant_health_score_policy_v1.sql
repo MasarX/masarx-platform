@@ -61,11 +61,13 @@ VALUES (
     'dimensions', jsonb_build_object(
       'access', jsonb_build_object('enabled', true, 'weight', 60, 'reason_code', 'tenant_access_blocked'),
       'volume', jsonb_build_object('enabled', true, 'weight', 20, 'ratio_min', 0.5, 'reason_code', 'shipment_volume_drop'),
-      'failed_work', jsonb_build_object('enabled', true, 'weight', 10, 'count_limit', 10, 'reason_code', 'failed_work_high'),
+      -- Snapshot the existing threshold once. Only health settings drive subsequent reads.
+      'failed_work', jsonb_build_object('enabled', true, 'weight', 20, 'reason_code', 'failed_work_high',
+        'count_limit', public.tenant_lifecycle_policy_v1('attention_failed_work_7d')),
       'exceptions', jsonb_build_object('enabled', true, 'weight', 10, 'count_limit', 10, 'reason_code', 'open_exceptions_high')
     ),
-    -- A complete loss of volume alone scores 80 and should still require attention.
-    'thresholds', jsonb_build_object('good_min', 81, 'attention_min', 50)
+    -- Either a volume drop or the failed-work limit alone scores round(9000/110) = 82.
+    'thresholds', jsonb_build_object('good_min', 83, 'attention_min', 50)
   )),
   TRUE
 )

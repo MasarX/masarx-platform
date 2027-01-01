@@ -66,8 +66,8 @@ AS $function$
         WHEN 'volume' THEN CASE
           WHEN p.shipments_prev_30d = 0 OR p.shipments_30d >= p.shipments_prev_30d * (d.value ->> 'ratio_min')::numeric
             THEN 100::numeric ELSE 0::numeric END
-        WHEN 'failed_work' THEN GREATEST(0::numeric, 100 - (p.failed_webhooks_7d + p.failed_runs_7d) * 100::numeric /
-          NULLIF((d.value ->> 'count_limit')::numeric, 0))
+        WHEN 'failed_work' THEN CASE WHEN p.failed_webhooks_7d + p.failed_runs_7d >= (d.value ->> 'count_limit')::numeric
+          THEN 0::numeric ELSE 100::numeric END
         WHEN 'exceptions' THEN GREATEST(0::numeric, 100 - p.open_exceptions * 100::numeric /
           NULLIF((d.value ->> 'count_limit')::numeric, 0))
       END AS score

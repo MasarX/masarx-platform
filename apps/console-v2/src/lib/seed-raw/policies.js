@@ -24,10 +24,10 @@ export const settings_versions = [
     dimensions: {
       access: { enabled: true, weight: 60, reason_code: 'tenant_access_blocked' },
       volume: { enabled: true, weight: 20, ratio_min: 0.5, reason_code: 'shipment_volume_drop' },
-      failed_work: { enabled: true, weight: 10, count_limit: 10, reason_code: 'failed_work_high' },
+      failed_work: { enabled: true, weight: 20, count_limit: 5, reason_code: 'failed_work_high' },
       exceptions: { enabled: true, weight: 10, count_limit: 10, reason_code: 'open_exceptions_high' },
     },
-    thresholds: { good_min: 81, attention_min: 50 },
+    thresholds: { good_min: 83, attention_min: 50 },
   }, version: 1, status: 'active' },
 
   // pod.required_evidence — design archive C4 example
