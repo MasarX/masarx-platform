@@ -49,6 +49,10 @@ SELECT category, scope_type, scope_id, id, value, now() FROM policies
 ON CONFLICT (category, scope_type, scope_hash) DO UPDATE
 SET settings_version_id = excluded.settings_version_id, cached_value = excluded.cached_value;
 
+INSERT INTO public.system_work_noisy_neighbor_policy(scope_type,scope_id,queue_key,max_inflight,max_per_minute)
+SELECT 'tenant',org,'events_received',4,2 FROM tenants WHERE label = 'inline';
+CREATE TEMP VIEW inline_usage AS SELECT sum(units) AS used FROM public.system_work_charges
+WHERE queue_key = 'events_received' AND organization_id = (SELECT org FROM tenants WHERE label = 'inline');
 CREATE TEMP TABLE receipts AS
 SELECT label, org, n, public.workflow_intake_webhook(token, '{"content-type":"application/json"}',
                                                      body::text, body) AS ack
@@ -100,7 +104,7 @@ END;
 $$;
 CREATE TRIGGER observe_first_step BEFORE UPDATE OF queue_lease_token ON public.webhook_inbox
   FOR EACH ROW WHEN (NEW.queue_claimed_by LIKE 'workflow:%') EXECUTE FUNCTION pg_temp.observe_first_step();
-SELECT plan(47);
+SELECT plan(51);
 SELECT is((SELECT count(DISTINCT child) FROM jobs), 10::bigint, 'each delivery has a distinct follow-up');
 SELECT is((SELECT count(*) FROM jobs j JOIN public.webhook_inbox i ON i.id = j.inbox
            WHERE i.workflow_run_id = j.entry AND i.processing_status = 'in_progress' AND j.label <> 'inline'),
@@ -110,6 +114,7 @@ SELECT is((SELECT workflow_status FROM public.workflow_runs WHERE id = (SELECT c
 SELECT is((SELECT tokens_used FROM public.async_queue_fairness_state WHERE queue_name = 'webhook_inbox'
   AND organization_id = (SELECT org FROM tenants WHERE label = 'inline')), 1,
   'sync_only charges exactly once including inline finalization');
+SELECT is((SELECT used FROM inline_usage), 1::bigint, 'successful inline lease charges SYS once');
 SELECT is((SELECT count(*) FROM jobs j JOIN public.webhook_inbox i ON i.id = j.inbox
   WHERE i.queue_lease_token IS NOT NULL), 0::bigint, 'successful sync releases the lease');
 SELECT is((SELECT batch_size FROM public.check_throttle('webhook_processor_worker')), 3, 'three-slot tick');
@@ -188,6 +193,7 @@ SELECT ok((SELECT ack->>'followup_sync' = 'false' AND ack->>'followup_sync_error
   JOIN public.workflow_runs r ON r.id = (ack->>'followup_workflow_run_id')::uuid
   JOIN public.async_queue_fairness_state a ON a.organization_id = i.organization_id AND a.queue_name = 'webhook_inbox'),
   'inline rollback retains the lease and debit, but no handler writes');
+SELECT is((SELECT used FROM inline_usage), 2::bigint, 'lost inline fence retains the second SYS charge');
 UPDATE public.organization_lifecycle SET status = 'suspended' WHERE organization_id = (SELECT org FROM tenants WHERE label = 'inline');
 DROP TRIGGER replace_worker_lease ON public.workflow_run_steps;
 SELECT is(public.async_queue_active_count_v1('webhook_inbox', (SELECT org FROM tenants WHERE label = 'busy')),
@@ -272,8 +278,13 @@ SELECT ok((SELECT c.ack->>'ack_outcome' = 'ack_replayed' AND c.ack->>'webhook_id
   FROM inline_call c CROSS JOIN deferred d), 'replay returns the same inbox without duplicate work');
 UPDATE public.async_queue_fairness_state SET window_started_at = now() - interval '61 seconds'
 WHERE queue_name = 'webhook_inbox' AND organization_id = (SELECT org FROM tenants WHERE label = 'inline');
+SELECT is(public.run_workflow_engine_worker_step_v1((SELECT (ack->>'followup_workflow_run_id')::uuid FROM deferred))->>'status',
+          'idle', 'engine still respects the inline SYS limit after OPS tokens refill');
+UPDATE public.system_work_charges SET charged_at = charged_at - interval '61 seconds'
+WHERE queue_key = 'events_received' AND organization_id = (SELECT org FROM tenants WHERE label = 'inline');
 SELECT is(public.run_workflow_engine_worker_step_v1((SELECT (ack->>'followup_workflow_run_id')::uuid FROM deferred))->>'items_processed',
           '1', 'deferred sync child runs after window reset');
+SELECT is((SELECT used FROM inline_usage), 1::bigint, 'engine charge replaces expired inline usage exactly once');
 
 UPDATE public.cron_config SET enabled = false WHERE worker_name = 'webhook_processor_worker';
 SELECT is(public.run_webhook_processor_worker()->>'status', 'throttled', 'disabled cadence takes precedence');
