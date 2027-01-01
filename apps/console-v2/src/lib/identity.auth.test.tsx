@@ -50,6 +50,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 }
 
 function installClient(session: unknown) {
+  if (session && typeof session === 'object' && !('user' in session)) session = { ...session, user: { id: snapshot.user.id } };
   authMocks.getSession.mockResolvedValue({ data: { session }, error: null });
   authMocks.client = {
     auth: {
@@ -59,7 +60,10 @@ function installClient(session: unknown) {
         return { data: { subscription: { unsubscribe: authMocks.unsubscribe } } };
       }),
     },
-    rpc: vi.fn().mockResolvedValue({ data: { organization_id: 'org_live_2' }, error: null }),
+    rpc: vi.fn().mockResolvedValue({ data: {
+      organization_id: 'org_live_2', node_id: 'org_node_2', scope_key: 'organization:org_live_2',
+      label_en: 'Second Live Tenant', label_ar: 'المؤسسة الثانية',
+    }, error: null }),
   };
 }
 
@@ -190,11 +194,13 @@ describe('lib/identity - Supabase live auth hydration', () => {
 
   it('leaves the active scope untouched when the switch receipt names a different organization', async () => {
     installClient({ access_token: 'tok' });
-    authMocks.hydrateConsoleIdentity.mockResolvedValue(snapshot);
+    authMocks.hydrateConsoleIdentity.mockResolvedValue({
+      ...snapshot, user: { ...snapshot.user, access_scope_type: 'platform' },
+    });
     const { result } = renderHook(() => useIdentity(), { wrapper });
     await waitFor(() => expect(result.current.authStatus).toBe('authenticated'));
     await act(async () => result.current.switchScope({ tenant: { id: 'org_live_3', rank: 2 } }));
-    expect(authMocks.client?.rpc).toHaveBeenCalledWith('organization_switch_v1', { p_organization_id: 'org_live_3' });
+    expect(authMocks.client?.rpc).toHaveBeenCalledWith('organization_switch_v1', { p_organization_id: 'org_live_3', p_node_id: null });
     expect(result.current.currentScopeKey()).toBe('organization:org_live_1');
   });
 
@@ -233,6 +239,26 @@ describe('lib/identity - Supabase live auth hydration', () => {
       label: 'Second Live Tenant',
     });
     expect(second.result.current.currentTenantId()).toBe('org_live_2');
+    expect(authMocks.client?.rpc).toHaveBeenLastCalledWith('organization_switch_v1', {
+      p_organization_id: 'org_live_2', p_node_id: 'org_node_2',
+    });
+    second.unmount();
+    const key = Object.keys(localStorage).find(key => key.endsWith('.activeTenantScope.usr_live_1'))!;
+    const raw = localStorage.getItem(key)!;
+    const forged = JSON.parse(raw);
+    forged.tenant.scopeKey = 'hierarchy:sibling';
+    localStorage.setItem(key, JSON.stringify(forged));
+    const mismatch = renderHook(() => useIdentity(), { wrapper });
+    await waitFor(() => expect(mismatch.result.current.authStatus).toBe('authenticated'));
+    expect(mismatch.result.current.currentScopeKey()).toBe('organization:org_live_1');
+    expect(localStorage.getItem(key)).toBeNull();
+    mismatch.unmount();
+    localStorage.setItem(key, raw);
+    authMocks.client?.rpc.mockResolvedValueOnce({ error: { code: '42501' } });
+    const revoked = renderHook(() => useIdentity(), { wrapper });
+    await waitFor(() => expect(revoked.result.current.authStatus).toBe('authenticated'));
+    expect(revoked.result.current.currentScopeKey()).toBe('organization:org_live_1');
+    expect(localStorage.getItem(key)).toBeNull();
   });
 
   it('clears live identity on Supabase SIGNED_OUT events', async () => {

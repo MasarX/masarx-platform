@@ -37,6 +37,8 @@ vi.mock('./api', () => ({
   hydrateConsoleLiveMetadata: auth.hydrateMetadata,
 }));
 
+import { clearToasts, getToasts } from '@/components/toastStore';
+import { loadConsoleCatalog } from './i18n-catalog';
 import { AppGuard } from '@/shell/AppGuard';
 import { liveMetadataCache } from './data-source';
 import {
@@ -96,7 +98,7 @@ function Rows() {
     <>
       <p data-testid="rows">{`${user.id}/${currentTenantId()}:${rows.data ?? '-'}`}</p>
       <button onClick={() => switchScope({ tenant: { id: 'org_b', label: 'B', rank: 2 } })}>Switch</button>
-      <button onClick={() => switchScope({ tenant: { id: 'org_a', label: 'Branch', rank: 2, scopeKey: 'hierarchy:branch' } })}>Branch</button>
+      <button onClick={() => switchScope({ tenant: { id: 'org_a', label: 'Branch', rank: 2, scopeKey: 'hierarchy:branch', nodeId: 'branch' } })}>Branch</button>
       <button onClick={() => setOneTimeDialogToken('one-time-source-secret')}>Show token</button>
       {oneTimeDialogToken ? (
         <div role="dialog" data-testid="one-time-token-dialog">
@@ -140,6 +142,18 @@ async function emit(event: string, session: Session) {
   await act(async () => auth.emit?.(event, session));
 }
 
+const orgReceipt = { organization_id: 'org_b', node_id: 'root', scope_key: 'organization:org_b', label_en: 'B' };
+const branchReceipt = { organization_id: 'org_a', node_id: 'branch', scope_key: 'hierarchy:branch', label_en: 'East' };
+const saved = () => Object.keys(localStorage).filter(key => key.includes('.activeTenantScope.'))
+  .map(key => JSON.parse(localStorage.getItem(key)!).tenant);
+
+function pendingSwitch() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: Error) => void;
+  auth.rpc.mockReturnValueOnce(new Promise((accept, deny) => { resolve = accept; reject = deny; }));
+  return { resolve, reject };
+}
+
 describe('IdentityProvider cache isolation', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -149,7 +163,8 @@ describe('IdentityProvider cache isolation', () => {
     frames = [];
     screenMounts = 0;
     auth.hydrate.mockReset();
-    auth.rpc.mockReset().mockImplementation(async (_, args) => ({ data: { organization_id: args.p_organization_id } }));
+    clearToasts();
+    auth.rpc.mockReset().mockResolvedValue({ data: orgReceipt });
     auth.hydrateMetadata.mockClear();
   });
 
@@ -305,19 +320,91 @@ describe('IdentityProvider cache isolation', () => {
     expect(liveMetadataCache.workflowTemplateIds).toEqual({});
   });
 
-  it('isolates a same-tenant branch and ignores a late response from an earlier switch', async () => {
+  it.each(['success', 'rejection'])('isolates a same-tenant branch and ignores a late %s from an earlier switch', async (late) => {
     await open(identity('admin', 'org_a', 'platform'));
-    let finish!: (value: unknown) => void;
-    auth.rpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const b = pendingSwitch();
+    const c = pendingSwitch();
     await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
     readRows.mockResolvedValue('Branch rows');
     frames = [];
     await act(async () => screen.getByRole('button', { name: 'Branch' }).click());
+    expect(auth.rpc).toHaveBeenLastCalledWith('organization_switch_v1', { p_organization_id: 'org_a', p_node_id: 'branch' });
+    expect(saved()).toEqual([]);
+    await act(async () => c.resolve({ data: branchReceipt }));
     await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:Branch rows'));
-    await act(async () => finish({ data: { organization_id: 'org_b' } }));
+    await act(async () => {
+      if (late === 'success') b.resolve({ data: orgReceipt });
+      else b.reject(new Error('offline'));
+    });
+    expect(getToasts()).toEqual([]);
     expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:Branch rows');
     expect(frames).not.toContain('admin/org_a:A rows');
     expect(liveMetadataCache.workflowTemplateIds).toEqual({});
+    expect(saved()).toEqual([{ id: 'org_a', nodeId: 'branch', label: 'East', rank: 2, scopeKey: 'hierarchy:branch' }]);
+    expect(readRows).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['sign out', 'replace account', 'reject after replacement'])('ignores late switches on %s', async (event) => {
+    await open(identity('admin', 'org_a', 'platform'));
+    const b = pendingSwitch();
+    await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
+    expect(auth.rpc).toHaveBeenCalledTimes(1);
+    if (event === 'sign out') await emit('SIGNED_OUT', null);
+    else {
+      auth.hydrate.mockResolvedValue(identity('other', 'org_c', 'platform'));
+      readRows.mockResolvedValue('C rows');
+      await emit('SIGNED_IN', { user: { id: 'other' } });
+      await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows'));
+    }
+    const mounts = screenMounts;
+    await act(async () => {
+      if (event.startsWith('reject')) b.reject(new Error('offline'));
+      else b.resolve({ data: orgReceipt });
+    });
+    expect(saved()).toEqual([]);
+    expect(getToasts()).toEqual([]);
+    expect(screenMounts).toBe(mounts);
+    if (event === 'sign out') expect(queryClient.getQueryData(['list', 'shipments'])).toBeUndefined();
+    else expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows');
+  });
+
+  it.each(['denied', 'wrong node', 'wrong key', 'offline'])('keeps the old cache and reports %s', async (failure) => {
+    const ar = failure === 'offline';
+    await loadConsoleCatalog(ar ? 'ar' : 'en');
+    if (ar) localStorage.setItem('console-v2.locale', 'ar');
+    await open(identity('admin', 'org_a', 'platform'));
+    const c = pendingSwitch();
+    await act(async () => screen.getByRole('button', { name: 'Branch' }).click());
+    await act(async () => {
+      if (ar) c.reject(new Error('offline'));
+      else if (failure === 'denied') c.resolve({ error: { code: '42501' } });
+      else c.resolve({ data: { ...branchReceipt, [failure === 'wrong key' ? 'scope_key' : 'node_id']: 'sibling' } });
+    });
+    expect(getToasts()).toEqual([expect.objectContaining({
+      tone: 'danger', message: expect.stringMatching(ar ? /تعذّر تبديل النطاق/ : /Couldn’t switch scope/),
+    })]);
+    expect(saved()).toEqual([]);
+    expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_a:A rows');
+    expect(readRows).toHaveBeenCalledTimes(1);
+    expect(liveMetadataCache.workflowTemplateIds).toEqual({ cod: 'template-of-a' });
+  });
+
+  it('discards a pending saved-scope validation after a new login', async () => {
+    await open(identity('admin', 'org_a', 'platform'));
+    await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
+    const original = saved();
+    expect(original[0].id).toBe('org_b');
+    const validation = pendingSwitch();
+    await emit('TOKEN_REFRESHED', { user: { id: 'admin' } });
+    expect(auth.rpc).toHaveBeenCalledTimes(2);
+    auth.hydrate.mockResolvedValue(identity('other', 'org_c', 'platform'));
+    readRows.mockResolvedValue('C rows');
+    await emit('SIGNED_IN', { user: { id: 'other' } });
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows'));
+    await act(async () => validation.reject(new Error('offline')));
+    expect(saved()).toEqual(original);
+    expect(getToasts()).toEqual([]);
+    expect(screen.getByTestId('rows')).toHaveTextContent('other/org_c:C rows');
   });
 
   it('empties the caches on sign-out', async () => {

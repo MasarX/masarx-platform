@@ -7,7 +7,7 @@ SELECT pg_advisory_lock(hashtext('20261230102106_acc08_bulk_invites_scope_switch
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
-CREATE FUNCTION public.organization_switch_v1(p_organization_id UUID)
+CREATE FUNCTION public.organization_switch_v1(p_organization_id UUID, p_node_id UUID DEFAULT NULL)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -15,7 +15,7 @@ SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
   v_user UUID := auth.uid();
-  v_org public.organizations%ROWTYPE;
+  v_node public.hierarchy_nodes%ROWTYPE;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'authenticated' OR v_user IS NULL OR p_organization_id IS NULL THEN
     RAISE EXCEPTION 'organization_switch:authenticated_required' USING ERRCODE = '42501';
@@ -24,14 +24,19 @@ BEGIN
      AND NOT public.organization_membership_is_active_v1(v_user, p_organization_id) THEN
     RAISE EXCEPTION 'organization_switch:membership_required' USING ERRCODE = '42501';
   END IF;
-  SELECT * INTO v_org FROM public.organizations WHERE id = p_organization_id;
-  IF v_org.id IS NULL THEN
-    RAISE EXCEPTION 'organization_switch:organization_not_found' USING ERRCODE = '22023';
+  SELECT n.* INTO v_node FROM public.hierarchy_nodes n
+   WHERE n.organization_id = p_organization_id AND n.is_active
+     AND (n.id = p_node_id OR (p_node_id IS NULL AND n.source_table = 'organizations' AND n.source_id = p_organization_id))
+     AND public.organization_access_open_v1(n.organization_id)
+     AND public.is_in_scope_v1(n.id, v_user);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'organization_switch:node_denied' USING ERRCODE = '42501';
   END IF;
   RETURN jsonb_build_object(
-    'organization_id', v_org.id,
-    'name', v_org.name,
-    'scope_key', concat(v_user::text, ':', v_org.id::text)
+    'organization_id', v_node.organization_id, 'node_id', v_node.id,
+    'label_en', v_node.label_en, 'label_ar', v_node.label_ar,
+    'scope_key', CASE WHEN v_node.node_type = 'org' THEN 'organization:' || v_node.organization_id
+                      ELSE 'hierarchy:' || v_node.id END
   );
 END;
 $function$;
@@ -153,14 +158,14 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.organization_switch_v1(UUID), public.hierarchy_scope_nodes_v1(),
+REVOKE ALL ON FUNCTION public.organization_switch_v1(UUID, UUID), public.hierarchy_scope_nodes_v1(),
   public.tenant_user_invite_bulk_prepare_v1(UUID, JSONB) FROM PUBLIC, anon, service_role;
-GRANT EXECUTE ON FUNCTION public.organization_switch_v1(UUID), public.hierarchy_scope_nodes_v1(),
+GRANT EXECUTE ON FUNCTION public.organization_switch_v1(UUID, UUID), public.hierarchy_scope_nodes_v1(),
   public.tenant_user_invite_bulk_prepare_v1(UUID, JSONB) TO authenticated;
 
-CREATE FUNCTION api.organization_switch_v1(p_organization_id UUID)
+CREATE FUNCTION api.organization_switch_v1(p_organization_id UUID, p_node_id UUID DEFAULT NULL)
 RETURNS JSONB LANGUAGE sql SECURITY INVOKER SET search_path TO public, pg_temp
-AS $function$ SELECT public.organization_switch_v1(p_organization_id) $function$;
+AS $function$ SELECT public.organization_switch_v1(p_organization_id, p_node_id) $function$;
 CREATE FUNCTION api.hierarchy_scope_nodes_v1()
 RETURNS JSONB LANGUAGE sql SECURITY INVOKER SET search_path TO public, pg_temp
 AS $function$ SELECT public.hierarchy_scope_nodes_v1() $function$;
@@ -168,9 +173,9 @@ CREATE FUNCTION api.tenant_user_invite_bulk_prepare_v1(p_batch_id UUID, p_rows J
 RETURNS JSONB LANGUAGE sql SECURITY INVOKER SET search_path TO public, pg_temp
 AS $function$ SELECT public.tenant_user_invite_bulk_prepare_v1(p_batch_id, p_rows) $function$;
 
-REVOKE ALL ON FUNCTION api.organization_switch_v1(UUID), api.hierarchy_scope_nodes_v1(),
+REVOKE ALL ON FUNCTION api.organization_switch_v1(UUID, UUID), api.hierarchy_scope_nodes_v1(),
   api.tenant_user_invite_bulk_prepare_v1(UUID, JSONB) FROM PUBLIC, anon, service_role;
-GRANT EXECUTE ON FUNCTION api.organization_switch_v1(UUID), api.hierarchy_scope_nodes_v1(),
+GRANT EXECUTE ON FUNCTION api.organization_switch_v1(UUID, UUID), api.hierarchy_scope_nodes_v1(),
   api.tenant_user_invite_bulk_prepare_v1(UUID, JSONB) TO authenticated;
 
 SELECT pg_advisory_unlock(hashtext('20261230102106_acc08_bulk_invites_scope_switch_v1'));

@@ -92,7 +92,7 @@ export function TenantPicker({ className, subLabel }: TenantPickerProps) {
     if (!id || !node.is_active) return [];
     const label = locale === 'ar' ? node.label_ar : node.label_en;
     const scopeKey = node.node_type === 'org' ? `organization:${id}` : `hierarchy:${node.id}`;
-    return [{ node, tenant: { id, label, rank: 2 as const, scopeKey } }];
+    return [{ node, tenant: { id, label, rank: 2 as const, scopeKey, nodeId: node.id } }];
   }), [hierarchyQuery.data?.rows, locale]);
   const handlePick = useCallback(
     (tenant: (typeof entries)[number]['tenant']) => {
