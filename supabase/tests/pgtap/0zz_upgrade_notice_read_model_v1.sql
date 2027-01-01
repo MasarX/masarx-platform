@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(29);
+SELECT plan(35);
 
 SELECT has_table('public', 'upgrade_notice_remediations', 'per-operator upgrade remediation state exists');
 SELECT has_function('public', 'read_upgrade_notice_dashboard_v1', ARRAY['integer'], 'shared upgrade notice read model exists');
@@ -103,6 +103,8 @@ DECLARE
   v_dashboard jsonb;
   v_initial jsonb;
   v_denial text;
+  v_bad record;
+  v_error text;
 BEGIN
   PERFORM pg_temp.act_as(NULL);
   SET LOCAL ROLE authenticated;
@@ -216,6 +218,45 @@ BEGIN
   RESET ROLE;
   RETURN NEXT is(v_dashboard, '{"total":0,"records":[]}'::jsonb, 'a driver without either read capability sees no notices');
   RETURN NEXT is(v_denial, 'upgrade notice read capability required', 'the same driver cannot acknowledge a notice');
+
+  -- Exercise the storage boundary directly after both lookup catalogs grow.
+  PERFORM pg_temp.act_as(NULL);
+  INSERT INTO public.lookup_values (lookup_definition_id, value, label, status)
+  SELECT id, 'extra', 'Extra', 'active' FROM public.lookup_definitions
+  WHERE category IN ('upgrade_notice_type', 'upgrade_notice_remediation_status');
+  RETURN NEXT is((
+    SELECT count(*) FROM public.lookup_values v
+    JOIN public.lookup_definitions d ON d.id = v.lookup_definition_id
+    WHERE d.category IN ('upgrade_notice_type', 'upgrade_notice_remediation_status')
+      AND v.value = 'extra' AND v.status = 'active' AND v.retired_at IS NULL
+  ), 2::bigint, 'both catalogs contain an additional active value');
+
+  INSERT INTO public.upgrade_notice_remediations (organization_id, user_id, notice_type, record_id)
+  VALUES (v_org, v_user, 'workflow_runs', v_run);
+  RETURN NEXT is((
+    SELECT remediation_status FROM public.upgrade_notice_remediations
+    WHERE organization_id = v_org AND user_id = v_user AND notice_type = 'workflow_runs' AND record_id = v_run
+  ), 'open', 'workflow remediation accepts the open default');
+
+  FOR v_bad IN
+    SELECT * FROM (VALUES
+      ('notice_type', 'upgrade_notice_type', 'extra', 'open'),
+      ('remediation_status', 'upgrade_notice_remediation_status', 'workflow_runs', 'extra')
+    ) AS bad(col, category, notice_type, remediation_status)
+  LOOP
+    v_error := format('Invalid lookup value for public.upgrade_notice_remediations.%s: "extra" is not an allowed value for category "%s"',
+                      v_bad.col, v_bad.category);
+    RETURN NEXT throws_ok(format($q$
+      INSERT INTO public.upgrade_notice_remediations (organization_id, user_id, notice_type, record_id, remediation_status)
+      VALUES (%L, %L, %L, %L, %L)
+    $q$, v_org, v_peer, v_bad.notice_type, v_run, v_bad.remediation_status),
+      '23514', v_error, 'insert rejects the additional ' || v_bad.col);
+    RETURN NEXT throws_ok(format($q$
+      UPDATE public.upgrade_notice_remediations SET %I = 'extra'
+      WHERE organization_id = %L AND user_id = %L AND notice_type = 'workflow_runs' AND record_id = %L
+    $q$, v_bad.col, v_org, v_user, v_run),
+      '23514', v_error, 'update rejects the additional ' || v_bad.col);
+  END LOOP;
 END;
 $test$;
 
