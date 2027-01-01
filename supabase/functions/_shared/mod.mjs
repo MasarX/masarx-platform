@@ -432,7 +432,7 @@ export const resolveCorrelationId = (req, fallback = "") => {
  */
 const passThroughResponses = new WeakSet();
 
-/** Mark a response as an upstream result whose bytes and body contract must be preserved. */
+/** Preserve exact domain receipts and upstream results while still attaching transport headers. */
 export const markEdgeResponsePassThrough = (response) => {
   if (response instanceof Response) passThroughResponses.add(response);
   return response;
@@ -514,6 +514,13 @@ const sanitizeNestedErrorValue = (value) => {
 const sanitizeErrorBody = (body, status) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: { code: `http_${status}` } };
+  }
+  // The webhook parser has a public string error alongside its structured
+  // code. Rebuild that exact contract without forwarding parser diagnostics.
+  if (status === 400 && body.code === "invalid_json_payload" && typeof body.error === "string") {
+    const message = "Invalid JSON payload";
+    if (body.error === message) return { status, code: body.code, message, error: message };
+    return { status, code: body.code, error: { code: safeResponseCode(body.error, status) } };
   }
   // Preserve safe, locally-authored messages while recursively removing
   // diagnostics and unsafe messages from every nested object.
