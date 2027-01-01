@@ -6,7 +6,9 @@ import {
   invokeSupabaseRpcWithAuthFallback,
   isEdgeSmokeRequest,
   logStructured,
+  markEdgeResponsePassThrough,
   normalizeHeaderKey,
+  normalizeUuid,
   parseRequestBody,
   readEnv,
   redactIngressForwardedHeaders,
@@ -138,9 +140,8 @@ const resolveResponseCorrelationId = (data: unknown, fallback: string): string =
   }
 
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
+    const id = normalizeUuid(candidate);
+    if (id) return id;
   }
 
   return fallback;
@@ -431,7 +432,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     // Prefer the persisted intake correlation_id from the RPC payload when present.
     // The core contract now exposes it top-level, with body/webhook fallbacks for older rows.
     const data = rpcResult.body as any;
-    let responseCorrelationId = resolveResponseCorrelationId(data, correlationId);
+    const responseCorrelationId = resolveResponseCorrelationId(data, correlationId);
 
     const status = typeof data?.status === "number" ? data.status : 500;
     const headersObject = (data?.headers ?? {}) as JsonRecord;
@@ -532,10 +533,10 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       });
     }
 
-    return new Response(responseBody, {
-      status,
-      headers: corsResponseHeaders,
-    });
+    const response = new Response(responseBody, { status, headers: corsResponseHeaders });
+    // The stored acknowledgement must be identical on replay. Per-attempt IDs
+    // belong in transport headers. Rejections still use shared sanitization.
+    return response.ok ? markEdgeResponsePassThrough(response) : response;
   } catch (error) {
     return jsonResponse(500, { error: "Internal server error" }, "edge.request.exception", "error", {
       error,
