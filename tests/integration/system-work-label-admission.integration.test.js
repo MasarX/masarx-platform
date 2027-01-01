@@ -41,6 +41,7 @@ test('label workers skip locked jobs, isolate busy tenants and see committed lea
   const ids = [locked, next, last, excess];
   const quiet = randomUUID();
   const other = randomUUID();
+  const healthy = randomUUID();
   try {
     for (let i = 0; i < 2; i += 1) {
       const db = new Client({ connectionString: DATABASE_URL, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
@@ -70,7 +71,13 @@ test('label workers skip locked jobs, isolate busy tenants and see committed lea
     await observer.query("SET LOCAL app.organization_onboarding_source = 'provision_demo_accounts_v1'");
     await observer.query(`INSERT INTO public.organizations (id, name, slug)
       VALUES ($1, 'Quiet label fixture', 'quiet-label-' || $1::uuid)`, [quiet]);
-    await seedJobs(observer, quiet, randomUUID(), [other]);
+    // The worker still holds a row lock on the other tenant's copy of
+    // "locked". SKIP LOCKED must not hide it from the ambiguity check.
+    await seedJobs(observer, quiet, randomUUID(), [locked, healthy, other]);
+    expect((await observer.query('SELECT id FROM public.lease_label_jobs($1, 120, 1)', [quiet])).rows)
+      .toEqual([{ id: healthy }]);
+    expect((await observer.query(`SELECT status, attempts FROM public.label_jobs
+      WHERE organization_id = $1 AND id = $2`, [quiet, locked])).rows).toEqual([{ status: 'pending', attempts: 0 }]);
     await observer.query(`UPDATE public.label_jobs SET scheduled_at = now() - interval '1 minute'
       WHERE organization_id = $1 AND id = $2`, [quiet, other]);
     expect((await observer.query(target, [[next, other]])).rows).toEqual([{ job_id: other }]);

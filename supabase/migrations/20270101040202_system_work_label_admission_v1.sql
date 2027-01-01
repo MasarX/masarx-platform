@@ -62,7 +62,7 @@ BEGIN
           AND (NOT p_single OR j.client_id IS NULL OR EXISTS (
             SELECT FROM public.clients c WHERE c.id = j.client_id AND c.organization_id = j.organization_id
           ))
-          AND ((p_organization_id IS NOT NULL AND p_require_unique_id IS FALSE) OR NOT EXISTS (
+          AND ((p_single AND p_organization_id IS NOT NULL AND p_require_unique_id IS FALSE) OR NOT EXISTS (
             SELECT FROM public.label_jobs sibling
             WHERE sibling.id = j.id AND sibling.organization_id <> j.organization_id
           ))
@@ -148,7 +148,8 @@ RETURNS SETOF public.label_jobs
 LANGUAGE sql SECURITY DEFINER
 SET search_path TO pg_catalog, public, pg_temp
 AS $function$
-  SELECT * FROM public.claim_label_jobs_with_budget_v1($1, $2, $3, NULL, false, false, false);
+  -- Batch renderers compose by bare ID even when the queue scan is scoped.
+  SELECT * FROM public.claim_label_jobs_with_budget_v1($1, $2, $3, NULL, false, true, false);
 $function$;
 
 CREATE OR REPLACE FUNCTION public.lease_label_job(

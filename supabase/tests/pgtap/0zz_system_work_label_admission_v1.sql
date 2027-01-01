@@ -21,6 +21,8 @@ DECLARE
   b uuid[] := ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 4));
   c uuid[] := ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 5));
   collision uuid := gen_random_uuid();
+  terminal_collision uuid := gen_random_uuid();
+  first_healthy uuid := gen_random_uuid();
   leased uuid[];
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
@@ -47,9 +49,14 @@ BEGIN
     SELECT busy AS org, job, n AS rank FROM unnest(a) WITH ORDINALITY AS t(job, n)
     UNION ALL SELECT quiet, job, n + 10 FROM unnest(b) WITH ORDINALITY AS t(job, n)
     UNION ALL SELECT free, job, n + 20 FROM unnest(c) WITH ORDINALITY AS t(job, n)
-    UNION ALL SELECT busy, collision, 0
-    UNION ALL SELECT quiet, collision, 0
+    UNION ALL SELECT busy, collision, -2
+    UNION ALL SELECT quiet, collision, -2
+    UNION ALL SELECT busy, terminal_collision, -1
+    UNION ALL SELECT quiet, terminal_collision, -1
+    UNION ALL SELECT busy, first_healthy, 0
   ) jobs;
+  UPDATE public.label_jobs SET status = 'failed'
+  WHERE organization_id = quiet AND id = terminal_collision;
 
   UPDATE public.system_work_noisy_neighbor_policy SET enabled = false
     WHERE scope_type = 'system' AND queue_key = 'labels';
@@ -79,9 +86,12 @@ BEGIN
   SET LOCAL ROLE edge_label_renderer_role;
   SELECT array_agg(id ORDER BY created_at) INTO leased FROM api.lease_label_jobs(busy, 120, 8);
   RESET ROLE;
-  RETURN NEXT is(leased, ARRAY[collision, a[1]], 'Scoped batch retains composite keys and stops at available slots');
-  RETURN NEXT is((SELECT attempts FROM public.label_jobs WHERE organization_id = quiet AND id = collision), 0,
-    'The colliding sibling was not leased or charged');
+  RETURN NEXT is(leased, ARRAY[first_healthy, a[1]],
+    'Scoped batch skips ambiguous IDs even with a terminal sibling and fills the available slots');
+  RETURN NEXT ok((SELECT count(*) = 4 AND bool_and(attempts = 0 AND lease_expires_at IS NULL
+      AND status = CASE WHEN organization_id = quiet AND id = terminal_collision THEN 'failed' ELSE 'pending' END)
+    FROM public.label_jobs WHERE id IN (collision, terminal_collision)),
+    'Neither side of either collision was mutated');
   RETURN NEXT is((SELECT units FROM public.system_work_charges WHERE organization_id = busy AND queue_key = 'labels'),
     2, 'Only the two leased rows are charged in one debit');
   RETURN NEXT is((api.lease_label_job(busy, 120, a[2], true)).id, NULL::uuid,
