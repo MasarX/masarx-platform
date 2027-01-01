@@ -1,0 +1,11 @@
+{
+  "title": "Developer Hub",
+  "denied": "Your role does not have access to developer tools.",
+  "cards": {
+    "logs": "Shipment creation requests · last 7 days"
+  },
+  "error": "Could not load requests.",
+  "retry": "Retry",
+  "loading": "Loading requests…",
+  "empty": "No shipments created by API in the last seven days."
+}

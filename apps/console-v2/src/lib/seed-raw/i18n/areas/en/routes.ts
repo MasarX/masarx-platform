@@ -10,6 +10,7 @@ const messages = {
     legacyRecordId: 'Record ID',
     legacyRecordUnavailable: 'This record is unavailable.',
     domains: {
+      developer: 'Developer',
       home: 'Home',
       operate: 'Operate',
       workflows: 'Workflows',
@@ -24,6 +25,7 @@ const messages = {
     },
     titles: {
       '/': 'Dashboard',
+      '/developer': 'Developer Hub',
       '/operate/route-plans': 'Route plans',
       '/operate/dispatch': 'Dispatch',
       '/operate/shipments': 'Shipments',

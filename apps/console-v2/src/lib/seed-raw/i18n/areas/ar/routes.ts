@@ -11,6 +11,7 @@ const messages: CatalogShape<typeof English> = {
     legacyRecordId: 'معرّف السجل',
     legacyRecordUnavailable: 'هذا السجل غير متاح.',
     domains: {
+      developer: 'المطوّرون',
       home: 'الرئيسية',
       operate: 'التشغيل',
       workflows: 'سير العمل',
@@ -25,6 +26,7 @@ const messages: CatalogShape<typeof English> = {
     },
     titles: {
       '/': 'لوحة المتابعة',
+      '/developer': 'مركز المطوّرين',
       '/operate/route-plans': 'خطط المسارات',
       '/operate/dispatch': 'الإيفاد',
       '/operate/shipments': 'الشحنات',

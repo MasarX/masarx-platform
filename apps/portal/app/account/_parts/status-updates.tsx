@@ -332,7 +332,7 @@ function SigningKey({ settings }: { settings: Settings }) {
   };
 
   return (
-    <Card title={t("key.title")} data-testid="portal-updates-key">
+    <Card id="updates-signing" title={t("key.title")} data-testid="portal-updates-key">
       <div className="flex flex-col gap-3">
         <p className="text-ui-muted">{t("key.about")}</p>
         {settings.signing ? (

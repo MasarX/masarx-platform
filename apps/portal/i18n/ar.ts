@@ -31,7 +31,9 @@ import * as cashArea from "../messages/areas/ar/cash.json";
 import * as moneyArea from "../messages/areas/ar/money.json";
 import * as accountArea from "../messages/areas/ar/account.json";
 import * as timeArea from "../messages/areas/ar/personal-time.json";
-import { portalMessages } from "./compose";
+import * as developerShared from "../../shared/i18n/developer-ar.json";
+import * as developerArea from "../messages/areas/ar/developer.json";
+import { mergeAreaMessages, portalMessages } from "./compose";
 
 export const messages = portalMessages("ar", app, {
   kit: kitArea,
@@ -65,4 +67,5 @@ export const messages = portalMessages("ar", app, {
   money: moneyArea,
   account: accountArea,
   time: timeArea,
+  developer: mergeAreaMessages(developerShared, developerArea),
 });

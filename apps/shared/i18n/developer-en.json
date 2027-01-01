@@ -1,0 +1,27 @@
+{
+  "overview": "Developer tools",
+  "available": "Available",
+  "restricted": "Restricted",
+  "cards": {
+    "onboarding": "Integration setup",
+    "keys": "API keys",
+    "quotas": "Hourly limits in key details",
+    "webhooks": "Webhook destinations",
+    "events": "Event catalog",
+    "delivery": "Delivery inspector",
+    "rotation": "Token rotation",
+    "reference": "API reference"
+  },
+  "reference": {
+    "environment": "Example environment",
+    "sandbox": "Sandbox",
+    "live": "Live",
+    "operation": "Operation",
+    "create": "Create a shipment",
+    "read": "Read shipment status",
+    "curlLabel": "Generated cURL request",
+    "noSandbox": "No separate sandbox gateway configured.",
+    "noLive": "No live gateway configured.",
+    "body": "Include client_reference_number, recipient and destination_address in shipment.json."
+  }
+}

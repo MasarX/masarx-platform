@@ -451,6 +451,15 @@ export const ui_read_registry = {
   integration_connections: {
     relation: 'integration_connections',
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'owner_scope_type', column: 'owner_scope_type', op: 'eq' },
+      { key: 'owner_scope_id', column: 'owner_scope_id', op: 'eq' },
+      { key: 'provider_key', column: 'provider_key', op: 'eq' },
+      { key: 'status', column: 'status', op: 'eq' },
+    ],
     capability_read: 'automation_marketplace.manage_connections',
     capability_write: 'automation_marketplace.manage_connections',
     columns: [
@@ -461,6 +470,14 @@ export const ui_read_registry = {
   integration_plugins: {
     relation: 'integration_plugins',
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'plugin_key', column: 'plugin_key', op: 'eq' },
+      { key: 'plugin_kind', column: 'plugin_kind', op: 'eq' },
+      { key: 'status', column: 'status', op: 'eq' },
+    ],
     capability_read: 'integration_plugins.read',
     columns: [
       { key: 'name', label: 'Plugin' },
@@ -643,6 +660,14 @@ export const ui_read_registry = {
     relation: 'v_webhook_source_directory',
     allow_view_relation: true,
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'source_identifier', column: 'source_identifier', op: 'eq' },
+      { key: 'provider_type', column: 'provider_type', op: 'eq' },
+      { key: 'enabled', column: 'enabled', op: 'eq' },
+    ],
     capability_read: 'webhooks.read',
     capability_write: 'webhooks.write',
     columns: [
@@ -694,6 +719,14 @@ export const ui_read_registry = {
   webhook_source_directory: {
     relation: 'v_webhook_source_directory',
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'source_identifier', column: 'source_identifier', op: 'eq' },
+      { key: 'provider_type', column: 'provider_type', op: 'eq' },
+      { key: 'enabled', column: 'enabled', op: 'eq' },
+    ],
     capability_read: 'webhooks.read',
     columns: [
       { key: 'name', label: 'Name', sortable: true },
@@ -804,6 +837,17 @@ export const ui_read_registry = {
   integration_credential_directory: {
     relation: 'v_integration_credential_directory',
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'provider_id', column: 'provider_id', op: 'eq' },
+      { key: 'auth_type', column: 'auth_type', op: 'eq' },
+      { key: 'status', column: 'status', op: 'eq' },
+      { key: 'is_expiring', column: 'is_expiring', op: 'eq' },
+      { key: 'is_expired', column: 'is_expired', op: 'eq' },
+      { key: 'provider_label', column: 'provider_label', op: 'ilike' },
+    ],
     capability_read: 'integrations.read',
     columns: [
       { key: 'id', label: 'Config', mono: true, sortable: true },
@@ -822,6 +866,15 @@ export const ui_read_registry = {
   integration_plugin_directory: {
     relation: 'v_integration_plugin_directory',
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'plugin_key', column: 'plugin_key', op: 'eq' },
+      { key: 'plugin_kind', column: 'plugin_kind', op: 'eq' },
+      { key: 'status', column: 'status', op: 'eq' },
+      { key: 'vendor', column: 'vendor', op: 'ilike' },
+    ],
     capability_read: 'integration_plugins.read',
     columns: [
       { key: 'name', label: 'Name', sortable: true },
@@ -3408,6 +3461,14 @@ export const ui_read_registry = {
     relation: 'v_integration_credential_directory',
     allow_view_relation: true,
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'provider_id', column: 'provider_id', op: 'eq' },
+      { key: 'auth_type', column: 'auth_type', op: 'eq' },
+      { key: 'status', column: 'status', op: 'eq' },
+    ],
     capability_read: 'integrations.read',
     capability_write: 'integrations.write',
     columns: [
@@ -3423,6 +3484,15 @@ export const ui_read_registry = {
   providers: {
     relation: 'providers',
     id_column: 'id',
+    scope_columns: { tenant: 'organization_id' },
+    filters: [
+      { key: 'id', column: 'id', op: 'eq' },
+      { key: 'organization_id', column: 'organization_id', op: 'eq' },
+      { key: 'provider_type', column: 'provider_type', op: 'eq' },
+      { key: 'enabled', column: 'enabled', op: 'eq' },
+      { key: 'health_status', column: 'health_status', op: 'eq' },
+      { key: 'name', column: 'name', op: 'ilike' },
+    ],
     capability_read: 'integrations.read',
     columns: [
       { key: 'name', label: 'Name', sortable: true },
