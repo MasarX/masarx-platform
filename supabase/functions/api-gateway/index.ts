@@ -737,7 +737,34 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
     }
 
     const bodyValue = (data as any).body ?? {};
-    if (action === "accepted_async") {
+    const isError = action === "error" || status >= 400;
+    let normalizedBody = bodyValue;
+    if (isError) {
+      const mismatchCode = "idempotency_key_mismatch";
+      const isMismatch = action === "error" && status === 409 &&
+        responseHeaders.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/problem+json" &&
+        bodyValue?.code === mismatchCode && bodyValue.status === status &&
+        bodyValue.type === "https://masarx.dev/problems/idempotency-key-reused" &&
+        typeof bodyValue.title === "string" && bodyValue.title.trim() !== "" &&
+        typeof bodyValue.detail === "string" && bodyValue.detail.trim() !== "";
+      // RPC text is diagnostic. Only a validated reason can select local public copy.
+      responseHeaders.set("content-type", isMismatch ? "application/problem+json" : "application/json");
+      responseHeaders.delete("x-request-id");
+      const invalidMismatch = [bodyValue.code, bodyValue.error].some(
+        (value) => typeof value === "string" && value.trim().toLowerCase() === mismatchCode,
+      );
+      const reason = invalidMismatch || status < 400 ? {} : bodyValue;
+      // Leave reason strings intact for the shared sanitizer. Normalizing free
+      // text into a code first would make diagnostics look like stable codes.
+      normalizedBody = isMismatch
+        ? { status, code: mismatchCode, error: mismatchCode }
+        : {
+          status,
+          code: typeof reason.code === "string" ? reason.code : "edge.response.error",
+          error: typeof reason.error === "string" ? reason.error : `http_${status}`,
+          message: status >= 500 ? "Internal Server Error" : "Request failed",
+        };
+    } else if (action === "accepted_async") {
       const bodyRecord = bodyValue && typeof bodyValue === "object" && !Array.isArray(bodyValue)
         ? bodyValue as Record<string, unknown>
         : {};
@@ -769,30 +796,14 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
         intakeWakeReserved: hasReservedInlineOutboundWake(rpcResult.response),
       });
     }
-    // Only the gateway's typed conflict can bypass the shared error envelope.
-    const problemJson = action === "error" && status === 409 &&
-      responseHeaders.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/problem+json" &&
-      bodyValue?.code === "idempotency_key_mismatch" && bodyValue.status === status &&
-      typeof bodyValue.type === "string" && typeof bodyValue.title === "string" && typeof bodyValue.detail === "string";
-    const normalizedBody = action === "error" && !problemJson
-      ? toErrorBody(
-        status,
-        typeof bodyValue === "object" && bodyValue !== null
-          ? bodyValue as Record<string, unknown>
-          : { message: String(bodyValue ?? "Request failed") },
-        "edge.response.error",
-      )
-      : bodyValue;
-    const responseBodyValue = problemJson
-      ? { type: bodyValue.type, title: bodyValue.title, status, detail: bodyValue.detail, code: bodyValue.code }
-      : normalizedBody && typeof normalizedBody === "object" && !Array.isArray(normalizedBody)
+    const responseBodyValue = normalizedBody && typeof normalizedBody === "object" && !Array.isArray(normalizedBody)
       ? { ...(normalizedBody as JsonRecord), correlation_id: intakeCorrelationId }
       : normalizedBody;
     const responseBody = stringifyBody(responseBodyValue);
     if (responseBodyValue !== null && responseBodyValue !== undefined) {
       responseHeaders.set("content-length", String(new TextEncoder().encode(responseBody).byteLength));
     }
-    logStructured(action === "error" ? "warn" : "info", "edge.response.immediate", {
+    logStructured(isError ? "warn" : "info", "edge.response.immediate", {
       service: SERVICE_NAME,
       correlation_id: intakeCorrelationId,
       request_id: requestId,
@@ -802,7 +813,7 @@ Deno.serve((typeof withEdgeResponseContext === "function" ? withEdgeResponseCont
       status,
     });
     const response = new Response(responseBody, { status, headers: responseHeaders });
-    return action === "error" && !problemJson ? response : markEdgeResponsePassThrough(response);
+    return isError ? response : markEdgeResponsePassThrough(response);
   }
 
   if (action !== "proxy") {

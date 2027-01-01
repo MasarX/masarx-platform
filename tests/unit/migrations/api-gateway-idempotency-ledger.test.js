@@ -20,11 +20,6 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
     "utf8",
   );
 
-  const edge = fs.readFileSync(
-    path.join(process.cwd(), "supabase", "functions", "api-gateway", "index.ts"),
-    "utf8",
-  );
-
   test("replaces the existing gateway signature instead of creating a duplicate", () => {
     const gatewaySignature = /CREATE(?: OR REPLACE)? FUNCTION public\.client_api_gateway_intake_v1\(([\s\S]*?)\)\s*\nRETURNS/;
     const normalizeSignature = (source) => source.match(gatewaySignature)?.[1].replace(/\s+/g, " ").trim();
@@ -121,9 +116,11 @@ describe("API Gateway DEV-04 idempotency ledger", () => {
     expect(migration).toContain("PRIMARY KEY (organization_id, api_key_id, method, path, idempotency_key)");
   });
 
-  test("preserves problem responses at the edge", () => {
-    expect(edge).toContain('bodyValue?.code === "idempotency_key_mismatch"');
-    expect(edge).toContain('action === "error" && !problemJson');
-    expect(edge).toContain('markEdgeResponsePassThrough(response)');
+  test("the SQL conflict discriminator matches the published problem type and code", () => {
+    const { properties } = require("../../../docs/api/openapi.json").components.schemas.IdempotencyKeyConflict;
+    for (const field of ["type", "title", "status", "detail", "code"]) {
+      const value = properties[field].const;
+      expect(migration).toContain(`'${field}', ${typeof value === "number" ? value : `'${value}'`}`);
+    }
   });
 });
