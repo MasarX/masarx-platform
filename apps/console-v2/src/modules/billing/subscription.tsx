@@ -11,7 +11,7 @@ import { pushToast } from '@/components/toastStore';
 import { useDrawer } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { fill } from '@/lib/i18n';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import * as billing from '@/lib/data-source/saas-billing';
 import type {
   BillingInterval,
@@ -20,6 +20,7 @@ import type {
   PlanVersion,
   SaasInvoice,
 } from '@/lib/data-source/saas-billing';
+import { BillingOperations, UsageHistory, UsageProjection } from './usage';
 import { ModuleTabPanel, ModuleTabs } from '../platform/module-tabs';
 import { ToolFacts } from '../platform/tool-tabs';
 import {
@@ -367,24 +368,11 @@ export function SubscriptionModule() {
   const canWrite = useCapability(CAP.SAAS_BILLING_WRITE);
   const drawer = useDrawer();
   const [tab, setTab] = useState<Tab>('overview');
+  const { user, currentTenantId } = useIdentity();
+  const scope = [user.id, currentTenantId()] as const;
   const query = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'own'],
+    queryKey: [...SAAS_BILLING_KEY, 'own', ...scope],
     queryFn: billing.saas_billing_overview_v1,
-    enabled: canRead,
-  });
-  const usageHistory = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'usage-history'],
-    queryFn: () => billing.saas_usage_history_v1(),
-    enabled: canRead,
-  });
-  const operations = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'operations'],
-    queryFn: billing.saas_billing_operations_dashboard_v1,
-    enabled: canRead,
-  });
-  const projection = useQuery({
-    queryKey: [...SAAS_BILLING_KEY, 'usage-projection'],
-    queryFn: billing.saas_usage_projection_v1,
     enabled: canRead,
   });
   const keep = useBillingAction(() => billing.saas_set_cancellation_v1(false));
@@ -533,57 +521,8 @@ export function SubscriptionModule() {
                 <h2>{t('usage')}</h2>
                 <UsageList usage={data.usage} />
               </section>
-              {projection.data ? (
-                <section className="card" aria-label={t('usageProjection')}>
-                  <h2>{t('usageProjection')}</h2>
-                  <DataTable
-                    columns={[
-                      { key: 'metric_key', label: t('history.what') },
-                      { key: 'quantity', label: t('usage'), type: 'number' },
-                      { key: 'events', label: t('usageHistory'), type: 'number' },
-                    ]}
-                    rows={projection.data.rows}
-                    viewKey="saas-billing.usage-projection"
-                    emptyText={t('usageHistoryEmpty')}
-                  />
-                </section>
-              ) : null}
-              {operations.data ? (
-                <section className="card" aria-label={t('operations.title')}>
-                  <h2>{t('operations.title')}</h2>
-                  <div className="kpi-strip">
-                    <KPICard
-                      label={t('operations.renewals')}
-                      value={String(operations.data.renewals.length)}
-                    />
-                    <KPICard label={t('operations.dunning')} value={String(operations.data.dunning.length)} />
-                    <KPICard label={t('operations.metrics')} value={String(operations.data.metrics.length)} />
-                  </div>
-                </section>
-              ) : null}
-              <section className="card" aria-label={t('usageHistory')}>
-                <h2>{t('usageHistory')}</h2>
-                {usageHistory.data?.rows.length ? (
-                  <DataTable
-                    columns={[
-                      {
-                        key: 'occurred_at',
-                        label: t('history.when'),
-                        type: 'datetime',
-                        render: (_raw, row) => fmtDateTime(row.occurred_at),
-                      },
-                      { key: 'metric_key', label: t('history.what') },
-                      { key: 'quantity', label: t('usage'), type: 'number' },
-                    ]}
-                    rows={usageHistory.data.rows}
-                    viewKey="saas-billing.usage-history"
-                    emptyText={t('usageHistoryEmpty')}
-                  />
-                ) : (
-                  <p className="muted">{t('usageHistoryEmpty')}</p>
-                )}
-                {usageHistory.data?.has_more ? <p className="muted">{t('usageHistoryMore')}</p> : null}
-              </section>
+              <UsageProjection scope={scope} />
+              <BillingOperations key={JSON.stringify(scope)} scope={scope} canWrite={canWrite} />
               <Plans
                 data={data}
                 onPick={(plan, interval) =>
@@ -635,12 +574,15 @@ export function SubscriptionModule() {
           ) : tab === 'payment' ? (
             <Payment data={data} />
           ) : (
-            <DataTable
-              columns={eventColumns}
-              rows={data.events}
-              viewKey="saas-billing.history"
-              emptyText={t('history.none')}
-            />
+            <div className="saas-stack">
+              <UsageHistory key={JSON.stringify(scope)} scope={scope} />
+              <DataTable
+                columns={eventColumns}
+                rows={data.events}
+                viewKey="saas-billing.history"
+                emptyText={t('history.none')}
+              />
+            </div>
           )}
         </ModuleTabPanel>
       </div>

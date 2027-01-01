@@ -1,29 +1,43 @@
 "use strict";
 const fs = require("node:fs");
-const path = require("node:path");
-const migration = path.join(
-  process.cwd(),
-  "supabase/migrations/20261230130011_saas_usage_billing_operations_v1.sql",
+const source = fs.readFileSync(
+  "supabase/migrations/20261231160001_saas_usage_billing_operations_v1.sql",
+  "utf8",
 );
-const source = fs.readFileSync(migration, "utf8");
-const required = [
-  ["shipments.created", "shipment"],
-  ["tasks.completed", "task"],
-  ["scan_events.ingested", "scan_event"],
-  ["location_pings.ingested", "location_ping"],
-  ["routes.optimized", "route"],
-  ["pod.artifacts.stored", "pod_artifact"],
-  ["api.requests", "api_request"],
-];
-for (const [operation, resource] of required) {
-  const row = new RegExp(
-    `\\('${operation.replaceAll(".", "\\.")}', '${resource}', 'count', '(day|month|year)'`,
-  );
-  if (!row.test(source))
-    throw new Error(
-      `Missing entitlement catalog row: ${operation}/${resource}`,
-    );
+const metering = fs.readFileSync(
+  "supabase/migrations/202601312020_saas_usage_metering_v1.sql",
+  "utf8",
+);
+
+function validateCatalog(sql) {
+  const rows =
+    sql.match(/INSERT INTO public\.saas_entitlement_catalog\b[^;]+;/)?.[0] ??
+    "";
+  const required = [
+    ...metering.matchAll(
+      /\('usage_metric', '([\w.]+)', [^\n]+"default_unit":"(\w+)"/g,
+    ),
+  ];
+  if (!required.length) throw new Error("Usage metric seeds not found");
+  const matches = [
+    ...rows.matchAll(
+      /^[ \t]*\('([\w.]+)', '([\w.-]+)', '(\w+)', 'month', '([^']+)', '([^']+)'\)/gm,
+    ),
+  ];
+  for (const [, metric, unit] of required) {
+    if (
+      !matches.some(
+        ([, key, , u, en, ar]) =>
+          key === metric && u === unit && en.trim() && ar.trim(),
+      )
+    )
+      throw new Error(`Missing monthly entitlement: ${metric}/${unit}`);
+  }
+  return required.length;
 }
-if (!source.includes("UNIQUE (operation_key, resource_key, unit, period)"))
-  throw new Error("Catalog uniqueness contract missing");
-console.log(`Validated ${required.length} SaaS entitlement catalog rows`);
+
+if (require.main === module)
+  console.log(
+    `Validated ${validateCatalog(source)} SaaS entitlement catalog rows`,
+  );
+module.exports = { source, validateCatalog };

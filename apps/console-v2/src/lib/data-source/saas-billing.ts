@@ -161,17 +161,16 @@ export interface BillingPolicy {
   bank_transfer: { bank_name?: string; account_name?: string; iban?: string };
 }
 
-export interface UsageHistoryRow {
-  id: string;
+export interface UsageMetric {
   metric_key: string;
   quantity: number;
   unit: string | null;
-  occurred_at: string;
-  subject_type: string | null;
+  name_en?: string;
+  name_ar?: string;
 }
 
 export interface UsageHistoryPage {
-  rows: UsageHistoryRow[];
+  rows: Array<UsageMetric & { id: string; occurred_at: string }>;
   has_more: boolean;
   cursor: { occurred_at: string; id: string } | null;
 }
@@ -179,33 +178,36 @@ export interface UsageHistoryPage {
 export interface UsageProjection {
   period_start: string;
   period_end: string;
-  rows: Array<{ metric_key: string; unit: string | null; quantity: number; events: number }>;
+  as_of: string;
+  rows: Array<UsageMetric & { projected_quantity: number; events: number }>;
 }
 
 export interface BillingOperationsDashboard {
-  metrics: Array<{
-    operation_key: string;
-    period_start: string;
-    request_count: number;
-    success_count: number;
-    failure_count: number;
-    quantity: number;
-    last_error_code: string | null;
-  }>;
+  next_renewal: string | null;
+  metrics: {
+    runs: number;
+    succeeded: number;
+    retry: number;
+    dead_letter: number;
+    p95_delay_seconds: number | null;
+  };
   renewals: Array<{
     id: string;
-    scheduled_for: string;
-    state: string;
+    subscription_period_end: string;
+    status: 'processing' | 'succeeded' | 'retry' | 'dead_letter';
     attempt_count: number;
+    next_attempt_at: string | null;
+    completed_at: string | null;
     last_error_code: string | null;
   }>;
   dunning: Array<{
-    id: string;
     invoice_id: string;
-    state: string;
-    attempt_count: number;
+    invoice_number: string;
+    state: 'due' | 'retrying' | 'grace' | 'suspended';
+    attempt_no: number;
     next_attempt_at: string | null;
-    last_error_code: string | null;
+    grace_until: string | null;
+    can_replay: boolean;
   }>;
 }
 
@@ -293,3 +295,5 @@ export const saas_usage_history_v1 = (limit = 25, cursor: UsageHistoryPage['curs
 export const saas_usage_projection_v1 = () => call<UsageProjection>('saas_usage_projection_v1');
 export const saas_billing_operations_dashboard_v1 = () =>
   call<BillingOperationsDashboard>('saas_billing_operations_dashboard_v1');
+export const saas_billing_dunning_replay_v1 = (invoiceId: string, attemptNo: number) =>
+  call<Done>('saas_billing_dunning_replay_v1', { p_invoice_id: invoiceId, p_attempt_no: attemptNo });

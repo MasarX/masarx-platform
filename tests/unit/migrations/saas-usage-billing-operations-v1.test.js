@@ -1,44 +1,53 @@
-const fs = require("node:fs");
-const path = require("node:path");
 const { describe, expect, it } = require("@jest/globals");
+const {
+  source: sql,
+  validateCatalog,
+} = require("../../../scripts/ci-hosted/saas-entitlement-catalog-check.cjs");
 
-const file = path.join(
-  process.cwd(),
-  "supabase/migrations/20261230130011_saas_usage_billing_operations_v1.sql",
-);
-const sql = fs.readFileSync(file, "utf8");
-
-describe("SaaS usage and billing operations migration", () => {
-  it("keeps the catalog complete and keyset APIs tenant scoped", () => {
-    for (const operation of [
-      "shipments.created",
-      "tasks.completed",
-      "scan_events.ingested",
-      "location_pings.ingested",
-      "routes.optimized",
-      "pod.artifacts.stored",
-      "api.requests",
-    ]) {
-      expect(sql).toContain(`('${operation}'`);
-    }
-    expect(sql).toContain("(u.occurred_at, u.id) < (v_at, v_id)");
-    expect(sql).toContain("organization_id = v_org");
-    expect(sql).toContain("'has_more'");
-    expect(sql).toContain("'last_error_code'");
+describe("SaaS usage and billing operations", () => {
+  it("rejects incomplete metric seeds, wrong units and absent labels", () => {
+    expect(validateCatalog(sql)).toBeGreaterThanOrEqual(7);
+    for (const [operation, resource] of [
+      ["shipments.created", "shipment"],
+      ["tasks.completed", "task"],
+      ["scan_events.ingested", "scan_event"],
+      ["location_pings.ingested", "location_ping"],
+      ["routes.optimized", "route"],
+      ["pod.artifacts.stored", "pod_artifact"],
+      ["api.requests", "api_request"],
+    ])
+      expect(sql).toContain(`('${operation}', '${resource}', 'count', 'month'`);
+    for (const value of [
+      sql.replace("'api.requests'", "'other.metric'"),
+      sql.replace("'api_request', 'count'", "'api_request', 'seconds'"),
+      sql.replace("'طلبات الواجهة البرمجية'", "' '"),
+    ])
+      expect(() => validateCatalog(value)).toThrow("api.requests/count");
+    expect(sql).toContain("UNIQUE (operation_key, resource_key, unit, period)");
     expect(sql).toContain(
-      "NULLIF(btrim(p_cursor->>'occurred_at'), '') IS NULL",
+      "UNIQUE NULLS NOT DISTINCT (catalog_id, organization_id)",
     );
-    expect(sql).toContain("NULLIF(btrim(p_cursor->>'id'), '') IS NULL");
-    for (const policy of [
-      "saas_entitlement_catalog_read",
-      "saas_entitlement_overrides_read",
-      "saas_billing_operation_metrics_read",
-      "saas_billing_renewal_queue_read",
-      "saas_billing_dunning_replays_read",
-    ]) {
-      expect(sql).toContain(`CREATE POLICY ${policy}`);
-      expect(sql).toContain("TO authenticated, ui_rpc_executor");
-    }
-    expect(sql).not.toContain("actor_name");
+  });
+
+  it("bounds tenant pages before joins and never copies private runner details", () => {
+    expect(sql).toContain("(u.occurred_at, u.id) < (v_at, v_id)");
+    expect(sql).toContain("v_at IS NULL OR NOT isfinite(v_at) OR v_id IS NULL");
+    expect(sql).toContain(
+      "ORDER BY u.occurred_at DESC, u.id DESC LIMIT v_limit + 1",
+    );
+    expect(sql).toContain(
+      "FROM public.saas_billing_run_receipts WHERE organization_id = v_org",
+    );
+    expect(sql).toContain(
+      "FROM public.saas_payment_dunning WHERE organization_id = v_org",
+    );
+    expect(sql).toContain("i.organization_id = v_org AND i.status = 'open'");
+    expect(sql).toContain(
+      "d.organization_id = v_org AND d.invoice_id = p_invoice_id",
+    );
+    expect(sql).not.toMatch(/actor_name|last_error_detail|sqlerrm/i);
+    expect(sql).not.toMatch(/CREATE TABLE public.saas_billing_/);
+    expect(sql).not.toMatch(/GRANT (ALL|SELECT|UPDATE|INSERT) ON/i);
+    expect(sql).toContain("TO authenticated;");
   });
 });
