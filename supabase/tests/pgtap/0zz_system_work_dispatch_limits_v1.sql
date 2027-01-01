@@ -210,8 +210,9 @@ BEGIN
     VALUES (healthy, 'limits.shared', 'shipment', shared_resource, stamp),
            (capped, 'limits.shared', 'shipment', shared_resource, stamp + interval '1 second');
   PERFORM pg_temp.dispatch_tick();
-  RETURN NEXT ok((SELECT count(DISTINCT r.id) = 2 AND count(DISTINCT r.idempotency_key) = 1
-    AND bool_and(r.context->>'organization_id' = e.organization_id::text)
+  RETURN NEXT ok((SELECT count(*) = 2 AND count(DISTINCT r.id) = 2
+    AND count(r.idempotency_key) = 2 AND count(DISTINCT r.idempotency_key) = 1
+    AND bool_and((r.context->>'organization_id' = e.organization_id::text) IS TRUE)
     FROM public.domain_events e JOIN public.workflow_runs r ON r.id = e.workflow_run_id
     WHERE e.resource_id = shared_resource AND e.event_type = 'limits.shared' AND e.status = 'processing'
       AND r.workflow_template_id = src), 'a shared template and key still produce two tenant-owned runs');
